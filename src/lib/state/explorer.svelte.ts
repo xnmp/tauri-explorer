@@ -63,6 +63,7 @@ import { createDirectoryListing } from "./directory-listing";
 import { createPaneWatch } from "./pane-watch";
 import { createPaneRefresh } from "./pane-refresh";
 import { createPaneMutations } from "./pane-mutations";
+import { createDeleteRequestState } from "./delete-request.svelte";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
@@ -802,8 +803,10 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     };
   }
 
+  const deleteRequest = createDeleteRequestState();
   const mutations = createPaneMutations({
     coreState,
+    deleteRequest,
     setSelection,
     capture: captureMutation,
     alive: () => !destroyed,
@@ -967,7 +970,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     if (arr.length === 0) return;
 
     if (arr.some((entry) => entry.trash)) {
-      dialogStore.startDelete(arr, true);
+      deleteRequest.open(arr, true);
       return;
     }
 
@@ -977,7 +980,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       return;
     }
 
-    dialogStore.startDelete(arr);
+    deleteRequest.open(arr);
   }
 
   /** Start permanent delete — always shows confirmation dialog. */
@@ -986,7 +989,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     if (!reduced.ok) { toastStore.error(reduced.error); return; }
     const arr = reduced.entries;
     if (arr.length === 0) return;
-    dialogStore.startDelete(arr, true);
+    deleteRequest.open(arr, true);
   }
 
   let contextMenuExternalEntry: FileEntry | null = null;
@@ -1335,6 +1338,9 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     get showsPluginView() { return showsPluginView(); },
     startDelete,
     startPermanentDelete,
+    /** This pane's pending delete confirmation, read by its own DeleteDialog. */
+    get deleteRequest() { return deleteRequest.current; },
+    cancelDelete: () => deleteRequest.close(),
     // Context menu
     openContextMenu,
     get contextMenuOwner() {

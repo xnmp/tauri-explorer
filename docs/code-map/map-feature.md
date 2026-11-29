@@ -304,6 +304,7 @@ backend for E2E/browser).
 ## Delete / trash / undo
 
 - `components/DeleteDialog.svelte` — confirms explicit permanent deletion and explains mixed local/UNC disposition.
+- `state/delete-request.svelte.ts` — pane-owned delete confirmation (#1956): `explorer.startDelete` opens it, the pane's own `DeleteDialog` renders it, `pane-mutations.ts` closes the exact request it confirmed. Never window-wide: retained hidden tabs mount a dialog too.
 - `src-tauri/src/files/permanent_delete.rs`, `src-tauri/test_support/permanent_delete.rs` — identity-bound permanent deletion via private sibling staging, restore-on-substitution and phase-classified residue; injectable `Operations` seam drives final-seam substitution and partial-removal tests (#739).
 - Tree removal (#875): `src-tauri/src/files/tree_removal.rs` is the only recursive delete for permanent deletion and recovery retirement (`recovery/move_cleanup.rs`, used by every kind); each caller supplies a `Policy` (depth, mount evidence, absent-root resumption), an entry budget and a `Removal` (admission, unlink effects, emptied-directory barrier). Contracts in `src-tauri/test_support/tree_removal.rs`; bind-mount tests for every caller run in a private namespace via `src-tauri/test_support/mount_namespace.rs` (see `e2e-tauri/README.md`).
 - `state/pane-mutations.ts` — submits one native deletion intent; removes only confirmed rows and reconciles confirmed/uncertain parents.

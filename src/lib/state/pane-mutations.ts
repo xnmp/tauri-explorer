@@ -20,6 +20,7 @@ import type { ExplorerCoreState } from "./types";
 import { broadcastFileChange } from "./file-events";
 import { clipboardStore } from "./clipboard.svelte";
 import { dialogStore } from "./dialogs.svelte";
+import type { DeleteRequestState } from "./delete-request.svelte";
 import { frecencyStore } from "./frecency.svelte";
 import { forgetOpenHistory, moveOpenHistory } from "./open-history-access.svelte";
 import { toastStore } from "./toast.svelte";
@@ -42,6 +43,8 @@ export interface PaneMutationContext {
   refreshDirectory?: (parent: string) => void;
   /** Paths that no longer exist; one call per batch (O(n), not O(n²)). */
   removed?: (paths: readonly string[]) => void;
+  /** This pane's delete confirmation (#1956); absent in headless callers. */
+  deleteRequest?: DeleteRequestState;
 }
 
 export function createPaneMutations(ctx: PaneMutationContext) {
@@ -137,15 +140,15 @@ export function createPaneMutations(ctx: PaneMutationContext) {
   ): Promise<string | null> {
     const origin = ctx.capture();
     if (!origin.current()) return "Pane is closed";
-    // Direct actions (including Miller columns) do not own the global dialog.
-    const session = entriesArg === undefined ? dialogStore.fileOperationSession : null;
-    const reduced = operationRoots(entriesArg ?? dialogStore.deletingEntries, isWindows, ctx.operationEntries?.());
+    // Direct actions (including Miller columns) do not own the pane's dialog.
+    const request = entriesArg === undefined ? ctx.deleteRequest?.current ?? null : null;
+    const reduced = operationRoots(entriesArg ?? request?.entries ?? [], isWindows, ctx.operationEntries?.());
     if (!reduced.ok) return reduced.error;
     const entries = reduced.entries;
     // One capture per parent directory, not per entry.
     const directories = new Map([...new Set(entries.map(entry => nativeParentDir(entry.path)))].map(parent => [parent, captureDirectory(parent)]));
     if (entries.length === 0) return "No entries selected for delete";
-    const requestedPermanent = isPermanentArg ?? dialogStore.isPermanentDelete;
+    const requestedPermanent = isPermanentArg ?? request?.permanent ?? false;
 
     const paths = [...new Set(entries.map((e) => e.path))];
     const fromTrash = entries.some((entry) => entry.trash);
@@ -170,7 +173,7 @@ export function createPaneMutations(ctx: PaneMutationContext) {
           [...coreState.selectedPaths].filter((p) => !deletedPaths.has(p))
         );
       }
-      if (!error) dialogStore.cancelDelete(session);
+      if (!error && request) ctx.deleteRequest?.close(request);
       if (!fromTrash) {
         forgetOpenHistory(removed);
         await navigateAwayIfNeeded(deletedPaths);
@@ -180,7 +183,7 @@ export function createPaneMutations(ctx: PaneMutationContext) {
     // Items on a volume without a usable trash were left untouched: the error
     // says why, and they are offered for confirmed permanent deletion (#1550).
     const noTrash = batch.data.trashUnavailable;
-    if (noTrash && origin.current()) dialogStore.startDelete(entries.filter((entry) => noTrash.includes(entry.path)), true);
+    if (noTrash && origin.current()) ctx.deleteRequest?.open(entries.filter((entry) => noTrash.includes(entry.path)), true);
     return error;
   }
 

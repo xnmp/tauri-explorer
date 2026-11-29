@@ -357,8 +357,7 @@ describe("deferred delete ownership", () => {
         secondVictim.path,
       ]);
       expect([...explorer.selectedPaths]).toEqual([current.path]);
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntry?.path).toBe(secondVictim.path);
+      expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([secondVictim.path]);
       expect(changes).toEqual([["/A", "trash://"]]);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([victim.path], false);
       expect(history.port.push).not.toHaveBeenCalled();
@@ -388,8 +387,7 @@ describe("deferred delete ownership", () => {
       request.resolve({ ok: true, data: { succeeded: [victim.path], failed: [] } });
       expect(await pending).toBeNull();
 
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntry?.path).toBe(other.path);
+      expect(surviving.deleteRequest?.entries.map(({ path }) => path)).toEqual([other.path]);
       expect(changes).toEqual([["/A", "trash://"]]);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([victim.path], false);
       expect(history.port.push).not.toHaveBeenCalled();
@@ -411,8 +409,7 @@ describe("deferred delete ownership", () => {
     request.resolve({ ok: true, data: { succeeded: [externalTarget.path], failed: [] } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isDeleteOpen).toBe(true);
-    expect(dialogStore.deletingEntry?.path).toBe(dialogTarget.path);
+    expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([dialogTarget.path]);
     expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([externalTarget.path], false);
     expect(history.port.push).not.toHaveBeenCalled();
   });
@@ -546,8 +543,7 @@ describe("bulk trash receipts", () => {
       expect(error).toContain("Permission denied");
       expect(explorer.displayEntries).toEqual([failed]);
       expect([...explorer.selectedPaths]).toEqual([failed.path]);
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntries.map(({ path }) => path)).toEqual([
+      expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([
         removed.path,
         failed.path,
       ]);
@@ -586,14 +582,13 @@ describe("volumes without a usable trash (#1550)", () => {
       [local.path, drive.path, denied.path],
       false,
     );
-    expect(dialogStore.isDeleteOpen).toBe(true);
-    expect(dialogStore.isPermanentDelete).toBe(true);
-    expect(dialogStore.deletingEntries.map(({ path }) => path)).toEqual([drive.path]);
+    expect(explorer.deleteRequest?.permanent).toBe(true);
+    expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([drive.path]);
 
     mocks.deleteEntries.mockResolvedValueOnce({ ok: true, data: { succeeded: [drive.path], failed: [] } });
     expect(await explorer.confirmDelete()).toBeNull();
     expect(mocks.deleteEntries).toHaveBeenLastCalledWith([drive.path], true);
-    expect(dialogStore.isDeleteOpen).toBe(false);
+    expect(explorer.deleteRequest).toBeNull();
   });
 
   it("asks before deleting permanently even when trash confirmation is disabled", async () => {
@@ -611,8 +606,7 @@ describe("volumes without a usable trash (#1550)", () => {
       await explorer.startDelete(drive);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([drive.path], false);
       expect(errors).toHaveBeenCalledWith(expect.stringContaining("Trash unavailable"));
-      expect(dialogStore.isPermanentDelete).toBe(true);
-      expect(dialogStore.deletingEntries).toEqual([drive]);
+      expect(explorer.deleteRequest).toEqual({ entries: [drive], permanent: true });
       expect(explorer.displayEntries).toEqual([drive]);
     } finally {
       errors.mockRestore();
@@ -628,6 +622,44 @@ describe("volumes without a usable trash (#1550)", () => {
     const explorer = explorerAt("/A", [denied]);
 
     expect(await explorer.confirmDelete([denied], false)).toContain("Permission denied");
-    expect(dialogStore.isDeleteOpen).toBe(false);
+    expect(explorer.deleteRequest).toBeNull();
+  });
+});
+
+describe("pane-owned delete confirmation (#1956)", () => {
+  it("opens only in the pane that asked, so a retained hidden tab never shows it", async () => {
+    const victim = entry("victim.txt", "/A");
+    const active = explorerAt("/A", [victim]);
+    const hiddenTab = explorerAt("/A", [victim]);
+
+    await active.startDelete(victim);
+
+    expect(active.deleteRequest).toEqual({ entries: [victim], permanent: false });
+    expect(hiddenTab.deleteRequest).toBeNull();
+  });
+
+  it("does not gate window input until a dialog surface is actually mounted", async () => {
+    const victim = entry("victim.txt", "/A");
+    const explorer = explorerAt("/A", [victim]);
+
+    await explorer.startDelete(victim);
+
+    // An unrendered request must never soft-lock every shortcut: input is
+    // gated by the mounted Modal registering with modal ownership.
+    expect(dialogStore.hasModalOpen).toBe(false);
+  });
+
+  it("cancels only its own pane's request", async () => {
+    const first = entry("first.txt", "/A");
+    const second = entry("second.txt", "/B");
+    const left = explorerAt("/A", [first]);
+    const right = explorerAt("/B", [second]);
+    await left.startDelete(first);
+    await right.startDelete(second);
+
+    right.cancelDelete();
+
+    expect(right.deleteRequest).toBeNull();
+    expect(left.deleteRequest?.entries).toEqual([first]);
   });
 });

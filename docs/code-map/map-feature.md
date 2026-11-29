@@ -589,7 +589,7 @@ backend for E2E/browser).
 
 - `state/owned-registry.ts` — invocation identity and duplicate policy shared by command, menu, dialog and filesystem contributions.
 - `state/ordered-registry.ts` — plugin-list-position ordering over owned registrations for menu items and settings sections.
-- `state/modal-ownership.svelte.ts` — contributed dialogs and shared Modal participate in the same input gate as built-in dialogs.
+- `state/modal-ownership.svelte.ts` — contributed dialogs and shared Modal participate in the same input gate as built-in dialogs. Window ownership counts only available surfaces: `Modal` is unavailable while its tab is hidden (`state/tab-visibility-context.ts`, #1959).
 
 - `plugins/registry.svelte.ts` — `pluginRegistry` owns activation, retry and shutdown completion; context retirement precedes reentrant hooks
 - `plugins/api.ts` — `Plugin`/`PluginContext` contract (storage, jobs, toast, settings, selection-aware inspector, and auto-disposed workspace file-change notifications)

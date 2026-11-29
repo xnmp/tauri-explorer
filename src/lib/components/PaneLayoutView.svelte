@@ -13,10 +13,12 @@
   import { usePaneCreationMotion } from "$lib/composables/use-pane-creation-motion.svelte";
   import { usePaneCanvasSize } from "$lib/composables/use-pane-canvas-size.svelte";
   import { layoutStore } from "$lib/state/layout.svelte";
+  import { setTabShown } from "$lib/state/tab-visibility-context";
 
   const { node, geometry, minima, dividers, shown }: {
     node: PaneNode; geometry?: PaneGeometry; minima?: ReadonlyMap<string, PaneSize>; dividers: PaneDividers; shown: boolean;
   } = $props();
+  setTabShown(() => shown);
   let canvas = $state<HTMLElement>();
   const size = usePaneCanvasSize(() => canvas);
   const layout = $derived(panePresentation(node, size.current, layoutStore.paneDividerSize, minima, windowTabsManager.isPaneReady));
@@ -31,7 +33,7 @@
       style:--pane-content-hold-x={motion.heldWidth(pane.id)}>
       {#if explorer}
         {#key explorer}
-          <ExplorerPane paneId={pane.id} {explorer} {shown} />
+          <ExplorerPane paneId={pane.id} {explorer} />
         {/key}
       {:else}
         <div class="pane-restoring" aria-busy="true">Restoring panes…</div>

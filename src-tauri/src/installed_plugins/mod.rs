@@ -394,7 +394,7 @@ fn upgrade_package(path: &Path) -> Result<package::Installed, AppError> {
 }
 
 enum InstallOutcome {
-    Installed(package::Installed),
+    Installed(Box<package::Installed>),
     Queued,
 }
 
@@ -418,7 +418,7 @@ fn install_offline(path: &Path) -> Result<InstallOutcome, AppError> {
             }
             bootstrap_profile(&profile)?;
         }
-        upgrade_package(path).map(InstallOutcome::Installed)
+        upgrade_package(path).map(|installed| InstallOutcome::Installed(Box::new(installed)))
     })();
     shutdown();
     result

@@ -3,7 +3,7 @@
  * unified Translucency setting is on (macOS and Windows), drives the Floating Islands coverage variables inline.
  */
 import { test, expect, type Page } from "./fixtures";
-import { HOME_URL, applySettingsAndReload, pressShortcut, seedSettings, waitForEntries } from "./helpers";
+import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries } from "./helpers";
 
 test.describe("Translucency Opacity (#1735)", () => {
   async function open(page: Page, { platform = "MacIntel", translucency = true, theme = "dark", extra = {} } = {}) {
@@ -140,6 +140,29 @@ test.describe("Translucency Opacity (#1735)", () => {
   });
 
   test.describe("Windows (acrylic)", () => {
+    test("enabling translucency in Settings explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32", translucency: false });
+      await openSettings(page);
+      await page.getByPlaceholder("Filter settings...").fill("translucency");
+      await page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle").click();
+
+      const toast = page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." });
+      await expect(toast).toBeVisible();
+      await expect(toast).toHaveCSS("opacity", "1");
+      await expect(slider(page)).toBeVisible();
+      await expect(page.locator("html")).not.toHaveAttribute("data-material");
+    });
+
+    test("disabling translucency from the command palette explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32" });
+      await runPaletteCommand(page, "Toggle Translucency");
+
+      await expect(page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      await openSettings(page);
+      await expect(slider(page)).toHaveCount(0);
+    });
+
     test("material, transparent body, coverage vars and the slider match macOS", async ({ page }) => {
       await open(page, { platform: "Win32" });
       const html = page.locator("html");

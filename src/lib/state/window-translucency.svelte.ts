@@ -21,6 +21,7 @@ import {
   type TranslucencyMaterial,
 } from "$lib/domain/translucency";
 import { settingsStore } from "./settings.svelte";
+import { toastStore } from "./toast.svelte";
 
 type MaterialWindow = Window & { __TRANSLUCENCY_MATERIAL__?: unknown; __WINDOW_MATERIAL__?: unknown };
 const page = typeof window === "undefined" ? undefined : (window as MaterialWindow);
@@ -53,4 +54,9 @@ export function settleWindowMaterial(): void {
 /** The material a window created now gets (none while the setting is off). */
 export function newWindowMaterial(): TranslucencyMaterial | null {
   return activeMaterial(availableMaterial, settingsStore.translucency);
+}
+
+export function toggleTranslucency(): void {
+  settingsStore.update({ translucency: !settingsStore.translucency });
+  if (isWindows) toastStore.show("Translucency changes apply to new windows.");
 }

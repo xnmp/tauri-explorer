@@ -61,8 +61,8 @@ policy declines them, so enabling them later needs no release-format change.
   it with the bundles and signatures. The script verifies every signature against
   `plugins.updater.pubkey` first: tauri-cli only warns when the signing secret
   does not match the embedded key, and such a release would be rejected by
-  every install. A release marked GitHub "Latest" also uploads it as
-  `latest.json` (see "Version reset" below). The next step copies it to the
+  every install. Every release also uploads the v1.28.2 bridge's own manifest
+  as `latest.json` (see "Version reset" below). The next step copies it to the
   `update-channel` release.
 - Installed apps fetch
   `https://github.com/xnmp/tauri-explorer/releases/download/update-channel/latest-alpha.json`
@@ -83,12 +83,16 @@ API for the notice). Three rules keep every install moving:
   (0.0–0.27, then 1.0–1.28, then 0.28 onwards in version order, a pre-release
   before its release). It is the updater's `version_comparator` and the
   notice's comparison. `scripts/update-channel.mjs` mirrors it.
-- **GitHub "Latest" stays on the bridge.** v1.28.2 is the first release with
-  that order. Only a release that every 1.x install sees as newer in plain
-  version order becomes "Latest" and publishes `latest.json`: the bridge, and
-  later only 1.29 or above. Every 0.x release is published with
-  `--latest=false`. An old install, self-updating or notify-only, therefore
-  always finds the bridge, and the bridge moves on to the 0.28 line.
+- **Every release carries the bridge manifest.** v1.28.2 is the first release
+  with that order. Every release is GitHub "Latest" (#1972; until then 0.x
+  releases were `--latest=false` and the repo page named v1.28.2) and uploads
+  v1.28.2's own signed `latest.json`, unchanged, as its `latest.json`.
+  `release.yml` downloads it from the bridge and refuses it unless
+  `scripts/update-channel.mjs bridge` confirms version 1.28.2 and every
+  platform served from the v1.28.2 release. An old self-updating install
+  therefore always finds the bridge, and the bridge moves on to the 0.28
+  line. An old notify-only install (deb, rpm) compares the API's 0.x
+  `tag_name` in plain order and shows no notice; it updates by hand.
 - **The update channel.** The `update-channel` prerelease is never "Latest". Its
   `latest-alpha.json` always describes the newest release. The bridge and
   every later build read only that file. `release.yml` checks it before
@@ -101,9 +105,10 @@ create step skips a release that is already published, and the check
 accepts the channel's own version again. `--clobber` deletes the old asset
 first, so until that re-run, installs find no manifest and offer nothing.
 
-Because "Latest" stays on 1.28.2, links meant for new users must point at the
-releases list or the channel, not `releases/latest` (README, website,
-`arch_install.sh`).
+Links meant for new users point at the releases list or the channel, not
+`releases/latest` (README, website, `arch_install.sh`): the channel is what
+the release job verifies, and `releases/latest` serves the bridge's
+`latest.json`, not the newest release's manifest.
 
 Package managers need an epoch for the lower number. From 0.28.0 the
 `PKGBUILD` and RPM carry `epoch=1`. Tauri cannot set a Debian epoch, so

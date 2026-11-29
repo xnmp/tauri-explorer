@@ -76,8 +76,8 @@
   // The renaming row stays mounted while scrolled away, as in List and Tiles:
   // its editor owns the edit, and unmounting it would orphan the draft (#1960).
   const renamePins = $derived.by(() => {
-    const path = explorer.renameRequest?.entry.path;
-    const index = path === undefined ? -1 : listItems.findIndex((row) => row.kind === "entry" && row.entry.path === path);
+    const target = explorer.renameIndex;
+    const index = target < 0 ? -1 : listItems.findIndex((row) => row.kind === "entry" && row.entryIndex === target);
     return index >= 0 ? [index] : [];
   });
 

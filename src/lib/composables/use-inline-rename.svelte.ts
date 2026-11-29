@@ -51,8 +51,7 @@ export function useInlineRename(getExplorer: () => ExplorerInstance, getRequest:
     if (isOpen(request)) getExplorer().cancelRename();
   }
 
-  async function confirmRename(currentName: string): Promise<boolean> {
-    const request = getRequest();
+  async function confirmRename(currentName: string, request = getRequest()): Promise<boolean> {
     if (!request || request.submitting) return false;
     const trimmed = request.draft.trim();
     if (!trimmed) {
@@ -150,15 +149,29 @@ export function useInlineRename(getExplorer: () => ExplorerInstance, getRequest:
     return false;
   }
 
-  function handleRenameBlur(currentName: string) {
+  /** Leaving the box: commit a changed draft, else cancel. */
+  function leave(request: RenameRequest, currentName: string) {
+    const trimmed = request.draft.trim();
+    if (trimmed && wireRename(currentName, trimmed)) void confirmRename(currentName, request);
+    else close(request);
+  }
+
+  /**
+   * The box lost focus (`input`), or the user pointed outside it (no input).
+   * Removing a focused element blurs it, so an editor unmounting with its row
+   * (scrolled out of a virtual window, view mode switched) reports a blur that
+   * is not the user leaving: the request and draft must stay open for the
+   * remounted editor (#1960). Removal is synchronous within the render flush,
+   * so the blur is judged once that flush has finished.
+   */
+  function handleRenameBlur(currentName: string, input?: Element | null) {
     const request = getRequest();
     if (!request) return;
-    const trimmed = request.draft.trim();
-    if (trimmed && wireRename(currentName, trimmed)) {
-      void confirmRename(currentName);
-    } else {
-      cancelRename();
-    }
+    if (!input) { leave(request, currentName); return; }
+    queueMicrotask(() => {
+      if (!input.isConnected || !isOpen(request) || document.activeElement === input) return;
+      leave(request, currentName);
+    });
   }
 
   return {

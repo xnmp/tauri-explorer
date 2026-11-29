@@ -91,3 +91,16 @@ it("another entry leaving the listing does not touch the rename", async () => {
 
   expect(pane.renameRequest).toBe(request);
 });
+
+it("the renamed row's listing index follows the entry through a refresh", async () => {
+  const pane = create([notes, other, folder]);
+  await settle();
+  expect(pane.renameIndex).toBe(-1);
+  pane.startRename(other);
+  expect(pane.displayEntries[pane.renameIndex]?.path).toBe(other.path);
+
+  // A new entry sorted before it shifts its index; the pin must follow.
+  listings["/r"] = [entry("/r/aaa.txt"), notes, other, folder];
+  await pane.refresh({ silent: true }); await settle();
+  expect(pane.displayEntries[pane.renameIndex]?.path).toBe(other.path);
+});

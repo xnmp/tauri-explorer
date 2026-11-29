@@ -47,8 +47,26 @@ export class RenameRequest {
   }
 }
 
+/**
+ * Which listed occurrence of `path` is renamed: the cursor's when it lists
+ * that path (a lineage merge can list a path twice, and F2 acts on the
+ * cursor), else the first. -1 when the path is not listed.
+ */
+export function renameOccurrence(entries: readonly FileEntry[], path: string, cursorIndex: number): number {
+  if (entries[cursorIndex]?.path === path) return cursorIndex;
+  return entries.findIndex((entry) => entry.path === path);
+}
+
+export interface RenameListing {
+  entries(): readonly FileEntry[];
+  cursorIndex(): number;
+}
+
 export interface RenameRequestState {
   readonly current: RenameRequest | null;
+  /** The listing index whose row owns the open request, or -1 (not listed:
+   *  a Miller ancestor column, or no request). Views pin that row. */
+  readonly index: number;
   open(entry: FileEntry): RenameRequest;
   /** Close `request` (default: the open one) only if it is still open. */
   close(request?: RenameRequest | null): void;
@@ -57,10 +75,12 @@ export interface RenameRequestState {
   closeIfUnlisted(before: readonly FileEntry[], after: readonly FileEntry[]): void;
 }
 
-export function createRenameRequestState(): RenameRequestState {
+export function createRenameRequestState(listing?: RenameListing): RenameRequestState {
   let current = $state.raw<RenameRequest | null>(null);
+  const index = $derived(current && listing ? renameOccurrence(listing.entries(), current.entry.path, listing.cursorIndex()) : -1);
   return {
     get current() { return current; },
+    get index() { return index; },
     open(entry) {
       current = new RenameRequest(entry);
       return current;

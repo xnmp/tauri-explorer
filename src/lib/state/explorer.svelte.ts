@@ -149,7 +149,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   }
 
   let creationSession = $state.raw<{ kind: "folder" | "file" } | null>(null); // inline new folder/file row
-  const renameRequest = createRenameRequestState(); // inline rename editor (#1960)
+  const renameRequest = createRenameRequestState({ entries: () => displayEntries, cursorIndex: () => cursorIndex }); // inline rename (#1960)
 
   // True when the current path lives on a removable drive that has been
   // ejected/unplugged. Set by ExplorerPane, which watches the drives store.
@@ -1317,7 +1317,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     startPermanentDelete: paneDelete.startPermanent,
     // This pane's own requests (#1956, #1960), read by its DeleteDialog and its rows' editors.
     get deleteRequest() { return deleteRequest.current; }, cancelDelete: () => deleteRequest.close(),
-    get renameRequest() { return renameRequest.current; }, cancelRename: () => renameRequest.close(),
+    get renameRequest() { return renameRequest.current; }, get renameIndex() { return renameRequest.index; }, cancelRename: () => renameRequest.close(),
     // Context menu
     openContextMenu,
     get contextMenuOwner() {

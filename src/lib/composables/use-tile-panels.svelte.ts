@@ -324,9 +324,9 @@ export function useTilePanels(deps: TilePanelsDeps) {
     const { start, end } = panelRows(box, spec.contentRows, model.tile.rowHeight, panelScrollTop(path));
     const offsets: number[] = [];
     for (let i = start * spec.cols; i < Math.min(tilePanelItemCount(spec), end * spec.cols); i++) offsets.push(i);
-    const renaming = explorer().renameRequest?.entry.path;
-    if (renaming) {
-      const pinned = (spec.slots ?? spec.entries).findIndex(index => typeof index === "number" && explorer().displayEntries[index]?.path === renaming);
+    const renaming = explorer().renameIndex;
+    if (renaming >= 0) {
+      const pinned = (spec.slots ?? spec.entries).findIndex(index => index === renaming);
       if (pinned >= 0 && !offsets.includes(pinned)) offsets.push(pinned);
     }
     return offsets.sort((a, b) => a - b);
@@ -508,8 +508,18 @@ export function useTilePanels(deps: TilePanelsDeps) {
   // ---- Hover -------------------------------------------------------------------------
   let hot = $state<string | null>(null);
 
+  /** The outer grid row (group) holding the renaming entry, whether it sits
+   *  in the grid or inside an open panel: kept mounted while scrolled away,
+   *  since its editor owns the edit (#1960). Panels pin the tile itself. */
+  const renamePins = $derived.by(() => {
+    const index = explorer().renameIndex;
+    const group = index < 0 ? undefined : model.location[index]?.group;
+    return group === undefined ? [] : [group];
+  });
+
   return {
     get model() { return model; },
+    get renamePins() { return renamePins; },
     /** The geometry on screen: the model's, or a motion frame. */
     get geometry() { return geometry; },
     get offsets() { return offsets; },

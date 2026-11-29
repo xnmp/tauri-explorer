@@ -9,7 +9,7 @@
  * gating every shortcut.
  */
 import { test, expect, type Page } from "./fixtures";
-import { VIEW_MODES, switchViewMode, waitForEntries } from "./helpers";
+import { VIEW_MODES, seedSettings, switchViewMode, waitForEntries } from "./helpers";
 import type { MockControl } from "../src/lib/api/mock-control";
 
 const DOCUMENTS = "/home/user/Documents";
@@ -70,48 +70,128 @@ for (const viewMode of VIEW_MODES) {
   });
 }
 
-test.describe("rename in a long Details listing", () => {
-  const FOLDER = "/home/many";
-  const NAMES = Array.from({ length: 400 }, (_, i) => `file-${String(i).padStart(3, "0")}.txt`);
+const FOLDER = "/home/many";
+const NAMES = Array.from({ length: 800 }, (_, i) => `file-${String(i).padStart(3, "0")}.txt`);
 
-  test.beforeEach(async ({ page }) => {
-    await page.addInitScript(({ folder, names }) => {
-      const control = ((window as unknown as { __mockControl?: MockControl }).__mockControl ??= {});
-      control.directoryEntries = (path) => path === folder ? names.map((name) => ({
-        name, path: `${folder}/${name}`, kind: "file" as const, size: 10, modified: "2026-01-01T00:00:00Z",
-      })) : [];
-    }, { folder: FOLDER, names: NAMES });
+/** A long folder, served only for FOLDER; classic = Folder Peek off. */
+async function longFolder(page: Page, classic = false) {
+  if (classic) await seedSettings(page, { folderPeek: false });
+  await page.addInitScript(({ folder, names }) => {
+    const control = ((window as unknown as { __mockControl?: MockControl }).__mockControl ??= {});
+    control.directoryEntries = (path) => path === folder ? names.map((name) => ({
+      name, path: `${folder}/${name}`, kind: "file" as const, size: 10, modified: "2026-01-01T00:00:00Z",
+    })) : [];
+  }, { folder: FOLDER, names: NAMES });
+}
+
+/** Open `folder` in `viewMode`, F2 `name` and type a draft over its stem. */
+async function startDraft(page: Page, viewMode: string, folder = FOLDER, name = "file-000.txt") {
+  await page.goto(`/?path=${folder}&viewMode=${viewMode}`);
+  await waitForEntries(page);
+  await entry(shownTab(page), name).click();
+  await page.keyboard.press("F2");
+  const box = shownTab(page).locator(".rename-input");
+  await expect(box).toBeFocused();
+  await page.keyboard.type("draft-name");
+  await expect(box).toHaveValue(`draft-name${name.slice(name.lastIndexOf("."))}`);
+  return box;
+}
+
+const committedDraft = (page: Page) => shownTab(page).locator(".entry-item .entry-name", { hasText: "draft-name" });
+
+// Every renderer virtualizes differently: Details, List columns (peek),
+// classic List, Tile panels (peek) and classic Tiles.
+const SCROLL_VARIANTS = [
+  { name: "details", viewMode: "details", classic: false, renderer: ".details-view" },
+  { name: "list", viewMode: "list", classic: false, renderer: ".list-view .list-entry" },
+  { name: "list-classic", viewMode: "list", classic: true, renderer: ".list-view .list-scroller" },
+  { name: "tiles", viewMode: "tiles", classic: false, renderer: ".tile-panels-view" },
+  { name: "tiles-classic", viewMode: "tiles", classic: true, renderer: ".tiles-view:not(.tile-panels-view)" },
+] as const;
+
+for (const { name, viewMode, classic, renderer } of SCROLL_VARIANTS) {
+  test(`[${name}] scrolling the renaming row far away and back keeps the edit`, async ({ page }) => {
+    await longFolder(page, classic);
+    const box = await startDraft(page, viewMode);
+    await expect(shownTab(page).locator(renderer).first()).toBeVisible();
+
+    // Far away: the window shows the end of the folder, not its start.
+    await shownTab(page).locator(".file-list").first().hover();
+    await page.mouse.wheel(30000, 30000);
+    await expect(entry(shownTab(page), "file-799.txt")).toBeVisible();
+    await expect(entry(shownTab(page), "file-050.txt")).toHaveCount(0);
+    // The edit is still live: keys typed while away reach the box.
+    await expect(box).toBeFocused();
+    await page.keyboard.type("-x");
+
+    await page.mouse.wheel(-30000, -30000);
+    await expect(entry(shownTab(page), "file-001.txt")).toBeVisible();
+    await expect(box).toHaveValue("draft-name-x.txt");
+    await expect(box).toBeFocused();
+    // Nothing was committed or cancelled behind the user's back.
+    await expect(committedDraft(page)).toHaveCount(0);
+  });
+}
+
+test.describe("rename editor lifetime and keys", () => {
+
+  test("switching view mode mid-rename resumes the same edit", async ({ page }) => {
+    const box = await startDraft(page, "details", DOCUMENTS, "notes.md");
+    await page.evaluate(async () => {
+      const modulePath = "/src/lib/state/window-tabs.svelte.ts";
+      const { windowTabsManager } = await import(/* @vite-ignore */ modulePath);
+      windowTabsManager.getActiveExplorer().setViewMode("list");
+    });
+    await expect(shownTab(page).locator(".details-view")).toHaveCount(0);
+    await expect(box).toHaveValue("draft-name.md");
+    await expect(box).toBeFocused();
+    await expect(committedDraft(page)).toHaveCount(0);
+    // Leaving the box now (Escape) cancels, so the original name stays.
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    await expect(entry(shownTab(page), "notes.md")).toBeVisible();
   });
 
-  /** F2 on the first file, type a draft, then wheel its row far out of view. */
-  async function renameThenScrollAway(page: Page) {
+  test("the focused rename box keeps window shortcuts; once it commits they work", async ({ page }) => {
+    const box = await startDraft(page, "details", DOCUMENTS, "notes.md");
+    const tabs = page.locator(".tab");
+    await expect(tabs).toHaveCount(1);
+
+    for (const shortcut of ["Control+t", "Control+w", "Control+Tab", "Control+Shift+P"]) {
+      await page.keyboard.press(shortcut);
+      await expect(tabs).toHaveCount(1);
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue("draft-name.md");
+    }
+    await expect(page.locator(".command-palette-dialog")).toHaveCount(0);
+
+    // Click away: the rename commits, and the window owns its keys again.
+    await entry(shownTab(page), "budget.xlsx").click();
+    await expect(box).toHaveCount(0);
+    await expect(committedDraft(page)).toHaveText("draft-name.md");
+    await page.keyboard.press("Control+t");
+    await expect(tabs).toHaveCount(2);
+  });
+
+  test("a rename with no focused editor blocks nothing", async ({ page }) => {
+    await longFolder(page);
     await page.goto(`/?path=${FOLDER}`);
     await waitForEntries(page);
-    await entry(shownTab(page), "file-000.txt").click();
-    await page.keyboard.press("F2");
-    const box = shownTab(page).locator(".rename-input");
-    await expect(box).toBeFocused();
-    await page.keyboard.type("draft-name");
-    await expect(box).toHaveValue("draft-name.txt");
-    await shownTab(page).locator(".details-view .virtual-viewport").hover();
-    await page.mouse.wheel(0, 8000);
-    // Its neighbour has left the virtual window.
-    await expect(entry(shownTab(page), "file-001.txt")).toHaveCount(0);
-    return box;
-  }
+    await page.evaluate(async () => {
+      const modulePath = "/src/lib/state/window-tabs.svelte.ts";
+      const { windowTabsManager } = await import(/* @vite-ignore */ modulePath);
+      (window as unknown as { __firstExplorer: unknown }).__firstExplorer = windowTabsManager.getActiveExplorer();
+    });
+    await page.keyboard.press("Control+t");
+    await expect(page.locator(".tab")).toHaveCount(2);
+    // The first tab, now hidden, opens a rename that no focused box shows.
+    await page.evaluate(() => {
+      const explorer = (window as unknown as { __firstExplorer: { startRename(entry: unknown): void; displayEntries: unknown[] } }).__firstExplorer;
+      explorer.startRename(explorer.displayEntries[0]);
+    });
 
-  test("scrolling the renaming row away and back keeps its draft", async ({ page }) => {
-    const box = await renameThenScrollAway(page);
-
-    await page.mouse.wheel(0, -8000);
-    await expect(entry(shownTab(page), "file-001.txt")).toBeVisible();
-    await expect(box).toHaveValue("draft-name.txt");
-    await expect(box).toBeFocused();
-  });
-
-  test("while the renaming row is scrolled away, window shortcuts still work", async ({ page }) => {
-    await renameThenScrollAway(page);
-
+    await page.keyboard.press("Control+t");
+    await expect(page.locator(".tab")).toHaveCount(3);
     await page.keyboard.press("Control+Shift+P");
     await expect(page.locator(".command-palette-dialog")).toBeVisible();
   });

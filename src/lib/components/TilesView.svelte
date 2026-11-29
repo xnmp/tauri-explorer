@@ -101,7 +101,7 @@
           {:else}
           <EntryCell column={col + 1} class="tile-item" index={row.startIndex + col - grid.sentinelOffset} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
             <TileVisual {entry} {layout} videoUnavailable={thumbs.has(entry.path)} onvideounavailable={() => thumbs.mark(entry.path)}>
-              {#snippet name()}<EntryName {entry} {explorer} variant="tiles" />{/snippet}
+              {#snippet name()}<EntryName {entry} index={row.startIndex + col - grid.sentinelOffset} {explorer} variant="tiles" />{/snippet}
             </TileVisual>
             <GitStatusBadge entryName={entry.name} />
           </EntryCell>

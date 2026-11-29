@@ -27,17 +27,22 @@
     directory?: string;
     /** Tint the name by its Git status (#1852); off where no status chip is shown (Miller columns). */
     gitTint?: boolean;
+    /** The row's listing index, where it has one: with a path listed twice
+     *  (lineage), only the occurrence the rename targets may claim it. */
+    index?: number;
   }
 
-  let { entry, explorer, variant, bold = false, label, tooltip, directory, gitTint = true }: Props = $props();
+  let { entry, explorer, variant, bold = false, label, tooltip, directory, gitTint = true, index }: Props = $props();
 
   const git = useEntryGitStatus(() => entry.name, () => directory);
 
   // This row's identity as an editor. The pane's rename request (#1960) is
-  // matched by path, and a path can be listed more than once (lineage, peek);
-  // only the row that claims the request shows the box.
+  // matched by path, and a path can be listed more than once (lineage, peek):
+  // the targeted occurrence (`explorer.renameIndex`, the cursor's) claims it;
+  // rows without an index (Miller columns) fall back to first to mount.
   const editor = {};
-  const targeted = $derived(explorer.renameRequest?.entry.path === entry.path ? explorer.renameRequest : null);
+  const occurrence = $derived(index === undefined || explorer.renameIndex < 0 || explorer.renameIndex === index);
+  const targeted = $derived(explorer.renameRequest?.entry.path === entry.path && occurrence ? explorer.renameRequest : null);
   const owned = $derived(targeted?.admits(editor) ? targeted : null);
   const isRenaming = $derived(owned !== null);
   $effect(() => {
@@ -208,12 +213,13 @@
         spellcheck="false"
         class="rename-input tile-rename"
         data-region="entry-name"
+        data-rename-field
         class:error={!!rename.renameError}
         bind:value={rename.editedName}
         bind:this={rename.renameInputRef}
         oninput={autoSizeRename}
         onkeydown={onRenameKeydown}
-        onblur={() => rename.handleRenameBlur(entry.name)}
+        onblur={(e) => rename.handleRenameBlur(entry.name, e.currentTarget)}
         onclick={(e) => e.stopPropagation()}
         ondblclick={(e) => e.stopPropagation()}
         readonly={rename.submittingRename}
@@ -248,12 +254,13 @@
         type="text"
         class="rename-input rename-row"
         data-region="entry-name"
+        data-rename-field
         class:error={!!rename.renameError}
         bind:value={rename.editedName}
         bind:this={rename.renameInputRef}
         oninput={autoSizeRename}
         onkeydown={onRenameKeydown}
-        onblur={() => rename.handleRenameBlur(entry.name)}
+        onblur={(e) => rename.handleRenameBlur(entry.name, e.currentTarget)}
         onclick={(e) => e.stopPropagation()}
         ondblclick={(e) => e.stopPropagation()}
         readonly={rename.submittingRename}

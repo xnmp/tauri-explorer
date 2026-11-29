@@ -42,8 +42,9 @@ export function useRowGridView(deps: RowGridViewDeps) {
   // The row holding the renaming entry stays mounted while scrolled away:
   // its editor owns the edit (#1960).
   const renamePins = $derived.by(() => {
-    const path = getExplorer().renameRequest?.entry.path;
-    const index = path === undefined ? -1 : rows.findIndex((row) => row.items.some((entry) => entry.path === path));
+    const target = getExplorer().renameIndex;
+    const item = target < 0 ? -1 : target + sentinelOffset;
+    const index = item < 0 ? -1 : rows.findIndex((row) => item >= row.startIndex && item < row.startIndex + row.items.length);
     return index >= 0 ? [index] : [];
   });
 

@@ -100,7 +100,7 @@
             <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined}>
               {#if thumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
             </span>
-            <span data-drag-name><EntryName {entry} {explorer} variant="list" /></span>
+            <span data-drag-name><EntryName {entry} index={row.startIndex + col - grid.sentinelOffset} {explorer} variant="list" /></span>
             <GitStatusBadge entryName={entry.name} />
           </EntryCell>
           {/if}

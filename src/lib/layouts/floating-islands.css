@@ -324,8 +324,10 @@
   background: var(--islands-surface);
 }
 
+/* The container keeps the islands' radius: it scrolls, so it clips, and a
+   square clip would leave the outer panes' shadows as a wedge outside their
+   rounded corners (#1944). */
 :root[data-layout-base="floating-islands"] [data-region="panes"][data-split] {
-  border-radius: 0;
   background: transparent;
   border: none;
   box-shadow: none;

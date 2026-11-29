@@ -37,11 +37,9 @@ import { nextRemovableRoot } from "$lib/domain/drives";
   interface Props {
     paneId: PaneId;
     explorer: ExplorerInstance;
-    /** False while this pane's tab is retained but hidden (#1173). */
-    shown?: boolean;
   }
 
-  let { paneId, explorer, shown = true }: Props = $props();
+  let { paneId, explorer }: Props = $props();
   // PaneLayoutView keys this component by the explorer instance. Capture the
   // resource for the entire mount, including cleanup after the parent removes
   // its registry entry (when a reactive prop lookup can already be undefined).
@@ -434,7 +432,7 @@ import { nextRemovableRoot } from "$lib/domain/drives";
   </div>
   <div class="pane-dialog-slot" use:dialogSlot></div>
   {#if paneExplorer}
-    <DeleteDialog explorer={paneExplorer} {shown} />
+    <DeleteDialog explorer={paneExplorer} />
   {/if}
 </section>
 

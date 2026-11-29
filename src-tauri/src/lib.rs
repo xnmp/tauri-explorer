@@ -395,7 +395,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             native_file_drag::on_window_event(window, event);
             window_launch::on_window_event(window, event);
             if matches!(event, tauri::WindowEvent::Focused(true)) {
-                installed_plugins::notify_pending_errors(window);
+                installed_plugins::notify_pending_install_notices(window);
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 ai::cancel_caller(&format!("settings:{}", window.label()));
@@ -632,7 +632,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             file_picker::pick_file,
             installed_plugins::list_installed_plugins,
             installed_plugins::install_plugin,
-            installed_plugins::take_pending_plugin_install_errors,
+            installed_plugins::take_pending_plugin_install_notices,
             window_launch::take_window_launch_requests,
             installed_plugins::uninstall_plugin,
             installed_plugins::set_plugin_package_enabled,

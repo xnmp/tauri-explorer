@@ -28,10 +28,10 @@ fn publish(root: &Path) {
     .unwrap();
 }
 fn pending_errors() -> Vec<String> {
-    PENDING_INSTALL_ERRORS
+    PENDING_INSTALL_NOTICES
         .lock()
         .unwrap_or_else(|cause| cause.into_inner())
-        .clone()
+        .errors.clone()
 }
 fn serves(id: &str) -> bool {
     match backend::ensure(id).and_then(|broker| broker.call("ping", json!({}))) {

@@ -13,10 +13,10 @@ const pane = ".pane-tree:not(.retained)";
 const rows = (page: Page, name: string) => page.locator(`${pane} .entry-item[data-path="${P(name)}"]`);
 const LINEAGE = { "c.png": ["A.png"], "d.png": ["A.png"], "m.png": ["A.png", "B.png"] };
 
-async function start(page: Page, mode: "details" | "list" | "tiles" = "details", options: { delay?: number; carets?: boolean } = {}) {
+async function start(page: Page, mode: "details" | "list" | "tiles" = "details", options: { delay?: number; carets?: boolean; pending?: Record<string, string[]>; empty?: boolean } = {}) {
   await page.goto(HOME_URL);
   await waitForEntries(page);
-  await page.evaluate(async ({ root, lineage, mode, delay, carets }) => {
+  await page.evaluate(async ({ root, lineage, mode, delay, carets, pending, empty }) => {
     if (carets !== null) {
       const { settingsStore } = await import("/src/lib/state/settings.svelte.ts");
       settingsStore.update({ folderPeekCarets: carets });
@@ -24,14 +24,14 @@ async function start(page: Page, mode: "details" | "list" | "tiles" = "details",
     const { mockFiles } = await import("/src/lib/api/mock-fixtures.ts");
     const at = Date.UTC(2026, 0, 1);
     const file = (name: string, size = 4096) => ({ name, path: `${root}/${name}`, kind: "file" as const, size, modified: new Date(at).toISOString() });
-    mockFiles[root] = ["A.png", "B.png", "c.png", "d.png", "m.png", "notes.txt"].map(name => file(name));
+    mockFiles[root] = empty ? [] : ["A.png", "B.png", "c.png", "d.png", "m.png", "notes.txt"].map(name => file(name));
     const provider = await import("/src/test-support/lineage-provider.ts");
-    provider.install(root, lineage, { delay });
+    provider.install(root, lineage, { delay, pending });
     const { windowTabsManager } = await import("/src/lib/state/window-tabs.svelte.ts");
     const explorer = windowTabsManager.getActiveExplorer()!;
     explorer.setViewMode(mode);
     await explorer.navigateTo(root, { autoEnterSingleSubdir: false });
-  }, { root, lineage: LINEAGE, mode, delay: options.delay ?? 0, carets: options.carets ?? null });
+  }, { root, lineage: LINEAGE, mode, delay: options.delay ?? 0, carets: options.carets ?? null, pending: options.pending, empty: options.empty ?? false });
 }
 
 async function explorerCall(page: Page, method: "selectWithEdits" | "collapseAllPeeks") {
@@ -320,5 +320,38 @@ for (const mode of ["details", "list"] as const) {
 
     await parent.getByRole("button", { name: "Collapse A.png", exact: true }).click();
     await expect(rows(page, "c.png")).toHaveCount(0);
+  });
+}
+
+for (const mode of ["details", "list", "tiles"] as const) {
+  test(`shows pending outputs with Save and Delete without selecting temp files in ${mode}`, async ({ page }) => {
+    await start(page, mode, { carets: true, pending: { "draft.png": ["A.png"], "discard.png": [] } });
+    const draft = page.locator('[data-lineage-pending="draft.png"]');
+    const discard = page.locator('[data-lineage-pending="discard.png"]');
+    await expect(draft).toHaveCount(0);
+    await expect(discard).toContainText("Unsaved");
+    await rows(page, "A.png").getByRole("button", { name: "Expand A.png", exact: true }).click();
+    await expect(draft).toBeVisible();
+    await rows(page, "A.png").click();
+    await draft.click({ button: "right" });
+    await expect(rows(page, "A.png")).toHaveClass(/selected/);
+    await expect(page.locator('.entry-item[data-path="/managed/draft.png"]')).toHaveCount(0);
+    if (captureEvidence && mode === "details") {
+      await page.locator(`${pane} .file-list`).screenshot({ path: "screenshots/feat/plugin-restart-queue/pending-lineage.png" });
+    }
+    await draft.getByRole("button", { name: "Save image permanently" }).click();
+    await expect(draft).toHaveCount(0);
+    await expect(rows(page, "draft.png")).toBeVisible();
+    await discard.getByRole("button", { name: "Delete unsaved image" }).press("Space");
+    await expect(discard).toHaveCount(0);
+    await expect(rows(page, "discard.png")).toHaveCount(0);
+  });
+
+  test(`shows a generation in an otherwise empty folder in ${mode}`, async ({ page }) => {
+    await start(page, mode, { empty: true, pending: { "draft.png": [] } });
+    const draft = page.locator('[data-lineage-pending="draft.png"]');
+    await expect(draft).toContainText("Unsaved");
+    await draft.getByRole("button", { name: "Delete unsaved image" }).click();
+    await expect(page.getByText("This folder is empty")).toBeVisible();
   });
 }

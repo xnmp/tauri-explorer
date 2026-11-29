@@ -5,10 +5,14 @@
  * `changed` like a provider whose index updated.
  */
 import { entryLineageRegistry } from "$lib/plugins/entry-lineage-registry.svelte";
-import type { LineageParent } from "$lib/domain/entry-lineage";
+import { mockFiles } from "$lib/api/mock-fixtures";
+import { windowTabsManager } from "$lib/state/window-tabs.svelte";
+import PendingLineageFixture from "./PendingLineageFixture.svelte";
+import type { LineageParent, LineagePendingOutput } from "$lib/domain/entry-lineage";
 
 let parents = new Map<string, LineageParent[]>();
 let revision = 0;
+let pending: LineagePendingOutput[] = [];
 let directory = "";
 let loadDelay = 0;
 /** File name → provider text (`EntryLineage.labels`, #1449); null sends no labels. */
@@ -18,22 +22,28 @@ const listeners = new Set<() => void>();
 let dispose: (() => void) | null = null;
 
 /** Child file → parent file names (entries) or `{ external }` labels, all in `dir`. */
-export function install(dir: string, lineage: Record<string, (string | { external: string; key: string })[]>, options: { delay?: number; labels?: Labels } = {}): void {
+export function install(dir: string, lineage: Record<string, (string | { external: string; key: string })[]>, options: { delay?: number; labels?: Labels; pending?: Record<string, string[]> } = {}): void {
   directory = dir;
   loadDelay = options.delay ?? 0;
   labels = options.labels ?? null;
   parents = toMap(lineage);
+  pending = Object.entries(options.pending ?? {}).map(([name, sources]) => ({
+    id: name, title: name, thumbnailPath: `/managed/${name}`,
+    parents: sources.map(source => ({ kind: "entry", path: `${dir}/${source}` })),
+  }));
   revision++;
   dispose?.();
   dispose = entryLineageRegistry.register("e2e", {
     id: "e2e.lineage",
     title: "Traces",
     available: path => path === directory,
+    ...(options.pending && { pendingOutput: PendingLineageFixture }),
     async load(path, signal) {
       if (loadDelay) await new Promise(resolve => setTimeout(resolve, loadDelay));
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       const own = path === directory;
       return {
+        pendingOutputs: own ? pending : undefined,
         revision: String(revision), parents: own ? new Map(parents) : new Map(),
         ...(own && labels ? { labels: new Map(Object.entries(labels).map(([name, text]) => [`${directory}/${name}`, text])) } : {}),
       };
@@ -45,6 +55,18 @@ export function install(dir: string, lineage: Record<string, (string | { externa
 /** Replace the lineage and notify subscribers, as a provider's `changed` does. */
 export function update(lineage: Record<string, (string | { external: string; key: string })[]>): void {
   parents = toMap(lineage);
+  revision++;
+  for (const changed of [...listeners]) changed();
+}
+
+export async function completePending(output: LineagePendingOutput, save: boolean): Promise<void> {
+  pending = pending.filter(item => item.id !== output.id);
+  if (save) {
+    const path = `${directory}/${output.title}`;
+    mockFiles[directory].push({ name: output.title, path, kind: "file", size: 4096, modified: new Date(0).toISOString() });
+    parents.set(path, [...output.parents]);
+    await windowTabsManager.getActiveExplorer()?.refresh({ silent: true });
+  }
   revision++;
   for (const changed of [...listeners]) changed();
 }

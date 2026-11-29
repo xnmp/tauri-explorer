@@ -4,7 +4,8 @@
  * grouping (`domain/entry-lineage.ts`); a contribution only answers which
  * folders have lineage and loads the parent relation.
  */
-import type { EntryLineage } from "$lib/domain/entry-lineage";
+import type { Component } from "svelte";
+import type { EntryLineage, LineagePendingOutput } from "$lib/domain/entry-lineage";
 import { isFileViewId } from "$lib/domain/file-view-id";
 import { createOrderedRegistry } from "$lib/state/ordered-registry";
 
@@ -19,6 +20,8 @@ export interface EntryLineageContribution {
   available(directory: string): boolean | "pending";
   /** Lineage for the directory's files. Reject or abort on signal. */
   load(directory: string, signal: AbortSignal): Promise<EntryLineage>;
+  /** Renders the plugin's temporary output and its actions, outside file selection. */
+  pendingOutput?: Component<{ output: LineagePendingOutput; layout: "row" | "tile" }>;
   /** Call `changed` whenever load() would now return a different revision. Returns an unsubscribe. */
   subscribe?(directory: string, changed: () => void): () => void;
 }

@@ -603,7 +603,10 @@ export function createPluginContext(
     },
     registerEntryLineage(contribution: EntryLineageContribution): void {
       ownedId("Entry lineage", contribution?.id);
-      track(entryLineageRegistry.register(pluginId, contribution, order));
+      track(entryLineageRegistry.register(pluginId, {
+        ...contribution,
+        ...(contribution.pendingOutput && { pendingOutput: ownedComponent(contribution.pendingOutput) }),
+      }, order));
     },
     registerPreviewInfo(section: PreviewInfoContribution): void {
       track(previewInfoRegistry.register(pluginId, { ...section, component: ownedComponent(section.component) }, order));

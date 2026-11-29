@@ -70,7 +70,8 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
     if (!current) return null;
     const listing = inputs.listing();
     const visible = held.size ? listing.filter(entry => !held.has(entry.path)) : listing;
-    return projectLineage(visible, current.lineage, inputs.windows);
+    const lineage = active?.pendingOutput ? current.lineage : { ...current.lineage, pendingOutputs: undefined };
+    return projectLineage(visible, lineage, inputs.windows);
   });
 
   /** Per-file prompt text (#1449), independent of grouping (a name filter keeps it). */
@@ -181,6 +182,7 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
     /** The provider's prompt labels for this folder, or null (none supplied, or Show off). */
     get labels() { return labels; },
     /** The grouping for the current listing, or null (no lineage here, or not loaded). */
+    get pendingOutput() { return active?.pendingOutput; },
     get projection() { return projection; },
   };
 }

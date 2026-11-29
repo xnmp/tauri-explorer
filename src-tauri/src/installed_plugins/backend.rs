@@ -237,7 +237,6 @@ pub(super) fn initialize(app: AppHandle) {
     let _ = APP.set(app);
 }
 /// The host handle, for workers that start after initialization (#1528).
-#[cfg(target_os = "linux")]
 pub(super) fn app() -> Option<AppHandle> {
     APP.get().cloned()
 }

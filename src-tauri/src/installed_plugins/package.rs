@@ -13,7 +13,7 @@ use std::{
 /// sections and Preview targets; SDK 1 packages keep working unchanged.
 pub(super) const SDK_VERSIONS: std::ops::RangeInclusive<u32> = 1..=3;
 pub(super) const SVELTE_VERSION: &str = "5.56.3";
-const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
+pub(super) const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_PAYLOAD: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -90,7 +90,7 @@ fn invalid(message: impl Into<String>) -> AppError {
     AppError::Other(message.into())
 }
 
-fn open_regular(path: &Path) -> std::io::Result<File> {
+pub(super) fn open_regular(path: &Path) -> std::io::Result<File> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(std::io::Error::new(

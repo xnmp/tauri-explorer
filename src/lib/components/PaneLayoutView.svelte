@@ -92,12 +92,14 @@
     overflow: clip;
   }
 
+  /* No overflow clip: the pane clips its own content, and creation motion
+     clips frames with clip-path. A frame-sized clip cut a layout's rounded
+     island shadow into a square wedge at each corner (#1944). */
   .pane-frame {
     position: absolute;
     display: flex;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
   }
 
   .pane-restoring {

@@ -8,9 +8,9 @@
 //! update channel's manifest powers the notify-only notice.
 //!
 //! Both read the `update-channel` release's `latest-alpha.json`, never
-//! `releases/latest`: GitHub's "Latest" stays on the highest plain version
-//! (v1.28.2) so 1.x installs, which compare plain versions, still find the
-//! bridge release after the reset to the 0.28 alpha line (#1783).
+//! `releases/latest`: there every release serves the v1.28.2 bridge's
+//! `latest.json`, so 1.x installs, which compare plain versions, still find
+//! the bridge release after the reset to the 0.28 alpha line (#1783, #1972).
 
 mod eligibility;
 mod release_order;

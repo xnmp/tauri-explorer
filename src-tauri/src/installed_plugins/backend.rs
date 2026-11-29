@@ -1596,7 +1596,10 @@ impl Broker {
             }
             match method {
                 "event" => {
-                    let app = self.app.as_ref().ok_or_else(|| error("Plugin host is not interactive"))?;
+                    let app = self
+                        .app
+                        .as_ref()
+                        .ok_or_else(|| error("Plugin host is not interactive"))?;
                     let name = frame["params"]["name"]
                         .as_str()
                         .ok_or_else(|| error("Invalid plugin event"))?;

@@ -1166,11 +1166,10 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     isEntryLineageShown: lineage.isShown,
     /** Turns "Show <title>" on or off for this pane. */
     setEntryLineageShown: lineage.setShown,
-    /** Contribution ids this pane turned off (persisted with the pane). */
-    get lineageHidden() { return lineage.hidden; },
+    get lineageHidden() { return lineage.hidden; }, // Contribution ids this pane turned off (persisted with the pane)
     get lineageLabels() { return lineage.labels; }, // Prompt column and lineage-child labels (#1449), or null
+    get lineagePendingOutput() { return lineage.pendingOutput; }, // The provider's pending-output row component, if any
     /** Grouping is shown (a provider's lineage applies and no filter suspends it). */
-    get lineagePendingOutput() { return lineage.pendingOutput; },
     get lineageGrouped() { return lineageGrouping !== null; },
     /** First paint waits (bounded) for this folder's lineage. */
     get lineageHolding() { return lineage.holding; },

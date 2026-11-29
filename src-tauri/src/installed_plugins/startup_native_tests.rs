@@ -31,7 +31,8 @@ fn pending_errors() -> Vec<String> {
     PENDING_INSTALL_NOTICES
         .lock()
         .unwrap_or_else(|cause| cause.into_inner())
-        .errors.clone()
+        .errors
+        .clone()
 }
 fn serves(id: &str) -> bool {
     match backend::ensure(id).and_then(|broker| broker.call("ping", json!({}))) {

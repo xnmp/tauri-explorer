@@ -15,6 +15,8 @@ All notable changes to Tauri Explorer.
   past runs (#1952).
 - A "Reload App" command in the command palette reloads the window and keeps
   its tabs (#1965).
+- New tabs and split panes keep the Miller columns of the pane they were
+  opened from (#1964).
 
 ### Fixed
 

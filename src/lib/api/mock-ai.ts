@@ -7,6 +7,8 @@ import { createMockAiPresentation } from "./mock-ai-presentation";
 import { getMockControl } from "./mock-control";
 import { createMockTextConnections } from "./mock-text-connections";
 import type { CommandHandler } from "./mock-dispatch";
+import { mockFiles } from "./mock-fixtures";
+import type { AgentDescription } from "$lib/domain/ai-agent";
 
 const mockAiPresentation = () => getMockControl().nativeAiPresentation ??= createMockAiPresentation((name, value) => {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(name, { detail: value }));
@@ -18,6 +20,67 @@ function mockTextDescription() {
   const configuration = mockTextConnections.read();
   const available = configuration.enabled && !getMockControl().aiTextUnavailable;
   return { version: 1, enabled: configuration.enabled, available, configurationRevision: configuration.revision, ...(available ? {} : { error: { code: "disabled", message: "Text generation is disabled" } }) };
+}
+
+const MOCK_AGENT_MODELS = ["haiku", "sonnet", "opus"];
+
+/** Mirrors native `ai_agent_describe` for a Claude Code connection (#1884). */
+function mockAgentDescription(): AgentDescription {
+  const text = mockTextDescription();
+  const available = text.available && !getMockControl().aiAgentUnavailable;
+  return {
+    version: 1 as const, enabled: text.enabled, available, configurationRevision: text.configurationRevision,
+    models: available ? MOCK_AGENT_MODELS : [], maxTimeoutMs: 300_000, maxConcurrent: 2,
+    ...(available
+      ? { defaultModel: MOCK_AGENT_MODELS[0], readScope: "folder" as const, isolation: "Mock folder agent: reads only the folder." }
+      : { error: { code: "unsupported", message: "Folder agent jobs need a Claude Code CLI or Codex CLI connection; HTTP connections cannot read files" } }),
+  };
+}
+
+/** Pending mock agent jobs by request ID, so `ai_agent_cancel` can end them. */
+const mockAgentJobs = new Map<string, () => void>();
+
+const extensionCaps = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : "NONE";
+};
+
+/** Deterministic stand-in for a folder agent: a JSON object mapping each file
+ *  to its extension in capitals ("NONE" without one). An AI column prompt
+ *  (#1886, `buildFolderPrompt`: "Property: …", then a JSON array of names)
+ *  is answered for exactly the names it lists; anything else for the files of
+ *  the mock folder. */
+function mockAgentReply(folder: string, input: string): string {
+  if (input.startsWith("Property: ")) {
+    try {
+      const names = JSON.parse(input.slice(input.lastIndexOf("\n") + 1)) as unknown;
+      if (Array.isArray(names)) return JSON.stringify(Object.fromEntries(names.filter((name): name is string => typeof name === "string").map((name) => [name, extensionCaps(name)])));
+    } catch { /* fall through to the folder answer */ }
+  }
+  const files = (mockFiles[folder] ?? []).filter((entry) => entry.kind === "file");
+  return JSON.stringify(Object.fromEntries(files.map((entry) => [entry.name, extensionCaps(entry.name)])));
+}
+
+async function mockAgentRun(args: Record<string, unknown>) {
+  const description = mockAgentDescription();
+  if (!description.available) throw description.error;
+  const folder = String(args.folder ?? "");
+  if (!folder.startsWith("/") || /^[a-z][a-z0-9+.-]+:\/\//i.test(folder)) {
+    throw { code: "invalid_request", message: "Agent folder must be an absolute path" };
+  }
+  const model = typeof args.model === "string" ? args.model : MOCK_AGENT_MODELS[0];
+  if (!MOCK_AGENT_MODELS.includes(model)) throw { code: "invalid_request", message: "Model is not offered for agent jobs on this connection; use one that describe lists" };
+  const control = getMockControl();
+  const requestId = String(args.requestId);
+  if (control.aiAgentDelayMs) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { mockAgentJobs.delete(requestId); resolve(); }, control.aiAgentDelayMs);
+      mockAgentJobs.set(requestId, () => { clearTimeout(timer); mockAgentJobs.delete(requestId); reject({ code: "cancelled", message: "Text request was cancelled" }); });
+    });
+  }
+  const request = { folder, instructions: String(args.instructions ?? ""), input: String(args.input ?? ""), model };
+  const text = control.aiAgentReply ? control.aiAgentReply(request) : mockAgentReply(folder, request.input);
+  return { text, model, usage: { inputTokens: request.instructions.length + request.input.length, outputTokens: text.length } };
 }
 
 const MOCK_FILTER_STOPWORDS = new Set(["the", "and", "all", "any", "from", "with", "that", "show", "only", "files", "file", "items", "folder", "folders", "last", "days"]);
@@ -55,6 +118,9 @@ export const aiCommands: Record<string, CommandHandler> = {
     return { text: reply ? reply(text) : mockAiFilterReply(text), context: mockTextConnections.context() };
   },
   ai_text_cancel: () => true,
+  ai_agent_describe: () => mockAgentDescription(),
+  ai_agent_run: (args) => mockAgentRun(args),
+  ai_agent_cancel: ({ requestId }) => { const cancel = mockAgentJobs.get(String(requestId)); cancel?.(); return true; },
 
   start_nano_banana_job: () => 1,
 

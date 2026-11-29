@@ -144,9 +144,9 @@ fi
 # Depends on curl and jq; without them the release path reports why it cannot
 # run and the source-build confirmation takes over.
 #
-# GitHub's "Latest" release stays on the 1.x bridge (v1.28.2), so it no longer
-# names the newest release. The updater channel manifest does; the tag API then
-# supplies that release's asset digests.
+# The updater channel manifest names the newest release (releases/latest's
+# latest.json is the 1.x bridge's, #1783); the tag API then supplies that
+# release's asset digests.
 RELEASE_CHANNEL=https://github.com/xnmp/tauri-explorer/releases/download/update-channel/latest-alpha.json
 RELEASE_TAG_API=https://api.github.com/repos/xnmp/tauri-explorer/releases/tags
 RELEASE_STAGE="$SCRIPT_DIR/.arch-build/release"

@@ -339,7 +339,7 @@ export const systemCommands: Record<string, CommandHandler> = {
 
   open_in_terminal: () => {},
   list_installed_plugins: () => structuredClone(getMockControl().installedPlugins ?? []),
-  take_pending_plugin_install_errors: () => [],
+  take_pending_plugin_install_notices: () => ({ errors: [], installed: [] }),
   take_window_launch_requests: () => [],
   pick_file: (args) => ((args.options as { mode?: string; filename?: string } | undefined)?.mode === "save" ? `/home/user/Downloads/${(args.options as { filename?: string }).filename}` : null),
   save_file_copy: (args) => { (getMockControl().savedVideoCopies ??= []).push({ source: String(args.source), destination: String(args.destination) }); },

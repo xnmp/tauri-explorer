@@ -167,17 +167,15 @@
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-/* The divider is the gap between cards, not a drawn line or a tinted strip,
-   even while hovered or dragged; the base rules key both on the split
-   direction and drag state, so only !important outranks them here. Its grip
-   shows only while the pointer is over the gap or the split is being
-   dragged (#1854). */
-:root [data-region="split-divider"] {
-  border-color: transparent !important;
-  background: transparent !important;
+/* The divider is the gap between cards, not a drawn line (its ::before,
+   #1925), even while hovered or dragged. Its grip shows only while the
+   pointer is over the gap or the split is being dragged (#1854). */
+:root [data-region="split-divider"]::before {
+  display: none;
 }
 
 :root [data-region="split-grip"] {
+  display: block;
   opacity: 0;
 }
 
@@ -269,21 +267,9 @@
   box-shadow: none;
 }
 
-/* Thin scrollbars: a 4px thumb in an 8px gutter, so it sits a few pixels in
-   from the card edge, kept clear of the rounded corners and with no track. */
-:root ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
-  border: 2px solid transparent;
-  border-radius: 4px;
-  background-clip: padding-box;
-}
-
-:root ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-primary) 38%, transparent);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-
+/* Scrollbars keep the app's thumb and its --scrollbar-* colour tokens
+   (#1920); the layout only insets the track so the thumb stays clear of the
+   cards' rounded corners. */
 :root ::-webkit-scrollbar-track:vertical {
   margin: var(--layout-gap) 0;
 }

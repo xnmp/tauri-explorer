@@ -237,7 +237,6 @@ pub(super) fn initialize(app: AppHandle) {
     let _ = APP.set(app);
 }
 /// The host handle, for workers that start after initialization (#1528).
-#[cfg(target_os = "linux")]
 pub(super) fn app() -> Option<AppHandle> {
     APP.get().cloned()
 }
@@ -268,7 +267,7 @@ pub(super) struct Broker {
     package_id: String,
     installed: package::Installed,
     validation_only: bool,
-    app: AppHandle,
+    app: Option<AppHandle>,
     child: Mutex<Child>,
     input: Mutex<Option<Inputs>>,
     alive: AtomicBool,
@@ -1229,10 +1228,12 @@ impl Broker {
             })
             .unwrap_or(false);
         let status = crate::service_state::receipt::for_consumer(status, supports);
-        let _ = self.app.emit(
-            "image-generation:operation-changed",
-            json!({"consumerPackageId":consumer,"status":status}),
-        );
+        if let Some(app) = &self.app {
+            let _ = app.emit(
+                "image-generation:operation-changed",
+                json!({"consumerPackageId":consumer,"status":status}),
+            );
+        }
     }
     fn activate(&self) -> Result<(), AppError> {
         let _action = if self.package_id == "xnmp.trace-explorer" {
@@ -1515,9 +1516,8 @@ impl Broker {
         // Teardown does not borrow the writer thread or its pipe. A worker
         // that stopped reading stdin cannot keep either callers or shutdown.
 
-        if recovery.is_some() {
+        if let (Some(recovery), Some(app)) = (recovery, self.app.clone()) {
             let package_id = self.package_id.clone();
-            let app = self.app.clone();
             let reason = reason.to_owned();
             // Query durable acceptance after reconciliation. Never replay jobs.start:
             // losing a transport reply must not repeat a paid provider request.
@@ -1596,6 +1596,10 @@ impl Broker {
             }
             match method {
                 "event" => {
+                    let app = self
+                        .app
+                        .as_ref()
+                        .ok_or_else(|| error("Plugin host is not interactive"))?;
                     let name = frame["params"]["name"]
                         .as_str()
                         .ok_or_else(|| error("Invalid plugin event"))?;
@@ -1682,16 +1686,14 @@ impl Broker {
                         }) {
                             return Err(error("Invalid image profile identity"));
                         }
-                        return self
-                            .app
+                        return app
                             .emit(
                                 name,
                                 json!({"documentRevision":revision,"affectedProfileIds":affected}),
                             )
                             .map_err(|cause| error(cause.to_string()));
                     }
-                    self.app
-                        .emit(name, payload)
+                    app.emit(name, payload)
                         .map_err(|cause| error(cause.to_string()))?;
                 }
                 "host.process.run" => {
@@ -2233,10 +2235,10 @@ fn schedule_image_migration() {
                 code: error.code.into(),
                 message: error.message,
             })?;
-            crate::config_watch::emit_config_file_changed(&trace.app, "plugin.openai-image.json");
-            let _ = trace
-                .app
-                .emit("ai:image-migration-changed", json!({"state":"complete"}));
+            if let Some(app) = &trace.app {
+                crate::config_watch::emit_config_file_changed(app, "plugin.openai-image.json");
+                let _ = app.emit("ai:image-migration-changed", json!({"state":"complete"}));
+            }
             Ok(())
         })();
         if let Err(error) = result {
@@ -2639,10 +2641,10 @@ fn start_broker(
         return Err(error("Plugin host is shutting down"));
     }
     let id = installed.manifest.id.as_str();
-    let app = APP
-        .get()
-        .ok_or_else(|| error("Plugin host is not initialized"))?
-        .clone();
+    let app = APP.get().cloned();
+    if app.is_none() && !validation_only {
+        return Err(error("Plugin host is not initialized"));
+    }
     let binary = package::backend_path(&root()?, &installed)?;
     let mut command = Command::new(binary);
     command

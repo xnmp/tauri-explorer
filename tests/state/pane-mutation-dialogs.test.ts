@@ -278,8 +278,7 @@ describe("deferred rename dialog ownership", () => {
     request.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isRenameOpen).toBe(true);
-    expect(dialogStore.renamingEntry?.path).toBe(second.path);
+    expect(explorer.renameRequest?.entry.path).toBe(second.path);
     expect(history.port.push).not.toHaveBeenCalled();
   });
 
@@ -298,8 +297,7 @@ describe("deferred rename dialog ownership", () => {
     request.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isRenameOpen).toBe(true);
-    expect(dialogStore.renamingEntry?.modified).toBe(reopened.modified);
+    expect(explorer.renameRequest?.entry.modified).toBe(reopened.modified);
     expect(history.port.push).not.toHaveBeenCalled();
   });
 
@@ -325,7 +323,7 @@ describe("deferred rename dialog ownership", () => {
     expect(explorer.focusedEntry?.path).toBe(renamed.path);
     expect(history.port.push).not.toHaveBeenCalled();
     expect(rekeyPath).toHaveBeenCalledWith(original.path, renamed.path, null);
-    expect(dialogStore.isRenameOpen).toBe(false);
+    expect(explorer.renameRequest).toBeNull();
   });
 });
 
@@ -357,8 +355,7 @@ describe("deferred delete ownership", () => {
         secondVictim.path,
       ]);
       expect([...explorer.selectedPaths]).toEqual([current.path]);
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntry?.path).toBe(secondVictim.path);
+      expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([secondVictim.path]);
       expect(changes).toEqual([["/A", "trash://"]]);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([victim.path], false);
       expect(history.port.push).not.toHaveBeenCalled();
@@ -388,8 +385,7 @@ describe("deferred delete ownership", () => {
       request.resolve({ ok: true, data: { succeeded: [victim.path], failed: [] } });
       expect(await pending).toBeNull();
 
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntry?.path).toBe(other.path);
+      expect(surviving.deleteRequest?.entries.map(({ path }) => path)).toEqual([other.path]);
       expect(changes).toEqual([["/A", "trash://"]]);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([victim.path], false);
       expect(history.port.push).not.toHaveBeenCalled();
@@ -411,8 +407,7 @@ describe("deferred delete ownership", () => {
     request.resolve({ ok: true, data: { succeeded: [externalTarget.path], failed: [] } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isDeleteOpen).toBe(true);
-    expect(dialogStore.deletingEntry?.path).toBe(dialogTarget.path);
+    expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([dialogTarget.path]);
     expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([externalTarget.path], false);
     expect(history.port.push).not.toHaveBeenCalled();
   });
@@ -546,8 +541,7 @@ describe("bulk trash receipts", () => {
       expect(error).toContain("Permission denied");
       expect(explorer.displayEntries).toEqual([failed]);
       expect([...explorer.selectedPaths]).toEqual([failed.path]);
-      expect(dialogStore.isDeleteOpen).toBe(true);
-      expect(dialogStore.deletingEntries.map(({ path }) => path)).toEqual([
+      expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([
         removed.path,
         failed.path,
       ]);
@@ -586,14 +580,13 @@ describe("volumes without a usable trash (#1550)", () => {
       [local.path, drive.path, denied.path],
       false,
     );
-    expect(dialogStore.isDeleteOpen).toBe(true);
-    expect(dialogStore.isPermanentDelete).toBe(true);
-    expect(dialogStore.deletingEntries.map(({ path }) => path)).toEqual([drive.path]);
+    expect(explorer.deleteRequest?.permanent).toBe(true);
+    expect(explorer.deleteRequest?.entries.map(({ path }) => path)).toEqual([drive.path]);
 
     mocks.deleteEntries.mockResolvedValueOnce({ ok: true, data: { succeeded: [drive.path], failed: [] } });
     expect(await explorer.confirmDelete()).toBeNull();
     expect(mocks.deleteEntries).toHaveBeenLastCalledWith([drive.path], true);
-    expect(dialogStore.isDeleteOpen).toBe(false);
+    expect(explorer.deleteRequest).toBeNull();
   });
 
   it("asks before deleting permanently even when trash confirmation is disabled", async () => {
@@ -611,8 +604,7 @@ describe("volumes without a usable trash (#1550)", () => {
       await explorer.startDelete(drive);
       expect(mocks.deleteEntries).toHaveBeenCalledExactlyOnceWith([drive.path], false);
       expect(errors).toHaveBeenCalledWith(expect.stringContaining("Trash unavailable"));
-      expect(dialogStore.isPermanentDelete).toBe(true);
-      expect(dialogStore.deletingEntries).toEqual([drive]);
+      expect(explorer.deleteRequest).toEqual({ entries: [drive], permanent: true });
       expect(explorer.displayEntries).toEqual([drive]);
     } finally {
       errors.mockRestore();
@@ -628,6 +620,128 @@ describe("volumes without a usable trash (#1550)", () => {
     const explorer = explorerAt("/A", [denied]);
 
     expect(await explorer.confirmDelete([denied], false)).toContain("Permission denied");
-    expect(dialogStore.isDeleteOpen).toBe(false);
+    expect(explorer.deleteRequest).toBeNull();
+  });
+});
+
+describe("pane-owned delete confirmation (#1956)", () => {
+  it("opens only in the pane that asked, so a retained hidden tab never shows it", async () => {
+    const victim = entry("victim.txt", "/A");
+    const active = explorerAt("/A", [victim]);
+    const hiddenTab = explorerAt("/A", [victim]);
+
+    await active.startDelete(victim);
+
+    expect(active.deleteRequest).toEqual({ entries: [victim], permanent: false });
+    expect(hiddenTab.deleteRequest).toBeNull();
+  });
+
+  it("does not gate window input until a dialog surface is actually mounted", async () => {
+    const victim = entry("victim.txt", "/A");
+    const explorer = explorerAt("/A", [victim]);
+
+    await explorer.startDelete(victim);
+
+    // An unrendered request must never soft-lock every shortcut: input is
+    // gated by the mounted Modal registering with modal ownership.
+    expect(dialogStore.hasModalOpen).toBe(false);
+  });
+
+  it("cancels only its own pane's request", async () => {
+    const first = entry("first.txt", "/A");
+    const second = entry("second.txt", "/B");
+    const left = explorerAt("/A", [first]);
+    const right = explorerAt("/B", [second]);
+    await left.startDelete(first);
+    await right.startDelete(second);
+
+    right.cancelDelete();
+
+    expect(right.deleteRequest).toBeNull();
+    expect(left.deleteRequest?.entries).toEqual([first]);
+  });
+});
+
+describe("pane-owned inline rename (#1960)", () => {
+  it("opens only in the pane that asked, even when another pane lists the same folder", () => {
+    const notes = entry("notes.md", "/A");
+    const left = explorerAt("/A", [notes]);
+    const right = explorerAt("/A", [notes]);
+
+    left.startRename(notes);
+
+    expect(left.renameRequest?.entry.path).toBe(notes.path);
+    expect(right.renameRequest).toBeNull();
+  });
+
+  it("does not gate window input: the mounted editor is an ordinary text field", () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+
+    explorer.startRename(notes);
+
+    expect(dialogStore.hasModalOpen).toBe(false);
+    expect(dialogStore.isPaneBlocked("pane-1")).toBe(false);
+  });
+
+  it("starts with the display name as its draft and keeps the draft across editors", () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+    const request = explorer.renameRequest!;
+    expect(request.draft).toBe("notes.md");
+
+    const firstRow = {}, duplicateRow = {}, remountedRow = {};
+    expect(request.claim(firstRow)).toBe(true);
+    // A second row listing the same path cannot show a competing box.
+    expect(request.claim(duplicateRow)).toBe(false);
+    expect(request.admits(duplicateRow)).toBe(false);
+    request.draft = "typed-name.md";
+
+    // The owning row unmounts (scrolled away, view switched) and remounts.
+    request.release(firstRow);
+    expect(request.claim(remountedRow)).toBe(true);
+    expect(explorer.renameRequest).toBe(request);
+    expect(explorer.renameRequest?.draft).toBe("typed-name.md");
+  });
+
+  it("is cancelled when its pane navigates", async () => {
+    const notes = entry("notes.md", "/A");
+    mocks.load.current = listing({ "/B": [entry("other.txt", "/B")] });
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+
+    expect(await explorer.navigateTo("/B")).toBe(true);
+
+    expect(explorer.renameRequest).toBeNull();
+  });
+
+  it("is cancelled when its pane is destroyed", async () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+
+    await explorer.destroy();
+
+    expect(explorer.renameRequest).toBeNull();
+  });
+
+  it("a stale completion in one pane never closes another pane's rename of the same file", async () => {
+    const notes = entry("notes.md", "/A");
+    const renamed = entry("renamed.md", "/A");
+    const reply = deferred<ApiResult<FileMutationReceipt>>();
+    mocks.renameEntry.mockReturnValueOnce(reply.promise);
+    const left = explorerAt("/A", [notes]);
+    const right = explorerAt("/A", [notes]);
+
+    left.startRename(notes);
+    const pending = left.rename("renamed.md");
+    right.startRename(notes);
+    const rightRequest = right.renameRequest;
+    reply.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
+    expect(await pending).toBeNull();
+
+    expect(left.renameRequest).toBeNull();
+    expect(right.renameRequest).toBe(rightRequest);
   });
 });

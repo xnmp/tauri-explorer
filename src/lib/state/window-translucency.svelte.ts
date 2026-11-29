@@ -21,6 +21,7 @@ import {
   type TranslucencyMaterial,
 } from "$lib/domain/translucency";
 import { settingsStore } from "./settings.svelte";
+import { toastStore } from "./toast.svelte";
 
 type MaterialWindow = Window & { __TRANSLUCENCY_MATERIAL__?: unknown; __WINDOW_MATERIAL__?: unknown };
 const page = typeof window === "undefined" ? undefined : (window as MaterialWindow);
@@ -86,4 +87,9 @@ export function syncOpaqueBackground(style: Pick<CSSStyleDeclaration, "backgroun
     if (!style.background) style.background = setAsideBackground;
     setAsideBackground = null;
   }
+}
+
+export function toggleTranslucency(): void {
+  settingsStore.update({ translucency: !settingsStore.translucency });
+  if (isWindows) toastStore.show("Translucency changes apply to new windows.");
 }

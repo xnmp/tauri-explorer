@@ -5,7 +5,7 @@
  */
 import { settingsStore, type Settings } from "./settings.svelte";
 import type { Command, CommandCategory } from "./commands.svelte";
-import { availableMaterial } from "./window-translucency.svelte";
+import { availableMaterial, toggleTranslucency } from "./window-translucency.svelte";
 
 
 export interface ToggleSettingMeta {
@@ -55,10 +55,12 @@ export const TOGGLE_SETTINGS: ToggleSettingMeta[] = [
   { key: "tabTitleGitRoot", label: "Toggle Git Repo Root in Tab Title" },
   { key: "integratedTitleBar", label: "Toggle Integrated Title Bar" },
   // Only where the platform has a window material (#1757).
-  { key: "translucency", label: "Toggle Translucency", when: () => availableMaterial !== null },
+  { key: "translucency", label: "Toggle Translucency", when: () => availableMaterial !== null, handler: toggleTranslucency },
   { key: "premiumTheme", label: "Toggle Premium Theme Effects" },
   { key: "terminalFollowsExplorer", label: "Toggle Terminal Follows Explorer" },
   { key: "explorerFollowsTerminal", label: "Toggle Explorer Follows Terminal" },
+  // #1901: the palette counterpart of Settings → Install Updates Automatically.
+  { key: "autoUpdate", label: "Toggle Install Updates Automatically", category: "general" },
 ];
 
 export function generateToggleCommands(): Command[] {

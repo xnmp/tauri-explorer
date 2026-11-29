@@ -430,7 +430,7 @@ test.describe("Layout themes (#1306)", () => {
     expect(scmBox.left - scmPane).toBeGreaterThanOrEqual(6);
   });
 
-  test("Default keeps square, edge-to-edge panels with the split grip always shown (#1854)", async ({ page }) => {
+  test("Default keeps square, edge-to-edge panels with a hairline split divider (#1854, #1925)", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 700 });
     await page.goto(HOME_URL);
     await waitForEntries(page);
@@ -441,9 +441,11 @@ test.describe("Layout themes (#1306)", () => {
     expect(row.left).toBe(list.left);
     expect(await nameCellOffset(page)).toBe(DEFAULT_NAME_CELL_OFFSET);
     await runPaletteCommand(page, "Split Pane Right");
-    const grip = page.locator('[data-region="split-divider"]:visible [data-region="split-grip"]').first();
-    await expect(grip).toBeVisible();
-    expect(Number(await grip.evaluate(el => getComputedStyle(el).opacity))).toBeGreaterThan(0);
+    // The divider draws the shared resize line at rest; the grip is a gutter layout's.
+    const divider = page.locator('[data-region="split-divider"]:visible').first();
+    await expect(divider).toBeVisible();
+    expect(await divider.evaluate(el => getComputedStyle(el, "::before").width)).toBe("1px");
+    await expect(divider.locator('[data-region="split-grip"]')).toBeHidden();
   });
 
   test("layout and colour theme change independently", async ({ page }) => {
@@ -571,6 +573,50 @@ test.describe("Layout themes (#1306)", () => {
     await expect(dialog.locator(".layout-theme-select")).toHaveValue("floating-islands");
   });
 
+  test("Floating Islands split panes cast their shadow past a square clip at every corner (#1944)", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await seedSettings(page, { layoutTheme: "floating-islands", theme: "light" });
+    await page.goto(HOME_URL);
+    await waitForEntries(page);
+    await page.keyboard.press("Control+\\");
+    const panes = page.locator('.pane-tree:not(.retained) [data-region="pane"]');
+    await expect(panes).toHaveCount(2);
+    // The creation motion clips frames while it runs; judge the settled layout.
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    const [left, right] = [await panes.nth(0).boundingBox(), await panes.nth(1).boundingBox()];
+    if (!left || !right) throw new Error("split panes have no boxes");
+    const sample = async (points: [number, number][]) => {
+      const shot = (await page.screenshot({ animations: "disabled" })).toString("base64");
+      return page.evaluate(async ({ shot, points }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${shot}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const scale = image.width / innerWidth;
+        return points.map(([x, y]) => {
+          const [r, g, b] = context.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data;
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        });
+      }, { shot, points });
+    };
+    const [gutter, backdrop, outerCorner] = await sample([
+      // In the gutter just right of the left island's straight edge.
+      [left.x + left.width + 1.5, left.y + 200],
+      // The window backdrop beyond the right island, clear of its shadow.
+      [right.x + right.width + 2.5, right.y + 40],
+      // Outside the right island's rounded top-right corner, inside its box.
+      [right.x + right.width - 1.5, right.y + 1.5],
+    ]);
+    // The left island's drop shadow reaches into the gutter: a pane-sized clip
+    // cut it there and left it only in the corner wedges.
+    expect(backdrop - gutter).toBeGreaterThan(10);
+    // The outer corner shows the backdrop, not a square shadow wedge.
+    expect(Math.abs(backdrop - outerCorner)).toBeLessThan(4);
+    await page.screenshot({ path: "screenshots/fix/split-pane-island-corner-clip/islands-split-corners.png", animations: "disabled" });
+  });
+
   test("Hairline Ledger's sidebar markers take the folder colour, not the text's (#1871)", async ({ page }) => {
     await seedSettings(page, { layoutTheme: "hairline-ledger", theme: "dark" });
     // A visited folder is listed under Recent, whose icon has no colour of its own.
@@ -674,6 +720,45 @@ test.describe("Layout themes (#1306)", () => {
       // The name keeps its own colour, readable on the tint.
       expect(rgb(await name.evaluate(el => getComputedStyle(el).color))).toEqual(rgb(unselectedName));
     });
+  }
+
+  // #1891: Floating Islands (what a Windows Mica/Acrylic install migrated to)
+  // had lost the selected tab's accent when its fill went (#1734).
+  for (const layout of ["default", "floating-islands"]) {
+    for (const theme of ["dark", "light"]) {
+      test(`the selected tab carries the accent in ${layout}, ${theme} (#1891)`, async ({ page }) => {
+        await page.setViewportSize({ width: 1100, height: 700 });
+        await seedSettings(page, { layoutTheme: layout, theme });
+        await page.goto(HOME_URL);
+        await waitForEntries(page);
+        await expect(page.locator("html")).toHaveAttribute("data-layout", layout);
+        const tab = '[data-region="tab"][aria-selected="true"]';
+        await expect(page.locator(tab)).toHaveCount(1);
+        const accent = await page.evaluate(() => {
+          const probe = Object.assign(document.createElement("span"), { style: "color: var(--accent)" });
+          document.body.appendChild(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return color;
+        });
+        expect(await css(page, tab, "border-top-style")).toBe("solid");
+        expect(await css(page, tab, "border-top-width")).toBe("2px");
+        expect(rgb(await css(page, tab, "border-top-color"))).toEqual(rgb(accent));
+        // Painted, not just computed: the accent's inner row at the tab's
+        // middle (its outer row may share the outline's top row).
+        const box = await rect(page, tab);
+        const png = (await page.screenshot({ clip: { x: Math.floor(box.left + box.width / 2), y: Math.floor(box.top + 1), width: 1, height: 1 } })).toString("base64");
+        const pixel = await page.evaluate(async (data) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${data}`;
+          await image.decode();
+          const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        }, png);
+        rgb(accent).forEach((channel, i) => expect(Math.abs(channel - pixel[i]), `pixel ${pixel} vs accent ${accent}`).toBeLessThanOrEqual(12));
+      });
+    }
   }
 
   for (const layout of ["default", "hairline-ledger"]) {

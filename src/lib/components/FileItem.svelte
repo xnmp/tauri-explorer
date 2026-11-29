@@ -13,7 +13,6 @@
   import RowThumbnail from "./RowThumbnail.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import { settingsStore } from "$lib/state/settings.svelte";
   import { manualHiddenStore } from "$lib/state/manual-hidden.svelte";
   import { emptyFolderResolver } from "$lib/state/empty-folders.svelte";
@@ -79,7 +78,7 @@
   const pointerDrag = usesPointerDrag ? usePointerDrag({ getExplorer: () => explorer, refreshPanes: () => windowTabsManager.refreshAllPanes() }) : null;
 
   // Check if this entry is being renamed (used for click guards and badge visibility)
-  const isRenaming = $derived(dialogStore.renamingEntry?.path === entry.path);
+  const isRenaming = $derived(explorer.renameRequest?.entry.path === entry.path);
 
   // Clipboard state
   const entryInClipboard = $derived(checkInClipboard(entry));
@@ -217,7 +216,7 @@
     <div class="icon" class:thumbnail={settingsStore.state.rowThumbnails} data-drag-icon style:--file-icon-color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined} aria-hidden="true">
       {#if settingsStore.state.rowThumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
     </div>
-    <span class="name-text" data-drag-name><EntryName {entry} {explorer} directory={parentPath} variant="details" bold={expanded} {label} tooltip={label ? `${entry.name}\n${prompt ?? label}` : undefined} /></span>
+    <span class="name-text" data-drag-name><EntryName {entry} {index} {explorer} directory={parentPath} variant="details" bold={expanded} {label} tooltip={label ? `${entry.name}\n${prompt ?? label}` : undefined} /></span>
     {#if explorer.rowClickOwnsPeek(entry) && !isRenaming}<PeekOpenButton {entry} {explorer} />{/if}
     {#if peek && rowShowsPeekToggle({ caretsShown: carets, isDirectory: entry.kind === "directory", canPeek }) && !isRenaming}<PeekToggleButton {entry} {expanded} {explorer} />{/if}
     <GitStatusBadge directory={parentPath} entryName={entry.name} hideOnRename={isRenaming} />

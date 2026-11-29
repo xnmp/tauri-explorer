@@ -19,7 +19,8 @@ import { affectedBatchPaths, fileBatchError } from "$lib/domain/file-batch-outco
 import type { ExplorerCoreState } from "./types";
 import { broadcastFileChange } from "./file-events";
 import { clipboardStore } from "./clipboard.svelte";
-import { dialogStore } from "./dialogs.svelte";
+import type { DeleteRequestState } from "./delete-request.svelte";
+import type { RenameRequest, RenameRequestState } from "./rename-request.svelte";
 import { frecencyStore } from "./frecency.svelte";
 import { forgetOpenHistory, moveOpenHistory } from "./open-history-access.svelte";
 import { toastStore } from "./toast.svelte";
@@ -42,6 +43,10 @@ export interface PaneMutationContext {
   refreshDirectory?: (parent: string) => void;
   /** Paths that no longer exist; one call per batch (O(n), not O(n²)). */
   removed?: (paths: readonly string[]) => void;
+  /** This pane's delete confirmation (#1956); absent in headless callers. */
+  deleteRequest?: DeleteRequestState;
+  /** This pane's inline rename (#1960); absent in headless callers. */
+  renameRequest?: RenameRequestState;
 }
 
 export function createPaneMutations(ctx: PaneMutationContext) {
@@ -92,12 +97,13 @@ export function createPaneMutations(ctx: PaneMutationContext) {
   const createFolder = (name: string) => createEntry(name, createDirectory);
   const createFile = (name: string) => createEntry(name, createEmptyFile);
 
-  async function rename(newName: string): Promise<string | null> {
+  /** Rename `request`'s entry (default: the pane's open rename) and close
+   *  that exact request, never a newer one opened meanwhile. */
+  async function rename(newName: string, request: RenameRequest | null = ctx.renameRequest?.current ?? null): Promise<string | null> {
     const origin = ctx.capture();
     if (!origin.current()) return "Pane is closed";
-    const session = dialogStore.fileOperationSession;
-    const renamingEntry = dialogStore.renamingEntry;
-    if (!renamingEntry) return "No entry selected for rename";
+    if (!request) return "No entry selected for rename";
+    const renamingEntry = request.entry;
 
     const oldPath = renamingEntry.path;
     const directory = captureDirectory(nativeParentDir(oldPath));
@@ -123,7 +129,7 @@ export function createPaneMutations(ctx: PaneMutationContext) {
         if (renamingEntry.kind === "directory") ctx.removed?.([oldPath]);
       }
       clipboardStore.rekeyPath(oldPath, path, entry);
-      dialogStore.cancelRename(session);
+      ctx.renameRequest?.close(request);
       broadcastFileChange([...new Set([parentDir(oldPath), parentDir(path)])]);
       frecencyStore.pruneNonExistent();
       return null;
@@ -137,15 +143,15 @@ export function createPaneMutations(ctx: PaneMutationContext) {
   ): Promise<string | null> {
     const origin = ctx.capture();
     if (!origin.current()) return "Pane is closed";
-    // Direct actions (including Miller columns) do not own the global dialog.
-    const session = entriesArg === undefined ? dialogStore.fileOperationSession : null;
-    const reduced = operationRoots(entriesArg ?? dialogStore.deletingEntries, isWindows, ctx.operationEntries?.());
+    // Direct actions (including Miller columns) do not own the pane's dialog.
+    const request = entriesArg === undefined ? ctx.deleteRequest?.current ?? null : null;
+    const reduced = operationRoots(entriesArg ?? request?.entries ?? [], isWindows, ctx.operationEntries?.());
     if (!reduced.ok) return reduced.error;
     const entries = reduced.entries;
     // One capture per parent directory, not per entry.
     const directories = new Map([...new Set(entries.map(entry => nativeParentDir(entry.path)))].map(parent => [parent, captureDirectory(parent)]));
     if (entries.length === 0) return "No entries selected for delete";
-    const requestedPermanent = isPermanentArg ?? dialogStore.isPermanentDelete;
+    const requestedPermanent = isPermanentArg ?? request?.permanent ?? false;
 
     const paths = [...new Set(entries.map((e) => e.path))];
     const fromTrash = entries.some((entry) => entry.trash);
@@ -170,7 +176,7 @@ export function createPaneMutations(ctx: PaneMutationContext) {
           [...coreState.selectedPaths].filter((p) => !deletedPaths.has(p))
         );
       }
-      if (!error) dialogStore.cancelDelete(session);
+      if (!error && request) ctx.deleteRequest?.close(request);
       if (!fromTrash) {
         forgetOpenHistory(removed);
         await navigateAwayIfNeeded(deletedPaths);
@@ -180,7 +186,7 @@ export function createPaneMutations(ctx: PaneMutationContext) {
     // Items on a volume without a usable trash were left untouched: the error
     // says why, and they are offered for confirmed permanent deletion (#1550).
     const noTrash = batch.data.trashUnavailable;
-    if (noTrash && origin.current()) dialogStore.startDelete(entries.filter((entry) => noTrash.includes(entry.path)), true);
+    if (noTrash && origin.current()) ctx.deleteRequest?.open(entries.filter((entry) => noTrash.includes(entry.path)), true);
     return error;
   }
 

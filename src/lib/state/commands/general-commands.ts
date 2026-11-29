@@ -21,6 +21,8 @@ import { toastStore } from "../toast.svelte";
 import { readFocusedWindowState } from "../focused-window";
 import { getActiveExplorer, openNewWindow } from "./shared";
 import { getLogDir } from "$lib/api/environment";
+import { updateRequest } from "../update-request.svelte";
+import { reloadDocumentUrl } from "$lib/domain/window-launch-plan";
 
 /** Window commands */
 export const windowCommands: Command[] = [
@@ -380,6 +382,26 @@ export const generalDialogCommands: Command[] = [
     label: "About",
     category: "general",
     handler: () => dialogStore.openAbout(),
+  },
+  {
+    // #1901: run the update check now instead of waiting for the daily one.
+    id: "help.checkForUpdates",
+    scope: "window",
+    label: "Check for Updates",
+    category: "general",
+    handler: () => updateRequest.request(),
+  },
+  {
+    // #1965: reload this window's document. The tab session is stored first,
+    // and the replacement document restores it like a recovered renderer.
+    id: "window.reload",
+    scope: "window",
+    label: "Reload App",
+    category: "general",
+    handler: () => {
+      windowTabsManager.save();
+      window.location.replace(reloadDocumentUrl(window.location.href));
+    },
   },
   {
     id: "general.openSettings",

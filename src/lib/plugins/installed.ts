@@ -49,6 +49,8 @@ export async function refreshInstalledPackages(registry:PackageRegistry,discover
     try {
       const next=await invoke<InstalledPackage[]>("list_installed_plugins");
       fileViewRegistry.discoverOwners(next.flatMap(entry=>entry.manifest.contributions));
+      // A start failure describes an enabled install; drop it once that package is disabled or gone.
+      for(const id of failures.keys())if(!next.some(entry=>entry.enabled&&entry.manifest.id===id))failures.delete(id);
       for(const entry of next)if(entry.enabled&&loaded.get(entry.manifest.id)?.digest!==entry.digest)
         pending.set(entry,fileViewRegistry.beginLoading(entry.manifest.contributions));
       discoveryComplete();
@@ -85,11 +87,24 @@ export async function setPackageEnabled(id:string,enabled:boolean,registry:Packa
   await invoke("set_plugin_package_enabled",{id,enabled});await refreshInstalledPackages(registry);
 }
 let watching=false;
-async function reportQueuedInstallErrors():Promise<void>{
+interface StartupInstallNotices {
+  errors: string[];
+  installed: Array<{ name: string; version: string }>;
+}
+
+async function reportStartupInstalls(): Promise<void> {
   try {
-    const errors=await invoke<string[]>("take_pending_plugin_install_errors");
-    if(errors.length){const {toastStore}=await import("$lib/state/toast.svelte");toastStore.error(errors.join("; "));}
-  } catch(error){console.error("Could not read queued plugin installation errors",error);}
+    const { errors, installed } = await invoke<StartupInstallNotices>("take_pending_plugin_install_notices");
+    if (!errors.length && !installed.length) return;
+    const { toastStore } = await import("$lib/state/toast.svelte");
+    if (installed.length) {
+      const packages = installed.map(({ name, version }) => `${name} ${version}`).join(", ");
+      toastStore.show(`Installed ${packages}`, "success", { duration: 5000 });
+    }
+    if (errors.length) toastStore.error(errors.join("; "));
+  } catch (error) {
+    console.error("Could not read startup plugin installation notices", error);
+  }
 }
 export async function watchInstalledPackages(registry:PackageRegistry):Promise<void>{
   if(!isTauri()||watching)return;watching=true;
@@ -97,9 +112,9 @@ export async function watchInstalledPackages(registry:PackageRegistry):Promise<v
     const {listen}=await import("@tauri-apps/api/event");
     await listen("plugins:changed",()=>{
       void refreshInstalledPackages(registry).catch((error)=>console.error("Could not refresh installed plugins",error));
-      void reportQueuedInstallErrors();
+      void reportStartupInstalls();
     });
   }
   catch(error){watching=false;throw error;}
-  await reportQueuedInstallErrors();
+  await reportStartupInstalls();
 }

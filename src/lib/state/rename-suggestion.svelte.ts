@@ -23,6 +23,8 @@ function createRenameSuggestionStore() {
   let suggestion = $state<{ forPath: string; name: string } | null>(null);
   let pending = $state(false);
   let requestSeq = 0;
+  // The rename the current fetch belongs to (plain: only `clearFor` reads it).
+  let sessionPath: string | null = null;
 
   return {
     /** Reactive: the suggested full filename for `path`, or null. */
@@ -59,6 +61,7 @@ function createRenameSuggestionStore() {
     /** Start fetching a suggestion for a freshly-opened rename session. */
     fetch(entry: FileEntry): void {
       this.clear();
+      sessionPath = entry.path;
       if (!provider) return;
       const seq = ++requestSeq;
       pending = true;
@@ -77,11 +80,18 @@ function createRenameSuggestionStore() {
         });
     },
 
-    /** Drop any current/pending suggestion (rename confirmed or cancelled). */
+    /** Drop any current/pending suggestion. */
     clear(): void {
+      sessionPath = null;
       requestSeq++;
       pending = false;
       suggestion = null;
+    },
+
+    /** Drop the suggestion only if it belongs to `path`'s rename (confirmed
+     *  or cancelled): another pane's newer rename keeps its own (#1960). */
+    clearFor(path: string): void {
+      if (sessionPath === path) this.clear();
     },
   };
 }

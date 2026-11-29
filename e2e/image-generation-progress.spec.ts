@@ -2,9 +2,12 @@ import { test, expect } from "./fixtures";
 import { HOME_URL, waitForEntries } from "./helpers";
 
 test("image generation shows elapsed time and an explicitly estimated progress", async ({ page }) => {
-  await page.clock.install();
+  // Paused after readiness so the elapsed label is exactly what runFor() advances: under a
+  // plain install() real time keeps flowing and slow WebKit runners show "1m 2s" (e2e/CLAUDE.md).
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   await page.goto(HOME_URL);
   await waitForEntries(page);
+  await page.clock.pauseAt(new Date("2026-01-01T00:10:00Z"));
   await page.evaluate(async () => {
     const { jobsStore } = await import("/src/lib/state/jobs.svelte.ts");
     jobsStore.addJob(1234, "parent_edit.png", "Make it daytime", "openai-image", "image");
@@ -14,6 +17,16 @@ test("image generation shows elapsed time and an explicitly estimated progress",
   await expect(progress.getByRole("progressbar", { name: "Estimated image generation progress" })).toBeVisible();
   await expect(progress.getByText(/^Estimate ·/)).toBeVisible();
   await expect(progress.getByText("Make it daytime", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+j");
+  const jobs = page.getByRole("dialog", { name: "Background Jobs", exact: true });
+  await expect(jobs.getByText("parent_edit.png", { exact: true })).toBeVisible();
+  await jobs.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(jobs).toBeHidden();
+  await expect(progress.getByText("parent_edit.png", { exact: true })).toBeVisible();
+  const corner = (await progress.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(viewport.width - corner.x - corner.width).toBeLessThan(25);
+  expect(viewport.height - corner.y - corner.height).toBeLessThan(25);
   await page.clock.runFor(61_000);
   await expect(progress.getByText("1m 1s elapsed", {exact:true})).toBeVisible();
   await expect(progress.getByRole("progressbar")).toHaveAttribute("aria-valuenow","50");

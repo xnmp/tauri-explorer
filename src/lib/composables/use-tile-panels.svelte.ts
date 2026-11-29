@@ -20,16 +20,15 @@
  */
 import { flushSync, onDestroy, tick, untrack } from "svelte";
 import type { FileEntry } from "$lib/domain/file";
-import type { PeekRows } from "$lib/domain/folder-peek";
+import type { PendingPeekRow, PeekRows } from "$lib/domain/folder-peek";
 import type { TileLayout } from "$lib/domain/tile-layout";
 import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-import { dialogStore } from "$lib/state/dialogs.svelte";
 import { dropHover } from "$lib/state/drop-hover";
 import { createRafCoalescer } from "$lib/domain/raf-coalesce";
 import { TILE_GRID_PAD_X } from "$lib/domain/tile-layout";
 import { motionArmAt, stepMotionArm } from "$lib/domain/list-motion";
 import { rectDimToCSS } from "$lib/domain/zoom";
-import {
+import { tilePanelItemCount,
   buildTilePanelModel, clampPreferredHeight, gripKeyHeight, groupOffsets, placementSides, PANEL_PAD_Y,
   type BandSide, type GroupGeometry, type PanelBox, type TileGroup, type TilePanelModel,
 } from "$lib/domain/tile-panels";
@@ -58,7 +57,7 @@ export interface TileGhost {
 }
 
 /** A grid cell: the creation sentinel (entry null) or a top-level entry. */
-export interface TileCell { readonly key: string; readonly index: number | null; readonly entry: FileEntry | null }
+export interface TileCell { readonly pending?: PendingPeekRow; readonly key: string; readonly index: number | null; readonly entry: FileEntry | null }
 
 /** A row kept fixed on screen across a geometry change; `reveal` is the panel
  * opening with it, whose top the anchor never scrolls past (spec §14). */
@@ -207,9 +206,9 @@ export function useTilePanels(deps: TilePanelsDeps) {
       };
       const folder = entryAt(spec.entryIndex);
       if (!folder) continue;
-      const entries = spec.entries.slice(window.start * spec.cols, window.end * spec.cols).flatMap(index => entryAt(index) ?? []);
+      const entries = (spec.slots ?? spec.entries).slice(window.start * spec.cols, window.end * spec.cols).flatMap(index => typeof index === "number" ? entryAt(index) ?? [] : []);
       next.set(path, {
-        path, folder, cols: spec.cols, track: spec.track, message: spec.message, itemCount: spec.entries.length,
+        path, folder, cols: spec.cols, track: spec.track, message: spec.message, itemCount: tilePanelItemCount(spec),
         scrollTop: panelScrollTop(path), entries, firstRow: window.start,
       });
     }
@@ -324,10 +323,10 @@ export function useTilePanels(deps: TilePanelsDeps) {
     if (!spec) return [];
     const { start, end } = panelRows(box, spec.contentRows, model.tile.rowHeight, panelScrollTop(path));
     const offsets: number[] = [];
-    for (let i = start * spec.cols; i < Math.min(spec.entries.length, end * spec.cols); i++) offsets.push(i);
-    const renaming = dialogStore.renamingEntry?.path;
-    if (renaming) {
-      const pinned = spec.entries.findIndex(index => explorer().displayEntries[index]?.path === renaming);
+    for (let i = start * spec.cols; i < Math.min(tilePanelItemCount(spec), end * spec.cols); i++) offsets.push(i);
+    const renaming = explorer().renameIndex;
+    if (renaming >= 0) {
+      const pinned = (spec.slots ?? spec.entries).findIndex(index => index === renaming);
       if (pinned >= 0 && !offsets.includes(pinned)) offsets.push(pinned);
     }
     return offsets.sort((a, b) => a - b);
@@ -426,7 +425,7 @@ export function useTilePanels(deps: TilePanelsDeps) {
     if (cached) return cached;
     const entries = explorer().displayEntries;
     const built = model.items.slice(group.start, group.end).map(item => ({
-      key: item.key, index: item.entryIndex, entry: item.entryIndex === null ? null : entries[item.entryIndex] ?? null,
+      key: item.key, pending: item.pending, index: item.entryIndex, entry: item.entryIndex === null ? null : entries[item.entryIndex] ?? null,
     }));
     cache.set(group, built);
     return built;
@@ -509,8 +508,18 @@ export function useTilePanels(deps: TilePanelsDeps) {
   // ---- Hover -------------------------------------------------------------------------
   let hot = $state<string | null>(null);
 
+  /** The outer grid row (group) holding the renaming entry, whether it sits
+   *  in the grid or inside an open panel: kept mounted while scrolled away,
+   *  since its editor owns the edit (#1960). Panels pin the tile itself. */
+  const renamePins = $derived.by(() => {
+    const index = explorer().renameIndex;
+    const group = index < 0 ? undefined : model.location[index]?.group;
+    return group === undefined ? [] : [group];
+  });
+
   return {
     get model() { return model; },
+    get renamePins() { return renamePins; },
     /** The geometry on screen: the model's, or a motion frame. */
     get geometry() { return geometry; },
     get offsets() { return offsets; },

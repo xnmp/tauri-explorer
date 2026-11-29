@@ -3,7 +3,8 @@
  * unified Translucency setting is on (macOS and Windows), drives the Floating Islands coverage variables inline.
  */
 import { test, expect, type Page } from "./fixtures";
-import { HOME_URL, applySettingsAndReload, pressShortcut, seedSettings, waitForEntries } from "./helpers";
+import { parseCssColor } from "../src/lib/domain/material-compensation";
+import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries } from "./helpers";
 import { colourDistance, materialShot, type Painted } from "./material-pixels";
 
 test.describe("Translucency Opacity (#1735)", () => {
@@ -92,6 +93,43 @@ test.describe("Translucency Opacity (#1735)", () => {
     expect((await islandAlpha(page)) / normal).toBeGreaterThan(0.6);
   });
 
+  // A user theme like Flexoki Light: opaque card, no --vibrancy-island-card.
+  // `initial` makes the variable unset, so the layout's fallback applies.
+  const OPAQUE_LIGHT_THEME = `:root {
+    --vibrancy-island-card: initial;
+    --background-solid: #fffcf0;
+    --background-card: #f2efe4;
+    --background-card-secondary: #e6e4d9;
+  }`;
+
+  test("a light theme without a vibrancy card still shows the material (#1953)", async ({ page }) => {
+    await open(page, { platform: "Win32", theme: "light", extra: { translucencyOpacity: 83 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+    const builtIn = await islandAlpha(page);
+    await page.addStyleTag({ content: OPAQUE_LIGHT_THEME });
+    // Before #1953 the opaque card made the island ~0.99 opaque.
+    const userTheme = await islandAlpha(page);
+    expect(userTheme).toBeLessThan(0.5);
+    expect(Math.abs(userTheme - builtIn)).toBeLessThan(0.05);
+  });
+
+  test("screenshot: opaque-card light theme over a wallpaper stand-in (#1953)", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await open(page, { theme: "light", extra: { translucencyOpacity: 83 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
+    // The browser has no native material: a vivid backdrop stands in for the
+    // wallpaper. `fixed`: the body is absolutely positioned, so the root box
+    // has no height and a scrolling gradient tile would be zero pixels tall.
+    await page.addStyleTag({
+      content: `${OPAQUE_LIGHT_THEME}
+        html { background: linear-gradient(135deg, #d14d41, #d0a215 35%, #879a39 65%, #205ea6) fixed !important; }`,
+    });
+    await page.screenshot({
+      path: "screenshots/fix/light-theme-translucency/floating-islands-light-translucency.png",
+      animations: "disabled",
+    });
+  });
+
   test("the setting beats a theme's own coverage values", async ({ page }) => {
     await open(page, { extra: { translucencyOpacity: 81 } });
     // A stylesheet value (a theme) loses to the inline setting.
@@ -165,6 +203,26 @@ test.describe("Translucency Opacity (#1735)", () => {
     expect(Math.abs(glass.sidebar.alpha - 0.712), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
   });
 
+  test("macOS vibrancy is not compensated (#1966)", async ({ page }) => {
+    await open(page, { extra: { translucencyOpacity: 80 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
+    const style = await page.evaluate(() => {
+      const root = document.documentElement;
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--material-window-fill)";
+      root.appendChild(probe);
+      const theme = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        inline: root.style.getPropertyValue("--acrylic-window-fill"),
+        body: getComputedStyle(document.querySelector(".explorer")!).backgroundColor,
+        theme,
+      };
+    });
+    expect(style.inline).toBe("");
+    expect(style.body).toBe(style.theme);
+  });
+
   test("on Linux with translucency on: no material, no backdrop, no Translucency row", async ({ page }) => {
     await open(page, { platform: "Linux x86_64" });
     const html = page.locator("html");
@@ -217,6 +275,29 @@ test.describe("Translucency Opacity (#1735)", () => {
   });
 
   test.describe("Windows (acrylic)", () => {
+    test("enabling translucency in Settings explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32", translucency: false });
+      await openSettings(page);
+      await page.getByPlaceholder("Filter settings...").fill("translucency");
+      await page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle").click();
+
+      const toast = page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." });
+      await expect(toast).toBeVisible();
+      await expect(toast).toHaveCSS("opacity", "1");
+      await expect(slider(page)).toBeVisible();
+      await expect(page.locator("html")).not.toHaveAttribute("data-material");
+    });
+
+    test("disabling translucency from the command palette explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32" });
+      await runPaletteCommand(page, "Toggle Translucency");
+
+      await expect(page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      await openSettings(page);
+      await expect(slider(page)).toHaveCount(0);
+    });
+
     test("material, transparent body, coverage vars and the slider match macOS", async ({ page }) => {
       await open(page, { platform: "Win32" });
       const html = page.locator("html");
@@ -235,6 +316,98 @@ test.describe("Translucency Opacity (#1735)", () => {
       await expect.poll(() => islandAlpha(page)).toBeLessThan(0.22);
       await setSlider(page, 100);
       await expect.poll(() => islandAlpha(page)).toBeGreaterThan(0.99);
+    });
+
+    /** The panes island's and window body's painted colours, and what they
+     *  would be uncompensated (a probe painted with the theme's own fills). */
+    async function paintedFills(page: Page) {
+      return page.evaluate(() => {
+        const paint = (value: string, property: "backgroundColor" | "backgroundImage") => {
+          const probe = document.createElement("div");
+          probe.style.background = value;
+          document.documentElement.appendChild(probe);
+          const colour = getComputedStyle(probe)[property];
+          probe.remove();
+          return colour;
+        };
+        const panes = document.querySelector<HTMLElement>('[data-region="panes"]')!;
+        const explorer = document.querySelector<HTMLElement>(".explorer")!;
+        return {
+          island: getComputedStyle(panes).backgroundImage,
+          themeIsland: paint(
+            "linear-gradient(var(--islands-fill), var(--islands-fill)), var(--islands-fill-base)",
+            "backgroundImage",
+          ),
+          body: getComputedStyle(explorer).backgroundColor,
+          themeBody: paint("var(--material-window-fill)", "backgroundColor"),
+          solid: paint("var(--background-solid)", "backgroundColor"),
+        };
+      });
+    }
+
+    const channels = (colour: string) => parseCssColor(colour)?.rgb ?? [Number.NaN, Number.NaN, Number.NaN];
+
+    test("acrylic compensates the grey floor with a neutral offset (#1966)", async ({ page }) => {
+      await open(page, { platform: "Win32", extra: { translucencyOpacity: 80 } });
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      // Settings, layout and theme land after first paint; the compensation
+      // follows each. Acrylic lifts the backdrop: the body paints darker by
+      // the same amount on every channel, so the theme's hue is kept.
+      await expect(page.locator("html")).toHaveAttribute("data-layout-base", "floating-islands");
+      const bodyOffsets = async () => {
+        const fills = await paintedFills(page);
+        const painted = channels(fills.body);
+        return channels(fills.themeBody).map((v, i) => Math.round(v - painted[i]));
+      };
+      await expect
+        .poll(async () => {
+          const [r, g, b] = await bodyOffsets();
+          return r > 1 && Math.abs(g - r) <= 1 && Math.abs(b - r) <= 1;
+        })
+        .toBe(true);
+      const acrylic = await paintedFills(page);
+      expect(acrylic.body).not.toBe(acrylic.themeBody);
+      expect(acrylic.island).not.toBe(acrylic.themeIsland);
+
+      // A slider change recompensates.
+      await openSettings(page);
+      await slider(page).fill("55");
+      await expect.poll(() => islandAlpha(page)).toBeCloseTo(0.35, 2);
+      await expect.poll(async () => (await paintedFills(page)).island).not.toBe(acrylic.island);
+    });
+
+    test("light themes on acrylic paint the plain theme fills (#1966 decision)", async ({ page }) => {
+      await open(page, { platform: "Win32", theme: "light", extra: { translucencyOpacity: 80 } });
+      const html = page.locator("html");
+      await expect(html).toHaveAttribute("data-material", "acrylic");
+      await expect(html).toHaveAttribute("data-layout-base", "floating-islands");
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("light");
+      // Settled state: no compensated fill, and painted = theme fill.
+      await expect
+        .poll(async () => {
+          const fills = await paintedFills(page);
+          return fills.body === fills.themeBody && fills.island === fills.themeIsland;
+        })
+        .toBe(true);
+      const inline = await page.evaluate(() =>
+        ["--acrylic-window-fill", "--acrylic-islands-fill", "--acrylic-islands-structural-fill"].map((name) =>
+          document.documentElement.style.getPropertyValue(name),
+        ),
+      );
+      expect(inline).toEqual(["", "", ""]);
+    });
+
+    test("reduced transparency keeps acrylic surfaces solid (#1966)", async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "media feature emulation needs CDP");
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
+      });
+      await open(page, { platform: "Win32" });
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      await expect(page.locator("html")).toHaveAttribute("data-layout-base", "floating-islands");
+      const fills = await paintedFills(page);
+      expect(fills.body).toBe(fills.solid);
     });
 
     test("Settings shows one Translucency toggle and no backdrop rows", async ({ page }) => {

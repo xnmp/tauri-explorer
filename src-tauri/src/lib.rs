@@ -71,6 +71,11 @@ pub fn run_diagnostics_cli() -> Option<i32> {
     diagnostics_cli::run_if_requested()
 }
 
+/// Install one local plugin package without starting the app.
+pub fn run_plugin_install_cli() -> Option<i32> {
+    installed_plugins::cli::run_if_requested()
+}
+
 /// Dispatch the private Wayland clipboard owner (#927) before initializing the
 /// application.
 pub fn run_clipboard_owner() -> Option<i32> {
@@ -313,6 +318,21 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
     let builder = builder.plugin(
         tauri::plugin::Builder::<_, ()>::new("translucency")
             .js_init_script(translucency::init_script(translucency::platform_material()))
+            // A JS-created window names its material in its URL; keep a
+            // Windows backdrop drawn while it is inactive (#1903). The
+            // Rust-built main window does the same after it is built. Not
+            // `on_webview_ready`: WebView2 still reports `about:blank` then
+            // (tauri#9027), while a started page load carries the real URL.
+            // Reloads install again, which replaces the same subclass.
+            .on_page_load(|_webview, _payload| {
+                #[cfg(target_os = "windows")]
+                if _payload.event() == tauri::webview::PageLoadEvent::Started
+                    && translucency::url_material(_payload.url())
+                        .is_some_and(translucency::Material::is_windows_backdrop)
+                {
+                    translucency::keep_backdrop_while_inactive(&_webview.window());
+                }
+            })
             .build(),
     );
     // Every WebView sharing Windows' data directory must use the exact same
@@ -375,7 +395,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             native_file_drag::on_window_event(window, event);
             window_launch::on_window_event(window, event);
             if matches!(event, tauri::WindowEvent::Focused(true)) {
-                installed_plugins::notify_pending_errors(window);
+                installed_plugins::notify_pending_install_notices(window);
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 ai::cancel_caller(&format!("settings:{}", window.label()));
@@ -400,6 +420,9 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             ai::ai_text_describe,
             ai::ai_text_generate,
             ai::ai_text_cancel,
+            ai::ai_agent_describe,
+            ai::ai_agent_run,
+            ai::ai_agent_cancel,
             // Launch info
             native_file_drag::start_file_drag,
             native_file_drag::end_html5_file_drag,
@@ -609,7 +632,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             file_picker::pick_file,
             installed_plugins::list_installed_plugins,
             installed_plugins::install_plugin,
-            installed_plugins::take_pending_plugin_install_errors,
+            installed_plugins::take_pending_plugin_install_notices,
             window_launch::take_window_launch_requests,
             installed_plugins::uninstall_plugin,
             installed_plugins::set_plugin_package_enabled,
@@ -796,7 +819,11 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             builder =
                 builder.initialization_script(translucency::window_init_script(window_material));
 
-            builder.build()?;
+            let _main_window = builder.build()?;
+            #[cfg(target_os = "windows")]
+            if window_material.is_some_and(translucency::Material::is_windows_backdrop) {
+                translucency::keep_backdrop_while_inactive(&_main_window.as_ref().window());
+            }
             let t_window_built = std::time::Instant::now();
             #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
             renderer_recovery::start(app.handle())?;

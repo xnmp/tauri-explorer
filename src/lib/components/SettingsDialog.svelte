@@ -8,7 +8,7 @@
   import { themeStore } from "$lib/state/theme.svelte";
   import { shortcutSuffix } from "$lib/state/command-shortcut-label";
   import { isMac, isWindows } from "$lib/domain/platform";
-  import { availableMaterial } from "$lib/state/window-translucency.svelte";
+  import { availableMaterial, toggleTranslucency } from "$lib/state/window-translucency.svelte";
   import { listInstalledTerminals } from "$lib/api/open";
   import { warmPoolShutdown } from "$lib/api/warm-pool";
   import { spawnWarmWindow } from "$lib/state/warm-window";
@@ -220,7 +220,7 @@
           <SettingRow label={rows.translucency[0]}
             description={rows.translucency[1]}
             hidden={!matchesSearch(...rows.translucency)}>
-            <SettingToggle checked={settingsStore.translucency} onchange={() => settingsStore.update({ translucency: !settingsStore.translucency })} />
+            <SettingToggle checked={settingsStore.translucency} onchange={toggleTranslucency} />
           </SettingRow>
           <TranslucencyOpacitySetting applies={settingsStore.translucency} hidden={!matchesSearch(...rows.translucencyOpacity)} />
           {/if}

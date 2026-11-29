@@ -5,7 +5,7 @@
 use super::owner_record::{self, OwnerRecord};
 use crate::error::AppError;
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, TryLockError},
     path::Path,
 };
 
@@ -116,15 +116,25 @@ impl std::fmt::Display for Refusal {
     }
 }
 
+pub(super) fn lock_queue(profile: &Path) -> Result<File, AppError> {
+    let file = open(&profile.join(".plugin-queue.lock"))?;
+    regular(&file)?;
+    file.lock()?;
+    Ok(file)
+}
+
 pub(super) fn acquire(profile: &Path) -> Result<ProfileOwner, Refusal> {
     let file = open(&profile.join(".plugin-runtime.lock"))
         .map_err(|cause| Refusal::Unavailable(cause.into()))?;
     regular(&file).map_err(Refusal::Unavailable)?;
-    if let Err(cause) = file.try_lock() {
-        log::debug!("Plugin profile lease is held: {cause}");
-        return Err(Refusal::Held {
-            holder: owner_record::read_live(&file),
-        });
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            return Err(Refusal::Held {
+                holder: owner_record::read_live(&file),
+            })
+        }
+        Err(TryLockError::Error(cause)) => return Err(Refusal::Unavailable(cause.into())),
     }
     // Only after the lock: a refused process must never overwrite the record.
     owner_record::write(&file, &OwnerRecord::current());

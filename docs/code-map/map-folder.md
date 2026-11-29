@@ -46,6 +46,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `DetailsView.svelte` — virtual-scrolled table view (columns, resize, sort headers).
 - `ListColumnsView.svelte` — Folder Peek List: column-major tree (`role=tree`, per-level `aria-posinset`/`setsize` from `peekTreePositionLookup`, arithmetic while nothing is expanded; a listbox without peek) with horizontal windowing and shared reveal/navigation snapshot; an open top-level folder keeps its header row and renders a `ListCard`, and its inert `.list-motion-layer` holds `use-list-motion` ghosts (#1240).
 - `LineageGroupRow.svelte` — Details lineage group row ("with B"): caret, co-parent icon, label and count; toggles and previews the parents it combines; never a file (lineage peek #1431).
+- `PendingLineageOutput.svelte` — renders a plugin’s unsaved generation and actions in Folder Peek without mapping it to a file row.
 - `ListLineageGroup.svelte` — the List counterpart of `LineageGroupRow`, inside cards and in full flow.
 - `ListPeekState.svelte` — shared loading/empty/error treeitem for compact List cards and full-flow columns; preserves parent identity for drops.
 - `ListCard.svelte` — one List card's descendant scroll area (`role=group`, virtualized rows, nested guides, treeitem pseudo-rows) ; the header owns the clickable “+N more” action; its surface is a `.peek-drop-target` for the folder.
@@ -86,7 +87,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `FolderThumbnail.svelte` — Windows-style folder preview tile (up to 3 nested images, #146).
 - `GitStatusBadge.svelte` — per-entry Git status chip (tinted letter, #1852); the name tint is EntryNameLabel's `git` prop.
 - `ExplorerPane.svelte` — one pane: navigation bar + FileList + preview; owns pane-scoped context.
-- `PanelResizeHandle.svelte` — shared focusable Sidebar/SCM/Miller separator with pointer capture wiring and keyboard range semantics.
+- `ResizeHandle.svelte` — the one focusable panel resize separator (Sidebar/SCM/Miller/Preview/Terminal/Inspector, #1925): pointer capture wiring, keyboard range semantics, edge-placed hit area and `--resize-*` line tokens.
 - `PaneContainer.svelte` — owns the scrollable active workspace (CSS-filled canvas with a script minimum, #1061) and one divider input lifetime; keeps recently active tabs mounted as hidden, inert `.pane-tree.retained` layers (#1173).
 - `PaneLayoutView.svelte` — flat pane hosts keyed independently of split ancestry, bounded restoration placeholders, and focusable split dividers; anchored creation reveals (#1703).
 - `NavigationBar.svelte` — per-pane back/fwd/up + breadcrumb strip + address bar.
@@ -151,6 +152,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `StatusBar.svelte` — bottom status bar (selection count, size, path).
 - `TitleBar.svelte` — window title bar + tab strip host + window controls.
 - `WindowTabBar.svelte` — compressed window tab strip, active-tab reveal and edge scrolling; executes the domain tab-drag reducer effects.
+- `TabIcon.svelte` — a window tab's leading icon: git branch, split-tab layout miniature with the focused pane filled (#1935), or (special) folder.
 - `WindowTabPicker.svelte` — searchable all-tabs combobox with full pane paths, keyboard selection and anchored positioning.
 - `WindowTabMenu.svelte` — lazy-loaded tab right-click menu (Close, Close Others, Close to the Right, Duplicate, Reopen Closed Tab); items supplied by `WindowTabBar` (#1749).
 - `window-tab-bar.css` — tab strip chrome scoped to `.tab-area`, including compression and persistent controls.
@@ -228,6 +230,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/state/preview-diff-actions.ts` — Preview diff-header/hunk stage, unstage, discard admitted against the owning pane (`isPaneBlocked`); a covered owner makes them no-ops (#1099).
 - `src/lib/state/preview-diff.svelte.ts` — preview diff loading (working-tree + commit): one request generation, in-flight dedupe for polled UNC repos (#396), no-blank re-check, commit diffs never claimed by the working-tree cache.
 - `src/lib/state/dialog-presentation-context.ts` — private scope/visibility/focus context inherited by the shared SDK Modal.
+- `src/lib/state/tab-visibility-context.ts` — whether the component's window tab is the shown one; set by `PaneLayoutView`, read by `Modal` so a dialog in a retained hidden tab never owns input (#1959).
 - `run-after-close.ts` — runs a command chosen from a modal launcher (the command palette) only after the launcher has released the top modal surface, so the dialog it opens is not closed as the caller.
 - `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle.
 
@@ -310,7 +313,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `undo-helpers.ts` — pure completion labels for renderer and native-only history actions.
 - `tests/state/undo-helpers.test.ts` — completion labels for native replacement history and recursive batch presentation; executable renderer input remains the separate UndoAction contract.
 - `operations.svelte.ts` — progress tracking for copy/move/delete/compress/extract.
-- `dialogs.svelte.ts` — global dialog open/close state (rename/delete/etc); boolean overlays live in one reactive set keyed by the overlay registry (see below).
+- `delete-request.svelte.ts` — a pane's own pending delete confirmation, owned by its explorer and read by that pane's `DeleteDialog` (#1956).
+- `rename-request.svelte.ts` — a pane's own inline rename (draft, error, submission, owning editor), owned by its explorer and read by that pane's rows (#1960).
+- `dialogs.svelte.ts` — global dialog open/close state (overlays/pickers/etc; delete confirmation and inline rename are pane-owned); boolean overlays live in one reactive set keyed by the overlay registry (see below).
 - `src/lib/domain/overlays.ts` — boolean overlay registry (#1565): id tuple + pure open/close/toggle/closeAll/any over an immutable set. Add a payload-free dialog by adding one id.
 - `report-token.svelte.ts` — saved-GitHub-report-token state (configured/absent/unavailable) with save/clear through the write-only native commands (#1455).
 - `crash-report.svelte.ts` — session holder for the launch's crash file: offered by the notice, then attached to Report Issue until a report is submitted (#1684).
@@ -333,6 +338,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `shortcut-recorder.ts` — owned shortcut recording timer, cancellation and completion callbacks.
 - `window-tabs.svelte.ts` — tab management (open/close/reorder/active). Central for tabs.
 - `window-tab-actions.ts` — tab context-menu actions on the manager: Close Others / Close to the Right (anchor activated first, each close restorable), Duplicate, and the menu's item list (#1749).
+- `pane-inheritance.ts` — `inheritPanePresentation`: what a new tab or split pane takes from its source pane (file view, hidden lineage groups, Miller columns choice; #1964).
 - `window-tabs-pane-prefs.ts` — per-pane commit graph (#272) and SCM panel override (#434) accessors for the tab strip, split from `window-tabs.svelte.ts`.
 - `window-tabs-persistence.ts` — persist/migrate window tab tree (PersistedNode).
 - `tab-transfer.ts` — window-local pointer marker identity and acknowledged native tab transfer.
@@ -346,6 +352,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `window-close.ts` — owns synchronous close admission, native close requests, terminal destruction and failure recovery.
 - `window-chrome.ts` — owns native maximize-state observation, resize query coalescing, and late listener/read retirement.
 - `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own, fixed once its settings load (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
+- `acrylic-compensation.ts` — resolves the window body and island fills through a probe and sets the compensated `--acrylic-*-fill` colours on an acrylic window (#1966); driven by the material effect in `routes/+page.svelte`.
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
 - `config-document.ts` — `createConfigDocument`: shared init/migrate/reload/write-through lifecycle for bookmarks.json and folder-views.json (#1568); shape gates and the migration value are per-file options.
@@ -372,6 +379,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
 - `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679).
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
+- `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
 - `window-size.svelte.ts` — reactive `window.innerWidth`/`innerHeight` tracker (`windowSizeStore`); `+page.svelte` syncs on mount/resize. Feeds preview-pane auto-dock (#467).
 - `theme.svelte.ts` — active theme state + CSS var application.
@@ -561,7 +569,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/domain/workspace-selection.ts` — pure cross-pane click focus policy and focused-first, path-deduplicated active-tab selection.
 - `file-list-navigation.ts` — independent path cursor and pure keyboard movement/selection intents for all file-list views.
 
-- `window-keys.ts` — pure ordered window-key routing policy for native button activation, terminal, modal, editable and filter contexts; `isWindowShortcutInField` decides which Ctrl/Cmd chords a non-modal text field yields.
+- `window-keys.ts` — pure ordered window-key routing policy for native button activation, terminal, modal, editable and filter contexts; `isWindowShortcutInField` decides which Ctrl/Cmd chords a non-modal text field yields (none for the exclusive rename field, #1960).
 - `window-launch-plan.ts` — pure initial-directory/view and restoration policy across main and child windows.
 - `window-input.ts` — launch, warm-window and directory-seed validation; shared parse/producer budgets and canonical explorer seed shape.
 
@@ -582,9 +590,11 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `virtual-path.ts` — virtual (plugin-provided) path parsing, plus the eager `TRASH_PATH` / `isTrashPath` for the built-in Trash.
 - `trash.ts` — pure in-app Trash mapping (#863): `trash://` paths, trash wire entries → `FileEntry` with `trash` origin metadata, original-folder column text, source-issue and restore-outcome messages. Contracts in `tests/domain/trash.test.ts`.
 - `trash-drop.ts` — pure routing for dragging out of the Trash (#1554): Trash entry IDs from a drag source, and the drop target → restore-into-folder (or refusal) decision for pointer, DOM folder/listing and Bookmarks drops; lazy (imported only by `state/trash-location.ts`). Contracts in `tests/domain/trash-drop.test.ts`.
+- `trash-label.ts` — platform word for the system trash (#1919): `trashName()` / `trashText()` give "Recycle Bin" on Windows, "Trash" elsewhere.
 - `drives.ts` — pure removable-drive tracking (isUnderRoot).
 - `load-diagnostics.ts` — pure slow directory-load traces (#1022): phase spans, 5 s threshold, frontend record, culprit diagnosis, bounded report text and chronological trace IDs. Contracts in `tests/domain/load-diagnostics.test.ts`.
 - `bookmark-drop-feedback.ts` — bookmark drop action feedback and effective local/cross-window drag-kind resolution (#675).
+- `recent-locations.ts` — which frecency entries the sidebar Recent section lists: never the Recycle Bin (`trash://`, recorded for Quick Open), home, roots, bookmarked/Quick Access folders, or paths on ejected drives (#1893).
 - `quick-access.ts` — default sidebar system-folder rows under the resolved home directory; an unknown home yields none, so no row can navigate to a fabricated path while `get_home_directory` is in flight (#702).
 - `fuzzy-score.ts` — fuzzy match scorer for QuickOpen.
 - `command-keywords.ts` — hidden palette search synonyms per command ID (#1247).
@@ -640,6 +650,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `detail-columns.ts` — Details column defaults, finite bounds, malformed-width normalization and visible grid projection.
 - `open-history.ts` — bounded (10k, oldest evicted) path → last-opened map: open/move/forget ops, max-wins merge, tolerant (de)serialization (#1525).
 - `media-duration.ts` — Length-cell formatting (m:ss / h:mm:ss via `mediaTime`, empty when unknown) and the size+mtime cache revision (#995).
+- `resize-edge.ts` — resize-handle panel edge and its ARIA orientation (#1925).
 - `resize-size.ts` — bounded scalar normalization, visual/model delta conversion and axis-aware keyboard sizing.
 - `scroll-moves-handle.ts` — which scrolls end a panel drag: the document's, an ancestor's or a synced scroller's, never an unrelated list's.
 - `pane-viewport.ts` — pure descendant minima (`paneMinima` sizes the rendered canvas and split children without measurement), canvas placement, active-pane reveal and keyboard divider policy.
@@ -657,6 +668,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).
 - `vibrancy-opacity.ts` — Translucency Opacity slider (20-100%, default 55) to the six `--island-*coverage*` values and the `--material-window-coverage*` tint; default reproduces the fixed theme defaults exactly (#1735); `opacityForIslandAlpha` maps a pre-#1757 Windows Backdrop Opacity.
+- `material-compensation.ts` — Windows acrylic grey compensation (#1966): measured `MATERIAL_RESPONSE` model (`B = SetLum(W, L0 + k·Lum(W))`), `compensate` (bottom-up layers, shared neutral offset clamped to keep hue), `parseCssColor`, `compensateAcrylicSurfaces` (dark themes only; light acrylic stays uncompensated).
 - `translucency.ts` — one cross-platform Translucency setting (#1757): material names (vibrancy / acrylic / mica), the published-or-platform material, window effects per material, and the legacy-settings rule; kept in step with `src-tauri/src/translucency.rs` by `tests/domain/translucency.test.ts`.
 - `miller-placement.ts` — `millerHoistedToIsland`: whether Miller columns hoist to the left island (island layout, no sidebar, single-pane tab only); shared by `+page.svelte` and `ExplorerPane.svelte` (#434, #1699).
 - `settings-numbers.ts` — Numeric preference consumer contracts shared by persisted validation and interactive setters.
@@ -696,6 +708,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `demo-shell.ts` — site demo in-memory shell session: line parsing, editing, history, Tab completion, typeahead while busy.
 - `demo-shell-commands.ts` — the demo shell's commands (ls, cd, cat, grep, find, tree, mkdir, mv, cp, rm, git log/status, …) over a narrow `ShellFs` port.
 - `ai-rename.ts` — pure AI-rename suggestion logic (#145).
+- `ai-column.ts` — AI-generated Details columns (#1886): column key/label/validation, the one-job-per-folder agent prompt (names as a JSON array, ≤400, within 48 KiB; read-only, read only needed files), tolerant name-keyed reply parsing, bounded per-column value cache keyed by path + size + mtime (folder drop for refresh).
 - `terminal-command.ts` — shell command construction/quoting for terminal.
 - `terminal-cwd-sync.ts` — "terminal follows explorer" cwd decision (#149).
 - `terminal-keys.ts` — terminal vs app key-ownership rules (#249/#260).
@@ -720,6 +733,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 ## src/lib/plugins/ — plugin system + built-in plugins.
 
 - `api.ts` — plugin API surface exposed to plugins; the context reports a command or menu action failure under the plugin's name and logs it (#782).
+- `src/lib/plugins/plugin-jobs-api.ts` — type-only `ctx.jobs` contract (`PluginJobs`, `JobCost`, `JobReveal`), re-exported from `api.ts`.
 - `registry.svelte.ts` — built-in plugin lifecycle; published activation/shutdown drains, terminal admission and context-first reentrant teardown. Startup activations run together so one hung plugin blocks no other; contributions are placed by list position, not completion order (#782).
 - `dialog-registry.svelte.ts` — registry for plugin modal dialogs; PluginContext wiring injects the window-owned pane host.
 - `settings-registry.svelte.ts` — registry for plugin settings sections.
@@ -727,6 +741,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `entry-lineage-registry.svelte.ts` — `registerEntryLineage` contributions (capability `entryLineage`, #1431): owner-disposed, ordered, `available()` errors normalized to false; `showLineageLabel`.
 - `file-icon-registry.svelte.ts` — plugin file icons by extension (capability `fileIcons`, #1523): first registration in plugin order owns an extension; `forEntry` (files only) feeds `FileIcon` and the Details Type column.
 - `detail-column-registry.svelte.ts` — startup read side of plugin Details columns (capability `detailColumns`, #1523): `columnsFor` offered columns, per-row `request`, cell `text`, Length `lengthSeconds`; removal disposes the provider's resolver.
+- `detail-column-menu-registry.svelte.ts` — plugin items in the Details column-header menu (capability `detailColumnMenu`, #1884): ordered, disposer-returning; rendered by `DetailsView.svelte` after the column toggles.
+- `plugin-agent.ts` — `ctx.agent` (capability `folderAgent`, #1884): plugin- and incarnation-scoped request IDs, abort → `ai_agent_cancel`, `cancelAll` on deactivation; refuses folders no pane of the window shows (`folder_not_open`); native errors reject unchanged.
 - `register-contributions.ts` — lazily loaded with a plugin's first icon/column registration: validates (`domain/plugin-contribution-validation.ts`) and builds providers (failure-isolated `applies`/`load`, one report).
 - `file-view-registry.svelte.ts` — SDK 2 file view contributions (ordered, owner-disposed) and the pane handle type a view receives.
 - `preview-registry.svelte.ts` — SDK 2 Preview extension points: plugin preview targets (non-file subjects) and Preview-info sections.
@@ -740,6 +756,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `demo/DemoFileView.svelte` + `demo/DemoPreviewInfo.svelte` — demo file view and Preview-info section exercising the SDK 2 seams.
 - `ai-organize/index.ts` + `AiOrganizeDialog.svelte` — AI organize plugin (#158).
 - `ai-rename/index.ts` + `AiRenameDialog.svelte` — AI rename plugin (#145).
+- `ai-columns/index.ts` — AI Columns plugin shell (#1886); `activate.ts` (lazily loaded with activation) registers header-menu Add/Refresh/Remove items, palette commands (remove ones disposed with their column), the `AiColumnDialog.svelte` describe dialog and one Details-column provider per column (`suppliesLength: false`); `column-loader.ts` (cache-first, one shared `ctx.agent` job at a time per folder, rendered rows first, follow-up jobs for paths no job asked, rewritten files wait for refresh, abort/dispose cancel, once-per-column reports) and `column-store.ts` (definitions + bounded value cache in plugin storage, debounced writes, folder drop, fresh id when another window stored the same id).
 - `nano-banana/index.ts` + `NanoBananaDialog.svelte` — Nano Banana image-edit plugin.
 - `theme-from-image/index.ts` — generate theme from an image (#203).
 - `upscale/index.ts` + `UpscaleDialog.svelte` — image upscale plugin (fal.ai SeedVR2): settings, context-menu item, command, dialog.
@@ -805,7 +822,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `terminal.rs` — embedded terminal (PTY) backend (#139).
 - `terminal/input.rs` — per-terminal input sequencer: admits `terminal_write` in sequence-number order (early arrivals held, repeats ignored), holds 64 KiB of pre-start typeahead (an overflow discards all of it), and feeds one writer thread per PTY through a channel (#882).
 - `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
-- `translucency.rs` — the window material for the Translucency setting (#1757): macOS vibrancy, Windows acrylic (22H2+) or Mica by OS build, none elsewhere; legacy-key fallback for an unmigrated settings.json, the main window's effects, and the `__TRANSLUCENCY_MATERIAL__` init script every page reads.
+- `translucency.rs` — the window material for the Translucency setting (#1757): macOS vibrancy, Windows acrylic (22H2+) or Mica by OS build, none elsewhere; legacy-key fallback for an unmigrated settings.json, the main window's effects, and the `__TRANSLUCENCY_MATERIAL__` init script every page reads; reads a JS-created window's material from its `material=` URL parameter.
+- `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — typed async report relay command, full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.
 - `user_report_github.rs` — optional GitHub token for reports (#1455): keyring-backed write-only token commands and direct GitHub REST issue creation as the token's user, with definite/uncertain failure classification.
 - `process_ext.rs` — suppress console-window flash and own cancellable process trees; drain both pipes with optional output limits and continue cancellation after launcher exit.
@@ -1148,7 +1166,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `scripts/bump-version.mjs` — `bun run bump-version <version>`: the release bump (#1800). Edits only the version token of package.json (the source tauri.conf.json reads), `[package] version` in Cargo.toml, the app's Cargo.lock entry and PKGBUILD's fallback `pkgver`, checking each edit with `version-only.mjs`; refuses non-SemVer input and a version without a dated CHANGELOG.md section. Contracts and the sources-agree check in `tests/bump-version.test.ts`.
 - `scripts/version-only.mjs` — recognises a release version bump (only `version` in package.json (tauri.conf.json reads it, #1800), `[package] version` in Cargo.toml, local-crate versions in Cargo.lock, `pkgver` in PKGBUILD, plus CHANGELOG.md) by structured per-format comparison; anything else, malformed or added/deleted files are not version-only. Selectors then run e2e NONE, rust NONE and only text-related unit tests; contracts in `tests/version-only.test.ts` (#1367).
 - `scripts/ci-jobs.mjs` — `report`: ci.yml gate jobs print each upstream shard's result and the step a failed/cancelled one stopped at (Actions API, diagnostics only); `auto-rerun`: decides whether `.github/workflows/ci-auto-rerun.yml` re-runs a failed first attempt (only install/setup-step failures, once). Contracts in `tests/ci-jobs.test.ts` (#1367).
-- `scripts/update-channel.mjs` — release-side rules for the 1.28 → 0.28 version reset (#1783): `isReleasedAfter` (mirrors `release_order.rs`), `marksGitHubLatest` (only releases every 1.x install sees as newer become "Latest" and publish `latest.json`) and the no-downgrade check before `release.yml` replaces the `update-channel` release's `latest-alpha.json`. Contracts in `tests/update-channel.test.ts`.
+- `scripts/update-channel.mjs` — release-side rules for the 1.28 → 0.28 version reset (#1783): `isReleasedAfter` (mirrors `release_order.rs`), `bridgeManifestProblem` (every release is "Latest" and republishes the v1.28.2 bridge's own `latest.json`, which `release.yml` verifies first, #1972) and the no-downgrade check before `release.yml` replaces the `update-channel` release's `latest-alpha.json`. Contracts in `tests/update-channel.test.ts`.
 - `scripts/updater-manifest.mjs` — builds the signed self-update `latest-alpha.json` from the release assets and their `.sig` files (bundle-specific platform keys only; fails closed on any missing asset/signature or a signature that does not verify against `plugins.updater.pubkey`); run by `release.yml`, contracts in `tests/updater-manifest.test.ts` (#1679). `src-tauri/tauri.updater.conf.json` is the `--config` overlay release builds pass to enable `createUpdaterArtifacts`.
 - `scripts/homebrew-cask.mjs` — renders the Homebrew cask (`Casks/tauri-explorer.rb` in `<owner>/homebrew-tap`) for a release from its aarch64 DMG: version, SHA-256, `auto_updates true`, zap paths; rejects malformed versions/digests. Run by `release.yml`'s `homebrew` job, contracts in `tests/homebrew-cask.test.ts` (#1876).
 - `scripts/release-ci-gate.mjs` — run by `.github/workflows/release.yml` before tagging/building: requires a dev commit with the released tree to have a successful dev-push CI run and `smoke (ubuntu-latest)`, waiting for in-progress runs; contracts in `tests/release-ci-gate.test.ts` (#1367).
@@ -1226,6 +1244,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## Installed plugin packages
 
+- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports whether the package was installed or queued for the next startup.
 - `src-tauri/src/installed_plugins/mod.rs` — package commands and lifecycle admission barrier shared by every window.
 - `src-tauri/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
 - `src-tauri/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
@@ -1235,6 +1254,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `src-tauri/src/process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
 - `src/lib/plugins/installed.ts` — load/remove installed contributions and synchronize package changes between windows.
+- `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
 - `src/test-support/lineage-provider.ts` — browser-test `entryLineage` provider over the mock filesystem: install, update (fires `changed`), optional load delay and `labels` (`e2e/lineage-peek.spec.ts`, `e2e/lineage-prompt-labels.spec.ts`).
 - `src/test-support/file-view-eligibility.svelte.ts` — reactive pending/answer and activation gate for browser file-view first-paint tests; imported only by the intercepted demo fixture.
 - `src/lib/plugins/runtime-sdk.ts`, `src/lib/plugins/svelte-runtime.d.ts` — frozen SDK and exact shared Svelte compiler/runtime bindings; host modules `ui/modal`, `ui/image-editor`, `ui/file-tiles` (capability `fileTiles`), `ui/file-tile` (capability `fileTile`, including `tileGridMetrics`); capability `tileSize` (`FileViewPane.tileSize`, file-tiles `size`); capability `jobRetry` (`PluginJobs.accept` registration `retry`).
@@ -1255,6 +1275,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib/api/mock-text-connections.ts` — isolated browser fixture using the public validation/revision rules.
 - `src/lib/state/text-connections.ts` — dirty draft/CAS, stale result/cancellation and cross-window event reconciliation.
 - `src/lib/api/ai-text.ts` — default-profile describe/generate/cancel for core window features (`ai_text_*`, caller `window:<label>`).
+- `src/lib/api/ai-agent.ts` — folder-agent describe/run/cancel (`ai_agent_*`, #1884): a CLI connection run in a folder with read-only file tools; reached by plugins through `ctx.agent`.
+- `src/lib/domain/ai-agent.ts` — folder-agent request/result/description contracts and `agentRequestId` (plugin- and incarnation-scoped request IDs).
 - `src/lib/domain/ai-filter.ts` — AI filter (#1506): bounded compact listing prompt (2000 entries / 60 KiB), reply validation against sent names, request state machine and status text.
 - `src/lib/state/ai-filter.svelte.ts` — AI filter request owner per explorer (lazy with FilterBar): availability gate, staleness by request ID + captured path + installed predicate, cancellation.
 - `src/lib/components/FilterBar.svelte` — lazy Ctrl+F filter box (moved out of NavigationBar); Alt+Enter AI filter, AI chip, hint and status line.
@@ -1263,8 +1285,10 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/src/ai/storage.rs` — cross-process locking, synced config replacement/CAS and resumable copy-if-unset legacy preferences.
 - `src-tauri/src/ai/credentials.rs` — owner-scoped OS secrets and injectable test store; no secret reads in public settings output.
 - `src-tauri/src/ai/adapters.rs` — bounded cancellable text HTTP and dispatch to the CLI adapter.
-- `src-tauri/src/ai/cli.rs` — Codex/Claude Code CLI text adapter: isolation argv, allowlisted environment, managed-policy refusal, cached help probe, owned run and final-text parsing ([isolation notes](../shared-ai-cli-text-isolation.md)).
+- `src-tauri/src/ai/cli.rs` — Codex/Claude Code CLI text adapter: isolation argv, allowlisted environment, managed-policy refusal, cached help probe, owned run and final-text parsing ([isolation notes](../shared-ai-cli-text-isolation.md)); folder-agent argv (Claude `Read,Glob,Grep` under `--restricted`, Codex permission profile) and `run_agent` (#1884).
 - `src-tauri/src/ai/cli_tests.rs` — fake-CLI isolation, refusal, typed-failure and process-tree reaping tests.
+- `src-tauri/src/ai/agent_folder.rs` — folder-agent working directory (#1884): `FolderPolicy`, a pure table-tested rule set applied to the canonical path (refuses root, home and its ancestors, dot-folders in home, OS system trees, trash, UNC shares) plus `resolve`.
+- `src-tauri/src/ai/agent_tests.rs` — folder-agent folder policy table, argv/tool confinement, Codex runtime grant, `--max-turns` detection, output checks, HTTP-only refusal, separate agent quota, abort churn, hung folder resolution, configuration-change cancellation, two-slot queue, deadline and process-tree cancellation tests; opt-in real-CLI confinement probe (`AGENT_REAL_CLI`, `AGENT_REAL_CLI_PATH`).
 - `src-tauri/src/ai/tests.rs` — native local HTTP/fake CLI, cancellation, capacity, credential uncertainty, cross-process CAS and migration outcome tests.
 - `src-tauri/src/installed_plugins/text_service.rs` — active-only native reverse-text bridge with trusted incarnation identity and reserved cancellation capacity.
 - `src-tauri/src/installed_plugins/process_run.rs` — `host.process.run` validation, admission, owned execution with bounded stdin, and typed pre-spawn refusal codes.

@@ -220,6 +220,7 @@ impl Store {
                 "durable job presentation schema is missing or unsupported",
             ));
         }
+        super::job_store::ensure_model_estimate_column(&mut connection)?;
         // Additive and independent of the schema markers: an older host
         // ignores this table, so downgrades stay safe.
         connection

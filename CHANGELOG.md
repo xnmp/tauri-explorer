@@ -2,6 +2,149 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.36.0 — 2026-11-29
+
+### Added
+
+- Install a plugin from the command line with
+  `tauri-explorer --install-plugin <package>`. While Explorer is open the
+  package is queued and installed on the next launch, with a toast showing the
+  installed version (#1952).
+- Plugins can show unsaved generations in Folder Peek beneath their sources,
+  and image-generation jobs estimate their remaining time from the model's
+  past runs (#1952).
+- A "Reload App" command in the command palette reloads the window and keeps
+  its tabs (#1965).
+- New tabs and split panes keep the Miller columns of the pane they were
+  opened from (#1964).
+
+### Fixed
+
+- The delete confirmation and inline rename belong to their own pane, so a
+  hidden tab or a second split pane can no longer swallow shortcuts or cancel
+  a rename (#1956, #1960), and a dialog left open in a hidden tab no longer
+  blocks input (#1959).
+- Light user themes let the window's translucent material show through in
+  Floating Islands (#1953).
+- Settings explain when a Windows translucency change takes effect (#1950).
+- Sidebar section menus open at the pointer when the window is zoomed (#1945).
+- Floating Islands split panes no longer show square shadow wedges at their
+  corners (#1944).
+
+## v0.35.0 — 2026-11-28
+
+### Added
+
+- Split tabs show a miniature of their pane layout as the tab icon, and the
+  active tab's title shows the focused pane's name at full strength while
+  dimming the others (#1935).
+- One resize handle for every panel: a hairline that grows into an accent bar
+  on hover in the Default layout, and a capsule grip in the gutter in Floating
+  Islands (#1925).
+
+### Fixed
+
+- A file whose contents change (edited in another app, overwritten or
+  re-exported) now shows its new thumbnail in Tiles, List and Details views
+  without a restart (#1937).
+- Clicking a fullscreen video pauses it instead of minimizing the window
+  (#1926).
+- The trash is called "Recycle Bin" on Windows (#1919).
+
+## v0.34.0 — 2026-11-27
+
+### Added
+
+- Thematic scrollbars: the thumb is a thin neutral line at rest, an
+  accent-tinted bar while the pointer is over its scroller and a full accent
+  bar on hover or drag, without reflowing content. Nine themes give their
+  scrollbars a signature look, and WebView2 on Windows no longer falls back to
+  the native scrollbar in List and Tiles views (#1920).
+
+### Fixed
+
+- On Windows, Acrylic and Mica translucency now stays drawn while a window is
+  unfocused instead of turning solid (#1903).
+
+## v0.33.3 — 2026-11-26
+
+### Fixed
+
+- Settings → Plugins no longer keeps showing "could not start" for a plugin
+  package after you disable or uninstall it (#1597).
+
+## v0.33.2 — 2026-11-25
+
+### Fixed
+
+- The embedded terminal now passes paths to PowerShell verbatim. Folder sync
+  uses `cd -LiteralPath`, and dropped or Alt+T paths are single-quoted, so
+  names containing `$`, backticks, `[ ]` or quotes (such as `$Recycle.Bin` or
+  `Photos [2024]`) no longer expand or match as wildcards (#1597).
+
+## v0.33.1 — 2026-11-24
+
+### Fixed
+
+- WebM, M4V, FLV, MPEG, M4A, Opus, AAC, M4B and other media files that get a
+  thumbnail now also show the media icon, colour and a "Video" or "Audio File"
+  type label, not the generic grey icon and "File" label (#1597).
+
+## v0.33.0 — 2026-11-23
+
+### Added
+
+- "Check for Updates" in the command palette runs the update check on demand,
+  without waiting for the daily check, and reports when the app is already up
+  to date or why the check failed. "Toggle Install Updates Automatically"
+  switches automatic updates from the palette (#1901).
+
+## v0.32.0 — 2026-11-22
+
+### Added
+
+- AI Columns: right-click a Details column header, choose "Add AI column…"
+  and describe a property ("invoice date"). A read-only folder agent answers
+  it for every file in the folder in one job; answers are cached per file and
+  can be refreshed or removed from the header menu or the palette (#1886).
+
+### Fixed
+
+- The selected tab carries the accent again in the Floating Islands layout
+  (#1891).
+- The Report Issue dialog fits small and zoomed windows: its header and
+  Submit/Cancel stay on screen and only the form scrolls (#1892).
+- Opening the Recycle Bin no longer adds it to the sidebar's Recent section
+  (#1893).
+- Google Drive for desktop shows in the Windows sidebar again (#1894).
+
+## v0.31.0 — 2026-11-21
+
+### Added
+
+- Compact is now a density setting for every layout instead of a layout of
+  its own: Settings → Appearance, or "Toggle Compact Mode" in the palette,
+  tightens whichever layout is applied. A saved Compact layout migrates to
+  Default with Compact on (#1878).
+- Plugins can add items to the Details column-header menu
+  (`registerDetailColumnMenuItem`), remove the columns they registered
+  (`registerDetailColumns` and `registerCommand` return disposers), and run a
+  read-only folder agent through the configured Claude Code or Codex CLI
+  (`ctx.agent`) (#1884).
+- Homebrew: `brew install --cask xnmp/tap/tauri-explorer` installs the signed
+  release again, and every release updates the cask (#1876).
+
+### Changed
+
+- The tab-search caret beside the new-tab button appears only once the tabs
+  crowd: when inactive tabs shrink to icons or the strip scrolls (#1881).
+
+### Fixed
+
+- Hairline Ledger sets its chrome in its monospace while file names keep the
+  theme's face, and Default and Hairline Ledger draw a rule between the
+  sidebar and the file pane again (#1879).
+
 ## v0.30.1 — 2026-11-20
 
 ### Changed

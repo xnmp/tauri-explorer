@@ -5,8 +5,8 @@
 "use strict";
 
 const REPO = "https://github.com/xnmp/tauri-explorer";
-/* Not releases/latest: GitHub's "Latest" stays on the v1.28.2 bridge so 1.x
-   installs keep finding it, while newer releases are numbered 0.28+ (#1783). */
+/* The releases list, not releases/latest: every release's latest.json there
+   is the v1.28.2 bridge manifest that 1.x installs read (#1783, #1972). */
 const RELEASE_PAGE = `${REPO}/releases`;
 const PLUGIN_RELEASES = "https://github.com/xnmp/TraceExplorer/releases/latest";
 
@@ -18,9 +18,9 @@ const DL = {
   rpm: RELEASE_PAGE,
   win: RELEASE_PAGE,
   mac: RELEASE_PAGE,
-  exe: RELEASE_PAGE,
+  msi: RELEASE_PAGE,
 };
-const DL_ASSET = { linux: /\.AppImage$/, deb: /\.deb$/, rpm: /\.rpm$/, win: /\.msi$/, mac: /\.dmg$/, exe: /-setup\.exe$/ };
+const DL_ASSET = { linux: /\.AppImage$/, deb: /\.deb$/, rpm: /\.rpm$/, win: /-setup\.exe$/, mac: /\.dmg$/, msi: /\.msi$/ };
 
 /* Downloads via a synthetic anchor click, not window.open — popup blockers
    eat window.open even from click handlers in stricter browsers, which made
@@ -154,8 +154,8 @@ ${shot("details-view.png", "The real thing: details view, git status column, bre
 <p>Arch users: the repository-root <code>PKGBUILD</code> builds from source.</p>
 <h2>Windows</h2>
 <div class="dl-row">
-  <a class="dl-btn" data-dl="win" href="${DL.win}">MSI installer</a>
-  <a class="dl-btn ghost" data-dl="exe" href="${DL.exe}">Setup .exe</a>
+  <a class="dl-btn" data-dl="win" href="${DL.win}">Setup .exe</a>
+  <a class="dl-btn ghost" data-dl="msi" href="${DL.msi}">MSI installer</a>
 </div>
 <h2>macOS (Apple Silicon)</h2>
 <div class="dl-row"><a class="dl-btn" data-dl="mac" href="${DL.mac}">.dmg</a></div>
@@ -679,7 +679,7 @@ function render() {
     dl.textContent = "GET IT";
     sb.appendChild(dl);
     const links = [
-      ["Linux (AppImage)", "linux"], ["Windows (.msi)", "win"], ["macOS (.dmg)", "mac"],
+      ["Linux (AppImage)", "linux"], ["Windows (.exe)", "win"], ["macOS (.dmg)", "mac"],
     ];
     for (const [label, key] of links) {
       const a = document.createElement("button");
@@ -928,7 +928,7 @@ function showPlugins() {
 /* palette */
 const COMMANDS = [
   { cat: "GET", label: "Download for Linux (AppImage)", run: () => download(DL.linux) },
-  { cat: "GET", label: "Download for Windows (MSI)", run: () => download(DL.win) },
+  { cat: "GET", label: "Download for Windows (.exe)", run: () => download(DL.win) },
   { cat: "GET", label: "Download for macOS (dmg)", run: () => download(DL.mac) },
   { cat: "GET", label: "Get Plugins (TraceExplorer, Image Generation)", run: () => window.open(PLUGIN_RELEASES, "_blank") },
   { cat: "VIEW", label: "Cycle Theme", run: toggleTheme },

@@ -8,11 +8,12 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import type { PendingPeekRow } from "$lib/domain/folder-peek";
   import type { FileEntry } from "$lib/domain/file";
   import type { TileLayout } from "$lib/domain/tile-layout";
   import { LIST_CARD_FADE } from "$lib/domain/list-cards";
   import {
-    PANEL_PAD_X, PANEL_PAD_NEAR, panelFades, panelMoreCount, panelPadTop,
+    tilePanelItemCount, PANEL_PAD_X, PANEL_PAD_NEAR, panelFades, panelMoreCount, panelPadTop,
     type PanelBox, type TilePanelSpec,
   } from "$lib/domain/tile-panels";
   import type { useItemInteractions } from "$lib/composables/use-item-interactions.svelte";
@@ -46,25 +47,31 @@
     onclose: () => void;
     onlabel: () => void;
     tile: Snippet<[FileEntry, number]>;
+    pendingTile: Snippet<[PendingPeekRow]>;
   }
   let {
     box, spec, folder, entries, layout, rowHeight, bandHeight, gripBounds, offsets, scrollTop, dragging,
-    interactions, onscrolltop, ongripstart, ongripkey, onclose, onlabel, tile,
+    interactions, onscrolltop, ongripstart, ongripkey, onclose, onlabel, tile, pendingTile,
   }: Props = $props();
 
+  const itemCount = $derived(tilePanelItemCount(spec));
   const fades = $derived(panelFades(spec.contentHeight, box.height, scrollTop));
   const more = $derived(panelMoreCount(spec, box.height, rowHeight, scrollTop));
   const padTop = $derived(panelPadTop(box.side));
   // Mounted rows: plain objects carrying their entries, so a rename blur can
   // still read its entry after a commit has replaced the rows.
   const rows = $derived.by(() => {
-    const byRow = new Map<number, { offset: number; index: number; entry: FileEntry }[]>();
+    type Item = { offset: number; index: number; entry: FileEntry } | { offset: number; pending: PendingPeekRow };
+    const byRow = new Map<number, Item[]>();
     for (const offset of offsets) {
-      const index = spec.entries[offset];
-      const entry = entries[index];
-      if (!entry) continue;
+      const slot = (spec.slots ?? spec.entries)[offset];
+      if (slot === undefined) continue;
+      const item = typeof slot === "number" ? { offset, index: slot, entry: entries[slot] } : { offset, pending: slot };
+      if (!item) continue;
       const row = Math.floor(offset / spec.cols);
-      byRow.set(row, [...(byRow.get(row) ?? []), { offset, index, entry }]);
+      const items = byRow.get(row);
+      if (items) items.push(item);
+      else byRow.set(row, [item]);
     }
     return [...byRow].map(([row, items]) => ({ row, items }));
   });
@@ -100,7 +107,7 @@
       <div class="tile-panel-label-cell" role="gridcell" onclick={onlabel}>
         <span class="tile-panel-label-icon"><FileIcon entry={folder} size="small" /></span>
         <b>{folder.name}</b>
-        <span class="tile-panel-label-count">· {spec.entries.length} {spec.entries.length === 1 ? "item" : "items"}</span>
+        <span class="tile-panel-label-count">· {itemCount} {itemCount === 1 ? "item" : "items"}</span>
         <button class="tile-panel-close" type="button" tabindex="-1" aria-label={`Close ${folder.name}`}
           onmousedown={(event) => event.preventDefault()}
           onclick={(event) => { event.stopPropagation(); onclose(); }}>
@@ -118,7 +125,7 @@
     bind:element={scroller}
     onscroll={() => { if (scroller) onscrolltop(scroller.scrollTop); }}>
     <div class="tile-panel-content" style:height="{spec.contentHeight}px">
-      {#if spec.message !== null && spec.entries.length === 0}
+      {#if spec.message !== null && itemCount === 0}
         <div class="tile-panel-row tile-panel-state" role="row" style:top="{padTop}px" style:left="{PANEL_PAD_NEAR}px" style:width="{Math.max(0, box.width - PANEL_PAD_X)}px" style:height="{rowHeight}px">
           <div role="gridcell"><span role="status">{spec.message}</span></div>
         </div>
@@ -128,9 +135,13 @@
             style:top="{padTop + row.row * rowHeight}px" style:left="{PANEL_PAD_NEAR}px"
             style:width="{Math.max(0, box.width - PANEL_PAD_X)}px" style:height="{rowHeight}px"
             style:grid-template-columns="repeat({spec.cols}, {spec.track}px)">
-            {#each row.items as item (item.entry.path)}
+            {#each row.items as item ("pending" in item ? item.pending.key : item.entry?.path ?? item.index)}
               <div class="tile-panel-slot" style:grid-column={(item.offset % spec.cols) + 1}>
-                {@render tile(item.entry, item.index)}
+                {#if "pending" in item}
+                  {@render pendingTile(item.pending)}
+                {:else if item.entry}
+                  {@render tile(item.entry, item.index)}
+                {/if}
               </div>
             {/each}
           </div>
@@ -139,7 +150,7 @@
     </div>
   </TileSurface>
   {#if more > 0}<span class="tile-panel-more" aria-hidden="true">+{more} more</span>{/if}
-  {#if spec.entries.length > 0}
+  {#if itemCount > 0}
     <TilePanelGrip name={folder.name} side={box.side} height={bandHeight} min={gripBounds.min} max={gripBounds.max}
       {rowHeight} {dragging} onstart={ongripstart} onkey={ongripkey} />
   {/if}

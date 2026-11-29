@@ -1,10 +1,10 @@
 {
   "src/lib/components/ContextMenu.svelte": 1034,
-  "src/lib/components/FileList.svelte": 839,
+  "src/lib/components/FileList.svelte": 836,
   "src/lib/components/FilesSidebarView.svelte": 832,
   "src/lib/components/GitGraphView.svelte": 837,
-  "src/lib/components/PreviewPane.svelte": 891,
+  "src/lib/components/PreviewPane.svelte": 845,
   "src/lib/domain/git-graph.ts": 1114,
-  "src/lib/state/explorer.svelte.ts": 1418,
+  "src/lib/state/explorer.svelte.ts": 1402,
   "src/lib/state/window-tabs.svelte.ts": 1368
 }

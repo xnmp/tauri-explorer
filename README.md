@@ -125,6 +125,14 @@ bun install
 bun run start
 ```
 
+## Install a plugin from the command line
+
+Run `tauri-explorer --install-plugin "/path/to/package.teplugin"`.
+If Explorer is open, the CLI copies the package into its restart queue and reports that it
+was queued. Explorer validates and installs it on the next launch and shows a toast with the installed version. If the profile is idle
+and has no pending requests, the CLI installs it immediately. On Windows, use `Start-Process -Wait -PassThru` from
+PowerShell when a script needs the exit code.
+
 ## Performance
 
 Measured on Linux (release build, warm cache): a flat 100,000-entry folder opens in a median 266 ms and a 500,000-entry one in 1.65 s; back/forward/up into the 100k folder take 250–270 ms. Method, hardware, component benchmarks and reproduction steps: [docs/performance.md](docs/performance.md).

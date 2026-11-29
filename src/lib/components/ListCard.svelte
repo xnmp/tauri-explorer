@@ -17,6 +17,7 @@
   import { createSurfaceDropFeedback, surfaceDropPath } from "$lib/composables/surface-drop-feedback";
 
   import ListPeekState from "./ListPeekState.svelte";
+  import PendingLineageOutput from "./PendingLineageOutput.svelte";
   import ListLineageGroup from "./ListLineageGroup.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
 
@@ -114,6 +115,8 @@
             {@render row(slot.row)}
           {:else if slot.row.kind === "peek-state"}
             <ListPeekState row={slot.row} {carets} />
+          {:else if slot.row.kind === "lineage-pending"}
+            <PendingLineageOutput {explorer} row={slot.row} />
           {:else if slot.row.kind === "lineage-group"}
             <ListLineageGroup row={slot.row} {carets} {explorer} />
           {/if}
@@ -129,7 +132,11 @@
     position: relative;
     height: calc(var(--card-visible-rows) * var(--list-slot-height, 30px));
     overflow-x: hidden;
-    overflow-y: auto;
+    /* Always reserve the 8px scrollbar gutter (#1920): with auto, a card that
+       starts overflowing (a folder springing open inside it) gains the bar
+       and every row shifts 4px under the pointer. scrollbar-gutter: stable
+       does not reserve the custom bar in WebKit (#680). */
+    overflow-y: scroll;
     overflow-anchor: none;
     border-radius: 0 0 8px 8px;
     mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);

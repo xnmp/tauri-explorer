@@ -7,6 +7,7 @@ import type { PeekRow, PeekRows } from "$lib/domain/folder-peek";
 /** One mounted column slot: its placement/item and its entry or status row.
  * Only the creation sentinel has neither row. */
 export interface ListVisibleItem {
+  pending?: Extract<PeekRow, { kind: "lineage-pending" }>;
   readonly placement: ListPlacement;
   readonly item: ListTopItem;
   readonly header: Extract<PeekRow, { kind: "entry" }> | null;
@@ -103,7 +104,8 @@ export function useListColumns(deps: ListColumnsDeps) {
         const row = item.rowIndex === undefined ? null : peekRows.rows[item.rowIndex];
         const state = row?.kind === "peek-state" ? row : null;
         const group = row?.kind === "lineage-group" ? row : null;
-        visible = group ? { placement, item, header, state, group } : { placement, item, header, state };
+        const pending = row?.kind === "lineage-pending" ? row : undefined;
+        visible = pending ? { placement, item, header, state, pending } : group ? { placement, item, header, state, group } : { placement, item, header, state };
         visibleObjects.set(placement, visible);
       }
       return visible;

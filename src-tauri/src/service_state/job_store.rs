@@ -1,6 +1,9 @@
 //! Host-owned job presentation. Receipts and artifact custody stay in their own ledgers.
 use super::{
-    job::{JobCost, JobRecord, JobReveal, JobSnapshot, JobState},
+    job::{
+        valid_model_estimate_ms, JobCost, JobPresentation, JobRecord, JobReveal, JobSnapshot,
+        JobState,
+    },
     model::PackageGeneration,
     rules::{generation, identity, reject, Result},
     store::{decode, encode, sql, Store},
@@ -16,7 +19,7 @@ const MAX_ACTIVE: usize = 128;
 const MAX_TERMINAL: usize = 256;
 const NO_RECOVERABLE_OUTPUT: &str =
     "The operation ended without a recoverable output; it will not be replayed";
-const ROWS: &str = "SELECT CASE WHEN length(CAST(key AS BLOB))<=48 THEN key ELSE NULL END,CASE WHEN length(CAST(owner AS BLOB))<=256 THEN owner ELSE NULL END,CASE WHEN length(CAST(operation AS BLOB))<=128 THEN operation ELSE NULL END,job_id,revision,CASE WHEN length(CAST(record AS BLOB))<=16384 THEN record ELSE NULL END FROM presentation_jobs";
+const ROWS: &str = "SELECT CASE WHEN length(CAST(key AS BLOB))<=48 THEN key ELSE NULL END,CASE WHEN length(CAST(owner AS BLOB))<=256 THEN owner ELSE NULL END,CASE WHEN length(CAST(operation AS BLOB))<=128 THEN operation ELSE NULL END,job_id,revision,CASE WHEN length(CAST(record AS BLOB))<=16384 THEN record ELSE NULL END,model_estimate_ms FROM presentation_jobs";
 
 /// Presentation the host already settled by explicit user action: a stopped
 /// recovery (no live worker was proven) or a discarded provider result. The
@@ -75,6 +78,9 @@ fn valid(record: &JobRecord, registering: bool) -> Result<()> {
         || record.estimate_key.as_ref().is_some_and(|s| {
             s.is_empty() || s.len() > 128 || !s.bytes().all(|b| b.is_ascii_graphic())
         })
+        || record
+            .model_estimate_ms
+            .is_some_and(|value| !valid_model_estimate_ms(value))
         || record.phase.as_ref().is_some_and(|s| !text(s, 128))
         || record.error.as_ref().is_some_and(|s| !text(s, 2048))
         || record
@@ -97,7 +103,16 @@ fn valid(record: &JobRecord, registering: bool) -> Result<()> {
     Ok(())
 }
 fn serialized(record: &JobRecord) -> Result<String> {
-    let value = encode(record)?;
+    // Keep the JSON readable by older hosts. The estimate is optional
+    // presentation metadata in a separate, additive column on the same row.
+    let value = if record.model_estimate_ms.is_some() {
+        encode(&JobRecord {
+            model_estimate_ms: None,
+            ..record.clone()
+        })?
+    } else {
+        encode(record)?
+    };
     if value.len() > MAX_RECORD {
         return Err(reject("job metadata exceeds its bound"));
     }
@@ -134,7 +149,9 @@ fn next_revision(conn: &Connection) -> Result<u64> {
     }
     Ok(next)
 }
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String, i64, i64, String)> {
+type StoredRow = (String, String, String, i64, i64, String, Option<i64>);
+
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRow> {
     Ok((
         r.get(0)?,
         r.get(1)?,
@@ -142,14 +159,18 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String, i64, 
         r.get(3)?,
         r.get(4)?,
         r.get(5)?,
+        r.get(6)?,
     ))
 }
-fn checked(raw: (String, String, String, i64, i64, String), sequence: u64) -> Result<JobRecord> {
-    let (key, owner, operation, id, revision, body) = raw;
+fn checked(raw: StoredRow, sequence: u64) -> Result<JobRecord> {
+    let (key, owner, operation, id, revision, body, estimate) = raw;
     if body.len() > MAX_RECORD {
         return Err(reject("job metadata exceeds its bound"));
     }
-    let record: JobRecord = decode(&body)?;
+    let mut record: JobRecord = decode(&body)?;
+    record.model_estimate_ms = estimate
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| valid_model_estimate_ms(*value));
     valid(&record, false)?;
     if key != record.job_key
         || owner != record.owner.package_id
@@ -241,8 +262,13 @@ fn clock() -> Result<u64> {
 fn persist(conn: &Connection, record: &JobRecord) -> Result<()> {
     if conn
         .execute(
-            "UPDATE presentation_jobs SET revision=?2,record=?3 WHERE key=?1",
-            params![record.job_key, record.revision as i64, serialized(record)?],
+            "UPDATE presentation_jobs SET revision=?2,record=?3,model_estimate_ms=?4 WHERE key=?1",
+            params![
+                record.job_key,
+                record.revision as i64,
+                serialized(record)?,
+                record.model_estimate_ms.map(|value| value as i64)
+            ],
         )
         .map_err(sql)?
         != 1
@@ -278,6 +304,21 @@ fn prune(conn: &Connection) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn ensure_model_estimate_column(connection: &mut Connection) -> Result<()> {
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('presentation_jobs') WHERE name='model_estimate_ms')",
+        [],
+        |row| row.get(0),
+    ).map_err(sql)?;
+    if !exists {
+        tx.execute_batch("ALTER TABLE presentation_jobs ADD COLUMN model_estimate_ms INTEGER CHECK(model_estimate_ms BETWEEN 1000 AND 3600000);").map_err(sql)?;
+    }
+    tx.commit().map_err(sql)
+}
+
 fn indexes(conn: &Connection) -> Result<()> {
     let columns: Vec<(String, i64)> = conn
         .prepare("PRAGMA table_info(presentation_jobs)")
@@ -361,6 +402,7 @@ impl Store {
                     updated_at_ms: timestamp,
                     settled_at_ms: None,
                     estimate_key: None,
+                    model_estimate_ms: None,
                     state: JobState::Accepting,
                     phase: None,
                     output_path: None,
@@ -882,7 +924,7 @@ impl Store {
         run_id: Option<i64>,
         error: Option<String>,
         estimate_key: Option<String>,
-        presentation: Option<(Option<JobCost>, Option<JobReveal>)>,
+        presentation: Option<JobPresentation>,
     ) -> Result<JobRecord> {
         if source_revision == 0 || source_revision > SAFE {
             return Err(reject("invalid consumer job revision"));
@@ -912,7 +954,7 @@ impl Store {
         error: Option<String>,
         source_revision: Option<u64>,
         estimate_key: Option<String>,
-        presentation: Option<(Option<JobCost>, Option<JobReveal>)>,
+        presentation: Option<JobPresentation>,
     ) -> Result<JobRecord> {
         generation(owner)?;
         if !key(job_key) {
@@ -978,9 +1020,11 @@ impl Store {
             {
                 return Err(reject("job receipt changed its pinned estimate key"));
             }
-            let (cost, reveal) = presentation
-                .clone()
-                .unwrap_or((old.cost.clone(), old.reveal.clone()));
+            let JobPresentation {
+                cost,
+                reveal,
+                model_estimate_ms,
+            } = presentation.unwrap_or_default();
             let mut next = JobRecord {
                 cost: if old.state.terminal() && old.cost.is_some() {
                     old.cost.clone()
@@ -989,6 +1033,9 @@ impl Store {
                 },
                 reveal: reveal.filter(JobReveal::valid).or(old.reveal.clone()),
                 estimate_key: old.estimate_key.clone().or(estimate_key.clone()),
+                model_estimate_ms: old
+                    .model_estimate_ms
+                    .or(model_estimate_ms.filter(|value| valid_model_estimate_ms(*value))),
                 source_revision: source_revision.unwrap_or(old.source_revision),
                 state,
                 phase,
@@ -1122,6 +1169,7 @@ mod tests {
             updated_at_ms: 1,
             settled_at_ms: None,
             estimate_key: None,
+            model_estimate_ms: None,
             state: JobState::Accepting,
             phase: None,
             output_path: None,
@@ -1195,7 +1243,11 @@ mod tests {
                 Some(42),
                 None,
                 None,
-                Some((Some(cost.clone()), Some(target))),
+                Some(JobPresentation {
+                    cost: Some(cost.clone()),
+                    reveal: Some(target),
+                    model_estimate_ms: Some(41_000),
+                }),
             )
             .unwrap();
         let saved = JobReveal::File {
@@ -1216,11 +1268,26 @@ mod tests {
                 Some(42),
                 None,
                 None,
-                Some((Some(changed_cost), Some(saved.clone()))),
+                Some(JobPresentation {
+                    cost: Some(changed_cost),
+                    reveal: Some(saved.clone()),
+                    model_estimate_ms: Some(10_000),
+                }),
             )
             .unwrap();
         assert_eq!(after.output_path, None);
         assert_eq!(after.cost, Some(cost));
+        assert_eq!(after.model_estimate_ms, Some(41_000));
+        let body: String = store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT record FROM presentation_jobs WHERE key=?1",
+                [&job.job_key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!body.contains("modelEstimateMs"));
         assert_eq!(after.reveal, Some(saved));
         assert_eq!(after.settled_at_ms, complete.settled_at_ms);
         assert_eq!(store.job(&job.job_key).unwrap().unwrap(), after);
@@ -1246,7 +1313,10 @@ mod tests {
                 Some(42),
                 None,
                 None,
-                Some((Some(cost), None)),
+                Some(JobPresentation {
+                    cost: Some(cost),
+                    ..Default::default()
+                }),
             )
             .unwrap();
         assert!(running.cost.is_some());
@@ -1289,7 +1359,11 @@ mod tests {
                 Some(42),
                 None,
                 None,
-                Some((Some(cost), Some(target))),
+                Some(JobPresentation {
+                    cost: Some(cost),
+                    reveal: Some(target),
+                    ..Default::default()
+                }),
             )
             .unwrap();
         let after = store
@@ -1303,12 +1377,12 @@ mod tests {
                 Some(42),
                 None,
                 None,
-                Some((
-                    None,
-                    Some(JobReveal::File {
+                Some(JobPresentation {
+                    reveal: Some(JobReveal::File {
                         path: format!("/{}", "x".repeat(4000)),
                     }),
-                )),
+                    ..Default::default()
+                }),
             )
             .unwrap();
         assert_eq!(after, complete);

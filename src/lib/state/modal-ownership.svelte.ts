@@ -38,7 +38,9 @@ export function createModalOwnership() {
   const available = (entry: Entry) => entry.available?.() ?? true;
   const inScope = (scope: ModalScope) => currentEntries().filter(entry => entry.scope === scope);
   const topSurface = (scope: ModalScope) => inScope(scope).filter(entry => entry.surface && available(entry)).at(-1);
-  const hasWindow = () => currentEntries().some(entry => entry.scope === null);
+  // An unavailable window surface (e.g. a Modal inside a hidden retained tab,
+  // #1959) must not claim the window: it is not shown, so it can't be closed.
+  const hasWindow = () => currentEntries().some(entry => entry.scope === null && available(entry));
   const isTop = (entry: Entry) => available(entry)
     && (entry.scope === null || !hasWindow()) && topSurface(entry.scope) === entry;
   const notify = () => { revision = Symbol(); for (const listener of listeners) listener(); };
@@ -69,7 +71,7 @@ export function createModalOwnership() {
     const surfaces = currentEntries().filter(entry => entry.surface);
     const focused = typeof document === "undefined" ? null : document.activeElement;
     const caller = [...surfaces].reverse().find(entry => focused && entry.element?.()?.contains(focused))
-      ?? topSurface(null) ?? inScope(null).at(-1)
+      ?? topSurface(null) ?? inScope(null).filter(available).at(-1)
       ?? surfaces.filter(entry => entry.scope === scope).at(-1)
       ?? inScope(scope).at(-1);
     if (!caller) return null;
@@ -161,7 +163,7 @@ export function createModalOwnership() {
     closeAll(): void {
       const top = topSurface(null);
       if (top) { request(top); return; }
-      for (const entry of inScope(null).reverse()) if (entries.includes(entry)) request(entry);
+      for (const entry of inScope(null).filter(available).reverse()) if (entries.includes(entry)) request(entry);
     },
   };
 }

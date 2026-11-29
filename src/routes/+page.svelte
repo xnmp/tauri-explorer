@@ -12,6 +12,8 @@
   import { windowMaterial } from "$lib/state/window-translucency.svelte";
   import { vibrancyCoverageVariables } from "$lib/domain/vibrancy-opacity";
   import { layoutStore } from "$lib/state/layout.svelte";
+  import { themeStore } from "$lib/state/theme.svelte";
+  import { applyAcrylicCompensation, clearAcrylicCompensation } from "$lib/state/acrylic-compensation";
   import "$lib/layouts/floating-islands.css";
   import "$lib/layouts/default.css";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
@@ -145,6 +147,12 @@
       if (material) root.style.setProperty(name, value);
       else root.style.removeProperty(name);
     }
+    // Acrylic's grey floor (#1966) is cancelled from the resolved surface
+    // colours, which follow the theme and layout as well as the coverages.
+    void themeStore.appliedThemeRevision;
+    void layoutStore.applied;
+    if (material === "acrylic") applyAcrylicCompensation(root);
+    else clearAcrylicCompensation(root);
   });
 
   // Lightweight file-picker mode (portal windows): ?picker=open|save.
@@ -653,8 +661,8 @@
      share (--material-window-coverage*, default 15% and 55%). A theme may set
      its own --vibrancy-tint (Tahoe's lavender wash). light-dark() follows the
      theme's color-scheme. */
-  :global([data-material]) .explorer {
-    background: var(
+  :global(:root[data-material]) {
+    --material-window-fill: var(
       --layout-app-surface,
       var(
         --vibrancy-tint,
@@ -664,6 +672,18 @@
         )
       )
     );
+  }
+
+  :global([data-material]) .explorer {
+    background: var(--material-window-fill);
+  }
+
+  /* Acrylic (#1966): the same fill, compensated for the grey floor acrylic
+     adds (state/acrylic-compensation.ts sets --acrylic-window-fill). */
+  @media (prefers-reduced-transparency: no-preference) {
+    :global([data-material="acrylic"]) .explorer {
+      background: var(--acrylic-window-fill, var(--material-window-fill));
+    }
   }
 
   /* The user asked for solid surfaces: no window shows the material behind

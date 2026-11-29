@@ -3,6 +3,7 @@
  * unified Translucency setting is on (macOS and Windows), drives the Floating Islands coverage variables inline.
  */
 import { test, expect, type Page } from "./fixtures";
+import { parseCssColor } from "../src/lib/domain/material-compensation";
 import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries } from "./helpers";
 
 test.describe("Translucency Opacity (#1735)", () => {
@@ -125,6 +126,26 @@ test.describe("Translucency Opacity (#1735)", () => {
     expect(await islandAlpha(page)).toBeCloseTo(1, 2);
   });
 
+  test("macOS vibrancy is not compensated (#1966)", async ({ page }) => {
+    await open(page, { extra: { translucencyOpacity: 80 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
+    const style = await page.evaluate(() => {
+      const root = document.documentElement;
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--material-window-fill)";
+      root.appendChild(probe);
+      const theme = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        inline: root.style.getPropertyValue("--acrylic-window-fill"),
+        body: getComputedStyle(document.querySelector(".explorer")!).backgroundColor,
+        theme,
+      };
+    });
+    expect(style.inline).toBe("");
+    expect(style.body).toBe(style.theme);
+  });
+
   test("on Linux with translucency on: no material, no backdrop, no Translucency row", async ({ page }) => {
     await open(page, { platform: "Linux x86_64" });
     const html = page.locator("html");
@@ -219,6 +240,77 @@ test.describe("Translucency Opacity (#1735)", () => {
       await expect.poll(() => islandAlpha(page)).toBeCloseTo(0.101, 2);
       await slider(page).fill("100");
       await expect.poll(() => islandAlpha(page)).toBeCloseTo(1, 2);
+    });
+
+    /** The panes island's and window body's painted colours, and what they
+     *  would be uncompensated (a probe painted with the theme's own fills). */
+    async function paintedFills(page: Page) {
+      return page.evaluate(() => {
+        const paint = (value: string, property: "backgroundColor" | "backgroundImage") => {
+          const probe = document.createElement("div");
+          probe.style.background = value;
+          document.documentElement.appendChild(probe);
+          const colour = getComputedStyle(probe)[property];
+          probe.remove();
+          return colour;
+        };
+        const panes = document.querySelector<HTMLElement>('[data-region="panes"]')!;
+        const explorer = document.querySelector<HTMLElement>(".explorer")!;
+        return {
+          island: getComputedStyle(panes).backgroundImage,
+          themeIsland: paint(
+            "linear-gradient(var(--islands-fill), var(--islands-fill)), var(--islands-fill-base)",
+            "backgroundImage",
+          ),
+          body: getComputedStyle(explorer).backgroundColor,
+          themeBody: paint("var(--material-window-fill)", "backgroundColor"),
+          solid: paint("var(--background-solid)", "backgroundColor"),
+        };
+      });
+    }
+
+    const channels = (colour: string) => parseCssColor(colour)?.rgb ?? [Number.NaN, Number.NaN, Number.NaN];
+
+    test("acrylic compensates the grey floor with a neutral offset (#1966)", async ({ page }) => {
+      await open(page, { platform: "Win32", extra: { translucencyOpacity: 80 } });
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      // Settings, layout and theme land after first paint; the compensation
+      // follows each. Acrylic lifts the backdrop: the body paints darker by
+      // the same amount on every channel, so the theme's hue is kept.
+      await expect(page.locator("html")).toHaveAttribute("data-layout-base", "floating-islands");
+      const bodyOffsets = async () => {
+        const fills = await paintedFills(page);
+        const painted = channels(fills.body);
+        return channels(fills.themeBody).map((v, i) => Math.round(v - painted[i]));
+      };
+      await expect
+        .poll(async () => {
+          const [r, g, b] = await bodyOffsets();
+          return r > 1 && Math.abs(g - r) <= 1 && Math.abs(b - r) <= 1;
+        })
+        .toBe(true);
+      const acrylic = await paintedFills(page);
+      expect(acrylic.body).not.toBe(acrylic.themeBody);
+      expect(acrylic.island).not.toBe(acrylic.themeIsland);
+
+      // A slider change recompensates.
+      await openSettings(page);
+      await slider(page).fill("55");
+      await expect.poll(() => islandAlpha(page)).toBeCloseTo(0.35, 2);
+      await expect.poll(async () => (await paintedFills(page)).island).not.toBe(acrylic.island);
+    });
+
+    test("reduced transparency keeps acrylic surfaces solid (#1966)", async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "media feature emulation needs CDP");
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
+      });
+      await open(page, { platform: "Win32" });
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      await expect(page.locator("html")).toHaveAttribute("data-layout-base", "floating-islands");
+      const fills = await paintedFills(page);
+      expect(fills.body).toBe(fills.solid);
     });
 
     test("Settings shows one Translucency toggle and no backdrop rows", async ({ page }) => {

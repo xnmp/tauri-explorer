@@ -37,6 +37,9 @@ pub(crate) struct JobRecord {
     /// Opaque timing cohort, pinned by the first prepared consumer receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate_key: Option<String>,
+    /// A per-model estimate calculated from the consumer's durable run history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_estimate_ms: Option<u64>,
     pub origin_window: String,
     pub revision: u64,
     #[serde(default)]
@@ -71,6 +74,17 @@ pub(crate) struct JobRecord {
 pub(crate) struct JobSnapshot {
     pub watermark: u64,
     pub jobs: Vec<JobRecord>,
+}
+
+#[derive(Default)]
+pub(crate) struct JobPresentation {
+    pub cost: Option<JobCost>,
+    pub reveal: Option<JobReveal>,
+    pub model_estimate_ms: Option<u64>,
+}
+
+pub(crate) fn valid_model_estimate_ms(value: u64) -> bool {
+    (1_000..=3_600_000).contains(&value)
 }
 
 /// Optional job metadata is untrusted: discard it without losing the job.

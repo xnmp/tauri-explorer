@@ -367,7 +367,6 @@ describe("explicit file reveal", () => {
 
 describe("Trash deletion confirmation (#1216)", () => {
   it("always confirms Delete even when ordinary delete confirmation is disabled", async () => {
-    const { dialogStore } = await import("$lib/state/dialogs.svelte");
     const item = { ...entry("report.txt"), path: "trash://opaque", trash: { id: "opaque", originalPath: "/root/report.txt", originalFolder: "/root", deletedAt: null } };
     settingsStore.toggleConfirmDelete();
     deleteEntriesMock.mockResolvedValue({ ok: true, data: { succeeded: [], failed: [] } });
@@ -375,10 +374,8 @@ describe("Trash deletion confirmation (#1216)", () => {
     try {
       await explorer.startDelete(item);
       expect(deleteEntriesMock).not.toHaveBeenCalled();
-      expect(dialogStore.deletingEntries.map(e => e.path)).toEqual([item.path]);
-      expect(dialogStore.isPermanentDelete).toBe(true);
+      expect(explorer.deleteRequest).toEqual({ entries: [item], permanent: true });
     } finally {
-      dialogStore.cancelDelete();
       await explorer.destroy();
     }
   });

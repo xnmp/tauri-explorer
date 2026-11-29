@@ -5,6 +5,7 @@ export interface NativeJobRecord {
   jobKey: string; owner: { packageId: string; digest: string; incarnation: number }; operationId: string; jobId: number;
   ownershipEpoch?: number;
   estimateKey?: string | null;
+  modelEstimateMs?: number | null;
   cost?: JobCost;
   reveal?: JobReveal;
   kind: string; label: string; originWindow: string; revision: number; sourceRevision?: number;
@@ -38,6 +39,7 @@ export function validNativeJob(value: unknown): value is NativeJobRecord {
     && (r.sourceRevision === undefined || safe(r.sourceRevision)) && safe(r.createdAtMs) && safe(r.updatedAtMs)
     && (r.settledAtMs == null || safe(r.settledAtMs))
     && (r.estimateKey == null || typeof r.estimateKey === "string" && /^[!-~]{1,128}$/.test(r.estimateKey))
+    && (r.modelEstimateMs == null || safe(r.modelEstimateMs) && r.modelEstimateMs >= 1_000 && r.modelEstimateMs <= 3_600_000)
     && typeof r.label === "string" && !!r.label && Array.from(r.label).length <= 256 && !/\p{Cc}/u.test(r.label)
     && windowLabel(r.originWindow) && states.has(r.state)
     && (r.phase == null || bytes(r.phase, 128)) && (r.error == null || bytes(r.error, 2048))

@@ -42,6 +42,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `DetailsView.svelte` — virtual-scrolled table view (columns, resize, sort headers).
 - `ListColumnsView.svelte` — Folder Peek List: column-major tree (`role=tree`, per-level `aria-posinset`/`setsize` from `peekTreePositionLookup`, arithmetic while nothing is expanded; a listbox without peek) with horizontal windowing and shared reveal/navigation snapshot; an open top-level folder keeps its header row and renders a `ListCard`, and its inert `.list-motion-layer` holds `use-list-motion` ghosts (#1240).
 - `LineageGroupRow.svelte` — Details lineage group row ("with B"): caret, co-parent icon, label and count; toggles and previews the parents it combines; never a file (lineage peek #1431).
+- `PendingLineageOutput.svelte` — renders a plugin’s unsaved generation and actions in Folder Peek without mapping it to a file row.
 - `ListLineageGroup.svelte` — the List counterpart of `LineageGroupRow`, inside cards and in full flow.
 - `ListPeekState.svelte` — shared loading/empty/error treeitem for compact List cards and full-flow columns; preserves parent identity for drops.
 - `ListCard.svelte` — one List card's descendant scroll area (`role=group`, virtualized rows, nested guides, treeitem pseudo-rows) ; the header owns the clickable “+N more” action; its surface is a `.peek-drop-target` for the folder.
@@ -226,6 +227,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/state/preview-diff-actions.ts` — Preview diff-header/hunk stage, unstage, discard admitted against the owning pane (`isPaneBlocked`); a covered owner makes them no-ops (#1099).
 - `src/lib/state/preview-diff.svelte.ts` — preview diff loading (working-tree + commit): one request generation, in-flight dedupe for polled UNC repos (#396), no-blank re-check, commit diffs never claimed by the working-tree cache.
 - `src/lib/state/dialog-presentation-context.ts` — private scope/visibility/focus context inherited by the shared SDK Modal.
+- `src/lib/state/tab-visibility-context.ts` — whether the component's window tab is the shown one; set by `PaneLayoutView`, read by `Modal` so a dialog in a retained hidden tab never owns input (#1959).
 - `run-after-close.ts` — runs a command chosen from a modal launcher (the command palette) only after the launcher has released the top modal surface, so the dialog it opens is not closed as the caller.
 - `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle.
 
@@ -308,7 +310,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `undo-helpers.ts` — pure completion labels for renderer and native-only history actions.
 - `tests/state/undo-helpers.test.ts` — completion labels for native replacement history and recursive batch presentation; executable renderer input remains the separate UndoAction contract.
 - `operations.svelte.ts` — progress tracking for copy/move/delete/compress/extract.
-- `dialogs.svelte.ts` — global dialog open/close state (rename/delete/etc); boolean overlays live in one reactive set keyed by the overlay registry (see below).
+- `delete-request.svelte.ts` — a pane's own pending delete confirmation, owned by its explorer and read by that pane's `DeleteDialog` (#1956).
+- `rename-request.svelte.ts` — a pane's own inline rename (draft, error, submission, owning editor), owned by its explorer and read by that pane's rows (#1960).
+- `dialogs.svelte.ts` — global dialog open/close state (overlays/pickers/etc; delete confirmation and inline rename are pane-owned); boolean overlays live in one reactive set keyed by the overlay registry (see below).
 - `src/lib/domain/overlays.ts` — boolean overlay registry (#1565): id tuple + pure open/close/toggle/closeAll/any over an immutable set. Add a payload-free dialog by adding one id.
 - `report-token.svelte.ts` — saved-GitHub-report-token state (configured/absent/unavailable) with save/clear through the write-only native commands (#1455).
 - `crash-report.svelte.ts` — session holder for the launch's crash file: offered by the notice, then attached to Report Issue until a report is submitted (#1684).
@@ -331,6 +335,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `shortcut-recorder.ts` — owned shortcut recording timer, cancellation and completion callbacks.
 - `window-tabs.svelte.ts` — tab management (open/close/reorder/active). Central for tabs.
 - `window-tab-actions.ts` — tab context-menu actions on the manager: Close Others / Close to the Right (anchor activated first, each close restorable), Duplicate, and the menu's item list (#1749).
+- `pane-inheritance.ts` — `inheritPanePresentation`: what a new tab or split pane takes from its source pane (file view, hidden lineage groups, Miller columns choice; #1964).
 - `window-tabs-pane-prefs.ts` — per-pane commit graph (#272) and SCM panel override (#434) accessors for the tab strip, split from `window-tabs.svelte.ts`.
 - `window-tabs-persistence.ts` — persist/migrate window tab tree (PersistedNode).
 - `tab-transfer.ts` — window-local pointer marker identity and acknowledged native tab transfer.
@@ -545,7 +550,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/domain/workspace-selection.ts` — pure cross-pane click focus policy and focused-first, path-deduplicated active-tab selection.
 - `file-list-navigation.ts` — independent path cursor and pure keyboard movement/selection intents for all file-list views.
 
-- `window-keys.ts` — pure ordered window-key routing policy for native button activation, terminal, modal, editable and filter contexts; `isWindowShortcutInField` decides which Ctrl/Cmd chords a non-modal text field yields.
+- `window-keys.ts` — pure ordered window-key routing policy for native button activation, terminal, modal, editable and filter contexts; `isWindowShortcutInField` decides which Ctrl/Cmd chords a non-modal text field yields (none for the exclusive rename field, #1960).
 - `window-launch-plan.ts` — pure initial-directory/view and restoration policy across main and child windows.
 - `window-input.ts` — launch, warm-window and directory-seed validation; shared parse/producer budgets and canonical explorer seed shape.
 
@@ -697,6 +702,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 ## src/lib/plugins/ — plugin system + built-in plugins.
 
 - `api.ts` — plugin API surface exposed to plugins; the context reports a command or menu action failure under the plugin's name and logs it (#782).
+- `src/lib/plugins/plugin-jobs-api.ts` — type-only `ctx.jobs` contract (`PluginJobs`, `JobCost`, `JobReveal`), re-exported from `api.ts`.
 - `registry.svelte.ts` — built-in plugin lifecycle; published activation/shutdown drains, terminal admission and context-first reentrant teardown. Startup activations run together so one hung plugin blocks no other; contributions are placed by list position, not completion order (#782).
 - `dialog-registry.svelte.ts` — registry for plugin modal dialogs; PluginContext wiring injects the window-owned pane host.
 - `settings-registry.svelte.ts` — registry for plugin settings sections.
@@ -1206,6 +1212,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## Installed plugin packages
 
+- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports whether the package was installed or queued for the next startup.
 - `src-tauri/src/installed_plugins/mod.rs` — package commands and lifecycle admission barrier shared by every window.
 - `src-tauri/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
 - `src-tauri/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
@@ -1215,6 +1222,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `src-tauri/src/process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
 - `src/lib/plugins/installed.ts` — load/remove installed contributions and synchronize package changes between windows.
+- `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
 - `src/test-support/lineage-provider.ts` — browser-test `entryLineage` provider over the mock filesystem: install, update (fires `changed`), optional load delay and `labels` (`e2e/lineage-peek.spec.ts`, `e2e/lineage-prompt-labels.spec.ts`).
 - `src/test-support/file-view-eligibility.svelte.ts` — reactive pending/answer and activation gate for browser file-view first-paint tests; imported only by the intercepted demo fixture.
 - `src/lib/plugins/runtime-sdk.ts`, `src/lib/plugins/svelte-runtime.d.ts` — frozen SDK and exact shared Svelte compiler/runtime bindings; host modules `ui/modal`, `ui/image-editor`, `ui/file-tiles` (capability `fileTiles`), `ui/file-tile` (capability `fileTile`, including `tileGridMetrics`); capability `tileSize` (`FileViewPane.tileSize`, file-tiles `size`); capability `jobRetry` (`PluginJobs.accept` registration `retry`).

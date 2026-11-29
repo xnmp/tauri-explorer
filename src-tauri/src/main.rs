@@ -2,7 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // First, so a launch that cannot start a window can still report (#1687).
+    // Headless commands run before window startup and Linux detach.
+    if let Some(status) = tauri_explorer_lib::run_plugin_install_cli() {
+        std::process::exit(status);
+    }
     if let Some(status) = tauri_explorer_lib::run_diagnostics_cli() {
         std::process::exit(status);
     }

@@ -3,7 +3,7 @@
  * unified Translucency setting is on (macOS and Windows), drives the Floating Islands coverage variables inline.
  */
 import { test, expect, type Page } from "./fixtures";
-import { HOME_URL, applySettingsAndReload, pressShortcut, seedSettings, waitForEntries } from "./helpers";
+import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries } from "./helpers";
 
 test.describe("Translucency Opacity (#1735)", () => {
   async function open(page: Page, { platform = "MacIntel", translucency = true, theme = "dark", extra = {} } = {}) {
@@ -81,6 +81,43 @@ test.describe("Translucency Opacity (#1735)", () => {
     expect((await islandAlpha(page)) / normal).toBeGreaterThan(0.7);
   });
 
+  // A user theme like Flexoki Light: opaque card, no --vibrancy-island-card.
+  // `initial` makes the variable unset, so the layout's fallback applies.
+  const OPAQUE_LIGHT_THEME = `:root {
+    --vibrancy-island-card: initial;
+    --background-solid: #fffcf0;
+    --background-card: #f2efe4;
+    --background-card-secondary: #e6e4d9;
+  }`;
+
+  test("a light theme without a vibrancy card still shows the material (#1953)", async ({ page }) => {
+    await open(page, { platform: "Win32", theme: "light", extra: { translucencyOpacity: 83 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+    const builtIn = await islandAlpha(page);
+    await page.addStyleTag({ content: OPAQUE_LIGHT_THEME });
+    // Before #1953 the opaque card made the island ~0.99 opaque.
+    const userTheme = await islandAlpha(page);
+    expect(userTheme).toBeLessThan(0.5);
+    expect(Math.abs(userTheme - builtIn)).toBeLessThan(0.05);
+  });
+
+  test("screenshot: opaque-card light theme over a wallpaper stand-in (#1953)", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await open(page, { theme: "light", extra: { translucencyOpacity: 83 } });
+    await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
+    // The browser has no native material: a vivid backdrop stands in for the
+    // wallpaper. `fixed`: the body is absolutely positioned, so the root box
+    // has no height and a scrolling gradient tile would be zero pixels tall.
+    await page.addStyleTag({
+      content: `${OPAQUE_LIGHT_THEME}
+        html { background: linear-gradient(135deg, #d14d41, #d0a215 35%, #879a39 65%, #205ea6) fixed !important; }`,
+    });
+    await page.screenshot({
+      path: "screenshots/fix/light-theme-translucency/floating-islands-light-translucency.png",
+      animations: "disabled",
+    });
+  });
+
   test("the setting beats a theme's own coverage values", async ({ page }) => {
     await open(page, { extra: { translucencyOpacity: 100 } });
     // A stylesheet value (a theme) loses to the inline setting.
@@ -140,6 +177,29 @@ test.describe("Translucency Opacity (#1735)", () => {
   });
 
   test.describe("Windows (acrylic)", () => {
+    test("enabling translucency in Settings explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32", translucency: false });
+      await openSettings(page);
+      await page.getByPlaceholder("Filter settings...").fill("translucency");
+      await page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle").click();
+
+      const toast = page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." });
+      await expect(toast).toBeVisible();
+      await expect(toast).toHaveCSS("opacity", "1");
+      await expect(slider(page)).toBeVisible();
+      await expect(page.locator("html")).not.toHaveAttribute("data-material");
+    });
+
+    test("disabling translucency from the command palette explains where it takes effect", async ({ page }) => {
+      await open(page, { platform: "Win32" });
+      await runPaletteCommand(page, "Toggle Translucency");
+
+      await expect(page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
+      await openSettings(page);
+      await expect(slider(page)).toHaveCount(0);
+    });
+
     test("material, transparent body, coverage vars and the slider match macOS", async ({ page }) => {
       await open(page, { platform: "Win32" });
       const html = page.locator("html");

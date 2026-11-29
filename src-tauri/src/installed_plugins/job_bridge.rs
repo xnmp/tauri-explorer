@@ -81,6 +81,7 @@ pub(super) fn register(
             updated_at_ms: timestamp,
             settled_at_ms: None,
             estimate_key: None,
+            model_estimate_ms: None,
             state: JobState::Accepting,
             phase: Some("preparing".into()),
             output_path: None,
@@ -180,10 +181,11 @@ pub(super) fn observe_in(
                     .ok_or_else(|| error("Invalid estimate key"))
             })
             .transpose()?,
-        Some((
-            crate::service_state::job::cost(&status["cost"]),
-            crate::service_state::job::reveal(&status["reveal"]),
-        )),
+        Some(crate::service_state::job::JobPresentation {
+            cost: crate::service_state::job::cost(&status["cost"]),
+            reveal: crate::service_state::job::reveal(&status["reveal"]),
+            model_estimate_ms: status["modelEstimateMs"].as_u64(),
+        }),
     )
 }
 static STATUS_WORKERS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -771,6 +773,7 @@ mod tests {
                 updated_at_ms: created,
                 settled_at_ms: None,
                 estimate_key: None,
+                model_estimate_ms: None,
                 state: JobState::Accepting,
                 phase: Some("preparing".into()),
                 output_path: None,

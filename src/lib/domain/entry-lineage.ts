@@ -13,9 +13,17 @@ export type LineageParent =
   | { kind: "entry"; path: string }
   | { kind: "external"; key: string; label: string; thumbnailPath?: string };
 
+export interface LineagePendingOutput {
+  readonly id: string;
+  readonly title: string;
+  readonly thumbnailPath: string;
+  readonly parents: readonly LineageParent[];
+}
+
 export interface EntryLineage {
   /** Opaque; equal revisions mean equal lineage. */
   revision: string;
+  pendingOutputs?: readonly LineagePendingOutput[];
   /** Path of a file in the directory → its lineage parents in input order. */
   parents: ReadonlyMap<string, readonly LineageParent[]>;
   /** Optional per-file text, keyed by path (#1449): `title` is the short
@@ -50,6 +58,7 @@ export interface LineageChildren {
   groups: readonly LineageGroup[];
   /** Children made from P alone, in the pane's sort. */
   direct: readonly FileEntry[];
+  pending?: readonly LineagePendingOutput[];
 }
 
 export type LineageProjection =
@@ -57,6 +66,7 @@ export type LineageProjection =
     kind: "grouped";
     /** Depth 0: files without a present parent, plus ordinary files, in the pane's sort. */
     roots: readonly FileEntry[];
+    pendingRoots?: readonly LineagePendingOutput[];
     /** Lineage children of a listed file, by its path; absent for a file without any. */
     children(path: string): LineageChildren | undefined;
     /** Every lineage descendant of `paths` (excluding `paths`), in listing order. */
@@ -128,7 +138,28 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
     sets.set(childKey, set);
     edges.set(childKey, entryParents);
   }
-  if (!edges.size) return { kind: "flat", reason: "empty" };
+  const pendingRoots: LineagePendingOutput[] = [];
+  const pendingByParent = new Map<string, LineagePendingOutput[]>();
+  const pendingIds = new Set<string>();
+  const pendingOutputs = Array.isArray(lineage.pendingOutputs) ? lineage.pendingOutputs : [];
+  for (const output of pendingOutputs) {
+    if (!output?.id || typeof output.id !== "string" || typeof output.title !== "string" ||
+        typeof output.thumbnailPath !== "string" || !Array.isArray(output.parents) || pendingIds.has(output.id)) continue;
+    pendingIds.add(output.id);
+    const present = new Set<string>();
+    for (const parent of output.parents) {
+      if (parent?.kind !== "entry" || typeof parent.path !== "string") continue;
+      const key = paths.key(parent.path);
+      if (key !== null && byKey.has(key) && byKey.get(key)?.kind !== "directory") present.add(key);
+    }
+    if (!present.size) pendingRoots.push(output);
+    for (const key of present) {
+      const list = pendingByParent.get(key);
+      if (list) list.push(output);
+      else pendingByParent.set(key, [output]);
+    }
+  }
+  if (!edges.size && !pendingIds.size) return { kind: "flat", reason: "empty" };
   if (hasCycle(edges)) return { kind: "flat", reason: "cycle" };
 
   const keyOf = (parent: LineageCoParent) => parent.kind === "entry" ? paths.key(parent.path)! : externalKey(parent.key);
@@ -153,7 +184,7 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
     }
   }
   const children = new Map<string, LineageChildren>();
-  for (const parentKey of new Set([...direct.keys(), ...groups.keys()])) {
+  for (const parentKey of new Set([...direct.keys(), ...groups.keys(), ...pendingByParent.keys()])) {
     const parent = byKey.get(parentKey)!.path;
     const parentGroups: LineageGroup[] = [...(groups.get(parentKey) ?? new Map<string, { coParents: LineageCoParent[]; members: string[] }>()).entries()].map(([id, group]) => {
       const first = group.coParents[0];
@@ -164,7 +195,8 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
         members: group.members.sort(byOrder).map(key => byKey.get(key)!),
       };
     }).sort((a, b) => collator.compare(a.label, b.label) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    children.set(parentKey, { groups: parentGroups, direct: (direct.get(parentKey) ?? []).sort(byOrder).map(key => byKey.get(key)!) });
+    const pending = pendingByParent.get(parentKey);
+    children.set(parentKey, { groups: parentGroups, direct: (direct.get(parentKey) ?? []).sort(byOrder).map(key => byKey.get(key)!), ...(pending && { pending }) });
   }
   const roots = listing.filter(entry => {
     const key = paths.key(entry.path);
@@ -173,6 +205,7 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
   return {
     kind: "grouped",
     roots,
+    ...(pendingRoots.length && { pendingRoots }),
     children(path) {
       const key = paths.key(path);
       return key === null ? undefined : children.get(key);

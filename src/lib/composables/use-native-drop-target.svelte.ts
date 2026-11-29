@@ -96,6 +96,7 @@ export function isPeekClaimed(event: Event): boolean { return peekClaims.has(eve
 export function resolveDropTargetFromElement(el: Element | null): DropTargetResult {
   if (isDropOwnerBlocked(el)) return { type: "blocked" };
   if (!el) return null;
+  if (el.closest?.("[data-lineage-pending]")) return { type: "blocked" };
   const registered = fileDropTargets.resolve(el);
   if (registered) return registered;
 

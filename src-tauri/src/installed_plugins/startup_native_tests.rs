@@ -28,9 +28,10 @@ fn publish(root: &Path) {
     .unwrap();
 }
 fn pending_errors() -> Vec<String> {
-    PENDING_INSTALL_ERRORS
+    PENDING_INSTALL_NOTICES
         .lock()
         .unwrap_or_else(|cause| cause.into_inner())
+        .errors
         .clone()
 }
 fn serves(id: &str) -> bool {
@@ -67,6 +68,7 @@ fn accepting_job(store: &Store) -> JobRecord {
             updated_at_ms: now,
             settled_at_ms: None,
             estimate_key: None,
+            model_estimate_ms: None,
             state: JobState::Accepting,
             phase: Some("preparing".into()),
             output_path: None,

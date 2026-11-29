@@ -11,7 +11,6 @@
   import { getPaneIdContext } from "$lib/state/pane-context";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { settingsStore } from "$lib/state/settings.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import TileSurface from "./TileSurface.svelte";
   import TileVisual from "./TileVisual.svelte";
   import EntryName from "./EntryName.svelte";
@@ -28,7 +27,7 @@
   const layout = $derived(tileLayout(isThumbnailSize(size) ? size : (paneSize?.() ?? settingsStore.thumbnailSize)));
   const appearance = useEntryAppearance(() => entry, () => parentDir(entry.path));
   const git = useEntryGitStatus(() => entry.name, () => undefined);
-  const renaming = $derived(!!explorer && dialogStore.renamingEntry?.path === entry.path);
+  const renaming = $derived(explorer?.renameRequest?.entry.path === entry.path);
   // Path identity keeps a failed video's fallback from leaking to another
   // entry when a plugin reuses this component for a different path.
   let unavailablePath = $state<string | null>(null);

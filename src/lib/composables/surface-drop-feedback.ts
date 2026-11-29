@@ -26,7 +26,7 @@ interface ClosestTarget {
  */
 export function surfaceDropPath(target: unknown, fallback: string): string | null {
   const element = target && typeof (target as ClosestTarget).closest === "function" ? target as ClosestTarget : null;
-  if (!element || element.closest(".entry-item")) return null;
+  if (!element || element.closest(".entry-item") || element.closest("[data-lineage-pending]")) return null;
   return element.closest(".peek-drop-target[data-path]")?.dataset?.path || fallback;
 }
 

@@ -5,8 +5,8 @@
 "use strict";
 
 const REPO = "https://github.com/xnmp/tauri-explorer";
-/* Not releases/latest: GitHub's "Latest" stays on the v1.28.2 bridge so 1.x
-   installs keep finding it, while newer releases are numbered 0.28+ (#1783). */
+/* The releases list, not releases/latest: every release's latest.json there
+   is the v1.28.2 bridge manifest that 1.x installs read (#1783, #1972). */
 const RELEASE_PAGE = `${REPO}/releases`;
 const PLUGIN_RELEASES = "https://github.com/xnmp/TraceExplorer/releases/latest";
 

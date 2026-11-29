@@ -216,6 +216,18 @@ nudged 6% toward the accent; a theme's `--vibrancy-tint` or a layout's
 `--layout-app-surface` still wins. Under `prefers-reduced-transparency`
 every surface is opaque.
 
+Windows acrylic adds a grey luminance floor of its own and ignores any tint
+(#1966). Under `[data-material="acrylic"]` the page resolves the window body
+(`--material-window-fill`, every layout) and both island fills, subtracts the
+neutral offset that cancels that floor (`domain/material-compensation.ts`,
+`state/acrylic-compensation.ts`) and paints the results from
+`--acrylic-window-fill`, `--acrylic-islands-fill` and
+`--acrylic-islands-structural-fill`. Layouts and themes keep setting the
+uncompensated fills; macOS vibrancy, Mica and reduced transparency are
+unchanged. Only dark themes are compensated: on light acrylic the floor lifts
+surfaces toward a colour a light theme already has, and the large offsets
+over-correct bright wallpapers and cost text contrast.
+
 The active tab owns the whole window below the strip (#1785): the tab is a
 hole in the strip shade through which the window body, its surface, shows.
 That surface runs edge to edge under every island and the status bar, with

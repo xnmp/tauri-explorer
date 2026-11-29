@@ -138,6 +138,23 @@
   );
 }
 
+/* Acrylic (#1966): Windows adds a grey luminance floor to the material, so
+   the surfaces paint colours that cancel it (state/acrylic-compensation.ts,
+   resolved from the uncompensated fills above, so themes keep working).
+   Reduced transparency undoes this below, after it: a no-preference query
+   here would also never match on an engine without the feature (WebKit). */
+:root[data-layout-base="floating-islands"][data-material="acrylic"] {
+  --islands-surface:
+    linear-gradient(var(--acrylic-islands-fill, var(--islands-fill)), var(--acrylic-islands-fill, var(--islands-fill))),
+    var(--islands-fill-base);
+  --islands-structural:
+    linear-gradient(
+      var(--acrylic-islands-structural-fill, var(--islands-structural-fill)),
+      var(--acrylic-islands-structural-fill, var(--islands-structural-fill))
+    ),
+    var(--islands-structural-fill-base);
+}
+
 /* Below 2x a half-pixel offset is a fraction of a device pixel: WebKit on
    macOS resamples it around a composited island's whole inner edge, a
    one-pixel ring that showed under the active tab (#1744). The same ink on
@@ -159,6 +176,13 @@
     --islands-structural-fill-base: var(--background-solid);
     --islands-structural-fill: var(--background-card);
     --islands-strip-shade: var(--islands-strip-shade-color);
+  }
+
+  /* Solid fills, not the acrylic-compensated ones (#1966). */
+  :root[data-layout-base="floating-islands"][data-material="acrylic"] {
+    --islands-surface: linear-gradient(var(--islands-fill), var(--islands-fill)), var(--islands-fill-base);
+    --islands-structural:
+      linear-gradient(var(--islands-structural-fill), var(--islands-structural-fill)), var(--islands-structural-fill-base);
   }
 }
 

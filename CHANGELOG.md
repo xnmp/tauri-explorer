@@ -13,6 +13,8 @@ All notable changes to Tauri Explorer.
 - Plugins can show unsaved generations in Folder Peek beneath their sources,
   and image-generation jobs estimate their remaining time from the model's
   past runs (#1952).
+- A "Reload App" command in the command palette reloads the window and keeps
+  its tabs (#1965).
 
 ### Fixed
 

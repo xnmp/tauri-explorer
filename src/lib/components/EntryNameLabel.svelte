@@ -14,14 +14,16 @@
     bold?: boolean;
     /** Invisible copy that holds a tile's height open under the rename box. */
     placeholder?: boolean;
-    /** Shown in place of the name (a lineage child's prompt, #1449); the name stays in `tooltip`. */
+    /** Shown in place of the name (a lineage child's prompt, #1449); the name stays in the tooltip. */
     text?: string | null;
-    tooltip?: string;
+    prompt?: string | null;
+    path?: string;
+    revision?: string;
     /** Git status (#1852): tints the name in its status colour; ignored dims it. */
     git?: GitStatusPresentation | null;
   }
 
-  let { name, variant, placeholder = false, bold = false, text, tooltip, git = null }: Props = $props();
+  let { name, variant, placeholder = false, bold = false, text, prompt, path, revision, git = null }: Props = $props();
   // `name` is the wire identity; bytes that are not UTF-8 show as U+FFFD (#1592).
   const shown = $derived(displayName(name));
 </script>
@@ -39,7 +41,11 @@
     class:git-tinted={!!git}
     data-git-tone={git?.tone}
     style:--git-color={git?.color}
-    title={tooltip ?? (variant === "tiles" ? shown : undefined)}
+    data-lineage-prompt-path={prompt ? path : undefined}
+    data-lineage-prompt-revision={prompt ? revision : undefined}
+    data-lineage-prompt-preview={prompt ?? undefined}
+    data-lineage-prompt-name={prompt ? shown : undefined}
+    title={!prompt && variant === "tiles" ? shown : undefined}
   >{text || shown}</span>
 {/if}
 
@@ -59,6 +65,7 @@
   }
 
   .name-details {
+    display: block;
     font-size: 13px;
     font-weight: 400;
     overflow: hidden;

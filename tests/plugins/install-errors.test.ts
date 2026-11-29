@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), error: vi.fn(), show: vi.fn() }));
 vi.mock("$lib/api/common", () => ({ invoke: h.invoke, isTauri: () => true, extractError: String }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: h.listen }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 vi.mock("$lib/state/toast.svelte", () => ({ toastStore: { error: h.error, show: h.show } }));
 beforeEach(() => {
   vi.resetModules(); h.invoke.mockReset(); h.listen.mockReset(); h.error.mockReset(); h.show.mockReset();
@@ -54,4 +55,28 @@ it("announces successful startup updates even when another package failed", asyn
     "Installed Image Generation 0.1.3, TraceExplorer 0.4.9", "success", { duration: 5000 },
   );
   expect(h.error).toHaveBeenCalledExactlyOnceWith("Unrelated package failed");
+});
+
+it("reports a queued update when a targeted focus event follows the initial read", async () => {
+  let gainFocus = () => {};
+  h.listen.mockImplementation(async (event, handler, options) => {
+    // Tauri's label-targeted emit only reaches subscriptions for that label.
+    if (event === "plugins:changed" && options?.target === "main") {
+      gainFocus = () => handler({ event, payload: null });
+    }
+    return () => {};
+  });
+  let focused = false;
+  h.invoke.mockImplementation(async (command) => {
+    if (command === "list_installed_plugins") return [];
+    return { errors: [], installed: focused ? [{ name: "TraceExplorer", version: "0.4.12" }] : [] };
+  });
+  const { watchInstalledPackages } = await import("$lib/plugins/installed");
+  await watchInstalledPackages(registry);
+  expect(h.show).not.toHaveBeenCalled();
+  focused = true;
+  gainFocus();
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledExactlyOnceWith(
+    "Installed TraceExplorer 0.4.12", "success", { duration: 5000 },
+  ));
 });

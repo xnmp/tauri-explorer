@@ -109,11 +109,15 @@ async function reportStartupInstalls(): Promise<void> {
 export async function watchInstalledPackages(registry:PackageRegistry):Promise<void>{
   if(!isTauri()||watching)return;watching=true;
   try {
-    const {listen}=await import("@tauri-apps/api/event");
-    await listen("plugins:changed",()=>{
-      void refreshInstalledPackages(registry).catch((error)=>console.error("Could not refresh installed plugins",error));
+    const [{ listen }, { getCurrentWindow }] = await Promise.all([
+      import("@tauri-apps/api/event"),
+      import("@tauri-apps/api/window"),
+    ]);
+    // Listen for both package broadcasts and the notice retry sent to this window on focus.
+    await listen("plugins:changed", () => {
+      void refreshInstalledPackages(registry).catch((error) => console.error("Could not refresh installed plugins", error));
       void reportStartupInstalls();
-    });
+    }, { target: getCurrentWindow().label });
   }
   catch(error){watching=false;throw error;}
   await reportStartupInstalls();

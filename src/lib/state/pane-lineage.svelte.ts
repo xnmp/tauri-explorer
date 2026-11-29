@@ -16,7 +16,7 @@
  */
 import { untrack } from "svelte";
 import type { FileEntry } from "$lib/domain/file";
-import { projectLineage, type EntryLineage, type LineageProjection } from "$lib/domain/entry-lineage";
+import { projectLineage, type LineageParent, type LineagePendingOutput, type EntryLineage, type LineageProjection } from "$lib/domain/entry-lineage";
 import { pathComparison } from "$lib/domain/path";
 import { normalizeLineageLabels } from "$lib/domain/lineage-labels";
 import { entryLineageRegistry, type RegisteredEntryLineage } from "$lib/plugins/entry-lineage-registry.svelte";
@@ -39,6 +39,7 @@ export interface PaneLineageInputs {
   /** The pane's visible depth-0 listing (hidden rules, no name filter), sorted. */
   listing(): readonly FileEntry[];
   windows: boolean;
+  peekEntries?(): readonly FileEntry[];
 }
 
 interface Loaded { directory: string; id: string; lineage: EntryLineage }
@@ -64,14 +65,53 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
   const scope = $derived(`${inputs.directory()}\0${candidate?.item.id ?? ""}`);
   const current = $derived(active && loaded && loaded.id === active.id && paths.same(loaded.directory, inputs.directory()) ? loaded : null);
 
+  // A saved generation occupies its original pending slot until a manual reload.
+  let pendingWrites = $state.raw<{ scope: string; outputs: ReadonlyMap<string, LineagePendingOutput>; order: readonly LineagePendingOutput[]; visible: ReadonlySet<string> } | null>(null);
+  let forgottenSlots = $state.raw<{ scope: string; ids: ReadonlySet<string> } | null>(null);
+  let savedSlots = $state.raw<{ scope: string; outputs: readonly LineagePendingOutput[]; paths: ReadonlyMap<string, string>; reading: ReadonlySet<string> } | null>(null);
+
+  type DiscardAttempt = { readonly done: boolean };
+  let discards = $state.raw<ReadonlyMap<string, ReadonlyMap<string, DiscardAttempt>>>(new Map());
+
   const holding = $derived(candidate !== null && current === null && expired !== scope);
 
   const projection = $derived.by((): LineageProjection | null => {
     if (!current) return null;
     const listing = inputs.listing();
-    const visible = held.size ? listing.filter(entry => !held.has(entry.path)) : listing;
-    const lineage = active?.pendingOutput ? current.lineage : { ...current.lineage, pendingOutputs: undefined };
-    return projectLineage(visible, lineage, inputs.windows);
+    const writes = pendingWrites?.scope === scope ? pendingWrites : null;
+    const slots = savedSlots?.scope === scope ? savedSlots : null;
+    const saved = new Set(slots?.paths.values());
+    // A watcher can publish the permanent file before its save reply identifies it.
+    const retained = (entry: FileEntry) => entry.kind === "directory" || !writes || writes.visible.has(entry.path) || saved.has(entry.path);
+    const visible = held.size || writes ? listing.filter(entry => !held.has(entry.path) && retained(entry)) : listing;
+    const source = active?.pendingOutput ? current.lineage.pendingOutputs : undefined;
+    const forgotten = forgottenSlots?.scope === scope ? forgottenSlots.ids : null;
+    const pending = (Array.isArray(source) ? source : []).filter(output => !output?.id || !forgotten?.has(output.id));
+    let orderedPending = new Map(pending.filter(output => output?.id).map(output => [output.id, output]));
+    if (writes) for (const [id, output] of writes.outputs) if (!orderedPending.has(id) && !forgotten?.has(id)) orderedPending.set(id, output);
+    const itemsInPeeks = slots || writes ? (inputs.peekEntries?.() ?? []).filter(retained) : [];
+    const listed = slots ? new Set([...visible, ...itemsInPeeks].map(entry => paths.key(entry.path))) : null;
+    if (slots || writes) {
+      const merged = new Map<string, LineagePendingOutput>();
+      for (const output of slots?.outputs ?? writes?.order ?? []) {
+        const savedPath = slots?.paths.get(output.id);
+        if (slots?.reading.has(output.id) || (savedPath && listed!.has(paths.key(savedPath)))) merged.set(output.id, output);
+        else {
+          const stillPending = orderedPending.get(output.id);
+          if (stillPending) merged.set(output.id, stillPending);
+        }
+        orderedPending.delete(output.id);
+      }
+      for (const [id, output] of orderedPending) merged.set(id, output);
+      orderedPending = merged;
+    }
+    const hidden = discards.get(scope);
+    const pendingOutputs = [...orderedPending.values()].filter(output => !hidden?.has(output.id));
+    const lineage = { ...current.lineage, pendingOutputs };
+    const usesPeeks = (parents: readonly LineageParent[]) =>
+      Array.isArray(parents) && parents.some(parent => parent?.kind === "external" && typeof parent.peekPath === "string");
+    const includePeeks = [...lineage.parents].some(([child, parents]) => usesPeeks(parents) || (typeof child === "string" && !paths.sameParent(child, inputs.directory()))) || (Array.isArray(lineage.pendingOutputs) && lineage.pendingOutputs.some(output => output && usesPeeks(output.parents)));
+    return projectLineage(visible, lineage, inputs.windows, slots || writes ? itemsInPeeks : includePeeks ? inputs.peekEntries?.() : undefined, slots?.paths);
   });
 
   /** Per-file prompt text (#1449), independent of grouping (a name filter keeps it). */
@@ -92,27 +132,46 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
       if (!item || !directory) return;
       let controller: AbortController | null = null;
       let disposed = false;
-      const load = () => {
+      let immediateInFlight = false;
+      let reloadAfterImmediate = false;
+      const load = (immediate = false) => {
         controller?.abort();
         const own = controller = new AbortController();
-        void Promise.resolve().then(() => item.load(directory, own.signal)).then(lineage => {
+        immediateInFlight = immediate;
+        reloadAfterImmediate = false;
+        void Promise.resolve().then(() => {
+          own.signal.throwIfAborted();
+          return item.load(directory, own.signal);
+        }).then(lineage => {
           if (disposed || own.signal.aborted || !lineage || !(lineage.parents instanceof Map)) return;
           const previous = untrack(() => loaded);
           // A published lineage answers every held arrival.
           if (untrack(() => held.size)) held = new Set();
           if (previous && previous.id === item.id && previous.directory === directory && previous.lineage.revision === lineage.revision) return;
           loaded = { directory, id: item.id, lineage };
+          untrack(acknowledgeDiscards);
         }, error => {
           if (!disposed && !own.signal.aborted) console.error(`[plugins] "${item.pluginId}" entry lineage ${item.id} load failed:`, error);
+        }).finally(() => {
+          if (disposed || controller !== own) return;
+          controller = null;
+          immediateInFlight = false;
+          if (reloadAfterImmediate) load();
         });
       };
       load();
       let unsubscribe: (() => void) | undefined;
       let debounce: ReturnType<typeof setTimeout> | undefined;
-      const changed = () => {
+      const changed = (options?: { immediate?: boolean }) => {
         if (disposed) return;
         clearTimeout(debounce);
-        debounce = setTimeout(() => { if (!disposed) load(); }, LINEAGE_CHANGE_DEBOUNCE_MS);
+        if (options?.immediate) load(true);
+        else debounce = setTimeout(() => {
+          if (disposed) return;
+          // A native watcher event can arrive after an action's reply.
+          if (immediateInFlight) reloadAfterImmediate = true;
+          else load();
+        }, LINEAGE_CHANGE_DEBOUNCE_MS);
       };
       try { unsubscribe = item.subscribe?.(directory, changed); }
       catch (error) { console.error(`[plugins] "${item.pluginId}" entry lineage ${item.id} subscribe failed:`, error); }
@@ -129,6 +188,10 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
       const directory = inputs.directory();
       const listing = inputs.listing();
       const lineage = current?.lineage;
+      const activeScope = scope;
+      if (untrack(() => savedSlots && savedSlots.scope !== activeScope)) savedSlots = null;
+      if (untrack(() => pendingWrites && pendingWrites.scope !== activeScope)) pendingWrites = null;
+      if (untrack(() => forgottenSlots && forgottenSlots.scope !== activeScope)) forgottenSlots = null;
       untrack(() => {
         const now = new Set(listing.map(entry => entry.path));
         const before = previous?.directory === directory ? previous.paths : null;
@@ -138,6 +201,7 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
           return;
         }
         const known = new Set<string | null>();
+        if (savedSlots?.scope === scope) for (const path of savedSlots.paths.values()) known.add(paths.key(path));
         for (const [child, parents] of lineage.parents) {
           if (typeof child === "string") known.add(paths.key(child));
           if (Array.isArray(parents)) for (const parent of parents) if (parent?.kind === "entry" && typeof parent.path === "string") known.add(paths.key(parent.path));
@@ -168,8 +232,93 @@ export function createPaneLineage(inputs: PaneLineageInputs) {
     });
   });
 
+  function setDiscards(at: string, attempts: ReadonlyMap<string, DiscardAttempt>) {
+    const next = new Map(discards);
+    if (attempts.size) next.set(at, attempts);
+    else next.delete(at);
+    discards = next;
+  }
+
+  function acknowledgeDiscards() {
+    const at = scope;
+    const previous = discards.get(at);
+    if (!previous || !current) return;
+    const outputs = current.lineage.pendingOutputs;
+    const pending = new Set(Array.isArray(outputs) ? outputs.map(output => output?.id) : []);
+    const attempts = new Map([...previous].filter(([id, attempt]) => !attempt.done || pending.has(id)));
+    if (attempts.size !== previous.size) setDiscards(at, attempts);
+  }
+
   return {
     dispose,
+    captureScope() {
+      const at = scope;
+      const provider = active;
+      return () => scope === at && active === provider;
+    },
+    beginDiscard(id: string) {
+      const at = scope;
+      const previous = discards.get(at);
+      if (previous?.has(id)) return undefined;
+      const attempt = { done: false };
+      setDiscards(at, new Map(previous).set(id, attempt));
+      return (error?: string) => {
+        const pending = discards.get(at);
+        if (pending?.get(id) !== attempt) return;
+        const attempts = new Map(pending);
+        if (error === undefined) attempts.set(id, { done: true });
+        else attempts.delete(id);
+        setDiscards(at, attempts);
+        if (error === undefined && scope === at) acknowledgeDiscards();
+      };
+    },
+    reserveSave(output: LineagePendingOutput): () => void {
+      const at = scope;
+      const previous = pendingWrites?.scope === at ? pendingWrites : null;
+      const visible = previous?.visible ?? new Set([...inputs.listing(), ...(inputs.peekEntries?.() ?? [])].map(entry => entry.path));
+      const source = current?.lineage.pendingOutputs;
+      const order = previous?.order ?? (Array.isArray(source) ? source : []).filter(item => item?.id);
+      pendingWrites = { scope: at, outputs: new Map(previous?.outputs).set(output.id, output), order, visible };
+      return () => {
+        if (pendingWrites?.scope !== at || pendingWrites.outputs.get(output.id) !== output) return;
+        const outputs = new Map(pendingWrites.outputs);
+        outputs.delete(output.id);
+        pendingWrites = outputs.size ? { ...pendingWrites, outputs } : null;
+      };
+    },
+    keepSavedSlot(output: LineagePendingOutput, path: string) {
+      if (!current) return;
+      const previous = savedSlots?.scope === scope ? savedSlots : null;
+      const order = pendingWrites?.scope === scope ? pendingWrites.order : [];
+      const outputs = [...(previous?.outputs ?? order)];
+      const pending = current.lineage.pendingOutputs;
+      for (const item of [...(Array.isArray(pending) ? pending : []), output]) {
+        if (item?.id && !outputs.some(known => known.id === item.id)) outputs.push(item);
+      }
+      savedSlots = { scope, outputs, paths: new Map(previous?.paths).set(output.id, path), reading: new Set(previous?.reading).add(output.id) };
+      if (held.has(path)) held = new Set([...held].filter(item => item !== path));
+    },
+    finishSavedSlot(id: string, path: string) {
+      if (!savedSlots || savedSlots.scope !== scope || savedSlots.paths.get(id) !== path) return;
+      const reading = new Set(savedSlots.reading);
+      reading.delete(id);
+      savedSlots = { ...savedSlots, reading };
+    },
+    captureSavedSlotReset() {
+      const at = savedSlots;
+      return () => {
+        if (!at || savedSlots?.scope !== at.scope || scope !== at.scope) return;
+        const ids = new Set(forgottenSlots?.scope === scope ? forgottenSlots.ids : []);
+        const keep = new Map(savedSlots.paths);
+        for (const [id, path] of at.paths) {
+          if (keep.get(id) !== path || savedSlots.reading.has(id)) continue;
+          keep.delete(id);
+          ids.add(id);
+        }
+        forgottenSlots = { scope, ids };
+        savedSlots = keep.size ? { ...savedSlots, paths: keep } : null;
+      };
+    },
     /** Contributions offered for this folder (for "Show <title>"). */
     get offered(): readonly RegisteredEntryLineage[] { return offered.map(({ item }) => item); },
     get active() { return active; },

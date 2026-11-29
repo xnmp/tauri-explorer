@@ -164,7 +164,7 @@ export function resolvePeekCommandTarget(entry: FileEntry | null | undefined, me
   key: string = entry?.path ?? "", peekable: (entry: FileEntry) => boolean = entry => entry.kind === "directory"): string | null {
   if (!entry || capability === "none") return null;
   const placement = meta.get(key) ?? meta.get(entry.path);
-  if (peekable(entry) && canPeekAt(capability, placement?.depth ?? 0)) return entry.path;
+  if (peekable(entry) && (entry.kind !== "directory" || canPeekAt(capability, placement?.depth ?? 0))) return entry.path;
   return placement && placement.depth > 0 ? occurrencePath(parentKeyOf(placement)) : null;
 }
 /** The peek Escape closes: the one holding the cursor occurrence, named by

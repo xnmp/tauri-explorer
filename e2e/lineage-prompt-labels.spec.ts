@@ -15,6 +15,7 @@ const promptCell = (page: Page, name: string) => rows(page, name).locator('[data
 const promptHeader = (page: Page) => page.locator(`${pane} .column-header.prompt-column`);
 const LINEAGE = { "c.png": ["A.png"], "d.png": ["A.png"], "m.png": ["A.png", "B.png"] };
 const WINTER = "Make the fox blue and add a snowy winter forest behind it, keeping the original pose and lighting";
+const FULL = WINTER + ".\n\n" + "Keep the shadows, preserve the composition, and retain the original colours. ".repeat(5) + "Leave the foreground untouched.";
 const LABELS = {
   "A.png": { prompt: "Red fox sitting in tall grass" },
   "B.png": { prompt: "Pine forest at dusk" },
@@ -26,17 +27,19 @@ const LABELS = {
 async function start(page: Page, options: { labels?: boolean } = {}) {
   await page.goto(HOME_URL);
   await waitForEntries(page);
-  await page.evaluate(async ({ root, lineage, labels }) => {
+  await page.evaluate(async ({ root, lineage, labels, full }) => {
+    const { settingsStore } = await import("/src/lib/state/settings.svelte.ts");
+    settingsStore.update({ folderPeek: true, folderPeekCarets: true });
     const { mockFiles } = await import("/src/lib/api/mock-fixtures.ts");
     const at = Date.UTC(2026, 0, 1);
     const file = (name: string) => ({ name, path: `${root}/${name}`, kind: "file" as const, size: 4096, modified: new Date(at).toISOString() });
     mockFiles[root] = ["A.png", "B.png", "c.png", "d.png", "m.png", "notes.txt"].map(file);
-    (await import("/src/test-support/lineage-provider.ts")).install(root, lineage, labels ? { labels } : {});
+    (await import("/src/test-support/lineage-provider.ts")).install(root, lineage, labels ? { labels, prompts: { "c.png": full, "/managed/draft.png": full }, pending: { "draft.png": ["A.png"] } } : {});
     const { windowTabsManager } = await import("/src/lib/state/window-tabs.svelte.ts");
     const explorer = windowTabsManager.getActiveExplorer()!;
     explorer.setViewMode("details");
     await explorer.navigateTo(root, { autoEnterSingleSubdir: false });
-  }, { root, lineage: LINEAGE, labels: options.labels === false ? null : LABELS });
+  }, { root, lineage: LINEAGE, labels: options.labels === false ? null : LABELS, full: FULL });
   await expect(rows(page, "A.png")).toBeVisible();
 }
 
@@ -62,7 +65,7 @@ test("labels add a Prompt column and label lineage children by their prompt", as
   await expand(page, "A.png");
   // A child shows its title (preferred), else its prompt; the filename stays in the tooltip.
   await expect(nameOf(page, "c.png")).toHaveText("Blue fox in winter");
-  await expect(nameOf(page, "c.png")).toHaveAttribute("title", `c.png\n${WINTER}`);
+
   await expect(nameOf(page, "d.png")).toHaveText(LABELS["d.png"].prompt);
   await expect(nameOf(page, "m.png")).toHaveText(LABELS["m.png"].prompt);
   // The column keeps the full prompt on one line, truncated, with the full text in its tooltip.
@@ -81,6 +84,23 @@ test("labels add a Prompt column and label lineage children by their prompt", as
   await rows(page, "c.png").click();
   const selected = await explorerEval<string[]>(page, "explorer.getSelectedEntries().map(entry => entry.name)");
   expect(selected).toEqual(["c.png"]);
+});
+
+test("hovering the saved or unsaved name shows the entire prompt", async ({ page }) => {
+  await start(page);
+  await expand(page, "A.png");
+  const tooltip = page.getByRole("tooltip");
+  await nameOf(page, "c.png").hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("c.png");
+  expect(await tooltip.locator(".prompt-text").textContent()).toBe(FULL);
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+
+  await page.locator('[data-lineage-pending="draft.png"] [data-pending-name]').hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText("Leave the foreground untouched.");
+  expect(await tooltip.locator(".prompt-text").textContent()).toBe(FULL);
 });
 
 test("F2 on a labelled child edits the filename", async ({ page }) => {

@@ -27,6 +27,8 @@
 <script lang="ts">
   import { toWireText } from "$lib/domain/wire-name";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
+  import { settingsStore } from "$lib/state/settings.svelte";
+  import RowThumbnail from "./RowThumbnail.svelte";
   import FileIcon from "./FileIcon.svelte";
   import { tick } from "svelte";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
@@ -114,70 +116,34 @@
   }
 </script>
 
-{#if variant === "details"}
-  <div class="inline-new-folder">
-    <span class="new-folder-icon">
-      <FileIcon entry={iconEntry} size="small" />
-    </span>
-    <input
-      autocorrect="off"
-      autocapitalize="none"
-      spellcheck="false"
-      type="text"
-      class="new-folder-input"
-      bind:value={newFolderName}
-      bind:this={newFolderInput}
-      onkeydown={handleKeydown}
-      onblur={() => confirmNewFolder()}
-      class:error={newFolderError !== null}
-    />
-    {#if newFolderError}
-      <span class="new-folder-error">{newFolderError}</span>
-    {/if}
-  </div>
-{:else if variant === "list"}
-  <div class="inline-new-folder list-inline-new-folder" class:list-columns-slot={columns}>
-    <span class="list-icon">
-      <FileIcon entry={iconEntry} size="small" />
-    </span>
-    <input
-      autocorrect="off"
-      autocapitalize="none"
-      spellcheck="false"
-      type="text"
-      class="new-folder-input"
-      bind:value={newFolderName}
-      bind:this={newFolderInput}
-      onkeydown={handleKeydown}
-      onblur={() => confirmNewFolder()}
-      class:error={newFolderError !== null}
-    />
-    {#if newFolderError}
-      <span class="new-folder-error">{newFolderError}</span>
-    {/if}
-  </div>
-{:else}
-  <div class="tile-item tile-inline-new-folder">
+<div class={variant === "tiles" ? "tile-item tile-inline-new-folder" : "inline-new-folder"}
+  class:list-inline-new-folder={variant === "list"} class:list-columns-slot={columns}
+  class:thumbnail-row={variant !== "tiles" && settingsStore.state.rowThumbnails}
+  class:carets={(variant === "details" || columns) && explorer.peekCaretsShown}>
+  {#if variant === "tiles"}
     <div class="tile-icon">
       <FileIcon entry={iconEntry} size="large" />
     </div>
-    <input
-      autocorrect="off"
-      autocapitalize="none"
-      spellcheck="false"
-      type="text"
-      class="new-folder-input tile-new-folder-input"
-      bind:value={newFolderName}
-      bind:this={newFolderInput}
-      onkeydown={handleKeydown}
-      onblur={() => confirmNewFolder()}
-      class:error={newFolderError !== null}
-    />
-    {#if newFolderError}
-      <span class="new-folder-error">{newFolderError}</span>
-    {/if}
-  </div>
-{/if}
+  {:else}
+    <RowThumbnail entry={iconEntry} {variant} />
+  {/if}
+  <input
+    autocorrect="off"
+    autocapitalize="none"
+    spellcheck="false"
+    type="text"
+    class="new-folder-input"
+    class:tile-new-folder-input={variant === "tiles"}
+    bind:value={newFolderName}
+    bind:this={newFolderInput}
+    onkeydown={handleKeydown}
+    onblur={() => confirmNewFolder()}
+    class:error={newFolderError !== null}
+  />
+  {#if newFolderError}
+    <span class="new-folder-error">{newFolderError}</span>
+  {/if}
+</div>
 
 <style>
   .inline-new-folder {
@@ -187,12 +153,6 @@
     height: var(--details-row-height, 32px); /* Details slots follow the layout */
     padding: 0 12px;
     background: color-mix(in srgb, var(--accent) 15%, transparent);
-  }
-
-  .new-folder-icon {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
   }
 
   .new-folder-input {
@@ -226,7 +186,7 @@
 
   .list-inline-new-folder.list-columns-slot {
     box-sizing: border-box;
-    padding: 3px 8px;
+    padding-block: 3px;
     height: var(--list-slot-height, 30px);
     position: relative;
   }
@@ -240,13 +200,14 @@
     background: var(--control-fill);
   }
 
-  .list-inline-new-folder .list-icon {
-    display: flex;
-    align-items: center;
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
+  .thumbnail-row {
+    --icon-inset: 16px;
+    --caret-gutter: 0px;
+    padding-inline-start: calc(var(--icon-inset) + var(--caret-gutter) + var(--selection-indicator-width, 3px));
   }
+  .thumbnail-row.carets { --caret-gutter: 22px; }
+  .thumbnail-row.list-inline-new-folder { --icon-inset: 8px; }
+  .thumbnail-row.list-inline-new-folder.carets { --caret-gutter: 16px; }
 
   /* Tiles view variant */
   .tile-inline-new-folder {
@@ -279,11 +240,5 @@
   .tile-icon > :global(svg) {
     flex-shrink: 0;
     transform: scale(var(--tile-icon-scale, 1));
-  }
-
-  .tile-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
   }
 </style>

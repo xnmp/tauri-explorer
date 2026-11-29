@@ -32,8 +32,8 @@ import { canPeekAt, flatPeekEntries, flatPeekRows, occurrencePath, peekCapabilit
 import { lateRevealChain, prunePeekSelection, springPeekDropFolder } from "$lib/domain/folder-peek-pane";
 import { entriesLabel, withExternalEntry } from "$lib/domain/explorer-entries";
 import type { PeekLevelCache } from "$lib/domain/folder-peek";
-import { createExplorerLineage, lineageGroupPreviewTarget, LINEAGE_PREVIEW_OWNER } from "./explorer-lineage.svelte";
-import type { LineageGroup } from "$lib/domain/entry-lineage";
+import { createExplorerLineage, createLineageOutputActions, readPeekLineageEntries, PENDING_LINEAGE_PREVIEW_OWNER } from "./explorer-lineage.svelte";
+import { createExplorerPreviewTarget } from "./explorer-preview.svelte";
 import type { RowClickInput, RowPeekTarget } from "$lib/domain/folder-peek-flat";
 import type { BandSide } from "$lib/domain/tile-panels";
 import { isVirtualPath } from "$lib/domain/virtual-path";
@@ -61,14 +61,13 @@ import { lastOpenedAt } from "./open-history-access.svelte";
 import { getSortPref, saveSortPref } from "./sort-prefs";
 import { createDirectoryListing } from "./directory-listing";
 import { createPaneWatch } from "./pane-watch";
-import { createPaneRefresh } from "./pane-refresh";
+import { captureDirectoryPublication, createPaneRefresh } from "./pane-refresh";
 import { createPaneMutations } from "./pane-mutations";
 import { createDeleteRequestState, createPaneDelete } from "./delete-request.svelte";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
 import type { ExplorerSeed } from "$lib/domain/window-input";
-import type { PreviewTarget } from "$lib/plugins/preview-registry.svelte";
 
 /** `restore`: the pane's first load (new tab, split, restored tab), not a navigation. */
 interface NavigationFocusRequest { complete(restore: boolean): void; cancel(): void }
@@ -126,9 +125,10 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   const fileViewPresentation = createFileViewPresentation(() => presentationDirectory, () => fileView);
 
   let awaitingFirstListing = $state(true); // until a listing settles, ok or error (#1729)
-  // A plugin's non-file Preview subject. It belongs to the folder it was set
-  // in and yields to any later file selection.
-  let previewTarget = $state.raw<{ owner: string; target: PreviewTarget; directory: string } | null>(null);
+  const preview = createExplorerPreviewTarget(() => coreState.currentPath, () => {
+    setSelection([]);
+    coreState.selectionAnchorPath = null;
+  });
 
   /** Replace the selection contents, mutating the reactive Set in place.
    *  Only added/removed keys fire; untouched rows never re-render. */
@@ -145,7 +145,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     for (const path of nextSet) {
       if (!cur.has(path)) { cur.add(path); changed = true; }
     }
-    if (changed && nextSet.size > 0 && previewTarget) previewTarget = null;
+    if (changed && nextSet.size > 0) preview.clear();
   }
 
   // Inline new-entry creation state (folder or file share the same inline row)
@@ -225,6 +225,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   const lineage = createExplorerLineage({
     directory: () => coreState.currentPath, enabled: () => capability !== "none", filtered: () => !!filterQuery,
     listing: () => lineageListing, windows: isWindows, peek,
+    peekEntries: () => peekLineageEntries,
   });
   const lineageGrouping = $derived(lineage.grouping);
   /** A directory, or a file with lineage children here. */
@@ -237,6 +238,10 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     ...peekSort().slice(0, 2), peekSort()[0] === "length" ? lengthRevision() : 0, settingsStore.showHidden, settingsStore.showManuallyHidden,
     ...(settingsStore.showManuallyHidden ? [] : manualHiddenStore.namesIn(parent)),
   ].join("\0");
+  const peekLineageEntries = $derived(readPeekLineageEntries(ownDisplayEntries, peek.projected, capability === "tree", (path) => {
+    const listing = peek.listing(path)?.entries;
+    return listing ? sortEntries(visibleEntriesFor(listing, path), ...peekSort()) : [];
+  }));
   const peekTree = $derived.by(() => {
     const policies = peek.policies;
     if (!policies) return flatPeekEntries(coreState.currentPath, ownDisplayEntries);
@@ -397,6 +402,9 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     });
   }
   const disposePeekEffects = $effect.root(() => {
+    $effect(() => {
+      preview.prune(PENDING_LINEAGE_PREVIEW_OWNER, id => !!lineageGrouping?.hasPendingOutput(id));
+    });
     let previous: { root: string; tree: typeof peekTree } | undefined;
     $effect(() => {
       const tree = peekTree;
@@ -785,22 +793,17 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       if (changed && !initial && peek.target(path)) gitStatusStore.invalidateDirectories([path], observedAt);
     },
     fanOut: watch.refreshPeeks,
+    captureExplicitRefresh: () => {
+      const stillHere = captureOrigin(), reset = lineage.captureSavedSlotReset();
+      return () => { if (stillHere()) reset?.(); };
+    },
   });
 
-  function captureDirectory(parent: string) {
-    const root = paths.same(parent, coreState.currentPath);
-    // Publication needs only pane identity, never a selection snapshot.
-    const current = captureOrigin();
-    const target = root ? undefined : peek.target(parent);
-    return {
-      publish(transform: (entries: readonly FileEntry[]) => readonly FileEntry[]) {
-        if (!current() || (!root && !target?.current())) { watch.requestPath(parent); return; }
-        const next = transform(root ? coreState.entries : target!.entries);
-        if (root) coreState.entries = next;
-        else target!.entries = next;
-        peek.prune(parent, next);
-      },
-    };
+  // The operation's reply already proves this directory changed.
+  function refreshDirectory(parent: string): Promise<void> {
+    if (paths.same(parent, coreState.currentPath)) return refresh({ silent: true });
+    if (peek.target(parent)) return refresh({ silent: true }, parent);
+    return Promise.resolve();
   }
 
   const deleteRequest = createDeleteRequestState();
@@ -812,13 +815,12 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     alive: () => !destroyed,
     navigateTo,
     refreshSilent: () => { void refresh({ silent: true }); },
-    captureDirectory,
+    captureDirectory: (parent) => captureDirectoryPublication(parent, {
+      coreState, root: paths.same(parent, coreState.currentPath), current: captureOrigin(),
+      targetFor: peek.target, prune: peek.prune, requestPath: watch.requestPath,
+    }),
     operationEntries: () => displayEntries,
-    // Immediate HOW reads: the reply already proves the directory changed.
-    refreshDirectory: (parent) => {
-      if (paths.same(parent, coreState.currentPath)) void refresh({ silent: true });
-      else if (peek.target(parent)) void refresh({ silent: true }, parent);
-    },
+    refreshDirectory: (parent) => { void refreshDirectory(parent); },
     removed: (removedPaths) => {
       if (!removedPaths.length) return;
       peek.collapseAll(removedPaths);
@@ -1064,6 +1066,11 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   // Public API
   // ===================
 
+  const lineageOutputActions = createLineageOutputActions(lineage, {
+    captureOrigin, refreshDirectory, windows: isWindows, contains: (path) => paths.contains(path, coreState.currentPath),
+    setPreviewTarget: preview.set, openPreview: () => settingsStore.openPreviewPane(),
+    reportError: (message) => toastStore.error(message),
+  });
   return {
     // Raw state bag (prefer top-level getters below)
     get state() {
@@ -1145,6 +1152,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     /** Turns "Show <title>" on or off for this pane. */
     setEntryLineageShown: lineage.setShown,
     get lineageHidden() { return lineage.hidden; }, // Contribution ids this pane turned off (persisted with the pane)
+    loadLineagePrompt: lineage.loadPrompt,
     get lineageLabels() { return lineage.labels; }, // Prompt column and lineage-child labels (#1449), or null
     get lineagePendingOutput() { return lineage.pendingOutput; }, // The provider's pending-output row component, if any
     /** Grouping is shown (a provider's lineage applies and no filter suspends it). */
@@ -1210,6 +1218,12 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     goToHistoryIndex,
     goUp,
     refresh,
+    refreshDirectory,
+    beginLineageDiscard: lineageOutputActions.beginLineageDiscard,
+    reserveLineageSave: lineageOutputActions.reserveLineageSave,
+    captureLineageSave: lineageOutputActions.captureLineageSave,
+    showLineageGroupPreview: lineageOutputActions.showLineageGroupPreview,
+    previewPendingLineageOutput: lineageOutputActions.previewPendingLineageOutput,
     // View
     setSorting,
     setViewMode,
@@ -1220,30 +1234,12 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     /** A malformed id is treated as the built-in view rather than stored. */
     setFileView(id: string | null) {
       const next = id !== null && isFileViewId(id) ? id : null;
-      if (next !== fileView) { previewTarget = null; peekIntent++; }
+      if (next !== fileView) { preview.clear(); peekIntent++; }
       fileViewChoice = next;
     },
-    /** The plugin preview target for the current folder, if any. */
-    get previewTarget(): { owner: string; target: PreviewTarget } | null {
-      return previewTarget && previewTarget.directory === coreState.currentPath ? previewTarget : null;
-    },
-    setPreviewTarget(owner: string, target: PreviewTarget | null) {
-      if (!target) {
-        if (previewTarget?.owner === owner) previewTarget = null;
-        return;
-      }
-      setSelection([]);
-      coreState.selectionAnchorPath = null;
-      previewTarget = { owner, target, directory: coreState.currentPath };
-    },
-    /** Preview of a lineage group row: the parents it combines and its size.
-     * A host-owned target, so it yields to any later file selection. */
-    showLineageGroupPreview(group: LineageGroup) {
-      this.setPreviewTarget(LINEAGE_PREVIEW_OWNER, lineageGroupPreviewTarget(group));
-    },
-    clearPreviewTargetsOwnedBy(owner: string) {
-      if (previewTarget?.owner === owner) previewTarget = null;
-    },
+    get previewTarget() { return preview.current; },
+    setPreviewTarget: preview.set,
+    clearPreviewTargetsOwnedBy: preview.clear,
     // Miller columns (per-pane, #229)
     get millerLayers() {
       return millerLayersOverride ?? settingsStore.millerLayers;

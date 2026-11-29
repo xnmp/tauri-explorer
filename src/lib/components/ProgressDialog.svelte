@@ -219,6 +219,7 @@
         {/each}
         {#each imageJobs as job (job.jobKey ?? `${job.source}:${job.id}`)}
           {@const timing = imageJobProgress(job, jobsStore.jobs, now)}
+          {@const elapsed = timing.elapsedMs === null ? "" : `${formatJobDuration(timing.elapsedMs)} elapsed`}
           {@const cost = job.status === "completed" ? formatJobCost(job.cost) : ""}
           <div class="operation-item" class:error={job.status === "error"} data-job-id={job.id} tabindex="-1">
             <div class="operation-info">
@@ -230,17 +231,22 @@
                 <div class="operation-name"><span class="file-name">{job.label}</span></div>
                 <p class="job-prompt">{job.detail}</p>
                 {#if job.status === "running"}
-                  <div class="progress-bar-container" role="progressbar" aria-label="Estimated image generation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={timing.percent} aria-valuetext={imageJobEstimateLabel(timing)}>
+                  {@const phase = job.phase?.toLowerCase() === "running" ? "" : job.phase}
+                  {@const estimate = imageJobEstimateLabel(timing)}
+                  {@const timingLabel = elapsed ? `${estimate} · ${elapsed}` : estimate}
+                  <div class="progress-bar-container" role="progressbar" aria-label="Estimated image generation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={timing.percent} aria-valuetext={estimate}>
                     <div class="progress-bar" style:width={`${timing.percent}%`}></div>
                   </div>
-                  <div class="progress-text">{imageJobEstimateLabel(timing)}</div>
-                  {#if job.jobKey}<div class="status-text" role="status">{job.phase ?? jobStateLabel(job.status)}{job.cancelRequested ? " · cancellation requested" : ""}</div>{/if}
+                  <div class="progress-text image-timing" title={timingLabel}>{timingLabel}</div>
+                  {#if job.jobKey && (phase || job.cancelRequested)}
+                    <div class="status-text" role="status">{phase}{phase && job.cancelRequested ? " · " : ""}{job.cancelRequested ? "Cancellation requested" : ""}</div>
+                  {/if}
                 {:else}
                   <div class="status-text" role="status">{job.jobKey ? (job.status === "accepting" ? job.phase ?? jobStateLabel(job.status) : jobStateLabel(job.status)) : job.status === "completed" ? "Complete" : job.error}{job.cancelRequested ? " · cancellation requested" : ""}</div>
+                  {#if elapsed || cost}<div class="status-text job-timing">{[elapsed, cost].filter(Boolean).join(" · ")}</div>{/if}
                 {/if}
                 {#if job.jobKey && job.error}<div class="error-text">{job.error}</div>{/if}
                 {#if job.controlError}<div class="error-text" role="alert">{job.controlError}</div>{/if}
-                {#if timing.elapsedMs !== null}<div class="status-text job-timing">{formatJobDuration(timing.elapsedMs)} elapsed{cost ? ` · ${cost}` : ""}</div>{:else if cost}<div class="status-text job-timing">{cost}</div>{/if}
               </div>
             </div>
             {#if job.jobKey && ["accepting", "running", "recovering"].includes(job.status)}
@@ -466,6 +472,13 @@
     color: var(--text-tertiary);
     display: flex;
     justify-content: space-between;
+  }
+
+  .image-timing {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .bytes-text {

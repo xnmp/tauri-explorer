@@ -1,0 +1,33 @@
+/* The name has priority over the type badge: the badge gives up width
+   first, down to its first few letters, before the name truncates. */
+.preview-pane.vertical:not(.fullscreen) > .preview-header {
+  grid-area: header;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(3.5rem, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 8px var(--preview-info-inset);
+}
+
+.preview-pane.vertical:not(.fullscreen) > .preview-header .preview-type-badge {
+  display: block;
+  align-self: center;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* File images and image targets share a viewport whose size depends only
+   on the dock. Metadata and plugin sections can come and go beneath it in
+   the side dock, or above it in the top and bottom docks. */
+.preview-pane.docked-image-with-info:not(.vertical) > .preview-content {
+  flex: 0 0 max(0px, calc(100% - 4.25rem - min(34%, 22rem)));
+}
+
+.preview-pane.vertical.docked-image-with-info:not(.fullscreen)[data-region="preview-body"] {
+  grid-template-rows: auto auto minmax(0, 1fr) max(40%, calc(100% - 15rem));
+}

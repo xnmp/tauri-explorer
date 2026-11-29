@@ -198,7 +198,7 @@ impl Options {
             && self
                 .resolution
                 .as_deref()
-                .is_none_or(|v| matches!(v, "1k" | "2k" | "4k"))
+                .is_none_or(|v| !v.trim().is_empty() && bounded(v, 32))
             && self.aspect_ratio.as_deref().is_none_or(|v| {
                 matches!(
                     v,

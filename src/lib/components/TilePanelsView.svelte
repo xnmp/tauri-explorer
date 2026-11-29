@@ -129,17 +129,18 @@
 
 {#snippet caret(entry: FileEntry)}
   {@const spec = model.panels.get(entry.path)}
+  {@const expanded = !!spec || explorer.isPeekExpanded(entry.path)}
   <!-- A pointer affordance only (as in Details and List): never a tab stop,
        and its mousedown keeps focus where it was. The chevron is the button's
        ::before, so a folder tile adds one element, not three. -->
   <button class="peek-caret tile-caret" type="button" draggable={false} tabindex="-1"
-    class:open={!!spec} class:down={spec && spec.side !== "above"} class:up={spec?.side === "above"}
-    aria-expanded={!!spec} aria-label={`${spec ? "Collapse" : "Expand"} ${entry.name}`}
+    class:open={expanded} class:down={expanded && spec?.side !== "above"} class:up={spec?.side === "above"}
+    aria-expanded={expanded} aria-label={`${expanded ? "Collapse" : "Expand"} ${entry.name}`}
     onmousedown={(event) => event.preventDefault()}
     onclick={() => toggle(entry.path)}></button>
 {/snippet}
 
-<!-- A panel's tile: no caret (Tiles peeks top-level folders only) and no
+<!-- A panel's tile: nested folders stay leaves, while files can show their generations. No
      aria-colindex (the panel's columns are not the grid's). The grid's own
      tiles are written inline in the row, so a row costs what a classic row
      does plus the caret: no snippet block per tile. -->
@@ -148,6 +149,7 @@
     <TileVisual {entry} {layout} videoUnavailable={thumbs.has(entry.path)} onvideounavailable={() => thumbs.mark(entry.path)}>
       {#snippet name()}<EntryName {entry} {explorer} variant="tiles" />{/snippet}
     </TileVisual>
+    {#if entry.kind !== "directory" && explorer.canPeekEntry(entry) && explorer.peekCaretsShown}{@render caret(entry)}{/if}
     <GitStatusBadge entryName={entry.name} />
   </EntryCell>
 {/snippet}
@@ -227,7 +229,7 @@
 </TileSurface>
 
 {#snippet pendingTile(row: PendingPeekRow)}
-  <PendingLineageOutput {explorer} {row} layout="tile" />
+  <PendingLineageOutput {explorer} {row} variant="tile" />
 {/snippet}
 
 <style>

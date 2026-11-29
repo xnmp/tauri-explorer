@@ -13,13 +13,13 @@ const pane = ".pane-tree:not(.retained)";
 const rows = (page: Page, name: string) => page.locator(`${pane} .entry-item[data-path="${P(name)}"]`);
 const LINEAGE = { "c.png": ["A.png"], "d.png": ["A.png"], "m.png": ["A.png", "B.png"] };
 
-async function start(page: Page, mode: "details" | "list" | "tiles" = "details", options: { delay?: number; carets?: boolean; pending?: Record<string, string[]>; empty?: boolean } = {}) {
+async function start(page: Page, mode: "details" | "list" | "tiles" = "details", options: { delay?: number; carets?: boolean; pending?: Record<string, string[]>; empty?: boolean; thumbnails?: boolean } = {}) {
   await page.goto(HOME_URL);
   await waitForEntries(page);
-  await page.evaluate(async ({ root, lineage, mode, delay, carets, pending, empty }) => {
-    if (carets !== null) {
+  await page.evaluate(async ({ root, lineage, mode, delay, carets, pending, empty, thumbnails }) => {
+    if (carets !== null || thumbnails) {
       const { settingsStore } = await import("/src/lib/state/settings.svelte.ts");
-      settingsStore.update({ folderPeekCarets: carets });
+      settingsStore.update({ ...(carets !== null && { folderPeekCarets: carets }), ...(thumbnails && { rowThumbnails: true }) });
     }
     const { mockFiles } = await import("/src/lib/api/mock-fixtures.ts");
     const at = Date.UTC(2026, 0, 1);
@@ -31,7 +31,7 @@ async function start(page: Page, mode: "details" | "list" | "tiles" = "details",
     const explorer = windowTabsManager.getActiveExplorer()!;
     explorer.setViewMode(mode);
     await explorer.navigateTo(root, { autoEnterSingleSubdir: false });
-  }, { root, lineage: LINEAGE, mode, delay: options.delay ?? 0, carets: options.carets ?? null, pending: options.pending, empty: options.empty ?? false });
+  }, { root, lineage: LINEAGE, mode, delay: options.delay ?? 0, carets: options.carets ?? null, pending: options.pending, empty: options.empty ?? false, thumbnails: options.thumbnails ?? false });
 }
 
 async function explorerCall(page: Page, method: "selectWithEdits" | "collapseAllPeeks") {
@@ -353,5 +353,193 @@ for (const mode of ["details", "list", "tiles"] as const) {
     await expect(draft).toContainText("Unsaved");
     await draft.getByRole("button", { name: "Delete unsaved image" }).click();
     await expect(page.getByText("This folder is empty")).toBeVisible();
+  });
+}
+
+for (const mode of ["details", "list", "tiles"] as const) {
+  test(`previews unsaved output in ${mode} and clears it after deleting`, async ({ page }) => {
+    await start(page, mode, { carets: true, thumbnails: true, pending: { "draft.png": ["A.png"] } });
+    await rows(page, "A.png").getByRole("button", { name: "Expand A.png", exact: true }).click();
+    const draft = page.locator('[data-lineage-pending="draft.png"]');
+    const activate = draft.getByRole("button", { name: "Preview draft.png" });
+    if (mode === "tiles") {
+      await activate.press("Enter");
+    } else {
+      const thumbnail = draft.locator("[data-pending-thumbnail]");
+      const savedThumbnail = rows(page, "c.png").locator("[data-row-thumbnail]");
+      await expect(thumbnail).toHaveCSS("width", "48px");
+      await expect(savedThumbnail).toHaveCSS("width", "48px");
+      expect((await thumbnail.boundingBox())!.x).toBeCloseTo((await savedThumbnail.boundingBox())!.x, 0);
+      await thumbnail.click();
+    }
+    const preview = page.getByRole("region", { name: "Preview of draft.png" });
+    await expect(preview.getByRole("img", { name: "draft.png" })).toBeVisible();
+    await expect(draft).toHaveAttribute("aria-selected", "true");
+    await expect(rows(page, "A.png")).not.toHaveClass(/selected/);
+    await draft.getByRole("button", { name: "Delete unsaved image" }).click();
+    await expect(preview).toHaveCount(0);
+    await expect(draft).toHaveCount(0);
+  });
+}
+
+for (const mode of ["details", "list", "tiles"] as const) {
+  test(`shows saved and unsaved generations under their nested source in ${mode}`, async ({ page }) => {
+    await start(page, mode, { carets: true });
+    await page.evaluate(async root => {
+      const { mockFiles } = await import("/src/lib/api/mock-fixtures.ts");
+      const file = (name: string, kind: "file" | "directory" = "file") => ({
+        name: name.split("/").at(-1)!, path: `${root}/${name}`, kind, size: 4096, modified: new Date(0).toISOString(),
+      });
+      mockFiles[root] = [file("nested", "directory"), file("saved.png")];
+      mockFiles[`${root}/nested`] = [file("nested/original.png"), file("nested/source.png")];
+      const peekParent = (name: string) => ({ external: name, key: name, peek: `nested/${name}` });
+      const provider = await import("/src/test-support/lineage-provider.ts");
+      provider.install(root, {
+        "nested/source.png": [peekParent("original.png")],
+        "saved.png": [peekParent("source.png")],
+      }, { pending: { "draft.png": [peekParent("source.png")] } });
+      const { windowTabsManager } = await import("/src/lib/state/window-tabs.svelte.ts");
+      await windowTabsManager.getActiveExplorer()!.refresh();
+    }, root);
+
+    const saved = rows(page, "saved.png");
+    const draft = page.locator('[data-lineage-pending="draft.png"]');
+    await expect(saved).toBeVisible();
+    await expect(draft).toBeVisible();
+    const folder = rows(page, "nested");
+    await folder.getByRole("button", { name: "Expand nested", exact: true }).click();
+    await expect(saved).toHaveCount(0);
+    await expect(draft).toHaveCount(0);
+    const source = rows(page, "nested/source.png");
+    await expect(source).toHaveCount(0);
+    await rows(page, "nested/original.png").getByRole("button", { name: "Expand original.png" }).click();
+    await expect(source).toBeVisible();
+    await source.getByRole("button", { name: "Expand source.png" }).click();
+    await expect(saved).toBeVisible();
+    const saveDraft = draft.getByRole("button", { name: "Save image permanently" });
+    await expect(saveDraft).toBeVisible();
+    const savedDraft = rows(page, "draft.png");
+    const position = (await draft.boundingBox())!;
+    await saveDraft.click();
+    await expect(draft).toHaveCount(0);
+    await expect(savedDraft).toBeVisible();
+    const savedPosition = (await savedDraft.boundingBox())!;
+    expect(Math.abs(savedPosition.y - position.y)).toBeLessThanOrEqual(4);
+    if (mode === "details") expect(await level(saved)).toBe("4");
+    await folder.getByRole("button", { name: "Collapse nested", exact: true }).click();
+    await expect(source).toHaveCount(0);
+    await expect(saved).toBeVisible();
+    await expect(savedDraft).toBeVisible();
+  });
+}
+
+for (const dock of ["right", "top", "bottom"] as const) {
+  test(`keeps saved and unsaved image previews in place in the ${dock} dock`, async ({ page }) => {
+    await start(page, "details", { carets: true, pending: { "draft.png": ["A.png"] } });
+    await page.evaluate(async position => {
+      const { settingsStore } = await import("/src/lib/state/settings.svelte.ts");
+      const { getMockControl } = await import("/src/lib/api/mock-control.ts");
+      settingsStore.update({ showPreviewPane: true, showPreviewInfo: true, previewPanePosition: position, previewPaneHeight: 360 });
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1024;
+      const url = canvas.toDataURL("image/png");
+      getMockControl().previewReadImage = () => url;
+    }, dock);
+    await rows(page, "A.png").getByRole("button", { name: "Expand A.png", exact: true }).click();
+    const saved = rows(page, "c.png");
+    const draft = page.getByRole("button", { name: "Preview draft.png" });
+    const preview = page.locator(".preview-pane");
+    const bounds = async (name: string) => {
+      const image = preview.getByRole("img", { name, exact: true });
+      await expect(image).toBeVisible();
+      return image.boundingBox();
+    };
+    await saved.click();
+    await expect(preview.getByText("Modified", { exact: true })).toBeVisible();
+    const first = await bounds("c.png");
+    await draft.click();
+    expect(await bounds("draft.png")).toEqual(first);
+    await saved.click();
+    expect(await bounds("c.png")).toEqual(first);
+  });
+}
+
+test("saving swaps the unsaved row in place until manual refresh", async ({ page }) => {
+  await start(page, "details", { carets: true, pending: { "aaa-draft.png": [], "zzz-draft.png": [] } });
+  const draft = page.locator('[data-lineage-pending="aaa-draft.png"]');
+  const next = page.locator('[data-lineage-pending="zzz-draft.png"]');
+  const saved = rows(page, "aaa-draft.png");
+  await expect(draft).toBeVisible();
+  const y = (await draft.boundingBox())!.y;
+  const nextY = (await next.boundingBox())!.y;
+  await page.evaluate(async () => {
+    const { setBeforeSaveReply } = await import("/src/test-support/lineage-provider.ts");
+    setBeforeSaveReply(() => new Promise<void>(resolve => {
+      document.addEventListener("allow-save-reply", () => resolve(), { once: true });
+      document.documentElement.setAttribute("data-save-awaiting-reply", "");
+    }));
+    const missing = { frames: 0 };
+    Object.assign(window, { saveRowCheck: missing });
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('[data-lineage-pending="aaa-draft.png"], .entry-item[data-path="/lineage-peek/aaa-draft.png"]')) return;
+      missing.frames++;
+    });
+    observer.observe(document.querySelector(".file-list")!, { childList: true, subtree: true });
+  });
+  await draft.getByRole("button", { name: "Save image permanently" }).click();
+  await expect(draft).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-save-awaiting-reply", "");
+  await expect(saved).toHaveCount(0);
+  expect((await next.boundingBox())!.y).toBeCloseTo(nextY, 0);
+  await page.evaluate(() => document.dispatchEvent(new Event("allow-save-reply")));
+  await expect(draft).toHaveCount(0);
+  await expect(saved).toBeVisible();
+  expect((await saved.boundingBox())!.y).toBeCloseTo(y, 0);
+  expect((await next.boundingBox())!.y).toBeCloseTo(nextY, 0);
+  expect(await page.evaluate(() => (window as unknown as { saveRowCheck: { frames: number } }).saveRowCheck.frames)).toBe(0);
+  await saved.click();
+  await expect(saved).toHaveClass(/selected/);
+  await page.keyboard.press("F5");
+  await expect.poll(async () => (await saved.boundingBox())!.y).toBeLessThan(y);
+});
+
+for (const fail of [false, true]) {
+  test(`Delete hides an unsaved row immediately and ${fail ? "restores it on failure" : "keeps it hidden on success"}`, async ({ page }) => {
+    await start(page, "details", { carets: true, empty: true, pending: { "draft.png": [] } });
+    const draft = page.locator('[data-lineage-pending="draft.png"]');
+    await draft.getByRole("button", { name: "Preview draft.png" }).click();
+    const preview = page.getByRole("region", { name: "Preview of draft.png" });
+    await expect(preview).toBeVisible();
+    await page.evaluate(async fail => {
+      const { setBeforeDeleteReply } = await import("/src/test-support/lineage-provider.ts");
+      setBeforeDeleteReply(() => new Promise<void>((resolve, reject) => {
+        document.addEventListener("allow-delete-reply", () => {
+          if (fail) reject(new Error("Mock deletion failed"));
+          else resolve();
+        }, { once: true });
+        document.documentElement.setAttribute("data-delete-awaiting-reply", "");
+      }));
+    }, fail);
+    await draft.getByRole("button", { name: "Delete unsaved image" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-delete-awaiting-reply", "");
+    await expect(draft).toHaveCount(0);
+    await expect(preview).toHaveCount(0);
+    await page.evaluate(async root => {
+      const { windowTabsManager } = await import("/src/lib/state/window-tabs.svelte.ts");
+      const explorer = windowTabsManager.getActiveExplorer()!;
+      await explorer.navigateTo("/home/user/Documents");
+      await explorer.navigateTo(root);
+    }, root);
+    await expect(page.getByText("This folder is empty", { exact: true })).toBeVisible();
+    await expect(draft).toHaveCount(0);
+    await page.evaluate(() => document.dispatchEvent(new Event("allow-delete-reply")));
+    await expect(page.locator("html")).toHaveAttribute("data-delete-replied", "");
+    if (fail) {
+      await expect(draft).toBeVisible();
+      await expect(page.getByText(/Could not delete image.*Mock deletion failed/)).toBeVisible();
+    } else {
+      await expect(page.getByText("This folder is empty", { exact: true })).toBeVisible();
+      await expect(draft).toHaveCount(0);
+    }
   });
 }

@@ -10,6 +10,7 @@
  */
 
 import { reconcileDirectoryEntries, reconcileDirectorySelection } from "$lib/domain/directory-reconciliation";
+import type { FileEntry } from "$lib/domain/file";
 import type { ExplorerCoreState } from "./types";
 import type { createDirectoryListing } from "./directory-listing";
 import { toastStore } from "./toast.svelte";
@@ -50,6 +51,7 @@ export interface PaneRefreshContext {
   ownsPath?: (entryPath: string, directory: string) => boolean;
   published?: (path: string, entries: readonly import("$lib/domain/file").FileEntry[], publication: RefreshPublication) => void;
   fanOut?: (explicit: boolean) => void;
+  captureExplicitRefresh?: () => () => void;
 }
 
 export function createPaneRefresh(ctx: PaneRefreshContext) {
@@ -124,6 +126,7 @@ export function createPaneRefresh(ctx: PaneRefreshContext) {
 
   return async function refresh(options?: RefreshOptions, path = coreState.currentPath): Promise<void> {
     const target = path === coreState.currentPath ? undefined : ctx.targetFor?.(path);
+    const afterRefresh = options?.explicit ? ctx.captureExplicitRefresh?.() : undefined;
     const request = { promise: refreshOnce(path, options) };
     pending.set(path, request);
     let observed = request;
@@ -133,8 +136,33 @@ export function createPaneRefresh(ctx: PaneRefreshContext) {
         observed = pending.get(path)!;
         await observed.promise;
       }
+      afterRefresh?.();
     } finally {
       if (pending.get(path) === observed) pending.delete(path);
     }
+  };
+}
+
+interface DirectoryPublicationContext {
+  coreState: ExplorerCoreState;
+  root: boolean;
+  current(): boolean;
+  targetFor(path: string): RefreshTarget | undefined;
+  prune(path: string, entries: readonly FileEntry[]): void;
+  requestPath(path: string): void;
+}
+
+/** An operation already proved the directory changed. Publish only into the
+ * same live listing, falling back to the watcher policy if that listing left. */
+export function captureDirectoryPublication(parent: string, ctx: DirectoryPublicationContext) {
+  const target = ctx.root ? undefined : ctx.targetFor(parent);
+  return {
+    publish(transform: (entries: readonly FileEntry[]) => readonly FileEntry[]) {
+      if (!ctx.current() || (!ctx.root && !target?.current())) { ctx.requestPath(parent); return; }
+      const next = transform(ctx.root ? ctx.coreState.entries : target!.entries);
+      if (ctx.root) ctx.coreState.entries = next;
+      else target!.entries = next;
+      ctx.prune(parent, next);
+    },
   };
 }

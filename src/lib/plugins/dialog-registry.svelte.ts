@@ -6,11 +6,19 @@ import { createOwnedRegistry } from "$lib/state/owned-registry";
 import type { PluginDialogOptions } from "./api";
 import type { Component } from "svelte";
 
+export interface VideoDialogModel {
+  id: string;
+  name: string;
+  minInputs: number;
+  maxInputs: number;
+}
+
 export interface DialogDescriptor {
   id: string;
   component: Component<any>;
   /** Owner-supplied dependencies, retained for cross-contribution navigation. */
   props?: Record<string, unknown>;
+  videoModels?(live: boolean): readonly VideoDialogModel[] | Promise<readonly VideoDialogModel[]>;
 }
 export interface OpenDialog {
   id: string;
@@ -95,6 +103,14 @@ export function createDialogRegistry(dependencies: {
     /** The PluginContext composition root supplies the window-owned host. */
     connectPanes(resolve: () => PaneDialogHost): void { readPanes = resolve; },
     get openDialogs() { return openDialogs; },
+    async listVideoModels(live: boolean): Promise<(VideoDialogModel & { dialogId: string })[]> {
+      const results = await Promise.allSettled(registered.values().filter(entry => entry.videoModels).map(async descriptor => {
+        const models = await descriptor.videoModels!(live);
+        if (registered.get(descriptor.id) !== descriptor || !Array.isArray(models)) return [];
+        return models.map(model => ({ ...model, dialogId: descriptor.id }));
+      }));
+      return results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    },
     register(desc: DialogDescriptor): () => void {
       const dispose = registered.register(desc.id, { ...desc, props: { ...desc.props } });
       return () => { if (dispose()) close(desc.id, "owner-disposed"); };
@@ -142,6 +158,9 @@ export function createDialogRegistry(dependencies: {
       if (!descriptor) throw new Error("Configuration dialog is unavailable; enable its plugin contribution");
       const existing = openDialogs.find(dialog => dialog.id === id);
       if (existing) {
+        if (descriptor.videoModels && existing.scope?.token !== scope?.token) {
+          throw new Error("A video dialog is already open in another pane.");
+        }
         if (!existing.scope) throw new Error("Configuration dialog is already open");
         // A caller retired during an await must not join (or close) a dialog
         // another pane opened meanwhile: settle with an inert handle.

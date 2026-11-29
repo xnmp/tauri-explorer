@@ -11,7 +11,7 @@ import { pathComparison } from "./path";
 /** A file's lineage parent, as the provider supplies it (SDK `entryLineage`). */
 export type LineageParent =
   | { kind: "entry"; path: string }
-  | { kind: "external"; key: string; label: string; thumbnailPath?: string };
+  | { kind: "external"; key: string; label: string; thumbnailPath?: string; peekPath?: string };
 
 export interface LineagePendingOutput {
   readonly id: string;
@@ -67,6 +67,9 @@ export type LineageProjection =
     /** Depth 0: files without a present parent, plus ordinary files, in the pane's sort. */
     roots: readonly FileEntry[];
     pendingRoots?: readonly LineagePendingOutput[];
+    hasParent(path: string): boolean;
+    hasPendingOutput(id: string): boolean;
+    savedOutput(id: string): FileEntry | undefined;
     /** Lineage children of a listed file, by its path; absent for a file without any. */
     children(path: string): LineageChildren | undefined;
     /** Every lineage descendant of `paths` (excluding `paths`), in listing order. */
@@ -100,31 +103,49 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
  *   listed twice counts once. External parents count in the parent set.
  * - A cycle turns grouping off (`flat`, reason "cycle"); it never throws.
  */
-export function projectLineage(listing: readonly FileEntry[], lineage: EntryLineage, windows: boolean): LineageProjection {
+export function projectLineage(listing: readonly FileEntry[], lineage: EntryLineage, windows: boolean, peekEntries: readonly FileEntry[] = [], savedPaths: ReadonlyMap<string, string> = new Map()): LineageProjection {
   const paths = pathComparison(windows);
   const byKey = new Map<string, FileEntry>();
   const order = new Map<string, number>();
-  listing.forEach((entry, index) => {
+  const indexEntry = (entry: FileEntry, index: number) => {
     const key = paths.key(entry.path);
     if (key !== null && !byKey.has(key)) { byKey.set(key, entry); order.set(key, index); }
-  });
+  };
+  listing.forEach(indexEntry);
+  peekEntries.forEach((entry, index) => indexEntry(entry, listing.length + index));
+
+  const entryKey = (parent: LineageParent): string | null => {
+    const path = parent?.kind === "entry" ? parent.path : parent?.kind === "external" ? parent.peekPath : undefined;
+    const key = typeof path === "string" ? paths.key(path) : null;
+    const entry = key === null ? undefined : byKey.get(key);
+    return entry && entry.kind !== "directory" ? key : null;
+  };
+  const savedEntries = new Map<string, FileEntry>();
+  const savedKeys = new Set<string>();
+  for (const [id, path] of savedPaths) {
+    const key = paths.key(path);
+    const entry = key === null ? undefined : byKey.get(key);
+    if (key !== null && entry?.kind === "file") {
+      savedKeys.add(key);
+      savedEntries.set(id, entry);
+    }
+  }
   /** Child key → validated parent set (S) in input order. */
   const sets = new Map<string, LineageCoParent[]>();
   /** Child key → its present entry parents' keys. */
   const edges = new Map<string, string[]>();
   for (const [childPath, parents] of lineage.parents) {
     const childKey = paths.key(childPath);
-    if (childKey === null || !byKey.has(childKey) || !Array.isArray(parents)) continue;
+    if (childKey === null || savedKeys.has(childKey) || !byKey.has(childKey) || !Array.isArray(parents)) continue;
     const seen = new Set<string>();
     const set: LineageCoParent[] = [];
     const entryParents: string[] = [];
     for (const parent of parents) {
-      if (parent?.kind === "entry" && typeof parent.path === "string") {
-        const key = paths.key(parent.path);
-        const entry = key === null ? undefined : byKey.get(key);
-        // A folder cannot be peeked as a lineage parent: the edge is dropped.
-        if (!entry || entry.kind === "directory" || key === childKey || seen.has(key!)) continue;
-        seen.add(key!); entryParents.push(key!);
+      const present = entryKey(parent);
+      if (present !== null) {
+        if (present === childKey || seen.has(present)) continue;
+        const entry = byKey.get(present)!;
+        seen.add(present); entryParents.push(present);
         set.push({ kind: "entry", path: entry.path, name: entry.name });
       } else if (parent?.kind === "external" && typeof parent.key === "string") {
         const key = externalKey(parent.key);
@@ -148,9 +169,8 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
     pendingIds.add(output.id);
     const present = new Set<string>();
     for (const parent of output.parents) {
-      if (parent?.kind !== "entry" || typeof parent.path !== "string") continue;
-      const key = paths.key(parent.path);
-      if (key !== null && byKey.has(key) && byKey.get(key)?.kind !== "directory") present.add(key);
+      const key = entryKey(parent);
+      if (key !== null) present.add(key);
     }
     if (!present.size) pendingRoots.push(output);
     for (const key of present) {
@@ -200,12 +220,18 @@ export function projectLineage(listing: readonly FileEntry[], lineage: EntryLine
   }
   const roots = listing.filter(entry => {
     const key = paths.key(entry.path);
-    return key === null || !edges.has(key);
+    return key === null || (!edges.has(key) && !savedKeys.has(key));
   });
   return {
     kind: "grouped",
     roots,
     ...(pendingRoots.length && { pendingRoots }),
+    hasParent(path) {
+      const key = paths.key(path);
+      return key !== null && (edges.has(key) || savedKeys.has(key));
+    },
+    hasPendingOutput: id => pendingIds.has(id) && !savedEntries.has(id),
+    savedOutput: id => savedEntries.get(id),
     children(path) {
       const key = paths.key(path);
       return key === null ? undefined : children.get(key);

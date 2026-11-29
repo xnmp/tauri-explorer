@@ -15,10 +15,8 @@
   import { layoutStore } from "$lib/state/layout.svelte";
   import { useRowGridView } from "$lib/composables/use-row-grid-view.svelte";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
-  import { getFileIconColor } from "$lib/domain/file-types";
 
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
   import RowThumbnail from "./RowThumbnail.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import InlineNewFolder, { isNewFolderSentinel } from "./InlineNewFolder.svelte";
@@ -41,12 +39,6 @@
   }
 
   let { explorer, contentWidth, onitemclick, onitemdblclick, scrollToIndex = $bindable(), containsIndex = $bindable(), fallbackTabStop, onviewportscroll, onlayoutchange }: Props = $props();
-
-  // Fixed row height (layoutStore.listRowHeight): a single-line list item
-  // (16px icon, or a 48px row thumbnail, / one text line + 4px vertical
-  // padding + border) plus the 4px inter-row gap. List names are
-  // `white-space: nowrap`, so every row is exactly this tall.
-  const thumbnails = $derived(settingsStore.state.rowThumbnails);
 
   // Compute effective list column count (auto or fixed)
   const effectiveListColumns = $derived.by(() => {
@@ -96,9 +88,7 @@
             <div role="gridcell"><InlineNewFolder {explorer} variant="list" /></div>
           {:else}
           <EntryCell column={col + 1} class="list-item" index={row.startIndex + col - grid.sentinelOffset} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
-            <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined}>
-              {#if thumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
-            </span>
+            <RowThumbnail {entry} variant="list" dragIcon />
             <span data-drag-name><EntryName {entry} {explorer} variant="list" /></span>
             <GitStatusBadge entryName={entry.name} />
           </EntryCell>
@@ -195,20 +185,6 @@
   .list-view :global(.list-item.drop-target.copy-drop) {
     background: color-mix(in srgb, var(--system-success) 15%, transparent);
     box-shadow: inset 0 0 0 1px var(--system-success);
-  }
-
-  .list-view :global(.list-icon) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
-  }
-
-  .list-view :global(.list-icon.thumbnail) {
-    width: auto;
-    height: auto;
   }
 
   /* Name and rename styles are handled by EntryName component */

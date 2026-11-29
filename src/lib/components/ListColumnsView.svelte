@@ -10,15 +10,12 @@
   import { dialogStore } from "$lib/state/dialogs.svelte";
   import type { ListCardSpec, ListNavigationSnapshot, ListSpillMore } from "$lib/domain/list-column-flow";
   import { LIST_COLUMN_STRIDE, LIST_PADDING_X, LIST_SLOT_HEIGHT, setListSlotHeight } from "$lib/domain/list-column-flow";
-  import { settingsStore } from "$lib/state/settings.svelte";
   import { layoutStore } from "$lib/state/layout.svelte";
   import { cardMoreCount, listMoreExpansion } from "$lib/domain/list-cards";
   import { peekTreePositionLookup, type PeekRow } from "$lib/domain/folder-peek";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { getPaneIdContext } from "$lib/state/pane-context";
-  import { getFileIconColor } from "$lib/domain/file-types";
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
   import RowThumbnail from "./RowThumbnail.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import InlineNewFolder from "./InlineNewFolder.svelte";
@@ -50,7 +47,6 @@
   const paneId = getPaneIdContext();
   // Slot height is fixed for this mount: FileList remounts the view when row
   // thumbnails toggle (#1465), so set it before any flow geometry is derived.
-  const thumbnails = settingsStore.state.rowThumbnails;
   setListSlotHeight(layoutStore.listRowHeight);
   const slotHeight = LIST_SLOT_HEIGHT;
   const interactions = useItemInteractions({ getExplorer: () => explorer, refreshPanes: () => windowTabsManager.refreshAllPanes(), selectOnContextMenu: true });
@@ -166,7 +162,7 @@
           void explorer.togglePeek(row.entry.path);
         }}></button>
     {/if}
-    <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={row.entry.kind !== "directory" ? getFileIconColor(row.entry) : undefined}>{#if thumbnails}<RowThumbnail entry={row.entry} />{:else}<FileIcon entry={row.entry} size="small" />{/if}</span>
+    <RowThumbnail entry={row.entry} variant="list" dragIcon />
     <span data-drag-name><EntryName entry={row.entry} {explorer} directory={row.parentPath} variant="list" bold={row.expanded} /></span>
     <GitStatusBadge directory={row.parentPath} entryName={row.entry.name} />
     {#if explorer.rowClickOwnsPeek(row.entry) && dialogStore.renamingEntry?.path !== row.entry.path}
@@ -422,20 +418,6 @@
   .list-view :global(.list-entry .peek-caret:hover) {
     background: var(--subtle-fill-tertiary);
     color: var(--text-primary);
-  }
-
-  .list-view :global(.list-icon) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
-  }
-
-  .list-view :global(.list-icon.thumbnail) {
-    width: auto;
-    height: auto;
   }
 
   /* Name and rename styles are handled by EntryName component */

@@ -23,9 +23,10 @@ export interface EntryLineageContribution {
   available(directory: string): boolean | "pending";
   /** Lineage for the directory's files. Reject or abort on signal. */
   load(directory: string, signal: AbortSignal): Promise<EntryLineage>;
-  pendingOutput?: Component<{ output: LineagePendingOutput; layout: "row" | "tile" }>;
+  pendingOutput?: Component<{ output: LineagePendingOutput; layout: "row" | "tile"; onpreview?: () => void; onSaveStart?: () => () => void; onsaved?: (path: string) => Promise<void>; onDiscardStart?: () => (error?: string) => void }>;
   /** Call `changed` whenever load() would now return a different revision. Returns an unsubscribe. */
-  subscribe?(directory: string, changed: () => void): () => void;
+  loadPrompt?(path: string, signal: AbortSignal): Promise<string | null>;
+  subscribe?(directory: string, changed: (options?: { immediate?: boolean }) => void): () => void;
 }
 
 export interface EntryLineage {
@@ -47,7 +48,7 @@ export interface LineagePendingOutput {
 
 export type LineageParent =
   | { kind: "entry"; path: string }
-  | { kind: "external"; key: string; label: string; thumbnailPath?: string };
+  | { kind: "external"; key: string; label: string; thumbnailPath?: string; peekPath?: string };
 
 // ctx.workspace (both optional):
 toggleEntryLineage?(contributionId: string): void;   // "Show <title>" on the active pane
@@ -66,7 +67,9 @@ isEntryLineageShown?(contributionId: string): boolean;
   parent set has other members sits under each `entry` parent inside a group
   row for the rest of the set ("with B", "with B, C", "with B, C +2"). External
   parents count in the set, show with a ↗ marker and are keyed by `key`; a file
-  whose parents are all external is a root. Group rows come first, sorted by
+  whose parents are all external is a root. An external reference with a
+  `peekPath` becomes a local parent when its file is visible in an expanded
+  folder peek. Group rows come first, sorted by
   label, then direct children in the pane's sort.
 - **Resolve missing intermediates yourself.** The host never sees a parent that
   has no file: return the nearest present ancestors instead.
@@ -93,7 +96,10 @@ isEntryLineageShown?(contributionId: string): boolean;
   Rename, typeahead and file operations use filenames; the name filter also
   matches prompt text. Text is collapsed to one line and bounded; empty or
   non-string values fall back to the filename. Without `labels` nothing
-  changes. List and Tiles do not show labels yet.
+  changes. List and Tiles keep the filename and show the prompt on hover.
+  With `loadPrompt`, the tooltip fetches the original prompt on demand. Return
+  an empty string when the file no longer matches its recorded prompt, or
+  `null` to fall back to the prompt preview already in the listing.
 - **Group rows** are not files: never selected or dragged; a drop on one
   targets the current folder. A click toggles the group and previews the
   parents it combines.
@@ -104,5 +110,9 @@ The optional `entryLineagePendingOutputs` capability adds `pendingOutputs` to
 the lineage load and a `pendingOutput` Svelte component to the registration.
 Use stable output IDs and include their data in the revision. Each output
 appears below its listed sources, or at the root when it has none. The component
-renders the thumbnail and owns Save and Delete. The host leaves these rows out
+renders the thumbnail and owns Save and Delete. Set `data-lineage-prompt-path` on the name to use the pane’s prompt tooltip for the temporary file. Use the optional `onpreview`
+callback to select the output in the pane's Preview. Use `onDiscardStart` to hide the row immediately and report the outcome using its returned callback. A completed mutation can
+request `changed({ immediate: true })` to bypass the debounce. Call
+`onsaved(path)` to refresh the pane's file listing after a save. Read
+`--pending-thumbnail-size` and `--pending-name-gap` for row layout. The host leaves these rows out
 of file selection, drag and drop, and filesystem commands.

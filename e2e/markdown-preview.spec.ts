@@ -40,6 +40,25 @@ test.describe("Markdown preview", () => {
     await expect(markdown).not.toContainText("**bold**");
   });
 
+  test("Ctrl+C gives highlighted Preview text to the webview copy event", async ({ page }) => {
+    await page.locator(".entry-item", { hasText: "notes.md" }).first().click();
+    const heading = page.locator(".preview-markdown h1");
+    await expect(heading).toHaveText("Notes");
+    await heading.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = document.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.addEventListener("copy", event => {
+        event.preventDefault();
+        element.setAttribute("data-copy-selection", selection.toString());
+      }, { once: true });
+    });
+    await page.keyboard.press("Control+c");
+    await expect(heading).toHaveAttribute("data-copy-selection", "Notes");
+  });
+
   test("non-markdown text files still use the plain highlighted preview", async ({ page }) => {
     await page.locator(".entry-item", { hasText: "readme.txt" }).first().click();
 

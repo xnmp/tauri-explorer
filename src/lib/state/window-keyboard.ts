@@ -29,6 +29,16 @@ const SURFACE_COMMANDS: Partial<Record<WindowKeyAction, string>> = {
   "open-jobs": "general.openJobsPanel", "open-settings": "general.openSettings", "toggle-dual-pane": "view.toggleDualPane",
 };
 
+/** A selection wholly in Preview keeps the webview’s normal text copy. */
+function previewHasSelection(event: KeyboardEvent): boolean {
+  const selection = (event.target as Node | null)?.ownerDocument?.getSelection?.();
+  const anchor = selection?.anchorNode;
+  const focus = selection?.focusNode;
+  const element = (node: Node) => node.nodeType === 1 ? node as Element : node.parentElement;
+  const pane = anchor && element(anchor)?.closest(".preview-pane");
+  return !!(pane && focus && pane.contains(focus) && !selection?.isCollapsed && selection?.toString());
+}
+
 /** Own window keyboard subscriptions and transient modifier/chord state. */
 export function startWindowKeyboard(target: EventTarget, dependencies: WindowKeyboardDependencies): () => void {
   const { bindings, dialogs } = dependencies;
@@ -66,6 +76,11 @@ export function startWindowKeyboard(target: EventTarget, dependencies: WindowKey
     // WebKitGTK reports Super separately from metaKey; track before routing.
     bindings.trackModifierKey(event, true);
     const { input, nativeButton, fileEntry, terminal: terminalFocus, separator, customButton, grid, media } = inputContext(event);
+    if ((event.ctrlKey || event.metaKey || bindings.trackedMetaHeld) && !event.shiftKey && !event.altKey &&
+        event.key.toLowerCase() === "c" && !terminalFocus && previewHasSelection(event)) {
+      bindings.cancelChord();
+      return;
+    }
     const scope = inputScope(event);
     // Custom controls own keys they explicitly accept. Unhandled commands
     // keep normal routing; accepted local input retires an unfinished chord.

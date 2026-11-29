@@ -1245,9 +1245,8 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       if (previewTarget?.owner === owner) previewTarget = null;
     },
     // Miller columns (per-pane, #229)
-    get millerLayers() {
-      return millerLayersOverride ?? settingsStore.millerLayers;
-    },
+    get millerLayers() { return millerLayersOverride ?? settingsStore.millerLayers; },
+    get millerLayersChoice() { return millerLayersOverride; }, // null while the pane follows Settings (#1964)
     setMillerLayers(n: number) {
       const clamped = clampNumericSetting("millerLayers", n);
       if (clamped !== undefined) millerLayersOverride = clamped;

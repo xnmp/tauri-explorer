@@ -31,7 +31,7 @@
       style:--pane-content-hold-x={motion.heldWidth(pane.id)}>
       {#if explorer}
         {#key explorer}
-          <ExplorerPane paneId={pane.id} {explorer} />
+          <ExplorerPane paneId={pane.id} {explorer} {shown} />
         {/key}
       {:else}
         <div class="pane-restoring" aria-busy="true">Restoring panes…</div>

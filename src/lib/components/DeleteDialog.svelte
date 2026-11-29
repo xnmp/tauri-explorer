@@ -12,16 +12,13 @@
 
   interface Props {
     explorer: ExplorerInstance;
-    /** False while the pane's tab is retained but hidden (#1173). */
-    shown?: boolean;
   }
 
-  let { explorer, shown = true }: Props = $props();
+  let { explorer }: Props = $props();
 
   // This pane's own request: retained hidden tabs mount a dialog too (#1956).
-  // A request that arrives while the tab is hidden (a deferred trash-unavailable
-  // re-ask) waits for the tab to be shown: a mounted Modal owns window input,
-  // so mounting it inside the hidden tab would lock every shortcut.
+  // One that arrives while the tab is hidden (a deferred trash-unavailable
+  // re-ask) waits there; Modal claims no input until its tab is shown (#1959).
   const request = $derived(explorer.deleteRequest);
 
   function handleConfirm() {
@@ -75,7 +72,7 @@
 </script>
 
 <Modal
-  open={shown && (request?.entries.length ?? 0) > 0}
+  open={(request?.entries.length ?? 0) > 0}
   onClose={handleCancel}
   overlayClass="overlay"
   role="alertdialog"

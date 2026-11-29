@@ -22,9 +22,6 @@ import {
   type OverlayId,
 } from "$lib/domain/overlays";
 
-/** Delete confirmation is pane-owned (`delete-request.svelte.ts`, #1956). */
-export type DialogType = "rename" | null;
-
 export interface PickerOption {
   id: string;
   label: string;
@@ -38,10 +35,10 @@ export interface PickerConfig {
 }
 
 function createDialogStore() {
-  // File operation dialogs (mutually exclusive)
-  let activeDialog = $state<DialogType>(null);
-  let targetEntry = $state<FileEntry | null>(null);
-  let fileOperationSession = $state.raw<object | null>(null);
+  // File operation surfaces are pane-owned: delete confirmation
+  // (`delete-request.svelte.ts`, #1956) and inline rename
+  // (`rename-request.svelte.ts`, #1960). A rename's input is an ordinary
+  // text field to the window keyboard, so it never gates shortcuts here.
 
   // Boolean overlays (independent, can coexist with file ops but not each other);
   // the registry lives in domain/overlays.ts.
@@ -83,47 +80,18 @@ function createDialogStore() {
   };
 
   function anyModalOpen(): boolean {
-    return openWithStore.isOpen || modalOwnership.hasOpen || imageEditorTarget !== null || activeDialog !== null || pickerConfig !== null || OVERLAY_IDS.some(isOpen);
-  }
-
-  function closeIfActive(dialogType: DialogType, session = fileOperationSession): void {
-    if (activeDialog === dialogType && session === fileOperationSession) {
-      activeDialog = null;
-      fileOperationSession = null;
-      targetEntry = null;
-    }
+    return openWithStore.isOpen || modalOwnership.hasOpen || imageEditorTarget !== null || pickerConfig !== null || OVERLAY_IDS.some(isOpen);
   }
 
   function closeUnmountedDialogs(): void {
     releaseImageEditor(imageEditorTarget);
     imageEditorTarget = null;
     openWithStore.close();
-    activeDialog = null;
-    fileOperationSession = null;
-    targetEntry = null;
     pickerConfig = null;
     commit(closeAllOverlays());
   }
 
   return {
-    // File operation dialog accessors
-    get activeDialog() {
-      return activeDialog;
-    },
-    /** Identity of this opening, including reopening the same entry. */
-    get fileOperationSession() {
-      return fileOperationSession;
-    },
-    get targetEntry() {
-      return targetEntry;
-    },
-    get isRenameOpen() {
-      return activeDialog === "rename";
-    },
-    get renamingEntry() {
-      return activeDialog === "rename" ? targetEntry : null;
-    },
-
     // Overlay dialog accessors
     get isQuickOpenOpen() {
       return isOpen("quickOpen");
@@ -198,19 +166,7 @@ function createDialogStore() {
       closeImageEditor(target);
     },
 
-    // File operation actions
-    startRename(entry: FileEntry): void {
-      fileOperationSession = {};
-      activeDialog = "rename";
-      targetEntry = entry;
-    },
-
-    cancelRename(session = fileOperationSession): void {
-      closeIfActive("rename", session);
-    },
-
-
-    /** True when any modal dialog is open (file ops or overlays). */
+    /** True when any modal dialog is open (window modals or overlays). */
     get hasModalOpen(): boolean {
       return anyModalOpen();
     },

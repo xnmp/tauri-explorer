@@ -9,6 +9,7 @@
     computeOffsets,
     firstVisibleIndex,
     lastVisibleIndexExclusive,
+    mountedWindow,
   } from "$lib/domain/virtual-layout";
   import { createRafCoalescer } from "$lib/domain/raf-coalesce";
 
@@ -53,6 +54,9 @@
     onviewportscroll?: () => void;
     /** Called after viewport/row geometry updates reach the virtual DOM. */
     onlayoutchange?: () => void;
+    /** Indices kept mounted outside the window (an open inline editor, #1960):
+     *  scrolling must not destroy the edit, nor leave it unowned. */
+    pinnedIndices?: readonly number[];
   }
 
   let {
@@ -77,6 +81,7 @@
     onnearend,
     onviewportscroll,
     onlayoutchange,
+    pinnedIndices = [],
   }: Props = $props();
 
   let viewportRef = $state<HTMLElement | null>(null);
@@ -195,13 +200,15 @@
     return Math.min(startIndex + visibleCount, items.length);
   });
 
-  containsIndex = (index) => index >= startIndex && index < endIndex;
+  const mountedIndices = $derived(mountedWindow(startIndex, endIndex, items.length, pinnedIndices));
+
+  containsIndex = (index) => (index >= startIndex && index < endIndex) || pinnedIndices.includes(index);
 
   const visibleItems = $derived(
-    items.slice(startIndex, endIndex).map((item, offset) => ({
-      item,
-      index: startIndex + offset,
-      key: getKey(item, startIndex + offset)
+    mountedIndices.map((index) => ({
+      item: items[index],
+      index,
+      key: getKey(items[index], index)
     }))
   );
 

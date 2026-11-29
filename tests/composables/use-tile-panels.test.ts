@@ -32,7 +32,7 @@ const svelte = {
   flushSync: (fn?: () => void) => client.flush(fn),
   tick: client.tick, untrack: client.untrack, onDestroy: (fn: () => void) => { destroyers.push(fn); },
 };
-const create = new Function("$", "svelte", "panels", "navigation", "motion", "listMotion", "TILE_GRID_PAD_X", "createRafCoalescer", "dropHover", "dialogStore", "rectDimToCSS",
+const create = new Function("$", "svelte", "panels", "navigation", "motion", "listMotion", "TILE_GRID_PAD_X", "createRafCoalescer", "dropHover", "rectDimToCSS",
   `const { flushSync, onDestroy, tick, untrack } = svelte;
    const { buildTilePanelModel, clampPreferredHeight, gripKeyHeight, groupOffsets, placementSides, PANEL_PAD_Y } = panels;
    const { panelRevealTop, panelRowTop, resolveTileMove } = navigation;
@@ -40,7 +40,7 @@ const create = new Function("$", "svelte", "panels", "navigation", "motion", "li
    const { motionArmAt, stepMotionArm } = listMotion;
    ${compileClient("../../src/lib/composables/use-tile-panels.svelte.ts")}
    return useTilePanels;`)(client, svelte, panels, navigation, motion, listMotion, TILE_GRID_PAD_X, createRafCoalescer, dropHover,
-  { renamingEntry: null }, (value: number) => value) as typeof useTilePanels;
+  (value: number) => value) as typeof useTilePanels;
 
 /** A window whose listeners a test can count and fire. */
 function stubWindow() {

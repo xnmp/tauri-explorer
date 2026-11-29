@@ -73,6 +73,7 @@
     tabindex={fallbackTabStop ? 0 : -1}
     bind:containsIndex={grid.rowContainsIndex}
     items={grid.rows}
+    pinnedIndices={grid.renamePins}
     itemHeight={layoutStore.listRowHeight}
     itemOverflow="visible"
     viewportPadding="6px 8px"
@@ -89,7 +90,7 @@
           {:else}
           <EntryCell column={col + 1} class="list-item" index={row.startIndex + col - grid.sentinelOffset} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
             <RowThumbnail {entry} variant="list" dragIcon />
-            <span data-drag-name><EntryName {entry} {explorer} variant="list" /></span>
+            <span data-drag-name><EntryName {entry} index={row.startIndex + col - grid.sentinelOffset} {explorer} variant="list" /></span>
             <GitStatusBadge entryName={entry.name} />
           </EntryCell>
           {/if}

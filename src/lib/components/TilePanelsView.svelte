@@ -147,7 +147,7 @@
 {#snippet panelTile(entry: FileEntry, index: number)}
   <EntryCell class="tile-item tile-panel-item" {index} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
     <TileVisual {entry} {layout} videoUnavailable={thumbs.has(entry.path)} onvideounavailable={() => thumbs.mark(entry.path)}>
-      {#snippet name()}<EntryName {entry} {explorer} variant="tiles" />{/snippet}
+      {#snippet name()}<EntryName {entry} {index} {explorer} variant="tiles" />{/snippet}
     </TileVisual>
     {#if entry.kind !== "directory" && explorer.canPeekEntry(entry) && explorer.peekCaretsShown}{@render caret(entry)}{/if}
     <GitStatusBadge entryName={entry.name} />
@@ -186,6 +186,7 @@
     tabindex={fallbackTabStop ? 0 : -1}
     bind:containsIndex={tiles.rowContainsIndex}
     items={model.groups as TileGroup[]}
+    pinnedIndices={tiles.renamePins}
     itemHeight={layout.rowHeight}
     getItemHeight={(_group, index) => tiles.geometry[index]?.height ?? layout.rowHeight}
     itemOverflow="visible"
@@ -212,7 +213,7 @@
             {:else}
               <EntryCell column={col + 1} class="tile-item{tabClass(cell.entry.path)}" index={cell.index} entry={cell.entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
                 <TileVisual entry={cell.entry} {layout} videoUnavailable={thumbs.has(cell.entry.path)} onvideounavailable={() => thumbs.mark(cell.entry!.path)}>
-                  {#snippet name()}<EntryName entry={cell.entry!} {explorer} variant="tiles" bold={model.panels.has(cell.entry!.path)} />{/snippet}
+                  {#snippet name()}<EntryName entry={cell.entry!} index={cell.index ?? undefined} {explorer} variant="tiles" bold={model.panels.has(cell.entry!.path)} />{/snippet}
                 </TileVisual>
                 {#if explorer.canPeekEntry(cell.entry) && explorer.peekCaretsShown}{@render caret(cell.entry)}{/if}
                 <GitStatusBadge entryName={cell.entry.name} />

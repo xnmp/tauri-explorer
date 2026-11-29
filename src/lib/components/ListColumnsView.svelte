@@ -7,7 +7,6 @@
   import { useItemInteractions } from "$lib/composables/use-item-interactions.svelte";
   import { usePointerDrag } from "$lib/composables/use-pointer-drag.svelte";
   import { usesPointerDrag } from "$lib/domain/platform";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import type { ListCardSpec, ListNavigationSnapshot, ListSpillMore } from "$lib/domain/list-column-flow";
   import { LIST_COLUMN_STRIDE, LIST_PADDING_X, LIST_SLOT_HEIGHT, setListSlotHeight } from "$lib/domain/list-column-flow";
   import { layoutStore } from "$lib/state/layout.svelte";
@@ -61,7 +60,7 @@
     getSpillPaths: () => explorer.listSpillPaths,
     getPreferredRows: path => explorer.listCardRows(path),
     getSpringPaths: () => explorer.springPeeks,
-    getPinnedPaths: () => dialogStore.renamingEntry ? [dialogStore.renamingEntry.path] : [],
+    getPinnedPaths: () => explorer.renameRequest ? [explorer.renameRequest.entry.path] : [],
     commitCardRows: (path, rows) => explorer.setListCardRows(path, rows),
     onviewportscroll: () => onviewportscroll?.(),
     onlayoutchange: () => onlayoutchange?.(),
@@ -163,13 +162,13 @@
         }}></button>
     {/if}
     <RowThumbnail entry={row.entry} variant="list" dragIcon />
-    <span data-drag-name><EntryName entry={row.entry} {explorer} directory={row.parentPath} variant="list" bold={row.expanded} /></span>
+    <span data-drag-name><EntryName entry={row.entry} index={row.entryIndex} {explorer} directory={row.parentPath} variant="list" bold={row.expanded} /></span>
     <GitStatusBadge directory={row.parentPath} entryName={row.entry.name} />
-    {#if explorer.rowClickOwnsPeek(row.entry) && dialogStore.renamingEntry?.path !== row.entry.path}
+    {#if explorer.rowClickOwnsPeek(row.entry) && explorer.renameRequest?.entry.path !== row.entry.path}
       <PeekOpenButton entry={row.entry} {explorer} />
     {/if}
     {#if tree && rowShowsPeekToggle({ caretsShown: carets, isDirectory: row.entry.kind === "directory", canPeek: explorer.canPeekEntry(row.entry) })
-      && dialogStore.renamingEntry?.path !== row.entry.path}
+      && explorer.renameRequest?.entry.path !== row.entry.path}
       <PeekToggleButton entry={row.entry} expanded={row.expanded} {explorer} />
     {/if}
     {#if lessStage(row) === "card"}

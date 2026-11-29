@@ -12,7 +12,6 @@
   import type { usePointerDrag } from "$lib/composables/use-pointer-drag.svelte";
   import { useEntryAppearance } from "$lib/composables/use-entry-appearance.svelte";
   import EntrySymlinkBadge from "./EntrySymlinkBadge.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import { usesPointerDrag, usesHtml5Drag } from "$lib/domain/platform";
   import { isVideoMediaFile } from "$lib/domain/file-types";
 
@@ -68,7 +67,7 @@
     children,
   }: Props = $props();
 
-  const isRenaming = $derived(dialogStore.renamingEntry?.path === entry.path);
+  const isRenaming = $derived(explorer.renameRequest?.entry.path === entry.path);
 
   const appearance = useEntryAppearance(() => entry, () => explorer.currentPath);
   // A peek caret, Open action, lineage toggle or List card grip is its own control: never a

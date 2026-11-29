@@ -55,6 +55,8 @@ export function startWindowKeyboard(target: EventTarget, dependencies: WindowKey
       nativeButton: element?.tagName === "BUTTON",
       fileEntry: element?.matches?.('.file-list .entry-item, .file-list .virtual-viewport[role="grid"], .file-list .virtual-viewport[role="treegrid"], .file-list .virtual-viewport[role="tree"], .file-list .virtual-viewport[role="listbox"]') ?? false,
       input: element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" || !!element?.isContentEditable,
+      // Only the focused editor itself: a rename with no focused box blocks nothing.
+      exclusiveField: !!element?.hasAttribute?.("data-rename-field"),
       terminal: !!element?.closest?.(".terminal-panel"),
       customButton: !!element?.closest?.('[role="button"]'),
       // Composite widgets (e.g. a plugin's ui/file-tiles grid) move focus with
@@ -75,7 +77,7 @@ export function startWindowKeyboard(target: EventTarget, dependencies: WindowKey
     const event = raw as KeyboardEvent;
     // WebKitGTK reports Super separately from metaKey; track before routing.
     bindings.trackModifierKey(event, true);
-    const { input, nativeButton, fileEntry, terminal: terminalFocus, separator, customButton, grid, media } = inputContext(event);
+    const { input, exclusiveField, nativeButton, fileEntry, terminal: terminalFocus, separator, customButton, grid, media } = inputContext(event);
     if ((event.ctrlKey || event.metaKey || bindings.trackedMetaHeld) && !event.shiftKey && !event.altKey &&
         event.key.toLowerCase() === "c" && !terminalFocus && previewHasSelection(event)) {
       bindings.cancelChord();
@@ -111,7 +113,7 @@ export function startWindowKeyboard(target: EventTarget, dependencies: WindowKey
       ? terminalCommand !== undefined && (bindings.isChordActiveForCommand(event, terminalCommand) || bindings.matchesChordPrefixForCommand(event, terminalCommand))
       : bindings.isChordActive || bindings.matchesAnyChordPrefix(event, isAvailable);
     const action = resolveWindowKey(event, {
-      input, nativeButton, fileEntry, trackedMetaHeld: bindings.trackedMetaHeld,
+      input, exclusiveField, nativeButton, fileEntry, trackedMetaHeld: bindings.trackedMetaHeld,
       terminal: terminalFocus && scope === undefined, terminalCommand,
       chord, chordPending: !terminalFocus && bindings.isChordActive,
       modal: scope === null, filterOpen: explorer?.showFilter ?? false,

@@ -49,7 +49,6 @@ import * as navigation from "./navigation";
 import { clipboardStore } from "./clipboard.svelte";
 import { createExplorerClipboard } from "./explorer-clipboard.svelte";
 import { createExplorerHistory } from "./explorer-history";
-import { dialogStore } from "./dialogs.svelte";
 import { TRASH_PATH } from "$lib/domain/virtual-path";
 import { frecencyStore } from "./frecency.svelte";
 import { recentFilesStore } from "./recent-files.svelte";
@@ -64,6 +63,7 @@ import { createPaneWatch } from "./pane-watch";
 import { createPaneRefresh } from "./pane-refresh";
 import { createPaneMutations } from "./pane-mutations";
 import { createDeleteRequestState, createPaneDelete } from "./delete-request.svelte";
+import { createRenameRequestState } from "./rename-request.svelte";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
@@ -148,8 +148,8 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     if (changed && nextSet.size > 0 && previewTarget) previewTarget = null;
   }
 
-  // Inline new-entry creation state (folder or file share the same inline row)
-  let creationSession = $state.raw<{ kind: "folder" | "file" } | null>(null);
+  let creationSession = $state.raw<{ kind: "folder" | "file" } | null>(null); // inline new folder/file row
+  const renameRequest = createRenameRequestState(); // inline rename editor (#1960)
 
   // True when the current path lives on a removable drive that has been
   // ejected/unplugged. Set by ExplorerPane, which watches the drives store.
@@ -405,7 +405,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       const expanded = peek.projected;
       const git = settingsStore.showGitStatus;
       untrack(() => {
-        if (previous?.root === root) pruneHiddenChildren(previous.tree, tree.entries);
+        if (previous?.root === root) { pruneHiddenChildren(previous.tree, tree.entries); renameRequest.closeIfUnlisted(previous.tree.entries, tree.entries); }
         previous = { root, tree };
         applyPeekResources(tree.expanded, expanded, loading, git);
       });
@@ -490,7 +490,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       return "stale";
     }
     presentationDirectory = path;
-    creationSession = null;
+    creationSession = null; renameRequest.close();
     const gen = ++navGeneration;
     const navigationFocus = focusIntent ?? beginNavigationFocus();
     // Cancel stale peek work at intent: releasing the peek slots drops their
@@ -806,7 +806,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   const deleteRequest = createDeleteRequestState();
   const mutations = createPaneMutations({
     coreState,
-    deleteRequest,
+    deleteRequest, renameRequest,
     setSelection,
     capture: captureMutation,
     alive: () => !destroyed,
@@ -1311,13 +1311,13 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     selectPaths,
     selectAll,
     // Dialogs
-    startRename: (entry: FileEntry) => { if (!showsPluginView()) dialogStore.startRename(entry); },
+    startRename: (entry: FileEntry) => { if (!showsPluginView()) renameRequest.open(entry); },
     get showsPluginView() { return showsPluginView(); },
     startDelete: paneDelete.start,
     startPermanentDelete: paneDelete.startPermanent,
-    /** This pane's pending delete confirmation, read by its own DeleteDialog. */
-    get deleteRequest() { return deleteRequest.current; },
-    cancelDelete: () => deleteRequest.close(),
+    // This pane's own requests (#1956, #1960), read by its DeleteDialog and its rows' editors.
+    get deleteRequest() { return deleteRequest.current; }, cancelDelete: () => deleteRequest.close(),
+    get renameRequest() { return renameRequest.current; }, cancelRename: () => renameRequest.close(),
     // Context menu
     openContextMenu,
     get contextMenuOwner() {
@@ -1385,7 +1385,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
       disposePeekEffects(); stopLengthSort();
       lineage.dispose();
       fileViewPresentation.dispose();
-      creationSession = null;
+      creationSession = null; renameRequest.close();
       navGeneration += 1;
       activeLoad?.finish("destroyed");
       const results = await Promise.allSettled([watch.destroy(), dirListing.cleanup(), peek.dispose()]);

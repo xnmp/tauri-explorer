@@ -73,6 +73,13 @@
   // The new-folder editor rides INSIDE the virtual list as a sentinel first
   // item (#257) — not as a band above the scroller.
   const listItems = $derived(explorer.detailRows.rows);
+  // The renaming row stays mounted while scrolled away, as in List and Tiles:
+  // its editor owns the edit, and unmounting it would orphan the draft (#1960).
+  const renamePins = $derived.by(() => {
+    const path = explorer.renameRequest?.entry.path;
+    const index = path === undefined ? -1 : listItems.findIndex((row) => row.kind === "entry" && row.entry.path === path);
+    return index >= 0 ? [index] : [];
+  });
 
   // Column header context menu state
   let columnMenuPos = $state<{ x: number; y: number } | null>(null);
@@ -273,6 +280,7 @@
     tabindex={fallbackTabStop ? 0 : -1}
     bind:containsIndex={rowContainsIndex}
     items={listItems}
+    pinnedIndices={renamePins}
     itemHeight={layoutStore.detailsRowHeight}
     getKey={(row) => row.key}
     {onviewportscroll}

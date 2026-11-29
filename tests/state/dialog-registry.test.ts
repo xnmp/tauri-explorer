@@ -42,7 +42,6 @@ describe("every overlay participates in modal blocking and close-all", () => {
 
   it("payload dialogs block input and close with closeAll", () => {
     const opens: Array<() => void> = [
-      () => dialogStore.startRename(entry),
       () => dialogStore.openPicker({ title: "t", options: [], onSelect: () => {} }),
       () => dialogStore.openImageEditor(entry),
     ];
@@ -52,13 +51,5 @@ describe("every overlay participates in modal blocking and close-all", () => {
       dialogStore.closeAll();
       expect(dialogStore.hasModalOpen).toBe(false);
     }
-  });
-
-  it("closeAll clears file-operation state", () => {
-    dialogStore.startRename(entry);
-    dialogStore.closeAll();
-    expect(dialogStore.activeDialog).toBeNull();
-    expect(dialogStore.renamingEntry).toBeNull();
-    expect(dialogStore.fileOperationSession).toBeNull();
   });
 });

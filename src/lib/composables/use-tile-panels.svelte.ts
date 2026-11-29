@@ -23,7 +23,6 @@ import type { FileEntry } from "$lib/domain/file";
 import type { PendingPeekRow, PeekRows } from "$lib/domain/folder-peek";
 import type { TileLayout } from "$lib/domain/tile-layout";
 import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-import { dialogStore } from "$lib/state/dialogs.svelte";
 import { dropHover } from "$lib/state/drop-hover";
 import { createRafCoalescer } from "$lib/domain/raf-coalesce";
 import { TILE_GRID_PAD_X } from "$lib/domain/tile-layout";
@@ -325,7 +324,7 @@ export function useTilePanels(deps: TilePanelsDeps) {
     const { start, end } = panelRows(box, spec.contentRows, model.tile.rowHeight, panelScrollTop(path));
     const offsets: number[] = [];
     for (let i = start * spec.cols; i < Math.min(tilePanelItemCount(spec), end * spec.cols); i++) offsets.push(i);
-    const renaming = dialogStore.renamingEntry?.path;
+    const renaming = explorer().renameRequest?.entry.path;
     if (renaming) {
       const pinned = (spec.slots ?? spec.entries).findIndex(index => typeof index === "number" && explorer().displayEntries[index]?.path === renaming);
       if (pinned >= 0 && !offsets.includes(pinned)) offsets.push(pinned);

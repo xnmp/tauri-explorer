@@ -13,7 +13,6 @@
   import RowThumbnail from "./RowThumbnail.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import { settingsStore } from "$lib/state/settings.svelte";
   import { manualHiddenStore } from "$lib/state/manual-hidden.svelte";
   import { emptyFolderResolver } from "$lib/state/empty-folders.svelte";
@@ -79,7 +78,7 @@
   const pointerDrag = usesPointerDrag ? usePointerDrag({ getExplorer: () => explorer, refreshPanes: () => windowTabsManager.refreshAllPanes() }) : null;
 
   // Check if this entry is being renamed (used for click guards and badge visibility)
-  const isRenaming = $derived(dialogStore.renamingEntry?.path === entry.path);
+  const isRenaming = $derived(explorer.renameRequest?.entry.path === entry.path);
 
   // Clipboard state
   const entryInClipboard = $derived(checkInClipboard(entry));

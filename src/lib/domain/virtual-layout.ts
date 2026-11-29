@@ -100,3 +100,16 @@ export function lastVisibleIndexExclusive(
   while (i < offsets.length && offsets[i] < viewBottom) i++;
   return i;
 }
+
+/**
+ * Indices to mount, ascending: the window [start, end) plus any in-range
+ * pinned index outside it (an open inline editor, #1960). Pins are rare and
+ * few, so the common case returns the plain window.
+ */
+export function mountedWindow(start: number, end: number, count: number, pinned: readonly number[] = []): number[] {
+  const indices: number[] = [];
+  for (let index = Math.max(0, start); index < Math.min(end, count); index++) indices.push(index);
+  const extra = pinned.filter((index, at) => Number.isInteger(index) && index >= 0 && index < count
+    && (index < start || index >= end) && pinned.indexOf(index) === at);
+  return extra.length === 0 ? indices : [...indices, ...extra].sort((a, b) => a - b);
+}

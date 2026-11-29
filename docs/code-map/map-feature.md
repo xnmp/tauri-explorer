@@ -299,6 +299,7 @@ backend for E2E/browser).
 - `state/rename-suggestion.svelte.ts`, `domain/ai-rename.ts`, `api/ai-rename.ts` — AI rename suggestions
 - `api/files.ts` (renameEntry, createDirectory, createEmptyFile), `api/file-mutations.ts`, `src-tauri/src/file_mutation.rs` — native forward admission and settled history receipts; reusable filesystem primitives remain in `files/file_ops.rs`.
 - FLOW: inline-rename commits → `renameEntry` → pane-mutations renames entry + `renameThumbnailCache` so thumb doesn't flash.
+- `state/rename-request.svelte.ts` — pane-owned inline rename (#1960): `explorer.startRename` opens it; the request carries draft/error/submission so an editor remount resumes it, and one `EntryName` row claims it. Cancelled on navigation, entry leaving the listing and explorer destroy. Never gates window input; Details/List/Tiles pin the renaming row (`VirtualList` `pinnedIndices`).
 - New-entry FLOW: context menu / `file.newFolder`|`file.newFile` command → `explorer.startInlineNewFolder`|`startInlineNewFile` (opens an independently owned creation session) → InlineNewFolder row → `createFolder`|`createFile` → pane-mutations optimistic add + `broadcastFileChange`.
 
 ## Delete / trash / undo

@@ -13,7 +13,7 @@ import { createPaneMutations } from "$lib/state/pane-mutations";
 import { moveFiles } from "$lib/state/move-operations";
 import { openHistoryStore } from "$lib/state/open-history.svelte";
 import { openHistory } from "$lib/state/open-history-access.svelte";
-import { dialogStore } from "$lib/state/dialogs.svelte";
+import { RenameRequest } from "$lib/state/rename-request.svelte";
 import type { ExplorerCoreState } from "$lib/state/types";
 
 const file = (path: string): FileEntry => ({ path, name: path.split("/").at(-1)!, kind: "file", size: 1, modified: "" });
@@ -35,8 +35,7 @@ beforeEach(() => {
 describe("open history follows in-app mutations", () => {
   it("rename carries the timestamp to the new path", async () => {
     api.renameEntry.mockResolvedValue({ ok: true, data: { path: "/d/b.txt", entry: file("/d/b.txt") } });
-    dialogStore.startRename(file("/d/a.txt"));
-    expect(await mutations().rename("b.txt")).toBeNull();
+    expect(await mutations().rename("b.txt", new RenameRequest(file("/d/a.txt")))).toBeNull();
     await openHistory();
     expect(openHistoryStore.lastOpened("/d/b.txt")).toBe(1_000);
     expect(openHistoryStore.lastOpened("/d/a.txt")).toBeUndefined();
@@ -44,8 +43,7 @@ describe("open history follows in-app mutations", () => {
 
   it("a failed rename keeps the timestamp where it was", async () => {
     api.renameEntry.mockResolvedValue({ ok: false, error: "denied" });
-    dialogStore.startRename(file("/d/a.txt"));
-    expect(await mutations().rename("b.txt")).toBe("denied");
+    expect(await mutations().rename("b.txt", new RenameRequest(file("/d/a.txt")))).toBe("denied");
     expect(openHistoryStore.lastOpened("/d/a.txt")).toBe(1_000);
   });
 

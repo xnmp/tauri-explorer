@@ -310,7 +310,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `tests/state/undo-helpers.test.ts` — completion labels for native replacement history and recursive batch presentation; executable renderer input remains the separate UndoAction contract.
 - `operations.svelte.ts` — progress tracking for copy/move/delete/compress/extract.
 - `delete-request.svelte.ts` — a pane's own pending delete confirmation, owned by its explorer and read by that pane's `DeleteDialog` (#1956).
-- `dialogs.svelte.ts` — global dialog open/close state (rename/overlays/etc; delete confirmation is pane-owned); boolean overlays live in one reactive set keyed by the overlay registry (see below).
+- `rename-request.svelte.ts` — a pane's own inline rename (draft, error, submission, owning editor), owned by its explorer and read by that pane's rows (#1960).
+- `dialogs.svelte.ts` — global dialog open/close state (overlays/pickers/etc; delete confirmation and inline rename are pane-owned); boolean overlays live in one reactive set keyed by the overlay registry (see below).
 - `src/lib/domain/overlays.ts` — boolean overlay registry (#1565): id tuple + pure open/close/toggle/closeAll/any over an immutable set. Add a payload-free dialog by adding one id.
 - `report-token.svelte.ts` — saved-GitHub-report-token state (configured/absent/unavailable) with save/clear through the write-only native commands (#1455).
 - `crash-report.svelte.ts` — session holder for the launch's crash file: offered by the notice, then attached to Report Issue until a report is submitted (#1684).

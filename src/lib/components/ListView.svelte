@@ -81,6 +81,7 @@
     tabindex={fallbackTabStop ? 0 : -1}
     bind:containsIndex={grid.rowContainsIndex}
     items={grid.rows}
+    pinnedIndices={grid.renamePins}
     itemHeight={layoutStore.listRowHeight}
     itemOverflow="visible"
     viewportPadding="6px 8px"

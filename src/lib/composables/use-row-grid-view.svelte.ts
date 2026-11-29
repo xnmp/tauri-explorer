@@ -39,6 +39,13 @@ export function useRowGridView(deps: RowGridViewDeps) {
   const sentinelOffset = $derived(getExplorer().isCreatingFolder ? 1 : 0);
 
   const rows = $derived(chunkIntoRows(gridEntries, getColumns()));
+  // The row holding the renaming entry stays mounted while scrolled away:
+  // its editor owns the edit (#1960).
+  const renamePins = $derived.by(() => {
+    const path = getExplorer().renameRequest?.entry.path;
+    const index = path === undefined ? -1 : rows.findIndex((row) => row.items.some((entry) => entry.path === path));
+    return index >= 0 ? [index] : [];
+  });
 
   // VirtualList assigns its own row scroller into this via bind:. The outward
   // scrollToIndex maps a displayEntries index to its row and forwards.
@@ -60,6 +67,9 @@ export function useRowGridView(deps: RowGridViewDeps) {
     },
     get rows(): VirtualRow<FileEntry>[] {
       return rows;
+    },
+    get renamePins(): readonly number[] {
+      return renamePins;
     },
     scrollToIndex,
     containsIndex: (index: number) => rowContainsIndex?.(Math.floor((index + sentinelOffset) / getColumns())) ?? false,

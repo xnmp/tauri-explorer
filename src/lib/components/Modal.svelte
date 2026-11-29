@@ -191,7 +191,7 @@
   <div
     bind:this={overlayRef}
     class="modal-overlay {overlayClass}"
-    use:windowOverlay={!scope}
+    use:windowOverlay={!scope && tabShown()}
     class:top-aligned={align === "top"}
     class:suspended={!top}
     class:pane-scoped={!!scope}

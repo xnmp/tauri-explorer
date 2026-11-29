@@ -35,6 +35,8 @@ test("a PR dialog that resolves after a tab switch waits in its tab instead of l
   // The dialog resolves in the hidden tab: it may mount there, but it must
   // not take input. A further new-tab shortcut still works.
   await expect(page.locator(".pane-tree.retained [role=dialog]")).toHaveCount(1, { timeout: 5000 });
+  // Nor does it lift the window body over the title/status bars (#1859).
+  await expect(page.locator("html")).not.toHaveAttribute("data-window-overlay-open", /.*/);
   await page.keyboard.press("Control+t");
   await expect(page.locator(".tab")).toHaveCount(3);
 

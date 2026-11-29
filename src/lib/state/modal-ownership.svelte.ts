@@ -71,7 +71,7 @@ export function createModalOwnership() {
     const surfaces = currentEntries().filter(entry => entry.surface);
     const focused = typeof document === "undefined" ? null : document.activeElement;
     const caller = [...surfaces].reverse().find(entry => focused && entry.element?.()?.contains(focused))
-      ?? topSurface(null) ?? inScope(null).at(-1)
+      ?? topSurface(null) ?? inScope(null).filter(available).at(-1)
       ?? surfaces.filter(entry => entry.scope === scope).at(-1)
       ?? inScope(scope).at(-1);
     if (!caller) return null;
@@ -163,7 +163,7 @@ export function createModalOwnership() {
     closeAll(): void {
       const top = topSurface(null);
       if (top) { request(top); return; }
-      for (const entry of inScope(null).reverse()) if (entries.includes(entry)) request(entry);
+      for (const entry of inScope(null).filter(available).reverse()) if (entries.includes(entry)) request(entry);
     },
   };
 }

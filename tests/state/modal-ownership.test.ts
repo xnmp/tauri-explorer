@@ -34,6 +34,13 @@ it("a window surface in a hidden tab claims no input until its tab is shown (#19
   expect(ownership.hasOpen).toBe(true);expect(hidden.isTop()).toBe(true);
   hidden.release();expect(ownership.hasOpen).toBe(false);
 });
+it("a hidden-tab window surface is never a caller or a closeAll target (#1959)",()=>{
+  const ownership=createModalOwnership();let closed=0;
+  ownership.registerSurface(()=>{closed++;},()=>true,undefined,{available:()=>false});
+  expect(ownership.captureCaller({paneId:"pane-1",token:Symbol()})).toBeNull();
+  ownership.closeAll();
+  expect(closed).toBe(0);
+});
 it("managed navigation preserves a caller dialog and resolves target closure",async()=>{
   const component=(()=>{}) as unknown as Component;
   dialogRegistry.register({id:"caller",component});dialogRegistry.register({id:"target",component});

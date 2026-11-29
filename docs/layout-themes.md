@@ -224,7 +224,9 @@ neutral offset that cancels that floor (`domain/material-compensation.ts`,
 `--acrylic-window-fill`, `--acrylic-islands-fill` and
 `--acrylic-islands-structural-fill`. Layouts and themes keep setting the
 uncompensated fills; macOS vibrancy, Mica and reduced transparency are
-unchanged.
+unchanged. Only dark themes are compensated: on light acrylic the floor lifts
+surfaces toward a colour a light theme already has, and the large offsets
+over-correct bright wallpapers and cost text contrast.
 
 The active tab owns the whole window below the strip (#1785): the tab is a
 hole in the strip shade through which the window body, its surface, shows.

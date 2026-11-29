@@ -192,11 +192,21 @@ describe("compensateAcrylicSurfaces", () => {
     expect(out.structural).toBe("rgb(24 28 31 / 0.4)");
   });
 
-  it("uses the light response for light themes", () => {
+  it("compensates dark themes with the dark response", () => {
     const dark = compensateAcrylicSurfaces({ window: "rgba(200, 200, 200, 0.9)" }, "dark");
-    const light = compensateAcrylicSurfaces({ window: "rgba(200, 200, 200, 0.9)" }, "light");
     expect(dark.window).toBe("rgb(194 194 194 / 0.9)");
-    expect(light.window).toBe("rgb(185 185 185 / 0.9)");
+    // The light response would differ (135 floor): 200 - 135/9.
+    expect(compensate([{ target: [200, 200, 200], alpha: 0.9 }], LIGHT).colors[0]).toEqual([185, 185, 185]);
+  });
+
+  it("leaves light themes uncompensated: they paint the plain theme fills (#1966 decision)", () => {
+    const surfaces = {
+      window: "rgba(230, 236, 244, 0.15)",
+      island: "rgba(255, 255, 255, 0.296)",
+      structural: "rgba(255, 255, 255, 0.217)",
+    };
+    expect(compensateAcrylicSurfaces(surfaces, "light")).toEqual({});
+    expect(compensateAcrylicSurfaces(surfaces, "light", 128)).toEqual({});
   });
 
   it("leaves a malformed colour uncompensated", () => {

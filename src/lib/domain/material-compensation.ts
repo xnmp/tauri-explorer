@@ -161,13 +161,20 @@ export type CompensatedSurfaces = { -readonly [K in keyof MaterialSurfaces]?: st
  * Compensated colours for the page's surfaces under acrylic in `scheme`. A
  * surface whose colour (or whose body's colour) does not parse is left out,
  * so the page paints it uncompensated.
+ *
+ * Dark themes only (#1966 decision). Light acrylic lifts surfaces toward a
+ * colour a light theme already has, and its theme colours are bright enough
+ * that the offset is large: with the black reference (`wallpaperLum` 0) it
+ * over-corrects bright wallpapers (light acrylic dims white) and costs text
+ * contrast. Revisit with a measured wallpaper luminance.
  */
 export function compensateAcrylicSurfaces(
   surfaces: MaterialSurfaces,
   scheme: "light" | "dark",
   wallpaperLum = 0,
 ): CompensatedSurfaces {
-  const response = MATERIAL_RESPONSE.acrylic[scheme];
+  if (scheme !== "dark") return {};
+  const response = MATERIAL_RESPONSE.acrylic.dark;
   const body = parseCssColor(surfaces.window);
   if (!body) return {};
   const layer = ({ rgb, alpha }: CssColor): MaterialLayer => ({ target: rgb, alpha });

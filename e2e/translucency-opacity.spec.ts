@@ -300,6 +300,27 @@ test.describe("Translucency Opacity (#1735)", () => {
       await expect.poll(async () => (await paintedFills(page)).island).not.toBe(acrylic.island);
     });
 
+    test("light themes on acrylic paint the plain theme fills (#1966 decision)", async ({ page }) => {
+      await open(page, { platform: "Win32", theme: "light", extra: { translucencyOpacity: 80 } });
+      const html = page.locator("html");
+      await expect(html).toHaveAttribute("data-material", "acrylic");
+      await expect(html).toHaveAttribute("data-layout-base", "floating-islands");
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("light");
+      // Settled state: no compensated fill, and painted = theme fill.
+      await expect
+        .poll(async () => {
+          const fills = await paintedFills(page);
+          return fills.body === fills.themeBody && fills.island === fills.themeIsland;
+        })
+        .toBe(true);
+      const inline = await page.evaluate(() =>
+        ["--acrylic-window-fill", "--acrylic-islands-fill", "--acrylic-islands-structural-fill"].map((name) =>
+          document.documentElement.style.getPropertyValue(name),
+        ),
+      );
+      expect(inline).toEqual(["", "", ""]);
+    });
+
     test("reduced transparency keeps acrylic surfaces solid (#1966)", async ({ page, browserName }) => {
       test.skip(browserName !== "chromium", "media feature emulation needs CDP");
       const cdp = await page.context().newCDPSession(page);

@@ -353,7 +353,7 @@ fn collect_and_render() -> String {
 /// borrow the launching terminal's so the report is visible there. A
 /// redirected stdout is already a valid handle and is left alone.
 #[cfg(windows)]
-fn attach_parent_console() {
+pub(crate) fn attach_parent_console() {
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     // SAFETY: plain Win32 call without pointers; failure (no parent console,
     // or one already attached) leaves the process as it was.

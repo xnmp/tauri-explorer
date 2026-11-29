@@ -29,6 +29,8 @@
   import EntryName from "./EntryName.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import InlineNewFolder from "./InlineNewFolder.svelte";
+  import PendingLineageOutput from "./PendingLineageOutput.svelte";
+  import type { PendingPeekRow } from "$lib/domain/folder-peek";
   import TilePanel from "./TilePanel.svelte";
   import TilePanelGhost from "./TilePanelGhost.svelte";
   import TilePanelOutlines from "./TilePanelOutlines.svelte";
@@ -144,7 +146,7 @@
 {#snippet panelTile(entry: FileEntry, index: number)}
   <EntryCell class="tile-item tile-panel-item" {index} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
     <TileVisual {entry} {layout} videoUnavailable={thumbs.has(entry.path)} onvideounavailable={() => thumbs.mark(entry.path)}>
-      {#snippet name()}<EntryName {entry} {explorer} variant="tiles" />{/snippet}
+      {#snippet name()}<EntryName {entry} {index} {explorer} variant="tiles" />{/snippet}
     </TileVisual>
     <GitStatusBadge entryName={entry.name} />
   </EntryCell>
@@ -154,7 +156,7 @@
   {@const spec = model.panels.get(box.path)}
   {@const folder = spec ? explorer.displayEntries[spec.entryIndex] : undefined}
   {#if spec && folder}
-    <TilePanel {box} {spec} {folder} entries={explorer.displayEntries} {layout} rowHeight={model.tile.rowHeight}
+    <TilePanel {pendingTile} {box} {spec} {folder} entries={explorer.displayEntries} {layout} rowHeight={model.tile.rowHeight}
       bandHeight={tiles.bandExtent(box.path).height} gripBounds={tiles.gripBounds(box.path)}
       offsets={tiles.panelOffsets(box.path, box)} scrollTop={tiles.panelScrollTop(box.path)} dragging={tiles.gripping(box.path)}
       {interactions} tile={panelTile}
@@ -182,6 +184,7 @@
     tabindex={fallbackTabStop ? 0 : -1}
     bind:containsIndex={tiles.rowContainsIndex}
     items={model.groups as TileGroup[]}
+    pinnedIndices={tiles.renamePins}
     itemHeight={layout.rowHeight}
     getItemHeight={(_group, index) => tiles.geometry[index]?.height ?? layout.rowHeight}
     itemOverflow="visible"
@@ -199,14 +202,16 @@
           {#each above(geometry.boxes) as box (box.path)}{@render panel(box)}{/each}
         {/if}
         <div role="row" aria-rowindex={uniform ? g + 1 : undefined} class="tile-row"
-          style="top: {geometry.rowTop}px; grid-template-columns: repeat({columns}, minmax(0, 1fr)); gap: var(--tile-gap);">
+          style="top: {geometry.rowTop}px; --pending-tile-height: {layout.rowHeight - layout.gap}px; grid-template-columns: repeat({columns}, minmax(0, 1fr)); gap: var(--tile-gap);">
           {#each tiles.cells(group) as cell, col (cell.key)}
-            {#if cell.entry === null || cell.index === null}
+            {#if cell.pending}
+              {@render pendingTile(cell.pending)}
+            {:else if cell.entry === null || cell.index === null}
               <div role="gridcell"><InlineNewFolder {explorer} variant="tiles" /></div>
             {:else}
               <EntryCell column={col + 1} class="tile-item{tabClass(cell.entry.path)}" index={cell.index} entry={cell.entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
                 <TileVisual entry={cell.entry} {layout} videoUnavailable={thumbs.has(cell.entry.path)} onvideounavailable={() => thumbs.mark(cell.entry!.path)}>
-                  {#snippet name()}<EntryName entry={cell.entry!} {explorer} variant="tiles" bold={model.panels.has(cell.entry!.path)} />{/snippet}
+                  {#snippet name()}<EntryName entry={cell.entry!} index={cell.index ?? undefined} {explorer} variant="tiles" bold={model.panels.has(cell.entry!.path)} />{/snippet}
                 </TileVisual>
                 {#if explorer.canPeekEntry(cell.entry) && explorer.peekCaretsShown}{@render caret(cell.entry)}{/if}
                 <GitStatusBadge entryName={cell.entry.name} />
@@ -221,6 +226,10 @@
     {/snippet}
   </VirtualList>
 </TileSurface>
+
+{#snippet pendingTile(row: PendingPeekRow)}
+  <PendingLineageOutput {explorer} {row} layout="tile" />
+{/snippet}
 
 <style>
   /* No browser scroll anchoring: useTilePanels keeps the toggled row in place.
@@ -251,6 +260,7 @@
     box-shadow: inset 1px 0 0 var(--focus-stroke-outer), inset -1px 0 0 var(--focus-stroke-outer);
   }
   .tile-row { position: absolute; left: 0; right: 0; }
+  .tile-row > :global([data-lineage-pending]) { height: var(--pending-tile-height); }
 
   /* The Tiles caret (spec §9.3): a small round badge on the icon's corner,
      pointing right when closed and toward its panel when open. It is the

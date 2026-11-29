@@ -22,6 +22,20 @@ export function isRendererRecovery(search: string): boolean {
 }
 
 /**
+ * The document a user-requested reload loads (#1965). It is the same document
+ * the native layer loads after a renderer loss (`renderer_owner/reload.rs`):
+ * marked as a recovery so the window restores its own persisted session
+ * instead of replaying one-shot launch requests, and without `warm`, which
+ * would park a visible window.
+ */
+export function reloadDocumentUrl(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("warm");
+  url.searchParams.set(RENDERER_RECOVERY_PARAM, "1");
+  return url.toString();
+}
+
+/**
  * A one-shot startup request carried in the launch URL (warm parking, address
  * bar focus). A recovered document must not replay it: the document that was
  * lost already served it.

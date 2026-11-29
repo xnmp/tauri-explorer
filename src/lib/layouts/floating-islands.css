@@ -104,7 +104,14 @@
   --islands-alpha-d: calc(1 - (1 - var(--island-coverage-dark, 0.545)) / (1 - var(--islands-body-d)));
   --islands-structural-alpha-l: calc(1 - (1 - var(--island-structural-coverage, 0.762)) / (1 - var(--islands-body-l)));
   --islands-structural-alpha-d: calc(1 - (1 - var(--island-structural-coverage-dark, 0.48)) / (1 - var(--islands-body-d)));
-  --islands-panel-l: var(--island-surface, var(--vibrancy-island-card, var(--background-card)));
+  /* The light coverages assume a see-through panel colour: every built-in
+     light theme sets --vibrancy-island-card to about 30% alpha. A theme
+     without one (most user themes) falls back to its card at that alpha, not
+     its opaque card, which hid the material entirely (#1953). */
+  --islands-panel-l: var(
+    --island-surface,
+    var(--vibrancy-island-card, color-mix(in srgb, var(--background-card) 30%, transparent))
+  );
   --islands-panel-d: var(--island-surface, color-mix(in srgb, var(--background-solid) 90%, white));
   /* The window body: the theme base nudged toward the accent. It is the
      active tab's surface (#1785): the tab and its fillets show it through the
@@ -324,8 +331,10 @@
   background: var(--islands-surface);
 }
 
+/* The container keeps the islands' radius: it scrolls, so it clips, and a
+   square clip would leave the outer panes' shadows as a wedge outside their
+   rounded corners (#1944). */
 :root[data-layout-base="floating-islands"] [data-region="panes"][data-split] {
-  border-radius: 0;
   background: transparent;
   border: none;
   box-shadow: none;

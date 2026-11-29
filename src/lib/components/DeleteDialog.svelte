@@ -4,7 +4,6 @@
 -->
 <script lang="ts">
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
   import { toastStore } from "$lib/state/toast.svelte";
   import { isUncPath } from "$lib/domain/path";
   import { isWindows } from "$lib/domain/platform";
@@ -17,16 +16,22 @@
 
   let { explorer }: Props = $props();
 
+  // This pane's own request: retained hidden tabs mount a dialog too (#1956).
+  // One that arrives while the tab is hidden (a deferred trash-unavailable
+  // re-ask) waits there; Modal claims no input until its tab is shown (#1959).
+  const request = $derived(explorer.deleteRequest);
+
   function handleConfirm() {
-    const entries = [...dialogStore.deletingEntries];
+    if (!request) return;
+    const entries = [...request.entries];
     // Location policy applies per entry in the native adapter. A network
     // sibling must not turn an ordinary local trash request into removal.
-    const isPermanent = dialogStore.isPermanentDelete;
+    const isPermanent = request.permanent;
     const hasPermanentItems = isPermanent || (isWindows && entries.some((entry) => isUncPath(entry.path)));
     const isMultiple = entries.length > 1;
     // Close the dialog immediately — progress and completion are reported
     // through toast notifications so the UI doesn't appear stuck.
-    dialogStore.cancelDelete();
+    explorer.cancelDelete();
     if (entries.length === 0) return;
 
     let pendingToastId: number | undefined;
@@ -52,7 +57,7 @@
   }
 
   function handleCancel() {
-    dialogStore.cancelDelete();
+    explorer.cancelDelete();
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -67,7 +72,7 @@
 </script>
 
 <Modal
-  open={dialogStore.deletingEntries.length > 0}
+  open={(request?.entries.length ?? 0) > 0}
   onClose={handleCancel}
   overlayClass="overlay"
   role="alertdialog"
@@ -75,13 +80,13 @@
   describedby="dialog-description"
   onkeydown={handleKeydown}
 >
-  {@const entries = dialogStore.deletingEntries}
+  {@const entries = request?.entries ?? []}
   {@const isMultiple = entries.length > 1}
   {@const singleEntry = entries[0]}
   {@const hasFolders = entries.some((e) => e.kind === "directory")}
-  {@const forcedByLocation = isWindows && !dialogStore.isPermanentDelete && entries.some((e) => isUncPath(e.path))}
+  {@const forcedByLocation = isWindows && !request?.permanent && entries.some((e) => isUncPath(e.path))}
   {@const mixedLocations = forcedByLocation && entries.some((entry) => !isUncPath(entry.path))}
-  {@const isPermanent = dialogStore.isPermanentDelete || (forcedByLocation && !mixedLocations)}
+  {@const isPermanent = request?.permanent || (forcedByLocation && !mixedLocations)}
   <div class="dialog modal-card">
     <div class="dialog-icon">
       <svg width="32" height="32" viewBox="0 0 32 32" fill="none">

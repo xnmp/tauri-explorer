@@ -80,6 +80,7 @@ export function createExplorerLineage(deps: ExplorerLineageDeps) {
   const holding = $derived(deps.enabled() && (paneLineage ? paneLineage.holding || (!!grouping && !deps.peek.policies) : loading));
 
   return {
+    get pendingOutput() { return paneLineage?.pendingOutput; },
     get grouping() { return grouping; },
     /** Prompt labels (#1449) while a shown lineage supplies them, else null. */
     get labels() { return deps.enabled() ? paneLineage?.labels ?? null : null; },

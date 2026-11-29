@@ -35,6 +35,8 @@ import type { DetailColumnProvider } from "$lib/domain/plugin-detail-columns";
 export type { DetailColumnProvider, DetailColumnSpec, DetailRowValues } from "$lib/domain/plugin-detail-columns";
 import { detailColumnMenuItems, DETAIL_COLUMN_MENU_LABEL_MAX, type DetailColumnMenuItem } from "./detail-column-menu-registry.svelte";
 export type { DetailColumnMenuItem } from "./detail-column-menu-registry.svelte";
+import type { PluginJobs } from "./plugin-jobs-api";
+export type { JobCost, JobReveal, PluginJobs } from "./plugin-jobs-api";
 import { toastStore, type ToastType } from "$lib/state/toast.svelte";
 import { readConfigFile } from "$lib/api/config";
 import { writeConfigQueued } from "$lib/state/persisted";
@@ -44,9 +46,9 @@ import type { FileEntry } from "$lib/domain/file";
 import { basename, parentDir, sameDirectory } from "$lib/domain/path";
 import { imageEditorRequestError } from "$lib/domain/plugin-image-editor";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { scopePluginJobs, type PluginJobKind } from "$lib/state/plugin-jobs";
+import { scopePluginJobs } from "$lib/state/plugin-jobs";
 import { observeActiveDirectory } from "$lib/composables/observe-active-directory.svelte";
-import { extractError, type ApiResult } from "$lib/api/common";
+import { extractError } from "$lib/api/common";
 import { logFrontendError } from "$lib/api/crash";
 import { createPluginAgent, type PluginAgent } from "./plugin-agent";
 import { subscribeToLocalFileChanges } from "$lib/state/file-events";
@@ -145,41 +147,6 @@ export interface PluginStorage {
   /** Acknowledged saves reject when native persistence fails. */
   setChecked?(value: Record<string, unknown>): Promise<void>;
   subscribe?(listener: (value: Record<string,unknown>)=>void): ()=>void;
-}
-
-/** The money one AI operation cost. */
-export interface JobCost {
-  /** Non-negative decimal in major units, at most 6 fractional digits, e.g. "0.045". Never a float. */
-  amount: string;
-  /** ISO 4217 code; "USD" today. */
-  currency: string;
-  /** True when computed from reported usage × a dated published rate card; false when the provider reported the charge itself. */
-  estimated: boolean;
-  /** Bounded (≤ 64 chars) identifier of the origin, e.g. "bfl.credits" or "ratecard:openai-images:2026-10-11". */
-  source: string;
-}
-/** Where a finished job's output can be shown. */
-export type JobReveal =
-  | { kind: "file"; path: string }
-  | { kind: "view"; viewId: string; directory: string; targetId: string };
-
-/** Window-owned background jobs survive plugin activation changes. */
-export interface PluginJobs {
-  accept(
-    registration: {
-      kind: PluginJobKind; label: string; detail: string; presentation?: "image";
-      /**
-       * Hosts with the "jobRetry" capability show a Retry action on this job's
-       * entry in Background Operations (e.g. the Image generation panel) when
-       * the job fails. Calling it should start a fresh job (the plugin calls
-       * `accept` again); the host then removes the failed entry. Rejections
-       * or a returned `{ ok: false }` are shown as the entry's error and keep
-       * it.
-       */
-      retry?: () => Promise<ApiResult<number>>;
-    },
-    start: () => Promise<ApiResult<number>>,
-  ): Promise<ApiResult<number>>;
 }
 
 export interface PluginToast {
@@ -603,7 +570,10 @@ export function createPluginContext(
     },
     registerEntryLineage(contribution: EntryLineageContribution): void {
       ownedId("Entry lineage", contribution?.id);
-      track(entryLineageRegistry.register(pluginId, contribution, order));
+      track(entryLineageRegistry.register(pluginId, {
+        ...contribution,
+        ...(contribution.pendingOutput && { pendingOutput: ownedComponent(contribution.pendingOutput) }),
+      }, order));
     },
     registerPreviewInfo(section: PreviewInfoContribution): void {
       track(previewInfoRegistry.register(pluginId, { ...section, component: ownedComponent(section.component) }, order));

@@ -1,14 +1,108 @@
 //! Startup requests use the same transactional installer as the UI.
 use crate::error::AppError;
-use std::{fs, path::Path, sync::Mutex, thread::JoinHandle, time::SystemTime};
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    thread::JoinHandle,
+    time::SystemTime,
+};
 
-pub(super) fn apply(
-    directory: &Path,
-    mut install: impl FnMut(&Path) -> Result<(), AppError>,
-    cancelled: impl Fn() -> bool,
-) -> Result<Vec<String>, AppError> {
+const MAX_ENTRIES: usize = 256;
+const MAX_PACKAGES: usize = 64;
+
+pub(super) fn directory(profile: &Path) -> PathBuf {
+    profile.join("pending-plugins")
+}
+
+pub(super) struct Pending {
+    directory: PathBuf,
+    entries: usize,
+    packages: Vec<fs::DirEntry>,
+}
+
+impl Pending {
+    pub(super) fn capture(directory: PathBuf) -> Result<Self, AppError> {
+        let (entries, packages) = scan(&directory)?;
+        Ok(Self {
+            directory,
+            entries,
+            packages,
+        })
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.packages.is_empty()
+    }
+
+    pub(super) fn apply(
+        self,
+        mut install: impl FnMut(&Path) -> Result<(), AppError>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<String>, AppError> {
+        let Self {
+            directory,
+            packages,
+            ..
+        } = self;
+        let mut errors = vec![];
+        for entry in packages {
+            if cancelled() {
+                break;
+            }
+            let metadata = match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                // Another process can finish a captured request before this
+                // launch obtains the profile. Continue with the remaining work.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let result = if !metadata.is_file() {
+                Err(AppError::Other(
+                    "Queued plugin must be a regular file".into(),
+                ))
+            } else {
+                install(&entry.path())
+            };
+            match result {
+                Ok(()) => {
+                    fs::remove_file(entry.path())?;
+                }
+                Err(cause) if super::service_host::is_busy(&cause) => {
+                    // Durable claims or live work own this package. Keep this and
+                    // every later request in publication order for a later launch,
+                    // so neither participant upgrades before its claims recover.
+                    errors.push(format!(
+                    "Queued plugin change will retry on next launch once its AI operations are resolved: {cause}"
+                ));
+                    break;
+                }
+                Err(cause) => {
+                    if cancelled() {
+                        break;
+                    }
+                    let failed = directory.join("failed");
+                    fs::create_dir_all(&failed)?;
+                    let metadata = fs::symlink_metadata(&failed)?;
+                    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                        return Err(AppError::Other(
+                            "Failed plugin requests must use a real directory".into(),
+                        ));
+                    }
+                    // A failed older request must never retry over a newer success.
+                    fs::rename(entry.path(), failed.join(entry.file_name()))?;
+                    errors.push(format!("Queued plugin could not be installed: {cause}"));
+                }
+            }
+        }
+        Ok(errors)
+    }
+}
+
+fn scan(directory: &Path) -> Result<(usize, Vec<fs::DirEntry>), AppError> {
     match fs::symlink_metadata(directory) {
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok((0, vec![])),
         Err(cause) => return Err(cause.into()),
         Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
             return Err(AppError::Other(
@@ -18,13 +112,14 @@ pub(super) fn apply(
         Ok(_) => {}
     }
     let entries = fs::read_dir(directory)?
-        .take(257)
+        .take(MAX_ENTRIES + 1)
         .collect::<Result<Vec<_>, _>>()?;
-    if entries.len() > 256 {
+    if entries.len() > MAX_ENTRIES {
         return Err(AppError::Other(
             "Plugin queue exceeds its entry limit".into(),
         ));
     }
+    let entry_count = entries.len();
     let mut packages = entries
         .into_iter()
         .filter(|entry| {
@@ -34,7 +129,7 @@ pub(super) fn apply(
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("teplugin"))
         })
         .collect::<Vec<_>>();
-    if packages.len() > 64 {
+    if packages.len() > MAX_PACKAGES {
         return Err(AppError::Other("Too many queued plugin packages".into()));
     }
     // Earlier requests precede newer ones; an explicit later downgrade is respected.
@@ -47,50 +142,57 @@ pub(super) fn apply(
             entry.file_name(),
         )
     });
-    let mut errors = vec![];
-    for entry in packages {
-        if cancelled() {
-            break;
-        }
-        let result = if !entry.file_type()?.is_file() {
-            Err(AppError::Other(
-                "Queued plugin must be a regular file".into(),
-            ))
-        } else {
-            install(&entry.path())
-        };
-        match result {
-            Ok(()) => {
-                fs::remove_file(entry.path())?;
-            }
-            Err(cause) if super::service_host::is_busy(&cause) => {
-                // Durable claims or live work own this package. Keep this and
-                // every later request in publication order for a later launch,
-                // so neither participant upgrades before its claims recover.
-                errors.push(format!(
-                    "Queued plugin change will retry on next launch once its AI operations are resolved: {cause}"
-                ));
-                break;
-            }
-            Err(cause) => {
-                if cancelled() {
-                    break;
-                }
-                let failed = directory.join("failed");
-                fs::create_dir_all(&failed)?;
-                let metadata = fs::symlink_metadata(&failed)?;
-                if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                    return Err(AppError::Other(
-                        "Failed plugin requests must use a real directory".into(),
-                    ));
-                }
-                // A failed older request must never retry over a newer success.
-                fs::rename(entry.path(), failed.join(entry.file_name()))?;
-                errors.push(format!("Queued plugin could not be installed: {cause}"));
-            }
-        }
+    Ok((entry_count, packages))
+}
+
+pub(super) fn stage(profile: &Path, archive: &Path) -> Result<(), AppError> {
+    let _publisher = super::ownership::lock_queue(profile)?;
+    let pending = Pending::capture(directory(profile))?;
+    if pending.entries >= MAX_ENTRIES || pending.packages.len() >= MAX_PACKAGES {
+        return Err(AppError::Other("Plugin restart queue is full".into()));
     }
-    Ok(errors)
+    let source = super::package::open_regular(archive)?;
+    let limit = super::package::MAX_ARCHIVE;
+    if source.metadata()?.len() > limit {
+        return Err(AppError::Other(
+            "Plugin archive exceeds its size limit".into(),
+        ));
+    }
+    fs::create_dir_all(&pending.directory)?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".stage-")
+        .tempfile_in(&pending.directory)?;
+    let bytes = io::copy(&mut source.take(limit + 1), temporary.as_file_mut())?;
+    if bytes > limit {
+        return Err(AppError::Other(
+            "Plugin archive exceeds its size limit".into(),
+        ));
+    }
+    temporary.as_file().sync_all()?;
+    let mut filename = temporary
+        .path()
+        .file_name()
+        .expect("temporary file has a name")
+        .to_owned();
+    filename.push(".teplugin");
+    temporary
+        .persist_noclobber(pending.directory.join(filename))
+        .map_err(|failure| failure.error)?;
+    crate::durable_dir::sync(&pending.directory)
+        .and_then(|()| crate::durable_dir::sync(profile))
+        .map_err(|cause| AppError::MutationUncertain(format!(
+            "Plugin queue publication could not be confirmed. The package may apply on restart: {cause}"
+        )))?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn apply(
+    directory: &Path,
+    install: impl FnMut(&Path) -> Result<(), AppError>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<String>, AppError> {
+    Pending::capture(directory.into())?.apply(install, cancelled)
 }
 
 pub(super) type WorkerSlot = Mutex<Option<JoinHandle<()>>>;
@@ -276,6 +378,59 @@ mod tests {
         assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::OutOfMemory);
         assert!(slot.lock().unwrap().is_none());
     }
+    #[test]
+    fn staged_packages_wait_for_a_new_snapshot() {
+        let profile = tempfile::tempdir().unwrap();
+        let source = profile.path().join("source.teplugin");
+        fs::write(&source, b"package bytes").unwrap();
+        let directory = directory(profile.path());
+        let old = Pending::capture(directory.clone()).unwrap();
+
+        stage(profile.path(), &source).unwrap();
+        fs::remove_file(source).unwrap();
+        old.apply(
+            |_| panic!("New requests belong to the next launch"),
+            || false,
+        )
+        .unwrap();
+
+        let mut installed = vec![];
+        Pending::capture(directory.clone())
+            .unwrap()
+            .apply(
+                |path| {
+                    installed.push(fs::read(path)?);
+                    Ok(())
+                },
+                || false,
+            )
+            .unwrap();
+        assert_eq!(installed, vec![b"package bytes".to_vec()]);
+        assert!(Pending::capture(directory).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_request_installed_by_the_previous_owner_does_not_block_later_packages() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first.teplugin");
+        let later = directory.path().join("later.teplugin");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&later, b"later").unwrap();
+        let captured = Pending::capture(directory.path().into()).unwrap();
+        fs::remove_file(first).unwrap();
+        let mut installed = vec![];
+        captured
+            .apply(
+                |path| {
+                    installed.push(path.to_owned());
+                    Ok(())
+                },
+                || false,
+            )
+            .unwrap();
+        assert_eq!(installed, vec![later]);
+    }
+
     #[test]
     fn missing_queue_is_optional() {
         let temp = tempfile::tempdir().unwrap();

@@ -1,7 +1,7 @@
 /** Session-only folder expansion policies and fixed-height tree row geometry. */
 import type { FileEntry } from "./file";
 import { flatPeekEntries, flatPeekRows, occurrenceKey } from "./folder-peek-flat";
-import type { LineageChildren, LineageGroup } from "./entry-lineage";
+import type { LineageChildren, LineageGroup, LineagePendingOutput } from "./entry-lineage";
 import type { PeekCapability } from "./folder-peek-flat";
 export { canPeekAt, peekCapability, resolvePeekCommandTarget, resolvePeekEscape, entryIndicesForRows, shouldToggleOnRowClick, rowClickOwnsPeek, rowShowsPeekToggle, caretlessDoubleClickNotice } from "./folder-peek-flat";
 export type { PeekCapability, PeekSurface, PeekToggleTarget, RowClickInput, RowPeekTarget } from "./folder-peek-flat";
@@ -69,6 +69,7 @@ export interface PeekTree {
   lineageOpen?: readonly string[];
   /** Lineage group rows, in order. */
   headers?: readonly PeekHeader[];
+  pendingRows?: readonly PendingPlacement[];
 }
 
 /** One level of the tree: its projected children admitted for their parent
@@ -109,14 +110,30 @@ export function createPeekLevelCache(windows: boolean): PeekLevelCache {
 export const LINEAGE_OCCURRENCE_CAP = 5_000;
 
 /** Lineage children of the listed files (lineage peek, `entry-lineage.ts`). */
-export interface PeekLineage { children(path: string): LineageChildren | undefined }
+export interface PeekLineage {
+  pendingRoots?: readonly LineagePendingOutput[];
+  children(path: string): LineageChildren | undefined;
+}
 
 /** A lineage group row's place in the tree: before `tree.entries[at]` (or at the end). */
-export interface PeekHeader { key: string; depth: number; parentKey: string; at: number; group: LineageGroup; expanded: boolean }
+export interface PeekHeader { key: string; depth: number; parentKey: string; at: number; order?: number; group: LineageGroup; expanded: boolean }
+
+interface PendingPlacement {
+  at: number;
+  order: number;
+  row: PendingPeekRow;
+}
+
+export interface PendingPeekRow {
+  kind: "lineage-pending";
+  key: string;
+  depth: number;
+  output: LineagePendingOutput;
+}
 
 type Frame =
   | { kind: "folder"; level: PeekLevel; offset: number; parent: string; parentKey: string; depth: number }
-  | { kind: "lineage"; items: readonly (FileEntry | LineageGroup)[]; offset: number; parentKey: string; depth: number };
+  | { kind: "lineage"; items: readonly (FileEntry | LineageGroup | LineagePendingOutput)[]; offset: number; parentKey: string; depth: number };
 
 export function flattenPeekEntries(options: {
   root: string;
@@ -134,7 +151,11 @@ export function flattenPeekEntries(options: {
    * an expanded file with lineage children opens like a folder (§3). */
   lineage?: PeekLineage;
 }): PeekTree {
-  if (options.capability === "none") return flatPeekEntries(options.root, options.entries);
+  if (options.capability === "none") {
+    const tree = flatPeekEntries(options.root, options.entries);
+    const pendingRows = options.lineage?.pendingRoots?.map(output => pendingPlacement(output, tree.entries.length, options.root, 0));
+    return pendingRows?.length ? { ...tree, pendingRows } : tree;
+  }
   const levels = options.levels ?? createPeekLevelCache(options.windows);
   const projectionKey = options.projectionKey ?? (() => "");
   const { lineage } = options;
@@ -145,6 +166,7 @@ export function flattenPeekEntries(options: {
   const expanded: string[] = [];
   const lineageOpen = new Set<string>();
   const headers: PeekHeader[] = [];
+  const pendingRows: PendingPlacement[] = [];
   const seen = new Set<string>();
   // The root arrives already projected (filtered and sorted) by its owner.
   const stack: Frame[] = [{ kind: "folder", level: levels(options.entries, options.root, "root", items => items), offset: 0, parent: options.root, parentKey: options.root, depth: 0 }];
@@ -171,8 +193,12 @@ export function flattenPeekEntries(options: {
       if ("members" in item) {
         const groupKey = occurrenceKey(frame.parentKey, item.id);
         const open = options.expanded.has(item.id);
-        headers.push({ key: groupKey, depth: frame.depth, parentKey: frame.parentKey, at: entries.length, group: item, expanded: open });
+        headers.push({ key: groupKey, depth: frame.depth, parentKey: frame.parentKey, at: entries.length, order: headers.length + pendingRows.length, group: item, expanded: open });
         if (open) stack.push({ kind: "lineage", items: item.members, offset: 0, parentKey: groupKey, depth: frame.depth + 1 });
+        continue;
+      }
+      if ("thumbnailPath" in item && "parents" in item) {
+        pendingRows.push(pendingPlacement(item, entries.length, frame.parentKey, frame.depth, headers.length + pendingRows.length));
         continue;
       }
       entry = item;
@@ -198,26 +224,33 @@ export function flattenPeekEntries(options: {
       continue;
     }
     const children = lineage?.children(entry.path);
-    if (!children || (!children.groups.length && !children.direct.length)) continue;
+    if (!children || (!children.groups.length && !children.direct.length && !children.pending?.length)) continue;
     // A merge lattice repeats subtrees under every parent. Past the cap, a
     // path's lineage opens at its first occurrence only, which bounds the
     // tree by files × parents.
     if (lineageOpen.has(entry.path) && entries.length > LINEAGE_OCCURRENCE_CAP) continue;
     lineageOpen.add(entry.path);
-    stack.push({ kind: "lineage", items: [...children.groups, ...children.direct], offset: 0, parentKey: key, depth: placement.depth + 1 });
+    stack.push({ kind: "lineage", items: [...children.groups, ...children.direct, ...(children.pending ?? [])], offset: 0, parentKey: key, depth: placement.depth + 1 });
   }
+  for (const output of lineage?.pendingRoots ?? []) pendingRows.push(pendingPlacement(output, entries.length, options.root, 0, headers.length + pendingRows.length));
   return {
     root: options.root, entries, meta, expanded,
     ...(repeated ? { keys } : {}),
     ...(lineageOpen.size ? { lineageOpen: [...lineageOpen] } : {}),
     ...(headers.length ? { headers } : {}),
+    ...(pendingRows.length ? { pendingRows } : {}),
   };
+}
+
+function pendingPlacement(output: LineagePendingOutput, at: number, owner: string, depth: number, order = 0): PendingPlacement {
+  return { at, order, row: { kind: "lineage-pending", key: `pending:${JSON.stringify([owner, output.id])}`, depth, output } };
 }
 
 export type PeekRow = ({ kind: "entry"; key: string; entry: FileEntry; entryIndex: number; expanded: boolean } & PeekMeta)
   | { kind: "peek-state"; key: string; parentPath: string; depth: number; message: string }
   /** A lineage group (not a file): "with B" over the children P shares with B. */
   | { kind: "lineage-group"; key: string; occurrence: string; parentKey: string; depth: number; group: LineageGroup; expanded: boolean }
+  | PendingPeekRow
   | { kind: "create"; key: string };
 export interface PeekGroup { path: string; depth: number; startRow: number; endRow: number }
 export interface PeekRows { rows: PeekRow[]; entryToRow: number[]; rowToEntry: (number | null)[]; groups: PeekGroup[] }
@@ -225,7 +258,7 @@ export interface PeekRows { rows: PeekRow[]; entryToRow: number[]; rowToEntry: (
 /** `filtered`: the pane filter is on, so a childless peek reads as no matches (#1510). */
 export function buildPeekRows(tree: PeekTree, listing: (path: string) => PeekListing | undefined, creating = false, filtered = false): PeekRows {
   // Nothing expanded is a flat listing: same rows, without per-entry lookups.
-  if (!tree.expanded.length && !tree.lineageOpen?.length && !tree.headers?.length) return flatPeekRows(tree, creating);
+  if (!tree.expanded.length && !tree.lineageOpen?.length && !tree.headers?.length && !tree.pendingRows?.length) return flatPeekRows(tree, creating);
   const rows: PeekRow[] = creating ? [{ kind: "create", key: "create" }] : [];
   const groups: PeekGroup[] = [];
   const active: PeekGroup[] = [];
@@ -234,19 +267,29 @@ export function buildPeekRows(tree: PeekTree, listing: (path: string) => PeekLis
   const open = tree.lineageOpen?.length ? new Set([...tree.expanded, ...tree.lineageOpen]) : expanded;
   const headers = tree.headers ?? [];
   let header = 0;
+  const pending = tree.pendingRows ?? [];
+  let nextPending = 0;
   const close = (depth: number) => { while (active.length && active.at(-1)!.depth >= depth) active.pop()!.endRow = rows.length; };
   const openGroup = (path: string, depth: number) => {
     const group = { path, depth, startRow: rows.length, endRow: rows.length };
     groups.push(group);
     active.push(group);
   };
+  const emitPending = () => {
+    const { row } = pending[nextPending++];
+    close(row.depth);
+    rows.push(row);
+  };
   const emitHeaders = (before: number) => {
     for (; header < headers.length && headers[header].at <= before; header++) {
       const item = headers[header];
+      while (nextPending < pending.length && (pending[nextPending].at < item.at ||
+        (pending[nextPending].at === item.at && pending[nextPending].order < (item.order ?? 0)))) emitPending();
       close(item.depth);
       rows.push({ kind: "lineage-group", key: `lineage:${item.key}`, occurrence: item.key, parentKey: item.parentKey, depth: item.depth, group: item.group, expanded: item.expanded });
       if (item.expanded) openGroup(item.key, item.depth);
     }
+    while (nextPending < pending.length && pending[nextPending].at <= before) emitPending();
   };
   tree.entries.forEach((entry, entryIndex) => {
     emitHeaders(entryIndex);

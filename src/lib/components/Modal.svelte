@@ -20,6 +20,7 @@
   import { modalOwnership } from "$lib/state/modal-ownership.svelte";
   import { dialogStore } from "$lib/state/dialogs.svelte";
   import { getDialogPresentation } from "$lib/state/dialog-presentation-context";
+  import { getTabShown } from "$lib/state/tab-visibility-context";
   import { canRestoreModalFocus as canRestoreFocus, createPaneDialogFocusRestore } from "$lib/state/modal-focus";
   import { untrack, type Snippet } from "svelte";
 
@@ -66,6 +67,8 @@
 
   let overlayRef = $state<HTMLElement | null>(null);
   const presentation = getDialogPresentation();
+  // A Modal in a hidden retained tab stays mounted but never owns input (#1959).
+  const tabShown = getTabShown();
   const scope = presentation?.scope ?? null;
   let ownership = $state.raw<ReturnType<typeof modalOwnership.registerSurface> | null>(null);
   const top = $derived(ownership?.isTop() ?? false);
@@ -79,7 +82,7 @@
       focusOwnedSurface();
     }, () => canClose(), focusOwnedSurface, {
       scope, presentation: presentation?.presentation,
-      available: () => presentation?.visible ?? true,
+      available: () => tabShown() && (presentation?.visible ?? true),
       element: () => overlayRef, focus: focusOwnedSurface,
     }));
     ownership = owner;
@@ -188,7 +191,7 @@
   <div
     bind:this={overlayRef}
     class="modal-overlay {overlayClass}"
-    use:windowOverlay={!scope}
+    use:windowOverlay={!scope && tabShown()}
     class:top-aligned={align === "top"}
     class:suspended={!top}
     class:pane-scoped={!!scope}

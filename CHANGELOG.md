@@ -2,6 +2,35 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.36.0 — 2026-11-29
+
+### Added
+
+- Install a plugin from the command line with
+  `tauri-explorer --install-plugin <package>`. While Explorer is open the
+  package is queued and installed on the next launch, with a toast showing the
+  installed version (#1952).
+- Plugins can show unsaved generations in Folder Peek beneath their sources,
+  and image-generation jobs estimate their remaining time from the model's
+  past runs (#1952).
+- A "Reload App" command in the command palette reloads the window and keeps
+  its tabs (#1965).
+- New tabs and split panes keep the Miller columns of the pane they were
+  opened from (#1964).
+
+### Fixed
+
+- The delete confirmation and inline rename belong to their own pane, so a
+  hidden tab or a second split pane can no longer swallow shortcuts or cancel
+  a rename (#1956, #1960), and a dialog left open in a hidden tab no longer
+  blocks input (#1959).
+- Light user themes let the window's translucent material show through in
+  Floating Islands (#1953).
+- Settings explain when a Windows translucency change takes effect (#1950).
+- Sidebar section menus open at the pointer when the window is zoomed (#1945).
+- Floating Islands split panes no longer show square shadow wedges at their
+  corners (#1944).
+
 ## v0.35.0 — 2026-11-28
 
 ### Added

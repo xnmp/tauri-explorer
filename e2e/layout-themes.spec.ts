@@ -573,6 +573,50 @@ test.describe("Layout themes (#1306)", () => {
     await expect(dialog.locator(".layout-theme-select")).toHaveValue("floating-islands");
   });
 
+  test("Floating Islands split panes cast their shadow past a square clip at every corner (#1944)", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await seedSettings(page, { layoutTheme: "floating-islands", theme: "light" });
+    await page.goto(HOME_URL);
+    await waitForEntries(page);
+    await page.keyboard.press("Control+\\");
+    const panes = page.locator('.pane-tree:not(.retained) [data-region="pane"]');
+    await expect(panes).toHaveCount(2);
+    // The creation motion clips frames while it runs; judge the settled layout.
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    const [left, right] = [await panes.nth(0).boundingBox(), await panes.nth(1).boundingBox()];
+    if (!left || !right) throw new Error("split panes have no boxes");
+    const sample = async (points: [number, number][]) => {
+      const shot = (await page.screenshot({ animations: "disabled" })).toString("base64");
+      return page.evaluate(async ({ shot, points }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${shot}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const scale = image.width / innerWidth;
+        return points.map(([x, y]) => {
+          const [r, g, b] = context.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data;
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        });
+      }, { shot, points });
+    };
+    const [gutter, backdrop, outerCorner] = await sample([
+      // In the gutter just right of the left island's straight edge.
+      [left.x + left.width + 1.5, left.y + 200],
+      // The window backdrop beyond the right island, clear of its shadow.
+      [right.x + right.width + 2.5, right.y + 40],
+      // Outside the right island's rounded top-right corner, inside its box.
+      [right.x + right.width - 1.5, right.y + 1.5],
+    ]);
+    // The left island's drop shadow reaches into the gutter: a pane-sized clip
+    // cut it there and left it only in the corner wedges.
+    expect(backdrop - gutter).toBeGreaterThan(10);
+    // The outer corner shows the backdrop, not a square shadow wedge.
+    expect(Math.abs(backdrop - outerCorner)).toBeLessThan(4);
+    await page.screenshot({ path: "screenshots/fix/split-pane-island-corner-clip/islands-split-corners.png", animations: "disabled" });
+  });
+
   test("Hairline Ledger's sidebar markers take the folder colour, not the text's (#1871)", async ({ page }) => {
     await seedSettings(page, { layoutTheme: "hairline-ledger", theme: "dark" });
     // A visited folder is listed under Recent, whose icon has no colour of its own.

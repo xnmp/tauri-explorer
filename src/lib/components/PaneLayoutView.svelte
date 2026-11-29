@@ -13,10 +13,12 @@
   import { usePaneCreationMotion } from "$lib/composables/use-pane-creation-motion.svelte";
   import { usePaneCanvasSize } from "$lib/composables/use-pane-canvas-size.svelte";
   import { layoutStore } from "$lib/state/layout.svelte";
+  import { setTabShown } from "$lib/state/tab-visibility-context";
 
   const { node, geometry, minima, dividers, shown }: {
     node: PaneNode; geometry?: PaneGeometry; minima?: ReadonlyMap<string, PaneSize>; dividers: PaneDividers; shown: boolean;
   } = $props();
+  setTabShown(() => shown);
   let canvas = $state<HTMLElement>();
   const size = usePaneCanvasSize(() => canvas);
   const layout = $derived(panePresentation(node, size.current, layoutStore.paneDividerSize, minima, windowTabsManager.isPaneReady));
@@ -92,12 +94,14 @@
     overflow: clip;
   }
 
+  /* No overflow clip: the pane clips its own content, and creation motion
+     clips frames with clip-path. A frame-sized clip cut a layout's rounded
+     island shadow into a square wedge at each corner (#1944). */
   .pane-frame {
     position: absolute;
     display: flex;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
   }
 
   .pane-restoring {

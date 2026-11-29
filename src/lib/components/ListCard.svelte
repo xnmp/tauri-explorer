@@ -17,6 +17,7 @@
   import { createSurfaceDropFeedback, surfaceDropPath } from "$lib/composables/surface-drop-feedback";
 
   import ListPeekState from "./ListPeekState.svelte";
+  import PendingLineageOutput from "./PendingLineageOutput.svelte";
   import ListLineageGroup from "./ListLineageGroup.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
 
@@ -114,6 +115,8 @@
             {@render row(slot.row)}
           {:else if slot.row.kind === "peek-state"}
             <ListPeekState row={slot.row} {carets} />
+          {:else if slot.row.kind === "lineage-pending"}
+            <PendingLineageOutput {explorer} row={slot.row} />
           {:else if slot.row.kind === "lineage-group"}
             <ListLineageGroup row={slot.row} {carets} {explorer} />
           {/if}

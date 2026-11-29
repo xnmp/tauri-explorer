@@ -342,13 +342,9 @@
 
   function handleBackgroundClick(event: MouseEvent): void {
     if (pluginView || holdingView) return;
-    if (
-      marquee.isBackgroundClick(event.target as HTMLElement) &&
-      !marquee.isDragging &&
-      !marquee.consumeDragEndClick()
-    ) {
-      explorer.clearSelection();
-    }
+    // Short-circuits like the condition it was: only a background click consumes a drag-end click.
+    const background = marquee.isBackgroundClick(event.target as HTMLElement) && !marquee.isDragging;
+    if (background && !marquee.consumeDragEndClick()) explorer.clearSelection();
   }
 
   function handleBackgroundContextMenu(event: MouseEvent): void {
@@ -357,7 +353,7 @@
     // the empty-folder placeholder and the error state, which aren't in the
     // marquee background-class allowlist. Guard on entry-item so the directory
     // context menu still opens on empty folders.
-    if ((event.target as HTMLElement).closest(".entry-item")) return;
+    if ((event.target as HTMLElement).closest(".entry-item, [data-lineage-pending]")) return;
     event.preventDefault();
     explorer.clearSelection();
     explorer.openContextMenu(event.clientX, event.clientY);
@@ -365,7 +361,7 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (pluginView || holdingView || windowTabsManager.getActiveExplorer() !== explorer) return;
-    typeAhead.handleKeydown(event);
+    if (!(event.target as Element | null)?.closest?.("[data-lineage-pending]")) typeAhead.handleKeydown(event);
   }
 
   // ===================
@@ -440,8 +436,9 @@
     if (!dragState.acceptsFileDrag(event.dataTransfer)) return;
 
     const target = event.target as HTMLElement;
-    // Entries and List card surfaces (their folder) own their drops, and so
-    // does a drag's spring-loaded peek for the rows inside it (#1242).
+    // Entries, List card surfaces and a drag's spring-loaded peek own their
+    // drops (#1242); a pending lineage output takes none, and clears the highlight.
+    if (target.closest("[data-lineage-pending]")) return listDropFeedback.set(false);
     if (target.closest(".entry-item, .peek-drop-target") || isPeekClaimed(event)) return;
 
     // Suppress highlight when all sources are already in this directory
@@ -468,7 +465,7 @@
     if (pluginView || holdingView) return;
 
     const target = event.target as HTMLElement;
-    if (target.closest(".entry-item, .peek-drop-target")) return;
+    if (target.closest(".entry-item, .peek-drop-target, [data-lineage-pending]")) return;
 
     if (!event.dataTransfer) return;
 
@@ -543,7 +540,7 @@
         <span class="error-message">{explorer.error}</span>
       </div>
 
-    {:else if explorer.displayEntries.length === 0 && !explorer.isCreatingFolder}
+    {:else if explorer.displayEntries.length === 0 && !explorer.isCreatingFolder && explorer.detailRows.rows.length === 0}
       <div class="status empty-state">
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
           <path d="M8 16C8 13.7909 9.79086 12 12 12H19.1716C19.702 12 20.2107 12.2107 20.5858 12.5858L23 15H36C38.2091 15 40 16.7909 40 19V34C40 36.2091 38.2091 38 36 38H12C9.79086 38 8 36.2091 8 34V16Z" stroke="currentColor" stroke-width="2" opacity="0.3"/>
@@ -557,7 +554,7 @@
           Go back
         </button>
       </div>
-    {:else if explorer.displayEntries.length === 0 && explorer.isCreatingFolder && !(explorer.viewMode === "list" && settingsStore.folderPeek)}
+    {:else if explorer.displayEntries.length === 0 && explorer.isCreatingFolder && explorer.detailRows.rows.length === 1 && !(explorer.viewMode === "list" && settingsStore.folderPeek)}
       <div class="empty-create-folder">
         <InlineNewFolder {explorer} variant="details" />
       </div>

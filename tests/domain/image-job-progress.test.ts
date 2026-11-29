@@ -28,6 +28,10 @@ describe("estimated image progress",()=>{
     expect(imageJobEstimateLabel(imageJobProgress(job,[],240_000))).toBe("Estimate · longer than usual");
     expect(imageJobEstimateLabel(imageJobProgress(job,[],60_000))).toBe("Estimate · ~1m 0s remaining");
   });
+  it("uses the stored model estimate with the Jobs history cleared", () => {
+    expect(imageJobProgress({ ...job, modelEstimateMs: 44_000 }, [], 22_000))
+      .toMatchObject({ expectedMs: 44_000, elapsedMs: 22_000, percent: 50, remainingMs: 22_000 });
+  });
   it("uses the median successful image durations from the same provider source",()=>{
     const history=[completed(30_000),completed(90_000),completed(3_000_000),completed(1000,"other"),{...completed(1000),status:"error" as const},completed(NaN)];
     expect(imageJobProgress({...job,startTime:4_000_000},history,4_045_000)).toMatchObject({percent:50,remainingMs:45_000});

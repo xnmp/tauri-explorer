@@ -1,14 +1,14 @@
 <!--
   EntryName - Shared inline rename input/display for all view modes.
-  Consolidates useInlineRename composable wiring, dialogStore.renamingEntry
-  derivation, focus $effect, and rename-or-display template.
-  Issue: #108
+  Consolidates useInlineRename composable wiring, the pane's rename request
+  ownership, focus $effect, and rename-or-display template.
+  Issue: #108, #1960
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { FileEntry } from "$lib/domain/file";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
-  import { dialogStore } from "$lib/state/dialogs.svelte";
+  import type { RenameRequest } from "$lib/state/rename-request.svelte";
   import { useInlineRename } from "$lib/composables/use-inline-rename.svelte";
   import { renameSuggestionStore } from "$lib/state/rename-suggestion.svelte";
   import { rectDimToCSS } from "$lib/domain/zoom";
@@ -27,15 +27,38 @@
     directory?: string;
     /** Tint the name by its Git status (#1852); off where no status chip is shown (Miller columns). */
     gitTint?: boolean;
+    /** The row's listing index, where it has one: with a path listed twice
+     *  (lineage), only the occurrence the rename targets may claim it. */
+    index?: number;
   }
 
-  let { entry, explorer, variant, bold = false, label, tooltip, directory, gitTint = true }: Props = $props();
+  let { entry, explorer, variant, bold = false, label, tooltip, directory, gitTint = true, index }: Props = $props();
 
   const git = useEntryGitStatus(() => entry.name, () => directory);
 
-  const rename = useInlineRename(() => explorer);
+  // This row's identity as an editor. The pane's rename request (#1960) is
+  // matched by path, and a path can be listed more than once (lineage, peek):
+  // the targeted occurrence (`explorer.renameIndex`, the cursor's) claims it;
+  // rows without an index (Miller columns) fall back to first to mount.
+  const editor = {};
+  const occurrence = $derived(index === undefined || explorer.renameIndex < 0 || explorer.renameIndex === index);
+  const targeted = $derived(explorer.renameRequest?.entry.path === entry.path && occurrence ? explorer.renameRequest : null);
+  const owned = $derived(targeted?.admits(editor) ? targeted : null);
+  const isRenaming = $derived(owned !== null);
+  $effect(() => {
+    const request = targeted;
+    if (!request) return;
+    untrack(() => request.claim(editor));
+    return () => request.release(editor);
+  });
 
-  const isRenaming = $derived(dialogStore.renamingEntry?.path === entry.path);
+  // State mirror of `owned`: the box's blur runs while this row is destroyed,
+  // after its deriveds are gone. Synced before the DOM updates, so a closed
+  // request is already null when its unmounting input blurs.
+  let ownedRequest = $state.raw<RenameRequest | null>(null);
+  $effect.pre(() => { ownedRequest = owned; });
+
+  const rename = useInlineRename(() => explorer, () => ownedRequest);
 
   // AI autocomplete hint (#215): shown once the provider (ai-rename plugin)
   // returns a suggestion, hidden as soon as the input already holds it.
@@ -74,25 +97,16 @@
     }
   }
 
-  // Focus and select the rename input when rename mode starts.
-  // Keyed on the dialog opening, rather than the listing entry
-  // identity: silent refreshes mid-rename replace the entry object, and
-  // re-running focusAndSelect would wipe the user's typed name.
-  let focusedRenameSession: object | null = null;
-
+  // Focus the rename input when this editor mounts for a request. Keyed on
+  // the request and input, rather than the listing entry identity: silent
+  // refreshes mid-rename replace the entry object. The draft lives on the
+  // request, so a remount (row scrolled back, view switched) resumes it.
   $effect(() => {
-    const renamingPath = dialogStore.renamingEntry?.path ?? null;
-    const session = dialogStore.fileOperationSession;
+    const request = owned;
     const input = rename.renameInputRef;
+    if (!request || !input) return;
     untrack(() => {
-      if (!renamingPath) {
-        focusedRenameSession = null;
-        return;
-      }
-      if (renamingPath !== entry.path || !input) return;
-      if (focusedRenameSession === session) return;
-      focusedRenameSession = session;
-      rename.focusAndSelect(entry);
+      rename.focusAndSelect(request);
       tick().then(autoSizeRename);
     });
   });
@@ -199,12 +213,13 @@
         spellcheck="false"
         class="rename-input tile-rename"
         data-region="entry-name"
+        data-rename-field
         class:error={!!rename.renameError}
         bind:value={rename.editedName}
         bind:this={rename.renameInputRef}
         oninput={autoSizeRename}
         onkeydown={onRenameKeydown}
-        onblur={() => rename.handleRenameBlur(entry.name)}
+        onblur={(e) => rename.handleRenameBlur(entry.name, e.currentTarget)}
         onclick={(e) => e.stopPropagation()}
         ondblclick={(e) => e.stopPropagation()}
         readonly={rename.submittingRename}
@@ -239,12 +254,13 @@
         type="text"
         class="rename-input rename-row"
         data-region="entry-name"
+        data-rename-field
         class:error={!!rename.renameError}
         bind:value={rename.editedName}
         bind:this={rename.renameInputRef}
         oninput={autoSizeRename}
         onkeydown={onRenameKeydown}
-        onblur={() => rename.handleRenameBlur(entry.name)}
+        onblur={(e) => rename.handleRenameBlur(entry.name, e.currentTarget)}
         onclick={(e) => e.stopPropagation()}
         ondblclick={(e) => e.stopPropagation()}
         readonly={rename.submittingRename}

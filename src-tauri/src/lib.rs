@@ -71,6 +71,11 @@ pub fn run_diagnostics_cli() -> Option<i32> {
     diagnostics_cli::run_if_requested()
 }
 
+/// Install one local plugin package without starting the app.
+pub fn run_plugin_install_cli() -> Option<i32> {
+    installed_plugins::cli::run_if_requested()
+}
+
 /// Dispatch the private Wayland clipboard owner (#927) before initializing the
 /// application.
 pub fn run_clipboard_owner() -> Option<i32> {

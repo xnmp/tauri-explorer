@@ -67,6 +67,7 @@ fn accepting_job(store: &Store) -> JobRecord {
             updated_at_ms: now,
             settled_at_ms: None,
             estimate_key: None,
+            model_estimate_ms: None,
             state: JobState::Accepting,
             phase: Some("preparing".into()),
             output_path: None,

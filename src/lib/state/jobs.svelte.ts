@@ -22,6 +22,7 @@ export interface Job {
   source: string;
   presentation?: "image";
   estimateKey?: string;
+  modelEstimateMs?: number;
   status: JobStatus;
   error?: string;
   startTime: number;
@@ -126,7 +127,7 @@ function createJobsStore() {
       const terminal = nativeJobSettled(r);
       return { id: r.jobId, jobKey: r.jobKey, revision: r.revision, owner: previous?.owner ?? r.owner.packageId, nativePackageOwner: r.owner.packageId, source: r.kind, label: r.label,
         cost: jobCost(r.cost), reveal: jobReveal(r.reveal),
-        detail: previous?.detail ?? "", presentation: "image", estimateKey: r.estimateKey ?? undefined, status: r.state, startTime: r.createdAtMs,
+        detail: previous?.detail ?? "", presentation: "image", estimateKey: r.estimateKey ?? undefined, modelEstimateMs: r.modelEstimateMs ?? undefined, status: r.state, startTime: r.createdAtMs,
         ...(terminal && r.settledAtMs != null ? { endTime: r.settledAtMs } : {}), outputPath: r.outputPath ?? undefined, error: r.error ?? undefined, phase: r.phase ?? undefined,
         retry: previous?.retry, retrying: previous?.retrying,
         controlPending: terminal ? undefined : previous?.controlPending, controlError: previous?.controlError,

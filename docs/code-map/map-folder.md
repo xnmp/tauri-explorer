@@ -1206,6 +1206,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## Installed plugin packages
 
+- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports the normal package installer’s result to the terminal.
 - `src-tauri/src/installed_plugins/mod.rs` — package commands and lifecycle admission barrier shared by every window.
 - `src-tauri/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
 - `src-tauri/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.

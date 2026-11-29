@@ -3,6 +3,7 @@ import { nativeJobSettled, type NativeJobState } from "./native-plugin-jobs";
 export interface ImageJobTiming {
   readonly source: string;
   readonly estimateKey?: string | null;
+  readonly modelEstimateMs?: number | null;
   readonly status: string;
   readonly phase?: string | null;
   readonly presentation?: "image";
@@ -52,7 +53,7 @@ function estimatedImageDuration(job: ImageJobTiming, history: readonly ImageJobT
 
 /** An elapsed-time estimate, never provider-reported progress. */
 export function imageJobProgress(job: ImageJobTiming, history: readonly ImageJobTiming[], now: number) {
-  const expectedMs = estimatedImageDuration(job, history, now);
+  const expectedMs = job.modelEstimateMs ?? estimatedImageDuration(job, history, now);
   const elapsedMs = jobDuration(job, now);
   const known = elapsedMs ?? 0;
   return {

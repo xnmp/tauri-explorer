@@ -278,8 +278,7 @@ describe("deferred rename dialog ownership", () => {
     request.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isRenameOpen).toBe(true);
-    expect(dialogStore.renamingEntry?.path).toBe(second.path);
+    expect(explorer.renameRequest?.entry.path).toBe(second.path);
     expect(history.port.push).not.toHaveBeenCalled();
   });
 
@@ -298,8 +297,7 @@ describe("deferred rename dialog ownership", () => {
     request.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
     expect(await pending).toBeNull();
 
-    expect(dialogStore.isRenameOpen).toBe(true);
-    expect(dialogStore.renamingEntry?.modified).toBe(reopened.modified);
+    expect(explorer.renameRequest?.entry.modified).toBe(reopened.modified);
     expect(history.port.push).not.toHaveBeenCalled();
   });
 
@@ -325,7 +323,7 @@ describe("deferred rename dialog ownership", () => {
     expect(explorer.focusedEntry?.path).toBe(renamed.path);
     expect(history.port.push).not.toHaveBeenCalled();
     expect(rekeyPath).toHaveBeenCalledWith(original.path, renamed.path, null);
-    expect(dialogStore.isRenameOpen).toBe(false);
+    expect(explorer.renameRequest).toBeNull();
   });
 });
 
@@ -661,5 +659,89 @@ describe("pane-owned delete confirmation (#1956)", () => {
 
     expect(right.deleteRequest).toBeNull();
     expect(left.deleteRequest?.entries).toEqual([first]);
+  });
+});
+
+describe("pane-owned inline rename (#1960)", () => {
+  it("opens only in the pane that asked, even when another pane lists the same folder", () => {
+    const notes = entry("notes.md", "/A");
+    const left = explorerAt("/A", [notes]);
+    const right = explorerAt("/A", [notes]);
+
+    left.startRename(notes);
+
+    expect(left.renameRequest?.entry.path).toBe(notes.path);
+    expect(right.renameRequest).toBeNull();
+  });
+
+  it("does not gate window input: the mounted editor is an ordinary text field", () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+
+    explorer.startRename(notes);
+
+    expect(dialogStore.hasModalOpen).toBe(false);
+    expect(dialogStore.isPaneBlocked("pane-1")).toBe(false);
+  });
+
+  it("starts with the display name as its draft and keeps the draft across editors", () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+    const request = explorer.renameRequest!;
+    expect(request.draft).toBe("notes.md");
+
+    const firstRow = {}, duplicateRow = {}, remountedRow = {};
+    expect(request.claim(firstRow)).toBe(true);
+    // A second row listing the same path cannot show a competing box.
+    expect(request.claim(duplicateRow)).toBe(false);
+    expect(request.admits(duplicateRow)).toBe(false);
+    request.draft = "typed-name.md";
+
+    // The owning row unmounts (scrolled away, view switched) and remounts.
+    request.release(firstRow);
+    expect(request.claim(remountedRow)).toBe(true);
+    expect(explorer.renameRequest).toBe(request);
+    expect(explorer.renameRequest?.draft).toBe("typed-name.md");
+  });
+
+  it("is cancelled when its pane navigates", async () => {
+    const notes = entry("notes.md", "/A");
+    mocks.load.current = listing({ "/B": [entry("other.txt", "/B")] });
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+
+    expect(await explorer.navigateTo("/B")).toBe(true);
+
+    expect(explorer.renameRequest).toBeNull();
+  });
+
+  it("is cancelled when its pane is destroyed", async () => {
+    const notes = entry("notes.md", "/A");
+    const explorer = explorerAt("/A", [notes]);
+    explorer.startRename(notes);
+
+    await explorer.destroy();
+
+    expect(explorer.renameRequest).toBeNull();
+  });
+
+  it("a stale completion in one pane never closes another pane's rename of the same file", async () => {
+    const notes = entry("notes.md", "/A");
+    const renamed = entry("renamed.md", "/A");
+    const reply = deferred<ApiResult<FileMutationReceipt>>();
+    mocks.renameEntry.mockReturnValueOnce(reply.promise);
+    const left = explorerAt("/A", [notes]);
+    const right = explorerAt("/A", [notes]);
+
+    left.startRename(notes);
+    const pending = left.rename("renamed.md");
+    right.startRename(notes);
+    const rightRequest = right.renameRequest;
+    reply.resolve({ ok: true, data: { path: renamed.path, entry: renamed } });
+    expect(await pending).toBeNull();
+
+    expect(left.renameRequest).toBeNull();
+    expect(right.renameRequest).toBe(rightRequest);
   });
 });

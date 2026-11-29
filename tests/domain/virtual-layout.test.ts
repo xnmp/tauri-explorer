@@ -11,6 +11,7 @@ import {
   chunkIntoRows,
   rowCount,
   autoFillColumns,
+  mountedWindow,
 } from "../../src/lib/domain/virtual-layout";
 
 // Heights alternate 54 (header) / 30 (row) like the content-search list.
@@ -161,5 +162,29 @@ describe("autoFillColumns", () => {
     expect(autoFillColumns(50, 100, 6)).toBe(1);
     expect(autoFillColumns(-5, 100, 6)).toBe(1);
     expect(autoFillColumns(500, 0, 6)).toBe(1);
+  });
+});
+
+describe("mountedWindow", () => {
+  it("is the plain window without pins", () => {
+    expect(mountedWindow(2, 5, 10)).toEqual([2, 3, 4]);
+    expect(mountedWindow(0, 0, 0)).toEqual([]);
+  });
+
+  it("keeps a pinned index mounted outside the window, in order", () => {
+    expect(mountedWindow(10, 13, 400, [0])).toEqual([0, 10, 11, 12]);
+    expect(mountedWindow(10, 13, 400, [399])).toEqual([10, 11, 12, 399]);
+  });
+
+  it("never duplicates a pin inside the window or a repeated pin", () => {
+    expect(mountedWindow(2, 5, 10, [3, 7, 7])).toEqual([2, 3, 4, 7]);
+  });
+
+  it("ignores pins outside the items (a shrunk listing) and malformed ones", () => {
+    expect(mountedWindow(0, 2, 3, [-1, 3, 1.5, Number.NaN, 1000])).toEqual([0, 1]);
+  });
+
+  it("clamps a window that overruns the items", () => {
+    expect(mountedWindow(-2, 50, 3)).toEqual([0, 1, 2]);
   });
 });

@@ -1302,6 +1302,7 @@ fn job(op: &str, n: u64) -> crate::service_state::job::JobRecord {
         updated_at_ms: 1_000 + n,
         settled_at_ms: None,
         estimate_key: None,
+        model_estimate_ms: None,
         state: JobState::Accepting,
         phase: Some("preparing".into()),
         output_path: None,
@@ -3906,11 +3907,12 @@ fn invariant_a_and_b_released_acquired_running_job_is_repairable_and_completes()
                 Some(17),
                 None,
                 None,
-                Some((
-                    (mode == "large-presentation")
+                Some(crate::service_state::job::JobPresentation {
+                    cost: (mode == "large-presentation")
                         .then(|| crate::service_state::job::cost(&prior_cost).unwrap()),
-                    (mode == "view").then(|| crate::service_state::job::reveal(&view).unwrap()),
-                )),
+                    reveal: (mode == "view").then(|| crate::service_state::job::reveal(&view).unwrap()),
+                    ..Default::default()
+                }),
             )
             .unwrap();
         }

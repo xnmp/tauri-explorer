@@ -139,6 +139,7 @@ fn seed(config: &Path, consumer: &PackageGeneration, provider: &PackageGeneratio
             updated_at_ms: timestamp,
             settled_at_ms: None,
             estimate_key: None,
+            model_estimate_ms: None,
             state: JobState::Accepting,
             phase: Some("preparing".into()),
             output_path: None,

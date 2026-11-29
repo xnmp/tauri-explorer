@@ -1,6 +1,7 @@
 //! Generic installed-package services; provider implementation stays external.
 mod ai_operations;
 mod backend;
+pub(crate) mod cli;
 mod diagnostics;
 mod job_bridge;
 mod lifecycle;
@@ -163,6 +164,18 @@ fn bootstrap_services_in(file_picker_portal: bool) -> Result<(), AppError> {
     if backend::ownership_ready() {
         return Ok(());
     }
+    bootstrap_profile()?;
+    let _bootstrap = write_lifecycle()?;
+    service_host::store()?.revisit_uncertain_settlements()?;
+    service_bridge::recover_startup()?;
+    ai_operations::settle_stopped_backlog(service_host::store()?)?;
+    job_bridge::initialize()?;
+    backend::finish_initialize();
+    Ok(())
+}
+/// The package mutation path needs ownership and journal recovery, even when
+/// no application runtime is present to run services or deliver events.
+fn bootstrap_profile() -> Result<(), AppError> {
     let profile = config::config_dir()?;
     {
         let mut owner = PROFILE_OWNER
@@ -186,14 +199,7 @@ fn bootstrap_services_in(file_picker_portal: bool) -> Result<(), AppError> {
     }
     // Journal recovery owns short lifecycle fences and may retire/join a
     // surviving degraded broker. Never keep the global gate across that IO.
-    lifecycle::recover(&root()?)?;
-    let _bootstrap = write_lifecycle()?;
-    service_host::store()?.revisit_uncertain_settlements()?;
-    service_bridge::recover_startup()?;
-    ai_operations::settle_stopped_backlog(service_host::store()?)?;
-    job_bridge::initialize()?;
-    backend::finish_initialize();
-    Ok(())
+    lifecycle::recover(&root()?)
 }
 /// Explicit service actions retry a bootstrap that failed earlier, e.g. once
 /// another process released the profile or transient storage errors cleared.
@@ -305,14 +311,30 @@ pub(super) fn notify_pending_errors(window: &tauri::Window) {
     }
 }
 
-fn install_path(path: &Path) -> Result<package::Installed, AppError> {
-    ensure_services()?;
+fn upgrade_package(path: &Path) -> Result<package::Installed, AppError> {
     let root = root()?;
     let profile = lifecycle::Profile {
         root: &root,
         store: service_host::store()?,
     };
-    let installed = lifecycle::upgrade(&profile, path, &backend::preflight_candidate)?;
+    lifecycle::upgrade(&profile, path, &backend::preflight_candidate)
+}
+
+fn install_offline(path: &Path) -> Result<package::Installed, AppError> {
+    let result = (|| {
+        {
+            let _initializing = mutation_lock()?;
+            bootstrap_profile()?;
+        }
+        upgrade_package(path)
+    })();
+    shutdown();
+    result
+}
+
+fn install_path(path: &Path) -> Result<package::Installed, AppError> {
+    ensure_services()?;
+    let installed = upgrade_package(path)?;
     if installed.enabled {
         if let Err(cause) = backend::activate(&installed.manifest.id) {
             log::warn!("Installed plugin activation will retry on next use: {cause}");

@@ -14,6 +14,16 @@ test("image generation shows elapsed time and an explicitly estimated progress",
   await expect(progress.getByRole("progressbar", { name: "Estimated image generation progress" })).toBeVisible();
   await expect(progress.getByText(/^Estimate ·/)).toBeVisible();
   await expect(progress.getByText("Make it daytime", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+j");
+  const jobs = page.getByRole("dialog", { name: "Background Jobs", exact: true });
+  await expect(jobs.getByText("parent_edit.png", { exact: true })).toBeVisible();
+  await jobs.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(jobs).toBeHidden();
+  await expect(progress.getByText("parent_edit.png", { exact: true })).toBeVisible();
+  const corner = (await progress.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(viewport.width - corner.x - corner.width).toBeLessThan(25);
+  expect(viewport.height - corner.y - corner.height).toBeLessThan(25);
   await page.clock.runFor(61_000);
   await expect(progress.getByText("1m 1s elapsed", {exact:true})).toBeVisible();
   await expect(progress.getByRole("progressbar")).toHaveAttribute("aria-valuenow","50");

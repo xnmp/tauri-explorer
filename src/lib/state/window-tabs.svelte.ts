@@ -42,6 +42,7 @@ import {
   repeatsWindowClose,
 } from "$lib/domain/closed-panes";
 import { createExplorerState, type ExplorerInstance } from "./explorer.svelte";
+import { inheritPanePresentation } from "./pane-inheritance";
 import { emptyRetainedTabs, retainTabs } from "$lib/domain/retained-tabs";
 import { createPaneViewport } from "./pane-viewport.svelte";
 import { createPaneSessions } from "./pane-sessions";
@@ -456,8 +457,7 @@ function createWindowTabsManager(options: {
     // Seeded/restored panes must not record duplicate visits.
     sessions.create(paneId, () => {
       const explorer = createExplorerState(seed, () => !getPaneGitGraph(paneId), initialPeeks);
-      if (sourceExplorer?.fileViewChoice !== undefined) explorer.setFileView(sourceExplorer.fileViewChoice);
-      for (const id of sourceExplorer?.lineageHidden ?? []) explorer.setEntryLineageShown(id, false);
+      inheritPanePresentation(explorer, sourceExplorer);
       return explorer;
     }, async (explorer) => {
       await (seed || !track ? explorer.initialLoad(path) : explorer.navigateTo(path));

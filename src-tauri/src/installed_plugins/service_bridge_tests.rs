@@ -3910,7 +3910,8 @@ fn invariant_a_and_b_released_acquired_running_job_is_repairable_and_completes()
                 Some(crate::service_state::job::JobPresentation {
                     cost: (mode == "large-presentation")
                         .then(|| crate::service_state::job::cost(&prior_cost).unwrap()),
-                    reveal: (mode == "view").then(|| crate::service_state::job::reveal(&view).unwrap()),
+                    reveal: (mode == "view")
+                        .then(|| crate::service_state::job::reveal(&view).unwrap()),
                     ..Default::default()
                 }),
             )

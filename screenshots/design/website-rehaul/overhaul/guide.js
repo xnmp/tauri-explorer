@@ -55,7 +55,7 @@
       const r = el.getBoundingClientRect();
       tip.style.left = "0px"; tip.style.top = "0px";
       const size = { w: tip.offsetWidth, h: tip.offsetHeight };
-      const at = C.placeHint({ x: r.left, y: r.top, w: r.width, h: r.height }, size, { left: 8, top: 8, right: innerWidth - 8, bottom: innerHeight - 8 }, { gap: 8, order: ["above", "below", "left", "right"] });
+      const at = C.placeHint({ x: r.left, y: r.top, w: r.width, h: r.height }, size, { left: 8, top: 8, right: innerWidth - 8, bottom: innerHeight - 8 }, { gap: 8, order: el.dataset.tipAt ? el.dataset.tipAt.split(" ") : ["above", "below", "left", "right"] });
       if (!at) { hide(); return false; }
       tip.style.left = at.x + "px"; tip.style.top = at.y + "px"; tip.dataset.side = at.side; tip.style.setProperty("--arrow", at.arrow + "px");
       return true;
@@ -83,7 +83,7 @@
       const el = owner(e); if (!el) return hide();
       clearTimeout(showT); showT = setTimeout(() => show(el, { ms: 3200 }), 260);
     });
-    document.addEventListener("focusin", e => { const el = owner(e); if (el && el.matches(":focus-visible")) show(el); });
+    document.addEventListener("focusin", e => { const el = owner(e); if (el && e.target.matches(":focus-visible")) show(el); });
     document.addEventListener("focusout", e => { if (owner(e) === cur) hide(); });
     document.addEventListener("keydown", e => { if (e.key === "Escape" && cur) hide(); }, true);
     addEventListener("scroll", hide, true); addEventListener("resize", hide);
@@ -169,9 +169,9 @@
         <ol class="gd-rows" aria-labelledby="gd-h">${STEPS.map(s => `<li class="gd-row" data-step="${s.id}">
           <span class="gd-mark" aria-hidden="true">${ICON_TICK}</span>
           <span class="gd-t"><b>${esc(s.title)}</b><span class="sr gd-state"></span><span class="gd-keys"></span></span>
-          <span class="gd-l">${esc(s.line)}</span>
+          <span class="gd-l" id="gd-l-${s.id}">${esc(s.line)}</span>
           <span class="gd-did" aria-live="polite"></span>
-          <button class="gd-go" type="button" aria-label="Show me: ${esc(s.title.toLowerCase())}">Show me</button>
+          <button class="gd-go" type="button" aria-label="Show me: ${esc(s.title.toLowerCase())}" aria-describedby="gd-l-${s.id}">Show me</button>
         </li>`).join("")}</ol>
         <div class="gd-end" id="gd-end" hidden>
           <p><b>That is the tour.</b> Everything you just did works the same in the app on your own computer, with your own files.</p>
@@ -219,17 +219,19 @@
     addEventListener("resize", () => { placedFor = ""; placeBox(); });
 
     function paint(was) {
-      const n = C.coreCount(p), all = C.allCore(p);
+      const n = C.coreCount(p), all = C.allCore(p), next = C.nextCore(p);
       for (const s of STEPS) {
         const row = card.querySelector(`[data-step="${s.id}"]`), done = C.isDone(p, s.id);
         row.classList.toggle("done", done);
+        row.classList.toggle("cur", s.id === next);
+        // A row that hides its line shows it as a tooltip instead; the button's aria-describedby already reads it.
+        if (!done && s.id !== next) { row.dataset.tip = s.line; row.dataset.tipAt = "right left above below"; }
+        else { delete row.dataset.tip; delete row.dataset.tipAt; }
         row.querySelector(".gd-state").textContent = done ? ", done" : ", not yet";
         row.querySelector(".gd-keys").innerHTML = s.keys ? api.keyHTML(s.keys) : "";
         box.querySelector(`[data-led="${s.id}"]`).classList.toggle("on", done);
         if (was && done && !C.isDone(was, s.id)) { row.classList.remove("ticked"); void row.offsetWidth; row.classList.add("ticked"); pill.classList.remove("ticked"); void pill.offsetWidth; pill.classList.add("ticked"); }
       }
-      const next = C.nextCore(p);
-      for (const row of card.querySelectorAll(".gd-row")) row.classList.toggle("cur", row.dataset.step === next);
       box.querySelector("#gd-count").textContent = `${n} of ${STEPS.length}`;
       box.querySelector("#gd-pn").textContent = all ? "Done" : `${n} of ${STEPS.length}`;
       box.querySelector("#gd-end").hidden = !all;

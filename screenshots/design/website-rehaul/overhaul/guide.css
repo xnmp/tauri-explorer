@@ -69,9 +69,9 @@
 .gd-keys { display: inline-flex; align-items: center; }
 .gd-keys:empty { display: none; }
 .gd-keys kbd { height: 20px; min-width: 20px; padding: 0 5px; font-size: 9.5px; }
-/* the next step to try says what it is; the others keep to their names until hovered or focused */
-.gd-l { display: none; }
-.gd-row.cur .gd-l, .gd-row:not(.done):is(:hover, :focus-within) .gd-l { display: block; }
+/* the next step to try says what it is; the others keep to their names, and hovering or focusing one
+   shows its line as a tooltip beside the list (guide.js paint), so pointing never reflows the rows */
+.gd-row:not(.cur) .gd-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .gd-l, .gd-did { grid-column: 2 / span 2; font: 400 12.5px/1.4 var(--wb-font); color: var(--h-text-2); margin-top: 3px; text-wrap: pretty; }
 .gd-did { display: none; color: var(--h-acc-text); font-weight: 550; }
 .gd-row.told .gd-did { display: block; animation: gd-fade .3s ease; }

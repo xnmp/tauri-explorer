@@ -26,7 +26,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { untrack } from "svelte";
 import { toastStore } from "./toast.svelte";
 import { gitStatusStore } from "./git-status.svelte";
-import { archiveRoots, operationRoots } from "$lib/domain/file-operation-selection";
+import { archiveRoots } from "$lib/domain/file-operation-selection";
 import { createFolderPeekState } from "./folder-peek.svelte";
 import { canPeekAt, flatPeekEntries, flatPeekRows, occurrencePath, peekCapability, peekKeyAt, rowClickOwnsPeek, shouldToggleOnRowClick, resolvePeekCommandTarget, resolvePeekEscape } from "$lib/domain/folder-peek-flat";
 import { lateRevealChain, prunePeekSelection, springPeekDropFolder } from "$lib/domain/folder-peek-pane";
@@ -63,7 +63,7 @@ import { createDirectoryListing } from "./directory-listing";
 import { createPaneWatch } from "./pane-watch";
 import { createPaneRefresh } from "./pane-refresh";
 import { createPaneMutations } from "./pane-mutations";
-import { createDeleteRequestState } from "./delete-request.svelte";
+import { createDeleteRequestState, createPaneDelete } from "./delete-request.svelte";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
@@ -963,34 +963,12 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   // Dialog & Context Menu Actions
   // ===================
 
-  async function startDelete(entries: FileEntry | FileEntry[]) {
-    const reduced = operationRoots(Array.isArray(entries) ? entries : [entries], isWindows, displayEntries);
-    if (!reduced.ok) { toastStore.error(reduced.error); return; }
-    const arr = reduced.entries;
-    if (arr.length === 0) return;
-
-    if (arr.some((entry) => entry.trash)) {
-      deleteRequest.open(arr, true);
-      return;
-    }
-
-    if (!settingsStore.confirmDelete) {
-      const error = await mutations.confirmDelete(arr, false);
-      if (error) toastStore.error(`Delete failed: ${error}`);
-      return;
-    }
-
-    deleteRequest.open(arr);
-  }
-
-  /** Start permanent delete — always shows confirmation dialog. */
-  function startPermanentDelete(entries: FileEntry | FileEntry[]) {
-    const reduced = operationRoots(Array.isArray(entries) ? entries : [entries], isWindows, displayEntries);
-    if (!reduced.ok) { toastStore.error(reduced.error); return; }
-    const arr = reduced.entries;
-    if (arr.length === 0) return;
-    deleteRequest.open(arr, true);
-  }
+  const paneDelete = createPaneDelete(deleteRequest, {
+    displayEntries: () => displayEntries,
+    confirmDelete: mutations.confirmDelete,
+    confirmBeforeDelete: () => settingsStore.confirmDelete,
+    reportError: (message) => toastStore.error(message),
+  });
 
   let contextMenuExternalEntry: FileEntry | null = null;
 
@@ -1335,8 +1313,8 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     // Dialogs
     startRename: (entry: FileEntry) => { if (!showsPluginView()) dialogStore.startRename(entry); },
     get showsPluginView() { return showsPluginView(); },
-    startDelete,
-    startPermanentDelete,
+    startDelete: paneDelete.start,
+    startPermanentDelete: paneDelete.startPermanent,
     /** This pane's pending delete confirmation, read by its own DeleteDialog. */
     get deleteRequest() { return deleteRequest.current; },
     cancelDelete: () => deleteRequest.close(),

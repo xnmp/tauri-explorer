@@ -1167,6 +1167,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     get lineageHidden() { return lineage.hidden; },
     get lineageLabels() { return lineage.labels; }, // Prompt column and lineage-child labels (#1449), or null
     /** Grouping is shown (a provider's lineage applies and no filter suspends it). */
+    get lineagePendingOutput() { return lineage.pendingOutput; },
     get lineageGrouped() { return lineageGrouping !== null; },
     /** First paint waits (bounded) for this folder's lineage. */
     get lineageHolding() { return lineage.holding; },

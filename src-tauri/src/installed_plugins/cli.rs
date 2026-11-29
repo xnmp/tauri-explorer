@@ -49,12 +49,19 @@ pub(crate) fn run_if_requested() -> Option<i32> {
         .map_err(crate::error::AppError::from)
         .and_then(|path| super::install_offline(&path));
     Some(match result {
-        Ok(plugin) => {
+        Ok(super::InstallOutcome::Installed(plugin)) => {
             let _ = writeln!(
                 std::io::stdout().lock(),
                 "Installed {} {}",
                 plugin.manifest.id,
                 plugin.manifest.version
+            );
+            0
+        }
+        Ok(super::InstallOutcome::Queued) => {
+            let _ = writeln!(
+                std::io::stdout().lock(),
+                "Plugin queued for the next Explorer startup"
             );
             0
         }

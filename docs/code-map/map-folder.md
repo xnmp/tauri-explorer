@@ -42,6 +42,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `DetailsView.svelte` — virtual-scrolled table view (columns, resize, sort headers).
 - `ListColumnsView.svelte` — Folder Peek List: column-major tree (`role=tree`, per-level `aria-posinset`/`setsize` from `peekTreePositionLookup`, arithmetic while nothing is expanded; a listbox without peek) with horizontal windowing and shared reveal/navigation snapshot; an open top-level folder keeps its header row and renders a `ListCard`, and its inert `.list-motion-layer` holds `use-list-motion` ghosts (#1240).
 - `LineageGroupRow.svelte` — Details lineage group row ("with B"): caret, co-parent icon, label and count; toggles and previews the parents it combines; never a file (lineage peek #1431).
+- `PendingLineageOutput.svelte` — renders a plugin’s unsaved generation and actions in Folder Peek without mapping it to a file row.
 - `ListLineageGroup.svelte` — the List counterpart of `LineageGroupRow`, inside cards and in full flow.
 - `ListPeekState.svelte` — shared loading/empty/error treeitem for compact List cards and full-flow columns; preserves parent identity for drops.
 - `ListCard.svelte` — one List card's descendant scroll area (`role=group`, virtualized rows, nested guides, treeitem pseudo-rows) ; the header owns the clickable “+N more” action; its surface is a `.peek-drop-target` for the folder.
@@ -1206,7 +1207,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## Installed plugin packages
 
-- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports the normal package installer’s result to the terminal.
+- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports whether the package was installed or queued for the next startup.
 - `src-tauri/src/installed_plugins/mod.rs` — package commands and lifecycle admission barrier shared by every window.
 - `src-tauri/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
 - `src-tauri/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
@@ -1216,6 +1217,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `src-tauri/src/process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
 - `src/lib/plugins/installed.ts` — load/remove installed contributions and synchronize package changes between windows.
+- `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
 - `src/test-support/lineage-provider.ts` — browser-test `entryLineage` provider over the mock filesystem: install, update (fires `changed`), optional load delay and `labels` (`e2e/lineage-peek.spec.ts`, `e2e/lineage-prompt-labels.spec.ts`).
 - `src/test-support/file-view-eligibility.svelte.ts` — reactive pending/answer and activation gate for browser file-view first-paint tests; imported only by the intercepted demo fixture.
 - `src/lib/plugins/runtime-sdk.ts`, `src/lib/plugins/svelte-runtime.d.ts` — frozen SDK and exact shared Svelte compiler/runtime bindings; host modules `ui/modal`, `ui/image-editor`, `ui/file-tiles` (capability `fileTiles`), `ui/file-tile` (capability `fileTile`, including `tileGridMetrics`); capability `tileSize` (`FileViewPane.tileSize`, file-tiles `size`); capability `jobRetry` (`PluginJobs.accept` registration `retry`).

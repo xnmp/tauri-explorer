@@ -25,6 +25,7 @@
   import EntryCell from "./EntryCell.svelte";
   import ListCard from "./ListCard.svelte";
   import ListPeekState from "./ListPeekState.svelte";
+  import PendingLineageOutput from "./PendingLineageOutput.svelte";
   import ListLineageGroup from "./ListLineageGroup.svelte";
   import ListCardGrip from "./ListCardGrip.svelte";
   import PeekOpenButton from "./PeekOpenButton.svelte";
@@ -223,6 +224,8 @@
           style:--depth={slot.header?.depth ?? (slot.item.more ? 1 : 0)}>
           {#if slot.state}
             <ListPeekState row={slot.state} {carets} />
+          {:else if slot.pending}
+            <PendingLineageOutput {explorer} row={slot.pending} />
           {:else if slot.group}
             <ListLineageGroup row={slot.group} {carets} {explorer} />
           {:else if slot.item.more}

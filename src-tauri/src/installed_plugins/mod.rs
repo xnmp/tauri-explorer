@@ -10,7 +10,6 @@ mod ownership;
 mod package;
 mod process_run;
 pub(crate) mod provenance;
-#[cfg(target_os = "linux")]
 mod queue;
 mod service_bridge;
 #[cfg(test)]
@@ -38,10 +37,46 @@ pub(crate) fn read_lifecycle() -> Result<RwLockReadGuard<'static, ()>, AppError>
     Ok(guard)
 }
 static MUTATIONS: OnceLock<Mutex<()>> = OnceLock::new();
-static PENDING_INSTALL_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PENDING_INSTALL_NOTICES: Mutex<StartupInstallNotices> = Mutex::new(StartupInstallNotices {
+    errors: Vec::new(),
+    installed: Vec::new(),
+});
+
+#[derive(Default, serde::Serialize)]
+pub(crate) struct StartupInstallNotices {
+    errors: Vec<String>,
+    installed: Vec<StartupInstalledPlugin>,
+}
+
+#[derive(serde::Serialize)]
+struct StartupInstalledPlugin {
+    id: String,
+    name: String,
+    version: String,
+}
+
+impl StartupInstallNotices {
+    fn is_empty(&self) -> bool {
+        self.errors.is_empty() && self.installed.is_empty()
+    }
+
+    fn record_installed(&mut self, plugin: StartupInstalledPlugin) {
+        // Several queued upgrades can target the same package. Report its
+        // final installed version in the startup notification.
+        if let Some(previous) = self
+            .installed
+            .iter_mut()
+            .find(|entry| entry.id == plugin.id)
+        {
+            *previous = plugin;
+        } else {
+            self.installed.push(plugin);
+        }
+    }
+}
 static PROFILE_OWNER: Mutex<Option<ownership::ProfileOwner>> = Mutex::new(None);
-#[cfg(target_os = "linux")]
 static QUEUE_WORKER: queue::WorkerSlot = Mutex::new(None);
+static STARTUP_QUEUE: Mutex<Option<Result<queue::Pending, AppError>>> = Mutex::new(None);
 /// The file-picker portal backend never owns the profile (#1427): it is
 /// activated by other applications and may outlive the explorer window.
 const PICKER_PROCESS: &str = "Plugin services are not available in the file picker";
@@ -64,9 +99,10 @@ pub(super) fn initialize(app: tauri::AppHandle) -> Result<(), AppError> {
             .lock()
             .unwrap_or_else(|cause| cause.into_inner())
             .is_some();
-        PENDING_INSTALL_ERRORS
+        PENDING_INSTALL_NOTICES
             .lock()
             .unwrap_or_else(|cause| cause.into_inner())
+            .errors
             .push(match cause {
                 _ if owned => STORAGE_DEFERRED.into(),
                 // A refusal may name the process holding the lease (#1433).
@@ -88,30 +124,36 @@ fn bootstrap_services() -> Result<(), AppError> {
     // for that transition, not for process startup: a process that acquires
     // the profile after the previous owner exits must still apply them (#1528).
     if !was_ready {
-        #[cfg(target_os = "linux")]
         start_pending_queue();
     }
     Ok(())
 }
 /// Spawns the single queue worker once this process owns a ready profile.
 /// The caller holds the mutation gate, as `queue::publish_worker` requires.
-#[cfg(target_os = "linux")]
 fn start_pending_queue() {
-    let directory = match config::config_dir() {
-        Ok(config) => config.join("pending-plugins"),
-        Err(cause) => {
-            log::warn!("Could not locate queued plugin installations: {cause}");
-            return;
-        }
-    };
-    if matches!(std::fs::symlink_metadata(&directory), Err(cause) if cause.kind() == std::io::ErrorKind::NotFound)
-    {
-        return;
-    }
     let notify = || {
         if let Some(app) = backend::app() {
             let _ = app.emit("plugins:changed", ());
         }
+    };
+    let pending = STARTUP_QUEUE
+        .lock()
+        .unwrap_or_else(|cause| cause.into_inner())
+        .take();
+    let pending = match pending {
+        Some(Ok(pending)) if !pending.is_empty() => pending,
+        Some(Err(cause)) => {
+            PENDING_INSTALL_NOTICES
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .errors
+                .push(format!(
+                    "Could not read queued plugin installations: {cause}"
+                ));
+            notify();
+            return;
+        }
+        _ => return,
     };
     let spawned = queue::publish_worker(&QUEUE_WORKER, backend::is_closing, || {
         std::thread::Builder::new()
@@ -119,31 +161,46 @@ fn start_pending_queue() {
             .spawn(move || {
                 #[cfg(all(test, target_os = "linux"))]
                 QUEUE_WORKERS_STARTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let errors = queue::apply(
-                    &directory,
-                    |path| install_path(path).map(|_| ()),
-                    backend::is_closing,
-                )
-                .unwrap_or_else(|cause| {
-                    vec![format!(
-                        "Could not process queued plugin installation: {cause}"
-                    )]
-                });
+                let mut installed = Vec::new();
+                let errors = pending
+                    .apply(
+                        |path| {
+                            let manifest = install_path(path)?.manifest;
+                            installed.push(StartupInstalledPlugin {
+                                id: manifest.id,
+                                name: manifest.name,
+                                version: manifest.version,
+                            });
+                            Ok(())
+                        },
+                        backend::is_closing,
+                    )
+                    .unwrap_or_else(|cause| {
+                        vec![format!(
+                            "Could not process queued plugin installation: {cause}"
+                        )]
+                    });
                 for error in &errors {
                     log::warn!("{error}");
                 }
-                PENDING_INSTALL_ERRORS
-                    .lock()
-                    .unwrap_or_else(|cause| cause.into_inner())
-                    .extend(errors);
+                {
+                    let mut notices = PENDING_INSTALL_NOTICES
+                        .lock()
+                        .unwrap_or_else(|cause| cause.into_inner());
+                    notices.errors.extend(errors);
+                    for plugin in installed {
+                        notices.record_installed(plugin);
+                    }
+                }
                 notify();
             })
     });
     // Queued files stay in place, so a refused worker retries next launch.
     if let Err(cause) = spawned {
-        PENDING_INSTALL_ERRORS
+        PENDING_INSTALL_NOTICES
             .lock()
             .unwrap_or_else(|cause| cause.into_inner())
+            .errors
             .push(format!(
                 "Queued plugin installation will retry on next launch: {cause}"
             ));
@@ -164,7 +221,9 @@ fn bootstrap_services_in(file_picker_portal: bool) -> Result<(), AppError> {
     if backend::ownership_ready() {
         return Ok(());
     }
-    bootstrap_profile()?;
+    let profile = config::config_dir()?;
+    acquire_profile(&profile, true).map_err(ownership_error)?;
+    bootstrap_profile(&profile)?;
     let _bootstrap = write_lifecycle()?;
     service_host::store()?.revisit_uncertain_settlements()?;
     service_bridge::recover_startup()?;
@@ -173,29 +232,41 @@ fn bootstrap_services_in(file_picker_portal: bool) -> Result<(), AppError> {
     backend::finish_initialize();
     Ok(())
 }
-/// The package mutation path needs ownership and journal recovery, even when
-/// no application runtime is present to run services or deliver events.
-fn bootstrap_profile() -> Result<(), AppError> {
-    let profile = config::config_dir()?;
-    {
-        let mut owner = PROFILE_OWNER
-            .lock()
-            .unwrap_or_else(|cause| cause.into_inner());
-        if owner.is_none() {
-            *owner = Some(
-                ownership::acquire(&profile.canonicalize()?).map_err(|refusal| {
-                    log::warn!("Plugin profile ownership refused: {refusal}");
-                    AppError::Other(refusal.message())
-                })?,
-            );
+fn ownership_error(refusal: ownership::Refusal) -> AppError {
+    log::warn!("Plugin profile ownership refused: {refusal}");
+    AppError::Other(refusal.message())
+}
+
+fn acquire_profile(profile: &Path, capture_queue: bool) -> Result<(), ownership::Refusal> {
+    let mut owner = PROFILE_OWNER
+        .lock()
+        .unwrap_or_else(|cause| cause.into_inner());
+    if owner.is_none() {
+        let profile_path = profile
+            .canonicalize()
+            .map_err(|cause| ownership::Refusal::Unavailable(cause.into()))?;
+        // Capture before taking the lease. A request published by a CLI that
+        // sees this lease belongs to the next owner, even during slow startup.
+        let pending =
+            capture_queue.then(|| queue::Pending::capture(queue::directory(&profile_path)));
+        *owner = Some(ownership::acquire(&profile_path)?);
+        if let Some(pending) = pending {
+            *STARTUP_QUEUE
+                .lock()
+                .unwrap_or_else(|cause| cause.into_inner()) = Some(pending);
         }
     }
+    Ok(())
+}
+
+/// The package mutation path needs journal recovery without GUI services.
+fn bootstrap_profile(profile: &Path) -> Result<(), AppError> {
     // Reconstruct native metadata under this bootstrap gate so newly scheduled
     // reconciliation cannot race readiness. Service participants cannot have
     // started yet; no provider RPC or candidate handshake occurs under it.
     {
         let _bootstrap = write_lifecycle()?;
-        service_host::initialize(&profile)?;
+        service_host::initialize(profile)?;
     }
     // Journal recovery owns short lifecycle fences and may retire/join a
     // surviving degraded broker. Never keep the global gate across that IO.
@@ -254,7 +325,6 @@ pub(super) fn shutdown() {
     backend::shutdown();
     let mutations = MUTATIONS.get_or_init(|| Mutex::new(()));
     // Never join while holding the gate: the worker's installer acquires it.
-    #[cfg(target_os = "linux")]
     queue::settle_worker(mutations, &QUEUE_WORKER);
     // A private candidate is owned by its mutation, rather than the routable
     // broker map. Wait for its commit/rollback on every platform.
@@ -296,18 +366,21 @@ fn drain_idle(id: &str) -> Result<backend::DrainGuard, AppError> {
     lifecycle::drain_idle(service_host::store()?, id)
 }
 
-fn error_window(label: &str, visible: bool) -> bool {
-    visible && (label == "main" || label.starts_with("explorer-"))
+fn install_notice_window(label: &str, visible: bool, focused: bool) -> bool {
+    visible && focused && (label == "main" || label.starts_with("explorer-"))
 }
 
-pub(super) fn notify_pending_errors(window: &tauri::Window) {
-    if error_window(window.label(), window.is_visible().unwrap_or(false))
-        && !PENDING_INSTALL_ERRORS
-            .lock()
-            .unwrap_or_else(|cause| cause.into_inner())
-            .is_empty()
+pub(super) fn notify_pending_install_notices(window: &tauri::Window) {
+    if install_notice_window(
+        window.label(),
+        window.is_visible().unwrap_or(false),
+        window.is_focused().unwrap_or(false),
+    ) && !PENDING_INSTALL_NOTICES
+        .lock()
+        .unwrap_or_else(|cause| cause.into_inner())
+        .is_empty()
     {
-        let _ = window.emit("plugins:changed", ());
+        let _ = window.emit_to(window.label(), "plugins:changed", ());
     }
 }
 
@@ -320,13 +393,32 @@ fn upgrade_package(path: &Path) -> Result<package::Installed, AppError> {
     lifecycle::upgrade(&profile, path, &backend::preflight_candidate)
 }
 
-fn install_offline(path: &Path) -> Result<package::Installed, AppError> {
+enum InstallOutcome {
+    Installed(package::Installed),
+    Queued,
+}
+
+fn install_offline(path: &Path) -> Result<InstallOutcome, AppError> {
+    let profile = config::config_dir()?;
     let result = (|| {
         {
             let _initializing = mutation_lock()?;
-            bootstrap_profile()?;
+            match acquire_profile(&profile, false) {
+                Ok(()) => {}
+                Err(ownership::Refusal::Held { .. }) => {
+                    queue::stage(&profile, path)?;
+                    return Ok(InstallOutcome::Queued);
+                }
+                Err(refusal) => return Err(ownership_error(refusal)),
+            }
+            // Keep publication order if older requests already await startup.
+            if !queue::Pending::capture(queue::directory(&profile))?.is_empty() {
+                queue::stage(&profile, path)?;
+                return Ok(InstallOutcome::Queued);
+            }
+            bootstrap_profile(&profile)?;
         }
-        upgrade_package(path)
+        upgrade_package(path).map(InstallOutcome::Installed)
     })();
     shutdown();
     result
@@ -346,12 +438,18 @@ fn install_path(path: &Path) -> Result<package::Installed, AppError> {
 }
 
 #[tauri::command]
-pub async fn take_pending_plugin_install_errors(window: tauri::WebviewWindow) -> Vec<String> {
-    if !error_window(window.label(), window.is_visible().unwrap_or(false)) {
-        return vec![];
+pub async fn take_pending_plugin_install_notices(
+    window: tauri::WebviewWindow,
+) -> StartupInstallNotices {
+    if !install_notice_window(
+        window.label(),
+        window.is_visible().unwrap_or(false),
+        window.is_focused().unwrap_or(false),
+    ) {
+        return StartupInstallNotices::default();
     }
     std::mem::take(
-        &mut *PENDING_INSTALL_ERRORS
+        &mut *PENDING_INSTALL_NOTICES
             .lock()
             .unwrap_or_else(|cause| cause.into_inner()),
     )
@@ -520,15 +618,37 @@ pub async fn set_plugin_package_enabled(
 
 #[cfg(test)]
 mod error_delivery_tests {
-    use super::error_window;
+    use super::{install_notice_window, StartupInstallNotices, StartupInstalledPlugin};
+
+    #[test]
+    fn startup_notices_keep_the_latest_version_per_package() {
+        let mut notices = StartupInstallNotices::default();
+        assert!(notices.is_empty());
+        for (id, name, version) in [
+            ("trace", "Trace", "1.0.0"),
+            ("image-generation", "Image Generation", "1.0.0"),
+            ("trace", "Trace", "1.1.0"),
+        ] {
+            notices.record_installed(StartupInstalledPlugin {
+                id: id.into(),
+                name: name.into(),
+                version: version.into(),
+            });
+        }
+        let notices = serde_json::to_value(std::mem::take(&mut notices)).unwrap();
+        assert_eq!(notices["installed"][0]["version"], "1.1.0");
+        assert_eq!(notices["installed"][1]["name"], "Image Generation");
+        assert_eq!(notices["installed"].as_array().unwrap().len(), 2);
+    }
     #[test]
     fn only_visible_explorers_can_consume_installation_errors() {
-        assert!(error_window("main", true));
-        assert!(error_window("explorer-1", true));
-        assert!(error_window("explorer-warm-1", true));
-        assert!(!error_window("explorer-warm-1", false));
-        assert!(!error_window("main", false));
-        assert!(!error_window("file-picker-1", true));
+        assert!(install_notice_window("main", true, true));
+        assert!(install_notice_window("explorer-1", true, true));
+        assert!(install_notice_window("explorer-warm-1", true, true));
+        assert!(!install_notice_window("explorer-warm-1", false, true));
+        assert!(!install_notice_window("main", false, true));
+        assert!(!install_notice_window("main", true, false));
+        assert!(!install_notice_window("file-picker-1", true, true));
     }
 }
 

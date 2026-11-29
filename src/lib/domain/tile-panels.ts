@@ -8,7 +8,7 @@
  * from the top of the row's group (the row plus its bands), which is one
  * variable-height VirtualList item.
  */
-import type { PeekRows } from "./folder-peek";
+import type { PendingPeekRow, PeekRows } from "./folder-peek";
 import { THUMBNAIL_SIZE_CONFIG, type TileLayout } from "./tile-layout";
 
 /** A band member's column segment is at least this many columns wide. */
@@ -249,12 +249,12 @@ export function panelFades(contentHeight: number, height: number, scrollTop: num
 }
 
 /** "+N more": items in content rows whose centre lies below the visible area. */
-export function panelMoreCount(spec: Pick<TilePanelSpec, "side" | "entries" | "cols" | "contentHeight">, height: number, rowHeight: number, scrollTop: number): number {
+export function panelMoreCount(spec: Pick<TilePanelSpec, "side" | "entries" | "slots" | "cols" | "contentHeight">, height: number, rowHeight: number, scrollTop: number): number {
   const { max, top } = panelScrollRange(spec.contentHeight, height, scrollTop);
   if (max - top <= 1 || !(rowHeight > 0)) return 0;
   const bottom = top + Math.max(0, height) - panelPadTop(spec.side);
   const firstBelow = Math.max(0, Math.floor(bottom / rowHeight - 0.5) + 1);
-  return Math.max(0, spec.entries.length - firstBelow * Math.max(1, spec.cols));
+  return Math.max(0, tilePanelItemCount(spec) - firstBelow * Math.max(1, spec.cols));
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +369,7 @@ export function ribbonChannel(tab: { x0: number; x1: number }, label: { x0: numb
 // Model
 
 export interface TopItem {
+  readonly pending?: PendingPeekRow;
   readonly key: string;
   /** null for the creation sentinel. */
   readonly entryIndex: number | null;
@@ -385,6 +386,8 @@ export interface TilePanelSpec {
   readonly bandKey: string;
   /** Children (entry indices, display order). */
   readonly entries: readonly number[];
+  /** Present when generated outputs occupy slots between file entries. */
+  readonly slots?: readonly (number | PendingPeekRow)[];
   /** A Loading/Empty/Error label shown instead of children, else null. */
   readonly message: string | null;
   readonly cols: number;
@@ -393,6 +396,10 @@ export interface TilePanelSpec {
   readonly contentRows: number;
   /** Height that shows every content row. */
   readonly contentHeight: number;
+}
+
+export function tilePanelItemCount(spec: Pick<TilePanelSpec, "entries" | "slots">): number {
+  return (spec.slots ?? spec.entries).length;
 }
 
 /** Interpolable geometry of one panel (motion mixes these). */
@@ -458,7 +465,7 @@ export interface TilePanelInput {
   readonly remembered?: ReadonlyMap<string, BandSide>;
 }
 
-interface PanelSource { entryIndex: number; name: string; entries: number[]; message: string | null }
+interface PanelSource { entryIndex: number; name: string; entries: number[]; slots?: (number | PendingPeekRow)[]; message: string | null }
 
 /** Top-level items and each open folder's children, from the peek rows. */
 function readRows(rows: PeekRows): { items: TopItem[]; itemOf: Map<string, number>; sources: Map<string, PanelSource> } {
@@ -469,6 +476,11 @@ function readRows(rows: PeekRows): { items: TopItem[]; itemOf: Map<string, numbe
   for (let i = 0; i < rows.rows.length;) {
     const row = rows.rows[i];
     if (row.kind === "create") { items.push({ key: row.key, entryIndex: null }); i++; continue; }
+    if (row.kind === "lineage-pending" && row.depth === 0) {
+      items.push({ key: row.key, entryIndex: null, pending: row });
+      i++;
+      continue;
+    }
     if (row.kind !== "entry" || row.depth !== 0) { i++; continue; }
     itemOf.set(row.entry.path, items.length);
     items.push({ key: row.key, entryIndex: row.entryIndex });
@@ -476,13 +488,20 @@ function readRows(rows: PeekRows): { items: TopItem[]; itemOf: Map<string, numbe
     if (!group || group.startRow !== i + 1) { i++; continue; }
     const end = Math.max(group.startRow, Math.min(rows.rows.length, group.endRow));
     const entries: number[] = [];
+    let slots: (number | PendingPeekRow)[] | undefined;
     let message: string | null = null;
     for (let j = group.startRow; j < end; j++) {
       const child = rows.rows[j];
-      if (child.kind === "entry") entries.push(child.entryIndex);
+      if (child.kind === "entry") {
+        entries.push(child.entryIndex);
+        slots?.push(child.entryIndex);
+      } else if (child.kind === "lineage-pending") {
+        slots ??= [...entries];
+        slots.push(child);
+      }
       else if (child.kind === "peek-state") message = child.message;
     }
-    sources.set(row.entry.path, { entryIndex: row.entryIndex, name: row.entry.name, entries, message: entries.length ? null : message });
+    sources.set(row.entry.path, { entryIndex: row.entryIndex, name: row.entry.name, entries, slots, message: entries.length || slots?.length ? null : message });
     i = end;
   }
   return { items, itemOf, sources };
@@ -520,12 +539,13 @@ export function buildTilePanelModel(input: TilePanelInput): TilePanelModel {
     band.members.forEach((member, i) => {
       const source = sources.get(member.path)!;
       const tab = tabX(member.col, metrics);
-      const x = panelX(source.entries.length, segmentX(band.segments[i], member.col, metrics), tab, tile);
-      const contentRows = panelContentRows(source.entries.length, x.cols);
+      const count = tilePanelItemCount(source);
+      const x = panelX(count, segmentX(band.segments[i], member.col, metrics), tab, tile);
+      const contentRows = panelContentRows(count, x.cols);
       panels.set(member.path, {
         path: member.path, name: source.name, entryIndex: source.entryIndex,
         row: member.row, col: member.col, side: member.side, bandKey: band.key,
-        entries: source.entries, message: source.message,
+        entries: source.entries, ...(source.slots && { slots: source.slots }), message: source.message,
         cols: x.cols, track: x.track, contentRows, contentHeight: contentRows * tile.rowHeight + PANEL_PAD_Y,
       });
       xOf.set(member.path, { x0: x.x0, width: x.width, label: band.side === "stacked" ? stackedLabelX(x, tab) : null });
@@ -551,7 +571,9 @@ export function buildTilePanelModel(input: TilePanelInput): TilePanelModel {
     if (item.entryIndex !== null) location[item.entryIndex] = { kind: "grid", item: index, group: Math.floor(index / C), col: index % C };
   });
   for (const panel of panels.values()) {
-    panel.entries.forEach((entry, offset) => { location[entry] = { kind: "panel", path: panel.path, group: panel.row, offset }; });
+    (panel.slots ?? panel.entries).forEach((entry, offset) => {
+      if (typeof entry === "number") location[entry] = { kind: "panel", path: panel.path, group: panel.row, offset };
+    });
   }
   return { metrics, tile, bounds, items, groups, geometry, panels, placements, location };
 }

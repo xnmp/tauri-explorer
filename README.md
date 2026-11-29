@@ -127,9 +127,10 @@ bun run start
 
 ## Install a plugin from the command line
 
-Exit Tauri Explorer, then run `tauri-explorer --install-plugin "/path/to/package.teplugin"`.
-The command uses the same package validation and upgrade process as **Install Plugin…**
-and returns an exit status. On Windows, use `Start-Process -Wait -PassThru` from
+Run `tauri-explorer --install-plugin "/path/to/package.teplugin"`.
+If Explorer is open, the CLI copies the package into its restart queue and reports that it
+was queued. Explorer validates and installs it on the next launch and shows a toast with the installed version. If the profile is idle
+and has no pending requests, the CLI installs it immediately. On Windows, use `Start-Process -Wait -PassThru` from
 PowerShell when a script needs the exit code.
 
 ## Performance

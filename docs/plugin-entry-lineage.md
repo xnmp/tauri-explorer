@@ -23,6 +23,7 @@ export interface EntryLineageContribution {
   available(directory: string): boolean | "pending";
   /** Lineage for the directory's files. Reject or abort on signal. */
   load(directory: string, signal: AbortSignal): Promise<EntryLineage>;
+  pendingOutput?: Component<{ output: LineagePendingOutput; layout: "row" | "tile" }>;
   /** Call `changed` whenever load() would now return a different revision. Returns an unsubscribe. */
   subscribe?(directory: string, changed: () => void): () => void;
 }
@@ -30,10 +31,18 @@ export interface EntryLineageContribution {
 export interface EntryLineage {
   /** Opaque; equal revisions mean equal lineage. */
   revision: string;
+  pendingOutputs?: readonly LineagePendingOutput[];
   /** Path of a file in `directory` → its lineage parents in input order. */
   parents: ReadonlyMap<string, readonly LineageParent[]>;
   /** Optional per-file text, keyed by path (#1449). */
   labels?: ReadonlyMap<string, { prompt?: string; title?: string }>;
+}
+
+export interface LineagePendingOutput {
+  readonly id: string;
+  readonly title: string;
+  readonly thumbnailPath: string;
+  readonly parents: readonly LineageParent[];
 }
 
 export type LineageParent =
@@ -88,3 +97,12 @@ isEntryLineageShown?(contributionId: string): boolean;
 - **Group rows** are not files: never selected or dragged; a drop on one
   targets the current folder. A click toggles the group and previews the
   parents it combines.
+
+## Temporary generations
+
+The optional `entryLineagePendingOutputs` capability adds `pendingOutputs` to
+the lineage load and a `pendingOutput` Svelte component to the registration.
+Use stable output IDs and include their data in the revision. Each output
+appears below its listed sources, or at the root when it has none. The component
+renders the thumbnail and owns Save and Delete. The host leaves these rows out
+of file selection, drag and drop, and filesystem commands.

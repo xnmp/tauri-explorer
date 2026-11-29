@@ -197,7 +197,7 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card`; dark: `--background-solid` lifted 10% toward white | Panel colour of every island. |
+| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30%; dark: `--background-solid` lifted 10% toward white | Panel colour of every island. |
 | `--island-body-coverage` / `-dark` | `0.15` / `0.3` | Share of the material the window body hides. |
 | `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share a content island (panes, preview, Miller) hides, body included. |
 | `--island-structural-coverage` / `-dark` | `0.762` / `0.48` | Total share the sidebar hides, body included. |

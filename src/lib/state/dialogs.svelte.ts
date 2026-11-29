@@ -22,7 +22,8 @@ import {
   type OverlayId,
 } from "$lib/domain/overlays";
 
-export type DialogType = "rename" | "delete" | null;
+/** Delete confirmation is pane-owned (`delete-request.svelte.ts`, #1956). */
+export type DialogType = "rename" | null;
 
 export interface PickerOption {
   id: string;
@@ -40,8 +41,6 @@ function createDialogStore() {
   // File operation dialogs (mutually exclusive)
   let activeDialog = $state<DialogType>(null);
   let targetEntry = $state<FileEntry | null>(null);
-  let targetEntries = $state<FileEntry[]>([]);
-  let permanentDelete = $state(false);
   let fileOperationSession = $state.raw<object | null>(null);
 
   // Boolean overlays (independent, can coexist with file ops but not each other);
@@ -92,8 +91,6 @@ function createDialogStore() {
       activeDialog = null;
       fileOperationSession = null;
       targetEntry = null;
-      targetEntries = [];
-      permanentDelete = false;
     }
   }
 
@@ -103,9 +100,7 @@ function createDialogStore() {
     openWithStore.close();
     activeDialog = null;
     fileOperationSession = null;
-    permanentDelete = false;
     targetEntry = null;
-    targetEntries = [];
     pickerConfig = null;
     commit(closeAllOverlays());
   }
@@ -125,20 +120,8 @@ function createDialogStore() {
     get isRenameOpen() {
       return activeDialog === "rename";
     },
-    get isDeleteOpen() {
-      return activeDialog === "delete";
-    },
     get renamingEntry() {
       return activeDialog === "rename" ? targetEntry : null;
-    },
-    get deletingEntry() {
-      return activeDialog === "delete" ? targetEntry : null;
-    },
-    get deletingEntries() {
-      return activeDialog === "delete" ? targetEntries : [];
-    },
-    get isPermanentDelete() {
-      return permanentDelete;
     },
 
     // Overlay dialog accessors
@@ -226,17 +209,6 @@ function createDialogStore() {
       closeIfActive("rename", session);
     },
 
-    startDelete(entries: FileEntry[], isPermanent = false): void {
-      fileOperationSession = {};
-      activeDialog = "delete";
-      targetEntries = entries;
-      targetEntry = entries.length === 1 ? entries[0] : null;
-      permanentDelete = isPermanent;
-    },
-
-    cancelDelete(session = fileOperationSession): void {
-      closeIfActive("delete", session);
-    },
 
     /** True when any modal dialog is open (file ops or overlays). */
     get hasModalOpen(): boolean {

@@ -173,6 +173,17 @@ describe("parseCssColor", () => {
     expectClose(srgb!.rgb, [51, 102, 255], 1e-9);
   });
 
+  it("reads the forms other engines serialize (WebKit: tighter slashes, exponents, legacy rgba)", () => {
+    expect(parseCssColor("rgba(31, 38, 43, 0.439144)")).toEqual({ rgb: [31, 38, 43], alpha: 0.439144 });
+    const tight = parseCssColor("color(srgb 0.121098 0.148863 0.168/0.439144)");
+    expect(tight?.alpha).toBe(0.439144);
+    expectClose(tight!.rgb, [30.88, 37.96, 42.84], 0.01);
+    const tiny = parseCssColor("color(srgb 1.2e-7 0.5 1)");
+    expect(tiny?.alpha).toBe(1);
+    expectClose(tiny!.rgb, [0, 127.5, 255], 1e-3);
+    expect(parseCssColor(" rgb(0 7.08 11.96 / 0.3) ")).toEqual({ rgb: [0, 7.08, 11.96], alpha: 0.3 });
+  });
+
   it("rejects what it cannot read", () => {
     for (const bad of ["", "red", "#181c1f", "rgb(1, 2)", "color(display-p3 0 0 0)", "rgb(300, 0, 0)", "rgb(none 0 0)"]) {
       expect(parseCssColor(bad)).toBeNull();

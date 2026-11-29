@@ -679,11 +679,10 @@
   }
 
   /* Acrylic (#1966): the same fill, compensated for the grey floor acrylic
-     adds (state/acrylic-compensation.ts sets --acrylic-window-fill). */
-  @media (prefers-reduced-transparency: no-preference) {
-    :global([data-material="acrylic"]) .explorer {
-      background: var(--acrylic-window-fill, var(--material-window-fill));
-    }
+     adds (state/acrylic-compensation.ts sets --acrylic-window-fill). The
+     reduced-transparency rule below, later at equal specificity, wins. */
+  :global([data-material="acrylic"]) .explorer {
+    background: var(--acrylic-window-fill, var(--material-window-fill));
   }
 
   /* The user asked for solid surfaces: no window shows the material behind

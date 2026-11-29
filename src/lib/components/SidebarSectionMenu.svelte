@@ -1,11 +1,15 @@
 <!--
   SidebarSectionMenu - backdrop + fixed popup shared by sidebar section-header
   context menus (Bookmarks: restore folders; Recent: item count, #1661).
-  Children render `.section-menu-item` buttons, styled here.
+  Children render `.section-menu-item` buttons, styled here. `position` is the
+  pointer in client coordinates; the mounted menu converts it into this engine's
+  zoomed position:fixed space and clamps to the viewport (#1945).
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { onMount } from "svelte";
   import { windowOverlay } from "$lib/composables/window-overlay";
+  import { fixedMenuPosition, getZoomFactor, probeSingleScaleFixedOffset } from "$lib/domain/zoom";
 
   let { position, onclose, label, children }: {
     position: { x: number; y: number };
@@ -13,6 +17,19 @@
     label?: string;
     children: Snippet;
   } = $props();
+  let menu: HTMLDivElement;
+
+  // Runs before first paint: place the menu from its own rendered size.
+  onMount(() => {
+    const point = fixedMenuPosition(
+      position,
+      { width: window.innerWidth, height: window.innerHeight },
+      { width: menu.offsetWidth, height: menu.offsetHeight },
+      getZoomFactor(), probeSingleScaleFixedOffset(menu),
+    );
+    menu.style.left = `${point.x}px`;
+    menu.style.top = `${point.y}px`;
+  });
 </script>
 
 <div
@@ -23,7 +40,7 @@
   onkeydown={(e) => { if (e.key === 'Escape') onclose(); }}
   role="presentation"
 ></div>
-<div class="section-menu" style="left: {position.x}px; top: {position.y}px;" role="menu" aria-label={label}>
+<div class="section-menu" bind:this={menu} role="menu" aria-label={label}>
   {@render children()}
 </div>
 

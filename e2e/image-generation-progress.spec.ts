@@ -2,9 +2,12 @@ import { test, expect } from "./fixtures";
 import { HOME_URL, waitForEntries } from "./helpers";
 
 test("image generation shows elapsed time and an explicitly estimated progress", async ({ page }) => {
-  await page.clock.install();
+  // Paused after readiness so the elapsed label is exactly what runFor() advances: under a
+  // plain install() real time keeps flowing and slow WebKit runners show "1m 2s" (e2e/CLAUDE.md).
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   await page.goto(HOME_URL);
   await waitForEntries(page);
+  await page.clock.pauseAt(new Date("2026-01-01T00:10:00Z"));
   await page.evaluate(async () => {
     const { jobsStore } = await import("/src/lib/state/jobs.svelte.ts");
     jobsStore.addJob(1234, "parent_edit.png", "Make it daytime", "openai-image", "image");

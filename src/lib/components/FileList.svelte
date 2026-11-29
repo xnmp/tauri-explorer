@@ -342,13 +342,9 @@
 
   function handleBackgroundClick(event: MouseEvent): void {
     if (pluginView || holdingView) return;
-    if (
-      marquee.isBackgroundClick(event.target as HTMLElement) &&
-      !marquee.isDragging &&
-      !marquee.consumeDragEndClick()
-    ) {
-      explorer.clearSelection();
-    }
+    // Short-circuits like the condition it was: only a background click consumes a drag-end click.
+    const background = marquee.isBackgroundClick(event.target as HTMLElement) && !marquee.isDragging;
+    if (background && !marquee.consumeDragEndClick()) explorer.clearSelection();
   }
 
   function handleBackgroundContextMenu(event: MouseEvent): void {
@@ -440,12 +436,9 @@
     if (!dragState.acceptsFileDrag(event.dataTransfer)) return;
 
     const target = event.target as HTMLElement;
-    // Entries and List card surfaces (their folder) own their drops, and so
-    // does a drag's spring-loaded peek for the rows inside it (#1242).
-    if (target.closest("[data-lineage-pending]")) {
-      listDropFeedback.set(false);
-      return;
-    }
+    // Entries, List card surfaces and a drag's spring-loaded peek own their
+    // drops (#1242); a pending lineage output takes none, and clears the highlight.
+    if (target.closest("[data-lineage-pending]")) return listDropFeedback.set(false);
     if (target.closest(".entry-item, .peek-drop-target") || isPeekClaimed(event)) return;
 
     // Suppress highlight when all sources are already in this directory

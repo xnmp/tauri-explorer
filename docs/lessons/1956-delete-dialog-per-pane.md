@@ -11,5 +11,5 @@
 - A window-scoped Modal mounted inside a hidden `.pane-tree.retained` still registers with `modalOwnership` and owns input. `inert` and visibility don't stop that, #1959 made `Modal` and `modalOwnership` respect tab visibility for every dialog.
 - Gating input on a store flag rather than on a mounted surface is the soft-lock pattern again (#584, #585): whenever the flag can be set and the surface not shown, the keyboard dies.
 - Diagnosis tip: if Escape revives shortcuts, an invisible modal owns input.
-- Rename still uses the global `dialogStore.renamingEntry` and matches entries by path, so a retained tab showing the same folder also mounts an inline editor. It doesn't lock input, but it has the same ownership shape.
+- Rename had the same ownership shape (global `dialogStore.renamingEntry` matched by path in every pane); fixed in #1960, which made it pane-owned too (`docs/lessons/1960-rename-per-pane.md`).
 - Regression: `e2e/delete-dialog-retained-tab.spec.ts` (fails before the fix: no visible alertdialog), `tests/state/pane-mutation-dialogs.test.ts` § pane-owned delete confirmation.

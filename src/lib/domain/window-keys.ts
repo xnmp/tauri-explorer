@@ -1,7 +1,7 @@
 import { parseChord } from "./keybinding-parser";
 import type { TerminalCommandId } from "./terminal-keys";
 
-type WindowKey = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">
+export type WindowKey = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">
   & Partial<Pick<KeyboardEvent, "defaultPrevented" | "isComposing" | "keyCode">>;
 
 /** Keys a focused text field keeps under any modifier: caret movement,
@@ -52,6 +52,10 @@ export function isWindowShortcutInField(event: WindowKey): boolean {
 
 export interface WindowKeyContext {
   input: boolean;
+  /** A text field that owns every key while focused, Ctrl/Cmd chords
+   *  included: the inline rename editor (#1960). Window shortcuts there would
+   *  run against a tab or pane the edit is about to leave. */
+  exclusiveField?: boolean;
   nativeButton: boolean;
   fileEntry: boolean;
   trackedMetaHeld: boolean;
@@ -77,7 +81,7 @@ export function isNativeControlActivation(event: WindowKey, context: Pick<Window
  * Surface controls precede ordinary command matching. Terminal applications
  * and modals retain their established ownership boundaries; non-modal text
  * fields keep text input but yield Ctrl/Cmd window shortcuts
- * (`isWindowShortcutInField`). */
+ * (`isWindowShortcutInField`), except an exclusive field, which yields none. */
 export function resolveWindowKey(event: WindowKey, context: WindowKeyContext): WindowKeyAction {
   const primary = event.ctrlKey || event.metaKey;
   // Native controls generate their click after key dispatch. Consuming Enter
@@ -91,6 +95,7 @@ export function resolveWindowKey(event: WindowKey, context: WindowKeyContext): W
     return context.modal ? "pass" : "command";
   }
   if (event.key === "Escape" && context.modal) return "close-dialogs";
+  if (context.input && context.exclusiveField && !context.modal) return "pass";
   const fieldShortcut = context.input && isWindowShortcutInField(event);
   // Configured prefixes and pending suffixes must reach the matcher before
   // Explorer's fallback surface keys. Modal/terminal ownership wins; a field

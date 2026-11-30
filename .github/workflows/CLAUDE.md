@@ -422,6 +422,20 @@ job's cached tauri-cli binary.
 The script runs under macOS's stock bash 3.2 (no `mapfile`). Runbook and
 secret list: `docs/macos-signing.md`.
 
+# Windows signing (#1978)
+
+`release.yml`'s Windows build signs the MSI and NSIS installers through
+SignPath Foundation only when the repository variable `WINDOWS_SIGNING` is 1
+(`scripts/windows-signing.mjs` decides before the build and fails closed on a
+missing setting). SignPath fetches the `windows-unsigned` run artifact, so the
+workflow needs `actions: read`. Every request waits for manual approval in
+SignPath. `scripts/windows-signed-installers.ps1` verifies the result and
+regenerates the updater `.sig` files, which must cover the Authenticode-signed
+bytes. The release notes credit is appended after the updater manifest is
+built. `windows-signing-check.yml` runs the same path manually, by default
+against SignPath's `test-signing` policy, with its own cache key. Runbook:
+`docs/windows-signing.md`.
+
 # Native E2E target cache (ADR 0022)
 
 Per ADR 0022, the native E2E target cache (`e2e-tauri.yml`) is keyed by the

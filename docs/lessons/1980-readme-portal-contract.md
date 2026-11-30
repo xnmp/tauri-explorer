@@ -11,3 +11,10 @@ without changing the tests or the preceding release-channel fix (#1973).
 Any future documentation move should update both the consumer links and their
 documentation contracts together. Run the portal documentation and Windows
 installer tests when changing README installation content.
+
+Re-landed in #1979 the way this lesson asks: the details moved to the root
+`INSTALL.md` (not `docs/`, whose Markdown `turbo.json` excludes from the unit
+cache inputs), and the portal test, the README link and the AUR post-install
+message moved with them in the same change. #1977's own CI skipped the unit
+tier because the PR was docs-only, so a docs move that a test reads is only
+caught after merge; run the two contract tests locally.

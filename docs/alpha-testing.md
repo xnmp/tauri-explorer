@@ -24,7 +24,7 @@ instead of moving. When ownership cannot be proven, Cut refuses the action;
 use Copy there.
 
 The macOS DMG is Apple Silicon only, signed with a Developer ID and notarized,
-so it opens without a workaround; the [README](../README.md#install) has a
+so it opens without a workaround; [INSTALL.md](../INSTALL.md#install) has a
 source-build route for Intel Macs. Windows builds are unsigned and may show a
 SmartScreen warning. There is no automatic updater: check the release page for
 new versions and install them manually.

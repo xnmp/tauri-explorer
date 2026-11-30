@@ -2,10 +2,13 @@
 
 Code-map and lesson conventions are in root `CLAUDE.md` § Documentation.
 
-README install instructions have executable contracts in
-`tests/portal-filechooser-documentation.test.ts` and
-`tests/windows-install-script.test.ts`. Run both when moving onboarding content;
-the portal package's post-install message also directs readers to the README.
+Install instructions have executable contracts:
+`tests/portal-filechooser-documentation.test.ts` (the FileChooser setup in
+`INSTALL.md`, the README's link to it, and the AUR post-install message's
+link) and `tests/windows-install-script.test.ts` (the Windows command in the
+README). Run both when moving onboarding content. Keep install details in the
+root `INSTALL.md`: `turbo.json` excludes `docs/*.md` from `ci:unit` inputs, so
+a test reading a file there would be served stale cached results.
 
 ## Architecture passes (`architecture-pressure.md`)
 

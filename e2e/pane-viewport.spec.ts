@@ -374,3 +374,49 @@ for (const zoomLevel of [100, 130]) {
     }
   });
 }
+
+// #1983: in a layout that overflows the window, a pane activated by a pointer
+// press is already on screen under the pointer. Revealing it would scroll the
+// workspace and slide the clicked pane away. Keyboard focus still reveals.
+for (const target of ["entry", "background"] as const) {
+  test(`clicking a partly visible pane's ${target} does not scroll an overflowing workspace`, async ({ page }) => {
+    await page.setViewportSize({ width: 620, height: 600 });
+    await restore(page, 3);
+    const container = page.locator(".pane-container");
+    const scroll = () => container.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+    const overflow = await container.evaluate(element => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeGreaterThan(40);
+    // The restored active pane is the right one: it was revealed.
+    await expect.poll(async () => (await scroll()).left).toBeGreaterThan(0);
+    const before = await scroll();
+
+    // The left column's top pane is cut off at the workspace's left edge.
+    const pane = page.locator('.explorer-pane[data-pane-id="viewport-0"]');
+    const box = (await pane.boundingBox())!;
+    const port = (await container.boundingBox())!;
+    const visibleLeft = Math.max(box.x, port.x);
+    expect(visibleLeft).toBeGreaterThan(box.x + 10);
+    if (target === "entry") {
+      const entry = pane.locator('.entry-item[data-path="/home/user/Documents/notes.md"]');
+      const entryBox = (await entry.boundingBox())!;
+      const x = Math.max(entryBox.x, visibleLeft) + 8;
+      await page.mouse.click(Math.min(x, entryBox.x + entryBox.width - 4), entryBox.y + entryBox.height / 2);
+      await expect(entry).toHaveClass(/selected/);
+    } else {
+      await page.mouse.click(visibleLeft + 8, box.y + box.height - 12);
+    }
+    await expect(pane).toHaveClass(/active/);
+    // Reveal runs a frame after activation; give it time to (not) happen.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.waitForTimeout(300);
+    expect(await scroll()).toEqual(before);
+    if (target === "entry") await page.screenshot({ path: "screenshots/fix/pane-click-reveal-scroll/clicked-pane-stays-put.png" });
+
+    // Keyboard activation of a cut-off pane still reveals it.
+    await page.keyboard.press("Alt+Quote");
+    await expect(page.locator('.explorer-pane[data-pane-id="viewport-2"]')).toHaveClass(/active/);
+    await page.keyboard.press("Alt+l");
+    await expect(pane).toHaveClass(/active/);
+    await expect.poll(async () => (await scroll()).left).toBe(0);
+  });
+}

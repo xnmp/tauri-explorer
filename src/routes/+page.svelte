@@ -9,13 +9,14 @@
   import { startWindowSession } from "$lib/state/window-session";
   import { loadE2EHooks } from "$lib/api/e2e-hooks";
   import { settingsStore } from "$lib/state/settings.svelte";
-  import { windowMaterial } from "$lib/state/window-translucency.svelte";
+  import { syncOpaqueBackground, windowMaterial } from "$lib/state/window-translucency.svelte";
   import { vibrancyCoverageVariables } from "$lib/domain/vibrancy-opacity";
   import { layoutStore } from "$lib/state/layout.svelte";
   import { themeStore } from "$lib/state/theme.svelte";
   import { applyAcrylicCompensation, clearAcrylicCompensation } from "$lib/state/acrylic-compensation";
   import "$lib/layouts/floating-islands.css";
   import "$lib/layouts/default.css";
+  import "$lib/layouts/window-surfaces.css";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { resolveLaunchHomePath } from "$lib/state/window-title.svelte";
   import { markStartup, reportStartupReady } from "$lib/state/startup-timing";
@@ -140,8 +141,9 @@
     else root.removeAttribute("data-material");
     // app.html paints the cached opaque theme background inline before boot.
     // It skips a window whose creator named its material; a page that had to
-    // infer it (the browser build) clears it here.
-    if (material) root.style.removeProperty("background");
+    // infer it (the browser build) clears it here, and gets it back if the
+    // material goes again (only the site demo's can).
+    syncOpaqueBackground(root.style, material !== null);
     const vars = vibrancyCoverageVariables(settingsStore.translucencyOpacity);
     for (const [name, value] of Object.entries(vars)) {
       if (material) root.style.setProperty(name, value);
@@ -429,6 +431,14 @@
     --z-toast: 1400;          /* notifications — topmost */
   }
 
+  /* Under a window material the flat layout's window body is bare: its
+     surfaces paint the window (layouts/window-surfaces.css, #1789). */
+  @supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
+    :global(:root[data-material][data-layout-base="default"]) .explorer {
+      background: var(--layout-app-surface, transparent);
+    }
+  }
+
   /* Window frame styling for transparent decorationless window */
   :global(html) {
     background: transparent;
@@ -686,9 +696,12 @@
   }
 
   /* The user asked for solid surfaces: no window shows the material behind
-     the app. Floating Islands also solidifies its islands (its own rule). */
+     the app. Floating Islands also solidifies its islands (its own rule).
+     The flat layouts' transparent window body above outranks the plain
+     selector, so it is listed too (#1789 review). */
   @media (prefers-reduced-transparency: reduce) {
-    :global([data-material]) .explorer {
+    :global([data-material]) .explorer,
+    :global(:root[data-material][data-layout-base="default"]) .explorer {
       background: var(--background-solid);
     }
   }

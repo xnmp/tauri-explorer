@@ -64,7 +64,8 @@
 //      suite runs against mock-invoke, never Rust; e2e-tauri covers the real
 //      backend), tests/, evidence/, docs, screenshots, scripts, .claude,
 //      e2e-tauri, .github, packaging, e2e-load and e2e-sweep (their own
-//      configs), Nix and editor files.
+//      configs), Nix and editor files, the root install scripts
+//      (arch_install.sh, mac_install.sh) and website/ (#1974).
 //   6. Changes to CI selection itself (ci.yml, e2e-shards.mjs,
 //      e2e-affected.mjs, test-selection.mjs, version-only.mjs) or the
 //      test-result cache wiring (turbo.json, test-cache.mjs, ci-test-e2e.sh) -> ALL.
@@ -315,6 +316,13 @@ export function classify(changed, map, specs, devServerInputs = new Set(), { str
     f === "playwright.load.config.ts" ||
     f === "playwright.sweep.config.ts" ||
     f === "PKGBUILD" ||
+    // Root install scripts and the marketing site (with its report relay):
+    // no spec, Playwright config, dev server or e2e build loads them, and
+    // turbo.json's ci:e2e inputs already exclude website/ (#1974). A spec
+    // that names one is still selected by the scan above.
+    f === "arch_install.sh" ||
+    f === "mac_install.sh" ||
+    f.startsWith("website/") ||
     /^flake\.(nix|lock)$/.test(f) ||
     /(^|\/)(README|CHANGELOG)\.md$/i.test(f) ||
     f.endsWith(".md");

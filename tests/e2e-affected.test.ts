@@ -62,6 +62,15 @@ describe("classify", () => {
     ).toEqual([]);
   });
 
+  // #1974: no spec, Playwright config, dev server or e2e build loads them.
+  it.each(["arch_install.sh", "mac_install.sh", "website/fixture-only.js", "website/api/report.js"])(
+    "ignores %s in every mode",
+    (file) => {
+      expect(select([file])).toEqual([]);
+      expect(select([file], new Set(), true)).toEqual([]);
+    },
+  );
+
   it("selects a changed spec and the specs of a changed source file's cluster", () => {
     expect(select([SPEC, "src/lib/components/QuickOpen.svelte"])).toEqual([SPEC, "e2e/quick-open.spec.ts"].sort());
   });
@@ -103,7 +112,7 @@ describe("classify", () => {
     ["the test-result cache config", "turbo.json"],
     ["the test-result cache wrapper", "scripts/test-cache.mjs"],
     ["the cached browser-shard runner", "scripts/ci-test-e2e.sh"],
-    ["an unknown top-level file", "website/api/report.js"],
+    ["an unknown top-level file", "deploy/unknown.js"],
   ])("runs everything for %s", (_label, file) => {
     expect(select([SPEC, file])).toBe("ALL");
   });

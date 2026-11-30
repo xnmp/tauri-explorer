@@ -145,7 +145,7 @@ export function parseArgs(argv) {
  * Run a selector against the git diff and print its Selection as JSON. Any
  * failure, including in git or the selector itself, prints a full run.
  * @param {string} tier label for diagnostics
- * @param {(changed: string[], maxFiles: number, context: { versionOnly: boolean }) => Selection} select
+ * @param {(changed: string[], maxFiles: number, context: { versionOnly: boolean, read: import("./version-only.mjs").BlobReader }) => Selection} select
  */
 export function runCli(tier, select) {
   /** @type {Selection} */
@@ -153,7 +153,8 @@ export function runCli(tier, select) {
   try {
     const { base, head, maxFiles } = parseArgs(process.argv.slice(2));
     const changed = gitChangedFiles(base, head);
-    result = select(changed, maxFiles, { versionOnly: versionOnlyChange(changed, gitBlobReader(base, head)) });
+    const read = gitBlobReader(base, head);
+    result = select(changed, maxFiles, { versionOnly: versionOnlyChange(changed, read), read });
   } catch (e) {
     const message = e instanceof Error ? e.message.split("\n")[0] : String(e);
     process.stderr.write(`[${tier}] selection failed: ${message}\n`);

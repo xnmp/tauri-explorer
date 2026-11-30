@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { crateGraph, loadRustSources, selectRust } from "../scripts/rust-affected.mjs";
+import { commentOnlyEdit, crateGraph, lineStartsInCode, loadRustSources, selectRust } from "../scripts/rust-affected.mjs";
 
 // The shape `cargo metadata --format-version 1` prints, reduced to the fields
 // the selector reads. `helper` is a second workspace member nothing depends on,
@@ -123,6 +124,160 @@ describe("selectRust", () => {
     expect(() =>
       selectRust(["src-tauri/src/lib.rs"], sources, { maxFiles: 50, metadata: () => { throw new Error("offline"); } }),
     ).toThrow("offline");
+  });
+});
+
+// #1974: comment-only Rust edits select nothing; anything the proof cannot
+// place keeps the crate selected.
+const BASE = [
+  "//! Module docs: the old wording.",
+  "//! Second line.",
+  "",
+  "use std::fmt;",
+  "",
+  "/// Adds one.",
+  "///",
+  "/// ```",
+  "/// assert_eq!(add_one(1), 2);",
+  "/// ```",
+  "pub fn add_one(x: u32) -> u32 {",
+  "    // Plain comment.",
+  "    x + 1 // trailing",
+  "}",
+  "",
+  "/// Steps:",
+  "/// - first",
+  "///   continued",
+  "pub fn steps() {}",
+  "",
+  'const URL: &str = "https://example.test/a";',
+  "const MULTI: &str = \"line one",
+  "// not a comment, string content",
+  '";',
+  'const RAW: &str = r#"start',
+  "// raw content",
+  "\"# still raw",
+  '"#;',
+  "const Q: char = '\"';",
+  "fn lifetimes<'a>(s: &'a str) -> &'a str { s }",
+  "/* block",
+  "   comment */",
+  "",
+].join("\n");
+
+const edit = (from: string, to: string) => {
+  if (!BASE.includes(from)) throw new Error(`fixture lacks ${from}`);
+  return BASE.replace(from, to);
+};
+
+describe("commentOnlyEdit", () => {
+  it("lexes every Rust file in the repository", () => {
+    const files = execFileSync("git", ["ls-files", "src-tauri/*.rs"], { encoding: "utf8" }).split("\n").filter(Boolean);
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(lineStartsInCode(readFileSync(f, "utf8")), f).not.toBeNull();
+  });
+
+  it("marks lines inside strings, raw strings and block comments as not starting in code", () => {
+    const lines = BASE.split("\n");
+    const starts = lineStartsInCode(BASE) ?? [];
+    expect(starts[lines.indexOf("// not a comment, string content")]).toBe(false);
+    expect(starts[lines.indexOf("// raw content")]).toBe(false);
+    expect(starts[lines.indexOf("   comment */")]).toBe(false);
+    expect(starts[lines.indexOf("fn lifetimes<'a>(s: &'a str) -> &'a str { s }")]).toBe(true);
+    expect(starts[lines.indexOf("    // Plain comment.")]).toBe(true);
+  });
+
+  it.each([
+    ["`//!` module prose", "//! Module docs: the old wording.", "//! Module docs: the new wording (#1974)."],
+    ["`///` item prose", "/// Adds one.", "/// Adds one to `x`."],
+    ["a plain `//` comment", "    // Plain comment.", "    // Plain comment, reworded."],
+    ["an extra line in a comment chunk", "//! Second line.", "//! Second line.\n//! Third line."],
+  ])("proves %s inert", (_label, from, to) => {
+    expect(commentOnlyEdit(BASE, edit(from, to))).toBeNull();
+  });
+
+  it.each([
+    ["a code change", "x + 1 // trailing", "x + 2 // trailing", "changes code"],
+    ["a trailing comment on a code line", "x + 1 // trailing", "x + 1 // reworded", "changes code"],
+    ["`//` inside a string literal", "// not a comment, string content", "// edited string content", "changes code"],
+    ["`//` inside a raw string spanning the hunk", "// raw content", "// edited raw content", "changes code"],
+    ["a block comment", "   comment */", "   edited */", "changes code"],
+    ["a block comment opening", "use std::fmt;", "/* new */\nuse std::fmt;", "changes code"],
+    ["a doctest", "/// assert_eq!(add_one(1), 2);", "/// assert_eq!(add_one(1), 3);", "fenced code block"],
+    ["a new fence", "/// Adds one.", "/// Adds one.\n/// ```", "Markdown structure"],
+    ["a new comment where none was", "use std::fmt;", "// New.\nuse std::fmt;", "adds, removes or retypes"],
+    ["a removed comment", "    // Plain comment.\n", "", "adds, removes or retypes"],
+    ["a plain comment turned into a doc comment", "    // Plain comment.", "    /// Plain comment.", "adds, removes or retypes"],
+    ["an added blank line", "//! Second line.", "//! Second line.\n", "adds, removes or retypes"],
+    ["a re-indented comment", "    // Plain comment.", "  // Plain comment.", "re-indented"],
+    ["trailing whitespace", "/// Adds one.", "/// Adds one. ", "trailing whitespace"],
+    ["a tab", "/// Adds one.", "/// Adds\tone.", "tab"],
+    ["a `////` comment", "    // Plain comment.", "    //// Plain comment.", "four_forward_slashes"],
+    ["a `///!` comment", "/// Adds one.", "///! Adds one.", "suspicious_doc_comments"],
+    ["a heading", "/// Adds one.", "/// # Panics", "Markdown structure"],
+    ["a list item", "/// Adds one.", "/// - Adds one.", "Markdown structure"],
+    ["a lazy list continuation", "///   continued", "/// continued lazily", "inside a Markdown list"],
+    ["a removed blank doc line", "/// Adds one.\n///\n", "/// Adds one.\n", "removes a blank doc line"],
+    ["an unterminated string", "/* block", '"/* block', "does not lex"],
+  ])("keeps the crate selected for %s", (_label, from, to, reason) => {
+    expect(commentOnlyEdit(BASE, edit(from, to))).toMatch(reason);
+  });
+
+  it("keeps the crate selected for doc prose in a file deriving a doc-reading macro", () => {
+    const base = "/// Old help.\n#[derive(Parser)]\nstruct Cli {}\n";
+    expect(commentOnlyEdit(base, base.replace("Old", "New"))).toMatch("doc-reading macro");
+  });
+
+  it("rejects an emptied doc run", () => {
+    const base = "/// One.\nfn a() {}\n";
+    expect(commentOnlyEdit(base, "///\nfn a() {}\n")).toMatch("becomes empty");
+  });
+});
+
+describe("selectRust with the comment-only proof", () => {
+  const blobs = (files: Record<string, [string | null, string | null]>) =>
+    (side: "base" | "head", path: string) => files[path]?.[side === "base" ? 0 : 1] ?? null;
+
+  it("selects nothing for a comment-only .rs edit, without cargo metadata", () => {
+    const load = vi.fn(() => metadata);
+    const read = blobs({ "src-tauri/src/a.rs": [BASE, edit("/// Adds one.", "/// Adds one to it.")] });
+    const result = selectRust(["src-tauri/src/a.rs", "docs/x.md"], sources, { maxFiles: 50, metadata: load, root: ROOT, read });
+    expect(result.mode).toBe("none");
+    expect(result.reason).toContain("comment-only: src-tauri/src/a.rs");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a code edit", [BASE, edit("x + 1", "x + 2")]],
+    ["a new file", [null, BASE]],
+    ["a deleted file", [BASE, null]],
+  ] as [string, [string | null, string | null]][])("tests the crate for %s", (_label, pair) => {
+    const read = blobs({ "src-tauri/src/a.rs": pair });
+    const result = selectRust(["src-tauri/src/a.rs"], sources, { maxFiles: 50, metadata: () => metadata, root: ROOT, read });
+    expect(result).toMatchObject({ mode: "selected", items: ["tauri-explorer"] });
+  });
+
+  it("tests the crate for a comment edit to a file a Rust source reads as text", () => {
+    const read = blobs({ "src-tauri/src/a.rs": [BASE, edit("/// Adds one.", "/// Adds one to it.")] });
+    const withInclude = [...sources, { rel: "src-tauri/src/b.rs", content: 'include_str!("a.rs")' }];
+    const result = selectRust(["src-tauri/src/a.rs"], withInclude, { maxFiles: 50, metadata: () => metadata, root: ROOT, read });
+    expect(result.mode).toBe("selected");
+  });
+
+  it("replays #1973 (b42448e6): its //! rewording of update_check.rs selects nothing", () => {
+    let out: string;
+    try {
+      out = execFileSync("node", ["scripts/rust-affected.mjs", "--json", "--max-files", "50", "b42448e6^1", "b42448e6"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      return; // a shallow clone without the commit
+    }
+    const result = JSON.parse(out);
+    if (result.reason === "selection failed") return;
+    expect(result.mode).toBe("none");
+    expect(result.reason).toContain("comment-only: src-tauri/src/update_check.rs");
   });
 });
 

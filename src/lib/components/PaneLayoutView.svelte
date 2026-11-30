@@ -102,6 +102,8 @@
     display: flex;
     min-width: 0;
     min-height: 0;
+    /* Set only under a window material (routes/+page.svelte, #1789). */
+    background: var(--pane-frame-surface, transparent);
   }
 
   .pane-restoring {
@@ -179,6 +181,9 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    /* Bare window between the panes: transparent, except under a window
+       material in the flat layouts, where it is the faded window base. */
+    background: var(--split-divider-surface, transparent);
   }
 
   .pane-divider:focus-visible {

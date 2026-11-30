@@ -349,7 +349,8 @@
        from the list's edges; the header text shifts with it so the columns
        stay aligned. Unset, rows run edge to edge. */
     padding: 6px calc(16px + var(--layout-row-inset, 0px));
-    background: var(--layout-chrome-surface, var(--background-solid));
+    /* --background-solid, or nothing under a window material (#1789). */
+    background: var(--layout-chrome-surface, var(--column-header-surface));
     border-bottom: 1px solid var(--layout-hairline, var(--divider));
     position: sticky;
     top: 0;

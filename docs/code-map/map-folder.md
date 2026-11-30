@@ -11,6 +11,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `arch_install.sh`, `PKGBUILD` — Arch source installation: early sudo authentication, checkout installation lock, isolated makepkg staging, locked dependency preparation, verified local frontend reuse and unchanged native release compilation; after installing, per-user copies that shadow `/usr` are moved aside so the package is the only install. `--rebuild` forces frontend regeneration; ordinary makepkg builds remain fresh. `--build-only` / `--install-only` split the build (recorded with its source identity in `.arch-build/package-source`) from the sudo install.
 - `scripts/check-file-size.mjs`, `scripts/file-size-allowlist.json` — frontend file-size ratchet run by `bun run lint:arch` (#1372): `src/` `.ts`/`.js`/`.mjs`/`.svelte` files stay at or below 800 lines; pre-existing larger files are allowlisted at their line count, may shrink but never grow, and an entry fails once its file is at or below the limit or gone.
 - `scripts/build-arch-frontend.mjs` — content- and environment-verified local frontend build receipt; hashes source/config/dependencies/tool versions and output, locks builders through completion, and never publishes interrupted/changed-input builds.
+- `scripts/demo-serve.ts` — `bun run demo:serve`: serves the website-rehaul mocks at `/` and `build-demo/` (`bun run build:demo`) at `/app/` on port 1455.
+- `scripts/build-demo.mjs` — `bun run build:demo`: builds the site demo into `build-demo.next/` (`SITE_DEMO_OUT`, read by `svelte.config.js`), carries the previous build's `_app/immutable/` files over for 7 days so pages already open keep loading their lazy chunks, then swaps it into `build-demo/` (#1789). Contracts in `tests/build-demo.test.ts`.
+- `scripts/build-site.ts` — `bun scripts/build-site.ts <out-dir>`: assembles the deployable marketing site (the Workshop as `/`, `build-demo/` as `/app/`, the report relay as `/api/`) under `<out-dir>/website` for a Vercel deploy from `<out-dir>` (#1789). Mirrors the URL layout of `demo-serve.ts`.
 - `tests/arch-frontend-build.test.ts`, `tests/arch-install-script.test.ts` — frontend reuse/invalidation/failure/concurrency outcomes and the actual PKGBUILD preparation/native-build contract without package installation.
 - `windows_install.ps1` — Windows PowerShell source installer: validates Git/Rust/Bun and the VC toolchain, uses an existing checkout or temporary HTTPS clone, builds the MSI, invokes elevated `msiexec`, reports reboot-required success, and cleans temporary clones. Governed by `docs/adr/0003-windows-installer-trust-boundary.md`.
 - `tests/windows-install-script.test.ts` — README and Windows-only invocation seam for `windows_install.ps1`; mocks prerequisite, source-build, clone, and MSI outcomes (including reboot-required `3010`) without installing software.
@@ -20,6 +23,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `+page.svelte` — app root. Global keyboard shortcuts, store init, layout composition (TitleBar > toolbar > Sidebar + PaneContainer > StatusBar), overlay dialogs. Open for global shortcut wiring / top-level layout.
 - `+layout.ts` — SvelteKit adapter-static SPA config (prerender/ssr flags). Rarely touched.
 - `src/hooks.client.ts` — SPA client entry; installs global crash/error handlers before the app mounts (catches early init errors).
+  In the site-demo build (`VITE_SITE_DEMO=1`, `bun run build:demo`) its awaited `init` runs `state/site-demo-boot.ts` before any route loads; the constant gate drops all demo code from the release bundle.
 - `src/app.d.ts` — ambient type augmentation: adds `autocorrect` to `svelte/elements` `HTMLTextareaAttributes` (Svelte types it only for `<input>`); guarded by `tests/text-input-autocorrect.test.ts` (#1726).
 
 ## src/lib/components/ — Svelte 5 UI. Views, dialogs, panels, item chrome.
@@ -72,7 +76,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `FileIcon.svelte` — shared Material/Classic/Minimal/Catppuccin dispatch; optional pack override supplies stable picker previews across every file view.
 - `MaterialFileIcon.svelte`, `CatppuccinFileIcon.svelte` — pack-specific SVG artwork using the shared file identity/category descriptor and existing tint tokens; Catppuccin uses vendored CSS-variable SVGs and light/dark palettes.
 - `FolderIcon.svelte`, `FolderDecoration.svelte` — shared folder silhouettes and link/repository decoration, including outlined packs and photo-folder previews; repository folders are Git-tinted with a pack-styled branch glyph on the folder body (`repositoryFolderStyle` / `repositoryEmblem`), never in the bottom-right peek-caret corner (#1477, #1490).
-- `icons/icon-theme-options.ts` — lazy dialog labels and descriptions for icon pack choices.
 - `icons/large-file-art.svelte.ts`, `icons/LargeFileArt.svelte` — large (Tiles) built-in file artwork (#1532): the startup seam lazily loads the renderer (Tiles view loaders await it), which draws each glyph twice — a static offset black copy as its shadow — instead of a per-frame CSS `filter: drop-shadow`.
 - `icons/special-folder-icons.svelte.ts`, `icons/SpecialFolderArt.svelte` — special folder icons (#1491): the startup seam lazily loads the renderer, which draws each pack's kind badge (from `domain/special-folders.ts`) in the bottom-left corner of the unchanged FolderIcon/CatppuccinFileIcon folder (#1527); original glyph art lives in `icons/folder-glyphs/` (sprite `icons/folder-glyphs-sprite.svg`), Catppuccin's in `icons/catppuccin/folder-*.svg`.
 - `NamedFolderIcon.svelte` — folder icon for surfaces that know a folder only by name (tab bar, sidebar bookmark/recent rows): a special name (`specialFolderIconEntry`, via the lazy seam) draws through FileIcon in the active pack, otherwise the host's own art (#1499).
@@ -348,7 +351,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `window-title.svelte.ts` — resolves launch-home context and keeps the native OS title synchronized with the active pane directory.
 - `window-close.ts` — owns synchronous close admission, native close requests, terminal destruction and failure recovery.
 - `window-chrome.ts` — owns native maximize-state observation, resize query coalescing, and late listener/read retirement.
-- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own, fixed once its settings load; drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
+- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own, fixed once its settings load (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
 - `acrylic-compensation.ts` — resolves the window body and island fills through a probe and sets the compensated `--acrylic-*-fill` colours on an acrylic window (#1966); driven by the material effect in `routes/+page.svelte`.
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
@@ -384,6 +387,13 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `layout-controller.svelte.ts` — lazy layout-theme half (#1306): lists `layouts/`, resolves/falls back with one notice, loads the lazy built-in sheets (Hairline Ledger, Soft Cards) and, when `compact` is on, the compact density sheet after them (#1878), detects rule-less user CSS, generation-guards concurrent applications; used by the settings UI and layout picker.
 - `config-watch.ts` — applies `config-file-changed` to the settings/theme stores; `handleConfigFileChanged` is the routing seam (#599).
 - `terminal.svelte.ts` — embedded terminal panel state (#139).
+- `site-demo-boot.ts` — site-demo build only: separate in-memory local/session storage, `hello`/`init` handshake with a same-origin parent (timeout → built-in fixtures), seeds the `domain/demo-boot.ts` plan, installs the fixture world (failing closed to the built-in fixtures) and demo shell, starts the bridge with the boot report.
+- `site-demo-bridge.svelte.ts` — site-demo host bridge: same-origin postMessage requests (settings, keybindings, commands, navigation, panels, custom theme, readFile, focusApp) and store-derived events (`ready`, `appearance`, `settings`, `panels`, `navigate`, `select`, `fs-change`, `overlay`, `open-external`, `window-control`, `window-drag`). Protocol doc: `screenshots/design/website-rehaul/overhaul/bridge/README.md`.
+- `site-demo-bridge-seams.ts` — the bridge's pure decisions: focusApp's target order, change-only `appearance` emission, `window-control` forwarding, the `overlay` event's `kind`.
+- `site-demo-window-drag.ts` — site demo: pointer drags on the title bar's drag region (`titlebar.startsWindowDrag`) become `window-drag` bridge events for the host's window; installed only by the bridge.
+- `site-demo-tap-open.ts` — site demo: the host's touch layout (`setTouchLayout`): a single tap opens a row through its double-click path, text fields ≥16px, no keyboard-cursor ring on rows; installed only by the bridge.
+- `site-demo-catalog.ts` — site-demo catalog (themes with probed colours, layouts, icon themes, commands with keybindings) and the panel ↔ setting/command map.
+- `site-demo-terminal.ts` — site-demo shell behind the mock PTY: `ShellFs` over the mock filesystem, mutations through mock commands, panes refreshed via `directoryChanged`.
 - `jobs.svelte.ts` — background jobs store (Ctrl+J); `retryJob` runs a failed job's `retry` once, then drops the entry or keeps it with the new error; a retrying entry is active (`isJobActive`: not dismissable or cleared); `dropRetries(owner)` for retired plugins.
 - `toast.svelte.ts` — toast notification store.
 - `rename-suggestion.svelte.ts` — inline-rename autocomplete providers (#215).
@@ -428,13 +438,14 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `mock-invoke.ts` — mock backend core for browser/E2E (no Tauri): merges the command-family tables and applies the copy/move session and history receipts. Lazily imported by `common.ts` outside Tauri. Open when E2E data wrong, then follow the command's family module.
 - `mock-dispatch.ts` — raw mock dispatch: the installed command table, invocation counting, injected failures and latency; family modules re-enter through `invokeMockCommand` here (keeps the graph acyclic).
 - `mock-files.ts` — mock filesystem family: listings (incl. synthetic `/perf` dirs), create/rename/delete, Trash, archives, file history, ordered copy/move session.
+- `mock-file-texts.ts` — mock text written through the mock (`mockWrittenFiles`) and the move of a file's text into/out of the Trash with its entry.
 - `mock-file-recovery.ts` — mock File Recovery family: retained-destination records, budget and subscription snapshots.
 - `mock-preview.ts` — mock preview/media family: thumbnails, image/PDF/video previews, image crop, folder previews, media metadata.
 - `mock-git-state.ts` — shared mock Git repository state: working tree, hunks, commit graph, refs, synthetic load-test repos.
 - `mock-git.ts` — mock Git working-tree family: status, stage/discard, commit, diffs, aborts, watching, cancellable fetch/pull.
 - `mock-git-history.ts` — mock Git history family: log, refs, branches/tags, checkout/merge/rebase/reset, undo, PR/CI.
 - `mock-clipboard.ts` — mock OS clipboard family: published file list, cut leases, report attachments.
-- `mock-search.ts` — mock search family: Quick Open, streaming name search, content search.
+- `mock-search.ts` — mock search family: Quick Open, streaming name search, content search; like the native walkers, skips dot-named entries below the root.
 - `mock-ai.ts` — mock AI and plugin-job family: operations, connections, presentation, generation jobs.
 - `mock-system.ts` — mock app/system family: drives, startup/crash diagnostics, updates, warm windows, terminals, config, plugins, themes.
 - `mock-control.ts` — single typed control surface (`MockControl`, `getMockControl()`) e2e specs/tests use to set fixture overrides, failure/latency injection, and call mock-invoke's test hooks, replacing ad hoc `globalThis.__mockXxx` globals; also `MOCK_LOCAL_KEYS`, the named localStorage flag keys mock-invoke reads/writes (#869).
@@ -451,6 +462,12 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `layouts.ts` — `list_user_layouts` / `ensure_layouts_dir` IPC for user layout themes (#1306).
 - `os-clipboard.ts` — native file clipboard publish/snapshot/CAS IPC plus text and image helpers.
 - `terminal.ts` — embedded terminal spawn/write/resize IPC (#139).
+  Terminal output/exit/cwd events go through `listenTerminal`: Tauri events natively, `mock-terminal.ts` in the browser.
+- `mock-terminal.ts` — mock PTY: terminal commands with seq-ordered input admission and an in-memory output/exit/cwd event channel; an installed backend (the site demo's shell) answers, otherwise the terminal stays silent.
+- `mock-git-fixture.ts` — fixture repositories for the mock backend: wraps the command table so git commands under an installed fixture repo answer from its commits/diffs plus a live HEAD/index over the mock filesystem (status, diff, stage/unstage, hunk patches, discard, commit, ignore, trash untracked; fs changes inside a repo emit watcher git changes); other mutations refused; everything else falls through to the built-in repo.
+- `mock-world.ts` — installs a converted fixture world into the mock backend (listings, text, trash, home, drives, repos; clears File Recovery records) and per-file media hooks that follow renames/moves/copies; `uninstall()` restores everything it replaced.
+- `mock-fs-changes.ts` — the mock filesystem's change feed: every mock mutation (commands, copy/move sessions, undo/redo) publishes `{op, path, from?}` once; observers run isolated and never change an outcome.
+- `mock-world-media.ts` — fetch-once media loader for fixture assets: downscaled JPEG thumbnails, data URLs and bytes; failures are not cached.
 - `activate.ts` — resolve what double-click/Enter activation targets.
 - `ai-organize.ts` — AI "where does this file belong" IPC (#158).
 - `ai-rename.ts` — AI rename suggestion IPC (#145).
@@ -462,6 +479,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `open.ts` — open files in the default/chosen app, image viewer (with siblings), or a terminal.
 - `trash.ts` — `list_trash` / `restore_trash_items` IPC for the in-app Trash; restore is a native mutation reply keyed by opaque entry IDs.
 - `system.ts` — OS/window-shell plumbing: picker response, native window theme, ffmpeg path. Not filesystem.
+- `window-controls.ts` — title-bar button routing (`windowControlRoute`): the site demo hands every button to its host (`MockControl.windowControl`); elsewhere close runs `requestWindowClose`, minimize/maximize act on the native window.
 
 ## src/lib/composables/ — reusable behavior modules (`.svelte.ts` = runes-aware).
 
@@ -678,6 +696,17 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `raf-coalesce.ts` — coalesce high-freq value streams via rAF.
 - `scroll-jank-monitor.ts` — pure rAF-gap sampler (rAF/cancel injected) reporting long-frame counts for scroll-jank diagnostics; wired into `TilesView.svelte` (#593).
 - `theme-from-palette.ts` — build theme from extracted image palette (#203); text tokens solved in OKLCH for WCAG AA on every composited surface (#791).
+- `icon-theme-options.ts` — icon pack choices with labels and descriptions (`ICON_THEMES`), imported lazily by the settings/picker dialogs and the site-demo catalog.
+- `demo-boot.ts` — site demo: the total boot plan from a host `init` (world, storage seed incl. bookmarks and hidden system folders, launch path, `{fixture, error, warnings}` report); never throws, falls back to the built-in fixtures.
+- `demo-fixture.ts` — site demo: converts a `TX_FS` fixture into the mock world (listings, text, media, trash, users, drives, bookmarks, repos); never throws, bounded, warns on malformed input.
+- `demo-fixture-values.ts` — fixture value parsing: sizes, dates (absolute, year-less, relative), durations, pixel sizes, asset URLs.
+- `demo-fixture-git.ts` — fixture repositories: commit/ref/diff conversion with stable OIDs, paged log queries with branch/file filters, comparisons, merge base.
+- `demo-repo-worktree.ts` — fixture repositories' three trees (HEAD, index, working tree): status, stage/unstage, discard, commit/amend, git-format unified diffs, hunk patch apply, `.gitignore` subset.
+- `demo-protocol.ts` — site demo bridge protocol v1: message parsing, custom theme CSS, open-external kinds, `fs-change` derivation.
+- `demo-window-drag.ts` — site demo: pure title-bar drag gesture (press, 4px threshold, start/move/end in screen coordinates, one pointer, malformed points dropped) behind `window-drag`.
+- `demo-tap-open.ts` — site demo: pure tap recogniser (touch/pen primary press, <10px travel, ≤500ms, second finger or cancel aborts) behind the touch layout's tap-to-open.
+- `demo-shell.ts` — site demo in-memory shell session: line parsing, editing, history, Tab completion, typeahead while busy.
+- `demo-shell-commands.ts` — the demo shell's commands (ls, cd, cat, grep, find, tree, mkdir, mv, cp, rm, git log/status, …) over a narrow `ShellFs` port.
 - `ai-rename.ts` — pure AI-rename suggestion logic (#145).
 - `ai-column.ts` — AI-generated Details columns (#1886): column key/label/validation, the one-job-per-folder agent prompt (names as a JSON array, ≤400, within 48 KiB; read-only, read only needed files), tolerant name-keyed reply parsing, bounded per-column value cache keyed by path + size + mtime (folder drop for refresh).
 - `terminal-command.ts` — shell command construction/quoting for terminal.
@@ -748,6 +777,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `floating-islands.css` — Floating Islands, bundled in startup CSS and scoped to `[data-layout-base="floating-islands"]`.
 - `default.css` — Default (#1856), bundled in startup CSS and scoped to its base: one surface for tab, sidebar, toolbar and list; colours the shared tab seam layers (strip shade with the tab's hole, one outline, square corners, no shadow); rules the sidebar off from the pane (#1879).
+- `window-surfaces.css` — every layout's window surfaces as custom properties (`--*-fill` / `--*-surface`, `--pane-frame-surface`, `--split-divider-surface`) and how a window material collapses stacked chrome into one surface, plus the flat Default layout's opaque-composited fills under a material (#1789); bundled in startup CSS. The `.explorer` body rule it pairs with stays scoped in `routes/+page.svelte`.
 - `hairline-ledger.css` — Hairline Ledger, lazy `?inline` sheet injected like a user layout; colours the shared tab seam square, on its paper (#1871); chrome in its monospace, names in the theme face (#1879).
 - `compact-density.css` — compact density (#1878, formerly the Compact layout #1548): `:root[data-density="compact"]` rules injected after every layout sheet; shorter title bar, tabs, toolbar, status bar, header, sidebar entries, 22px Details rows and tighter List entries, tunable per layout with `--layout-compact-*`; lazy `?inline` sheet.
 - `soft-cards.css` — Soft Cards (#1548): opaque bordered cards, no shadows, 6px gaps, flat arrangement; lazy `?inline` sheet.
@@ -1132,6 +1162,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `scripts/impact-select.mjs` — pure coverage selection: per hunk the tests that entered the innermost enclosing function (method-level TIA), else every loader of the file; comment/type-only and new-import-binding proofs, import removal/reorder → file level, zero-coverage fallback, drift union (`withDrift`).
 - `.github/workflows/e2e-impact-map.yml` — nightly backstop to the dev-push impact map ci.yml's `frontend` gate merges (#1386, #1802): full Chromium run with `E2E_COVERAGE=1 ALL_VIEW_MODES=1` that publishes the `e2e-impact-map` artifact PR selection downloads (#1368).
 - `e2e/evidence-shots.ts` — gates `page`/`locator.screenshot({ path })` writes into the tracked `screenshots/` and `evidence/` dirs behind `CAPTURE_EVIDENCE=1` (worker fixture in `e2e/fixtures.ts`, #1123); contracts in `tests/e2e-evidence-shots.test.ts`.
+- `e2e/material-pixels.ts` — solves what a translucent window paints (share of the material hidden, colour) from screenshots over a black and a white backdrop; `emulateReducedTransparency` (Chromium CDP). Used by `e2e/macos-vibrancy.spec.ts` and `e2e/translucency-opacity.spec.ts` (#1789).
 - `e2e/impact-coverage.ts` — opt-in (`E2E_COVERAGE=1`) per-test coverage collector wired as an auto fixture in `e2e/fixtures.ts`; covers every page, context and popup a test opens. `tests/e2e-fixture-imports.test.ts` keeps every spec on the shared fixtures so none escapes it.
 - `scripts/bump-version.mjs` — `bun run bump-version <version>`: the release bump (#1800). Edits only the version token of package.json (the source tauri.conf.json reads), `[package] version` in Cargo.toml, the app's Cargo.lock entry and PKGBUILD's fallback `pkgver`, checking each edit with `version-only.mjs`; refuses non-SemVer input and a version without a dated CHANGELOG.md section. Contracts and the sources-agree check in `tests/bump-version.test.ts`.
 - `scripts/version-only.mjs` — recognises a release version bump (only `version` in package.json (tauri.conf.json reads it, #1800), `[package] version` in Cargo.toml, local-crate versions in Cargo.lock, `pkgver` in PKGBUILD, plus CHANGELOG.md) by structured per-format comparison; anything else, malformed or added/deleted files are not version-only. Selectors then run e2e NONE, rust NONE and only text-related unit tests; contracts in `tests/version-only.test.ts` (#1367).

@@ -228,6 +228,26 @@ describe("commentOnlyEdit", () => {
     expect(commentOnlyEdit(base, base.replace("Old", "New"))).toMatch("doc-reading macro");
   });
 
+  // Counterexamples from the adversarial review of #1974: both fail
+  // `cargo clippy -- -D warnings` on the head side.
+  it("rejects moving a doc line (clippy::doc_lazy_continuation)", () => {
+    const base = "/// Summary.\n///\n/// - item one\n///\n/// trailing text\npub fn f() {}\n";
+    const head = "/// Summary.\n///\n/// - item one\n/// trailing text\n///\npub fn f() {}\n";
+    expect(commentOnlyEdit(base, head)).toMatch("moves a comment line");
+  });
+
+  it("rejects editing a setext heading (clippy::missing_safety_doc)", () => {
+    const base = "/// Does a thing.\n///\n/// Safety\n/// ======\n///\n/// Valid pointer.\npub unsafe fn g() {}\n";
+    expect(commentOnlyEdit(base, base.replace("/// ======", "/// notes."))).toMatch("Markdown structure");
+    expect(commentOnlyEdit(base, base.replace("/// Safety", "/// Notes"))).toMatch("heading");
+  });
+
+  it.each([["thematic break", "/// ***"], ["HTML block", "/// <!-- note -->"], ["dash rule", "/// ---"]])(
+    "rejects adding a %s", (_name, line) => {
+      const base = "/// Summary.\n/// More prose.\nfn a() {}\n";
+      expect(commentOnlyEdit(base, base.replace("/// More prose.", line))).toMatch("Markdown structure");
+    });
+
   it("rejects an emptied doc run", () => {
     const base = "/// One.\nfn a() {}\n";
     expect(commentOnlyEdit(base, "///\nfn a() {}\n")).toMatch("becomes empty");

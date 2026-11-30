@@ -246,7 +246,35 @@ const isDoc = (l) => l.kind === "outer" || l.kind === "inner";
 const docText = (l) => l.text.slice(l.indent.length + 3).replace(/^ /, "");
 
 /** Markdown structure that clippy's doc lints, rustdoc or doctests read. */
-const MARKDOWN_STRUCTURE = /^\s*([-*+](\s|$)|\d+[.)](\s|$)|#|>|\||```|~~~|\[[^\]]*\]:)|^ {4}|\[\^/;
+const MARKDOWN_STRUCTURE = /^\s*([-*+](\s|$)|\d+[.)](\s|$)|#|>|\||```|~~~|\[[^\]]*\]:|<)|^ {4}|\[\^|^\s*[=\-*_][=\-*_\s]*$/;
+/** A setext heading underline (or thematic break): makes the line above it a heading. */
+const SETEXT_UNDERLINE = /^\s*(=+|-+)\s*$/;
+
+/**
+ * Doc lines of a gap that are setext heading text: the doc line right above
+ * an underline. Clippy reads heading text (`missing_safety_doc` looks for a
+ * "Safety" heading), so prose there is structure.
+ * @param {RustLine[]} lines
+ */
+function setextHeadingLines(lines) {
+  const out = new Set();
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (isDoc(lines[i]) && isDoc(lines[i + 1]) && SETEXT_UNDERLINE.test(docText(lines[i + 1]))) out.add(lines[i]);
+  }
+  return out;
+}
+
+/**
+ * Whether the lines of `a` that are not in `dropped`, in order, equal those
+ * of `b` not in `extra`: the edit only replaces lines, never moves one.
+ * @param {RustLine[]} a @param {Set<RustLine>} dropped
+ * @param {RustLine[]} b @param {Set<RustLine>} extra
+ */
+function keepsOrder(a, dropped, b, extra) {
+  const x = a.filter((l) => !dropped.has(l)).map((l) => l.text);
+  const y = b.filter((l) => !extra.has(l)).map((l) => l.text);
+  return x.length === y.length && x.every((t, i) => t === y[i]);
+}
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])(\s|$)/;
 
 /**
@@ -360,6 +388,9 @@ export function commentOnlyEdit(baseText, headText) {
     if (gapShape(was) !== gapShape(now)) return "adds, removes or retypes a comment or blank line";
     const added = unmatched(now, was);
     const removed = unmatched(was, now);
+    // A multiset difference cannot see a moved line: moving a doc line can
+    // turn prose into a lazy list continuation (clippy::doc_lazy_continuation).
+    const moved = !keepsOrder(was, new Set(removed), now, new Set(added));
     const indents = new Set(was.filter((l) => l.kind !== "blank").map((l) => l.indent));
     for (const l of added) {
       if (/\t|[ \r]$/.test(l.text)) return "changed comment has a tab or trailing whitespace";
@@ -370,13 +401,22 @@ export function commentOnlyEdit(baseText, headText) {
       return "`////` comment (clippy::four_forward_slashes)";
     }
     const docChanges = changed.filter(isDoc);
-    if (docChanges.length === 0) continue;
+    if (docChanges.length === 0) {
+      if (moved) return "moves a comment line";
+      continue;
+    }
     if (docsRead) return "doc comment in a file that derives a doc-reading macro";
+    const headingsNow = setextHeadingLines(now);
+    const headingsWas = setextHeadingLines(was);
+    if (added.some((l) => headingsNow.has(l)) || removed.some((l) => headingsWas.has(l))) {
+      return "doc comment changes a heading";
+    }
     for (const l of docChanges) {
       const t = docText(l);
       if (l.kind === "outer" && l.text.startsWith("///!", l.indent.length)) return "`///!` doc comment (clippy::suspicious_doc_comments)";
       if (MARKDOWN_STRUCTURE.test(t)) return "doc comment changes Markdown structure";
     }
+    if (moved) return "moves a comment line";
     if (removed.some((l) => isDoc(l) && docText(l).trim() === "")) return "removes a blank doc line (joins paragraphs)";
     const nowList = listLines(now);
     const wasList = listLines(was);

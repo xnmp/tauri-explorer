@@ -1,6 +1,6 @@
 # Install and usage details
 
-The [README](../README.md) has the short version. This page has every install route, the command-line flags, the Linux file-picker setup and plugin installation.
+The [README](README.md) has the short version. This page has every install route, the command-line flags, the Linux file-picker setup and plugin installation.
 
 ## Install
 
@@ -123,4 +123,4 @@ PowerShell when a script needs the exit code.
 
 ## Performance
 
-Measured on Linux (release build, warm cache): a flat 100,000-entry folder opens in a median 266 ms and a 500,000-entry one in 1.65 s. Method and reproduction steps: [performance.md](performance.md).
+Measured on Linux (release build, warm cache): a flat 100,000-entry folder opens in a median 266 ms and a 500,000-entry one in 1.65 s. Method and reproduction steps: [docs/performance.md](docs/performance.md).

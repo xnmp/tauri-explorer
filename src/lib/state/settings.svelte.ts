@@ -236,11 +236,36 @@ function createSettingsStore() {
     ...normalizeSettingsInput(initialPersisted),
   }));
   let extras: Record<string, unknown> = persistedExtras(initialPersisted, DEFAULT_SETTINGS);
+  // settings.json is not adopted until init() resolves. Until then the live
+  // object is DEFAULT_SETTINGS plus the localStorage cache, which a reinstall
+  // can leave empty, so writing it to settings.json would replace the user's
+  // file with defaults (#1986). Pre-load writes are recorded here instead and
+  // folded into the loaded file by `settlePreLoadWrites`.
+  let loaded = false;
+  let preLoadPatch: Partial<Settings> = {};
 
   function saveSettings(next: Settings): void {
     const persisted = persistedSettings(next, extras);
     savePersisted(STORAGE_KEY, persisted);
+    if (!loaded) return;
     writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persisted, null, 2));
+  }
+
+  /**
+   * Fold writes made before settings.json loaded into the adopted settings.
+   * The file is authoritative for every key it holds: a pre-load write was
+   * computed against defaults (a size clamped on mount, a legacy theme
+   * migration), not against the user's settings. It only fills keys the file
+   * lacks, or everything when there was no file to adopt.
+   */
+  function settlePreLoadWrites(fileKeys: ReadonlySet<string>): void {
+    const patch = preLoadPatch;
+    preLoadPatch = {};
+    loaded = true;
+    const gaps = Object.fromEntries(Object.entries(patch).filter(([key]) => !fileKeys.has(key)));
+    if (Object.keys(gaps).length === 0) return;
+    settings = { ...settings, ...gaps };
+    saveSettings(settings);
   }
 
   /**
@@ -250,7 +275,12 @@ function createSettingsStore() {
    */
   function parseSettingsBlob(
     raw: string,
-  ): { settings: Settings; extras: Record<string, unknown>; migrationChanged: boolean } | null {
+  ): {
+    settings: Settings;
+    extras: Record<string, unknown>;
+    migrationChanged: boolean;
+    fileKeys: ReadonlySet<string>;
+  } | null {
     try {
       if (raw.length > MAX_PERSISTED_SETTINGS_BYTES) return null;
       const parsed = JSON.parse(raw) as unknown;
@@ -264,6 +294,7 @@ function createSettingsStore() {
         settings: folded,
         extras: persistedExtras(parsed, DEFAULT_SETTINGS),
         migrationChanged: changed || folded !== migrated,
+        fileKeys: new Set(Object.keys(loaded)),
       };
     } catch {
       return null;
@@ -298,11 +329,21 @@ function createSettingsStore() {
    * once, with the result written back to both stores (#506).
    */
   async function init() {
+    let fileKeys: ReadonlySet<string> = new Set();
+    try {
+      fileKeys = await loadFromDisk();
+    } finally {
+      settlePreLoadWrites(fileKeys);
+    }
+  }
+
+  /** Adopt settings.json (or promote the cache); returns the keys the file held. */
+  async function loadFromDisk(): Promise<ReadonlySet<string>> {
     const result = await readConfigFile(CONFIG_FILENAME);
-    const loaded = result.ok && result.data ? parseSettingsBlob(result.data) : null;
-    if (loaded) {
-      adoptSettings(loaded.settings, loaded.extras, loaded.migrationChanged);
-      return;
+    const blob = result.ok && result.data ? parseSettingsBlob(result.data) : null;
+    if (blob) {
+      adoptSettings(blob.settings, blob.extras, blob.migrationChanged);
+      return blob.fileKeys;
     }
 
     // settings.json is missing or unreadable, so promote the localStorage
@@ -326,6 +367,7 @@ function createSettingsStore() {
       settings = { ...settings, [SETTINGS_VERSION_KEY]: stamp };
       writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persistedSettings(settings, extras), null, 2));
     }
+    return new Set();
   }
 
   /**
@@ -360,7 +402,9 @@ function createSettingsStore() {
   }
 
   function update(partial: Partial<Settings>): void {
-    settings = { ...settings, ...withLegacyLayoutMirror(normalizeSettingsInput(partial)) };
+    const normalized = withLegacyLayoutMirror(normalizeSettingsInput(partial));
+    if (!loaded) preLoadPatch = { ...preLoadPatch, ...normalized };
+    settings = { ...settings, ...normalized };
     saveSettings(settings);
   }
 
@@ -410,6 +454,7 @@ function createSettingsStore() {
   }
 
   function reset(): void {
+    if (!loaded) preLoadPatch = { ...DEFAULT_SETTINGS };
     settings = { ...DEFAULT_SETTINGS };
     saveSettings(settings);
   }

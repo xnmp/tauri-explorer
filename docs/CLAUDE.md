@@ -2,6 +2,11 @@
 
 Code-map and lesson conventions are in root `CLAUDE.md` § Documentation.
 
+README install instructions have executable contracts in
+`tests/portal-filechooser-documentation.test.ts` and
+`tests/windows-install-script.test.ts`. Run both when moving onboarding content;
+the portal package's post-install message also directs readers to the README.
+
 ## Architecture passes (`architecture-pressure.md`)
 
 - Architecture passes resume from the ledger's `Covered through` commit, not

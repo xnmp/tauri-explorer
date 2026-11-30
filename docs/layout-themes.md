@@ -12,7 +12,7 @@ Four layouts are built in:
 | --- | --- | --- |
 | Default | `default` | The flat, edge-to-edge layout. The active tab owns the window: tab, sidebar, toolbar, list and status bar are one surface, only the strip round the tabs is shaded, and one outline runs round the tab and along the strip's base (#1856). A rule a step darker than that outline separates the sidebar from the file pane (#1879). Ships in the startup CSS. |
 | Floating Islands | `floating-islands` | Rounded panels floating over the window backdrop (#277, #434). Ships in the startup CSS. |
-| Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted row selection (tiles are ruled instead). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
+| Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted Details row selection (List entries, peek cards included, and tiles are ruled instead: inverted, separate List cells read as black blocks). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
 | Soft Cards | `soft-cards` | Opaque 8px-rounded cards with 1px borders and no shadows on a slightly darker backdrop (a cool light grey on light themes). Every gap is 6px, the tab included; split panes, the preview, terminal and source-control panel become separate cards, and selected rows sit inset inside them (#1548, #1854). Loaded on demand. |
 
 Choose one in **Settings → Appearance → Layout**, with **Switch Layout...** in the
@@ -103,7 +103,7 @@ variables keep the Default value shown.
 | `--layout-shadow` | `none` | Shadow of those panels (any `box-shadow` value). |
 | `--layout-surface` | theme card colour | Background of the file panes and preview. |
 | `--layout-chrome-surface` | theme chrome colours | Background of title bar, sidebar, toolbar, column header and status bar. |
-| `--layout-app-surface` | native-material tint | Window body (`[data-region="app"]`) under native material. Unset, the page paints the theme tint (on macOS, the theme base at 15% on light themes and 55% on dark ones). Floating Islands sets its own (see below). |
+| `--layout-app-surface` | native-material tint | Window body (`[data-region="app"]`) under native material. Unset, Default paints nothing there (its surfaces fade themselves, see Flat layout below) and other layouts get the theme tint (the theme base at `--material-window-coverage`). Floating Islands sets its own (see below). |
 | `--layout-hairline` | `var(--divider)` | Rule colour between chrome regions. |
 | `--layout-row-height` | `32px` | Details row height, in `px`, clamped to 20–64. Virtual scrolling and marquee selection follow it. |
 | `--layout-row-inset` | `0px` | Horizontal inset of every Details row inside the file list. The column header's text moves in by the same amount, so columns stay aligned; a selection or focus outline then never touches the panel edge. |
@@ -197,7 +197,7 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30%; dark: `--background-solid` lifted 10% toward white | Panel colour of every island. |
+| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30% (#1953); dark: `--background-card` over `--background-solid`, composited into one opaque colour (sidebar: `--background-card-secondary` over it) | Colour of every island, painted as one layer at the island's alpha (#1789). Light themes give a translucent colour on purpose; its own alpha then scales the island's share (see below). |
 | `--island-body-coverage` / `-dark` | `0.15` / `0.3` | Share of the material the window body hides. |
 | `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share a content island (panes, preview, Miller) hides, body included. |
 | `--island-structural-coverage` / `-dark` | `0.762` / `0.48` | Total share the sidebar hides, body included. |
@@ -205,16 +205,41 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 The "Translucency Opacity" setting (Appearance, shown while Translucency is
 on, default 55%) overrides all six values inline on the root, so it beats a
 theme's own; `domain/vibrancy-opacity.ts` maps the slider and its default
-reproduces the table above. It also sets `--material-window-coverage` /
-`-dark` (default `0.15` / `0.55`), the share of the material the window tint
-of other layouts hides. The variables are removed when there is no material.
+reproduces the table above. Lower is more see-through. Below 100% the mapping
+is the one v0.28/v0.29 shipped, so a saved value keeps its look; at 100%
+`--material-opaque` is `1` and the window is solid, as without the material
+(the window body opaque, a theme's `--vibrancy-tint` included). It also sets
+`--island-strip-shade` / `-dark` (`0.35` / `0.5`, the opaque strip's `0.62` /
+`0.9` at 100%), `--material-surface-coverage` (default `0.82`, see Flat
+layouts) and `--material-window-coverage` / `-dark` (default `0.15` / `0.55`),
+the share of the material the window tint of other layouts hides. The
+variables are removed when there is no material.
 
 Alphas compound over the body, so an island's own alpha is derived:
-`island alpha = 1 - (1 - coverage) / (1 - body coverage)`. The light defaults
-reproduce the earlier alphas exactly. The window body is the theme base
+`island alpha = 1 - (1 - coverage) / (1 - body coverage)`. Each island paints
+one layer at that alpha, never a base layer under its colour (#1789: that
+compounded, and dark islands hid 0.64 instead of 0.545). With an opaque
+island colour (every dark theme) the island hides exactly its coverage. A
+translucent light island colour hides the alpha times its own alpha: Light
+and Solarized Light (`--vibrancy-island-card` at 0.3) hide 0.40 at the
+default, sidebar 0.33; Tahoe (0.5) 0.55 and 0.44. Engines without CSS
+relative colour paint dark islands in the base lifted 10% toward white, as
+before #1789. The window body is the theme base
 nudged 6% toward the accent; a theme's `--vibrancy-tint` or a layout's
 `--layout-app-surface` still wins. Under `prefers-reduced-transparency`
 every surface is opaque.
+
+Windows acrylic adds a grey luminance floor of its own and ignores any tint
+(#1966). Under `[data-material="acrylic"]` the page resolves the window body
+(`--material-window-fill`, every layout) and both island fills, subtracts the
+neutral offset that cancels that floor (`domain/material-compensation.ts`,
+`state/acrylic-compensation.ts`) and paints the results from
+`--acrylic-window-fill`, `--acrylic-islands-fill` and
+`--acrylic-islands-structural-fill`. Layouts and themes keep setting the
+uncompensated fills; macOS vibrancy, Mica and reduced transparency are
+unchanged. Only dark themes are compensated: on light acrylic the floor lifts
+surfaces toward a colour a light theme already has, and the large offsets
+over-correct bright wallpapers and cost text contrast.
 
 The active tab owns the whole window below the strip (#1785): the tab is a
 hole in the strip shade through which the window body, its surface, shows.
@@ -246,6 +271,32 @@ paper (`--layout-chrome-surface`), the title bar, sidebar and toolbar take
 its content surface (`--layout-surface`), the outline is `--layout-hairline`,
 and the tab has no feet (its `tab-fillet` is not displayed, so the marks
 read a zero fillet and draw square corners).
+
+### Flat layout (Default) under a material
+
+Default fades the opaque window uniformly (#1789): every surface
+hides `--material-surface-coverage` of the material (Translucency Opacity:
+0.74 at 20%, 0.82 at the default, 1 at 100%; never less than the panes hid
+before) and keeps exactly its opaque colour. Each surface (title bar, sidebar,
+each pane frame, split divider, preview, status bar) paints one colour: its
+fill over the window base, composited into one opaque colour with CSS
+relative colour syntax (`routes/+page.svelte`), at that coverage. The window
+body paints nothing, and a surface's border sits on its own background, so no
+border is a slit of bare material. The pane's surface is on its frame, so an
+inactive split pane's dimming fades only its content. The title bar and
+sidebar are the surface the active tab owns (see Default surfaces above), so
+they are the pane's colour at the same coverage, and the tab's hole in the
+strip shade shows exactly that; the strip shade lies on it as on an opaque
+window. Chrome stacked on a
+surface (active tab, navigation bar, Details column header, Miller columns,
+the source control panel) paints nothing under a material: a translucent
+layer on a translucent layer compounds, hiding more of the material and
+pulling the colour toward its own. So they are the pane's colour; the column
+header's darker band and Miller's own tone exist only on an opaque window.
+The terminal stays opaque (xterm paints its own background), and popups
+paint the card over the theme base, opaque. Engines without relative colour
+keep the window as before #1789. A layout's `--layout-surface` /
+`--layout-chrome-surface` still win on the elements.
 
 ### Compact density
 

@@ -9,7 +9,7 @@
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { layoutStore } from "$lib/state/layout.svelte";
   import { resizeActivity } from "$lib/state/resize-activity.svelte";
-  import { revealPane } from "$lib/domain/pane-viewport";
+  import { createActivationReveal, revealPane } from "$lib/domain/pane-viewport";
   import { usePaneDividers } from "$lib/composables/use-pane-dividers.svelte";
   import PaneLayoutView from "./PaneLayoutView.svelte";
 
@@ -52,10 +52,16 @@
       || (owner && owner.dataset.paneId !== activePaneId))) focused.blur();
   });
   $effect(() => { geometry; dividers.reconcile(); });
+  const activationReveal = createActivationReveal();
+  function notePointerPress(event: PointerEvent): void {
+    const target = event.target instanceof Element ? event.target : null;
+    activationReveal.press(target?.closest<HTMLElement>(".explorer-pane")?.dataset.paneId ?? null);
+  }
   $effect(() => {
     if (dividers.activeId || resizeActivity.active) return;
     const pane = geometry?.panes.get(windowTabsManager.activePaneId);
     if (!viewport || !pane || width <= 0 || height <= 0) return;
+    if (!activationReveal.shouldReveal(windowTabsManager.activePaneId)) return;
     const element = viewport;
     const size = { width, height };
     const inset = windowTabsManager.paneViewport.inlineWidth(windowTabsManager.activePaneId);
@@ -71,7 +77,8 @@
   });
 </script>
 
-<svelte:window onblur={dividers.cancel} />
+<svelte:window onblur={dividers.cancel}
+  onpointerdowncapture={notePointerPress} onkeydowncapture={(event) => activationReveal.key(event.key)} />
 
 <div class="pane-container" data-region="panes" data-split={multiPane || undefined} class:multi-pane={multiPane}
   bind:this={viewport} bind:contentRect

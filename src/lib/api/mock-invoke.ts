@@ -35,6 +35,8 @@ export const mockCommandFamilies: Readonly<Record<string, Readonly<Record<string
   system: systemCommands,
 };
 
+// The site demo layers its fixture repositories over this table
+// (`setMockCommandLayer`, from `mock-world.ts`); nothing else does.
 const mockCommands: Record<string, CommandHandler> = Object.assign({}, ...Object.values(mockCommandFamilies));
 installMockCommands(mockCommands);
 

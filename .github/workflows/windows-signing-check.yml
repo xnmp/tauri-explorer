@@ -1,0 +1,121 @@
+# Manual end-to-end check of Windows signing through SignPath (#1978): builds
+# the installers exactly as release.yml does, signs them through a SignPath
+# signing policy, runs the same verification and updater re-signing, and
+# uploads the result without tagging or publishing. Run it after setting up or
+# changing the SignPath project (docs/windows-signing.md):
+#   gh workflow run windows-signing-check.yml --ref dev
+# The default `test-signing` policy uses SignPath's untrusted test
+# certificate and needs no approval; it proves the artifact configuration
+# signs every file release.yml expects. Released builds alone go through the
+# release-signing policy (docs/code-signing-policy.md).
+name: Windows signing check
+
+on:
+  workflow_dispatch:
+    inputs:
+      signing_policy:
+        description: SignPath signing policy slug
+        default: test-signing
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-signing-check
+  cancel-in-progress: true
+
+jobs:
+  sign:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Own key prefix, as in macos-signing-check.yml: this runs on dev, whose
+      # caches main can restore, so it must not seed release.yml's tauri-cli.
+      - name: Cache cargo registry and tauri-cli
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri.exe
+          key: signing-check-${{ runner.os }}-cargo-tauri-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: signing-check-${{ runner.os }}-cargo-tauri-
+
+      - name: Install tauri-cli
+        shell: bash
+        run: cargo install tauri-cli --locked || true
+
+      - name: Install frontend dependencies
+        shell: bash
+        run: bun install --frozen-lockfile
+
+      - name: Require SignPath settings
+        shell: bash
+        env:
+          WINDOWS_SIGNING: "1"
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ inputs.signing_policy }}
+        run: node scripts/windows-signing.mjs mode
+
+      - name: Build Tauri app
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo tauri build --config src-tauri/tauri.updater.conf.json
+
+      - name: Stage unsigned Windows installers for SignPath
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-unsigned
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign Windows installers (SignPath)
+        timeout-minutes: 70
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ inputs.signing_policy }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: windows-signed
+
+      - name: Adopt signed Windows installers
+        shell: pwsh
+        env:
+          SIGNING_POLICY: ${{ inputs.signing_policy }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $test = $env:SIGNING_POLICY -eq 'test-signing'
+          ./scripts/windows-signed-installers.ps1 -SignedDir windows-signed -BundleDir src-tauri/target/release/bundle -TestCertificate:$test
+
+      - name: Upload signed installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-windows-installers
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi*
+            src-tauri/target/release/bundle/nsis/*-setup.exe*
+          if-no-files-found: error
+          retention-days: 7

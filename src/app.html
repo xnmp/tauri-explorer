@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Dark Reader skips the page: it ships its own themes, and the site demo (#1789) runs this page in a browser. -->
+    <meta name="darkreader-lock" />
     <title>Tauri + SvelteKit + Typescript App</title>
     <script>
       (function() {

@@ -36,7 +36,7 @@ const FIXTURE_FILES = [
   "tests/a.test.ts", "tests/fixtures/x.json", "tests/contract/fixtures/c.json",
   "e2e/a.spec.ts", "e2e-tauri/fixtures/doc.pdf", "e2e-tauri/specs/n.spec.ts",
   "scripts/e2e-shards.mjs", "scripts/e2e-shard-timings.json",
-  "docs/guide.md", "docs/adr/0001-x.md", "docs/lessons/1-x.md",
+  "docs/guide.md", "docs/install.md", "docs/adr/0001-x.md", "docs/lessons/1-x.md",
   "website/index.html", "website/api/report.js", "website/bun.lock",
   "evidence/1-proof.png", ".github/workflows/ci.yml",
 ];
@@ -393,6 +393,7 @@ describe("Turborepo task cache", () => {
     ["lessons", "docs/lessons/1-x.md", []],
     ["an ADR the unit tests read", "docs/adr/0001-x.md", ["ci:unit"]],
     ["the README the unit tests read", "README.md", ["ci:unit"]],
+    ["the install guide the unit tests read", "docs/install.md", ["ci:unit"]],
     // The version-only classifier names CHANGELOG.md (#1367).
     ["the changelog", "CHANGELOG.md", ["ci:unit"]],
     ["a folder CLAUDE.md", "src-tauri/CLAUDE.md", []],

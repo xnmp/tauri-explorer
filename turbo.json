@@ -21,7 +21,7 @@
         "!CONTRIBUTING.md",
         "!SECURITY.md",
         "!new_todo.md",
-        "!docs/*.md",
+        "!docs/[!i]*.md",
         "!docs/*.jpg",
         "!docs/archive/**",
         "!docs/execution-plans/**",

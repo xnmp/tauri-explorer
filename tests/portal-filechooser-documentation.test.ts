@@ -8,11 +8,15 @@ const portalSelectionConfig =
 
 describe("FileChooser portal enablement documentation", () => {
   it("publishes the configuration that selects Tauri Explorer as the system file picker", () => {
+    // The README stays short (#1977) and links the install guide, which
+    // carries the full setup.
     const readme = readRepositoryFile("README.md");
+    const guide = readRepositoryFile("docs/install.md");
 
-    expect(readme).toContain("## Use as system file picker");
-    expect(readme).toContain("~/.config/xdg-desktop-portal/portals.conf");
-    expect(readme).toContain(portalSelectionConfig);
+    expect(readme).toContain("(docs/install.md)");
+    expect(guide).toContain("## Use as system file picker");
+    expect(guide).toContain("~/.config/xdg-desktop-portal/portals.conf");
+    expect(guide).toContain(portalSelectionConfig);
   });
 
   it("shows Arch package users the same setup after installation", () => {
@@ -24,6 +28,6 @@ describe("FileChooser portal enablement documentation", () => {
     expect(pkgbuild).toContain("install=tauri-explorer-bin.install");
     expect(postInstall).toContain("portals.conf");
     expect(postInstall).toContain(portalSelectionConfig);
-    expect(postInstall).toContain("README.md");
+    expect(postInstall).toContain("docs/install.md#use-as-system-file-picker");
   });
 });

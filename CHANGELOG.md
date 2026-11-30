@@ -2,6 +2,25 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.0 — 2026-11-30
+
+### Added
+
+- On Windows, translucent (acrylic) windows with dark themes no longer wash
+  out to grey: each surface is painted darker to cancel the grey floor that
+  acrylic adds (#1966).
+- Release builds can Authenticode-sign the Windows installers through
+  SignPath Foundation, once enabled for the repository (#1978).
+
+### Fixed
+
+- A custom theme, and other settings, no longer revert to defaults after a
+  reinstall: a settings change made before `settings.json` finished loading
+  could overwrite it (#1986).
+- Clicking a pane no longer scrolls an overflowing workspace (#1983).
+- Every release is marked as the latest on GitHub again, and 1.x installs
+  still receive the update bridge (#1972).
+
 ## v0.36.0 — 2026-11-29
 
 ### Added

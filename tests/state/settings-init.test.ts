@@ -7,6 +7,7 @@
  * update() must merge partially and persist.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { darkIslandAlpha } from "$lib/domain/vibrancy-opacity";
 
 const readConfigFileMock = vi.fn();
 const writeConfigQueuedMock = vi.fn();
@@ -248,6 +249,14 @@ describe("settingsStore.translucency migration (#1757)", () => {
     expect(written.settingsVersion).toBe(3);
   });
 
+  /** The slider value whose dark island alpha is nearest `alpha`: a neighbour is never closer. */
+  const expectNearestIslandAlpha = (percent: number, alpha: number) => {
+    const miss = (p: number) => Math.abs(darkIslandAlpha(p) - alpha);
+    expect(miss(percent)).toBeLessThanOrEqual(miss(percent - 1));
+    expect(miss(percent)).toBeLessThanOrEqual(miss(percent + 1));
+    expect(miss(percent)).toBeLessThan(0.02);
+  };
+
   it("keeps a macOS Translucency Opacity and carries a Windows Backdrop Opacity over by island alpha", async () => {
     readConfigFileMock.mockResolvedValue({
       ok: true,
@@ -255,8 +264,8 @@ describe("settingsStore.translucency migration (#1757)", () => {
     });
     const windows = await freshStore();
     await windows.init();
-    // 65% island alpha is the slider's 81 (domain/vibrancy-opacity).
-    expect(windows.translucencyOpacity).toBe(81);
+    // The slider value whose dark island shows the same 65% alpha (domain/vibrancy-opacity).
+    expectNearestIslandAlpha(windows.translucencyOpacity, 0.65);
 
     readConfigFileMock.mockResolvedValue({
       ok: true,
@@ -278,7 +287,8 @@ describe("settingsStore.translucency migration (#1757)", () => {
     });
     const store = await freshStore();
     await store.init();
-    expect(store.translucencyOpacity).toBe(81);
+    expect(store.translucencyOpacity).not.toBe(55);
+    expectNearestIslandAlpha(store.translucencyOpacity, 0.65);
   });
 
   it("never re-derives Translucency the user turned off after migrating", async () => {
@@ -465,5 +475,79 @@ describe('icon theme settings contract', () => {
   it.each([null, 4, 'missing-pack', {}, ['material']])('rejects malformed icon choice %j', async (iconTheme) => {
     const { normalizeSettingsInput } = await import('$lib/state/settings.svelte');
     expect(normalizeSettingsInput({ iconTheme })).toEqual({});
+  });
+});
+
+describe("settings writes before settings.json loads (#1986)", () => {
+  function deferredRead() {
+    let resolve!: (value: unknown) => void;
+    readConfigFileMock.mockReturnValue(new Promise((r) => { resolve = r; }));
+    return (value: unknown) => resolve(value);
+  }
+  const userFile = { theme: "my-theme", zoomLevel: 150, showHidden: true };
+  function lastWrite(): Record<string, unknown> {
+    const calls = writeConfigQueuedMock.mock.calls.filter(([name]) => name === "settings.json");
+    return JSON.parse(calls.at(-1)![1] as string);
+  }
+
+  it("an early write with empty webview storage never overwrites the user's settings.json", async () => {
+    // A reinstall cleared localStorage but kept the config dir.
+    const finishRead = deferredRead();
+    const store = await freshStore();
+    const init = store.init();
+
+    store.update({ showSidebar: false });
+    expect(writeConfigQueuedMock).not.toHaveBeenCalled();
+
+    finishRead({ ok: true, data: JSON.stringify(userFile) });
+    await init;
+
+    expect(store.theme).toBe("my-theme");
+    expect(store.zoomLevel).toBe(150);
+    expect(store.showHidden).toBe(true);
+    // The pre-load write fills a key the file lacked and is persisted on top of it.
+    expect(store.showSidebar).toBe(false);
+    expect(lastWrite()).toMatchObject({ ...userFile, showSidebar: false });
+  });
+
+  it("the file wins for keys it holds over writes computed against defaults", async () => {
+    const finishRead = deferredRead();
+    const store = await freshStore();
+    const init = store.init();
+
+    store.setTheme("light");
+    store.update({ zoomLevel: 100 });
+    finishRead({ ok: true, data: JSON.stringify(userFile) });
+    await init;
+
+    expect(store.theme).toBe("my-theme");
+    expect(store.zoomLevel).toBe(150);
+    // Only the post-load migration stamp may write, and it carries the file's values.
+    for (const [, text] of writeConfigQueuedMock.mock.calls) {
+      expect(JSON.parse(text as string)).toMatchObject({ theme: "my-theme", zoomLevel: 150 });
+    }
+  });
+
+  it("with no settings.json the pre-load write is persisted", async () => {
+    const finishRead = deferredRead();
+    const store = await freshStore();
+    const init = store.init();
+
+    store.update({ showHidden: true });
+    finishRead({ ok: false, error: "not found" });
+    await init;
+
+    expect(store.showHidden).toBe(true);
+    expect(lastWrite()).toMatchObject({ showHidden: true });
+  });
+
+  it("a failed load still lets later writes reach settings.json", async () => {
+    readConfigFileMock.mockRejectedValue(new Error("ipc down"));
+    const store = await freshStore();
+
+    await expect(store.init()).rejects.toThrow("ipc down");
+    store.update({ showHidden: true });
+
+    expect(lastWrite()).toMatchObject({ showHidden: true });
   });
 });

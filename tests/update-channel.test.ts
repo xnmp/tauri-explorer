@@ -1,14 +1,20 @@
 /**
  * Version reset (#1783): 1.x installs compare plain versions against
- * `releases/latest`, so GitHub's "Latest" must stay on a release they see as
- * newer (the v1.28.2 bridge), while the bridge and later builds follow the
- * update-channel manifest in release order.
+ * `releases/latest`, so every release (GitHub "Latest", #1972) carries the
+ * v1.28.2 bridge's own `latest.json`, while the bridge and later builds follow
+ * the update-channel manifest in release order.
  */
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { CHANNEL_TAG, channelProblem, isReleasedAfter, marksGitHubLatest } from "../scripts/update-channel.mjs";
+import {
+  BRIDGE_TAG,
+  CHANNEL_TAG,
+  bridgeManifestProblem,
+  channelProblem,
+  isReleasedAfter,
+} from "../scripts/update-channel.mjs";
 
 describe("release order (mirrors release_order.rs)", () => {
   // One vector file serves both implementations (#1803): release_order.rs's
@@ -36,13 +42,48 @@ describe("release order (mirrors release_order.rs)", () => {
   });
 });
 
-describe("GitHub Latest", () => {
-  it("stays on releases every 1.x install sees as newer", () => {
-    expect(marksGitHubLatest("v1.28.2")).toBe(true);
-    expect(marksGitHubLatest("v0.28.0")).toBe(false);
-    expect(marksGitHubLatest("v0.99.3")).toBe(false);
-    expect(marksGitHubLatest("v1.29.0")).toBe(true);
-    expect(marksGitHubLatest("v2.0.0-rc.1")).toBe(false);
+describe("bridge manifest", () => {
+  const repo = "xnmp/tauri-explorer";
+  const base = `https://github.com/${repo}/releases/download/v1.28.2/`;
+  const bridge = {
+    version: "1.28.2",
+    notes: "the last 1.x release",
+    pub_date: "2026-11-18T12:48:41.014Z",
+    platforms: {
+      "linux-x86_64-appimage": { signature: "sig-a", url: `${base}tauri-explorer_1.28.2_amd64.AppImage` },
+      "windows-x86_64-nsis": { signature: "sig-w", url: `${base}tauri-explorer_1.28.2_x64-setup.exe` },
+    },
+  };
+  const withPlatform = (entry: unknown) => ({ ...bridge, platforms: { ...bridge.platforms, "darwin-aarch64-app": entry } });
+
+  it("accepts the bridge's own manifest", () => {
+    expect(BRIDGE_TAG).toBe("v1.28.2");
+    expect(bridgeManifestProblem(bridge, repo)).toBeNull();
+  });
+
+  it("refuses a manifest for any other version, which 1.x installs would misorder", () => {
+    // The newest release's own manifest: plain order puts 0.36.0 below every 1.x install.
+    expect(bridgeManifestProblem({ ...bridge, version: "0.36.0" }, repo)).toMatch(/"0.36.0", not 1.28.2/);
+    expect(bridgeManifestProblem({ ...bridge, version: "v1.28.2" }, repo)).toMatch(/not 1.28.2/);
+    expect(bridgeManifestProblem({ ...bridge, version: undefined }, repo)).toMatch(/undefined, not 1.28.2/);
+  });
+
+  it("refuses platforms served from anywhere but the bridge release", () => {
+    const elsewhere = { signature: "s", url: `https://github.com/${repo}/releases/download/v0.36.0/x.app.tar.gz` };
+    expect(bridgeManifestProblem(withPlatform(elsewhere), repo)).toMatch(/darwin-aarch64-app is not served from/);
+    expect(bridgeManifestProblem(withPlatform({ signature: "s", url: base }), repo)).toMatch(/not served/);
+    expect(bridgeManifestProblem(withPlatform({ signature: "s" }), repo)).toMatch(/not served/);
+    expect(bridgeManifestProblem(bridge, "someone/fork")).toMatch(/not served from https:\/\/github.com\/someone\/fork/);
+    expect(bridgeManifestProblem(withPlatform(null), repo)).toMatch(/not served/);
+  });
+
+  it("refuses unsigned platforms and malformed manifests", () => {
+    expect(bridgeManifestProblem(withPlatform({ signature: "", url: `${base}a.dmg` }), repo)).toMatch(/no signature/);
+    expect(bridgeManifestProblem(withPlatform({ url: `${base}a.dmg` }), repo)).toMatch(/no signature/);
+    expect(bridgeManifestProblem({ ...bridge, platforms: {} }, repo)).toMatch(/no platforms/);
+    expect(bridgeManifestProblem({ ...bridge, platforms: undefined }, repo)).toMatch(/no platforms/);
+    expect(bridgeManifestProblem(null, repo)).toMatch(/not an object/);
+    expect(bridgeManifestProblem("1.28.2", repo)).toMatch(/not an object/);
   });
 });
 
@@ -92,11 +133,20 @@ describe("release.yml", () => {
     expect(run("Publish to the update channel")).toBe(`gh release upload ${CHANNEL_TAG} latest-alpha.json --clobber`);
   });
 
-  it("marks only the planned releases Latest and gives only them latest.json", () => {
+  it("marks every release Latest and gives it the verified bridge manifest as latest.json", () => {
+    const step = steps.find((s) => s.name === "Create release") as { env?: Record<string, string> } | undefined;
+    expect(step?.env?.BRIDGE_TAG).toBe(BRIDGE_TAG);
     const create = run("Create release");
-    expect(create).toContain('latest=$(node scripts/update-channel.mjs github-latest "$VERSION")');
-    expect(create).toMatch(/if \[\[ \$latest == true \]\]; then\s+cp latest-alpha\.json latest\.json\s+assets\+=\(latest\.json\)/);
-    expect(create).toMatch(/--latest="\$latest"/);
+    const download = create.indexOf('gh release download "$BRIDGE_TAG" --pattern latest.json --output latest.json');
+    const verify = create.indexOf('update-channel.mjs bridge --manifest latest.json --repo "$GITHUB_REPOSITORY"');
+    expect(download).toBeGreaterThan(-1);
+    expect(verify).toBeGreaterThan(download);
+    expect(create.indexOf("assets+=(latest.json)")).toBeGreaterThan(verify);
+    expect(create.indexOf('gh release create "$VERSION"')).toBeGreaterThan(verify);
+    expect(create).toMatch(/--latest \\\n/);
+    expect(create).not.toMatch(/--latest=/);
+    // The newest release's own manifest must never reach old installs as latest.json.
+    expect(create).not.toMatch(/cp latest-alpha\.json latest\.json/);
     expect(create).toContain("assets+=(latest-alpha.json)");
   });
 

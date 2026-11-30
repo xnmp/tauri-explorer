@@ -18,6 +18,7 @@
   import { useTabSeam } from "$lib/composables/use-tab-seam.svelte";
   import { attachTabStripStart } from "$lib/composables/tab-strip-start";
   import WindowTabBar from "./WindowTabBar.svelte";
+  import { requestBrowserWindowControl, SITE_DEMO_BUILD, windowControlRoute, type WindowControlAction } from "$lib/api/window-controls";
 
   const windowControls = $derived(
     titlebar.effectiveWindowControls(settingsStore.showWindowControls, isMac),
@@ -84,23 +85,26 @@
     if (!titlebar.startsWindowDrag(event.target as Element)) return;
 
     if (event.detail === 2) {
-      await appWindow?.toggleMaximize();
+      // Native: toggleMaximize; the site demo's host: its own maximize.
+      await windowControl("maximize");
       return;
     }
     await appWindow?.startDragging();
   }
 
-  async function handleMinimize() {
-    await appWindow?.minimize();
+  // Routing (api/window-controls.ts): the site demo hands the buttons to its
+  // host page; everywhere else close runs the app's close sequence.
+  async function windowControl(action: WindowControlAction) {
+    const route = windowControlRoute(action, { nativeWindow: appWindow != null, hostOwnsWindow: SITE_DEMO_BUILD });
+    if (route === "host") await requestBrowserWindowControl(action);
+    else if (route === "close-flow") await windowTabsManager.requestWindowClose();
+    else if (route === "native" && action === "minimize") await appWindow?.minimize();
+    else if (route === "native") await appWindow?.toggleMaximize();
   }
 
-  async function handleMaximize() {
-    await appWindow?.toggleMaximize();
-  }
-
-  async function handleClose() {
-    await windowTabsManager.requestWindowClose();
-  }
+  const handleMinimize = () => windowControl("minimize");
+  const handleMaximize = () => windowControl("maximize");
+  const handleClose = () => windowControl("close");
 </script>
 
 {#if showTitleBar}
@@ -220,7 +224,7 @@
        themselves via align-self. */
     align-items: flex-end;
     height: 38px;
-    background: var(--layout-chrome-surface, color-mix(in srgb, var(--background-card) calc(var(--titlebar-opacity, 1) * 100%), transparent));
+    background: var(--layout-chrome-surface, var(--titlebar-surface));
     user-select: none;
     flex-shrink: 0;
     position: relative;
@@ -238,7 +242,7 @@
       var(--control-fill-tertiary) 0%,
       transparent 100%
     );
-    opacity: 0.4;
+    opacity: var(--titlebar-sheen-opacity, 0.4);
     pointer-events: none;
   }
 

@@ -6,10 +6,11 @@
 // `latest.json`, and the GitHub API for the notify-only notice), so they can
 // never see an alpha release. Two rules keep every install moving:
 //
-//   GitHub "Latest"  only a release that is newer in plain version order
-//                    than every 1.x release: v1.28.2, the bridge, until a
-//                    1.29+ release. Such a release also publishes
-//                    `latest.json`, which old self-updating installs read.
+//   GitHub "Latest"  every release, so the repo page names the newest one
+//                    (#1972). Each also carries the v1.28.2 bridge's own
+//                    `latest.json`, unchanged: old self-updating installs
+//                    read it there and update to the bridge. Old notify-only
+//                    installs see a lower plain version and show no notice.
 //   update-channel   a prerelease that is never "Latest", whose
 //                    `latest-alpha.json` asset always describes the newest
 //                    release. The bridge and every later build read only it
@@ -19,7 +20,9 @@
 //                    here by `isReleasedAfter`.
 //
 // Usage (release.yml):
-//   node scripts/update-channel.mjs github-latest <version>   prints true|false
+//   node scripts/update-channel.mjs bridge --manifest <latest.json> --repo <owner/name>
+//     fails unless <latest.json> is the bridge's signed manifest: version
+//     1.28.2, every platform served from the bridge release.
 //   node scripts/update-channel.mjs check --version <version> [--channel <latest-alpha.json>]
 //     fails unless <version> is the channel's current release or one released
 //     after it, and is not a pre-release.
@@ -28,6 +31,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const CHANNEL_TAG = "update-channel";
+
+/** The last 1.x release: the first that follows the update channel. */
+export const BRIDGE_TAG = "v1.28.2";
 
 /** The first minor of the alpha line, and the last minor of the 1.x line. */
 const RESET_MINOR = 28;
@@ -64,14 +70,29 @@ export function isReleasedAfter(candidate, current) {
 }
 
 /**
- * Whether the release may become GitHub's "Latest" (and publish
- * `latest.json`): only when every 1.x install's plain version comparison
- * sees it as newer, so the alpha line never displaces the bridge.
- * @param {string} version
+ * Why `manifest` is not the bridge's updater manifest for `repo`, or null.
+ * Every release republishes it as `latest.json`, so a 1.x install that reads
+ * `releases/latest` is offered the bridge and nothing else.
+ * @param {unknown} manifest
+ * @param {string} repo `owner/name`
  */
-export function marksGitHubLatest(version) {
-  const { numbers, pre } = parse(version);
-  return pre === undefined && numbers[0] >= 1;
+export function bridgeManifestProblem(manifest, repo) {
+  if (typeof manifest !== "object" || manifest === null) return "the manifest is not an object";
+  const { version, platforms } = /** @type {{ version?: unknown, platforms?: unknown }} */ (manifest);
+  const bridge = BRIDGE_TAG.replace(/^v/, "");
+  if (version !== bridge) return `the manifest's version is ${JSON.stringify(version)}, not ${bridge}`;
+  if (typeof platforms !== "object" || platforms === null || Object.keys(platforms).length === 0) {
+    return "the manifest has no platforms";
+  }
+  const base = `https://github.com/${repo}/releases/download/${BRIDGE_TAG}/`;
+  for (const [key, entry] of Object.entries(platforms)) {
+    const { url, signature } = entry ?? {};
+    if (typeof url !== "string" || !url.startsWith(base) || url.length === base.length) {
+      return `${key} is not served from ${base}`;
+    }
+    if (typeof signature !== "string" || signature.length === 0) return `${key} has no signature`;
+  }
+  return null;
 }
 
 /**
@@ -101,10 +122,11 @@ function arg(name) {
 }
 
 function main() {
-  const [command, operand] = process.argv.slice(2);
-  if (command === "github-latest") {
-    if (!operand) throw new Error("Missing version");
-    console.log(String(marksGitHubLatest(operand)));
+  const [command] = process.argv.slice(2);
+  if (command === "bridge") {
+    const problem = bridgeManifestProblem(JSON.parse(readFileSync(arg("manifest"), "utf8")), arg("repo"));
+    if (problem) throw new Error(`Not the ${BRIDGE_TAG} bridge manifest: ${problem}`);
+    console.log(`latest.json: the ${BRIDGE_TAG} bridge manifest`);
     return;
   }
   if (command === "check") {

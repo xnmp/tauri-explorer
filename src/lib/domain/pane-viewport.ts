@@ -115,6 +115,30 @@ export function revealPane(scroll: { left: number; top: number }, viewport: Pane
   };
 }
 
+/** When the workspace follows the active pane (#1983). A pane activated by a
+ * pointer press inside it is already on screen under the pointer: revealing it
+ * would slide it away from the cursor and shift its neighbours. Every other
+ * activation (keyboard, commands, a new split, restore) reveals, as does any
+ * later geometry change for the pane already active. The press is the input
+ * modality, so keyboard input ends its claim, like `:focus-visible`. */
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"]);
+export function createActivationReveal() {
+  let pressed: string | null = null;
+  let current: string | undefined;
+  return {
+    /** A pointer press inside pane `paneId`, or outside every pane (null). */
+    press(paneId: string | null): void { pressed = paneId; },
+    /** A held modifier (an additive click's Ctrl/Shift, auto-repeating) is
+     * part of the pointer gesture, not keyboard navigation. */
+    key(key: string): void { if (!MODIFIER_KEYS.has(key)) pressed = null; },
+    /** Whether to reveal `active` now; records it as the current active pane. */
+    shouldReveal(active: string): boolean {
+      const pointerActivated = active !== current && active === pressed;
+      current = active;
+      return !pointerActivated;
+    },
+  };
+}
 
 /** Keyboard movement begins at the rendered value, even when a saved ratio
  * cannot currently fit. Modifiers/DOM event ownership belong to the adapter. */

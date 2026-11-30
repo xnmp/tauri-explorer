@@ -1,0 +1,491 @@
+/* Host apps: the programs a file is handed to. Each rule block below is a program's fallback look; the theme layer at the end dresses every program in the desktop's theme. */
+.ha-scrim { position: fixed; inset: 0; z-index: 59; background: rgba(6, 7, 10, .58); opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s .3s, background-color .5s ease; }
+.ha-scrim.on { opacity: 1; visibility: visible; transition: opacity .3s ease, visibility 0s, background-color .5s ease; }
+body.ha-cinema .ha-scrim { background: rgba(0, 0, 0, .95); transition: opacity .7s ease, visibility 0s, background-color .7s ease; }
+
+.ha-win {
+  --ha-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Cantarell", "Ubuntu", "Noto Sans", system-ui, sans-serif;
+  --bar: #f4f4f5; --bar-ink: #1b1d21; --bar-ink-2: #6b7079; --bar-line: rgba(0, 0, 0, .09); --ctl-hover: rgba(0, 0, 0, .07);
+  position: fixed; z-index: 60; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px;
+  font: 400 14px/1.45 var(--ha-font); color: var(--bar-ink); background: var(--bar);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28), 0 1px 0 rgba(255, 255, 255, .5) inset, 0 40px 90px -24px rgba(0, 0, 0, .65), 0 14px 30px -14px rgba(0, 0, 0, .45);
+  transform-origin: center; outline: none;
+  transition: transform .44s cubic-bezier(.18, .92, .22, 1), opacity .24s ease;
+}
+.ha-win.ha-closing { transition: transform .26s cubic-bezier(.5, 0, .8, .4), opacity .24s ease .02s; pointer-events: none; }
+.ha-win.ha-dragging { transition: none; user-select: none; }
+/* lifted while it moves, as the explorer's window is (desktop.css, .stage.lifted) */
+.ha-win.ha-win.ha-dragging { box-shadow: 0 0 0 1px rgba(0, 0, 0, .28), 0 2px 4px rgba(0, 0, 0, .2), 0 22px 44px -10px rgba(0, 0, 0, .5), 0 70px 130px -30px rgba(0, 0, 0, .66); }
+.ha-win.ha-full { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; }
+.ha-win:focus-visible { outline: none; }
+.ha-win :focus-visible { outline: 2px solid #3d7eff; outline-offset: 2px; }
+
+/* the title bar: icon, file and program, the program's tools, window controls */
+.ha-bar { position: relative; z-index: 2; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; height: 48px; padding: 0 8px 0 14px;
+  background: var(--bar); border-bottom: 1px solid var(--bar-line); cursor: grab; user-select: none; touch-action: none; }
+.ha-dragging .ha-bar { cursor: grabbing; }
+.ha-full .ha-bar { cursor: default; }
+.ha-ic { display: grid; width: 22px; height: 22px; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .25)); }
+.ha-ic svg { width: 22px; height: 22px; }
+.ha-ttl { min-width: 0; margin: 0; display: flex; align-items: baseline; gap: 10px; font: inherit; }
+.ha-ttl b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; letter-spacing: -.005em; }
+.ha-ttl small { flex: none; font-size: 12px; color: var(--bar-ink-2); }
+.ha-tools { display: flex; gap: 4px; }
+.ha-tool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--bar-ink-2); font: 500 12.5px/1 var(--ha-font); cursor: pointer; transition: background-color .12s, color .12s; }
+.ha-tool svg { width: 15px; height: 15px; }
+.ha-tool:hover { background: var(--ctl-hover); color: var(--bar-ink); }
+.ha-tool[aria-pressed="true"] { color: var(--bar-ink); background: var(--ctl-hover); box-shadow: inset 0 0 0 1px var(--bar-line); }
+.ha-tool:disabled { opacity: .4; cursor: default; }
+.ha-ctl { display: flex; gap: 2px; }
+.ha-c { display: grid; place-items: center; width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--bar-ink-2); }
+.ha-c svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.ha-x { cursor: pointer; transition: background-color .12s, color .12s; }
+.ha-x:hover { background: #e5484d; color: #fff; }
+.ha-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.ha-body:focus-visible { outline: none; box-shadow: inset 0 2px 0 rgba(61, 126, 255, .7); }
+.ha-foot { flex: none; display: flex; align-items: center; gap: 18px; height: 30px; padding: 0 14px; font-size: 12px; color: var(--bar-ink-2); background: var(--bar); border-top: 1px solid var(--bar-line); white-space: nowrap; overflow: hidden; }
+.ha-foot span:empty { display: none; }
+
+/* ---------------- Markdown Viewer: a page you want to read ---------------- */
+.ha-markdown { --bar: #f5f3ef; --bar-ink: #24211d; --bar-ink-2: #7a746b; --bar-line: rgba(60, 45, 20, .1); background: #fbfaf8; }
+.ha-markdown .ha-body { background: radial-gradient(900px 400px at 50% -10%, #fff, transparent 70%), #fbfaf8; scrollbar-width: thin; scrollbar-color: #d6d0c5 transparent; }
+.md-page { max-width: 64ch; margin: 0 auto; padding: 56px 56px 96px; font: 400 19px/1.7 "Newsreader", "Charter", "Iowan Old Style", Georgia, serif; font-optical-sizing: auto; color: #26231f; }
+.md-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font: 500 13px/1 var(--ha-font); color: #8a8378; }
+.md-dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.md-props { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 28px; padding: 12px 16px; border-radius: 8px; background: #f1eee8; font: 13px/1.5 var(--ha-font); }
+.md-props dt { color: #8a8378; } .md-props dd { margin: 0; }
+.md-doc > :first-child { margin-top: 0; }
+.md-doc h1 { margin: 0 0 .6em; font-size: 2.15em; line-height: 1.08; font-weight: 500; letter-spacing: -.02em; color: #1a1815; text-wrap: balance; }
+.md-doc h2 { margin: 1.6em 0 .5em; font-size: 1.4em; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; color: #1a1815; }
+.md-doc h3, .md-doc h4, .md-doc h5, .md-doc h6 { margin: 1.4em 0 .4em; font: 650 .82em/1.3 var(--ha-font); letter-spacing: .01em; color: #4a4339; }
+.md-doc p { margin: 0 0 1.05em; text-wrap: pretty; hanging-punctuation: first; }
+.md-doc h1 + p::first-letter { float: left; margin: .08em .1em 0 0; font-size: 3.35em; line-height: .82; font-weight: 500; color: #2c4f7c; }
+.md-doc a { color: #2c4f7c; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.md-doc strong { font-weight: 600; color: #1a1815; }
+.md-doc ul, .md-doc ol { margin: 0 0 1.1em; padding-left: 1.3em; }
+.md-doc li { margin: .25em 0; padding-left: .2em; }
+.md-doc li::marker { color: #a39a8c; }
+.md-doc li.task { list-style: none; position: relative; margin-left: -1.3em; padding-left: 1.6em; }
+.md-doc li.task i { position: absolute; left: 0; top: .42em; width: .8em; height: .8em; border-radius: 3px; box-shadow: inset 0 0 0 1.5px #b6ad9f; }
+.md-doc li.task.done i { background: #2c4f7c; box-shadow: none; }
+.md-doc li.task.done i::after { content: ""; position: absolute; left: .26em; top: .1em; width: .2em; height: .42em; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.md-doc li.task.done { color: #8a8378; }
+.md-doc blockquote { margin: 1.4em 0; padding: .1em 0 .1em 1.1em; border-left: 3px solid #2c4f7c; font-style: italic; color: #4a4339; }
+.md-doc code { padding: .08em .35em; border-radius: 4px; background: #efebe4; font: .8em/1 "IBM Plex Mono", ui-monospace, Menlo, monospace; }
+.md-doc pre { margin: 1.2em 0; padding: 14px 16px; border-radius: 8px; background: #f1eee8; overflow: auto; font-size: .8em; line-height: 1.55; }
+.md-doc pre code { padding: 0; background: none; font-size: 1em; }
+.md-doc hr { margin: 2.2em auto; width: 60px; border: 0; border-top: 1px solid #d6d0c5; }
+.md-tw { margin: 1.2em 0; overflow: auto; }
+.md-doc table { border-collapse: collapse; font: 14px/1.45 var(--ha-font); }
+.md-doc th, .md-doc td { padding: 6px 14px 6px 0; border-bottom: 1px solid #e6e1d8; text-align: left; }
+.md-doc th { font-weight: 600; color: #4a4339; }
+
+/* ---------------- Text Editor: dark, numbered, read-only ---------------- */
+.ha-text { --bar: #24272e; --bar-ink: #e3e6ec; --bar-ink-2: #8d94a1; --bar-line: rgba(255, 255, 255, .06); --ctl-hover: rgba(255, 255, 255, .08); background: #1b1d22; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 1px 0 rgba(255, 255, 255, .06) inset, 0 40px 90px -24px rgba(0, 0, 0, .7), 0 14px 30px -14px rgba(0, 0, 0, .5); }
+.ha-text .ha-body { background: #1b1d22; scrollbar-width: thin; scrollbar-color: #3a3f4a transparent; }
+.ha-text .ha-foot { background: #15171b; height: 26px; font-size: 11.5px; }
+.ha-text .ha-foot .ro { margin-left: auto; color: #6f7684; }
+.te-code { padding: 10px 0 28px; font: 400 13px/21px "IBM Plex Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace; color: #d5d9e0; min-width: max-content; }
+.te-code.wrap { min-width: 0; }
+.te-chunk { content-visibility: auto; }
+.te-l { display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); }
+.te-l:hover { background: rgba(255, 255, 255, .025); }
+.te-l i { position: sticky; left: 0; z-index: 1; padding-right: 14px; text-align: right; font-style: normal; color: #4f5664; background: #1b1d22; user-select: none; box-shadow: 1px 0 0 rgba(255, 255, 255, .04); }
+.te-l:hover i { color: #8d94a1; }
+.te-l > span { padding: 0 24px 0 16px; white-space: pre; }
+.te-code.wrap .te-l > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-com { color: #6d7685; font-style: italic; } .t-str { color: #a5d6a0; } .t-num { color: #f0a875; } .t-kw { color: #c79bf2; }
+.t-time { color: #79aee6; } .t-key { color: #b9a3e8; } .t-bad { color: #ff7d76; font-weight: 500; } .t-warn { color: #f2c66d; }
+
+/* ---------------- Table: a ledger with weight ---------------- */
+.ha-table { --bar: #ffffff; --bar-ink: #14181f; --bar-ink-2: #6b7380; --bar-line: #e4e7ec; background: #fff; }
+.ha-table .ha-body { background: #fff; scrollbar-width: thin; }
+.ha-table .ha-foot { background: #f7f8fa; }
+.ha-table .tb-sort { margin-left: auto; color: #13704f; }
+.tb { border-collapse: separate; border-spacing: 0; min-width: 100%; font: 400 13.5px/1.35 var(--ha-font); font-variant-numeric: tabular-nums; color: #1d232b; }
+.tb thead th { position: sticky; top: 0; z-index: 2; padding: 0; background: rgba(247, 248, 250, .97); border-bottom: 1px solid #dfe3e8; text-align: left; white-space: nowrap; }
+.tb thead th button { display: flex; align-items: center; gap: 6px; width: 100%; height: 38px; padding: 0 16px; border: 0; background: none; font: 600 12.5px/1 var(--ha-font); color: #3b4350; cursor: pointer; }
+.tb thead th.n button { justify-content: flex-end; }
+.tb thead th button svg { width: 10px; height: 10px; opacity: 0; transition: opacity .12s; }
+.tb thead th button:hover { color: #14181f; background: #eef0f3; } .tb thead th button:hover svg { opacity: .5; }
+.tb thead th[aria-sort] button { color: #13704f; box-shadow: inset 0 -2px 0 #13704f; } .tb thead th[aria-sort] button svg { opacity: 1; }
+.tb thead th[aria-sort="ascending"] button svg path { d: path("M2.5 6 5 3.5 7.5 6"); }
+.tb thead th[aria-sort="descending"] button svg path { d: path("M2.5 4 5 6.5 7.5 4"); }
+.tb thead th.rn { width: 1%; left: 0; z-index: 3; }
+.tb tbody th { position: sticky; left: 0; z-index: 1; width: 1%; padding: 0 12px 0 16px; text-align: right; font: 500 11.5px/1 var(--ha-font); color: #9aa2ae; background: #f7f8fa; border-right: 1px solid #eceef2; }
+.tb td { padding: 10px 16px; border-bottom: 1px solid #f0f2f5; white-space: nowrap; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; }
+.tb td.n { text-align: right; font-weight: 500; }
+.tb tbody tr:nth-child(even) td { background: #fafbfc; }
+.tb tbody tr:hover td { background: #edf7f2; }
+.tb tbody tr:hover th { color: #13704f; }
+
+/* ---------------- Image Viewer: a photograph on a lit wall ---------------- */
+.ha-image { --bar: #1a1918; --bar-ink: #ece9e4; --bar-ink-2: #9a958d; --bar-line: rgba(255, 255, 255, .06); --ctl-hover: rgba(255, 255, 255, .08); background: #141312; box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), 0 1px 0 rgba(255, 255, 255, .05) inset, 0 40px 100px -24px rgba(0, 0, 0, .8); }
+.ha-image .ha-body { overflow: hidden; }
+.ha-image .ha-foot { background: #121110; }
+.iv-wall { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; cursor: default;
+  background: radial-gradient(ellipse 62% 70% at 50% -8%, rgba(255, 236, 205, .16), transparent 70%), radial-gradient(ellipse 80% 40% at 50% 108%, rgba(0, 0, 0, .5), transparent), #1d1b19; }
+.iv-wall.grab { cursor: grab; } .iv-wall.dragging { cursor: grabbing; }
+.iv-pan { transform-origin: center; will-change: transform; }
+.iv-img { display: block; max-width: none; opacity: 0; transition: opacity .5s ease; box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 2px 4px rgba(0, 0, 0, .4), 0 34px 60px -18px rgba(0, 0, 0, .85); user-select: none; -webkit-user-drag: none; }
+.iv-ready .iv-img { opacity: 1; }
+.iv-none, .vp-none { display: grid; justify-items: center; gap: 10px; text-align: center; color: #d8d3cb; padding: 24px; }
+.iv-none[hidden] { display: none; }
+.iv-none svg, .vp-none svg { width: 56px; height: 56px; margin-bottom: 6px; opacity: .9; }
+.iv-none b, .vp-none b { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.iv-none small, .vp-none small { color: #8f8a82; font-size: 13px; }
+
+/* ---------------- Video Player: cinema ---------------- */
+.ha-video { --bar: transparent; --bar-ink: #f3f3f3; --bar-ink-2: rgba(255, 255, 255, .62); --bar-line: transparent; --ctl-hover: rgba(255, 255, 255, .14); background: #000; box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 50px 140px -30px rgba(0, 0, 0, 1); }
+.ha-video .ha-bar { position: absolute; left: 0; right: 0; top: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .78), rgba(0, 0, 0, 0)); transition: opacity .6s ease; }
+.ha-video .ha-body { position: absolute; inset: 0; overflow: hidden; }
+.ha-video.vp-idle .ha-bar { opacity: 0; }
+.ha-video.vp-idle { cursor: none; }
+.vp-stage { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
+.vp-stage video, .vp-poster { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.ha-video:fullscreen { border-radius: 0; }
+
+/* ---------------- Audio Player: honest about having no sound ---------------- */
+.ha-audio { --bar: transparent; --bar-ink: #f1ecf8; --bar-ink-2: #a79fbc; --bar-line: rgba(255, 255, 255, .06); --ctl-hover: rgba(255, 255, 255, .08);
+  background: radial-gradient(500px 260px at 20% 0%, rgba(243, 181, 98, .16), transparent 70%), linear-gradient(165deg, #2b2242, #15121d 70%); box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 1px 0 rgba(255, 255, 255, .08) inset, 0 40px 90px -24px rgba(0, 0, 0, .7); }
+.ha-audio .ha-foot { background: rgba(0, 0, 0, .18); }
+.ap { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 18px 18px; align-content: center; min-height: 100%; padding: 26px 28px; color: #f1ecf8; }
+.ap-art { width: 76px; height: 76px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(145deg, #3d3060, #1d1828); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 12px 24px -10px rgba(0, 0, 0, .7); }
+.ap-art svg { width: 44px; height: 44px; }
+.ap-id { align-self: center; min-width: 0; display: grid; gap: 5px; }
+.ap-id b { font-size: 18px; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; line-height: 1.2; }
+.ap-id small { color: #a79fbc; font-size: 13px; }
+.ap-wave { grid-column: 1 / -1; height: 96px; }
+.ap-wave svg { width: 100%; height: 100%; fill: url(#ha-wv); opacity: .92; }
+.ap-tr { grid-column: 1 / -1; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: 500 12px/1 var(--ha-font); font-variant-numeric: tabular-nums; color: #a79fbc; }
+.ap-play { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: #f3b562; color: #2b2242; opacity: .4; }
+.ap-play svg { width: 16px; height: 16px; margin-left: 2px; }
+.ap-bar { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .14); }
+.ap-q { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: #8f87a6; }
+
+/* ---------------- Document Viewer: a page, not the document ---------------- */
+.ha-document { --bar: #f2f2f0; --bar-ink: #202124; --bar-ink-2: #6f7176; --bar-line: rgba(0, 0, 0, .08); background: #d3d5d9; }
+.dv-desk { position: absolute; inset: 0; display: grid; place-items: center; padding: 28px; overflow: auto; background: radial-gradient(ellipse at 50% 30%, #e1e3e6, #c7cacf); }
+.dv-page { position: relative; width: min(340px, 100%); aspect-ratio: 1 / 1.414; display: flex; flex-direction: column; gap: 12px; padding: 40px 34px; background: #fff; border-radius: 2px; box-shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 20px 40px -16px rgba(0, 0, 0, .45); color: #202124; }
+.dv-tag { align-self: flex-start; padding: 4px 8px; border-radius: 4px; background: #b4342a; color: #fff; font: 700 11px/1 var(--ha-font); letter-spacing: .04em; }
+.dv-page b { font: 600 19px/1.25 var(--ha-font); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.dv-page dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 6px 0 0; font-size: 12.5px; }
+.dv-page dt { color: #80838a; } .dv-page dd { margin: 0; overflow-wrap: anywhere; }
+.dv-page p { margin: auto 0 0; padding-top: 14px; border-top: 1px solid #ececec; font-size: 12.5px; color: #80838a; }
+
+@media (max-width: 600px) {
+  .ha-ttl small { display: none; }
+  .md-page { padding: 32px 22px 64px; font-size: 18px; }
+  .md-doc h1 { font-size: 1.8em; }
+  .ha-tool span { display: none; }
+}
+
+/* ---------------- Lock: a padlock on a dark steel plate; wheels, tiles or a dial; the shackle lifts when it opens ---------------- */
+.ha-lock { --bar: #1d2026; --bar-ink: #eceef2; --bar-ink-2: #9aa1ad; --bar-line: rgba(255, 255, 255, .07); --ctl-hover: rgba(255, 255, 255, .08); background: #15171c; }
+.ha-lock .ha-body { background: radial-gradient(120% 70% at 50% 0%, #2a2e37, #15171c 70%); color: #e7e9ee; }
+.ha-lock .ha-foot { background: #1a1d22; color: #9aa1ad; border-color: rgba(255, 255, 255, .06); }
+.ha-lock .ha-foot .lk-state { color: #f0c96a; font-weight: 600; }
+.lk { display: grid; justify-items: center; gap: 22px; min-height: 100%; padding: 34px 32px 30px; }
+.lk-head { display: grid; justify-items: center; gap: 16px; max-width: 46ch; text-align: center; }
+.lk-pad { width: 96px; height: 112px; overflow: visible; filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .5)); }
+.lk-shackle { transform-origin: 86px 66px; transition: transform .6s cubic-bezier(.3, 1.6, .5, 1); }
+.lk.opening .lk-shackle, .lk.is-open .lk-shackle { transform: translateY(-14px) rotate(-28deg); }
+.lk.opening .lk-pad { animation: lk-pop .7s cubic-bezier(.3, 1.4, .5, 1); }
+@keyframes lk-pop { 30% { transform: scale(1.08); } }
+.lk-prompt { margin: 0; font: 500 16px/1.5 Newsreader, Georgia, serif; color: #e3e5ea; text-wrap: pretty; }
+.lk-prompt code { font: 500 .9em/1 ui-monospace, Menlo, monospace; background: rgba(255, 255, 255, .08); padding: 1px 5px; border-radius: 4px; }
+.lk-play { width: 100%; display: grid; justify-items: center; }
+.lk.is-open .lk-play { display: none; }
+.lk-form { display: grid; justify-items: center; gap: 18px; width: 100%; }
+.lk.shake .lk-form > :first-child { animation: lk-shake .42s cubic-bezier(.36, .07, .19, .97); }
+.lk.shake .lk-pad { animation: lk-rattle .42s ease; }
+@keyframes lk-shake { 15%, 55% { transform: translateX(-9px); } 35%, 75% { transform: translateX(8px); } 90% { transform: translateX(-3px); } }
+@keyframes lk-rattle { 25% { transform: rotate(-4deg); } 60% { transform: rotate(3deg); } }
+.lk-row { display: flex; gap: 10px; }
+.lk-try { height: 42px; padding: 0 26px; border: 0; border-radius: 11px; font: 650 14.5px/1 var(--ha-font); color: #2b1d05; cursor: pointer;
+  background: linear-gradient(180deg, #f7da86, #d8a33d); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .15), 0 0 0 1px #8f6519, 0 6px 16px -6px rgba(240, 190, 80, .6); transition: transform .1s, filter .15s; }
+.lk-try:hover { filter: brightness(1.06); } .lk-try:active { transform: translateY(1px); }
+.lk-hint { height: 42px; padding: 0 16px; border: 0; border-radius: 11px; font: 600 13.5px/1 var(--ha-font); color: #cfd3da; cursor: pointer; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.lk-hint span { margin-left: 6px; font-weight: 500; color: #8d94a0; }
+.lk-hint:hover:not(:disabled) { background: rgba(255, 255, 255, .1); } .lk-hint:disabled { opacity: .5; cursor: default; }
+.lk-msg { min-height: 1.4em; margin: -6px 0 0; font: 500 13.5px/1.4 var(--ha-font); color: #f0b4a6; }
+.lk.opening .lk-msg, .lk.is-open .lk-msg { color: #f0c96a; }
+.lk-hints { display: grid; gap: 8px; width: min(420px, 100%); margin: 0; padding: 0; list-style: none; counter-reset: h; }
+.lk-hints li { counter-increment: h; position: relative; padding: 10px 12px 10px 38px; border-radius: 10px; font: 400 14px/1.45 var(--ha-font); color: #dfe2e7; background: rgba(240, 201, 106, .08); box-shadow: inset 0 0 0 1px rgba(240, 201, 106, .2); animation: lk-in .3s ease; }
+.lk-hints li::before { content: counter(h); position: absolute; left: 12px; top: 10px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; font: 700 11px/1 var(--ha-font); color: #2b1d05; background: #e3b453; }
+@keyframes lk-in { from { opacity: 0; transform: translateY(-4px); } }
+/* digit wheels: brass-rimmed drums, the number on the face, its neighbours rolling away above and below */
+.lk-wheels { display: flex; gap: 8px; padding: 12px; border-radius: 16px; background: linear-gradient(180deg, #0d0e11, #1b1d22); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .06); }
+.lk-wheel { display: grid; justify-items: center; width: 54px; border-radius: 10px; outline: none; }
+.lk-wheel button { width: 100%; height: 24px; border: 0; background: none; color: #8d94a0; cursor: pointer; display: grid; place-items: center; }
+.lk-wheel button svg { width: 12px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lk-wheel button:hover { color: #f0c96a; }
+.lk-drum { display: grid; grid-template-rows: 22px 40px 22px; align-items: center; width: 100%; overflow: hidden; border-radius: 8px; text-align: center; font: 600 30px/1 var(--ha-font); font-variant-numeric: tabular-nums;
+  color: #1b1c20; background: linear-gradient(180deg, #6d6f74 0%, #d9dbdf 22%, #fbfbfc 50%, #d9dbdf 78%, #6d6f74 100%); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35), 0 0 0 2px #b8913a; }
+.lk-drum i { font-style: normal; font-size: 17px; opacity: .45; }
+.lk-wheel:focus-visible .lk-drum { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35), 0 0 0 2px #f0c96a, 0 0 0 5px rgba(240, 201, 106, .3); }
+.lk-wheel.up .lk-drum b, .lk-wheel.up .lk-drum i { animation: lk-roll-up .18s ease-out; }
+.lk-wheel.dn .lk-drum b, .lk-wheel.dn .lk-drum i { animation: lk-roll-dn .18s ease-out; }
+@keyframes lk-roll-up { from { transform: translateY(-40%); } } @keyframes lk-roll-dn { from { transform: translateY(40%); } }
+/* letter tiles */
+.lk-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 100%; }
+.lk-tile { width: 46px; height: 56px; padding: 0; border: 0; border-radius: 8px; text-align: center; font: 700 26px/1 Newsreader, Georgia, serif; color: #2c2416; text-transform: uppercase; caret-color: #b8862b;
+  background: linear-gradient(180deg, #fbf3df, #ead9b4); box-shadow: inset 0 1px 0 #fff, inset 0 -3px 0 rgba(120, 90, 30, .25), 0 3px 0 #8f6f35, 0 6px 10px rgba(0, 0, 0, .4); transition: transform .1s; }
+.lk-tile:focus { outline: none; transform: translateY(-2px); box-shadow: inset 0 1px 0 #fff, inset 0 -3px 0 rgba(120, 90, 30, .25), 0 3px 0 #8f6f35, 0 0 0 3px rgba(240, 201, 106, .55), 0 8px 14px rgba(0, 0, 0, .45); }
+/* the dial: a knurled steel face turning under a fixed mark */
+.lk-dialbox { display: grid; justify-items: center; gap: 14px; }
+.lk-dial { position: relative; width: 210px; height: 210px; border-radius: 50%; touch-action: none; cursor: grab; outline: none;
+  background: radial-gradient(circle, #2b2e35 0 60%, #0e0f12 61% 100%); box-shadow: 0 0 0 3px #b8913a, 0 14px 30px rgba(0, 0, 0, .55); }
+.lk-dial:focus-visible { box-shadow: 0 0 0 3px #f0c96a, 0 0 0 7px rgba(240, 201, 106, .3), 0 14px 30px rgba(0, 0, 0, .55); }
+.lk-face { position: absolute; inset: 8px; border-radius: 50%; transition: transform .12s ease-out;
+  background: repeating-conic-gradient(from 0deg, #c7cad0 0 2deg, #e9ebee 2deg 4deg), radial-gradient(circle, #f2f3f5, #9da1a8); background-blend-mode: multiply; }
+.lk-face i { position: absolute; left: 50%; top: 0; width: 1.5px; height: 9px; margin-left: -.75px; background: #2a2c31; transform-origin: 50% 97px; transform: rotate(var(--a)); }
+.lk-face i.maj { height: 15px; width: 2.4px; }
+.lk-face i.maj::after { content: attr(data-n); position: absolute; top: 17px; left: 50%; transform: translateX(-50%); font: 700 11px/1 var(--ha-font); color: #1c1d21; }
+.lk-knob { position: absolute; inset: 31%; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fbfbfc, #a9adb4 60%, #6f737a); box-shadow: 0 4px 10px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .2); }
+.lk-mark { position: absolute; left: 50%; top: -14px; width: 0; height: 0; margin-left: -8px; border: 8px solid transparent; border-top: 12px solid #f0c96a; border-bottom: 0; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .5)); }
+.lk-now { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 700 20px/1 var(--ha-font); font-variant-numeric: tabular-nums; color: #24262b; pointer-events: none; }
+.lk-seq { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px; font: 500 12.5px/1 var(--ha-font); color: #9aa1ad; }
+.lk-chips { display: flex; gap: 5px; }
+.lk-chips b, .lk-chips i { display: grid; place-items: center; min-width: 32px; height: 28px; padding: 0 6px; border-radius: 7px; font: 700 13px/1 var(--ha-font); font-style: normal; font-variant-numeric: tabular-nums; }
+.lk-chips b { color: #2b1d05; background: #e3b453; } .lk-chips i { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.lk-set, .lk-clear { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; font: 600 12.5px/1 var(--ha-font); cursor: pointer; color: #e7e9ee; background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.lk-set b { color: #f0c96a; } .lk-set:disabled { opacity: .45; cursor: default; }
+/* what the lock was keeping */
+.lk-after:empty { display: none; }
+.lk-open { width: 100%; padding: 22px 24px; border-radius: 14px; color: #2a2620; background: #fbf8f1; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 18px 40px -12px rgba(0, 0, 0, .6); animation: lk-unfold .55s cubic-bezier(.2, .9, .25, 1.05); }
+/* transform only: an opacity entrance can be stranded on its first frame in WebKit */
+@keyframes lk-unfold { from { transform: translateY(16px) scale(.97); } }
+.lk-open h3 { margin: 0 0 10px; font: 600 22px/1.2 Newsreader, Georgia, serif; }
+.lk-imgb { position: relative; display: block; width: calc(100% + 24px); margin: 6px -12px 16px; padding: 0; border: 0; border-radius: 10px; background: #eee6d6; cursor: zoom-in; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(60, 45, 20, .16), 0 10px 24px -14px rgba(0, 0, 0, .55); }
+.lk-img { display: block; width: 100%; height: auto; max-height: 62vh; object-fit: contain; }
+.lk-zoom { position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: #fff; background: rgba(20, 16, 10, .55); box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); opacity: .85; transition: opacity .15s, background-color .15s; }
+.lk-zoom svg { width: 15px; height: 15px; }
+.lk-imgb:hover .lk-zoom, .lk-imgb:focus-visible .lk-zoom { opacity: 1; background: rgba(20, 16, 10, .75); }
+.lk-imgb:focus-visible { outline: 2px solid #b8862b; outline-offset: 3px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.lk-md { font-size: 15px; }
+.lk-reveal { display: grid; gap: 8px; margin-top: 16px; }
+.lk-go { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; align-items: center; padding: 10px 14px; border: 0; border-radius: 10px; text-align: left; cursor: pointer; font: 650 14px/1.25 var(--ha-font); color: #2b1d05;
+  background: linear-gradient(180deg, #f7da86, #e0ad49); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 0 1px #a7781f; }
+.lk-go svg { grid-row: span 2; width: 18px; height: 18px; }
+.lk-go small { font: 500 12px/1.3 var(--ha-font); color: rgba(43, 29, 5, .7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-go:hover { filter: brightness(1.05); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ha-win, .ha-win.ha-closing, .ha-scrim, .ha-scrim.on, .ha-video .ha-bar, .iv-img { transition: none !important; }
+  .lk *, .lk.shake *, .lk.opening * { animation: none !important; transition: none !important; }
+}
+
+/* a word a group, the groups apart; eleven letters fit on one row */
+.lk-tiles { column-gap: 22px; row-gap: 12px; }
+.lk-grp { display: flex; gap: 8px; }
+.lk-tiles.many { flex-wrap: nowrap; }
+.lk-tiles.many .lk-grp { gap: 5px; }
+.lk-tiles.many .lk-tile { width: 38px; height: 50px; font-size: 22px; }
+/* a dial lock: brass thumb-wheels, as on a telescope case */
+.lk-wheels.brass { gap: 12px; padding: 14px 16px; background: linear-gradient(180deg, #3a2a17, #24190d); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 220, 150, .12); }
+.lk-wheels.brass .lk-wheel { width: 60px; }
+.lk-wheels.brass .lk-drum { color: #2b1d05; border-radius: 12px;
+  background: repeating-linear-gradient(90deg, transparent 0 3px, rgba(60, 38, 8, .28) 3px 4px) 0 0 / 100% 7px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 3px, rgba(60, 38, 8, .28) 3px 4px) 0 100% / 100% 7px no-repeat,
+    linear-gradient(180deg, #6b4a14 0%, #c99a3e 20%, #f8de94 50%, #c99a3e 80%, #6b4a14 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .45), 0 0 0 2px #4d3409, 0 4px 8px rgba(0, 0, 0, .5); }
+.lk-wheels.brass .lk-drum b { text-shadow: 0 1px 0 rgba(255, 255, 255, .45); }
+.lk-wheels.brass .lk-wheel:focus-visible .lk-drum { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .45), 0 0 0 2px #f0c96a, 0 0 0 5px rgba(240, 201, 106, .3); }
+/* progress through the room */
+.ha-lock .ha-foot .lk-prog { margin-left: auto; color: #f0c96a; font-weight: 600; }
+/* the last lock: slower and larger, the picture first and then the words */
+.lk.finale .lk-pad { transition: transform 1.4s cubic-bezier(.2, .8, .2, 1); }
+.lk.finale.opening .lk-pad { transform: scale(1.12); }
+.lk-open.final { width: min(540px, 100%); padding: 28px 30px 32px; }
+.lk-open.final h3 { font-size: 30px; text-align: center; }
+
+.lk-open.final h3, .lk-open.final .lk-md, .lk-open.final .lk-all { transition: opacity 1.6s ease, transform 1.6s ease; }
+.lk.finale:not(.words) .lk-open.final :is(h3, .lk-md, .lk-all) { opacity: 0; transform: translateY(8px); }
+.lk-all { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 8px; font: 600 12.5px/1.2 var(--ha-font); letter-spacing: .02em; color: #8a6a1e; }
+.lk-all i { width: 7px; height: 7px; border-radius: 50%; background: #e0ad49; box-shadow: 0 0 0 3px rgba(224, 173, 73, .25); }
+@media (prefers-reduced-motion: reduce) {
+  .lk-open.final h3, .lk-open.final .lk-md, .lk-open.final .lk-all { transition: none; }
+}
+
+/* ---------------- start again: quiet, at the end of the lock's footer; a second press within a few seconds confirms ---------------- */
+.lk-again { margin-left: 4px; height: 22px; padding: 0 9px; border: 0; border-radius: 6px; font: 500 11.5px/1 var(--ha-font); color: #8d94a0; background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); cursor: pointer; }
+.lk-again:hover { color: #e7e9ee; background: rgba(255, 255, 255, .06); }
+.lk-again.armed { color: #2b1d05; background: #e3b453; box-shadow: none; }
+.ha-lock .ha-foot .lk-prog + .lk-again { margin-left: 0; }
+
+/* ---------------- the finale card: the sketch held large, then a letter set as a letter ---------------- */
+.lk.finale.is-open .lk-head { display: none; }   /* the padlock has done its work: the card has the window */
+.lk.finale.is-open { padding-top: 22px; }
+.lk-open.final { width: 100%; padding: 26px 30px 40px; background: radial-gradient(120% 60% at 50% 0%, #fffdf7, #f7f0e1); }
+.lk-open.final h3 { margin-bottom: 14px; font: 500 34px/1.05 Newsreader, Georgia, serif; letter-spacing: -.01em; color: #2a2116; }
+.lk-open.final .lk-imgb { width: calc(100% + 30px); margin: 4px -15px 0; background: #efe6d2; }
+.lk-open.final .lk-img { max-height: min(560px, 64vh); }
+.lk-orn { display: block; width: 120px; height: 1px; margin: 26px auto 22px; background: linear-gradient(90deg, transparent, #b8862b, transparent); position: relative; scroll-margin-top: 18px; }
+.lk-orn::after { content: ""; position: absolute; left: 50%; top: -3px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: #d9a744; }
+.lk-open.final .lk-md { max-width: 46ch; margin: 0 auto; font: 400 17.5px/1.66 Newsreader, Georgia, serif; color: #2e271d; }
+.lk-open.final .lk-md p:first-child strong { display: block; font: 600 12.5px/1.3 var(--ha-font); letter-spacing: .06em; text-transform: uppercase; color: #8a6a1e; }
+.lk-open.final .lk-md strong { font-weight: 600; color: #1f180f; }
+.lk-open.final .lk-md p:last-child { margin: 1.6em 0 0; text-align: right; font: italic 400 22px/1 Newsreader, Georgia, serif; color: #4a3a22; }
+.lk-open.final :is(.lk-orn) { transition: opacity 1.6s ease, transform 1.6s ease; }
+.lk.finale:not(.words) .lk-open.final .lk-orn { opacity: 0; transform: translateY(8px); }
+.lk-open.final .lk-all { color: #8a6a1e; }
+
+/* ---------------- a window taking its picture's shape ---------------- */
+.ha-win.ha-reshape { transition: width .36s cubic-bezier(.2, .8, .2, 1), height .36s cubic-bezier(.2, .8, .2, 1), left .36s cubic-bezier(.2, .8, .2, 1), top .36s cubic-bezier(.2, .8, .2, 1), transform .44s cubic-bezier(.18, .92, .22, 1); }
+.iv-z { min-width: 46px; padding: 0 6px; font: 600 12.5px/28px var(--ha-font); font-variant-numeric: tabular-nums; text-align: right; color: var(--bar-ink); }
+.iv-z:empty { display: none; }
+
+/* ================= every program wears the desktop's theme =================
+   The page sets the active theme's six colours on the root (--h-paper, --h-side, --h-ink, --h-ink-2, --h-acc, --h-folder),
+   data-scheme="dark"|"light", and host-apps.js sets --ha-on-acc (black or white, whichever reads on the accent). Every
+   program takes its window from them, so it changes live with the theme and sits beside the explorer as one family:
+   the same paper, panel, ink and accent, the explorer window's radius and shadow, and a solid (never glassier) surface.
+   What stays its own is an object, not chrome: the film's black, a document's white page, the padlock's brass and steel.
+   The rules above are each program's fallback when the page sets no theme. */
+.ha-win {
+  --ap-paper: var(--h-paper, #f4f2ee);
+  --ap-bar: var(--h-side, #ebe8e2);
+  --ap-ink: var(--h-ink, #24211d);
+  --ap-ink-2: color-mix(in srgb, var(--h-ink-2, #6b665e) 82%, var(--ap-ink));
+  --ap-hue: var(--h-acc, #2c4f7c);                                        /* the accent as a fill */
+  --ap-acc: color-mix(in srgb, var(--ap-hue) 72%, var(--ap-ink));          /* the accent as text: nudged toward the ink */
+  --ap-fold: var(--h-folder, #b08a3e);
+  --ap-on-acc: var(--ha-on-acc, #fff);
+  --ap-fill: var(--ha-acc-fill, var(--ap-hue));                            /* a filled control: --ap-on-acc reads on it */
+  --ap-well: color-mix(in srgb, var(--ap-ink) 6%, var(--ap-paper));
+  --ap-line: color-mix(in srgb, var(--ap-ink) 13%, var(--ap-paper));
+  --ap-thumb: color-mix(in srgb, var(--ap-ink) 24%, var(--ap-paper));
+  --ap-sel: color-mix(in srgb, var(--ap-hue) 32%, transparent);
+  --ap-bad: #b3261e; --ap-warn: #8a5a00;
+  /* the explorer window's own shadow (desktop.css, .stage .frost), and a hairline of the theme's ink */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ap-ink) 16%, transparent), 0 1px 2px rgba(0, 0, 0, .1), 0 12px 30px -8px rgba(0, 0, 0, .26), 0 44px 100px -26px rgba(0, 0, 0, .42);
+}
+.ha-win:not(:where(.ha-video)) {   /* the film keeps its own see-through bar over the picture */
+  --bar: var(--ap-bar); --bar-ink: var(--ap-ink); --bar-ink-2: var(--ap-ink-2); --bar-line: var(--ap-line);
+  --ctl-hover: color-mix(in srgb, var(--ap-ink) 9%, transparent);
+  background: var(--ap-paper); color: var(--ap-ink);
+}
+:root[data-scheme="dark"] .ha-win {
+  --ap-acc: color-mix(in srgb, var(--ap-hue) 84%, var(--ap-ink));
+  --ap-bad: #ff8a80; --ap-warn: #f2c66d;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 1px 0 color-mix(in srgb, var(--ap-ink) 7%, transparent) inset, 0 1px 2px rgba(0, 0, 0, .16), 0 12px 30px -8px rgba(0, 0, 0, .38), 0 44px 100px -26px rgba(0, 0, 0, .6);
+}
+:root[data-mono] .ha-win .ha-body { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; }
+.ha-win :focus-visible { outline-color: var(--ap-acc); }
+.ha-win .ha-body:focus-visible { box-shadow: inset 0 2px 0 color-mix(in srgb, var(--ap-acc) 80%, transparent); }
+.ha-win ::selection { background: var(--ap-sel); color: inherit; }
+.ha-win .ha-body { scrollbar-width: thin; scrollbar-color: var(--ap-thumb) transparent; }
+.ha-win:not(:where(.ha-video)) .ha-foot { background: var(--ap-bar); color: var(--ap-ink-2); border-top-color: var(--ap-line); }
+.ha-win .ha-x:hover { background: #d93b41; color: #fff; }
+
+/* Markdown */
+.ha-markdown .ha-body { background: var(--ap-paper); }
+.ha-markdown .md-page { color: var(--ap-ink); }
+.ha-markdown .md-meta, .ha-markdown .md-props dt, .ha-markdown .md-doc li.task.done { color: var(--ap-ink-2); }
+.ha-markdown .md-props, .ha-markdown .md-doc pre { background: var(--ap-well); }
+.ha-markdown .md-doc :is(h1, h2, strong) { color: var(--ap-ink); }
+.ha-markdown .md-doc :is(h3, h4, h5, h6, th, blockquote) { color: color-mix(in srgb, var(--ap-ink) 84%, var(--ap-paper)); }
+.ha-markdown .md-doc h1 + p::first-letter, .ha-markdown .md-doc a { color: var(--ap-acc); }
+.ha-markdown .md-doc blockquote { border-left-color: var(--ap-hue); }
+.ha-markdown .md-doc li::marker { color: var(--ap-ink-2); }
+.ha-markdown .md-doc li.task i { box-shadow: inset 0 0 0 1.5px var(--ap-ink-2); }
+.ha-markdown .md-doc li.task.done i { background: var(--ap-fill); }
+.ha-markdown .md-doc li.task.done i::after { border-color: var(--ap-on-acc); }
+.ha-markdown .md-doc code { background: var(--ap-well); }
+.ha-markdown .md-doc hr { border-top-color: var(--ap-line); }
+.ha-markdown .md-doc :is(th, td) { border-bottom-color: var(--ap-line); }
+
+/* Text Editor: the syntax colours come from the theme too (keywords the accent, strings and numbers the folder colour) */
+.ha-text {
+  --c-com: var(--ap-ink-2);
+  --c-kw: var(--ap-acc);
+  --c-key: color-mix(in srgb, var(--ap-hue) 55%, var(--ap-ink));
+  --c-time: color-mix(in srgb, var(--ap-hue) 45%, var(--ap-ink-2));
+  --c-str: color-mix(in srgb, var(--ap-fold) 52%, var(--ap-ink));
+  --c-num: color-mix(in srgb, var(--ap-fold) 66%, var(--ap-ink));
+  --c-bad: var(--ap-bad); --c-warn: var(--ap-warn);
+}
+:root[data-scheme="dark"] .ha-text { --c-str: color-mix(in srgb, var(--ap-fold) 70%, var(--ap-ink)); --c-num: var(--ap-fold); }
+.ha-text .ha-body, .ha-text .te-l i { background: var(--ap-paper); }
+.ha-text .ha-foot { height: 26px; font-size: 11.5px; }
+.ha-text .te-code { color: var(--ap-ink); }
+.ha-text .te-l i { color: color-mix(in srgb, var(--ap-ink-2) 70%, var(--ap-paper)); box-shadow: 1px 0 0 var(--ap-line); }
+.ha-text .te-l:hover { background: var(--ap-well); } .ha-text .te-l:hover i { color: var(--ap-ink-2); }
+.ha-text .ha-foot .ro { color: var(--ap-ink-2); }
+.ha-text .t-com { color: var(--c-com); } .ha-text .t-str { color: var(--c-str); } .ha-text .t-num { color: var(--c-num); } .ha-text .t-kw { color: var(--c-kw); }
+.ha-text .t-time { color: var(--c-time); } .ha-text .t-key { color: var(--c-key); } .ha-text .t-bad { color: var(--c-bad); } .ha-text .t-warn { color: var(--c-warn); }
+
+/* Table */
+.ha-table .ha-body { background: var(--ap-paper); }
+.ha-table .tb-sort { color: var(--ap-acc); }
+.ha-table .tb { color: var(--ap-ink); }
+.ha-table .tb thead th { background: color-mix(in srgb, var(--ap-bar) 97%, transparent); border-bottom-color: var(--ap-line); }
+.ha-table .tb thead th button { color: color-mix(in srgb, var(--ap-ink) 80%, var(--ap-paper)); }
+.ha-table .tb thead th button:hover { color: var(--ap-ink); background: var(--ap-well); }
+.ha-table .tb thead th[aria-sort] button { color: var(--ap-acc); box-shadow: inset 0 -2px 0 var(--ap-hue); }
+.ha-table .tb tbody th { color: var(--ap-ink-2); background: var(--ap-bar); border-right-color: var(--ap-line); }
+.ha-table .tb td { border-bottom-color: color-mix(in srgb, var(--ap-ink) 7%, var(--ap-paper)); }
+.ha-table .tb tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--ap-ink) 2.5%, var(--ap-paper)); }
+.ha-table .tb tbody tr:hover td { background: color-mix(in srgb, var(--ap-hue) 12%, var(--ap-paper)); }
+.ha-table .tb tbody tr:hover th { color: var(--ap-acc); }
+
+/* Document Viewer: the page stays a white page; the desk around it takes the theme */
+.ha-document .dv-desk { background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--ap-paper) 86%, var(--ap-ink)), color-mix(in srgb, var(--ap-paper) 72%, var(--ap-ink))); }
+
+/* Image Viewer: the picture on a wall of the theme's own paper, lit from above */
+.ha-image .iv-wall { background: radial-gradient(ellipse 62% 70% at 50% -8%, color-mix(in srgb, var(--ap-ink) 7%, transparent), transparent 70%), color-mix(in srgb, var(--ap-paper) 90%, var(--ap-ink)); }
+:root[data-scheme="dark"] .ha-image .iv-wall { background: radial-gradient(ellipse 62% 70% at 50% -8%, color-mix(in srgb, var(--ap-ink) 9%, transparent), transparent 70%), radial-gradient(ellipse 80% 40% at 50% 108%, rgba(0, 0, 0, .35), transparent), color-mix(in srgb, var(--ap-paper) 86%, #000); }
+:root:not([data-scheme="dark"]) .ha-image .iv-img { box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 2px 4px rgba(0, 0, 0, .14), 0 30px 50px -20px rgba(0, 0, 0, .45); }
+.ha-image .iv-none { color: var(--ap-ink); } .ha-image .iv-none small { color: var(--ap-ink-2); }
+
+/* Video Player: the film stays on black (it is cinema); only its controls take the accent */
+.ha-video { --ap-paper: #000; background: #000; }
+.ha-video :focus-visible { outline-color: var(--ap-hue); }
+
+/* Audio Player: the theme's panel and paper, warmed by the accent; the waveform in the theme's accent and folder colours */
+.ha-audio { --bar: transparent; --wv-1: var(--ap-fold); --wv-2: color-mix(in srgb, var(--ap-fold) 50%, var(--ap-hue)); --wv-3: var(--ap-hue);
+  background: radial-gradient(500px 260px at 20% 0%, color-mix(in srgb, var(--ap-hue) 16%, transparent), transparent 70%), linear-gradient(165deg, var(--ap-bar), var(--ap-paper) 70%); }
+.ha-audio .ha-foot { background: color-mix(in srgb, var(--ap-ink) 5%, transparent); }
+.ha-audio .ap { color: var(--ap-ink); }
+.ha-audio :is(.ap-id small, .ap-tr, .ap-q) { color: var(--ap-ink-2); }
+.ha-audio .ap-art { background: linear-gradient(145deg, color-mix(in srgb, var(--ap-hue) 22%, var(--ap-bar)), var(--ap-paper)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ap-ink) 10%, transparent), 0 0 0 1px var(--ap-line), 0 12px 24px -12px rgba(0, 0, 0, .5); }
+.ha-audio .ap-play { background: var(--ap-fill); color: var(--ap-on-acc); }
+.ha-audio .ap-bar { background: color-mix(in srgb, var(--ap-ink) 14%, transparent); }
+
+/* Lock: the plate, words and buttons take the theme; the padlock, wheels, tiles and dial stay brass and steel */
+.ha-lock .ha-body { background: radial-gradient(120% 70% at 50% 0%, var(--ap-bar), var(--ap-paper) 70%); color: var(--ap-ink); }
+.ha-lock .ha-foot .lk-state, .ha-lock .ha-foot .lk-prog { color: var(--ap-acc); }
+.ha-lock .lk-prompt { color: var(--ap-ink); }
+.ha-lock .lk-prompt code { background: var(--ap-well); box-shadow: inset 0 0 0 1px var(--ap-line); }
+.ha-lock .lk-try { color: var(--ap-on-acc); background: linear-gradient(180deg, color-mix(in srgb, var(--ap-fill) 90%, #fff), var(--ap-fill));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 -2px 0 rgba(0, 0, 0, .12), 0 0 0 1px color-mix(in srgb, var(--ap-fill) 70%, #000), 0 6px 16px -6px color-mix(in srgb, var(--ap-hue) 60%, transparent); }
+.ha-lock .lk-hint, .ha-lock :is(.lk-set, .lk-clear) { color: var(--ap-ink); background: color-mix(in srgb, var(--ap-ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-ink) 16%, transparent); }
+.ha-lock .lk-hint span { color: var(--ap-ink-2); }
+.ha-lock .lk-hint:hover:not(:disabled), .ha-lock :is(.lk-set, .lk-clear):hover:not(:disabled) { background: color-mix(in srgb, var(--ap-ink) 11%, transparent); }
+.ha-lock .lk-set b { color: var(--ap-acc); }
+.ha-lock .lk-msg { color: var(--ap-bad); }
+.ha-lock .lk.opening .lk-msg, .ha-lock .lk.is-open .lk-msg { color: var(--ap-acc); }
+.ha-lock .lk-hints li { color: var(--ap-ink); background: color-mix(in srgb, var(--ap-hue) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-hue) 28%, transparent); }
+.ha-lock .lk-hints li::before, .ha-lock .lk-chips b, .ha-lock .lk-again.armed { color: var(--ap-on-acc); background: var(--ap-fill); }
+.ha-lock .lk-chips i { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-ink) 18%, transparent); }
+.ha-lock .lk-seq { color: var(--ap-ink-2); }
+.ha-lock .lk-again { color: var(--ap-ink-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-ink) 14%, transparent); }
+.ha-lock .lk-again:hover { color: var(--ap-ink); background: color-mix(in srgb, var(--ap-ink) 7%, transparent); }
+/* what the lock was keeping: a card of the theme's paper, lifted off the plate */
+.ha-lock .lk-open { color: var(--ap-ink); background: color-mix(in srgb, var(--ap-paper) 70%, #fff); box-shadow: 0 0 0 1px var(--ap-line), 0 18px 40px -12px rgba(0, 0, 0, .45); }
+:root[data-scheme="dark"] .ha-lock .lk-open { background: color-mix(in srgb, var(--ap-bar) 88%, var(--ap-ink)); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 1px 0 color-mix(in srgb, var(--ap-ink) 8%, transparent) inset, 0 18px 40px -12px rgba(0, 0, 0, .6); }
+.ha-lock .lk-imgb, .ha-lock .lk-open.final .lk-imgb { background: var(--ap-well); box-shadow: 0 0 0 1px var(--ap-line), 0 10px 24px -14px rgba(0, 0, 0, .55); }
+.ha-lock .lk-imgb:focus-visible { outline-color: var(--ap-acc); }
+.ha-lock .lk-go { color: var(--ap-on-acc); background: linear-gradient(180deg, color-mix(in srgb, var(--ap-fill) 90%, #fff), var(--ap-fill)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 0 0 1px color-mix(in srgb, var(--ap-fill) 70%, #000); }
+.ha-lock .lk-go small { color: color-mix(in srgb, var(--ap-on-acc) 72%, transparent); }
+.ha-lock .lk-all { color: var(--ap-acc); } .ha-lock .lk-all i { background: var(--ap-hue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ap-hue) 25%, transparent); }
+.ha-lock .lk-open.final { background: radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, var(--ap-paper) 55%, #fff), color-mix(in srgb, var(--ap-paper) 80%, #fff)); }
+:root[data-scheme="dark"] .ha-lock .lk-open.final { background: radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, var(--ap-bar) 80%, var(--ap-ink)), var(--ap-bar)); }
+.ha-lock .lk-open.final :is(h3, .lk-md, .lk-md strong) { color: var(--ap-ink); }
+.ha-lock .lk-open.final .lk-md p:first-child strong { color: var(--ap-acc); }
+.ha-lock .lk-open.final .lk-md p:last-child { color: var(--ap-ink-2); }
+.ha-lock .lk-orn { background: linear-gradient(90deg, transparent, var(--ap-hue), transparent); }
+.ha-lock .lk-orn::after { background: var(--ap-hue); }

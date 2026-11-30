@@ -2,6 +2,10 @@
 node_modules
 package-lock.json
 /build
+/build-demo
+/build-demo.next
+/build-demo.old
+/build-demo.lock
 .svelte-kit
 /package
 .env

@@ -265,6 +265,29 @@ invisible to it, so name such inputs literally. Rust inputs outside `src-tauri/`
 count only when a string literal ends in their basename (`include_bytes!`,
 fixture joins), not when a comment mentions them.
 
+Inert changes (#1974). Browser tiers ignore the root install scripts
+(`arch_install.sh`, `mac_install.sh`) and all of `website/` (marketing site and
+report relay): no spec, Playwright config, dev server or e2e build loads them
+(turbo's `ci:e2e` inputs already exclude `website/**`); a spec naming one is
+still selected by the text scan, and `website/api` stays a unit-tier input.
+A modified `.rs` file whose edit `commentOnlyEdit` (rust-affected.mjs) proves
+comment-only touches no crate. The proof lexes the whole old and new file
+(strings, raw strings, char literals vs lifetimes, nested block comments), so a
+`//` inside a multi-line string is code. It requires every code line
+(including block-comment lines and lines with a trailing comment) unchanged;
+each run of non-code lines keeping its shape (same blank lines, same comment
+chunks and kinds: no comment added, removed or turned into a doc comment);
+changed lines without tab, trailing whitespace, `////` or `///!` and with their
+chunk's indentation (rustfmt, clippy); and changed `///`/`//!` lines to be
+prose: no Markdown structure or list context, no removed blank doc line,
+identical fenced code blocks (doctests), no emptied doc run, and no
+doc-reading derive (clap, schemars, displaydoc...) in the file. A Rust NONE
+skips fmt and clippy, which is why the layout and lint conditions exist.
+Anything else, a new/deleted file, or a file a Rust source names in a string
+literal (`include_str!`) keeps selecting its crate. Residual risk accepted:
+line numbers shift (no `line!()` use today) and clippy doc-prose lints outside
+those rules; dev-push CI runs everything.
+
 # E2E test-impact map (#1368)
 
 `e2e-impact-map.yml` (nightly on dev, and manual dispatch) runs every Chromium
@@ -421,6 +444,20 @@ check workflow uses its own cache key so a dev run cannot seed the release
 job's cached tauri-cli binary.
 The script runs under macOS's stock bash 3.2 (no `mapfile`). Runbook and
 secret list: `docs/macos-signing.md`.
+
+# Windows signing (#1978)
+
+`release.yml`'s Windows build signs the MSI and NSIS installers through
+SignPath Foundation only when the repository variable `WINDOWS_SIGNING` is 1
+(`scripts/windows-signing.mjs` decides before the build and fails closed on a
+missing setting). SignPath fetches the `windows-unsigned` run artifact, so the
+workflow needs `actions: read`. Every request waits for manual approval in
+SignPath. `scripts/windows-signed-installers.ps1` verifies the result and
+regenerates the updater `.sig` files, which must cover the Authenticode-signed
+bytes. The release notes credit is appended after the updater manifest is
+built. `windows-signing-check.yml` runs the same path manually, by default
+against SignPath's `test-signing` policy, with its own cache key. Runbook:
+`docs/windows-signing.md`.
 
 # Native E2E target cache (ADR 0022)
 

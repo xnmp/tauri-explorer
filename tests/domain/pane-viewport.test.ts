@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { leaf, paneInDirection, type PaneNode } from "$lib/domain/pane-layout";
-import { paneGeometry, paneMinima, preferredSplitRatio, revealPane, splitRatioFromKey, type PaneSize } from "$lib/domain/pane-viewport";
+import { createActivationReveal, paneGeometry, paneMinima, preferredSplitRatio, revealPane, splitRatioFromKey, type PaneSize } from "$lib/domain/pane-viewport";
 
 const paneMinimum = (root: PaneNode, divider?: number, inline?: ReadonlyMap<string, number>): PaneSize =>
   paneMinima(root, divider, inline).get(root.id)!;
@@ -197,4 +197,56 @@ it("keyboard resizing starts at the constrained divider and honors its orientati
   expect(splitRatioFromKey("row", "ArrowUp", geometry)).toBeUndefined();
   expect(splitRatioFromKey("column", "ArrowRight", geometry)).toBeUndefined();
   expect(splitRatioFromKey("column", "ArrowDown", geometry)).toBeCloseTo(geometry.ratio + 0.05);
+});
+
+describe("activation reveal policy (#1983)", () => {
+  function started(active = "a") {
+    const policy = createActivationReveal();
+    policy.shouldReveal(active);
+    return policy;
+  }
+  it("reveals the first active pane and every non-pointer activation", () => {
+    const policy = createActivationReveal();
+    expect(policy.shouldReveal("a")).toBe(true);
+    expect(policy.shouldReveal("b")).toBe(true);
+  });
+  it("does not reveal a pane activated by a pointer press inside it", () => {
+    const policy = started();
+    policy.press("b");
+    expect(policy.shouldReveal("b")).toBe(false);
+  });
+  it("reveals the clicked pane again on later geometry changes", () => {
+    const policy = started();
+    policy.press("b");
+    policy.shouldReveal("b");
+    expect(policy.shouldReveal("b")).toBe(true);
+  });
+  it("reveals a pane a press elsewhere activated, such as a new split", () => {
+    const policy = started();
+    policy.press("a");
+    expect(policy.shouldReveal("c")).toBe(true);
+    const outside = started();
+    outside.press(null);
+    expect(outside.shouldReveal("b")).toBe(true);
+  });
+  it("lets keyboard input end the press, so keyboard return to that pane reveals", () => {
+    const policy = started();
+    policy.press("b");
+    expect(policy.shouldReveal("b")).toBe(false);
+    policy.key("l");
+    expect(policy.shouldReveal("a")).toBe(true);
+    expect(policy.shouldReveal("b")).toBe(true);
+  });
+  it("keeps the press through a held modifier's key repeat", () => {
+    const policy = started();
+    policy.press("b");
+    for (const key of ["Control", "Shift", "Meta", "Alt"]) policy.key(key);
+    expect(policy.shouldReveal("b")).toBe(false);
+  });
+  it("a later press supersedes an earlier one", () => {
+    const policy = started();
+    policy.press("b");
+    policy.press("c");
+    expect(policy.shouldReveal("b")).toBe(true);
+  });
 });

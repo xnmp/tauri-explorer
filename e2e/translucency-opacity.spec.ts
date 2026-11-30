@@ -369,10 +369,11 @@ test.describe("Translucency Opacity (#1735)", () => {
       expect(acrylic.body).not.toBe(acrylic.themeBody);
       expect(acrylic.island).not.toBe(acrylic.themeIsland);
 
-      // A slider change recompensates.
-      await openSettings(page);
-      await slider(page).fill("55");
-      await expect.poll(() => islandAlpha(page)).toBeCloseTo(0.35, 2);
+      // A slider change recompensates. The island's share is read from pixels,
+      // so the dialog (whose backdrop covers the islands) is closed first; a
+      // dark island hides its coverage, 0.545 at 55% (#1789).
+      await setSlider(page, 55);
+      await expect.poll(() => islandAlpha(page)).toBeCloseTo(0.545, 1);
       await expect.poll(async () => (await paintedFills(page)).island).not.toBe(acrylic.island);
     });
 

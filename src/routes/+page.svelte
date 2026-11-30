@@ -16,6 +16,7 @@
   import { applyAcrylicCompensation, clearAcrylicCompensation } from "$lib/state/acrylic-compensation";
   import "$lib/layouts/floating-islands.css";
   import "$lib/layouts/default.css";
+  import "$lib/layouts/window-surfaces.css";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { resolveLaunchHomePath } from "$lib/state/window-title.svelte";
   import { markStartup, reportStartupReady } from "$lib/state/startup-timing";
@@ -428,103 +429,13 @@
     --z-menu: 1200;           /* context menus */
     --z-progress: 1300;       /* corner progress panel — visible above modals */
     --z-toast: 1400;          /* notifications — topmost */
-
-    /* Window surfaces (#1789). Each *-fill is a surface's own paint over
-       the window base; each *-surface is what its element paints, the fill
-       unless a window material takes over (below). A layout's
-       --layout-surface / --layout-chrome-surface win over these. The pane
-       column is one surface: the chrome stacked on the pane (navigation bar,
-       Details column header, active tab) adds a fill only on an opaque
-       window, where stacking cannot change the colour. */
-    --window-base: linear-gradient(var(--background-mica, transparent), var(--background-mica, transparent)), var(--background-solid);
-    --pane-fill: color-mix(in srgb, var(--background-card) calc(var(--content-opacity, 1) * 100%), transparent);
-    --pane-surface: var(--pane-fill);
-    --titlebar-fill: color-mix(in srgb, var(--background-card) calc(var(--titlebar-opacity, 1) * 100%), transparent);
-    --titlebar-surface: var(--titlebar-fill);
-    --titlebar-sheen-opacity: 0.4;
-    --sidebar-fill: color-mix(in srgb, var(--background-card-secondary) calc(var(--sidebar-opacity, 1) * 100%), transparent);
-    --sidebar-surface: var(--sidebar-fill);
-    --statusbar-fill: color-mix(in srgb, var(--background-card-secondary) calc(var(--statusbar-opacity, 1) * 100%), transparent);
-    --statusbar-surface: var(--statusbar-fill);
-    --preview-fill: var(--background-card-secondary);
-    --preview-surface: var(--preview-fill);
-    --navbar-surface: var(--background-card-secondary);
-    --column-header-surface: var(--background-solid);
-    --active-tab-surface: var(--background-card);
-    --active-tab-surface-base: var(--background-solid);
   }
 
-  /* Under a window material, translucent layers stacked on each other
-     compound: each one hides more of the material and pulls the colour
-     toward its own. So the title bar is the pane's surface, and the active
-     tab on it, the navigation bar and the column header on the pane paint
-     nothing: all of them ARE the pane's surface. The strip's sheen goes too,
-     as the tab could not cover it. Inactive tabs keep their fill (#1789). */
-  :global(:root[data-material]) {
-    --titlebar-surface: var(--pane-surface);
-    --titlebar-sheen-opacity: 0;
-    --navbar-surface: transparent;
-    --column-header-surface: transparent;
-    --active-tab-surface: transparent;
-    --active-tab-surface-base: transparent;
-  }
-
-  /* The flat layout (Default) under a material (#1789): the window is
-     its opaque self, faded uniformly to the Translucency Opacity coverage.
-     Each surface paints ONE colour: its opaque colour on Translucency off
-     (its fill over the window base, composited) at that coverage. So every
-     surface lets the same share of the material through and keeps its
-     opaque colour relationships to its neighbours: the title bar (the
-     active tab's hole in the strip shade), sidebar, toolbar and pane are
-     one surface (layouts/default.css, #1856), the preview and status bar
-     their own tones. The strip shade lies on the title bar's surface as on
-     an opaque window: shading is its design. Nothing is painted under it (the
-     window body is transparent), so nothing compounds; and a surface's
-     border sits on its own background, as on an opaque window, so no
-     border is a slit of bare material.
-
-     Compositing a translucent colour P over an opaque B into one colour
-     needs P's alpha as a number, which only relative colour syntax can
-     read: color-mix(P' 99.9%, B), where P' is P's colour at alpha
-     a / (999 (1 - a)), weighs P by a and B by 1 - a exactly (premultiplied
-     interpolation), and forcing the result opaque gives a P + (1 - a) B.
-     Engines without relative colour keep the window as before #1789 (the
-     theme base tinted under the surfaces). */
+  /* Under a window material the flat layout's window body is bare: its
+     surfaces paint the window (layouts/window-surfaces.css, #1789). */
   @supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
-    :global(:root[data-material][data-layout-base="default"]) {
-      --material-base-opaque: rgb(from color-mix(in srgb, rgb(from var(--background-mica, transparent) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--background-solid)) r g b / 1);
-      --material-pane-opaque: rgb(from color-mix(in srgb, rgb(from var(--pane-fill) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--material-base-opaque)) r g b / 1);
-      --material-statusbar-opaque: rgb(from color-mix(in srgb, rgb(from var(--statusbar-fill) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--material-base-opaque)) r g b / 1);
-      --material-preview-opaque: rgb(from color-mix(in srgb, rgb(from var(--preview-fill) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--material-base-opaque)) r g b / 1);
-      /* The pane's surface is its frame's: an inactive split pane dims its
-         content with opacity, which would fade a surface on the pane itself
-         and let more of the material through. */
-      --pane-frame-surface: rgb(from var(--material-pane-opaque) r g b / var(--material-surface-coverage, 0.82));
-      --pane-surface: transparent;
-      /* The surface the active tab owns (layouts/default.css): the title
-         bar and sidebar paint it, the pane's frame colour at its coverage. */
-      --default-surface: var(--layout-surface, var(--pane-frame-surface));
-      --statusbar-surface: rgb(from var(--material-statusbar-opaque) r g b / var(--material-surface-coverage, 0.82));
-      --preview-surface: rgb(from var(--material-preview-opaque) r g b / var(--material-surface-coverage, 0.82));
-      /* The gap between split panes is bare window. */
-      --split-divider-surface: rgb(from var(--material-base-opaque) r g b / var(--material-surface-coverage, 0.82));
-      /* Chrome nested in the pane is the pane (#1789 review): Miller columns
-         and the source control panel painted their own translucent fills
-         over it, hiding more of the material. */
-      --miller-bg: transparent;
-      --scm-panel-surface: transparent;
-    }
-
-    /* Nothing under the surfaces. */
     :global(:root[data-material][data-layout-base="default"]) .explorer {
       background: var(--layout-app-surface, transparent);
-    }
-  }
-
-  /* The user asked for solid surfaces: every surface is opaque. */
-  @media (prefers-reduced-transparency: reduce) {
-    :global(:root[data-material]) {
-      --material-surface-coverage: 1 !important;
     }
   }
 

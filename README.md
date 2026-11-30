@@ -36,7 +36,7 @@ nix run github:xnmp/tauri-explorer
 irm https://raw.githubusercontent.com/xnmp/tauri-explorer/main/windows_install.ps1 | Invoke-Expression
 ```
 
-Windows binaries aren't code-signed yet, so SmartScreen warns on first launch.
+Windows binaries aren't code-signed yet, so SmartScreen warns on first launch ([Code signing policy](docs/code-signing-policy.md)).
 
 [docs/install.md](docs/install.md) covers the other install routes, command-line flags, using the app as the Linux system file picker, and installing plugins.
 

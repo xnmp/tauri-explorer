@@ -77,7 +77,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
       process.stdout.write(`mode=${mode}\n`);
     } catch (error) {
-      console.error(`::error::${error.message} (docs/windows-signing.md)`);
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`::error::${message} (docs/windows-signing.md)`);
       process.exit(1);
     }
   } else {

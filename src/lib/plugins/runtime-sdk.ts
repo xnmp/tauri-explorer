@@ -9,7 +9,8 @@ import { tileGridMetrics } from "$lib/domain/tile-layout";
 import { getThumbnailData } from "$lib/api/thumbnails";
 import { invoke } from "$lib/api/common";
 
-export const SVELTE_ABI="5.56.3";
+import { SVELTE_ABI } from "./svelte-abi";
+export { SVELTE_ABI };
 export function exposePluginSDK():void {
   const target=globalThis as typeof globalThis & {__TAURI_EXPLORER_PLUGIN_SDK__?:unknown};
   if (target.__TAURI_EXPLORER_PLUGIN_SDK__) return;

@@ -7,6 +7,7 @@
   has tabs to render.
 -->
 <script lang="ts">
+  import { isTauri as isTauriRuntime } from "$lib/api/common";
   import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { settingsStore } from "$lib/state/settings.svelte";
@@ -39,7 +40,7 @@
     ),
   );
 
-  const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = isTauriRuntime();
   let appWindow: Window | null = null;
   try {
     if (isTauri) {

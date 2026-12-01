@@ -2,7 +2,7 @@ import type {Plugin,PluginContext} from "./api";
 import {invoke,extractError,isTauri} from "$lib/api/common";
 import {convertFileSrc} from "@tauri-apps/api/core";
 import {fileViewRegistry} from "./file-view-registry.svelte";
-const SVELTE_ABI="5.56.3";
+import {SVELTE_ABI} from "./svelte-abi";
 /** SDK versions this host runs; must match SDK_VERSIONS in installed_plugins/package.rs. */
 export const SUPPORTED_SDK_VERSIONS:readonly number[]=[1,2,3];
 

@@ -3,6 +3,7 @@
  * HTML5 dragstart only reaches in-webview targets — this plugin opens a real OS drag session.
  */
 
+import { isTauri } from "$lib/api/common";
 import { startFileDrag } from "$lib/api/native-file-drag";
 import { isWindows } from "$lib/domain/platform";
 import { dragState } from "$lib/state/drag.svelte";
@@ -12,10 +13,6 @@ import { isTrashPath } from "$lib/domain/virtual-path";
 // an empty string deserializes to a bogus PathBuf and fails at runtime on some platforms.
 const TRANSPARENT_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-
-function isTauri(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
 
 // UNC paths (e.g. \\wsl.localhost\Ubuntu-24.04\...) can't be turned into a
 // valid ITEMIDLIST via ILCreateFromPathW, so the OLE drag won't actually

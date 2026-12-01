@@ -1260,6 +1260,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
 - `src/test-support/lineage-provider.ts` — browser-test `entryLineage` provider over the mock filesystem: install, update (fires `changed`), optional load delay and `labels` (`e2e/lineage-peek.spec.ts`, `e2e/lineage-prompt-labels.spec.ts`).
 - `src/test-support/file-view-eligibility.svelte.ts` — reactive pending/answer and activation gate for browser file-view first-paint tests; imported only by the intercepted demo fixture.
+- `src/lib/plugins/svelte-abi.ts` — the exact Svelte version precompiled packages must target, shared by `installed.ts` and `runtime-sdk.ts`; `tests/plugins/svelte-abi-contract.test.ts` pins it to package.json and Rust `SVELTE_VERSION`.
 - `src/lib/plugins/runtime-sdk.ts`, `src/lib/plugins/svelte-runtime.d.ts` — frozen SDK and exact shared Svelte compiler/runtime bindings; host modules `ui/modal`, `ui/image-editor`, `ui/file-tiles` (capability `fileTiles`), `ui/file-tile` (capability `fileTile`, including `tileGridMetrics`); capability `tileSize` (`FileViewPane.tileSize`, file-tiles `size`); capability `jobRetry` (`PluginJobs.accept` registration `retry`).
 - `src/lib/components/InstalledPluginSettings.svelte` — install, enable, remove and activation errors in the Plugins menu, built from the shared `SettingRow`/`SettingToggle`/`settings-button.css` chrome (#1529).
 

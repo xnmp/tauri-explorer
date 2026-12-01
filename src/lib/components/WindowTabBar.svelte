@@ -8,6 +8,7 @@
   (double-click) — renaming also saves the layout as a workspace.
 -->
 <script lang="ts">
+  import { isTauri as isTauriRuntime } from "$lib/api/common";
   import { tick, onDestroy, untrack } from "svelte";
   import { dragState } from "$lib/state/drag.svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -328,7 +329,7 @@
     return step.effect;
   }
 
-  const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = isTauriRuntime();
   let suppressNextClick = false;
 
   function handleTabMouseDown(event: MouseEvent, tabId: string): void {

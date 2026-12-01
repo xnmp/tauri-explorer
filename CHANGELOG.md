@@ -2,6 +2,14 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.1 — 2026-12-01
+
+### Changed
+
+- The plugin host's required Svelte version is now defined once and checked
+  against the Svelte the app ships, so a dependency update can no longer leave
+  plugin compatibility checks on an older release (#1992).
+
 ## v0.37.0 — 2026-11-30
 
 ### Added

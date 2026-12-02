@@ -18,15 +18,21 @@ on every reload. A new `<link>` replaces the old one only after it loads, so a
 failed load keeps the themes the window already has, and the failure is logged
 (`user-themes-load-failed`).
 
-**Gotchas kept by the design.**
-- One theme per imported sheet (`/` is an `@import` index), not one
-  concatenated sheet: an unclosed brace in one file must not swallow the next
-  file's rules, which separate `<style>` elements had guaranteed.
-- Discovery reads the sheets' rules, so the link is `crossorigin="anonymous"`
-  and the scheme answers `Access-Control-Allow-Origin: *`; it also has to
-  recurse into `CSSImportRule.styleSheet`.
+**Gotchas.**
+- Discovery reads the sheet's rules, so the link is `crossorigin="anonymous"`
+  and the scheme answers `Access-Control-Allow-Origin: *`.
+- Not an `@import` index of per-file sheets: WebKitGTK fetches `@import`s
+  without CORS (no `Origin` header), so the imported sheets apply but their
+  `cssRules` throw `SecurityError`, discovery finds no user theme and the store
+  falls back to Light. The browser mock could not show this: blob URLs are
+  same-origin. Only the real binary did.
+- One concatenated sheet loses the isolation separate `<style>` elements gave:
+  a file that leaves a block, bracket, string or comment open swallows the next
+  file. The server skips such files (`is_self_contained`) with a warning.
 - The pre-paint link is appended, not `document.write()`n: a parser-inserted
-  sheet would block the app's boot on the scheme handler.
+  sheet would block the app's boot on the scheme handler. It sits before the
+  bundle's CSS, so a user theme overriding a built-in id (#585) wins only once
+  the store's link (appended last) replaces it.
 - A new scheme must be added to the CSP `style-src` in all three URL forms
   (`usertheme:`, `http://usertheme.localhost`, `https://usertheme.localhost`).
 

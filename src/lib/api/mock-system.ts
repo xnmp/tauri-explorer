@@ -72,18 +72,22 @@ export const MOCK_CONFIG_SEED_KEY = MOCK_LOCAL_KEYS.configSeed;
 /** In-memory config file store for mock mode, optionally test-seeded. */
 const mockConfigFiles: Record<string, string> = loadMockConfigSeed();
 
+let mockUserThemesUrl: string | null = null;
+
 /**
  * Browser stand-in for the `usertheme:` scheme (#1996), which has no command
- * to mock: an index sheet importing one blob sheet per seeded theme file, in
- * filename order, the shape Rust serves.
+ * to mock: one sheet of every seeded theme file in filename order, as Rust
+ * serves it. Each load supersedes the last, so the previous URL is released.
  */
 export function mockUserThemesStylesheetUrl(): string {
-  const sheetUrl = (css: string) => URL.createObjectURL(new Blob([css], { type: "text/css" }));
-  const imports = Object.entries(mockConfigFiles)
+  const css = Object.entries(mockConfigFiles)
     .filter(([k]) => k.startsWith("themes/"))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([, css]) => `@import url("${sheetUrl(css)}");`);
-  return sheetUrl(imports.join("\n"));
+    .map(([, text]) => text)
+    .join("\n");
+  if (mockUserThemesUrl) URL.revokeObjectURL(mockUserThemesUrl);
+  mockUserThemesUrl = URL.createObjectURL(new Blob([css], { type: "text/css" }));
+  return mockUserThemesUrl;
 }
 
 function loadMockConfigSeed(): Record<string, string> {

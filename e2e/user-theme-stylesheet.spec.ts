@@ -1,8 +1,9 @@
 /**
- * User colour themes arrive as one stylesheet that imports each theme file
- * (#1996). The selected user theme must paint and be listed after startup,
- * and a broken theme file must not take the others down with it: separate
- * imported sheets keep an unclosed brace from swallowing the next file.
+ * User colour themes arrive as one stylesheet (#1996): the selected user theme
+ * must paint and be listed after startup. The browser mock stands in for the
+ * `usertheme:` scheme; skipping a broken file so it cannot swallow the next is
+ * the Rust server's job (`user_theme_protocol` tests), and the scheme's CORS
+ * and CSP need a real webview.
  */
 import { expect, test } from "./fixtures";
 import { waitForEntries } from "./helpers";
@@ -18,16 +19,13 @@ const USER_THEME = `[data-theme="sheet-user"] {
   --divider: #203040;
 }`;
 
-test("a selected user theme paints and is listed, despite a broken sibling file", async ({ page }) => {
+test("a selected user theme paints and is listed after startup", async ({ page }) => {
   await page.addInitScript(({ key, files }) => {
     localStorage.setItem(key, JSON.stringify(files));
   }, {
     key: MOCK_LOCAL_KEYS.configSeed,
     files: {
       "settings.json": JSON.stringify({ theme: "sheet-user" }),
-      // Sorts first and never closes its block: in one concatenated sheet it
-      // would swallow the user theme that follows.
-      "themes/a-broken.css": `[data-theme="broken"] { --theme-name: "Broken"; --accent: red;`,
       "themes/sheet-user.css": USER_THEME,
     },
   });

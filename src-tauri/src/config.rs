@@ -309,23 +309,6 @@ pub(crate) fn list_user_themes_in(themes_dir: &Path) -> Result<Vec<(String, Stri
     Ok(themes)
 }
 
-/// One theme file for the `usertheme:` scheme (#1996), with the listing's
-/// per-file rules: `None`, logged, for a file the listing would skip.
-pub(crate) fn read_user_theme_file(themes_dir: &Path, filename: &str) -> Option<String> {
-    match read_bounded_css(&themes_dir.join(filename), MAX_THEME_CSS_BYTES) {
-        Ok(css) => Some(css),
-        Err(CssReadError::Unreadable) if !themes_dir.join(filename).exists() => None,
-        Err(CssReadError::TooLarge) => {
-            log::warn!("Skipping theme '{filename}': larger than {MAX_THEME_CSS_BYTES} bytes");
-            None
-        }
-        Err(reason) => {
-            log::warn!("Skipping theme '{filename}': {}", reason.as_str());
-            None
-        }
-    }
-}
-
 /// Why a user stylesheet was not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CssReadError {

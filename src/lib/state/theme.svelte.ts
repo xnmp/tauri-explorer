@@ -55,27 +55,19 @@ function intOr(s: string, fallback: number): number {
  * Scan loaded stylesheets for [data-theme="..."] rules and extract
  * metadata from CSS custom properties (--theme-name, --theme-description, etc.).
  */
-/** Style rules of a sheet, following `@import`s in order: user themes arrive
- *  as an index sheet importing one sheet per file (#1996). A sheet whose rules
- *  cannot be read (cross-origin without CORS, or a failed import) is skipped. */
-function* styleRules(sheet: CSSStyleSheet): Generator<CSSStyleRule> {
-  let rules: CSSRuleList;
-  try {
-    rules = sheet.cssRules;
-  } catch {
-    return;
-  }
-  for (const rule of rules) {
-    if (rule instanceof CSSStyleRule) yield rule;
-    else if (rule instanceof CSSImportRule && rule.styleSheet) yield* styleRules(rule.styleSheet);
-  }
-}
-
 function discoverThemes(): ThemeInfo[] {
   const themes: ThemeInfo[] = [];
 
   for (const sheet of document.styleSheets) {
-    for (const rule of styleRules(sheet)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue; // cross-origin stylesheet loaded without CORS
+    }
+
+    for (const rule of rules) {
+      if (!(rule instanceof CSSStyleRule)) continue;
 
       const match = rule.selectorText.match(/\[data-theme="([^"]+)"\]/);
       if (!match) continue;

@@ -382,7 +382,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
 - `window-size.svelte.ts` — reactive `window.innerWidth`/`innerHeight` tracker (`windowSizeStore`); `+page.svelte` syncs on mount/resize. Feeds preview-pane auto-dock (#467).
-- `theme.svelte.ts` — active theme state + CSS var application; discovers themes from every stylesheet, following `@import`s.
+- `theme.svelte.ts` — active theme state + CSS var application.
 - `user-theme-sheet.ts` — the user colour themes `<link>` (#1996): generation-guarded loads that swap in a new sheet only once it loaded; a failed load keeps the previous sheet and is logged. `app.html` adds generation 0 before the bundle.
 - `layout.svelte.ts` — eager layout-theme half (#1306): `layoutStore` paints `data-layout`/`data-layout-base`/`data-density` and injected layout sheets from a localStorage cache before mount, exposes the island arrangement, pane divider size, Details/List row heights and the applied `compact` density (#1878); `start()` follows `settings.layoutTheme` and `settings.compact` through the lazy controller.
 - `layout-controller.svelte.ts` — lazy layout-theme half (#1306): lists `layouts/`, resolves/falls back with one notice, loads the lazy built-in sheets (Hairline Ledger, Soft Cards) and, when `compact` is on, the compact density sheet after them (#1878), detects rule-less user CSS, generation-guards concurrent applications; used by the settings UI and layout picker.
@@ -433,7 +433,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `files.ts` — all file-op IPC (list, create, rename, copy, move, delete, estimate), including typed per-path trash/restore outcomes. Hot.
 - `media.ts` — `get_media_durations` IPC wrapper (Details Length column, #995).
 - `frontend-log.ts` — forwards diagnosable webview failures to the native rotating log.
-- `user-themes.ts` — URL of the user colour themes stylesheet (#1996): the `usertheme:` scheme in the app, the mock's blob index in the browser.
+- `user-themes.ts` — URL of the user colour themes stylesheet (#1996): the `usertheme:` scheme in the app, the mock's blob sheet in the browser.
 - `action-trail.ts` — `recordAction(kind)` fire-and-forget IPC for the recent-actions trail (#1688); called from `executeCommand` and the load watchdog (navigation kind).
 - `load-diagnostics.ts` — `record_slow_load` / `recent_slow_loads` IPC for slow directory-load records (#1022).
 - `e2e-hooks.ts` — the single frontend E2E hook gate: `E2E_HOOKS_ENABLED` (literal `VITE_E2E_HOOKS === "1"`, not DEV) and `loadE2EHooks()`, the only importer of `src/test-support/`; documents the orphan-chunk rule (#457, #884).
@@ -801,8 +801,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `launch_args.rs` — `tauri-explorer [--new-tab] [PATH]` parsing shared by `main.rs` and the Linux single-instance handoff; flags in any position, unknown `--flags` ignored, `--` terminator (#1478).
 - `lib.rs` — app entry: builder, command registration, plugin setup. Grep here to find where a command is wired.
 - `error.rs` — unified command error type.
-- `config.rs` — JSON config file persistence; user theme listing and per-file reads (#1595).
-- `user_theme_protocol.rs` — `usertheme:` URI scheme (#1996): `/` is an index `@import`ing each `<config>/themes/*.css`, `/<file>.css` one theme; CORS-readable, `no-store`. Registered in `lib.rs`; named in the CSP `style-src`.
+- `config.rs` — JSON config file persistence; user theme listing (#1595).
+- `user_theme_protocol.rs` — `usertheme:` URI scheme (#1996): `/` is every `<config>/themes/*.css` in one sheet (not `@import`s: WebKit loads those without CORS, so discovery cannot read them), skipping files that leave a block/bracket/string/comment open; CORS-readable, `no-store`. Registered in `lib.rs`; named in the CSP `style-src`.
 - `config_watch.rs` — watches the config dir and emits `config-file-changed` for reloadable JSON / `themes/*.css` so external edits apply live (#599); `watched_config_name` is the allowlist. Symlink handover restores surviving descendant coverage after recursive ancestor retirement (#938, ADR 0004); Linux contracts live in `src-tauri/test_support/config_watch_nested_roots_test.rs`.
 - `search.rs` — fuzzy search (nucleo). Two-pass walk: fast pass, then build-output trees (`target`, `node_modules`, …) deferred + score-penalized (#393); WSL UNC roots delegate the walk to the distro's `find` (#414); complete walks feed the shared listing cache (#651). Walks run on a dedicated bounded rayon pool, and any walk error (other than an unreadable directory) marks the walk incomplete and uncacheable (#1404, `test_support/issue_1404_walk_pool_test.rs`).
 - `search_cache.rs` — bounded five-second cache of completed recursive Quick Open listings for watched roots; per-root invalidation revisions prevent an in-flight cold walk from republishing stale entries without discarding unrelated roots, and incomplete/cancelled walks are never published (#651).

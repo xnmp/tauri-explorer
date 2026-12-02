@@ -32,6 +32,8 @@ const PORTAL_OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
 /// Response codes defined by the portal spec.
 const RESPONSE_SUCCESS: u32 = 0;
 const RESPONSE_CANCELLED: u32 = 1;
+/// The request ended some other way: the service stopped before it started.
+const RESPONSE_OTHER: u32 = 2;
 
 /// Did the user pick something, or bail?
 pub struct PickerOutcome {
@@ -389,9 +391,21 @@ fn idle_timeout() -> Duration {
 
 // ─── D-Bus interface ────────────────────────────────────────────────────────
 
+/// Requests can reach the interface before Tauri has started; they wait for
+/// the lifetime `start_portal_service` publishes. `None` until then.
+type Started = tokio::sync::watch::Receiver<Option<Arc<Lifetime>>>;
+
 struct FileChooserBackend {
-    app: AppHandle,
-    lifetime: Arc<Lifetime>,
+    started: Started,
+}
+
+impl FileChooserBackend {
+    /// `None` only if the process is ending without Tauri ever starting.
+    async fn lifetime(&self) -> Option<Arc<Lifetime>> {
+        let mut started = self.started.clone();
+        let published = started.wait_for(Option::is_some).await.ok()?;
+        published.clone()
+    }
 }
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.FileChooser")]
@@ -404,7 +418,10 @@ impl FileChooserBackend {
         title: String,
         options: HashMap<String, OwnedValue>,
     ) -> (u32, HashMap<String, OwnedValue>) {
-        let _hold = self.lifetime.hold();
+        let Some(lifetime) = self.lifetime().await else {
+            return (RESPONSE_OTHER, HashMap::new());
+        };
+        let _hold = lifetime.hold();
         let req = PickerRequest {
             parent_window,
             mode: "open",
@@ -414,7 +431,7 @@ impl FileChooserBackend {
             current_folder: opt_path_bytes(&options, "current_folder"),
             current_name: None,
         };
-        outcome_to_reply(run_picker(&self.app, &self.lifetime, req).await)
+        outcome_to_reply(run_picker(&lifetime.app, &lifetime, req).await)
     }
 
     async fn save_file(
@@ -425,7 +442,10 @@ impl FileChooserBackend {
         title: String,
         options: HashMap<String, OwnedValue>,
     ) -> (u32, HashMap<String, OwnedValue>) {
-        let _hold = self.lifetime.hold();
+        let Some(lifetime) = self.lifetime().await else {
+            return (RESPONSE_OTHER, HashMap::new());
+        };
+        let _hold = lifetime.hold();
         let req = PickerRequest {
             parent_window,
             mode: "save",
@@ -435,7 +455,7 @@ impl FileChooserBackend {
             current_folder: opt_path_bytes(&options, "current_folder"),
             current_name: opt_string(&options, "current_name"),
         };
-        outcome_to_reply(run_picker(&self.app, &self.lifetime, req).await)
+        outcome_to_reply(run_picker(&lifetime.app, &lifetime, req).await)
     }
 
     /// Batch save (used by very few apps) — not supported; apps fall back.
@@ -447,7 +467,10 @@ impl FileChooserBackend {
         _title: String,
         _options: HashMap<String, OwnedValue>,
     ) -> (u32, HashMap<String, OwnedValue>) {
-        let _hold = self.lifetime.hold();
+        let Some(lifetime) = self.lifetime().await else {
+            return (RESPONSE_OTHER, HashMap::new());
+        };
+        let _hold = lifetime.hold();
         (RESPONSE_CANCELLED, HashMap::new())
     }
 }
@@ -470,40 +493,51 @@ async fn serve(backend: FileChooserBackend) -> zbus::Result<zbus::Connection> {
     Ok(connection)
 }
 
-/// Acquire the portal bus name and serve the FileChooser interface until the
-/// service has been idle for its timeout. Called from setup() when running
-/// with --file-chooser-portal.
-pub fn start_portal_service(app: &AppHandle) {
+/// The portal bus name, owned and served before Tauri starts.
+pub struct ClaimedName {
+    connection: zbus::Connection,
+    started: tokio::sync::watch::Sender<Option<Arc<Lifetime>>>,
+}
+
+/// Own the portal bus name before `tauri::Builder::build` (#1995).
+///
+/// xdg-desktop-portal activates this backend during its own startup and owns
+/// `org.freedesktop.portal.Desktop` only once the backend's name appears.
+/// Building Tauri registers the GtkApplication, and GTK3 then auto-starts
+/// `org.freedesktop.portal.Desktop` for its inhibit fallback whenever no
+/// GNOME/Xfce session manager runs. A backend that owned its name only after
+/// that waits on a frontend that waits on it, and every portal client stalls
+/// for the 25 s activation timeout. So the name comes first, and requests wait
+/// for `start_portal_service`.
+///
+/// Call it after the process's environment is final: serving spawns the async
+/// runtime's worker threads, and environment writes are unsound once other
+/// threads run.
+pub fn claim_bus_name() -> zbus::Result<ClaimedName> {
+    let (started, receiver) = tokio::sync::watch::channel(None);
+    let backend = FileChooserBackend { started: receiver };
+    let connection = tauri::async_runtime::block_on(serve(backend))?;
+    Ok(ClaimedName {
+        connection,
+        started,
+    })
+}
+
+/// Serve requests on the claimed name until the service has been idle for its
+/// timeout. Called from setup() when running with --file-chooser-portal.
+pub fn start_portal_service(app: &AppHandle, claimed: ClaimedName) {
+    log::info!("portal: serving FileChooser as {PORTAL_BUS_NAME}");
     let lifetime = Arc::new(Lifetime {
         app: app.clone(),
         state: Mutex::new(idle::IdleState::new()),
-        connection: Mutex::new(None),
+        connection: Mutex::new(Some(claimed.connection)),
         timeout: idle_timeout(),
     });
-    let backend = FileChooserBackend {
-        app: app.clone(),
-        lifetime: lifetime.clone(),
-    };
-    tauri::async_runtime::spawn(async move {
-        let connection = serve(backend).await;
-        match connection {
-            Ok(connection) => {
-                log::info!("portal: serving FileChooser as {PORTAL_BUS_NAME}");
-                *lifetime
-                    .connection
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner()) = Some(connection);
-                let effect = lifetime.state().serving(lifetime.timeout);
-                lifetime.apply(effect);
-            }
-            Err(error) => {
-                // Without the name (another backend owns it, or no session
-                // bus) this process can never serve a request.
-                log::error!("portal: could not serve {PORTAL_BUS_NAME}: {error}");
-                lifetime.app.exit(1);
-            }
-        }
-    });
+    // Armed before requests that waited for startup are admitted, so their
+    // holds defer this first timer exactly as later requests do.
+    let effect = lifetime.state().serving(lifetime.timeout);
+    lifetime.apply(effect);
+    claimed.started.send_replace(Some(lifetime));
 }
 
 #[cfg(test)]

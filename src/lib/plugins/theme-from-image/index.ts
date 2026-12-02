@@ -36,7 +36,7 @@ async function createThemeFrom(ctx: PluginContext, imagePath: string): Promise<v
     return;
   }
   await writeThemeFile(`${id}.css`, theme.css);
-  // Re-inject user theme styles and rediscover, then switch to it.
+  // Reload the user themes stylesheet and rediscover, then switch to it.
   await themeStore.initTheme();
   themeStore.setTheme(id);
   ctx.toast.show(`Theme "${theme.name}" created and applied`);

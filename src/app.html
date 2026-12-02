@@ -47,6 +47,25 @@
         var translucent = material === 'vibrancy' || material === 'acrylic' || material === 'mica';
         var bg = localStorage.getItem('explorer-bg');
         if (bg && !translucent) document.documentElement.style.background = bg;
+
+        // User colour themes (#1996), requested before the bundle so a user
+        // theme usually paints first time rather than after the theme store
+        // loads it. Generation 0: the store's first successful load replaces
+        // it, and a failed store load leaves it in place. Appended, not
+        // document.write()n: a parser-inserted sheet would hold the app's
+        // boot until the usertheme: scheme answered. URL as in
+        // src/lib/api/user-themes.ts; skipped outside Tauri.
+        try {
+          var internals = window.__TAURI_INTERNALS__;
+          if (internals && internals.convertFileSrc) {
+            var link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.crossOrigin = 'anonymous';
+            link.setAttribute('data-user-themes', '0');
+            link.href = internals.convertFileSrc('', 'usertheme') + '?v=0';
+            document.head.appendChild(link);
+          }
+        } catch (e) {}
       })();
     </script>
     %sveltekit.head%

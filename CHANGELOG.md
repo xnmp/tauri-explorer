@@ -2,6 +2,18 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.2 — 2026-12-02
+
+### Fixed
+
+- User colour themes no longer vanish from a running window when their load
+  fails once: they are now served as an ordinary stylesheet that reloads on
+  every theme-file change and keeps the current themes if a reload fails
+  (#1996).
+- Using Tauri Explorer as the FileChooser portal backend no longer stalls
+  portal apps for about 25 seconds at login: the backend now owns its D-Bus
+  name before GTK starts (#1995).
+
 ## v0.37.1 — 2026-12-01
 
 ### Changed

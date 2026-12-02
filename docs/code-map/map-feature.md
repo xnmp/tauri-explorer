@@ -568,6 +568,7 @@ backend for E2E/browser).
 ## Theming
 
 - `state/theme.svelte.ts` — `themeStore` (active theme, apply)
+- User themes load as a stylesheet, not IPC (#1996): `src-tauri/src/user_theme_protocol.rs` serves the `usertheme:` scheme, `api/user-themes.ts` builds its URL, `state/user-theme-sheet.ts` swaps the `<link>`, `app.html` requests it pre-paint. Tests: `tests/state/user-theme-sheet.test.ts`, Rust `user_theme_protocol::tests`
 - `themes/*.css` — theme variable sets (dark, light, ocean-blue, tahoe, …); `themes/index.css` aggregates. Text drawn in a status colour uses `--accent-text` / `--system-caution-text` / `--system-critical-text` (falling back to the fill token), defined only where the fill falls below AA (#785)
 - `e2e/theme-accessibility.spec.ts` — axe WCAG 2.1 AA scan of every built-in theme × premium × view mode, plus the recovery notice's error state; documents each accommodation it makes for axe (#785)
 - Focus rings: one inset `:focus-visible` ring on `--focus-stroke-outer` (`routes/+page.svelte`); components that draw their own also use the focus token, never `--accent` (guarded in `tests/themes/theme-token-contrast.test.ts`). `e2e/keyboard-traversal.spec.ts` walks the default Details-view Tab cycle region by region in every built-in theme, checks exposed adjacent surfaces, and separately verifies each file-list renderer's roving entry and focus indicator (#797)

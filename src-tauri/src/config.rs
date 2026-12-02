@@ -260,20 +260,6 @@ pub async fn write_config_file(filename: String, data: String) -> Result<(), App
     .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
 }
 
-/// Read all CSS files from ~/.config/tauri-explorer/themes/.
-/// Returns a vec of (filename, css_content) pairs.
-/// Returns empty vec if directory doesn't exist.
-#[tauri::command]
-pub async fn list_user_themes() -> Result<Vec<(String, String)>, AppError> {
-    tokio::task::spawn_blocking(list_user_themes_sync)
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
-}
-
-fn list_user_themes_sync() -> Result<Vec<(String, String)>, AppError> {
-    list_user_themes_in(&config_dir()?.join("themes"))
-}
-
 /// Lists `<config>/themes/*.css` with the same per-file rules as layouts: a
 /// file that is not a regular file (directory, FIFO, dangling symlink), larger
 /// than [`MAX_THEME_CSS_BYTES`], unreadable or not UTF-8 is skipped with a
@@ -284,7 +270,7 @@ fn list_user_themes_sync() -> Result<Vec<(String, String)>, AppError> {
 /// theme in this order, and a later stylesheet wins both the cascade and a
 /// theme id reused across files, so precedence must not follow directory
 /// hash order.
-fn list_user_themes_in(themes_dir: &Path) -> Result<Vec<(String, String)>, AppError> {
+pub(crate) fn list_user_themes_in(themes_dir: &Path) -> Result<Vec<(String, String)>, AppError> {
     let entries = match fs::read_dir(themes_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

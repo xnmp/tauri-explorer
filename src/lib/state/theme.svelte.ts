@@ -6,16 +6,19 @@
  * and optionally in ~/.config/tauri-explorer/themes/ (user themes).
  *
  * Bundled themes: add CSS file + @import in index.css.
- * User themes: drop a CSS file in the config themes directory.
+ * User themes: drop a CSS file in the config themes directory; they arrive as
+ * one stylesheet served by Rust (`user-theme-sheet.ts`, #1996).
  * All themes are auto-discovered from CSS at runtime.
  */
 
 import { dedupeThemesById, resolveThemeId } from "$lib/domain/theme-list";
-import { listUserThemes } from "$lib/api/config";
+import { userThemesStylesheetUrl } from "$lib/api/user-themes";
+import { logFrontendDiagnostic } from "$lib/api/frontend-log";
 import { setWindowTheme } from "$lib/api/system";
 import { EXPLORER_BG_RGBA_KEY, loadPersisted, removePersisted, savePersisted, savePersistedRaw } from "./persisted";
 import { settingsStore } from "./settings.svelte";
 import { windowMaterial } from "./window-translucency.svelte";
+import { createUserThemeSheet, documentUserThemeSheetDom, type UserThemeSheet } from "./user-theme-sheet";
 
 interface ThemeColors {
   backgroundSolid: string;
@@ -49,24 +52,6 @@ function intOr(s: string, fallback: number): number {
 }
 
 /**
- * Inject user theme CSS strings into the document as <style> elements.
- * Each gets a data attribute so we can identify/replace them later.
- */
-function injectUserThemeStyles(themes: [string, string][]): void {
-  // Remove previously injected user themes
-  document
-    .querySelectorAll("style[data-user-theme]")
-    .forEach((el) => el.remove());
-
-  for (const [filename, css] of themes) {
-    const style = document.createElement("style");
-    style.setAttribute("data-user-theme", filename);
-    style.textContent = css;
-    document.head.appendChild(style);
-  }
-}
-
-/**
  * Scan loaded stylesheets for [data-theme="..."] rules and extract
  * metadata from CSS custom properties (--theme-name, --theme-description, etc.).
  */
@@ -78,7 +63,7 @@ function discoverThemes(): ThemeInfo[] {
     try {
       rules = sheet.cssRules;
     } catch {
-      continue; // cross-origin stylesheet
+      continue; // cross-origin stylesheet loaded without CORS
     }
 
     for (const rule of rules) {
@@ -207,8 +192,8 @@ function createThemeState() {
    *
    * The fallback is deliberately NOT written back to settings. A user theme
    * can be missing for a boring, temporary reason — the CSS file was moved, or
-   * `listUserThemes` failed once — and persisting the fallback would turn that
-   * into a permanent loss of the user's choice. Settings keeps naming the
+   * the user themes stylesheet failed to load — and persisting the fallback
+   * would turn that into a permanent loss of the user's choice. Settings keeps naming the
    * theme they picked; restoring the file restores it.
    *
    * That is only safe because every reader resolves: `syncFromSettings` below
@@ -220,12 +205,18 @@ function createThemeState() {
     applyTheme(currentThemeId);
   }
 
+  let userThemeSheet: UserThemeSheet | null = null;
+
+  /** Load (or reload) the user themes stylesheet, then rediscover. Called at
+   *  startup, on a `themes/` change and after a theme is created. A failed
+   *  load keeps the sheet the window already has (#1996). */
   async function initTheme() {
-    // Load user themes from config dir and inject into DOM
-    const result = await listUserThemes();
-    if (result.ok && result.data.length > 0) {
-      injectUserThemeStyles(result.data);
-    }
+    userThemeSheet ??= createUserThemeSheet(
+      documentUserThemeSheetDom(document),
+      userThemesStylesheetUrl,
+      (error) => logFrontendDiagnostic("user-themes-load-failed", { error }),
+    );
+    await userThemeSheet.load();
 
     themes = discoverThemes();
 

@@ -242,6 +242,19 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
     // DFG tier enabled (#1026); see jsc_workaround.
     #[cfg(target_os = "linux")]
     let jsc_plan = jsc_workaround::apply(webkit_renderer::runtime_version());
+    // The portal backend owns its bus name before Tauri registers the
+    // GtkApplication, which would otherwise wait on xdg-desktop-portal while
+    // xdg-desktop-portal waits on this name (#1995). After the environment
+    // writes above: serving starts the async runtime's threads. Logging is not
+    // initialised yet, so the failure goes to stderr (the activation unit's
+    // journal). Without the name this process can never serve a request.
+    #[cfg(target_os = "linux")]
+    let portal_claim = portal::is_portal_mode().then(|| {
+        portal::claim_bus_name().unwrap_or_else(|error| {
+            eprintln!("portal: could not own the FileChooser bus name: {error}");
+            std::process::exit(1);
+        })
+    });
 
     let home_dir =
         wire_path::encode_path(&dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/")))
@@ -723,7 +736,9 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             // D-Bus interface and open picker windows on demand.
             if portal::is_portal_mode() {
                 #[cfg(target_os = "linux")]
-                portal::start_portal_service(app.handle());
+                if let Some(claimed) = portal_claim {
+                    portal::start_portal_service(app.handle(), claimed);
+                }
                 return Ok(());
             }
 

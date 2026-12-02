@@ -66,9 +66,10 @@ impl IdleState {
         }
     }
 
-    /// The service owns its bus name. An activation that never receives a
-    /// request still exits after the idle delay; requests that arrived while
-    /// the connection was being set up arm it themselves when they end.
+    /// The service has started on its bus name. An activation that never
+    /// receives a request still exits after the idle delay. Requests that
+    /// reached the name earlier wait for startup and hold only after this
+    /// (#1995); any hold already taken arms the timer itself when it ends.
     pub(super) fn serving(&mut self, delay: Duration) -> Effect {
         if self.held > 0 || self.phase != Phase::Serving {
             return Effect::Nothing;

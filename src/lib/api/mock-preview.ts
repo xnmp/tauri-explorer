@@ -242,6 +242,6 @@ export const previewCommands: Record<string, CommandHandler> = {
 
   probe_video_codec: (args) => getMockControl().videoCodecProbe?.(String(args.path)) ?? ({ container: null, videoCodec: null, audioCodec: null }),
   // Theme from Image (#203): deterministic palette; theme CSS goes into the
-  // in-memory config store and is injected by the mocked list_user_themes.
+  // in-memory config store and is served by mockUserThemesStylesheetUrl.
   extract_palette: () => ["#1a2233", "#5de5d5", "#31425c", "#d98500", "#88a0c8", "#223044"],
 };

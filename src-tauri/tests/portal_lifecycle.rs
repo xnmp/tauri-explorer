@@ -2,7 +2,8 @@
 //! The FileChooser portal backend's process lifetime against the real binary on
 //! an isolated session bus with private XDG roots (#1427): it exits once idle,
 //! a request postpones that, a second backend that cannot own the bus name does
-//! not linger, and a live backend never holds the plugin profile.
+//! not linger, a live backend never holds the plugin profile, and the name is
+//! owned while the portal frontend is still starting (#1995).
 //!
 //! GTK needs an X display, so these are opt-in: `bun run test:portal-lifecycle`
 //! (`xvfb-run -a cargo test --test portal_lifecycle -- --ignored`).
@@ -47,7 +48,29 @@ struct Session {
     xdg: tempfile::TempDir,
 }
 
+/// xdg-desktop-portal activates its backends during its own startup and owns
+/// `org.freedesktop.portal.Desktop` only once they answer. This stand-in is
+/// activatable but never answers, as the frontend looks to a backend that
+/// calls it before owning its own name. `/bin/sh` rather than `/bin/sleep`:
+/// NixOS has only the former at a fixed path.
+const STARTING_FRONTEND_SERVICE: &str = "[D-BUS Service]
+Name=org.freedesktop.portal.Desktop
+Exec=/bin/sh -c 'exec sleep 60'
+";
+
+/// Well inside the 25 s D-Bus activation timeout a blocked startup waits out.
+const OWNED_WHILE_FRONTEND_STARTS: Duration = Duration::from_secs(12);
+
 fn session() -> Session {
+    session_with(None)
+}
+
+/// A bus on which the portal frontend is activatable but still starting.
+fn session_with_starting_frontend() -> Session {
+    session_with(Some(STARTING_FRONTEND_SERVICE))
+}
+
+fn session_with(frontend_service: Option<&str>) -> Session {
     assert!(
         std::env::var_os("DISPLAY").is_some(),
         "run under xvfb-run: GTK needs an X display"
@@ -61,10 +84,29 @@ fn session() -> Session {
         std::os::unix::fs::PermissionsExt::from_mode(0o700),
     )
     .unwrap();
-    // No service directories: nothing on this bus may be activated, so neither
-    // an installed backend nor the host's portal services can stand in.
+    // Only the stand-in frontend, if any, is activatable: neither an installed
+    // backend nor the host's portal services can stand in.
     let config = xdg.path().join("bus.conf");
-    std::fs::write(&config, BUS_CONFIG).unwrap();
+    let bus_config = match frontend_service {
+        None => BUS_CONFIG.to_owned(),
+        Some(service) => {
+            let services = xdg.path().join("services");
+            std::fs::create_dir(&services).unwrap();
+            std::fs::write(
+                services.join("org.freedesktop.portal.Desktop.service"),
+                service,
+            )
+            .unwrap();
+            BUS_CONFIG.replace(
+                "</busconfig>",
+                &format!(
+                    "  <servicedir>{}</servicedir>\n</busconfig>",
+                    services.display()
+                ),
+            )
+        }
+    };
+    std::fs::write(&config, bus_config).unwrap();
     let mut daemon = Command::new("dbus-daemon")
         .arg(format!("--config-file={}", config.display()))
         .args(["--nofork", "--print-address=1"])
@@ -239,4 +281,65 @@ async fn a_backend_that_cannot_own_the_name_exits_instead_of_lingering() {
     let status = exit_within(&mut second, STARTUP).await;
     assert!(!status.success(), "{status}");
     assert!(alive(&mut first));
+}
+
+#[tokio::test]
+#[ignore = "needs an X display (xvfb-run) and dbus-daemon"]
+async fn the_name_is_owned_while_the_portal_frontend_is_still_starting() {
+    // GTK auto-starts the frontend while registering the application; a
+    // backend that owns its name only after that waits on a frontend that is
+    // waiting on it, until the activation timeout (#1995).
+    let session = session_with_starting_frontend();
+    let bus = session.bus().await;
+    let mut portal = session.portal();
+    let launched = Instant::now();
+    let deadline = launched + OWNED_WHILE_FRONTEND_STARTS;
+    while !owned(&bus).await {
+        assert!(alive(&mut portal), "portal exited before owning its name");
+        assert!(
+            Instant::now() < deadline,
+            "portal did not own {NAME} within {OWNED_WHILE_FRONTEND_STARTS:?} \
+             while the portal frontend was starting"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs an X display (xvfb-run) and dbus-daemon"]
+async fn a_request_sent_as_soon_as_the_name_appears_is_answered() {
+    // The name is owned before Tauri starts (#1995), so this request usually
+    // arrives before the service can handle it; it waits rather than failing.
+    let session = session();
+    let bus = session.bus().await;
+    let mut portal = session.portal();
+    wait_owned(&bus, &mut portal).await;
+    let reply = tokio::time::timeout(
+        STARTUP,
+        bus.call_method(
+            Some(NAME),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.impl.portal.FileChooser"),
+            "SaveFiles",
+            &(
+                zbus::zvariant::ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1/t")
+                    .unwrap(),
+                "test",
+                "",
+                "Save",
+                std::collections::HashMap::<&str, zbus::zvariant::Value>::new(),
+            ),
+        ),
+    )
+    .await
+    .expect("request answered once the service started")
+    .unwrap();
+    let (code, _): (
+        u32,
+        std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+    ) = reply.body().deserialize().unwrap();
+    // SaveFiles' own answer (cancelled), not "the service never started".
+    assert_eq!(code, 1);
+    let status = exit_within(&mut portal, IDLE + EXIT_SLACK).await;
+    assert!(status.success(), "{status}");
 }

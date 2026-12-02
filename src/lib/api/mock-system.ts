@@ -72,6 +72,20 @@ export const MOCK_CONFIG_SEED_KEY = MOCK_LOCAL_KEYS.configSeed;
 /** In-memory config file store for mock mode, optionally test-seeded. */
 const mockConfigFiles: Record<string, string> = loadMockConfigSeed();
 
+/**
+ * Browser stand-in for the `usertheme:` scheme (#1996), which has no command
+ * to mock: an index sheet importing one blob sheet per seeded theme file, in
+ * filename order, the shape Rust serves.
+ */
+export function mockUserThemesStylesheetUrl(): string {
+  const sheetUrl = (css: string) => URL.createObjectURL(new Blob([css], { type: "text/css" }));
+  const imports = Object.entries(mockConfigFiles)
+    .filter(([k]) => k.startsWith("themes/"))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, css]) => `@import url("${sheetUrl(css)}");`);
+  return sheetUrl(imports.join("\n"));
+}
+
 function loadMockConfigSeed(): Record<string, string> {
   if (typeof localStorage === "undefined") return {};
   try {
@@ -365,10 +379,6 @@ export const systemCommands: Record<string, CommandHandler> = {
     mockConfigFiles[`themes/${args.filename as string}`] = args.data as string;
     return undefined;
   },
-  list_user_themes: () =>
-    Object.entries(mockConfigFiles)
-      .filter(([k]) => k.startsWith("themes/"))
-      .map(([k, v]) => [k.slice("themes/".length), v]),
 
   // Layout themes (#1306): `layouts/<name>.css` entries of the seeded config.
   list_user_layouts: () =>

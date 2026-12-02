@@ -113,6 +113,7 @@ mod update_check;
 mod upscale;
 mod user_report;
 mod user_report_github;
+mod user_theme_protocol;
 #[cfg(target_os = "linux")]
 mod webkit_renderer;
 mod window_launch;
@@ -272,8 +273,8 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
         .and_then(|s| s.parse().ok())
         .unwrap_or(log::LevelFilter::Info);
 
-    let builder =
-        tauri::Builder::default().register_uri_scheme_protocol("plugin", |_context, request| {
+    let builder = tauri::Builder::default()
+        .register_uri_scheme_protocol("plugin", |_context, request| {
             let decoded = percent_encoding::percent_decode_str(request.uri().path()).decode_utf8();
             let response = decoded
                 .map_err(|_| error::AppError::Other("Invalid asset path".into()))
@@ -289,7 +290,17 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                     .body(Vec::new()),
             }
             .expect("valid plugin asset response")
-        });
+        })
+        // User colour themes as ordinary stylesheets (#1996). Reads files, so
+        // it answers from a blocking task rather than the main thread.
+        .register_asynchronous_uri_scheme_protocol(
+            user_theme_protocol::SCHEME,
+            |_context, request, responder| {
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(user_theme_protocol::respond(&request));
+                });
+            },
+        );
     // Route secondary processes before recovery can touch shared plugin state.
     #[cfg(target_os = "linux")]
     let builder = if portal::is_portal_mode() {
@@ -548,7 +559,6 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             open_history::write_open_history,
             os_recent::os_opened_times,
             config::write_config_file,
-            config::list_user_themes,
             config::list_user_layouts,
             config::ensure_layouts_dir,
             // Git status (legacy: per-file indicators for file list)

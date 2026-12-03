@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { builtinModules } from "node:module";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -63,5 +64,47 @@ describe("public repository hygiene", () => {
     );
 
     expect(result.status).toBe(1);
+  });
+
+  it("installs CI dependencies from the committed lockfile (#1597)", () => {
+    const sources = execFileSync(
+      "git",
+      ["ls-files", ".github/workflows/*.yml", ".github/actions/*.yml"],
+      { cwd: new URL("../", import.meta.url), encoding: "utf8" },
+    ).trim().split("\n");
+    const unfrozen = sources.flatMap((path) =>
+      readRepositoryFile(path)
+        .split("\n")
+        .filter((line) => /\bbun install\b/.test(line) && !/--frozen-lockfile/.test(line))
+        .map((line) => `${path}: ${line.trim()}`),
+    );
+
+    expect(unfrozen).toEqual([]);
+  });
+
+  it("declares every package that test, e2e and script sources import (#1597)", () => {
+    const pkg = JSON.parse(readRepositoryFile("package.json"));
+    const declared = new Set([
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {}),
+    ]);
+    const sources = execFileSync(
+      "git",
+      ["ls-files", "tests/*.ts", "e2e/*.ts", "e2e-tauri/*.ts", "e2e-sweep/*.ts", "scripts/*.mjs", "scripts/*.ts", "*.config.ts"],
+      { cwd: new URL("../", import.meta.url), encoding: "utf8" },
+    ).trim().split("\n");
+    const bare = /(?:^|\n)\s*(?:import|export)\s[^;]*?from\s+["']([^"'./$][^"']*)["']|import\(\s*["']([^"'./$][^"']*)["']\s*\)/g;
+    const undeclared = new Set<string>();
+    for (const path of sources) {
+      for (const match of readRepositoryFile(path).matchAll(bare)) {
+        const specifier = match[1] ?? match[2];
+        if (specifier.startsWith("node:") || builtinModules.includes(specifier.split("/")[0])) continue;
+        const parts = specifier.split("/");
+        const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+        if (!declared.has(name)) undeclared.add(`${name} (${path})`);
+      }
+    }
+
+    expect([...undeclared]).toEqual([]);
   });
 });

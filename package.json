@@ -38,6 +38,7 @@
     "perf:sweep": "playwright test -c playwright.sweep.config.ts",
     "perf:listing-heap": "node scripts/perf-listing-heap.mjs --max-bytes-per-entry 380",
     "lint:arch": "node scripts/arch-lint.mjs --strict && node scripts/check-file-size.mjs",
+    "lint:core-purity": "node scripts/check-core-purity.mjs",
     "perf:check": "bun run scripts/perf-check.ts",
     "perf:baseline": "bun run scripts/perf-check.ts --update",
     "clean": "bash scripts/clean-rebuild.sh",

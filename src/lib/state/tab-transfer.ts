@@ -4,6 +4,11 @@
 import { windowTabsManager, type TabSnapshot } from "./window-tabs.svelte";
 import { normalizeSnapshot } from "./window-tabs-persistence";
 import { TAB_ADOPT_EVENT, acknowledgeWindowHandoff, normalizeWindowHandoff, requestWindowHandoff } from "./window-handoff";
+import {
+  claimTabTransfer,
+  confirmTabTransfer,
+  releaseClaimTabTransfer,
+} from "$lib/api/tab-transfer";
 import { isRecord, isWindowPath, windowSeedFitsBudget } from "$lib/domain/window-input";
 
 export interface TabDragData {
@@ -101,9 +106,25 @@ export function initTabTransferListener(): () => void {
         if (!await self.isVisible() || disposed || !windowTabsManager.acceptsTransfers) return;
         const requestKey = JSON.stringify([handoff.sourceWindow, handoff.requestId]);
         if (!adoptedRequests.has(requestKey)) {
-          windowTabsManager.adoptTab(snapshot);
+          // Atomically claim adoption rights (`Pending -> Claimed`) in Rust (#2007):
+          // if the sender already timed out and cancelled, claim returns false so we
+          // never adopt a duplicate tab; if we bail or `adoptTab` throws, release the
+          // claim so the sender keeps its tab instead of losing it.
+          const label = windowTabsManager.windowLabel;
+          if (!await claimTabTransfer(handoff.requestId, label)) return;
+          if (disposed || !windowTabsManager.acceptsTransfers) {
+            await releaseClaimTabTransfer(handoff.requestId, label);
+            return;
+          }
+          try {
+            windowTabsManager.adoptTab(snapshot);
+          } catch (adoptError) {
+            await releaseClaimTabTransfer(handoff.requestId, label);
+            throw adoptError;
+          }
           adoptedRequests.add(requestKey);
           if (adoptedRequests.size > 128) adoptedRequests.delete(adoptedRequests.values().next().value!);
+          await confirmTabTransfer(handoff.requestId, label);
         }
         await acknowledgeWindowHandoff(handoff, windowTabsManager.windowLabel);
         if (!disposed) await self.setFocus();

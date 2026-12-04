@@ -20,7 +20,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 FOLDER_MAP = "map-folder.md"
 
 # Source trees the folder map is expected to cover exhaustively.
-SOURCE_ROOTS = ("src/", "src-tauri/src/")
+SOURCE_ROOTS = ("src/", "src-tauri/src/", "src-tauri/crates/")
 SOURCE_EXTS = (".ts", ".svelte", ".rs", ".css")
 
 ls = subprocess.run(["git", "-C", REPO, "ls-files"], capture_output=True, text=True).stdout.split()
@@ -38,7 +38,7 @@ def resolves(tok):
         return True
     if "/" not in t:
         return t in basenames
-    for prefix in ("src/lib/", "src/", "src-tauri/src/", "src/routes/", "docs/"):
+    for prefix in ("src/lib/", "src/", "src-tauri/src/", "src-tauri/crates/explorer-core/src/", "src/routes/", "docs/"):
         if prefix + t in allfiles:
             return True
     return any(p.endswith("/" + t) for p in allfiles)

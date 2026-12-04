@@ -253,8 +253,8 @@ async function selectEntry(page: Page, name: string): Promise<void> {
 
 interface Containment {
   pageOverflow: number;
-  /** Explorer file lists narrower than MIN_USABLE_WIDTH, in CSS pixels. */
-  narrowFileLists: number[];
+  /** Explorer file lists squeezed below their floor within their pane, described. */
+  narrowFileLists: string[];
   /** Height of the content region in CSS pixels, or null when there is none. */
   contentHeight: number | null;
   /** The file name or metadata squeezed below a usable width. */
@@ -427,9 +427,27 @@ function measure(page: Page): Promise<Containment> {
           root.scrollWidth - root.clientWidth,
           document.body.scrollWidth - document.body.clientWidth,
         ),
-        narrowFileLists: [...document.querySelectorAll(".explorer-pane .file-list")]
-          .map((list) => list.getBoundingClientRect().width / zoom)
-          .filter((width) => width < minWidth),
+        // Panes shrink to fit the window (#2005), so a pane can itself be
+        // narrower than a usable width. Within its pane the file list keeps
+        // min(usable, the pane's row) when it is alone there, and its reserve
+        // of min(usable, half the row) beside inline panels
+        // (domain/inline-panels.ts). Widths are ratios of rects from the same
+        // engine, so they hold under either engine's zoomed-rect model.
+        narrowFileLists: [...document.querySelectorAll(".explorer-pane .file-list")].flatMap((list) => {
+          const row = list.parentElement!;
+          const width = list.getBoundingClientRect().width / zoom;
+          const rowWidth = row.getBoundingClientRect().width / zoom;
+          const alone = [...row.children].every((child) => child === list || child.getBoundingClientRect().width === 0);
+          const floor = Math.min(minWidth, alone ? rowWidth : rowWidth / 2);
+          if (width + 1 >= floor) return [];
+          const at = (selector: string) =>
+            [...document.querySelectorAll(selector)].map((e) => Math.round(e.getBoundingClientRect().width / zoom));
+          return [
+            `file list ${Math.round(width)} of a ${Math.round(rowWidth)} CSS px row (floor ${Math.round(floor)}); ` +
+              `siblings ${[...row.children].filter((c) => c !== list).map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().width / zoom)}`).join(",") || "none"}; ` +
+              `panes ${at(".explorer-pane")}; sidebar ${at(".sidebar")}; preview ${at(".preview-island")}; window ${Math.round(innerWidth / zoom)}`,
+          ];
+        }),
         contentHeight: content ? content.getBoundingClientRect().height / zoom : null,
         cramped,
         unreachable: [...new Set(unreachable)].slice(0, 20),

@@ -113,3 +113,15 @@ export function mountedWindow(start: number, end: number, count: number, pinned:
     && (index < start || index >= end) && pinned.indexOf(index) === at);
   return extra.length === 0 ? indices : [...indices, ...extra].sort((a, b) => a - b);
 }
+
+/** The scroll offset the browser can actually hold over `contentHeight` in a
+ * `viewportHeight` scrollport. A shrinking list (fewer rows after its grid
+ * widens, #2005, or a bulk delete) clamps the element's scrollTop at once,
+ * while the scroll event that reports it arrives a frame later: windowing
+ * from the stale value paints rows that are not on screen. Padding is
+ * ignored; the overscan buffer covers it. */
+export function reachableScrollTop(scrollTop: number, contentHeight: number, viewportHeight: number): number {
+  if (!Number.isFinite(scrollTop) || scrollTop <= 0) return 0;
+  const limit = Math.max(0, (Number.isFinite(contentHeight) ? contentHeight : 0) - (Number.isFinite(viewportHeight) ? viewportHeight : 0));
+  return Math.min(scrollTop, limit);
+}

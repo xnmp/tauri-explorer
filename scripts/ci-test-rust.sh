@@ -8,6 +8,9 @@ manifest=src-tauri/Cargo.toml
 case "${RUST_SELECTION:?}" in NONE) exit 0 ;; esac
 if [ "${RUST_SUITE:?}" = default ]; then
   cargo fmt --manifest-path "$manifest" --all -- --check
+  node scripts/check-core-purity.mjs
+  cargo clippy --manifest-path "$manifest" -p explorer-core --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest" -p explorer-core
 fi
 cargo clippy --manifest-path "$manifest" --all-targets --features "${RUST_CLIPPY_FEATURES:?}" -- -D warnings
 case "$RUST_SELECTION" in

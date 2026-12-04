@@ -25,6 +25,7 @@ const MAX_NAME_CHARS: usize = 255;
 /// An entry still being statted after this long is reported by name.
 const STALLED_ENTRY_AFTER: Duration = Duration::from_secs(1);
 /// Completed entries slower than this are candidates for `slowestEntry`.
+#[cfg(test)]
 const SLOW_ENTRY_NAME_AFTER: Duration = Duration::from_millis(50);
 
 /// Native phases on the directory-load path, in the order they normally run.
@@ -219,6 +220,7 @@ struct TraceState {
     slots: Box<[Slot]>,
 }
 
+#[cfg(test)]
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
@@ -351,6 +353,24 @@ impl TraceHandle {
         self.0.as_ref().map(|(id, _)| id.as_ref())
     }
 
+    /// Record summary entry counts from an `explorer_core::DirArena` scan.
+    pub fn record_bulk_counts(
+        &self,
+        listed: usize,
+        statted: usize,
+        done: usize,
+        stat_failures: usize,
+        symlinks: usize,
+    ) {
+        if let Some((_, state)) = &self.0 {
+            state.listed.store(listed, Ordering::Relaxed);
+            state.statted.store(statted, Ordering::Relaxed);
+            state.done.store(done, Ordering::Relaxed);
+            state.stat_failures.store(stat_failures, Ordering::Relaxed);
+            state.symlinks.store(symlinks, Ordering::Relaxed);
+        }
+    }
+
     pub fn enter(&self, phase: Phase) {
         if let Some((_, state)) = &self.0 {
             let at = state.started.elapsed();
@@ -365,6 +385,7 @@ impl TraceHandle {
     }
 
     /// Publish the enumerated entries so stalled metadata reads can be named.
+    #[cfg(test)]
     pub fn listed(&self, names: &Arc<[PathBuf]>) {
         if let Some((_, state)) = &self.0 {
             state.listed.store(names.len(), Ordering::Relaxed);
@@ -373,6 +394,7 @@ impl TraceHandle {
     }
 
     /// Start timing one entry's metadata work on the current worker thread.
+    #[cfg(test)]
     pub fn entry(&self, index: usize) -> EntryProbe<'_> {
         let Some((_, state)) = &self.0 else {
             return EntryProbe {
@@ -405,6 +427,7 @@ impl TraceHandle {
 }
 
 /// Times one entry; dropping it records completion and frees its slot.
+#[cfg(test)]
 pub(crate) struct EntryProbe<'a> {
     state: Option<&'a TraceState>,
     slot: Option<&'a Slot>,
@@ -413,6 +436,7 @@ pub(crate) struct EntryProbe<'a> {
     statted_at: Option<Instant>,
 }
 
+#[cfg(test)]
 impl EntryProbe<'_> {
     /// The entry's own `lstat` succeeded; following work is resolution.
     pub fn statted(&mut self, is_symlink: bool) {
@@ -447,6 +471,7 @@ impl EntryProbe<'_> {
     }
 }
 
+#[cfg(test)]
 impl Drop for EntryProbe<'_> {
     fn drop(&mut self) {
         let (Some(state), Some(slot), Some(started)) = (self.state, self.slot, self.started) else {

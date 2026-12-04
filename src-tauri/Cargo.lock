@@ -1574,6 +1574,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "explorer-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "rayon",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5577,6 +5589,7 @@ dependencies = [
  "drag",
  "dunce",
  "explorer-avif",
+ "explorer-core",
  "futures-util",
  "gdkwayland-sys",
  "gdkx11-sys",

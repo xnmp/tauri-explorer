@@ -14,6 +14,7 @@ import { fileCommands, runMockCopySession, withMockFileHistory } from "./mock-fi
 import { fileRecoveryCommands } from "./mock-file-recovery";
 import { gitCommands } from "./mock-git";
 import { gitHistoryCommands } from "./mock-git-history";
+import { paneSessionCommands } from "./mock-pane-sessions";
 import { previewCommands } from "./mock-preview";
 import { searchCommands } from "./mock-search";
 import { systemCommands } from "./mock-system";
@@ -30,6 +31,7 @@ export const mockCommandFamilies: Readonly<Record<string, Readonly<Record<string
   fileRecovery: fileRecoveryCommands,
   git: gitCommands,
   gitHistory: gitHistoryCommands,
+  paneSessions: paneSessionCommands,
   preview: previewCommands,
   search: searchCommands,
   system: systemCommands,

@@ -65,6 +65,7 @@ mod object_id;
 pub mod video_info;
 
 pub mod open_with;
+pub mod pane_sessions;
 pub mod pdf_preview;
 mod permanent_delete;
 // Selections are admitted on Linux; other Unix platforms prepare one native

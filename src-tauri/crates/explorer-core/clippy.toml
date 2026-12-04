@@ -1,0 +1,5 @@
+# Paths are not text: convert native paths to and from wire strings only through `crate::wire_path` (ADR 0031).
+disallowed-methods = [
+  { path = "std::path::Path::to_string_lossy", reason = "lossy: use crate::wire_path::encode_path (identity) or wire_path::lossy (display), see ADR 0031" },
+  { path = "std::ffi::OsStr::to_string_lossy", reason = "lossy: use crate::wire_path::encode (identity) or wire_path::lossy (display), see ADR 0031" },
+]

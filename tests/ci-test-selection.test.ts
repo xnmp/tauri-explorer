@@ -304,6 +304,9 @@ describe("Rust test step", () => {
   const suite = { RUST_SUITE: "default", RUST_CLIPPY_FEATURES: "avif", RUST_TEST_FEATURES: "avif" };
   const lint = [
     "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check",
+    "node scripts/check-core-purity.mjs",
+    "cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-core --all-targets -- -D warnings",
+    "cargo test --manifest-path src-tauri/Cargo.toml -p explorer-core",
     "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features avif -- -D warnings",
   ];
 

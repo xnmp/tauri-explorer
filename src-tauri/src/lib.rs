@@ -29,6 +29,7 @@ mod recent_errors;
 mod report_redaction;
 mod session_marker;
 mod shared_history;
+mod tab_transfer;
 // pub: criterion benches (src-tauri/benches/) call into
 // files::dir_listing::{scan_directory_parallel, sort_entries} directly.
 mod durable_dir;
@@ -490,6 +491,17 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             files::dir_listing::is_directory_empty,
             files::dir_listing::list_directory_fresh,
             files::dir_listing::start_observed_directory,
+            files::pane_sessions::pane_open_session,
+            files::pane_sessions::pane_close_session,
+            files::pane_sessions::pane_update_view,
+            files::pane_sessions::pane_read_range,
+            files::pane_sessions::pane_query_paths,
+            // Atomic cross-window tab transfer registry (#2007)
+            tab_transfer::tab_transfer_begin,
+            tab_transfer::tab_transfer_claim,
+            tab_transfer::tab_transfer_confirm,
+            tab_transfer::tab_transfer_release_claim,
+            tab_transfer::tab_transfer_cancel,
             // File operations — CRUD
             files::file_ops::get_home_directory,
             file_mutation::create_directory,

@@ -80,25 +80,28 @@ for (const mode of ["details", "list", "tiles"]) {
     const active = page.locator(".explorer-pane.active");
     await expect(active.locator(".miller-columns")).toHaveCount(1);
     await expect(active.locator(".scm-panel")).toHaveCount(1);
-    await expect.poll(() => active.locator(".file-list").evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(238);
+    // Panes shrink to fit (#2005). Two panels in a pane this narrow go below
+    // their own minimums, so the file list holds its reserve, min(96px, half)
+    // (domain/inline-panels.ts).
+    await expect.poll(() => active.locator(".file-list").evaluate(el =>
+      el.clientWidth >= Math.min(95, el.parentElement!.clientWidth / 2 - 1))).toBe(true);
+    // The workspace cannot scroll (#2005); WebKit counts clipped overflow in scrollWidth.
+    expect(await page.locator(".pane-container").evaluate(el => { el.scrollLeft = 80; el.scrollTop = 80; const moved = el.scrollLeft + el.scrollTop; el.scrollLeft = 0; el.scrollTop = 0; return moved; })).toBe(0);
     const file = active.locator('.file-list .entry-item[data-path="/home/user/Documents/notes.md"]');
     for (const paneId of ["left", "right"]) {
       await page.evaluate(async id => {
         const load = new Function("return import('/src/lib/state/window-tabs.svelte.ts')");
         (await load()).windowTabsManager.setActivePane(id);
       }, paneId);
+      // The name starts inside the file list, which may truncate it.
       await expect.poll(() => file.locator(".entry-name").evaluate(element => {
-        const container = element.closest(".pane-container");
-        if (!container || element.textContent !== "notes.md") return false;
-        const clip = container.getBoundingClientRect();
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const text = range.getBoundingClientRect();
-        return text.width > 0
-          && text.left >= Math.max(0, clip.left)
-          && text.right <= Math.min(window.innerWidth, clip.right);
+        const list = element.closest(".file-list");
+        if (!list || element.textContent !== "notes.md") return false;
+        const clip = list.getBoundingClientRect(), text = element.getBoundingClientRect();
+        return text.width > 0 && text.left >= clip.left && text.left + 8 <= clip.right;
       })).toBe(true);
-      await file.click(); await expect(file).toHaveClass(/selected/);
+      // Click its visible start, as a person would: the row runs past the list.
+      await file.click({ position: { x: 24, y: 8 } }); await expect(file).toHaveClass(/selected/);
     }
     await page.screenshot({ path: info.outputPath(`inline-panels-${mode}.png`) });
   });
@@ -129,15 +132,17 @@ for (const mode of ["Details", "List", "Tiles"]) {
     await expect(active.locator(".miller-columns")).toBeVisible();
     await expect(active.locator(".scm-panel")).toBeVisible();
     const file = active.locator('.file-list .entry-item[data-path="/home/user/Documents/notes.md"]');
+    // Panes shrink to fit (#2005): the name starts inside the file list, which
+    // may truncate it, and the workspace never scrolls.
     await expect.poll(() => file.locator(".entry-name").evaluate(element => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const text = range.getBoundingClientRect();
-      const clip = element.closest(".pane-container")!.getBoundingClientRect();
-      return text.width > 0 && text.left >= Math.max(0, clip.left)
-        && text.right <= Math.min(innerWidth, clip.right);
+      const list = element.closest(".file-list");
+      if (!list) return false;
+      const clip = list.getBoundingClientRect(), text = element.getBoundingClientRect();
+      return text.width > 0 && text.left >= clip.left && text.left + 8 <= clip.right;
     })).toBe(true);
-    await file.click();
+    // The workspace cannot scroll (#2005); WebKit counts clipped overflow in scrollWidth.
+    expect(await page.locator(".pane-container").evaluate(el => { el.scrollLeft = 80; el.scrollTop = 80; const moved = el.scrollLeft + el.scrollTop; el.scrollLeft = 0; el.scrollTop = 0; return moved; })).toBe(0);
+    await file.click({ position: { x: 24, y: 8 } });
     await expect(file).toHaveClass(/selected/);
     await page.screenshot({ path: `screenshots/refactor/repo-health-cleanup/inline-panel-commands-${mode.toLowerCase()}.png` });
   });
@@ -168,7 +173,12 @@ test("zoom change retires old-scale pointer work", async ({ page }) => {
 test("inline panels release geometry on hide and island hoist", async ({ page }) => {
   await openPanels(page);
   await page.setViewportSize({ width: 640, height: 600 });
-  const canvasWidth = () => page.locator(".pane-tree").evaluate(el => parseFloat(getComputedStyle(el).width));
+  // Inline panels lease width onto the pane's (soft) minimum (#2005).
+  const canvasWidth = () => page.evaluate(async () => {
+    const load = new Function("return import('/src/lib/state/window-tabs.svelte.ts')");
+    const manager = (await load()).windowTabsManager;
+    return manager.paneViewport.minima?.get(manager.activeTab.layout.id)?.width;
+  });
   await expect.poll(canvasWidth).toBe(720);
   await page.evaluate(async () => {
     const load = new Function("return import('/src/lib/state/window-tabs.svelte.ts')");
@@ -210,34 +220,42 @@ for (const zoom of [80, 150]) {
   });
 }
 
-test("inline panel drag remains continuous while its contribution grows a narrow workspace", async ({ page }) => {
-  await openPanels(page, 150);
-  await page.setViewportSize({ width: 800, height: 600 });
-  const handle = page.getByRole("separator", { name: "Resize source control panel", exact: true });
-  await handle.scrollIntoViewIfNeeded();
+// #2005: panes shrink to fit, so an inline panel can render below its
+// preference. Its drag starts from the rendered edge: no dead zone.
+test("a squeezed inline panel's edge follows the pointer from the first move", async ({ page }) => {
+  await seedSettings(page, { zoomLevel: 100, showGitStatus: true, showScmPanel: false, millerLayers: 1 }, { replace: true });
+  await page.addInitScript(() => localStorage.setItem("explorer-miller-width", "500"));
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/?path=/home/user/Documents");
+  await expect(page.locator('.file-list .entry-item[data-path="/home/user/Documents/notes.md"]')).toBeVisible();
+  const panel = page.locator(".explorer-pane .miller-columns");
+  const rendered = async () => (await panel.boundingBox())!.width;
+  const start = await rendered();
+  expect(start).toBeLessThan(480);
+  expect(start).toBeGreaterThan(160);
+  const handle = page.getByRole("separator", { name: "Resize miller columns", exact: true });
   const box = (await handle.boundingBox())!, x = box.x + box.width / 2, y = box.y + 100;
   await page.mouse.move(x, y); await page.mouse.down();
-  for (const dx of [15, 30, 45, 60]) {
-    await page.mouse.move(x + dx, y);
-    await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeCloseTo(280 + dx / 1.5, 0);
+  for (const dx of [15, 30, 45]) {
+    await page.mouse.move(x - dx, y);
+    await expect.poll(rendered).toBeCloseTo(start - dx, 0);
   }
   await page.mouse.up();
-  expect(await page.evaluate(() => Number(localStorage.getItem("explorer-scm-panel-width")))).toBeCloseTo(320, 0);
+  expect(await page.evaluate(() => Number(localStorage.getItem("explorer-miller-width")))).toBeCloseTo(start - 45, 0);
 });
 
-test("sidebar drag remains continuous with a scrolled constrained workspace", async ({ page }) => {
+test("sidebar drag remains continuous with a constrained workspace", async ({ page }) => {
   await openPanels(page, 150);
   await page.setViewportSize({ width: 800, height: 600 });
-  await expect.poll(() => page.locator(".pane-tree").evaluate(el => parseFloat(getComputedStyle(el).width))).toBe(720);
-  // CSS sizes the canvas at once; the measured geometry, and the active-pane
-  // reveal scroll it triggers, follow a frame later. Let that scroll land first.
-  await expect.poll(() => page.evaluate(async () => {
+  // The panes' minima exceed the workspace, so it is constrained: panes shrink
+  // to fit it (#2005). The measured geometry follows CSS a frame later.
+  const fitted = () => page.evaluate(async () => {
     const load = new Function("return import('/src/lib/state/window-tabs.svelte.ts')");
-    return (await load()).windowTabsManager.paneViewport.geometry?.width;
-  })).toBe(720);
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.locator(".pane-container").evaluate(el => { el.scrollLeft = 100; });
-  await expect.poll(() => page.locator(".pane-container").evaluate(el => el.scrollLeft)).toBe(100);
+    const geometry = (await load()).windowTabsManager.paneViewport.geometry;
+    const tree = document.querySelector<HTMLElement>(".pane-tree:not(.retained)")!;
+    return !!geometry && geometry.width < 720 && Math.abs(geometry.width - parseFloat(getComputedStyle(tree).width)) < 1;
+  });
+  await expect.poll(fitted).toBe(true);
   const handle = page.getByRole("separator", { name: "Resize sidebar", exact: true });
   const box = (await handle.boundingBox())!, x = box.x + box.width / 2, y = box.y + 100;
   await page.mouse.move(x, y); await page.mouse.down();

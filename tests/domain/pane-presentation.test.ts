@@ -49,14 +49,16 @@ describe('flat pane placement', () => {
     expect(nested.splits[0].controls).toBe('pane-region-a pane-region-c');
   });
 
-  it('keeps the last panes reachable at their minimum width in deep layouts', () => {
+  it('fits every pane of a deep layout inside the viewport (#2005)', () => {
     let root = leaf('0') as import('$lib/domain/pane-layout').PaneNode;
     for (let i = 1; i <= 100; i++) root = splitLeaf(root, String(i - 1), 'right', String(i), `s${i}`);
     const layout = panePresentation(root, viewport, 8);
     expect(layout.panes).toHaveLength(101);
-    const style = Object.fromEntries(layout.panes.at(-1)!.style.split(';').map(property => property.split(':')));
-    expect(parseFloat(style.left)).toBeCloseTo(24800, 5);
-    expect(parseFloat(style.width)).toBe(240);
+    for (const pane of layout.panes) {
+      const style = Object.fromEntries(pane.style.split(';').map(property => property.split(':')));
+      expect(parseFloat(style.left) + parseFloat(style.width)).toBeLessThanOrEqual(viewport.width + 1e-6);
+      expect(parseFloat(style.width)).toBeGreaterThanOrEqual(0);
+    }
     expect(Math.max(...layout.panes.map(p => p.style.length))).toBeLessThan(150);
   });
 });

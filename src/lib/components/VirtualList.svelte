@@ -10,6 +10,7 @@
     firstVisibleIndex,
     lastVisibleIndexExclusive,
     mountedWindow,
+    reachableScrollTop,
   } from "$lib/domain/virtual-layout";
   import { createRafCoalescer } from "$lib/domain/raf-coalesce";
 
@@ -176,6 +177,14 @@
     return () => observer.disconnect();
   });
 
+  // A persistent extent (the canvas height) prevents native scroll clamping
+  // while keyed rows are replaced. Separate spacers can briefly expose a
+  // shorter document.
+  const totalHeight = $derived(layout ? layout.totalHeight : items.length * itemHeight);
+  // The offset the viewport really holds: shrinking content clamps it before
+  // the scroll event reports it (domain/virtual-layout.ts).
+  const windowTop = $derived(reachableScrollTop(scrollTop, totalHeight, viewportHeight));
+
   // Derived chain — Svelte 5 memoizes these, so downstream only
   // recomputes when startIndex/endIndex values actually change
   const visibleCount = $derived(Math.ceil(viewportHeight / itemHeight) + BUFFER * 2);
@@ -184,16 +193,16 @@
   const startIndex = $derived.by(() => {
     if (items.length === 0) return 0;
     if (layout) {
-      return Math.max(0, firstVisibleIndex(layout.offsets, scrollTop) - BUFFER);
+      return Math.max(0, firstVisibleIndex(layout.offsets, windowTop) - BUFFER);
     }
     return Math.max(
       0,
-      Math.min(Math.floor(scrollTop / itemHeight) - BUFFER, items.length - visibleCount)
+      Math.min(Math.floor(windowTop / itemHeight) - BUFFER, items.length - visibleCount)
     );
   });
   const endIndex = $derived.by(() => {
     if (layout) {
-      const viewBottom = scrollTop + viewportHeight;
+      const viewBottom = windowTop + viewportHeight;
       const lastExclusive = lastVisibleIndexExclusive(layout.offsets, startIndex, viewBottom);
       return Math.min(items.length, lastExclusive + BUFFER);
     }
@@ -221,9 +230,6 @@
     }
   });
 
-  // A persistent extent prevents native scroll clamping while keyed rows
-  // are replaced. Separate spacers can briefly expose a shorter document.
-  const totalHeight = $derived(layout ? layout.totalHeight : items.length * itemHeight);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -- Callers provide the composite role and use the viewport as a focus fallback for an unmounted cursor. -->

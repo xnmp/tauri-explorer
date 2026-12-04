@@ -245,14 +245,16 @@ async function selectEntry(page: Page, name: string): Promise<void> {
   let moved = await step(true);
   while ((await entry.count()) === 0 && moved) moved = await step(false);
   await entry.scrollIntoViewIfNeeded();
-  await entry.click();
+  // These cases test the preview, not hit testing in the pane: panes shrink
+  // to fit (#2005), and at 150% beside a dock they may leave no row exposed.
+  await entry.dispatchEvent("click");
   await expect(entry).toHaveClass(/selected/);
 }
 
 interface Containment {
   pageOverflow: number;
-  /** Explorer file lists narrower than MIN_USABLE_WIDTH, in CSS pixels. */
-  narrowFileLists: number[];
+  /** Explorer file lists squeezed below their floor within their pane, described. */
+  narrowFileLists: string[];
   /** Height of the content region in CSS pixels, or null when there is none. */
   contentHeight: number | null;
   /** The file name or metadata squeezed below a usable width. */
@@ -425,9 +427,27 @@ function measure(page: Page): Promise<Containment> {
           root.scrollWidth - root.clientWidth,
           document.body.scrollWidth - document.body.clientWidth,
         ),
-        narrowFileLists: [...document.querySelectorAll(".explorer-pane .file-list")]
-          .map((list) => list.getBoundingClientRect().width / zoom)
-          .filter((width) => width < minWidth),
+        // Panes shrink to fit the window (#2005), so a pane can itself be
+        // narrower than a usable width. Within its pane the file list keeps
+        // min(usable, the pane's row) when it is alone there, and its reserve
+        // of min(usable, half the row) beside inline panels
+        // (domain/inline-panels.ts). Widths are ratios of rects from the same
+        // engine, so they hold under either engine's zoomed-rect model.
+        narrowFileLists: [...document.querySelectorAll(".explorer-pane .file-list")].flatMap((list) => {
+          const row = list.parentElement!;
+          const width = list.getBoundingClientRect().width / zoom;
+          const rowWidth = row.getBoundingClientRect().width / zoom;
+          const alone = [...row.children].every((child) => child === list || child.getBoundingClientRect().width === 0);
+          const floor = Math.min(minWidth, alone ? rowWidth : rowWidth / 2);
+          if (width + 1 >= floor) return [];
+          const at = (selector: string) =>
+            [...document.querySelectorAll(selector)].map((e) => Math.round(e.getBoundingClientRect().width / zoom));
+          return [
+            `file list ${Math.round(width)} of a ${Math.round(rowWidth)} CSS px row (floor ${Math.round(floor)}); ` +
+              `siblings ${[...row.children].filter((c) => c !== list).map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().width / zoom)}`).join(",") || "none"}; ` +
+              `panes ${at(".explorer-pane")}; sidebar ${at(".sidebar")}; preview ${at(".preview-island")}; window ${Math.round(innerWidth / zoom)}`,
+          ];
+        }),
         contentHeight: content ? content.getBoundingClientRect().height / zoom : null,
         cramped,
         unreachable: [...new Set(unreachable)].slice(0, 20),
@@ -617,7 +637,9 @@ for (const dock of DOCKS) {
           await page.evaluate((path) => {
             (window as unknown as { __mockControl?: MockControl }).__mockControl?.gitExternalModify?.(path);
           }, LONG_DIFF_PATH);
-          await page.locator('[data-section="changes"] .row', { hasText: "UserAccountServiceImplementation" }).click();
+          // As in selectEntry: in a pane this narrow (#2005) a row's hover
+          // actions cover all of it, so activate the row itself.
+          await page.locator('[data-section="changes"] .row', { hasText: "UserAccountServiceImplementation" }).dispatchEvent("click");
           await expectDiffRendered(page, "UserAccountServiceImplementation.java");
           await expect(pane(page).locator(".preview-info .info-value")).toHaveText(LONG_DIFF_PATH);
           await expectContained(page, "long-path diff", { fileLists: false });
@@ -630,7 +652,7 @@ for (const dock of DOCKS) {
         });
 
         await test.step("staged diff", async () => {
-          await page.locator('[data-section="staged"] .row', { hasText: "App.tsx" }).click();
+          await page.locator('[data-section="staged"] .row', { hasText: "App.tsx" }).dispatchEvent("click");
           await expectDiffRendered(page, "App.tsx");
           await expect(pane(page).locator(".diff-staged")).toBeVisible();
           await expectContained(page, "staged diff", { fileLists: false });

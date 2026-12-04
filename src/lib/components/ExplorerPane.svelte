@@ -32,6 +32,7 @@ import ScmPanel from "./ScmPanel.svelte";
 import { nextRemovableRoot } from "$lib/domain/drives";
   import { isVirtualPath } from "$lib/domain/virtual-path";
   import { millerHoistedToIsland } from "$lib/domain/miller-placement";
+  import { inlinePanelFloors, MILLER_WIDTH, SCM_PANEL_WIDTH } from "$lib/domain/inline-panels";
   import { explainTrashedOpen } from "$lib/state/trash-provider";
 
   interface Props {
@@ -242,6 +243,13 @@ import { nextRemovableRoot } from "$lib/domain/drives";
       multiPane: dualPaneEnabled,
     }),
   );
+  // Which inline panels share the pane with its main view, and so how its
+  // width gives way when the pane is narrow (#2005).
+  const scmShown = $derived(settingsStore.showGitStatus && paneScmVisible);
+  const inlineFloors = $derived(inlinePanelFloors({
+    miller: !paneGitGraph && !!paneExplorer && paneExplorer.millerLayers > 0 && !millerHoisted,
+    scm: scmShown,
+  }));
   const isInactive = $derived(dualPaneEnabled && !isActive);
   const showActiveBorder = $derived(dualPaneEnabled && isActive);
 
@@ -380,7 +388,9 @@ import { nextRemovableRoot } from "$lib/domain/drives";
 >
   <div class="pane-base-content" use:paneContent>
   {#if paneGitGraph}
-    <div class="pane-content">
+    <div class="pane-content" style:--inline-min="{inlineFloors.minimum}px"
+      style:--miller-share={inlineFloors.millerShare} style:--scm-share={inlineFloors.scmShare}
+      style:--miller-min="{MILLER_WIDTH.min}px" style:--scm-min="{SCM_PANEL_WIDTH.min}px">
       <!-- Same gating as the explorer branch below: the SCM panel stays
            available while the graph has the pane (#333). Per-pane visibility
            (#434). -->
@@ -409,7 +419,9 @@ import { nextRemovableRoot } from "$lib/domain/drives";
     </div>
   {:else if paneExplorer}
     <NavigationBar explorer={paneExplorer} {paneId} />
-    <div class="pane-content">
+    <div class="pane-content" style:--inline-min="{inlineFloors.minimum}px"
+      style:--miller-share={inlineFloors.millerShare} style:--scm-share={inlineFloors.scmShare}
+      style:--miller-min="{MILLER_WIDTH.min}px" style:--scm-min="{SCM_PANEL_WIDTH.min}px">
       <!-- Miller columns render inline UNLESS they are hoisted to the left
            island (island mode + no sidebar, single-pane tab only). Both this
            and `millerAsLeftIsland` in +page.svelte read `millerHoistedToIsland`
@@ -503,6 +515,28 @@ import { nextRemovableRoot } from "$lib/domain/drives";
     flex: 1;
     min-height: 0;
     overflow: hidden;
+  }
+
+  /* Panes shrink to fit the window (#2005); the order in which a narrow
+     pane's width gives way is domain/inline-panels.ts. The main view keeps
+     min(240px, half) until the panels reach their own minimums, then gives
+     way down to its reserve; only then do the panels go below their
+     minimums, in proportion to them. Panels flex-shrink from their
+     preferred widths. Percentages here are of this row's width. */
+  .pane-content {
+    --main-reserve: min(96px, 50%);
+  }
+
+  .pane-content > :global(:is(.file-list, .git-graph-view)) {
+    min-width: max(var(--main-reserve), min(240px, 50%, 100% - var(--inline-min, 0px)));
+  }
+
+  .pane-content > :global(.miller-columns) {
+    min-width: min(var(--miller-min), (100% - var(--main-reserve)) * var(--miller-share, 1));
+  }
+
+  .pane-content > :global(.scm-panel) {
+    min-width: min(var(--scm-min), (100% - var(--main-reserve)) * var(--scm-share, 1));
   }
 
   .pane-base-content {

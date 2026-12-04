@@ -2,7 +2,10 @@ import type { LeafRect, PaneNode } from "./pane-layout";
 
 export interface PaneSize { width: number; height: number }
 const MIN_PANE_SIZE: Readonly<PaneSize> = { width: 240, height: 200 };
-export interface SplitGeometry { rect: LeafRect; ratio: number; min: number; max: number }
+/** `firstMin`/`secondMin` are the children's effective minima along the split
+ * axis in CSS pixels: their soft minima, scaled down to fit when the split is
+ * too small for both (#2005). `min`/`max` bound the ratio a divider can set. */
+export interface SplitGeometry { rect: LeafRect; ratio: number; min: number; max: number; firstMin: number; secondMin: number }
 export interface PaneGeometry extends PaneSize {
   /** Leaf rectangles in workspace CSS pixels, also used by directional focus. */
   panes: ReadonlyMap<string, LeafRect>;
@@ -21,10 +24,9 @@ const nonnegative = (value: number) => Number.isFinite(value) ? Math.max(0, valu
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 /** Every node's subtree minimum, keyed by node id, bottom-up in one linear pass.
- * It needs no viewport measurement, so rendering enforces these minima in CSS
- * (canvas and split children) and follows a viewport change in the same layout
- * pass; measured geometry lands a frame later and would paint panes at the
- * previous viewport size (#1061). */
+ * Minima are soft (#2005): they bound split ratios and dividers while the
+ * workspace has room, and shrink proportionally when it does not, so panes
+ * always fit the window and the workspace never scrolls. */
 export function paneMinima(root: PaneNode, divider = 6, inlineWidths: ReadonlyMap<string, number> = new Map()): ReadonlyMap<string, PaneSize> {
   const gap = nonnegative(divider);
   const minima = new Map<string, PaneSize>();
@@ -56,13 +58,34 @@ export function preferredSplitRatio(ratio: number): number {
 /** Fit preferences to descendant constraints without changing the saved tree.
  * Two linear passes; minima add along splits rather than expanding inversely
  * with ratios, so a deeply unbalanced tree cannot require exponential space.
- * The canvas is max(viewport, root minimum) and each split clamps its preference
- * so both children keep their minima: exactly what CSS flex resolution gives
- * for grow factors ratio : 1 - ratio over min-sized children. */
+ * The canvas is the viewport: panes shrink to fit like terminal splits, never
+ * overflow it (#2005). Each split clamps its preference so both children keep
+ * their minima; when the split is too small for both, it scales both minima by
+ * the same factor first. That factor is 1 at the threshold, so a shrinking
+ * window moves every pane continuously. With the effective minima as CSS
+ * `min-width`, this is exactly what flex resolution gives for grow factors
+ * ratio : 1 - ratio. */
 export function paneGeometry(root: PaneNode, viewport: PaneSize, divider = 6, inlineWidths: ReadonlyMap<string, number> = new Map()): PaneGeometry {
   const gap = nonnegative(divider);
   const minima = paneMinima(root, gap, inlineWidths);
   return paneGeometryFromMinima(root, viewport, gap, minima);
+}
+
+/** Each node's total divider extent on each axis: along a split its children's
+ * plus its own, across it the larger child's. Never more than its minimum. */
+function dividerExtents(root: PaneNode, gap: number): ReadonlyMap<string, PaneSize> {
+  const result = new Map<string, PaneSize>();
+  function measure(node: PaneNode): PaneSize {
+    if (node.type === "leaf") return { width: 0, height: 0 };
+    const a = measure(node.first), b = measure(node.second);
+    const size = node.direction === "row"
+      ? { width: a.width + gap + b.width, height: Math.max(a.height, b.height) }
+      : { width: Math.max(a.width, b.width), height: a.height + gap + b.height };
+    result.set(node.id, size);
+    return size;
+  }
+  measure(root);
+  return result;
 }
 
 /** Presentation can reuse the already-derived minima. The absolutely placed
@@ -70,21 +93,41 @@ export function paneGeometry(root: PaneNode, viewport: PaneSize, divider = 6, in
  * cannot feed back into its CSS size (#1703). */
 export function paneGeometryFromMinima(root: PaneNode, viewport: PaneSize, divider: number, minima: ReadonlyMap<string, PaneSize>): PaneGeometry {
   const gap = nonnegative(divider);
-  const minimum = minima.get(root.id)!;
-  const width = Math.max(nonnegative(viewport.width), minimum.width);
-  const height = Math.max(nonnegative(viewport.height), minimum.height);
+  const width = nonnegative(viewport.width);
+  const height = nonnegative(viewport.height);
   const panes = new Map<string, LeafRect>();
   const splits = new Map<string, SplitGeometry>();
+  const gaps = dividerExtents(root, gap);
+  /** A child's soft minimum along `axis`, and the part of it that is dividers. */
+  function span(node: PaneNode, axis: keyof PaneSize): { soft: number; dividers: number } {
+    const soft = (minima.get(node.id) ?? MIN_PANE_SIZE)[axis];
+    return { soft, dividers: Math.min(soft, gaps.get(node.id)?.[axis] ?? 0) };
+  }
+  /** Both children's minima, shrunk to fit `extent` if they need more. Only
+   * the panes shrink: dividers keep their size, so nested panes shrink exactly
+   * like their siblings. */
+  function fit(a: { soft: number; dividers: number }, b: { soft: number; dividers: number }, extent: number): [number, number] {
+    if (a.soft + b.soft <= extent) return [a.soft, b.soft];
+    const dividers = a.dividers + b.dividers;
+    const panes = a.soft + b.soft - dividers;
+    if (extent < dividers || panes <= 0) {
+      // Not even the dividers fit (a tiny window, hundreds of panes).
+      const first = dividers > 0 ? extent * a.dividers / dividers : extent / 2;
+      return [first, extent - first];
+    }
+    const scale = (extent - dividers) / panes;
+    return [a.dividers + (a.soft - a.dividers) * scale, b.dividers + (b.soft - b.dividers) * scale];
+  }
   function place(node: PaneNode, rect: LeafRect): void {
     if (node.type === "leaf") { panes.set(node.id, rect); return; }
-    const a = minima.get(node.first.id) ?? MIN_PANE_SIZE;
-    const b = minima.get(node.second.id) ?? MIN_PANE_SIZE;
-    const horizontal = node.direction === "row";
-    const extent = (horizontal ? rect.w : rect.h) - gap;
-    const min = (horizontal ? a.width : a.height) / extent;
-    const max = 1 - (horizontal ? b.width : b.height) / extent;
+    const axis: keyof PaneSize = node.direction === "row" ? "width" : "height";
+    const horizontal = axis === "width";
+    const extent = Math.max(0, (horizontal ? rect.w : rect.h) - gap);
+    const [firstMin, secondMin] = fit(span(node.first, axis), span(node.second, axis), extent);
+    const min = extent > 0 ? firstMin / extent : 0;
+    const max = extent > 0 ? 1 - secondMin / extent : 1;
     const ratio = clamp(preferredSplitRatio(node.ratio), min, max);
-    splits.set(node.id, { rect, ratio, min: clamp(0.1, min, max), max: clamp(0.9, min, max) });
+    splits.set(node.id, { rect, ratio, min: clamp(0.1, min, max), max: clamp(0.9, min, max), firstMin, secondMin });
     const first = extent * ratio;
     if (horizontal) {
       place(node.first, { ...rect, w: first });
@@ -96,48 +139,6 @@ export function paneGeometryFromMinima(root: PaneNode, viewport: PaneSize, divid
   }
   place(root, { x: 0, y: 0, w: width, h: height });
   return { width, height, panes, splits, divider: gap };
-}
-
-/** Nearest-edge reveal in the workspace only. When inline panels make a pane
- * wider than the viewport, reveal its main content rather than the accessories.
- * Content that is itself oversized retains its leading edge. */
-export function revealPane(scroll: { left: number; top: number }, viewport: PaneSize, pane: LeafRect, leadingInlineWidth = 0) {
-  function axis(offset: number, extent: number, start: number, size: number) {
-    if (start < offset || size > extent) return start;
-    return start + size > offset + extent ? start + size - extent : offset;
-  }
-  const inset = pane.w > viewport.width
-    ? Math.min(nonnegative(leadingInlineWidth), Math.max(0, pane.w - MIN_PANE_SIZE.width))
-    : 0;
-  return {
-    left: axis(scroll.left, viewport.width, pane.x + inset, pane.w - inset),
-    top: axis(scroll.top, viewport.height, pane.y, pane.h),
-  };
-}
-
-/** When the workspace follows the active pane (#1983). A pane activated by a
- * pointer press inside it is already on screen under the pointer: revealing it
- * would slide it away from the cursor and shift its neighbours. Every other
- * activation (keyboard, commands, a new split, restore) reveals, as does any
- * later geometry change for the pane already active. The press is the input
- * modality, so keyboard input ends its claim, like `:focus-visible`. */
-const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"]);
-export function createActivationReveal() {
-  let pressed: string | null = null;
-  let current: string | undefined;
-  return {
-    /** A pointer press inside pane `paneId`, or outside every pane (null). */
-    press(paneId: string | null): void { pressed = paneId; },
-    /** A held modifier (an additive click's Ctrl/Shift, auto-repeating) is
-     * part of the pointer gesture, not keyboard navigation. */
-    key(key: string): void { if (!MODIFIER_KEYS.has(key)) pressed = null; },
-    /** Whether to reveal `active` now; records it as the current active pane. */
-    shouldReveal(active: string): boolean {
-      const pointerActivated = active !== current && active === pressed;
-      current = active;
-      return !pointerActivated;
-    },
-  };
 }
 
 /** Keyboard movement begins at the rendered value, even when a saved ratio

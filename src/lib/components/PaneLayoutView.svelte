@@ -88,10 +88,11 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
-    /* Stale absolute bounds must not create workspace gutters before the
-       synchronous size delivery settles. Genuine overflow is the parent
-       pane-tree's minimum size; clip adds no inner scroll container. */
-    overflow: clip;
+    /* No clip of its own: PaneContainer clips the canvas (a layout lets
+       split islands' shadows overflow it, #2005). Neither is a scroll
+       container, so stale absolute bounds during a resize cannot add
+       workspace gutters (#1703). */
+    overflow: visible;
   }
 
   /* No overflow clip: the pane clips its own content, and creation motion

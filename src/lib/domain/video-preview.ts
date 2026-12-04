@@ -30,6 +30,14 @@ export function videoClickAction(control: "surface" | "button" | "message", full
   return fullscreen ? "toggle-play" : "fullscreen";
 }
 
+/** A double click on the picture leaves fullscreen when its click sequence
+ * began in fullscreen (#2010). Its two clicks toggled playback twice, so
+ * playback ends as it was. Docked, the sequence's first click already entered
+ * fullscreen, so the double click must not take it back out. */
+export function videoDoubleClickAction(control: "surface" | "button" | "message", fullscreenAtFirstClick: boolean): VideoAction | null {
+  return control === "surface" && fullscreenAtFirstClick ? "fullscreen" : null;
+}
+
 export function mediaTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const value = Math.floor(seconds);

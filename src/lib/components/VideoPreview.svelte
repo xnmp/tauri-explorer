@@ -8,7 +8,7 @@
   import { keybindingsStore } from "$lib/state/keybindings.svelte";
   import {
     audibleVolume, classifyVideoFailure, rememberAudible, setVolumeTo, stepVolume, toggleMuted, unsupportedVideoMessage,
-    mediaTime, seekTime, videoClickAction, videoKeyAction, VOLUME_STEP, volumeLevel, volumeText, wheelVolumeDelta, type VolumeState,
+    mediaTime, seekTime, videoClickAction, videoDoubleClickAction, videoKeyAction, VOLUME_STEP, volumeLevel, volumeText, wheelVolumeDelta, type VolumeState,
   } from "$lib/domain/video-preview";
   import type { VideoLoadJob, VideoSource } from "$lib/state/video-preview-lifetime";
   import { followVideo, needsCompanionAudio } from "$lib/state/video-companion-audio";
@@ -237,12 +237,21 @@
     try { await saveVideoCopy(path, name); }
     catch (cause) { if (!disposed) saveError = `Cannot save copy: ${extractError(cause)}`; }
   }
-  function onStageClick(event: MouseEvent) {
+  // Whether the current click sequence began in fullscreen: a double click's
+  // first click may itself have entered it (#2010).
+  let fullscreenAtFirstClick = false;
+  function stageControl(event: MouseEvent): "surface" | "button" | "message" {
     const target = event.target as HTMLElement;
-    const control = target instanceof HTMLVideoElement ? "surface" : target.closest("button") ? "button" : "message";
-    const action = videoClickAction(control, fullscreen);
+    return target instanceof HTMLVideoElement ? "surface" : target.closest("button") ? "button" : "message";
+  }
+  function onStageClick(event: MouseEvent) {
+    if (event.detail <= 1) fullscreenAtFirstClick = fullscreen;
+    const action = videoClickAction(stageControl(event), fullscreen);
     if (action === "fullscreen") ontogglefullscreen();
     else if (action === "toggle-play") void togglePlay();
+  }
+  function onStageDoubleClick(event: MouseEvent) {
+    if (videoDoubleClickAction(stageControl(event), fullscreenAtFirstClick) === "fullscreen") ontogglefullscreen();
   }
   async function openExternal() {
     const result = await openFile(path);
@@ -253,7 +262,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- focusable media group owns playback shortcuts; its controls retain native input behavior. -->
 <div class="video-preview" role="group" aria-label="Video player for {name}" tabindex="0" onkeydown={onKey}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- pointer shortcut; the focusable group's F key and the fullscreen button are the keyboard path. -->
-  <div class="video-stage" class:failed={!!error} onclick={onStageClick}>
+  <div class="video-stage" class:failed={!!error} onclick={onStageClick} ondblclick={onStageDoubleClick}>
     <video bind:this={video} src={source?.url} preload="metadata" playsinline aria-label="Video preview of {name}"
       onloadedmetadata={sync} onloadeddata={sync} ondurationchange={sync} ontimeupdate={sync}
       oncanplay={checkAudio} onplaying={checkAudio} onplay={sync} onpause={sync} onended={sync} onvolumechange={sync} onseeked={sync} onerror={mediaFailed}>

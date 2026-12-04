@@ -336,7 +336,7 @@ test('a nested entrance cannot paint or receive input ahead of its opening ances
   expect(overlap.hitsIncoming).toBe(false);
 });
 
-test('deep restored splits keep their last pane sized and reachable', async ({ page }) => {
+test('deep restored splits shrink every pane to fit the window (#2005)', async ({ page }) => {
   await page.goto('/?path=/home/user');
   await page.locator('.entry-item').first().waitFor();
   await page.evaluate(async () => {
@@ -350,10 +350,14 @@ test('deep restored splits keep their last pane sized and reachable', async ({ p
   await expect(page.locator('.explorer-pane')).toHaveCount(12);
   const last = page.locator('.explorer-pane[data-pane-id="deep-11"]');
   await expect(last.locator('.entry-item').filter({ hasText: 'Documents' }).first()).toBeVisible();
-  expect((await last.boundingBox())!.width).toBeCloseTo(240, 0);
+  const port = (await page.locator('.pane-container').boundingBox())!;
+  const lastBox = (await last.boundingBox())!;
+  expect(lastBox.x + lastBox.width).toBeLessThanOrEqual(port.x + port.width + 0.5);
   const widths = await page.locator('.pane-frame').evaluateAll(frames => frames.map(frame => frame.getBoundingClientRect().width));
-  expect(Math.min(...widths)).toBeGreaterThanOrEqual(239);
-  expect(await page.locator('.pane-container').evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  // Equal preferences shrink alike: the deepest pane is as wide as the first.
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+  // The workspace cannot scroll (#2005); WebKit counts clipped overflow in scrollWidth.
+  expect(await page.locator('.pane-container').evaluate(el => { el.scrollLeft = 80; el.scrollTop = 80; const moved = el.scrollLeft + el.scrollTop; el.scrollLeft = 0; el.scrollTop = 0; return moved; })).toBe(0);
 });
 
 test('opening preview keeps the pane canvas contained without observer feedback', async ({ page }) => {

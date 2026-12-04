@@ -641,7 +641,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `spring-rows.ts` — `springRowOf`: the one row resolver shared by the spring hover observation and the spring drop redirect (rows, Details row wrappers, peek-state rows, `[data-spring-bridge]` bridges) (#1242).
 - `list-motion.ts` — pure List open/close motion plan (FLIP, conveyor distance with empty slots, card growth, visible-column gating) and easing/clip helpers.
 - `drop-feedback.ts` — pure decision for whether a DOM dragend may retire drop-hover feedback (stale echo vs cancelled drag).
-- `virtual-layout.ts` — variable-height virtual list layout math (VirtualList).
+- `virtual-layout.ts` — variable-height virtual list layout math (VirtualList), including the scroll offset a shrunk list can still hold (`reachableScrollTop`, #2005).
 - `row-thumbnails.ts` — Details/List row thumbnails (#1465): 48px thumbnail size, setting-dependent `detailsRowHeight`/`listRowHeight` (compact density's 26px List slot, #1878; published by `state/layout.svelte.ts`) and `rowThumbnailKind` (image, video/cover art, or icon).
 - `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878) and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
 - `tile-panels.ts` — Tiles panels (#1241, spec §9): band feasibility/splits, below→above→stacked placement with kept sides, panel tile tracks (grid cell + gap) and height clamps, row/tab/segment x geometry, ribbon channels, `buildTilePanelModel` (groups, boxes, entry locations), fades and "+N more".
@@ -655,7 +655,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `resize-edge.ts` — resize-handle panel edge and its ARIA orientation (#1925).
 - `resize-size.ts` — bounded scalar normalization, visual/model delta conversion and axis-aware keyboard sizing.
 - `scroll-moves-handle.ts` — which scrolls end a panel drag: the document's, an ancestor's or a synced scroller's, never an unrelated list's.
-- `pane-viewport.ts` — pure descendant minima (`paneMinima` sizes the rendered canvas and split children without measurement), canvas placement, active-pane reveal and keyboard divider policy.
+- `inline-panels.ts` — Miller/SCM width preferences and the order in which a narrow pane's width gives way between them and the main view (#2005); ExplorerPane renders it as CSS minimums.
+- `pane-viewport.ts` — pure soft descendant minima (`paneMinima`), shrink-to-fit pane placement whose effective split minima size the CSS split children (#2005), and keyboard divider policy.
 - `pane-layout.ts` — pane split-tree pure logic (#228); `focusAfterClosing`/`reinsertLeaf` for closing and restoring panes (#229).
 - `pane-presentation.ts` — flat constrained placement with readiness pruning and pure single-leaf-creation policy, independent of renderer ancestry (#1703).
 - `pane-motion.ts` — pure stable-size reveal plan and clipped visible rectangles, reveal timing and the held extent the file view treats as paint-only room; preserves interruption geometry (#1709, #1718).

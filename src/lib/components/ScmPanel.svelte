@@ -8,6 +8,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { useInlinePanelWidth } from "$lib/composables/use-inline-panel-width.svelte";
+  import { SCM_PANEL_WIDTH } from "$lib/domain/inline-panels";
   import type { ReserveInlineWidth } from "$lib/state/pane-viewport.svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
   import ScmSidebarView from "./ScmSidebarView.svelte";
@@ -27,11 +28,7 @@
 
   let { island = false, reserveInlineWidth }: Props = $props();
 
-  const resize = usePersistedPanelWidth("explorer-scm-panel-width", {
-    min: 200,
-    max: 500,
-    default: 280,
-  });
+  const resize = usePersistedPanelWidth("explorer-scm-panel-width", SCM_PANEL_WIDTH);
   useInlinePanelWidth(untrack(() => reserveInlineWidth), () => resize.value);
 </script>
 
@@ -52,7 +49,9 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    flex-shrink: 0;
+    /* Its width is a preference: in a narrow pane it shrinks, down to the
+       minimum ExplorerPane gives it (domain/inline-panels.ts, #2005). */
+    flex-shrink: 1;
     overflow: hidden;
     border-right: 1px solid var(--divider);
     /* Under a window material it is the pane's surface (#1789). */

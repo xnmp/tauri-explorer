@@ -36,8 +36,6 @@ export function usePaneCreationMotion(deps: { root(): HTMLElement | undefined; l
     const releases = ['pointerup', 'click', 'auxclick', 'contextmenu'];
     const completions = ['dblclick', 'dragend', 'drop'];
     root.addEventListener('pointerdown', holdPointer, true);
-    const scrollport = root.closest('.pane-container');
-    scrollport?.addEventListener('scroll', motion.finish);
     preference?.addEventListener('change', motion.finish);
     window.addEventListener('blur', motion.finish);
     window.addEventListener('keydown', keyboardInput, true);
@@ -47,7 +45,6 @@ export function usePaneCreationMotion(deps: { root(): HTMLElement | undefined; l
     return () => {
       observer.disconnect();
       root.removeEventListener('pointerdown', holdPointer, true);
-      scrollport?.removeEventListener('scroll', motion.finish);
       preference?.removeEventListener('change', motion.finish);
       window.removeEventListener('blur', motion.finish);
       window.removeEventListener('keydown', keyboardInput, true);

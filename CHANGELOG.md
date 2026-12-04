@@ -2,6 +2,24 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.3 — 2026-12-04
+
+### Fixed
+
+- Split panes now shrink to fit a small window instead of making the
+  workspace scroll: no scrollbar under the panes, and Floating Islands' split
+  shadows are no longer cut off (#2005).
+- Double-clicking a video in fullscreen preview leaves fullscreen; playback
+  ends as it was (#2010).
+- Moving a tab to another window can no longer duplicate the tab or lose it
+  when the target window is slow to adopt it (#2007).
+
+### Changed
+
+- Folder listings are now built by a new native core that scans straight
+  into a compact table, avoiding per-entry allocations on the way to the
+  file list (#2007).
+
 ## v0.37.2 — 2026-12-02
 
 ### Fixed

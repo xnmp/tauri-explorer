@@ -21,19 +21,18 @@ export function createPaneViewport(getLayout: () => PaneNode | undefined, getDiv
     const root = getLayout();
     return root && size ? paneGeometry(root, size, divider, widths) : undefined;
   });
-  // Rendering sizes the canvas and split children from these, not from
-  // `geometry`: the viewport measurement behind `geometry` lands a frame after
-  // the viewport changes (#1061).
+  // Presentation places panes from these and its own synchronous canvas
+  // measurement, not from `geometry`: the viewport measurement behind
+  // `geometry` lands a frame after the viewport changes (#1061).
   const minima = $derived.by(() => {
     const root = getLayout();
     return root ? paneMinima(root, divider, widths) : undefined;
   });
   return {
-    /** Measured placement for reveal, directional focus and divider input. */
+    /** Measured placement for directional focus, dwindle and divider input. */
     get geometry() { return geometry; },
     /** Each layout node's minimum size by node id, available before any measurement. */
     get minima() { return minima; },
-    inlineWidth(paneId: string) { return widths.get(paneId) ?? 0; },
     reserveInlineWidth(paneId: string): InlineWidthLease {
       const token = Symbol();
       let disposed = false;

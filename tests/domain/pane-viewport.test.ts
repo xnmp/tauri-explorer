@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { leaf, paneInDirection, type PaneNode } from "$lib/domain/pane-layout";
-import { createActivationReveal, paneGeometry, paneMinima, preferredSplitRatio, revealPane, splitRatioFromKey, type PaneSize } from "$lib/domain/pane-viewport";
+import { paneGeometry, paneMinima, preferredSplitRatio, splitRatioFromKey, type PaneGeometry, type PaneSize } from "$lib/domain/pane-viewport";
+import { panePresentation } from "$lib/domain/pane-presentation";
 
 const paneMinimum = (root: PaneNode, divider?: number, inline?: ReadonlyMap<string, number>): PaneSize =>
   paneMinima(root, divider, inline).get(root.id)!;
@@ -9,17 +10,53 @@ function split(first: PaneNode, second: PaneNode, ratio = 0.5, direction: "row" 
   return { type: "split", id: `${first.id}-${second.id}`, first, second, ratio, direction };
 }
 
+/** Every pane lies inside the canvas, and siblings never overlap. */
+function expectFitted(geometry: PaneGeometry, viewport: PaneSize): void {
+  expect({ width: geometry.width, height: geometry.height }).toEqual(viewport);
+  const rects = [...geometry.panes.values()];
+  for (const rect of rects) {
+    for (const value of [rect.x, rect.y, rect.w, rect.h]) expect(Number.isFinite(value)).toBe(true);
+    expect(rect.w).toBeGreaterThanOrEqual(0);
+    expect(rect.h).toBeGreaterThanOrEqual(0);
+    expect(rect.x + rect.w).toBeLessThanOrEqual(viewport.width + 1e-9);
+    expect(rect.y + rect.h).toBeLessThanOrEqual(viewport.height + 1e-9);
+  }
+  for (const [i, a] of rects.entries()) for (const b of rects.slice(i + 1)) {
+    const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    expect(overlapX <= 1e-9 || overlapY <= 1e-9).toBe(true);
+  }
+}
+
 describe("pane workspace geometry", () => {
-  it("includes every nested divider while keeping all dense leaves usable", () => {
+  it("shrinks dense panes to fit a viewport below their minima, never overflowing it (#2005)", () => {
     const root = split(leaf("a"), split(leaf("b"), leaf("c")), 0.9);
     const geometry = paneGeometry(root, { width: 300, height: 100 }, 8);
-    expect(geometry.width).toBe(736);
-    expect(geometry.height).toBe(200);
+    expectFitted(geometry, { width: 300, height: 100 });
+    // Equal minima shrink by the same factor: equal widths, gaps kept.
     for (const [index, rect] of [...geometry.panes.values()].entries()) {
-      expect(rect.x).toBeCloseTo(index * 248);
-      expect(rect.y).toBe(0);
-      expect(rect.w).toBeCloseTo(240);
-      expect(rect.h).toBe(200);
+      expect(rect.x).toBeCloseTo(index * (284 / 3 + 8));
+      expect(rect.w).toBeCloseTo(284 / 3);
+      expect(rect.h).toBe(100);
+    }
+  });
+
+  it("keeps a pane with inline panels proportionally wider when it shrinks", () => {
+    const geometry = paneGeometry(split(leaf("a"), leaf("b")), { width: 488, height: 300 }, 8, new Map([["a", 240]]));
+    expect(geometry.panes.get("a")!.w).toBeCloseTo(2 * geometry.panes.get("b")!.w);
+  });
+
+  it("moves every pane continuously as the window crosses the minimum", () => {
+    const root = split(split(leaf("a"), leaf("b"), 0.2), split(leaf("c"), leaf("d"), 0.7, "column"), 0.3);
+    const threshold = paneMinimum(root, 8).width;
+    let previous = paneGeometry(root, { width: threshold + 40, height: 600 }, 8);
+    for (let width = threshold + 39; width >= threshold - 40; width--) {
+      const next = paneGeometry(root, { width, height: 600 }, 8);
+      for (const [id, rect] of next.panes) {
+        const before = previous.panes.get(id)!;
+        expect(Math.abs(rect.x - before.x) + Math.abs(rect.w - before.w)).toBeLessThanOrEqual(1 + 1e-9);
+      }
+      previous = next;
     }
   });
 
@@ -28,6 +65,8 @@ describe("pane workspace geometry", () => {
     const saved = structuredClone(root);
     const constrained = paneGeometry(root, { width: 1000, height: 400 });
     expect(constrained.panes.get("a")!.w).toBe(240);
+    const squeezed = paneGeometry(root, { width: 306, height: 400 });
+    expect(squeezed.panes.get("a")!.w).toBeCloseTo(150);
     const wide = paneGeometry(root, { width: 3000, height: 400 });
     expect(wide.panes.get("a")!.w).toBeCloseTo(299.4);
     expect(root).toEqual(saved);
@@ -35,50 +74,81 @@ describe("pane workspace geometry", () => {
     expect(constrained.splits.get(root.id)!.max).toBeCloseTo(1 - 240 / 994);
   });
 
+  it("pins a split too short for both minima at their proportion", () => {
+    const root = split(leaf("a"), leaf("b"), 0.9);
+    const split_ = paneGeometry(root, { width: 406, height: 400 }, 6).splits.get(root.id)!;
+    expect(split_).toMatchObject({ ratio: 0.5, min: 0.5, max: 0.5, firstMin: 200, secondMin: 200 });
+    expect(splitRatioFromKey("row", "ArrowRight", split_)).toBe(0.5);
+    expect(splitRatioFromKey("row", "Home", split_)).toBe(0.5);
+  });
+
   it("shares exact rectangles with directional focus including stacked subtree constraints", () => {
     const root = split(split(leaf("a"), leaf("b"), 0.1, "column"), split(leaf("c"), leaf("d"), 0.9, "column"));
     const geometry = paneGeometry(root, { width: 800, height: 300 });
+    expectFitted(geometry, { width: 800, height: 300 });
     expect(paneInDirection(geometry.panes, "b", "right")).toBe("d");
     expect(paneInDirection(geometry.panes, "c", "left")).toBe("a");
     expect(paneInDirection(geometry.panes, "a", "up")).toBeNull();
-    for (const rect of geometry.panes.values()) {
-      expect(rect.h).toBe(200);
-      expect(rect.x + rect.w).toBeLessThanOrEqual(geometry.width);
-      expect(rect.y + rect.h).toBeLessThanOrEqual(geometry.height);
-    }
+    for (const rect of geometry.panes.values()) expect(rect.h).toBeCloseTo(147);
   });
 
-  it("grows linearly for a deeply unbalanced layout with extreme saved ratios", () => {
+  it("fits a deeply unbalanced layout with extreme saved ratios, even with no room at all", () => {
     let root: PaneNode = leaf("0");
     for (let i = 1; i < 256; i++) root = split(root, leaf(String(i)), 0.1);
-    const geometry = paneGeometry(root, { width: 0, height: 0 });
-    expect(geometry.width).toBe(256 * 240 + 255 * 6);
-    expect(geometry.panes.size).toBe(256);
-    for (const rect of geometry.panes.values()) expect(rect.w).toBeCloseTo(240);
+    for (const viewport of [{ width: 0, height: 0 }, { width: 800, height: 600 }]) {
+      const geometry = paneGeometry(root, viewport);
+      expect(geometry.panes.size).toBe(256);
+      for (const rect of geometry.panes.values()) {
+        expect(Number.isFinite(rect.x) && Number.isFinite(rect.w)).toBe(true);
+        expect(rect.w).toBeGreaterThanOrEqual(0);
+      }
+    }
   });
 
   it("normalizes unavailable viewport measurements without invalid rectangles", () => {
     for (const value of [0, -1, NaN, Infinity]) {
       const geometry = paneGeometry(leaf("only"), { width: value, height: value });
-      expect(geometry.panes.get("only")).toEqual({ x: 0, y: 0, w: 240, h: 0 });
+      expect(geometry.panes.get("only")).toEqual({ x: 0, y: 0, w: 0, h: 0 });
     }
   });
 
-  it("never forces a lone pane taller than a short viewport", () => {
-    const geometry = paneGeometry(leaf("only"), { width: 800, height: 120 });
-    expect(geometry.height).toBe(120);
-    expect(geometry.panes.get("only")?.h).toBe(120);
+  it("fills a short viewport with a lone pane", () => {
+    const geometry = paneGeometry(leaf("only"), { width: 200, height: 120 });
+    expect(geometry.panes.get("only")).toEqual({ x: 0, y: 0, w: 200, h: 120 });
   });
 
-  it("still enforces the minimum height for split panes", () => {
-    const root = { type: "split", id: "s", direction: "column", ratio: 0.5, first: leaf("a"), second: leaf("b") } as never;
-    expect(paneGeometry(root, { width: 800, height: 120 }).height).toBeGreaterThanOrEqual(400);
+  it("shrinks stacked split panes to a short viewport", () => {
+    const root = split(leaf("a"), leaf("b"), 0.5, "column");
+    const geometry = paneGeometry(root, { width: 800, height: 120 });
+    expectFitted(geometry, { width: 800, height: 120 });
+    expect(geometry.panes.get("b")!.h).toBeCloseTo(57);
   });
 });
 
-// The canvas is sized in CSS as "fill the viewport, at least this minimum", so
-// it follows the viewport in the same layout pass (#1061). The measured canvas
-// must agree: the minimum below a small viewport, the viewport above it.
+// Presentation positions each divider with CSS flex over the split's children
+// (grow ratio : 1 - ratio, min-width the effective minimum). It must agree
+// with the pane rectangles the domain places.
+describe("split presentation", () => {
+  const root = split(leaf("a"), split(leaf("b"), leaf("c"), 0.3, "column"), 0.95);
+  for (const width of [200, 500, 600, 1200, 3000]) {
+    it(`gives split children minima that fit their split, so flex places the divider where the panes are: ${width}px`, () => {
+      const geometry = paneGeometry(root, { width, height: 500 }, 8);
+      const { splits } = panePresentation(root, { width, height: 500 }, 8);
+      for (const item of splits) {
+        const placed = geometry.splits.get(item.node.id)!;
+        const horizontal = item.node.direction === "row";
+        const extent = (horizontal ? placed.rect.w : placed.rect.h) - 8;
+        expect(item.firstMinimum + item.secondMinimum).toBeLessThanOrEqual(extent + 1e-9);
+        const ratio = preferredSplitRatio(item.node.ratio);
+        // Flex: each child takes its grow share, unless that is below its minimum.
+        const css = Math.min(extent - item.secondMinimum, Math.max(item.firstMinimum, extent * ratio));
+        expect(css).toBeCloseTo(extent * placed.ratio);
+      }
+    });
+  }
+});
+
+// Soft minima: what each subtree keeps while the workspace has room.
 describe("pane workspace minimum", () => {
   // Divider 8; inline panels widen "a" by 120 and "only" by 200.
   const inline = new Map([["a", 120], ["only", 200]]);
@@ -92,12 +162,11 @@ describe("pane workspace minimum", () => {
       minimum: { width: 608, height: 408 } },
   ];
   for (const { name, root, minimum } of cases) {
-    it(`is the measured canvas below it and the viewport above it: ${name}`, () => {
+    it(`is the subtree minimum, and the canvas is always the viewport: ${name}`, () => {
       expect(paneMinimum(root, 8, inline)).toEqual(minimum);
-      const small = paneGeometry(root, { width: 300, height: 100 }, 8, inline);
-      expect({ width: small.width, height: small.height }).toEqual({ width: minimum.width, height: Math.max(100, minimum.height) });
-      const large = paneGeometry(root, { width: 4000, height: 3000 }, 8, inline);
-      expect({ width: large.width, height: large.height }).toEqual({ width: 4000, height: 3000 });
+      for (const viewport of [{ width: 300, height: 100 }, { width: 4000, height: 3000 }]) {
+        expectFitted(paneGeometry(root, viewport, 8, inline), viewport);
+      }
     });
   }
 
@@ -153,40 +222,6 @@ describe("pane workspace minimum", () => {
   });
 });
 
-describe("active pane reveal", () => {
-  it("reveals file content after inline panels when the active pane exceeds the viewport", () => {
-    const viewport = { width: 560, height: 500 };
-    const geometry = paneGeometry(split(leaf("a"), leaf("b")), viewport, 6, new Map([["b", 480]]));
-    const pane = geometry.panes.get("b")!;
-    const scroll = revealPane({ left: 126, top: 0 }, viewport, pane, 480);
-    const fileStart = pane.x + 480;
-    expect(fileStart).toBeGreaterThanOrEqual(scroll.left);
-    expect(pane.x + pane.w).toBeLessThanOrEqual(scroll.left + viewport.width);
-    expect(scroll).toEqual({ left: 406, top: 0 });
-  });
-  it("keeps the whole pane visible when its panels fit and preserves vertical reveal", () => {
-    expect(revealPane({ left: 126, top: 0 }, { width: 1000, height: 300 },
-      { x: 246, y: 500, w: 720, h: 200 }, 480))
-      .toEqual({ left: 126, top: 400 });
-  });
-  it("reveals the start of file content when even its minimum cannot fit", () => {
-    expect(revealPane({ left: 0, top: 0 }, { width: 200, height: 100 },
-      { x: 246, y: 130, w: 720, h: 200 }, 480))
-      .toEqual({ left: 726, top: 130 });
-  });
-  it("scrolls only enough to show a distant pane in both axes", () => {
-    expect(revealPane({ left: 0, top: 0 }, { width: 500, height: 300 }, { x: 800, y: 500, w: 240, h: 200 }))
-      .toEqual({ left: 540, top: 400 });
-  });
-  it("retains scroll for a visible pane and reveals the start of an oversized one", () => {
-    expect(revealPane({ left: 200, top: 100 }, { width: 500, height: 300 }, { x: 220, y: 130, w: 240, h: 200 }))
-      .toEqual({ left: 200, top: 100 });
-    expect(revealPane({ left: 200, top: 100 }, { width: 100, height: 80 }, { x: 220, y: 130, w: 240, h: 200 }))
-      .toEqual({ left: 220, top: 130 });
-  });
-});
-
-
 it("keyboard resizing starts at the constrained divider and honors its orientation and bounds", () => {
   const root = split(leaf("a"), leaf("b"), 0.1);
   const geometry = paneGeometry(root, { width: 1000, height: 400 }).splits.get(root.id)!;
@@ -197,56 +232,4 @@ it("keyboard resizing starts at the constrained divider and honors its orientati
   expect(splitRatioFromKey("row", "ArrowUp", geometry)).toBeUndefined();
   expect(splitRatioFromKey("column", "ArrowRight", geometry)).toBeUndefined();
   expect(splitRatioFromKey("column", "ArrowDown", geometry)).toBeCloseTo(geometry.ratio + 0.05);
-});
-
-describe("activation reveal policy (#1983)", () => {
-  function started(active = "a") {
-    const policy = createActivationReveal();
-    policy.shouldReveal(active);
-    return policy;
-  }
-  it("reveals the first active pane and every non-pointer activation", () => {
-    const policy = createActivationReveal();
-    expect(policy.shouldReveal("a")).toBe(true);
-    expect(policy.shouldReveal("b")).toBe(true);
-  });
-  it("does not reveal a pane activated by a pointer press inside it", () => {
-    const policy = started();
-    policy.press("b");
-    expect(policy.shouldReveal("b")).toBe(false);
-  });
-  it("reveals the clicked pane again on later geometry changes", () => {
-    const policy = started();
-    policy.press("b");
-    policy.shouldReveal("b");
-    expect(policy.shouldReveal("b")).toBe(true);
-  });
-  it("reveals a pane a press elsewhere activated, such as a new split", () => {
-    const policy = started();
-    policy.press("a");
-    expect(policy.shouldReveal("c")).toBe(true);
-    const outside = started();
-    outside.press(null);
-    expect(outside.shouldReveal("b")).toBe(true);
-  });
-  it("lets keyboard input end the press, so keyboard return to that pane reveals", () => {
-    const policy = started();
-    policy.press("b");
-    expect(policy.shouldReveal("b")).toBe(false);
-    policy.key("l");
-    expect(policy.shouldReveal("a")).toBe(true);
-    expect(policy.shouldReveal("b")).toBe(true);
-  });
-  it("keeps the press through a held modifier's key repeat", () => {
-    const policy = started();
-    policy.press("b");
-    for (const key of ["Control", "Shift", "Meta", "Alt"]) policy.key(key);
-    expect(policy.shouldReveal("b")).toBe(false);
-  });
-  it("a later press supersedes an earlier one", () => {
-    const policy = started();
-    policy.press("b");
-    policy.press("c");
-    expect(policy.shouldReveal("b")).toBe(true);
-  });
 });

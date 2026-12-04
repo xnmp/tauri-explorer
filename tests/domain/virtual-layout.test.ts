@@ -12,6 +12,7 @@ import {
   rowCount,
   autoFillColumns,
   mountedWindow,
+  reachableScrollTop,
 } from "../../src/lib/domain/virtual-layout";
 
 // Heights alternate 54 (header) / 30 (row) like the content-search list.
@@ -186,5 +187,22 @@ describe("mountedWindow", () => {
 
   it("clamps a window that overruns the items", () => {
     expect(mountedWindow(-2, 50, 3)).toEqual([0, 1, 2]);
+  });
+});
+
+describe("reachableScrollTop (#2005)", () => {
+  it("keeps an offset the content can still scroll to", () => {
+    expect(reachableScrollTop(300, 2000, 500)).toBe(300);
+    expect(reachableScrollTop(1500, 2000, 500)).toBe(1500);
+  });
+  it("clamps a stale offset to the end of content that shrank", () => {
+    expect(reachableScrollTop(2000, 900, 500)).toBe(400);
+  });
+  it("is zero when the content fits, and for malformed input", () => {
+    expect(reachableScrollTop(200, 300, 500)).toBe(0);
+    for (const [top, content, viewport] of [[NaN, 900, 500], [-20, 900, 500], [Infinity, NaN, 500], [100, 900, NaN]]) {
+      const value = reachableScrollTop(top, content, viewport);
+      expect(Number.isFinite(value) && value >= 0).toBe(true);
+    }
   });
 });

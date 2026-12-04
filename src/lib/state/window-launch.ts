@@ -8,7 +8,7 @@ import { formatWindowTitle } from "$lib/domain/tab-title";
 import { explorerWindowAppearance } from "$lib/state/window-appearance";
 import { newWindowMaterial } from "$lib/state/window-translucency.svelte";
 import { withWindowMaterial, type TranslucencyMaterial } from "$lib/domain/translucency";
-import { requestWindowHandoff, type WindowHandoff } from "$lib/state/window-handoff";
+import { requestSeededWindowHandoff, type WindowHandoff } from "$lib/state/window-handoff";
 import { resolveLaunchHomePath } from "$lib/state/window-title.svelte";
 import { windowTabsManager, type TabSnapshot } from "$lib/state/window-tabs.svelte";
 import { directorySeedKey, normalizeSnapshot, tabSeedKey } from "$lib/state/window-tabs-persistence";
@@ -92,7 +92,7 @@ const defaultDependencies: WindowLaunchDependencies = {
     return { x: position.x, y: position.y, width: size.width, height: size.height };
   },
   createWindow: (label, options) => new WebviewWindow(label, options),
-  requestHandoff: requestWindowHandoff,
+  requestHandoff: requestSeededWindowHandoff,
   sourceWindow: () => windowTabsManager.windowLabel,
   homePath: resolveLaunchHomePath,
   baseUrl: () => window.location.origin + window.location.pathname,

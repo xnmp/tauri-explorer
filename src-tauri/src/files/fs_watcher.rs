@@ -464,6 +464,7 @@ pub fn init_watcher<R: Runtime>(app: &AppHandle<R>) {
             };
 
             for (dir, change) in ready {
+                super::pane_sessions::notify_directory_changed(dir.clone());
                 if let Err(e) = app_handle.emit(
                     "directory-changed",
                     DirectoryChangedPayload {
@@ -500,6 +501,10 @@ pub(super) struct PendingLease(Option<Lease>);
 impl PendingLease {
     pub fn path(&self) -> &str {
         &self.0.as_ref().expect("pending directory lease").path
+    }
+
+    pub fn lease(&self) -> &Lease {
+        self.0.as_ref().expect("pending directory lease")
     }
 
     pub fn take(mut self) -> Lease {

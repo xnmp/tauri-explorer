@@ -397,4 +397,53 @@ export const systemCommands: Record<string, CommandHandler> = {
     { label: "Session", value: "wayland, MockDesktop" },
     { label: "Install", value: "source build" },
   ] }),
+
+  // ----- Atomic cross-window tab transfer registry (#2007) -----
+  tab_transfer_begin: (args) => {
+    const id = String(args.requestId ?? "");
+    const source = String(args.sourceWindow ?? "");
+    const target = String(args.targetWindow ?? "");
+    if (!id || !source || !target || mockTabTransfers.has(id)) return false;
+    mockTabTransfers.set(id, { stage: "pending", source, target });
+    return true;
+  },
+  tab_transfer_claim: (args) => {
+    const id = String(args.requestId ?? "");
+    const target = String(args.targetWindow ?? "");
+    const rec = mockTabTransfers.get(id);
+    if (!rec || rec.stage !== "pending" || rec.target !== target) return false;
+    rec.stage = "claimed";
+    return true;
+  },
+  tab_transfer_confirm: (args) => {
+    const id = String(args.requestId ?? "");
+    const target = String(args.targetWindow ?? "");
+    const rec = mockTabTransfers.get(id);
+    if (!rec || rec.stage !== "claimed" || rec.target !== target) return false;
+    rec.stage = "adopted";
+    return true;
+  },
+  tab_transfer_release_claim: (args) => {
+    const id = String(args.requestId ?? "");
+    const target = String(args.targetWindow ?? "");
+    const rec = mockTabTransfers.get(id);
+    if (!rec || rec.stage !== "claimed" || rec.target !== target) return false;
+    rec.stage = "cancelled";
+    return true;
+  },
+  tab_transfer_cancel: (args) => {
+    const id = String(args.requestId ?? "");
+    const source = String(args.sourceWindow ?? "");
+    const rec = mockTabTransfers.get(id);
+    if (!rec || rec.source !== source) return "unknown";
+    if (rec.stage === "claimed") return "claim_in_progress";
+    if (rec.stage === "adopted") return "already_adopted";
+    rec.stage = "cancelled";
+    return "cancelled";
+  },
 };
+
+const mockTabTransfers = new Map<
+  string,
+  { stage: "pending" | "claimed" | "adopted" | "cancelled"; source: string; target: string }
+>();

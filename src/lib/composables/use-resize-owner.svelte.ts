@@ -47,9 +47,10 @@ export function useResizeOwner(create: (effects: ResizeEffects) => ScalarResize,
     if (!element) return;
     owner.cancel();
     const dimension = owner.axis === "x" ? "width" : "height";
-    const scale = presentation.scale?.(element)
-      ?? element.getBoundingClientRect()[dimension] / parseFloat(getComputedStyle(element)[dimension]);
-    if (!owner.start(owner.axis === "x" ? event.clientX : event.clientY, scale)) return;
+    const shown = element.getBoundingClientRect()[dimension];
+    const scale = presentation.scale?.(element) ?? shown / parseFloat(getComputedStyle(element)[dimension]);
+    // A flex-shrunk panel (#2005) starts the gesture from its rendered size.
+    if (!owner.start(owner.axis === "x" ? event.clientX : event.clientY, scale, shown / scale)) return;
     event.preventDefault();
     pointer = event.pointerId;
     capturedHandle = handle;

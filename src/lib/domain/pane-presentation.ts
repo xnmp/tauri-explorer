@@ -17,18 +17,17 @@ export function panePresentation(root: PaneNode, viewport: PaneSize, divider: nu
   }
   mark(root);
   function place(node: PaneNode) {
-    const rect = node.type === 'leaf' ? geometry.panes.get(node.id)! : geometry.splits.get(node.id)!.rect;
+    const split = node.type === 'leaf' ? undefined : geometry.splits.get(node.id)!;
+    const rect = split ? split.rect : geometry.panes.get(node.id)!;
     // An unpartitioned canvas needs no measured placement. Native CSS fill
     // lets descendant size observers see viewport/preview changes in their
     // first delivery, without an extra presentation-measurement generation.
     const style = node === root && node.type === 'leaf' ? 'left:0;top:0;width:100%;height:100%'
       : `left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px`;
     if (!materialized.get(node.id)) { placeholders.push({ id: node.id, style }); return; }
-    if (node.type === 'leaf') { panes.push({ id: node.id, style }); return; }
-    const horizontal = node.direction === 'row';
-    const axis: keyof PaneSize = horizontal ? 'width' : 'height';
-    const firstMinimum = minima.get(node.first.id)![axis];
-    const secondMinimum = minima.get(node.second.id)![axis];
+    if (node.type === 'leaf' || !split) { panes.push({ id: node.id, style }); return; }
+    // The effective minima, already scaled to fit a short split (#2005).
+    const { firstMin: firstMinimum, secondMin: secondMinimum } = split;
     splits.push({ node, style, firstMinimum, secondMinimum, controls: leafIds(node.first).map(id => `pane-region-${id}`).join(' ') });
     place(node.first);
     place(node.second);

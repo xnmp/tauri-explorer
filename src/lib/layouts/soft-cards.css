@@ -147,8 +147,9 @@
 
 /* Pane card. A single pane is the card; in a split the container steps aside
    and each pane becomes its own card. */
+/* Clip, not hidden: the workspace is never a scroll container (#2005). */
 :root [data-region="panes"] {
-  overflow: hidden;
+  overflow: clip;
 }
 
 :root [data-region="panes"][data-split] {

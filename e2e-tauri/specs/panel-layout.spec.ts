@@ -26,6 +26,18 @@ describe("native inline panel layout", () => {
     await command("Miller Columns: 1 Layer");
     if (!await $(".explorer-pane.active .scm-panel").isExisting()) await command("Toggle Source Control Panel");
     await $(".explorer-pane.active .miller-columns").waitForDisplayed();
+    // Panes shrink to fit the window (#2005): in a pane too narrow for both
+    // panels the list keeps its reserve, and the workspace never scrolls.
+    await browser.waitUntil(async () => await browser.execute(() => {
+      const list = document.querySelector(".explorer-pane.active .file-list");
+      const workspace = document.querySelector(".pane-container");
+      if (!list || !workspace) return false;
+      workspace.scrollLeft = 200;
+      return list.clientWidth >= 95 && workspace.scrollLeft === 0;
+    }), { timeoutMsg: "a narrow pane's inline panels consumed the native file list or scrolled the workspace" });
+    // Wide enough that each split pane holds the list's 240px beside both
+    // panels' minimums (Miller 120, SCM 200; domain/inline-panels.ts).
+    await browser.setWindowSize(1500, 700);
     await browser.waitUntil(async () => await browser.execute(() =>
       (document.querySelector(".explorer-pane.active .file-list")?.clientWidth ?? 0) >= 238),
     { timeoutMsg: "inline panels consumed native file-list width" });

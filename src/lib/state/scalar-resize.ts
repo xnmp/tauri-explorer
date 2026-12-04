@@ -70,14 +70,19 @@ export function createScalarResize(deps: ResizeEffects & {
   }
   function cancel() { if (job) retireJob(job, true); }
   function discard() { if (job) retireJob(job, false); }
-  function start(client: number, scale: number) {
+  /** `rendered` is the size on screen in model units, when layout has shrunk
+   * the panel below its preference (#2005): the gesture starts from what the
+   * pointer grabbed, so the edge follows it with no dead zone. */
+  function start(client: number, scale: number, rendered?: number) {
     if (disposed) return false;
     inputRevision += 1;
     cancel();
     if (disposed) return false;
     if (!Number.isFinite(client) || !Number.isFinite(scale) || scale <= 0) return false;
     const options = { ...deps.options() }, source = deps.read();
-    const initial = clampResizeSize(source, options);
+    const preferred = clampResizeSize(source, options);
+    const initial = rendered !== undefined && Number.isFinite(rendered) && rendered >= 0 && rendered < preferred
+      ? clampResizeSize(rendered, options) : preferred;
     const current: Job = { source, value: initial, initial, options, client, scale, adjusted: false };
     job = current;
     deps.publish(initial, true);

@@ -404,6 +404,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `startup-timing.ts` — boot/list/settings/commands/readiness milestones; main-window report also records app-run-to-ready on the Rust monotonic clock. The main window also mirrors each mark (and a bounded heartbeat) to the native log as `Startup(webview-progress)` while startup is pending (#936).
 - `tab-display.svelte.ts` — computes tab titles/icons: git-root decoration, VS Code-style disambiguation, multi-pane title joining.
 - `git-warm.ts` — wires the pure git-warm scheduler to the repo-root probe + git-graph/SCM cache warmers.
+- `pane-delta-sync.ts` — per-pane sub-8 KiB `PaneDelta` patch applicator and `Invalidate` fallback controller (#2007).
+- `pane-range-source.ts` — Phase 2 pull-based raw `TEL1` range cache with bounded LRU eviction and explicit `queryPanePaths` materialization (#2007).
 - `tab-transfer.ts` (above).
 
 ## src/lib/api/ — invoke() bridge to Rust. Thin IPC wrappers; grep here for Tauri command names.
@@ -430,6 +432,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `file-mutations.ts` — acknowledged forward mutation IPC; applies the settled native history summary before returning a receipt or warning.
 - `directory-wire.ts` — decodes the binary native listing format, validating every column, and reconstructs exact immutable domain entries.
 - `directory-wire-encode.ts` — byte-identical TypeScript encoder of that format for the mock backend and tests, kept out of the startup bundle.
+- `pane-session.ts` — typed IPC wrappers for Rust-authoritative `PaneModel` sessions, sub-8 KiB `Channel` deltas, raw `TEL1` range reads (`pane_read_range`) and wire-path queries (`pane_query_paths`) (#2007).
+- `mock-pane-sessions.ts` — browser/E2E mock handlers for `pane_open_session`, `pane_close_session`, `pane_update_view`, `pane_read_range`, `pane_query_paths` (#2007).
+- `tab-transfer.ts` — typed IPC wrappers for the atomic Rust cross-window tab transfer registry (`tab_transfer_begin`/`claim`/`cancel`) (#2007).
 - `files.ts` — all file-op IPC (list, create, rename, copy, move, delete, estimate), including typed per-path trash/restore outcomes. Hot.
 - `media.ts` — `get_media_durations` IPC wrapper (Details Length column, #995).
 - `frontend-log.ts` — forwards diagnosable webview failures to the native rotating log.
@@ -641,7 +646,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `spring-rows.ts` — `springRowOf`: the one row resolver shared by the spring hover observation and the spring drop redirect (rows, Details row wrappers, peek-state rows, `[data-spring-bridge]` bridges) (#1242).
 - `list-motion.ts` — pure List open/close motion plan (FLIP, conveyor distance with empty slots, card growth, visible-column gating) and easing/clip helpers.
 - `drop-feedback.ts` — pure decision for whether a DOM dragend may retire drop-hover feedback (stale echo vs cancelled drag).
-- `virtual-layout.ts` — variable-height virtual list layout math (VirtualList).
+- `virtual-layout.ts` — variable-height virtual list layout math (VirtualList), including the scroll offset a shrunk list can still hold (`reachableScrollTop`, #2005).
 - `row-thumbnails.ts` — Details/List row thumbnails (#1465): 48px thumbnail size, setting-dependent `detailsRowHeight`/`listRowHeight` (compact density's 26px List slot, #1878; published by `state/layout.svelte.ts`) and `rowThumbnailKind` (image, video/cover art, or icon).
 - `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878) and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
 - `tile-panels.ts` — Tiles panels (#1241, spec §9): band feasibility/splits, below→above→stacked placement with kept sides, panel tile tracks (grid cell + gap) and height clamps, row/tab/segment x geometry, ribbon channels, `buildTilePanelModel` (groups, boxes, entry locations), fades and "+N more".
@@ -655,7 +660,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `resize-edge.ts` — resize-handle panel edge and its ARIA orientation (#1925).
 - `resize-size.ts` — bounded scalar normalization, visual/model delta conversion and axis-aware keyboard sizing.
 - `scroll-moves-handle.ts` — which scrolls end a panel drag: the document's, an ancestor's or a synced scroller's, never an unrelated list's.
-- `pane-viewport.ts` — pure descendant minima (`paneMinima` sizes the rendered canvas and split children without measurement), canvas placement, active-pane reveal and keyboard divider policy.
+- `inline-panels.ts` — Miller/SCM width preferences and the order in which a narrow pane's width gives way between them and the main view (#2005); ExplorerPane renders it as CSS minimums.
+- `pane-viewport.ts` — pure soft descendant minima (`paneMinima`), shrink-to-fit pane placement whose effective split minima size the CSS split children (#2005), and keyboard divider policy.
 - `pane-layout.ts` — pane split-tree pure logic (#228); `focusAfterClosing`/`reinsertLeaf` for closing and restoring panes (#229).
 - `pane-presentation.ts` — flat constrained placement with readiness pruning and pure single-leaf-creation policy, independent of renderer ancestry (#1703).
 - `pane-motion.ts` — pure stable-size reveal plan and clipped visible rectangles, reveal timing and the held extent the file view treats as paint-only room; preserves interruption geometry (#1709, #1718).
@@ -731,6 +737,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `user-report-route.ts` — pure report route (saved GitHub token for text-only reports, relay otherwise), route notice and token validation (#1455).
 - `git-warm.ts` — pure scheduler: when (and whether) to warm git-graph/SCM caches after a pane settles.
 - `available-filename.ts` — collision-free output filename (`photo_upscaled_2.png`) for plugin dialogs writing beside the original.
+- `pane-delta.ts` — pure reference-identity-preserving `applyPaneDelta` and revision/path staleness guard (`shouldAcceptPaneDelta`) (#2007).
 
 ## src/lib/plugins/ — plugin system + built-in plugins.
 
@@ -860,6 +867,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `update_check/release_order.rs` — pure release chronology across the 1.28 → 0.28 version reset (#1783): era first (0.0–0.27, 1.0–1.28, then 0.28+ in version order); the updater's `version_comparator` and the notify-only comparison. Its order vectors (`src-tauri/test_support/release-order-vectors.json`, `[candidate, current, expected]`) are shared with `isReleasedAfter`'s tests in `tests/update-channel.test.ts` (#1803). `update_check.rs` reads the newest version from the `update-channel` manifest, not `releases/latest`.
 - `update_check/restart_fds.rs` — Linux: marks every descriptor above stderr close-on-exec before the update relaunch, so the new process does not inherit (and pin) the old AppImage's FUSE mount.
 - `warm_pool.rs` — native warm registry with label-scoped spawn reservations, bounded claims and committed activation.
+- `tab_transfer.rs` — atomic single-mutex cross-window tab transfer registry (`Pending -> Adopted` vs `Pending -> Cancelled`, TTL pruning) eliminating the timeout duplicate-tab race (#2007).
+- `files/pane_sessions.rs` — Tauri IPC adapter for per-pane `explorer_core::PaneModel` sessions, sub-8 KiB `Channel` delta pushes, raw `TEL1` range pulls, and anti-race open/rescan sequencing (#2007).
 - `wire_path.rs` — canonical wire text for native paths (#1592, ADR 0031): bijective encode/decode (invalid bytes ↔ U+EF00+byte), wire path algebra (`parent`/`file_name`/`join`), lossy display text and `refuse_escaped` for surfaces without phase-1 support. The only sanctioned native↔text conversion (`clippy.toml`). Tests: `test_support/wire_path_test.rs` (vectors + proptests), `test_support/wire_path_fs_test.rs` (real-filesystem regressions, mounted from `files/mod.rs`).
 - `gemini.rs` — shared helpers for shelling out to `gemini` CLI.
 - `ai_organize.rs` — AI destination suggestions via Gemini (#158).
@@ -1354,3 +1363,12 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib/domain/pane-dialog-keys.ts` — editable pane-dialog command input policy from registry declarations, independent of destination modality.
 
 - `src/lib/domain/command-admission.ts` — shared pane/window destination admission, consumed by registry execution and keyboard routing.
+
+## src-tauri/crates/explorer-core/src/ — Pure Rust directory engine (zero Tauri/WebView/UI deps, CI-guarded by `scripts/check-core-purity.mjs`, #2007).
+
+- `lib.rs` — crate entry and public exports (`DirArena`, `PaneModel`, `RefreshPolicy`, `Vfs`, `OsVfs`, `MemoryVfs`, `wire_path`, `CoreError`).
+- `error.rs` — UI-agnostic `CoreError` enum mapped into `AppError` by the Tauri shell.
+- `wire_path.rs` — canonical ADR 0031 bijective wire-path codec and path algebra shared by `explorer-core` and `src-tauri`.
+- `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>`, packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
+- `vfs.rs` — `Vfs` trait, Linux `getdents64` + parallel `fstatat` `OsVfs` (portable fallback elsewhere), `ScanMode::{Full, LazyName}`, and deterministic `MemoryVfs`.
+- `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation, and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).

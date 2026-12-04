@@ -89,3 +89,24 @@ test("clicks on the error overlay and its Open externally button do not toggle f
   await external.click();
   await expect(pane).not.toHaveClass(/fullscreen/);
 });
+
+test("double-clicking the video in fullscreen leaves fullscreen with playback unchanged (#2010)", async ({ page }) => {
+  const player = await openVideo(page);
+  await expect(player.getByRole("button", { name: "Play video", exact: true })).toBeEnabled();
+  const video = player.locator("video");
+  const pane = page.locator(".preview-pane");
+  await video.click();
+  await expect(pane).toHaveClass(/fullscreen/);
+  await video.dblclick();
+  await expect(pane).not.toHaveClass(/fullscreen/);
+  // Its two clicks toggled playback twice.
+  expect(await player.locator("video").evaluate(v => (v as HTMLVideoElement).paused)).toBe(true);
+  await page.screenshot({ path: "screenshots/2010-fullscreen-video-double-click/double-click-leaves-fullscreen.png" });
+});
+
+test("double-clicking the docked video enters fullscreen and stays there (#2010)", async ({ page }) => {
+  const player = await openVideo(page);
+  await expect(player.getByRole("button", { name: "Play video", exact: true })).toBeEnabled();
+  await player.locator("video").dblclick();
+  await expect(page.locator(".preview-pane")).toHaveClass(/fullscreen/);
+});

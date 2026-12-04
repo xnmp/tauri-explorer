@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   listener: undefined as ((event: { payload: unknown }) => void) | undefined,
   begin: vi.fn(async () => true),
   claim: vi.fn(async () => true),
-  cancel: vi.fn(async () => "cancelled" as "cancelled" | "already_adopted" | "unknown"),
+  cancel: vi.fn(async () => "cancelled" as "cancelled" | "already_adopted" | "claim_in_progress" | "unknown"),
   unlisten: vi.fn(),
   log: vi.fn(),
 }));
@@ -25,7 +25,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
-import { requestWindowHandoff } from "$lib/state/window-handoff";
+import { requestSeededWindowHandoff, requestWindowHandoff } from "$lib/state/window-handoff";
 
 beforeEach(() => {
   state.isTauri = true;
@@ -75,5 +75,25 @@ describe("atomic Rust tab transfer registry integration (#2007)", () => {
     expect(adopted).toBe(false);
     expect(dispatch).not.toHaveBeenCalled();
     expect(state.cancel).not.toHaveBeenCalled();
+  });
+
+  it("a seeded new-window handoff never registers a transfer its target cannot claim (#2008 review)", async () => {
+    let request: { requestId: string } | undefined;
+    const pending = requestSeededWindowHandoff("win-a", "win-new", async (value) => { request = value; });
+    await vi.waitFor(() => expect(request).toBeDefined());
+    state.listener!({ payload: { requestId: request!.requestId, targetWindow: "win-new" } });
+    expect(await pending).toBe(true);
+    expect(state.begin).not.toHaveBeenCalled();
+    expect(state.cancel).not.toHaveBeenCalled();
+  });
+
+  it("waits out a target's in-progress claim instead of keeping a tab the target then adopts (#2008 review)", async () => {
+    vi.useFakeTimers();
+    for (let i = 0; i < 10; i++) state.cancel.mockResolvedValueOnce("claim_in_progress");
+    state.cancel.mockResolvedValue("already_adopted");
+    const pending = requestWindowHandoff("win-a", "win-b", async () => {}, 100);
+    await vi.advanceTimersByTimeAsync(100 + 11 * 50);
+    expect(await pending).toBe(true);
+    expect(state.cancel).toHaveBeenCalledTimes(11);
   });
 });

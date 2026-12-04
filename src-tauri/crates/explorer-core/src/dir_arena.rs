@@ -462,7 +462,7 @@ impl DirArena {
         &self.names[off..off + len]
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[inline]
     pub(crate) fn name_cstr_ptr(&self, index: usize) -> *const libc::c_char {
         // SAFETY: every name in `self.names` is followed by a NUL byte written by `push`.
@@ -487,6 +487,7 @@ impl DirArena {
     }
 
     /// Construct from pre-populated raw SoA vectors (used by `OsVfs` parallel scan).
+    #[cfg(target_os = "linux")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_raw_parts(
         dir_path_wire: String,

@@ -774,7 +774,12 @@ mod tests {
         let session = reg_mutex.lock().unwrap().lookup_active("pane-1").unwrap();
         assert_eq!(
             session.lock().unwrap().model.query_wire_paths(0, 10),
-            vec!["/dir/a.txt", "/dir/b.txt", "/dir/c.txt"]
+            ["a.txt", "b.txt", "c.txt"]
+                .map(|name| format!(
+                    "{}{name}",
+                    explorer_core::dir_arena::compute_path_prefix("/dir")
+                ))
+                .to_vec()
         );
     }
 

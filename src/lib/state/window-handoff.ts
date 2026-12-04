@@ -8,6 +8,8 @@ import { traceError, traceWindowFailure, traceWindowProgress } from "./window-tr
 
 export const TAB_ADOPT_EVENT = "explorer://adopt-tab";
 const ADOPTED_EVENT = "explorer://tab-adopted";
+/** 50 ms polls of a claimed transfer after the sender's timeout: 10 s. */
+const CLAIM_SETTLE_POLLS = 200;
 
 export interface WindowHandoff {
   sourceWindow: string;
@@ -47,6 +49,20 @@ export function requestWindowHandoff(
     signal,
     atomicTransferRegistry: isTauri(),
   });
+}
+
+/** A new window adopts its tab from a launch seed, not through
+ * `explorer://adopt-tab`, so it never claims or confirms a registry transfer.
+ * Registering one would leave a `Pending` entry that is never pruned, and
+ * would promise a mutual exclusion that this path cannot provide. */
+export function requestSeededWindowHandoff(
+  sourceWindow: string,
+  targetWindow: string,
+  dispatch: (handoff: WindowHandoff) => Promise<void>,
+  timeoutMs = 10_000,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return requestWindowAcknowledgement(sourceWindow, targetWindow, dispatch, { event: ADOPTED_EVENT, timeoutMs, signal });
 }
 
 /** Shared correlated request/acknowledgement transport. A successful native
@@ -102,8 +118,13 @@ export function requestWindowAcknowledgement(
         // If the target is mid-`adoptTab` (`claim_in_progress`), re-check briefly
         // until it confirms or rolls back so we neither duplicate nor drop the tab.
         const settleCancel = async () => {
+          // A claim lasts only as long as the target's adoptTab: wait for it
+          // to confirm or roll back. Giving up after a few polls kept the tab
+          // while the target went on to adopt it, the duplicate this registry
+          // exists to prevent. The bound only covers a target that died
+          // mid-claim.
           let outcome = await cancelTabTransfer(handoff.requestId, sourceWindow);
-          for (let attempt = 0; attempt < 4 && outcome === "claim_in_progress"; attempt++) {
+          for (let attempt = 0; attempt < CLAIM_SETTLE_POLLS && outcome === "claim_in_progress"; attempt++) {
             await new Promise((r) => setTimeout(r, 50));
             outcome = await cancelTabTransfer(handoff.requestId, sourceWindow);
           }

@@ -122,11 +122,14 @@ export async function openPaneSession(
     settled = true;
     if (buffered.length > 0) {
       const pending = buffered.splice(0, buffered.length);
-      queueMicrotask(() => {
+      // A macrotask, not a microtask: the caller's `await openPaneSession(...)`
+      // continuation (where it resets to `revision`) must run first, or the
+      // replayed deltas reach a model that has not been reset and are dropped.
+      setTimeout(() => {
         for (const ev of pending) {
           if (ev.revision > openedRevision) options.onEvent(ev);
         }
-      });
+      }, 0);
     }
     return {
       ok: true,

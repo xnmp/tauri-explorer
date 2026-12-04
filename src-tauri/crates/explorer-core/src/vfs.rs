@@ -6,10 +6,9 @@
 //! `MemoryVfs` enables deterministic sub-millisecond unit testing of watch, refresh,
 //! reconciliation, and delta invariants.
 
-use crate::dir_arena::{
-    DirArena, DirArenaBuilder, FLAG_DIRECTORY, FLAG_GIT_REPO, FLAG_STATED, FLAG_SYMLINK,
-    MTIME_UNKNOWN,
-};
+use crate::dir_arena::{DirArena, DirArenaBuilder};
+#[cfg(target_os = "linux")]
+use crate::dir_arena::{FLAG_DIRECTORY, FLAG_GIT_REPO, FLAG_STATED, FLAG_SYMLINK, MTIME_UNKNOWN};
 use crate::error::CoreError;
 use crate::wire_path;
 use std::collections::BTreeMap;
@@ -657,7 +656,8 @@ fn scan_portable(
                         });
                     }
                     Err(error) => {
-                        let disp = wire_path::lossy(&wire_path::encode_path(path));
+                        let encoded = wire_path::encode_path(path);
+                        let disp = wire_path::lossy(&encoded);
                         diag.record(format!("metadata error for {disp}: {error}"));
                     }
                 }
@@ -707,7 +707,7 @@ fn hydrate_portable(
         let Ok(os_name) = wire_path::decode_name(&name) else {
             continue;
         };
-        let path = dir_path.join(os_name.as_ref());
+        let path = dir_path.join::<&std::ffi::OsStr>(os_name.as_ref());
         let Ok(sym_meta) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -942,7 +942,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn os_vfs_preserves_symlinks_broken_links_and_non_utf8_names() {
+        #[cfg(target_os = "linux")]
         use std::ffi::OsStr;
+        #[cfg(target_os = "linux")]
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::symlink;
 

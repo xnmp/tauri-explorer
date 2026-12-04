@@ -538,7 +538,13 @@ mod tests {
                 assert_eq!(delta.updated.len(), 1);
                 assert_eq!(delta.updated[0].name, "a.txt");
                 assert_eq!(delta.updated[0].size, 99);
-                assert_eq!(delta.removed, vec!["/work/b.txt"]);
+                assert_eq!(
+                    delta.removed,
+                    vec![format!(
+                        "{}b.txt",
+                        crate::dir_arena::compute_path_prefix("/work")
+                    )]
+                );
                 assert_eq!(delta.totals.total_bytes, 149);
             }
             other => panic!("expected Delta, got {other:?}"),

@@ -205,12 +205,203 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
 #[derive(Serialize)]
 pub(crate) struct NoExtra {}
 
+/// Encode a slice of rows directly from an [`explorer_core::DirArena`] into the
+/// exact `TEL1` binary wire format without allocating intermediate `FileEntry`s.
+pub(crate) fn encode_arena_slice<X: Serialize>(
+    arena: &explorer_core::DirArena,
+    indices: &[u32],
+    extra: X,
+) -> Vec<u8> {
+    let count = indices.len();
+    let prefix = (!indices.is_empty()).then_some(arena.path_prefix());
+
+    let mut sizes = Vec::with_capacity(8 * count);
+    let mut name_units = Vec::with_capacity(4 * count);
+    let mut modified_units = Vec::with_capacity(4 * count);
+    let mut target_units = Vec::new();
+    let mut flag_column = Vec::with_capacity(count);
+    let mut ascii_names = Vec::with_capacity(count.saturating_mul(20));
+    let mut wide_names = Vec::new();
+    let mut modified = Vec::with_capacity(19 * count);
+    let mut targets = Vec::new();
+    let mut mtime_fmt = explorer_core::MtimeFormatter::new();
+
+    for (pos, &idx) in indices.iter().enumerate() {
+        let row = arena.row_unchecked(idx);
+        sizes.extend_from_slice(&(row.size() as f64).to_le_bytes());
+
+        let name = row.name_wire();
+        let mut row_flags = 0u8;
+        if row.is_dir() {
+            row_flags |= FLAG_DIRECTORY;
+        }
+        if row.is_symlink() {
+            row_flags |= FLAG_SYMLINK;
+        }
+        if row.is_git_repo() {
+            row_flags |= FLAG_GIT_REPO;
+        }
+        let units = if name.is_ascii() {
+            ascii_names.extend_from_slice(name.as_bytes());
+            name.len() as u32
+        } else {
+            row_flags |= FLAG_WIDE_NAME;
+            wide_names.extend_from_slice(name.as_bytes());
+            utf16_len(&name)
+        };
+        name_units.extend_from_slice(&units.to_le_bytes());
+
+        let mod_units = match row.mtime_secs() {
+            Some(secs) => mtime_fmt.push_into(secs, &mut modified) as u32,
+            None => 0u32,
+        };
+        modified_units.extend_from_slice(&mod_units.to_le_bytes());
+
+        if let Some(target) = row.symlink_target() {
+            row_flags |= FLAG_SYMLINK_TARGET;
+            if target_units.is_empty() {
+                target_units.resize(4 * pos, 0);
+            }
+            targets.extend_from_slice(target.as_bytes());
+            target_units.extend_from_slice(&utf16_len(target).to_le_bytes());
+        } else if !target_units.is_empty() {
+            target_units.extend_from_slice(&0u32.to_le_bytes());
+        }
+
+        let empty_bits = match row.is_empty() {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        flag_column.push(row_flags | (empty_bits << EMPTY_SHIFT));
+    }
+
+    let has_targets = !target_units.is_empty();
+    let header = serde_json::to_vec(&Header {
+        path: arena.dir_path_wire(),
+        path_prefix: prefix,
+        count,
+        bytes: [
+            ascii_names.len(),
+            wide_names.len(),
+            modified.len(),
+            0,
+            targets.len(),
+        ],
+        targets: has_targets.then_some(true),
+        extra,
+    })
+    .expect("an arena listing header always serializes");
+
+    let sections = [
+        &sizes,
+        &name_units,
+        &modified_units,
+        &target_units,
+        &flag_column,
+        &ascii_names,
+        &wide_names,
+        &modified,
+        &targets,
+    ];
+    let mut out =
+        Vec::with_capacity(8 + header.len() + sections.iter().map(|s| s.len()).sum::<usize>());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(
+        &u32::try_from(header.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(&header);
+    for section in sections {
+        out.extend_from_slice(section);
+    }
+    crate::memory_release::listing_encoded(count);
+    out
+}
+
 /// The JSON header of an encoded listing, for tests of its producers.
 #[cfg(test)]
 pub(crate) fn header_of(body: &[u8]) -> serde_json::Value {
     assert_eq!(&body[..4], MAGIC);
     let len = u32::from_le_bytes(body[4..8].try_into().unwrap()) as usize;
     serde_json::from_slice(&body[8..8 + len]).unwrap()
+}
+
+#[cfg(test)]
+mod arena_wire_tests {
+    use super::*;
+    use explorer_core::DirArenaBuilder;
+
+    #[test]
+    fn encode_arena_slice_is_byte_identical_to_encode_listing() {
+        let mut builder = DirArenaBuilder::with_capacity("/tmp/mixed".into(), 3);
+        builder.push(
+            b"repo",
+            true,
+            false,
+            true,
+            true,
+            Some(false),
+            0,
+            Some(1_700_000_000),
+            None,
+        );
+        builder.push(
+            "résumé.pdf".as_bytes(),
+            false,
+            false,
+            false,
+            true,
+            None,
+            4096,
+            Some(1_700_000_123),
+            None,
+        );
+        builder.push(
+            b"link.txt",
+            false,
+            true,
+            false,
+            true,
+            None,
+            12,
+            Some(1_700_000_456),
+            Some("/etc/hosts".into()),
+        );
+        let arena = builder.build();
+        let order = vec![0u32, 1, 2];
+
+        let entries: Vec<FileEntry> = order
+            .iter()
+            .map(|&idx| {
+                let row = arena.row_unchecked(idx);
+                FileEntry {
+                    name: row.name_wire().into_owned(),
+                    path: row.path_wire(),
+                    kind: if row.is_dir() {
+                        FileKind::Directory
+                    } else {
+                        FileKind::File
+                    },
+                    size: row.size(),
+                    modified: row.formatted_modified(),
+                    is_symlink: row.is_symlink(),
+                    symlink_target: row.symlink_target().map(str::to_owned),
+                    is_empty: row.is_empty(),
+                    is_git_repo: row.is_git_repo(),
+                }
+            })
+            .collect();
+        let listing = DirectoryListing {
+            path: arena.dir_path_wire().to_owned(),
+            entries: std::sync::Arc::new(entries),
+        };
+
+        let from_arena = encode_arena_slice(&arena, &order, NoExtra {});
+        let from_listing = encode_listing(&listing, NoExtra {});
+        assert_eq!(from_arena, from_listing);
+    }
 }
 
 #[cfg(test)]

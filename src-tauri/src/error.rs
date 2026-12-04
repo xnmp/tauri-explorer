@@ -126,3 +126,16 @@ impl From<&str> for AppError {
         AppError::Other(s.to_string())
     }
 }
+
+impl From<explorer_core::CoreError> for AppError {
+    fn from(e: explorer_core::CoreError) -> Self {
+        match e {
+            explorer_core::CoreError::NotFound(m) => AppError::NotFound(m),
+            explorer_core::CoreError::PermissionDenied(m) => AppError::PermissionDenied(m),
+            explorer_core::CoreError::AlreadyExists(m) => AppError::AlreadyExists(m),
+            explorer_core::CoreError::InvalidPath(m) => AppError::InvalidPath(m),
+            explorer_core::CoreError::Io(err) => AppError::Io(err),
+            explorer_core::CoreError::Other(m) => AppError::Other(m),
+        }
+    }
+}

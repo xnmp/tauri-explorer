@@ -8,11 +8,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use super::directory_cache::{DirectoryCache, Lookup, PreparedSnapshot};
-use super::directory_wire::{encode_listing, NoExtra};
-use super::{metadata_to_entry_with_git_repo_probe, DirectoryListing, FileEntry, FileKind};
+use super::directory_wire::{encode_arena_slice, encode_listing, NoExtra};
+use super::{DirectoryListing, FileEntry, FileKind};
 use crate::error::AppError;
 use crate::load_diagnostics::{self, encoded_reply, Phase, TraceHandle};
 use crate::renderer_owner::Owner;
+use explorer_core::{
+    DirArena, MtimeFormatter, OsVfs, ScanMode, ScanOptions, ScanPhase, SortSpec, Vfs,
+};
 
 // ===================
 // Directory Listing Cache
@@ -72,7 +75,7 @@ pub async fn list_directory(path: String) -> Result<tauri::ipc::Response, AppErr
 /// [`list_directory`]'s listing before it is encoded for the webview.
 pub async fn read_directory(path: String) -> Result<DirectoryListing, AppError> {
     let path = super::run_blocking(move || Ok(super::directory_identity::resolve(&path))).await?;
-    list_directory_with(path, scan_directory_with_diagnostics).await
+    list_directory_with(path, |dir_path| scan_directory_with_diagnostics(dir_path)).await
 }
 
 async fn list_directory_with<F>(path: String, scan: F) -> Result<DirectoryListing, AppError>
@@ -185,10 +188,11 @@ const PARALLEL_SORT_ENTRIES: usize = 8_192;
 /// Returns entries sorted (directories first, then by name).
 // pub: exercised directly by the `scan_directory_parallel` criterion bench
 // (src-tauri/benches/scan_directory_parallel.rs).
-pub fn scan_directory_parallel(dir_path: &PathBuf) -> Result<Vec<FileEntry>, AppError> {
+pub fn scan_directory_parallel(dir_path: &Path) -> Result<Vec<FileEntry>, AppError> {
     scan_directory_with_diagnostics(dir_path).map(|(entries, _)| entries)
 }
 
+#[cfg(test)]
 const MAX_SCAN_ERROR_SAMPLES: usize = 3;
 
 #[derive(Default)]
@@ -197,19 +201,13 @@ struct ScanDiagnostics {
     samples: Vec<String>,
 }
 
+#[cfg(test)]
 impl ScanDiagnostics {
     fn record(&mut self, error: impl std::fmt::Display) {
         self.error_count += 1;
         if self.samples.len() < MAX_SCAN_ERROR_SAMPLES {
             self.samples.push(error.to_string());
         }
-    }
-
-    fn merge(&mut self, mut other: Self) {
-        self.error_count += other.error_count;
-        let capacity = MAX_SCAN_ERROR_SAMPLES.saturating_sub(self.samples.len());
-        let take = capacity.min(other.samples.len());
-        self.samples.extend(other.samples.drain(..take));
     }
 }
 
@@ -218,26 +216,14 @@ impl ScanDiagnostics {
 /// why it may be incomplete instead of reporting a misleading clean success.
 type ScanResult = Result<(Vec<FileEntry>, ScanDiagnostics), AppError>;
 
-fn scan_directory_with_diagnostics(dir_path: &PathBuf) -> ScanResult {
+fn scan_directory_with_diagnostics(dir_path: &Path) -> ScanResult {
     scan_directory_traced(dir_path, &TraceHandle::none())
 }
 
 /// [`scan_directory_with_diagnostics`] that records each phase on a slow-load
 /// trace (#1022), so a stuck scan can say whether it is waiting on the
 /// directory's own stat, enumeration, or an individual entry.
-fn scan_directory_traced(dir_path: &PathBuf, trace: &TraceHandle) -> ScanResult {
-    // This entire boundary runs on the blocking pool, including root metadata.
-    // Read errors stay typed; a missing/unreadable root is not an empty folder.
-    trace.enter(Phase::RootMetadata);
-    let metadata = fs::metadata(dir_path).map_err(|error| {
-        std::io::Error::new(error.kind(), format!("{}: {error}", dir_path.display()))
-    })?;
-    if !metadata.is_dir() {
-        return Err(AppError::InvalidPath(format!(
-            "Not a directory: {}",
-            dir_path.display()
-        )));
-    }
+fn scan_directory_traced(dir_path: &Path, trace: &TraceHandle) -> ScanResult {
     scan_directory_parallel_for_listing(dir_path, dir_path, trace)
 }
 
@@ -249,94 +235,177 @@ fn should_probe_git_repos(dir_path: &Path) -> bool {
     !(path.starts_with("\\\\") || path.starts_with("//"))
 }
 
+/// Scan a directory directly into an [`explorer_core::DirArena`] via `OsVfs`
+/// (Linux `getdents64` + parallel `fstatat`, portable parallel scan elsewhere),
+/// recording load-diagnostic phases on `trace` at their exact OS boundaries.
+pub(crate) fn scan_directory_arena_with_mode(
+    dir_path: &Path,
+    listing_root: &Path,
+    mode: ScanMode,
+    trace: &TraceHandle,
+) -> Result<(DirArena, explorer_core::ScanDiagnostics), AppError> {
+    let probe_git_repos = should_probe_git_repos(listing_root);
+    trace.git_repo_probe(probe_git_repos);
+    let dir_path_wire = crate::wire_path::encode_path(dir_path).into_owned();
+    let phase_observer = trace.id().map(|_| {
+        let phase_trace = trace.clone();
+        Arc::new(move |phase: ScanPhase| match phase {
+            ScanPhase::RootMetadata => phase_trace.enter(Phase::RootMetadata),
+            ScanPhase::ReadDir => phase_trace.enter(Phase::ReadDir),
+            ScanPhase::EntryMetadata => phase_trace.enter(Phase::EntryMetadata),
+        }) as explorer_core::ScanPhaseObserver
+    });
+    let options = ScanOptions {
+        mode,
+        probe_git_repos,
+        git_repo_validator: probe_git_repos.then(|| {
+            Arc::new(|p: &Path| git2::Repository::open(p).is_ok())
+                as explorer_core::GitRepoValidator
+        }),
+        phase_observer,
+    };
+    let (arena, diag) = OsVfs.scan_dir(&dir_path_wire, &options)?;
+    if trace.id().is_some() {
+        let len = arena.len();
+        let symlinks = (0..len as u32)
+            .filter(|&idx| arena.row_unchecked(idx).is_symlink())
+            .count();
+        trace.record_bulk_counts(
+            len + diag.error_count,
+            len + diag.error_count,
+            len,
+            diag.error_count,
+            symlinks,
+        );
+    }
+    Ok((arena, diag))
+}
+
+/// Materialize sorted `FileEntry` records from a [`DirArena`] for legacy Rust callers
+/// and the `scan_directory_parallel` Criterion benchmark.
+pub(crate) fn arena_to_entries(arena: &DirArena, order: &[u32]) -> Vec<FileEntry> {
+    use rayon::prelude::*;
+    let build_one = |fmt: &mut MtimeFormatter, idx: u32| {
+        let row = arena.row_unchecked(idx);
+        FileEntry {
+            name: row.name_wire().into_owned(),
+            path: row.path_wire(),
+            kind: if row.is_dir() {
+                FileKind::Directory
+            } else {
+                FileKind::File
+            },
+            size: row.size(),
+            modified: row
+                .mtime_secs()
+                .map(|s| fmt.format_string(s))
+                .unwrap_or_default(),
+            is_symlink: row.is_symlink(),
+            symlink_target: row.symlink_target().map(str::to_owned),
+            is_empty: row.is_empty(),
+            is_git_repo: row.is_git_repo(),
+        }
+    };
+    if order.len() >= 1_024 {
+        order
+            .par_iter()
+            .map_init(MtimeFormatter::new, |fmt, &idx| build_one(fmt, idx))
+            .collect()
+    } else {
+        let mut fmt = MtimeFormatter::new();
+        order.iter().map(|&idx| build_one(&mut fmt, idx)).collect()
+    }
+}
+
 /// Scan a readable directory using the policy for its user-visible listing
 /// root. Keeping the root separate makes the UNC policy testable without a
 /// live network share while production passes the same path for both values.
 fn scan_directory_parallel_for_listing(
-    dir_path: &PathBuf,
+    dir_path: &Path,
     listing_root: &Path,
     trace: &TraceHandle,
 ) -> ScanResult {
-    let probe_git_repos = should_probe_git_repos(listing_root);
-    use rayon::prelude::*;
-    let mut diagnostics = ScanDiagnostics::default();
-    trace.git_repo_probe(probe_git_repos);
-    trace.enter(Phase::ReadDir);
-
-    // jwalk parallelizes readdir, but the per-entry symlink_metadata stat would
-    // otherwise serialize on the consuming thread. Collect the child paths first,
-    // then fan the stat + metadata_to_entry work out across rayon's thread pool so
-    // a flat 10k-entry dir doesn't stat on a single core.
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for result in jwalk::WalkDir::new(dir_path)
-        .max_depth(1)
-        .skip_hidden(false)
-        .into_iter()
-    {
-        match result {
-            Ok(dir_entry) if dir_entry.depth() != 0 => paths.push(dir_entry.path()),
-            Ok(root) => {
-                // jwalk attaches read_dir failures to the successful root
-                // entry; they are not yielded as iterator errors.
-                if let Some(error) = root.read_children.as_ref().and_then(|read| read.error()) {
-                    let kind = error
-                        .io_error()
-                        .map_or(std::io::ErrorKind::Other, std::io::Error::kind);
-                    return Err(std::io::Error::new(kind, error.to_string()).into());
-                }
-            }
-            Err(error) if error.depth() == 0 => return Err(std::io::Error::from(error).into()),
-            Err(error) => diagnostics.record(format!("walk error: {error}")),
-        }
-    }
-
-    // Shared (not cloned) with the trace so a stalled entry can be named.
-    let paths: Arc<[PathBuf]> = paths.into();
-    trace.listed(&paths);
-    trace.enter(Phase::EntryMetadata);
-    let (mut entries, metadata_diagnostics) = (0..paths.len())
-        .into_par_iter()
-        .fold(
-            || (Vec::new(), ScanDiagnostics::default()),
-            |(mut entries, mut diagnostics), index| {
-                let path = &paths[index];
-                let mut probe = trace.entry(index);
-                match fs::symlink_metadata(path) {
-                    Ok(metadata) => {
-                        probe.statted(metadata.file_type().is_symlink());
-                        entries.push(metadata_to_entry_with_git_repo_probe(
-                            path,
-                            &metadata,
-                            probe_git_repos,
-                        ))
-                    }
-                    Err(error) => {
-                        probe.stat_failed();
-                        diagnostics
-                            .record(format!("metadata error for {}: {error}", path.display()));
-                    }
-                }
-                (entries, diagnostics)
-            },
-        )
-        .reduce(
-            || (Vec::new(), ScanDiagnostics::default()),
-            |(mut entries, mut diagnostics), (other_entries, other_diagnostics)| {
-                entries.extend(other_entries);
-                diagnostics.merge(other_diagnostics);
-                (entries, diagnostics)
-            },
-        );
-
-    diagnostics.merge(metadata_diagnostics);
+    let (arena, core_diag) =
+        scan_directory_arena_with_mode(dir_path, listing_root, ScanMode::Full, trace)?;
     trace.enter(Phase::Sort);
-    sort_entries(&mut entries);
+    let mut order: Vec<u32> = (0..arena.len() as u32).collect();
+    arena.sort_indices(SortSpec::default(), &mut order);
+    let entries = arena_to_entries(&arena, &order);
+    let diagnostics = ScanDiagnostics {
+        error_count: core_diag.error_count,
+        samples: core_diag.samples,
+    };
     Ok((entries, diagnostics))
 }
 
+struct ArenaListing {
+    arena: Arc<DirArena>,
+    order: Vec<u32>,
+}
+
+async fn fresh_arena_listing(path: String, trace: TraceHandle) -> Result<ArenaListing, AppError> {
+    trace.enter(Phase::BlockingQueue);
+    let resolve_trace = trace.clone();
+    let path = super::run_blocking(move || {
+        resolve_trace.enter(Phase::ResolvePath);
+        Ok(super::directory_identity::resolve(&path))
+    })
+    .await?;
+    arena_listing_for_lease(path, ScanMode::Full, trace).await
+}
+
+async fn arena_listing_for_lease(
+    path: String,
+    mode: ScanMode,
+    trace: TraceHandle,
+) -> Result<ArenaListing, AppError> {
+    let started_at = Instant::now();
+    let dir_path = crate::wire_path::decode(&path)?.into_owned();
+    trace.enter(Phase::BlockingQueue);
+    let scan_trace = trace.clone();
+    let (arena, order, diag) = super::run_blocking(move || {
+        let (arena, diag) =
+            scan_directory_arena_with_mode(&dir_path, &dir_path, mode, &scan_trace)?;
+        scan_trace.enter(Phase::Sort);
+        let mut order: Vec<u32> = (0..arena.len() as u32).collect();
+        arena.sort_indices(SortSpec::default(), &mut order);
+        Ok((Arc::new(arena), order, diag))
+    })
+    .await?;
+    if diag.error_count > 0 {
+        log::warn!(
+            "navigation arena listing completed with scan errors: path={path:?}, entries={}, scan_errors={}, samples={:?}, elapsed={:?}",
+            arena.len(),
+            diag.error_count,
+            diag.samples,
+            started_at.elapsed()
+        );
+    }
+    Ok(ArenaListing { arena, order })
+}
+
+/// Establish owned observation before scanning into a [`DirArena`] for `pane_sessions`.
+/// Returns the guarded [`super::fs_watcher::PendingLease`] so callers release the watch
+/// automatically if registration is superseded or cancelled before commit.
+pub(super) async fn resolve_observed_directory_for_pane(
+    owner: Owner,
+    path: String,
+    mode: ScanMode,
+    trace: TraceHandle,
+) -> Result<(Arc<DirArena>, super::fs_watcher::PendingLease), AppError> {
+    let pending = super::fs_watcher::observe_directory(owner.clone(), path, trace.clone()).await?;
+    let listing = arena_listing_for_lease(pending.path().to_owned(), mode, trace).await?;
+    if !owner.active() {
+        return Err(AppError::Other(
+            "Native resource renderer was replaced".into(),
+        ));
+    }
+    Ok((listing.arena, pending))
+}
+
 /// Read a fresh, complete snapshot for navigation or watcher reconciliation.
-/// Scanning already materializes and sorts the entire directory. Returning that
-/// snapshot directly avoids paced transport batches and partial-success states.
+/// Scans directly into a contiguous `DirArena` and encodes `TEL1` without
+/// allocating intermediate `Vec<FileEntry>` heap strings.
 #[tauri::command]
 pub async fn list_directory_fresh(
     app: tauri::AppHandle,
@@ -351,11 +420,12 @@ pub async fn list_directory_fresh(
         trace_watched.unwrap_or(false),
     );
     let trace = scope.handle();
-    encoded_reply(scope, fresh_listing(path, trace).await, |listing| {
-        encode_listing(listing, NoExtra {})
+    encoded_reply(scope, fresh_arena_listing(path, trace).await, |listing| {
+        encode_arena_slice(&listing.arena, &listing.order, NoExtra {})
     })
 }
 
+#[cfg(test)]
 async fn fresh_listing(path: String, trace: TraceHandle) -> Result<DirectoryListing, AppError> {
     // Waiting for a blocking-pool thread is distinct from resolving itself.
     trace.enter(Phase::BlockingQueue);
@@ -371,6 +441,7 @@ async fn fresh_listing(path: String, trace: TraceHandle) -> Result<DirectoryList
 // Scan the identity admitted by a watch without resolving filesystem spelling
 // again: a case-only rename between registration and scanning must not split
 // the returned listing path from its lease/event path.
+#[cfg(test)]
 async fn list_directory_for_lease(
     path: String,
     trace: TraceHandle,
@@ -423,6 +494,7 @@ async fn list_directory_for_lease(
     })
 }
 
+#[cfg(test)]
 pub struct ObservedDirectoryListing {
     listing: DirectoryListing,
     watch_lease: super::directory_watches::Lease,
@@ -433,6 +505,7 @@ struct WatchLeaseHeader<'a> {
     watch_lease: &'a super::directory_watches::Lease,
 }
 
+#[cfg(test)]
 impl ObservedDirectoryListing {
     /// The binary listing with its watch lease carried in the header.
     fn encode(&self) -> Vec<u8> {
@@ -479,17 +552,55 @@ pub async fn start_observed_directory(
         trace_watched.unwrap_or(false),
     );
     let trace = scope.handle();
-    let result = observed_listing(
+    let result = observed_arena_listing(
         trace,
         || crate::renderer_owner::acquire_owner(&window, &session_id),
         |owner, trace| super::fs_watcher::observe_directory(owner, path, trace),
     )
     .await;
-    encoded_reply(scope, result, ObservedDirectoryListing::encode)
+    encoded_reply(scope, result, |observed| {
+        encode_arena_slice(
+            &observed.listing.arena,
+            &observed.listing.order,
+            WatchLeaseHeader {
+                watch_lease: &observed.watch_lease,
+            },
+        )
+    })
+}
+
+struct ObservedArenaListing {
+    listing: ArenaListing,
+    watch_lease: super::directory_watches::Lease,
+}
+
+async fn observed_arena_listing<L, F>(
+    trace: TraceHandle,
+    acquire: impl FnOnce() -> Result<Owner, AppError>,
+    observe: impl FnOnce(Owner, TraceHandle) -> F,
+) -> Result<ObservedArenaListing, AppError>
+where
+    L: AdmittedLease,
+    F: std::future::Future<Output = Result<L, AppError>>,
+{
+    trace.enter(Phase::OwnerAcquire);
+    let owner = acquire()?;
+    let pending = observe(owner.clone(), trace.clone()).await?;
+    let listing = arena_listing_for_lease(pending.path().to_owned(), ScanMode::Full, trace).await?;
+    if !owner.active() {
+        return Err(AppError::Other(
+            "Native resource renderer was replaced".into(),
+        ));
+    }
+    Ok(ObservedArenaListing {
+        listing,
+        watch_lease: pending.take(),
+    })
 }
 
 /// The observed-listing sequence, with ownership and watch registration
 /// injected so its phase order is testable without a window or watcher.
+#[cfg(test)]
 async fn observed_listing<L, F>(
     trace: TraceHandle,
     acquire: impl FnOnce() -> Result<Owner, AppError>,
@@ -620,7 +731,7 @@ mod tests {
         File::create(dir.path().join("full/child.txt")).unwrap();
         File::create(dir.path().join("plain.txt")).unwrap();
 
-        let entries = scan_directory_parallel(&dir.path().to_path_buf()).unwrap();
+        let entries = scan_directory_parallel(dir.path()).unwrap();
         assert!(
             entries.iter().all(|e| e.is_empty.is_none()),
             "scan must not pay the is_empty probe"
@@ -689,7 +800,7 @@ mod tests {
         // A file at the top level too, to confirm files are never flagged.
         File::create(dir.path().join("plain.txt")).unwrap();
 
-        let entries = scan_directory_parallel(&dir.path().to_path_buf()).unwrap();
+        let entries = scan_directory_parallel(dir.path()).unwrap();
         let by_name = |name: &str| entries.iter().find(|e| e.name == name).unwrap();
 
         assert!(
@@ -718,7 +829,7 @@ mod tests {
         fs::create_dir(&inbox).unwrap();
         fs::write(inbox.join(".git"), "not a gitdir file\n").unwrap();
 
-        let entries = scan_directory_parallel(&dir.path().to_path_buf()).unwrap();
+        let entries = scan_directory_parallel(dir.path()).unwrap();
         let inbox = entries.iter().find(|entry| entry.name == "Inbox").unwrap();
 
         assert!(

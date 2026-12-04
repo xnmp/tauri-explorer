@@ -20,10 +20,23 @@ export interface EntryLineageContribution {
   available(directory: string): boolean | "pending";
   /** Lineage for the directory's files. Reject or abort on signal. */
   load(directory: string, signal: AbortSignal): Promise<EntryLineage>;
+  /** Retrieves the original prompt for a saved or managed output on hover. */
+  loadPrompt?(path: string, signal: AbortSignal): Promise<string | null>;
   /** Renders the plugin's temporary output and its actions, outside file selection. */
-  pendingOutput?: Component<{ output: LineagePendingOutput; layout: "row" | "tile" }>;
+  pendingOutput?: Component<{
+    output: LineagePendingOutput;
+    layout: "row" | "tile";
+    /** Show this output in the current pane's Preview. */
+    onpreview?: () => void;
+    /** Keeps the row in place while the provider saves. Release it when the attempt settles. */
+    onSaveStart?: () => () => void;
+    /** Hides this unsaved output. Pass an error to restore it. */
+    onDiscardStart?: () => (error?: string) => void;
+    /** Refresh the originating pane after the output is saved. */
+    onsaved?: (path: string) => Promise<void>;
+  }>;
   /** Call `changed` whenever load() would now return a different revision. Returns an unsubscribe. */
-  subscribe?(directory: string, changed: () => void): () => void;
+  subscribe?(directory: string, changed: (options?: { immediate?: boolean }) => void): () => void;
 }
 
 export interface RegisteredEntryLineage extends EntryLineageContribution { readonly pluginId: string }

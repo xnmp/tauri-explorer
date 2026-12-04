@@ -57,6 +57,44 @@ async function height(page: Page, selector: string) {
   return (await page.locator(selector).first().boundingBox())!.height;
 }
 
+for (const { label, settings } of [
+  { label: "Details", settings: { viewMode: "details", folderPeek: true } },
+  { label: "column-flow List", settings: { viewMode: "list", folderPeek: true } },
+  { label: "classic List", settings: { viewMode: "list", folderPeek: false } },
+]) {
+  test(`the new folder editor uses the same folder thumbnail as ${label} rows`, async ({ page }) => {
+    await openPictures(page, { ...settings, folderPeekCarets: true, listViewColumns: 1, rowThumbnails: true });
+    await page.keyboard.press("Control+Shift+n");
+    const editor = page.locator(".inline-new-folder:visible");
+    await expect(editor.getByRole("textbox")).toHaveValue("New folder");
+    const placeholder = editor.locator('.row-thumbnail[data-row-thumbnail="icon"]');
+    const folder = entry(page, "vacation").locator('.row-thumbnail[data-row-thumbnail="icon"]');
+    await expect(placeholder.locator("svg")).toBeVisible({ timeout: 3000 });
+    const [draftBox, folderBox] = await Promise.all([placeholder.boundingBox(), folder.boundingBox()]);
+    expect(draftBox?.width).toEqual(folderBox?.width);
+    expect(draftBox?.height).toEqual(folderBox?.height);
+    expect(draftBox?.x).toBeCloseTo(folderBox!.x, 0);
+
+    await editor.getByRole("textbox").fill("New thumbnail folder");
+    await page.keyboard.press("Enter");
+    await expect(entry(page, "New thumbnail folder").locator('.row-thumbnail[data-row-thumbnail="icon"]')).toBeVisible();
+  });
+}
+
+test("a new folder in an empty Details view fits its thumbnail inside the row", async ({ page }) => {
+  await openPictures(page, { viewMode: "details", rowThumbnails: true });
+  await page.goto("/?path=/folder-peek/Empty");
+  await expect(page.getByText("This folder is empty", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+Shift+n");
+  const editor = page.locator(".virtual-item .inline-new-folder:visible");
+  const thumbnail = editor.locator('.row-thumbnail[data-row-thumbnail="icon"]');
+  await expect(thumbnail).toBeVisible();
+  expect(await height(page, ".virtual-item .inline-new-folder:visible")).toBeCloseTo(58, 0);
+  await editor.getByRole("textbox").fill("First folder");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("First folder", { exact: true })).toBeVisible();
+});
+
 test.describe("Row thumbnails (#1465)", () => {
   test("Details rows show thumbnails at a fixed 58px row height, and turning it off restores 32px", async ({ page }) => {
     await openPictures(page);

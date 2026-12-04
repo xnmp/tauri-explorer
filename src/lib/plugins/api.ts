@@ -13,6 +13,7 @@
  * providers and event listeners.
  */
 
+import { PENDING_LINEAGE_PREVIEW_OWNER } from "$lib/state/explorer-lineage.svelte";
 import { selectWorkspaceFile } from "$lib/domain/job-reveal";
 import { imageEditorRegistry, type ImageEditorTool } from "./image-editor-registry.svelte";
 import type { Command } from "$lib/state/commands.svelte";
@@ -20,7 +21,7 @@ import { registerCommandContribution } from "$lib/state/commands.svelte";
 import { contextMenuItems, type ContextMenuItem } from "$lib/state/context-menu-items.svelte";
 import { registerFsProvider, type FsProvider } from "./fs-providers";
 import { pluginSettingsSections } from "./settings-registry.svelte";
-import { dialogRegistry, type DialogDescriptor } from "./dialog-registry.svelte";
+import { dialogRegistry, type DialogDescriptor, type VideoDialogModel } from "./dialog-registry.svelte";
 import { inspectorRegistry, type InspectorContribution } from "./inspector-registry.svelte";
 import { fileViewRegistry, type FileViewContribution } from "./file-view-registry.svelte";
 /** Capability "selectionAnchor": FileViewPane.setSelection accepts
@@ -205,12 +206,15 @@ export interface PluginFileDropTargetOptions {
  */
 export interface PluginWorkspace {
   getCurrentDirectory?(): string | null;
+  /** Path of the selected unsaved Folder Peek output. */
+  getPendingLineageImage?(): string | null;
   onDirectoryChanged?(handler: (path:string|null)=>void): void;
   /** Capture active pane and selection ownership for an asynchronous action. */
   captureSelection(): () => boolean;
   /** Entries selected in the active pane. Empty when nothing is selected or
    *  there is no active explorer pane. */
   getSelection(): FileEntry[];
+  getSelectionInOrder?(): FileEntry[];
   /** Selected entries in this window's active explorer tab: focused pane first,
    * then other panes in visual order, preserving each pane's selection order
    * and deduplicating by path. */
@@ -273,6 +277,7 @@ export interface PluginWorkspace {
 export interface PluginContext {
   /** Managed navigation retains a caller's mounted modal and draft. */
   presentation?: {
+    listVideoModels?(live: boolean): Promise<readonly (VideoDialogModel & { dialogId: string })[]>;
     openDialog(id:string,props?:Record<string,unknown>,options?:PluginDialogOptions):Promise<import("./dialog-registry.svelte").DialogResult>;
     /** Opens the host image editor directly in one of this plugin's editor tools; settles when it closes. */
     openImageEditor?(request:{path:string;tool:string}):Promise<void>;
@@ -478,6 +483,7 @@ export function createPluginContext(
 
   const ctx: PluginContext = {
     presentation:{
+      listVideoModels: live => disposed ? Promise.resolve([]) : dialogRegistry.listVideoModels(live),
       async openDialog(id,props,options) {
         try {
           if(disposed)throw new Error("Plugin caller was disposed");
@@ -665,11 +671,17 @@ export function createPluginContext(
         return track(unregister);
       },
       getCurrentDirectory:()=>windowTabsManager.getActiveExplorer()?.currentPath ?? null,
+      getPendingLineageImage: () => {
+        const preview = windowTabsManager.getActiveExplorer()?.previewTarget;
+        return preview?.owner === PENDING_LINEAGE_PREVIEW_OWNER ? preview.target.imagePath ?? null : null;
+      },
       onDirectoryChanged:handler=>track(observeActiveDirectory(handler)),
       captureSelection:()=>{
         const explorer=windowTabsManager.getActiveExplorer();
         const lease=explorer?.captureMutation();
-        return ()=>windowTabsManager.getActiveExplorer()===explorer && !!lease?.current() && lease.selectionCurrent();
+        const pending = explorer?.previewTarget;
+        return () => windowTabsManager.getActiveExplorer() === explorer && !!lease?.current() && lease.selectionCurrent() &&
+          (pending?.owner !== PENDING_LINEAGE_PREVIEW_OWNER || explorer?.previewTarget === pending);
       },
       onFilesChanged: (handler) => {
         track(subscribeToLocalFileChanges((directories) => {
@@ -681,6 +693,14 @@ export function createPluginContext(
         }));
       },
       getSelection: () => windowTabsManager.getActiveExplorer()?.getSelectedEntries() ?? [],
+      getSelectionInOrder() {
+        const explorer = windowTabsManager.getActiveExplorer();
+        const entries = new Map(explorer?.getSelectedEntries().map(entry => [entry.path, entry]));
+        return [...(explorer?.selectedPaths ?? [])].flatMap(path => {
+          const entry = entries.get(path);
+          return entry ? [entry] : [];
+        });
+      },
       getCombinedSelection: () => windowTabsManager.getCombinedSelection(),
       // Each path once: a lineage merge output is listed under every parent.
       getVisibleEntries: () => {

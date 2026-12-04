@@ -76,3 +76,34 @@ pub(crate) fn semantic(value: &Value) -> Result<String, AppError> {
     let bytes = serde_json::to_vec(&semantic).map_err(|_| reject())?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_defined_resolution_is_part_of_operation_identity() {
+        let mut request = json!({
+            "operationId": "seedream-test", "connectionId": "wavespeed",
+            "expectedConnectionRevision": "revision-1", "model": "bytedance/seedream-v5.5/edit",
+            "preparationToken": "prepared", "effectiveRecipeDigest": "a".repeat(64),
+            "prompt": "Draw an image", "inputs": [],
+            "options": {"size":"auto","resolution":"1.5k","aspectRatio":null,"quality":"auto","background":"auto"}
+        });
+        let mid = semantic(&request).unwrap();
+        request["options"]["resolution"] = json!("1k");
+        assert_ne!(mid, semantic(&request).unwrap());
+        request["options"]["resolution"] = json!("provider-ultra");
+        assert_ne!(mid, semantic(&request).unwrap());
+        for invalid in [
+            json!(""),
+            json!("   "),
+            json!("bad\nvalue"),
+            json!("x".repeat(33)),
+            json!(1500),
+        ] {
+            request["options"]["resolution"] = invalid;
+            assert!(semantic(&request).is_err());
+        }
+    }
+}

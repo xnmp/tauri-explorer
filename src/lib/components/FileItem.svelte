@@ -7,9 +7,8 @@
   import ImageResolutionCell from "./ImageResolutionCell.svelte";
   import type { FileEntry } from "$lib/domain/file";
   import { formatSize } from "$lib/domain/file";
-  import { getFileType, getFileIconColor, formatDate, formatAbsoluteDate, isVideoMediaFile } from "$lib/domain/file-types";
+  import { getFileType, formatDate, formatAbsoluteDate, isVideoMediaFile } from "$lib/domain/file-types";
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
   import RowThumbnail from "./RowThumbnail.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
@@ -54,7 +53,7 @@
     rowIndex?: number;
     /** A lineage child's label in place of its filename (#1449). */
     label?: string | null;
-    /** This file's lineage prompt (#1449), for the Prompt cell and the label's tooltip. */
+    /** This file's lineage prompt (#1449), for the Prompt cell. */
     prompt?: string | null;
     /** The Details Prompt column is shown (a lineage provider supplies labels). */
     promptColumn?: boolean;
@@ -213,10 +212,8 @@
       {/if}
     </span>
     {/if}
-    <div class="icon" class:thumbnail={settingsStore.state.rowThumbnails} data-drag-icon style:--file-icon-color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined} aria-hidden="true">
-      {#if settingsStore.state.rowThumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
-    </div>
-    <span class="name-text" data-drag-name><EntryName {entry} {index} {explorer} directory={parentPath} variant="details" bold={expanded} {label} tooltip={label ? `${entry.name}\n${prompt ?? label}` : undefined} /></span>
+    <RowThumbnail {entry} variant="details" dragIcon />
+    <span class="name-text" data-drag-name><EntryName {entry} {index} {explorer} directory={parentPath} variant="details" bold={expanded} {label} /></span>
     {#if explorer.rowClickOwnsPeek(entry) && !isRenaming}<PeekOpenButton {entry} {explorer} />{/if}
     {#if peek && rowShowsPeekToggle({ caretsShown: carets, isDirectory: entry.kind === "directory", canPeek }) && !isRenaming}<PeekToggleButton {entry} {expanded} {explorer} />{/if}
     <GitStatusBadge directory={parentPath} entryName={entry.name} hideOnRename={isRenaming} />
@@ -353,15 +350,15 @@
     color: var(--text-secondary);
   }
 
-  .file-item:is(.hidden-entry, .empty-folder) [data-drag-icon] {
+  .file-item:is(.hidden-entry, .empty-folder) :global([data-drag-icon]) {
     opacity: 0.55;
   }
 
-  .file-item:is(.hidden-entry, .empty-folder):is(:hover, .selected) [data-drag-icon] {
+  .file-item:is(.hidden-entry, .empty-folder):is(:hover, .selected) :global([data-drag-icon]) {
     opacity: 0.8;
   }
 
-  .file-item.cut [data-drag-icon] {
+  .file-item.cut :global([data-drag-icon]) {
     opacity: 0.5;
   }
 
@@ -414,27 +411,6 @@
     order: 99;
     margin-left: auto;
     margin-right: 4px;
-  }
-
-  /* Icon container */
-  .icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    flex-shrink: 0;
-  }
-
-  /* Row thumbnails (#1465): DetailsView raises --details-row-height to fit. */
-  .icon.thumbnail {
-    width: auto;
-    height: auto;
-  }
-
-  /* File icon colors - theme can override via --icon-file-tint */
-  .file-item:not(.directory) .icon {
-    color: var(--icon-file-tint, var(--file-icon-color, var(--text-secondary)));
   }
 
   /* Name styles are handled by EntryName component */

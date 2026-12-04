@@ -28,7 +28,7 @@
   import { pastDragThreshold } from "$lib/domain/pointer-drag";
   import { marqueeLayerTransforms } from "$lib/domain/marquee-rect";
   import { useFileViewWidth } from "$lib/composables/use-file-view-width.svelte";
-  import InlineNewFolder from "./InlineNewFolder.svelte";
+  import LineagePromptTooltip from "./LineagePromptTooltip.svelte";
   import PluginFileView from "./PluginFileView.svelte";
   import { fileViewRegistry } from "$lib/plugins/file-view-registry.svelte";
   import type { FileViewPresentation } from "$lib/state/file-view-presentation.svelte";
@@ -554,10 +554,6 @@
           Go back
         </button>
       </div>
-    {:else if explorer.displayEntries.length === 0 && explorer.isCreatingFolder && explorer.detailRows.rows.length === 1 && !(explorer.viewMode === "list" && settingsStore.folderPeek)}
-      <div class="empty-create-folder">
-        <InlineNewFolder {explorer} variant="details" />
-      </div>
     {:else if explorer.viewMode === "details"}
       <!-- Every renderer loads on demand (view-loaders) to keep the startup graph bounded. -->
       {@const DetailsView = loadedView("details")}
@@ -660,6 +656,9 @@
       <div class="marquee-edge vertical" style:transform={band.right}></div>
     {/if}
   </div>
+  {#if !pluginView && (explorer.lineageLabels || explorer.lineagePendingOutput)}
+    <LineagePromptTooltip surface={contentRef} directory={explorer.currentPath} loadPrompt={explorer.loadLineagePrompt} />
+  {/if}
 </div>
 
 <style>
@@ -807,11 +806,6 @@
 
   @keyframes spin {
     to { transform: rotate(360deg); }
-  }
-
-  .empty-create-folder {
-    flex: 1;
-    overflow: auto;
   }
 
   .go-up-button {

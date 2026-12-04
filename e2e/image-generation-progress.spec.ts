@@ -28,7 +28,7 @@ test("image generation shows elapsed time and an explicitly estimated progress",
   expect(viewport.width - corner.x - corner.width).toBeLessThan(25);
   expect(viewport.height - corner.y - corner.height).toBeLessThan(25);
   await page.clock.runFor(61_000);
-  await expect(progress.getByText("1m 1s elapsed", {exact:true})).toBeVisible();
+  await expect(progress.getByText(/^Estimate · .* remaining · 1m 1s elapsed$/)).toBeVisible();
   await expect(progress.getByRole("progressbar")).toHaveAttribute("aria-valuenow","50");
   await page.evaluate(async()=>{const {jobsStore}=await import("/src/lib/state/jobs.svelte.ts");jobsStore.completeJob(1234,"/output/parent_edit.png");});
   await expect(progress.getByText("Complete",{exact:true})).toBeVisible();
@@ -53,7 +53,7 @@ test("native image estimates use the matching cohort and stay overdue until a re
       operationId:`cohort-${n}`,jobId:9000+n,kind:"openai-image",label:`cohort-${n}.png`,originWindow:"main",revision:n,
       createdAtMs:duration === undefined ? now : now-100_000-duration,updatedAtMs:now,
       state:duration === undefined ? "running" as const : "completed" as const,estimateKey,
-      ...(duration === undefined ? {} : {settledAtMs:now-100_000,outputPath:`/cohort-${n}.png`,runId:n}),
+      ...(duration === undefined ? {phase:"running"} : {settledAtMs:now-100_000,outputPath:`/cohort-${n}.png`,runId:n}),
     });
     const records = [1,2,3].map(n=>record(n,"fast",40_000)).concat([4,5,6].map(n=>record(n,"slow",200_000)),[record(7,"fast")]);
     jobsStore.applyNative(records);
@@ -64,13 +64,16 @@ test("native image estimates use the matching cohort and stay overdue until a re
   });
   const row = page.getByRole("region",{name:"Background progress"}).locator('[data-job-id="9007"]');
   await page.clock.runFor(20_000);
-  await expect(row.getByText("Estimate · ~20s remaining",{exact:true})).toBeVisible();
+  // The display clock refreshes once per second, so the last paint can be
+  // one tick behind the simulated clock.
+  await expect(row.getByText(/^Estimate · ~(19|20)s remaining · (19|20)s elapsed$/)).toBeVisible();
+  await expect(row.getByText("running",{exact:true})).toHaveCount(0);
   await page.clock.runFor(25_000);
-  await expect(row.getByText("Estimate · longer than usual",{exact:true})).toBeVisible();
+  await expect(row.getByText(/^Estimate · longer than usual · (44|45)s elapsed$/)).toBeVisible();
   await expect(row.getByRole("progressbar")).toHaveAttribute("aria-valuenow","95");
   await expect(row.getByText("Complete",{exact:true})).toHaveCount(0);
   await row.getByRole("button",{name:"Cancel cohort-7.png"}).click();
-  await expect(row.getByText(/cancellation requested/)).toBeVisible();
+  await expect(row.getByText(/cancellation requested/i)).toBeVisible();
   await page.evaluate(()=>(window as any).completeCohort());
   await expect(row.getByText("Complete",{exact:true})).toBeVisible();
   await expect(row.getByRole("progressbar")).toHaveCount(0);

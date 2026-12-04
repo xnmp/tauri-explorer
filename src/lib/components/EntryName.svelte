@@ -22,7 +22,6 @@
     bold?: boolean;
     /** Display text in place of the filename (#1449); rename still edits the filename. */
     label?: string | null;
-    tooltip?: string;
     /** The directory the entry's Git status is keyed by; defaults to the pane's current path. */
     directory?: string;
     /** Tint the name by its Git status (#1852); off where no status chip is shown (Miller columns). */
@@ -32,7 +31,7 @@
     index?: number;
   }
 
-  let { entry, explorer, variant, bold = false, label, tooltip, directory, gitTint = true, index }: Props = $props();
+  let { entry, explorer, variant, bold = false, label, directory, gitTint = true, index }: Props = $props();
 
   const git = useEntryGitStatus(() => entry.name, () => directory);
 
@@ -286,7 +285,7 @@
     </span>
   {/if}
 {:else}
-  <EntryNameLabel name={entry.name} {variant} {bold} text={label} {tooltip} git={gitTint ? git.presentation : null} />
+  <EntryNameLabel name={entry.name} {variant} {bold} text={label} prompt={explorer.lineageLabels?.prompt(entry.path)} path={entry.path} revision={`${entry.modified}:${entry.size}`} git={gitTint ? git.presentation : null} />
 {/if}
 
 <style>

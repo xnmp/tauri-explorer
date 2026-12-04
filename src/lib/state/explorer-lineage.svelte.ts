@@ -7,13 +7,15 @@
 
 import { entryLineageRegistry } from "$lib/plugins/entry-lineage-registry.svelte";
 import type { FileEntry } from "$lib/domain/file";
-import type { LineageGroup } from "$lib/domain/entry-lineage";
-import { basename } from "$lib/domain/path";
+import type { ExpandedPaths } from "$lib/domain/folder-peek";
+import type { LineageGroup, LineagePendingOutput } from "$lib/domain/entry-lineage";
+import { basename, parentDir, toNativeSeparators } from "$lib/domain/path";
 import type { PreviewTarget } from "$lib/plugins/preview-registry.svelte";
 import type { PaneLineage } from "./pane-lineage.svelte";
 
 /** Owner of host-made Preview targets for lineage group rows. */
 export const LINEAGE_PREVIEW_OWNER = "host.lineage";
+export const PENDING_LINEAGE_PREVIEW_OWNER = "host.lineage.pending";
 
 /** Preview of a lineage group row: the parents it combines and its size. */
 export function lineageGroupPreviewTarget(group: LineageGroup): PreviewTarget {
@@ -38,6 +40,7 @@ export interface ExplorerLineageDeps {
   /** The pane's visible depth-0 listing without the name filter. */
   listing(): readonly FileEntry[];
   windows: boolean;
+  peekEntries?(): readonly FileEntry[];
   /** The tree policies, loaded lazily; grouping needs them. */
   peek: { readonly policies: unknown; activate(): Promise<unknown> };
 }
@@ -63,6 +66,7 @@ export function createExplorerLineage(deps: ExplorerLineageDeps) {
           enabled: deps.enabled,
           listing: deps.listing,
           windows: deps.windows,
+          peekEntries: deps.peekEntries,
         });
       }).finally(() => { loading = false; });
     });
@@ -80,6 +84,19 @@ export function createExplorerLineage(deps: ExplorerLineageDeps) {
   const holding = $derived(deps.enabled() && (paneLineage ? paneLineage.holding || (!!grouping && !deps.peek.policies) : loading));
 
   return {
+    captureScope() { return paneLineage?.captureScope() ?? (() => false); },
+    beginDiscard(id: string) { return paneLineage?.beginDiscard(id); },
+    reserveSave(output: LineagePendingOutput) { return paneLineage?.reserveSave(output) ?? (() => {}); },
+    keepSavedSlot(output: LineagePendingOutput, path: string) { paneLineage?.keepSavedSlot(output, path); },
+    finishSavedSlot(id: string, path: string) { paneLineage?.finishSavedSlot(id, path); },
+    captureSavedSlotReset() { return paneLineage?.captureSavedSlotReset(); },
+    async loadPrompt(path: string, signal: AbortSignal): Promise<string | null> {
+      if (!deps.enabled() || !paneLineage?.active?.loadPrompt) return null;
+      const stillCurrent = paneLineage.captureScope();
+      const provider = paneLineage.active;
+      const prompt = await provider.loadPrompt?.(path, signal);
+      return !signal.aborted && stillCurrent() && paneLineage.active === provider && typeof prompt === "string" ? prompt : null;
+    },
     get pendingOutput() { return paneLineage?.pendingOutput; },
     get grouping() { return grouping; },
     /** Prompt labels (#1449) while a shown lineage supplies them, else null. */
@@ -103,6 +120,68 @@ export function createExplorerLineage(deps: ExplorerLineageDeps) {
       disposed = true;
       disposeLoader();
       paneLineage?.dispose();
+    },
+  };
+}
+
+/** Traversal follows only displayed folders and preserves listing order. */
+export function readPeekLineageEntries(
+  roots: readonly FileEntry[], opened: ExpandedPaths, nested: boolean,
+  childrenOf: (directory: string) => readonly FileEntry[],
+): FileEntry[] {
+  if (!opened.size) return [];
+  const folders = roots.filter(entry => entry.kind === "directory" && opened.has(entry.path));
+  const entries: FileEntry[] = [];
+  const visited = new Set<string>();
+  for (const { path } of folders) {
+    if (visited.has(path)) continue;
+    visited.add(path);
+    for (const entry of childrenOf(path)) {
+      if (entry.kind !== "directory") entries.push(entry);
+      else if (nested && opened.has(entry.path)) folders.push(entry);
+    }
+  }
+  return entries;
+}
+
+interface LineageOutputActionsDeps {
+  captureOrigin(): () => boolean;
+  refreshDirectory(path: string): Promise<void>;
+  contains(path: string): boolean;
+  windows: boolean;
+  setPreviewTarget(owner: string, target: PreviewTarget): void;
+  openPreview(): void;
+  reportError(message: string): void;
+}
+
+export function createLineageOutputActions(lineage: ReturnType<typeof createExplorerLineage>, deps: LineageOutputActionsDeps) {
+  return {
+    beginLineageDiscard(id: string) {
+      const finish = lineage.beginDiscard(id);
+      return (error?: string) => {
+        finish?.(error);
+        if (error !== undefined) deps.reportError(`Could not delete image. ${error}`);
+      };
+    },
+    reserveLineageSave: lineage.reserveSave,
+    captureLineageSave(output: LineagePendingOutput) {
+      const stillHere = deps.captureOrigin();
+      const sameProvider = lineage.captureScope();
+      return async (path: string) => {
+        if (!stillHere() || !sameProvider() || !deps.contains(path)) return;
+        lineage.keepSavedSlot(output, path);
+        await deps.refreshDirectory(toNativeSeparators(parentDir(path), deps.windows ? "\\" : "/"));
+        if (stillHere() && sameProvider()) lineage.finishSavedSlot(output.id, path);
+      };
+    },
+    showLineageGroupPreview(group: LineageGroup) {
+      deps.setPreviewTarget(LINEAGE_PREVIEW_OWNER, lineageGroupPreviewTarget(group));
+    },
+    previewPendingLineageOutput(output: LineagePendingOutput) {
+      deps.setPreviewTarget(PENDING_LINEAGE_PREVIEW_OWNER, {
+        id: output.id, title: output.title, imagePath: output.thumbnailPath, typeLabel: "Unsaved",
+      });
+      deps.openPreview();
     },
   };
 }

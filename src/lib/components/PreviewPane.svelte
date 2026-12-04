@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
+  import "./preview-image-layout.css";
   import { useControlledSize } from "$lib/composables/use-controlled-size.svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
   import { previewResizeSpec } from "$lib/domain/preview-size";
@@ -191,6 +192,8 @@
   // Commit file diff routed from the git graph (#366); wins over the
   // working-tree diff when both are somehow set (openers clear the other).
   const commitDiff = $derived(scmStore.commitDiff);
+  const dockedImageWithInfo = $derived(settingsStore.showPreviewInfo && !fullscreen.active &&
+    !activeDiff && !commitDiff && (selectedKind === "image" || !!pluginTarget?.target.imagePath));
 
   /** The branch of the template that shows reflowing text: the only subject whose fullscreen zoom is a font zoom. */
   const textZoomable = $derived(
@@ -283,6 +286,7 @@
   data-fullscreen={fullscreen.active || undefined}
   class:resizing={resize.isResizing}
   class:fullscreen={fullscreen.active}
+  class:docked-image-with-info={dockedImageWithInfo}
   class:vertical={isVertical}
   class:dock-bottom={position === "bottom"}
   class:dock-top={position === "top"}
@@ -493,29 +497,6 @@
       "actions actions"
       "sections sections"
       "content content";
-  }
-
-  /* The name has priority over the type badge: the badge gives up width
-     first, down to its first few letters, before the name truncates. */
-  .preview-pane.vertical:not(.fullscreen) > :global(.preview-header) {
-    grid-area: header;
-    display: grid;
-    grid-template-columns: minmax(0, max-content) minmax(3.5rem, 1fr);
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    overflow: hidden;
-    padding: 8px var(--preview-info-inset);
-  }
-
-  .preview-pane.vertical:not(.fullscreen) > :global(.preview-header) :global(.preview-type-badge) {
-    display: block;
-    align-self: center;
-    justify-self: start;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .preview-pane.vertical:not(.fullscreen) > :global(:is(.diff-actions, .target-actions-area)) {

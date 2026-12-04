@@ -46,6 +46,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `DetailsView.svelte` — virtual-scrolled table view (columns, resize, sort headers).
 - `ListColumnsView.svelte` — Folder Peek List: column-major tree (`role=tree`, per-level `aria-posinset`/`setsize` from `peekTreePositionLookup`, arithmetic while nothing is expanded; a listbox without peek) with horizontal windowing and shared reveal/navigation snapshot; an open top-level folder keeps its header row and renders a `ListCard`, and its inert `.list-motion-layer` holds `use-list-motion` ghosts (#1240).
 - `LineageGroupRow.svelte` — Details lineage group row ("with B"): caret, co-parent icon, label and count; toggles and previews the parents it combines; never a file (lineage peek #1431).
+- `src/lib/components/LineagePromptTooltip.svelte` — hover over a saved or unsaved generation name to load and read the complete prompt.
 - `PendingLineageOutput.svelte` — renders a plugin’s unsaved generation and actions in Folder Peek without mapping it to a file row.
 - `ListLineageGroup.svelte` — the List counterpart of `LineageGroupRow`, inside cards and in full flow.
 - `ListPeekState.svelte` — shared loading/empty/error treeitem for compact List cards and full-flow columns; preserves parent identity for drops.
@@ -141,6 +142,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `ThemePicker.svelte` — color/icon theme picker with live preview, commit and rollback; icon options show stable per-pack file samples.
 - `RenameDialog`? see `dialogs.svelte.ts`; dialogs present: `DeleteDialog.svelte`, `ConflictDialog.svelte` (paste conflict overwrite/skip), `WorkspaceDialog.svelte` (save/restore workspaces), `ProgressDialog.svelte` (copy/move/extract progress), `InlineNewFolder.svelte` (inline new-entry input — folder or file, per `explorer.newEntryKind`), `FilePicker.svelte` (portal file-picker window).
 - `PreviewFolderList.svelte` — folder/ZIP children list in the Preview pane, with the collapsed single-folder indicator; rows go through the shared VirtualList so huge folders render only a windowed slice (#1040).
+- `preview-image-layout.css` — shared dock geometry for saved images and plugin image targets.
 - `PreviewPane.svelte` — file preview (image/text/markdown/syntax/CSV table); CSV rows use the shared VirtualList with one shared column template and an outer horizontal scroll surface (#666). Image to image, the previous image stays (spinner over it when slow) until the next is decoded, so a selection change never blanks or re-lays out the pane (`e2e/preview-selection-stability.spec.ts`).
 - `PreviewDiffView.svelte` — the preview's SCM diff region: working-tree diff with Open File/Stage/Unstage/Discard, or a graph-routed commit file diff (#366); loads through `state/preview-diff.svelte.ts`, renders lines with `PreviewDiffLines`.
 - `PreviewDiffLines.svelte` — rendered diff lines: gutters, sigils, highlighted content and per-hunk stage/unstage/discard actions.
@@ -243,6 +245,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `explorer.svelte.ts` — CENTRAL per-pane store: listing, selection, navigation, view mode; delegates to pane-* modules. First stop for most features.
 - `explorer-clipboard.svelte.ts` — per-pane copy/cut/paste (internal, OS file and image clipboard), split from `explorer.svelte.ts`; owns the paste result.
 - `explorer-history.ts` — per-pane undo/redo wrapper over the global undo stack, split from `explorer.svelte.ts`.
+- `explorer-preview.svelte.ts` — directory-scoped preview targets for a pane.
 - `explorer-lineage.svelte.ts` — per-pane lineage peek state (#1431): hidden contributions, lazy `pane-lineage` loader, grouping/holding, and the lineage group Preview target; split from `explorer.svelte.ts`.
 - `types.ts` — shared explorer state types (ViewMode, pane shapes).
 - `pane-context.ts` — Svelte context for resolving the current pane inside components.

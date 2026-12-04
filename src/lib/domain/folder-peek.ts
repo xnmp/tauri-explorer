@@ -5,7 +5,7 @@ import type { LineageChildren, LineageGroup, LineagePendingOutput } from "./entr
 import type { PeekCapability } from "./folder-peek-flat";
 export { canPeekAt, peekCapability, resolvePeekCommandTarget, resolvePeekEscape, entryIndicesForRows, shouldToggleOnRowClick, rowClickOwnsPeek, rowShowsPeekToggle, caretlessDoubleClickNotice } from "./folder-peek-flat";
 export type { PeekCapability, PeekSurface, PeekToggleTarget, RowClickInput, RowPeekTarget } from "./folder-peek-flat";
-import { pathComparison } from "./path";
+import { parentDir, pathComparison, toNativeSeparators } from "./path";
 
 import type { ExpandedPaths } from "./folder-peek-memory";
 export { toggleExpanded, collapseSubtree, pruneExpanded } from "./folder-peek-memory";
@@ -112,6 +112,8 @@ export const LINEAGE_OCCURRENCE_CAP = 5_000;
 /** Lineage children of the listed files (lineage peek, `entry-lineage.ts`). */
 export interface PeekLineage {
   pendingRoots?: readonly LineagePendingOutput[];
+  hasParent?(path: string): boolean;
+  savedOutput?(id: string): FileEntry | undefined;
   children(path: string): LineageChildren | undefined;
 }
 
@@ -153,12 +155,22 @@ export function flattenPeekEntries(options: {
 }): PeekTree {
   if (options.capability === "none") {
     const tree = flatPeekEntries(options.root, options.entries);
-    const pendingRows = options.lineage?.pendingRoots?.map(output => pendingPlacement(output, tree.entries.length, options.root, 0));
-    return pendingRows?.length ? { ...tree, pendingRows } : tree;
+    if (!options.lineage?.pendingRoots?.length) return tree;
+    const entries = [...tree.entries];
+    const pendingRows: PendingPlacement[] = [];
+    for (const output of options.lineage?.pendingRoots ?? []) {
+      const saved = options.lineage?.savedOutput?.(output.id);
+      if (saved) entries.push(saved);
+      else pendingRows.push(pendingPlacement(output, entries.length, options.root, 0, pendingRows.length));
+    }
+    return pendingRows.length || entries.length !== tree.entries.length
+      ? { ...flatPeekEntries(options.root, entries), pendingRows }
+      : tree;
   }
   const levels = options.levels ?? createPeekLevelCache(options.windows);
   const projectionKey = options.projectionKey ?? (() => "");
   const { lineage } = options;
+  const paths = pathComparison(options.windows);
   const entries: FileEntry[] = [];
   const keys: string[] = [];
   let repeated = false;
@@ -169,7 +181,9 @@ export function flattenPeekEntries(options: {
   const pendingRows: PendingPlacement[] = [];
   const seen = new Set<string>();
   // The root arrives already projected (filtered and sorted) by its owner.
-  const stack: Frame[] = [{ kind: "folder", level: levels(options.entries, options.root, "root", items => items), offset: 0, parent: options.root, parentKey: options.root, depth: 0 }];
+  const stack: Frame[] = [];
+  if (lineage?.pendingRoots?.length) stack.push({ kind: "lineage", items: lineage.pendingRoots, offset: 0, parentKey: options.root, depth: 0 });
+  stack.push({ kind: "folder", level: levels(options.entries, options.root, "root", items => items), offset: 0, parent: options.root, parentKey: options.root, depth: 0 });
   while (stack.length) {
     const frame = stack[stack.length - 1];
     let entry: FileEntry;
@@ -198,14 +212,22 @@ export function flattenPeekEntries(options: {
         continue;
       }
       if ("thumbnailPath" in item && "parents" in item) {
-        pendingRows.push(pendingPlacement(item, entries.length, frame.parentKey, frame.depth, headers.length + pendingRows.length));
-        continue;
-      }
-      entry = item;
-      key = occurrenceKey(frame.parentKey, entry.path);
+        const saved = lineage?.savedOutput?.(item.id);
+        if (!saved) {
+          pendingRows.push(pendingPlacement(item, entries.length, frame.parentKey, frame.depth, headers.length + pendingRows.length));
+          continue;
+        }
+        entry = saved;
+      } else entry = item;
+      key = frame.depth === 0 ? entry.path : occurrenceKey(frame.parentKey, entry.path);
       if (seen.has(key)) continue;
       seen.add(key);
-      placement = { depth: frame.depth, parentPath: options.root, parentKey: frame.parentKey };
+      const physicalParent = toNativeSeparators(parentDir(entry.path), options.windows ? "\\" : "/");
+      placement = {
+        depth: frame.depth,
+        parentPath: paths.same(physicalParent, options.root) ? options.root : physicalParent,
+        parentKey: frame.parentKey,
+      };
     }
     if (key !== entry.path) repeated = true;
     entries.push(entry);
@@ -220,7 +242,16 @@ export function flattenPeekEntries(options: {
       const children = options.listing(entry.path);
       if (!children) continue;
       const level = levels(children, entry.path, projectionKey(entry.path), items => options.project(items, entry.path));
-      stack.push({ kind: "folder", level, offset: 0, parent: entry.path, parentKey: key === entry.path ? entry.path : key, depth: placement.depth + 1 });
+      const projected = lineage?.hasParent && level.entries.some(item => lineage.hasParent!(item.path))
+        ? level.entries.reduce<{ entries: FileEntry[]; keys: string[] }>((remaining, item, index) => {
+            if (!lineage.hasParent!(item.path)) {
+              remaining.entries.push(item);
+              remaining.keys.push(level.keys[index]);
+            }
+            return remaining;
+          }, { entries: [], keys: [] })
+        : level;
+      stack.push({ kind: "folder", level: projected, offset: 0, parent: entry.path, parentKey: key === entry.path ? entry.path : key, depth: placement.depth + 1 });
       continue;
     }
     const children = lineage?.children(entry.path);
@@ -232,7 +263,6 @@ export function flattenPeekEntries(options: {
     lineageOpen.add(entry.path);
     stack.push({ kind: "lineage", items: [...children.groups, ...children.direct, ...(children.pending ?? [])], offset: 0, parentKey: key, depth: placement.depth + 1 });
   }
-  for (const output of lineage?.pendingRoots ?? []) pendingRows.push(pendingPlacement(output, entries.length, options.root, 0, headers.length + pendingRows.length));
   return {
     root: options.root, entries, meta, expanded,
     ...(repeated ? { keys } : {}),

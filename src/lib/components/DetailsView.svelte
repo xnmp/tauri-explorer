@@ -306,7 +306,7 @@
           <span role="status">{row.message}</span>
         </div>
       {:else if row.kind === "lineage-pending"}
-        <PendingLineageOutput {explorer} {row} />
+        <PendingLineageOutput {explorer} {row} variant="details" groups={explorer.detailRows.groups} rowIndex={index} />
       {:else if row.kind === "lineage-group"}
         <LineageGroupRow {explorer} group={row.group} depth={row.depth} expanded={row.expanded} carets={explorer.peekCaretsShown}
           groups={explorer.detailRows.groups} rowIndex={index} />

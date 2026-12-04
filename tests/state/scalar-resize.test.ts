@@ -223,3 +223,22 @@ for (const replacement of ["dispose", "start"] as const) {
     expect(publications).toEqual(replacement === "dispose" ? [] : [[250, true]]);
   });
 }
+it("a panel shrunk below its preference starts the gesture from its rendered size (#2005)", () => {
+  const f = fixture();
+  f.setOptions({ min: 40, max: 800, default: 240, axis: "x", integer: true });
+  // Rendered at 100 though the preference is 240: the edge follows the pointer at once.
+  f.owner.start(400, 1, 100); f.owner.move(390); f.frames[0]();
+  expect(f.owner.value).toBe(90);
+  f.owner.finish();
+  expect(f.commits).toEqual([90]);
+  // Grabbing without moving never replaces the preference with the rendered size.
+  f.setSource(240);
+  f.owner.start(400, 1, 100); f.owner.finish();
+  expect(f.commits).toEqual([90]);
+  // A rendered size at or above the preference, or malformed, changes nothing.
+  for (const rendered of [240, 300, NaN, -5, Infinity]) {
+    f.owner.start(400, 1, rendered); f.owner.move(390); f.frames.at(-1)!();
+    expect(f.owner.value).toBe(230);
+    f.owner.cancel(); f.setSource(240);
+  }
+});

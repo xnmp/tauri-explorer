@@ -10,6 +10,7 @@
 <script lang="ts">
   import { dragState } from "$lib/state/drag.svelte";
   import { useInlinePanelWidth } from "$lib/composables/use-inline-panel-width.svelte";
+  import { MILLER_WIDTH } from "$lib/domain/inline-panels";
   import type { ReserveInlineWidth } from "$lib/state/pane-viewport.svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
   import { untrack, onMount } from "svelte";
@@ -159,11 +160,7 @@
   }
 
   // Resizable width
-  const resize = usePersistedPanelWidth("explorer-miller-width", {
-    min: 120,
-    max: 600,
-    default: 200,
-  });
+  const resize = usePersistedPanelWidth("explorer-miller-width", MILLER_WIDTH);
   useInlinePanelWidth(untrack(() => reserveInlineWidth), () => columns.length ? resize.value : 0);
 </script>
 
@@ -223,9 +220,11 @@
 {/if}
 
 <style>
+  /* Its width is a preference: in a narrow pane it shrinks, down to the
+     minimum ExplorerPane gives it (domain/inline-panels.ts, #2005). */
   .miller-columns {
     display: flex;
-    flex-shrink: 0;
+    flex-shrink: 1;
     overflow: hidden;
     position: relative;
     background: var(--miller-bg, var(--background-card-secondary));

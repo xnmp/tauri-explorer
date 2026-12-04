@@ -386,10 +386,12 @@
   background: var(--islands-surface);
 }
 
-/* The container keeps the islands' radius: it scrolls, so it clips, and a
-   square clip would leave the outer panes' shadows as a wedge outside their
-   rounded corners (#1944). */
+/* The split container does not clip: panes always fit it (#2005), and any
+   clip at its edges cut the islands' shadows off there, a colour step in the
+   gaps and a dark wedge at the corners (#1944, #2005). Like the sidebar's,
+   their shadows reach the window edge, which clips them. */
 :root[data-layout-base="floating-islands"] [data-region="panes"][data-split] {
+  overflow: visible;
   background: transparent;
   border: none;
   box-shadow: none;

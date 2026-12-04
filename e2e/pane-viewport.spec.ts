@@ -94,10 +94,11 @@ for (const { name, viewMode, classic } of ALL_VIEW_VARIANTS) {
   });
 }
 
-test("dense restored layout reveals focused files and preserves saved layout", async ({ page }, info) => {
-  await page.setViewportSize({ width: 640, height: 480 });
+test("a dense restored layout keeps focused files on screen and preserves the saved layout", async ({ page }, info) => {
+  // Below the 16 panes' minima (4 × 240 wide plus the sidebar): they shrink to fit (#2005).
+  await page.setViewportSize({ width: 1100, height: 900 });
   const saved = await restore(page);
-  const files = page.locator('.explorer-pane.active .entry-item[data-path="/home/user/Documents/notes.md"]');
+  const files = page.locator('.explorer-pane.active .entry-item[data-path="/home/user/Documents/project"]');
   await expect(files).toHaveCount(1);
   await expect(files).toBeInViewport();
   await files.click();
@@ -118,7 +119,8 @@ test("dense restored layout reveals focused files and preserves saved layout", a
 for (const viewMode of ["details", "list", "tiles"] as const) {
   test(`${viewMode} remains usable in a zoomed dense island workspace`, async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 640 });
-    await restore(page);
+    // Four panes at 150% are well below their minima: they shrink to fit (#2005).
+    await restore(page, 4);
     await page.evaluate(async mode => {
       const load = new Function("return Promise.all([import('/src/lib/state/window-tabs.svelte.ts'), import('/src/lib/state/settings.svelte.ts')])");
       const [{ windowTabsManager: manager }, { settingsStore }] = await load();
@@ -201,41 +203,6 @@ for (const zoomLevel of [80, 150]) {
   });
 }
 
-test("workspace scroll cancels a queued divider frame before it can change a saved ratio", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 500 });
-  await restore(page);
-  await focus(page, "viewport-0");
-  const divider = page.locator(".pane-tree .pane-split > .pane-divider").first();
-  const handle = (await divider.boundingBox())!;
-  // The tall root divider spans offscreen rows; press its visible top section.
-  const viewport = (await page.locator(".pane-container").boundingBox())!;
-  const y = Math.max(viewport.y, handle.y) + 40;
-  await page.mouse.move(handle.x + handle.width / 2, y);
-  await page.mouse.down();
-  await expect(page.locator(".pane-split.resizing")).toHaveCount(1);
-  await page.evaluate(() => {
-    const callbacks: FrameRequestCallback[] = [];
-    const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
-    Object.assign(window, { __viewportFrames: () => {
-      window.requestAnimationFrame = request; window.cancelAnimationFrame = cancel;
-      for (const callback of callbacks) callback(performance.now());
-    } });
-    window.requestAnimationFrame = callback => { callbacks.push(callback); return callbacks.length; };
-    window.cancelAnimationFrame = () => {};
-  });
-  await page.mouse.move(handle.x + 50, y);
-  await page.locator(".pane-container").evaluate(viewport => { viewport.scrollTop += 100; });
-  await expect(page.locator(".pane-split.resizing")).toHaveCount(0);
-  await page.evaluate(() => (window as unknown as { __viewportFrames(): void }).__viewportFrames());
-  await page.mouse.up();
-  await expect(divider).toHaveAttribute("aria-valuenow", "50");
-  const ratio = await page.evaluate(async () => {
-    const load = new Function("return import('/src/lib/state/window-tabs.svelte.ts')");
-    return (await load()).windowTabsManager.captureState().tabs[0].layout.ratio;
-  });
-  expect(ratio).toBe(0.5);
-});
-
 for (const { name, viewMode, classic } of ALL_VIEW_VARIANTS) {
   const sideways = viewMode === "list" && !classic;
   test(`${name} resizing preserves a cursor intentionally scrolled out of view`, async ({ page }) => {
@@ -264,7 +231,7 @@ for (const { name, viewMode, classic } of ALL_VIEW_VARIANTS) {
   });
 }
 
-// Reveal, directional focus and divider input all read the measured geometry,
+// Directional focus, dwindle and divider input read the measured geometry,
 // while CSS paints the panes (#1061). Once settled, the two must agree.
 for (const zoomLevel of [100, 130]) {
   for (const island of [false, true]) {
@@ -298,18 +265,18 @@ for (const zoomLevel of [100, 130]) {
         return { panes: elements.length, worst };
       });
       await expect.poll(async () => (await mismatch()).worst).toBeLessThanOrEqual(0.5);
-      // The dense layout overflows this window: geometry is the clamped canvas.
+      // The dense layout's minima exceed this window: its panes shrink to fit (#2005).
       expect((await mismatch()).panes).toBe(16);
-      expect(await page.locator(".pane-tree").evaluate(tree => tree.offsetWidth > tree.parentElement!.clientWidth)).toBe(true);
+      expect(await page.locator(".pane-tree").evaluate(tree => tree.offsetWidth <= tree.parentElement!.clientWidth
+        && tree.offsetHeight <= tree.parentElement!.clientHeight)).toBe(true);
     });
   }
 }
 
 /** For the 16-pane layout: the worst overflow of any split's children and
- * dividers past the split, and how far the canvas minimum is from four 240 × 200
- * panes plus three of the dividers CSS is painting, along each axis. A stale
- * divider in the minima shows as overflow when it is too narrow and as a
- * mismatched canvas minimum either way. */
+ * dividers past the split, and of any pane past the workspace. A stale divider
+ * width in the split minima shows as split overflow; minima that do not shrink
+ * to fit the window show as workspace overflow (#2005). */
 function splitOverflow() {
   let overflow = 0;
   for (const split of document.querySelectorAll<HTMLElement>(".pane-split")) {
@@ -318,11 +285,14 @@ function splitOverflow() {
     const children = [...split.children].reduce((sum, child) => sum + extent(child), 0);
     overflow = Math.max(overflow, children - extent(split));
   }
-  const tree = document.querySelector<HTMLElement>(".pane-tree")!;
-  const divider = parseFloat(getComputedStyle(tree).getPropertyValue("--pane-divider-size"));
-  const minimum = Math.max(Math.abs(parseFloat(tree.style.minWidth) - (4 * 240 + 3 * divider)),
-    Math.abs(parseFloat(tree.style.minHeight) - (4 * 200 + 3 * divider)));
-  return { island: document.documentElement.getAttribute("data-layout-base") === "floating-islands", overflow, minimum };
+  const workspace = document.querySelector<HTMLElement>(".pane-tree:not(.retained)")!.getBoundingClientRect();
+  let outside = 0;
+  for (const pane of document.querySelectorAll(".pane-tree:not(.retained) .explorer-pane")) {
+    const rect = pane.getBoundingClientRect();
+    outside = Math.max(outside, rect.right - workspace.right, rect.bottom - workspace.bottom,
+      workspace.left - rect.left, workspace.top - rect.top);
+  }
+  return { island: document.documentElement.getAttribute("data-layout-base") === "floating-islands", overflow, outside };
 }
 type OverflowSample = ReturnType<typeof splitOverflow>;
 
@@ -347,7 +317,7 @@ for (const zoomLevel of [100, 130]) {
     expect(samples.length).toBeGreaterThan(5);
     samples.forEach((sample, frame) => {
       expect(sample.overflow, `startup frame ${frame}`).toBeLessThanOrEqual(0.1);
-      expect(sample.minimum, `startup frame ${frame} canvas minimum`).toBe(0);
+      expect(sample.outside, `startup frame ${frame} workspace overflow`).toBeLessThanOrEqual(0.5);
     });
   });
 
@@ -369,54 +339,75 @@ for (const zoomLevel of [100, 130]) {
       expect(first, "sampled frames before the toggle").toBeGreaterThan(0);
       samples.forEach((sample, frame) => {
         expect(sample.overflow, `frame ${frame} (island ${island})`).toBeLessThanOrEqual(0.1);
-        expect(sample.minimum, `frame ${frame} (island ${island}) canvas minimum`).toBe(0);
+        expect(sample.outside, `frame ${frame} (island ${island}) workspace overflow`).toBeLessThanOrEqual(0.5);
       });
     }
   });
 }
 
-// #1983: in a layout that overflows the window, a pane activated by a pointer
-// press is already on screen under the pointer. Revealing it would scroll the
-// workspace and slide the clicked pane away. Keyboard focus still reveals.
-for (const target of ["entry", "background"] as const) {
-  test(`clicking a partly visible pane's ${target} does not scroll an overflowing workspace`, async ({ page }) => {
+// #2005: panes whose minima exceed the window shrink to fit it, like terminal
+// splits. The workspace never scrolls, so it shows no scrollbar, and under
+// Floating Islands it does not clip the islands' shadows at its edges.
+for (const layoutTheme of ["default", "floating-islands"] as const) {
+  test(`split panes shrink to fit a narrow window without a workspace scrollbar (${layoutTheme})`, async ({ page }) => {
     await page.setViewportSize({ width: 620, height: 600 });
+    await page.addInitScript(settings => localStorage.setItem("explorer-settings", JSON.stringify(settings)),
+      { layoutTheme, theme: "light", showSidebar: true });
     await restore(page, 3);
     const container = page.locator(".pane-container");
-    const scroll = () => container.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
-    const overflow = await container.evaluate(element => element.scrollWidth - element.clientWidth);
-    expect(overflow).toBeGreaterThan(40);
-    // The restored active pane is the right one: it was revealed.
-    await expect.poll(async () => (await scroll()).left).toBeGreaterThan(0);
-    const before = await scroll();
-
-    // The left column's top pane is cut off at the workspace's left edge.
-    const pane = page.locator('.explorer-pane[data-pane-id="viewport-0"]');
-    const box = (await pane.boundingBox())!;
     const port = (await container.boundingBox())!;
-    const visibleLeft = Math.max(box.x, port.x);
-    expect(visibleLeft).toBeGreaterThan(box.x + 10);
-    if (target === "entry") {
-      const entry = pane.locator('.entry-item[data-path="/home/user/Documents/notes.md"]');
-      const entryBox = (await entry.boundingBox())!;
-      const x = Math.max(entryBox.x, visibleLeft) + 8;
-      await page.mouse.click(Math.min(x, entryBox.x + entryBox.width - 4), entryBox.y + entryBox.height / 2);
-      await expect(entry).toHaveClass(/selected/);
-    } else {
-      await page.mouse.click(visibleLeft + 8, box.y + box.height - 12);
+    const widths: number[] = [];
+    for (const pane of await page.locator(".explorer-pane").all()) {
+      const box = (await pane.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(port.x - 0.5);
+      expect(box.x + box.width).toBeLessThanOrEqual(port.x + port.width + 0.5);
+      expect(box.y + box.height).toBeLessThanOrEqual(port.y + port.height + 0.5);
+      widths.push(box.width);
     }
+    // All three are below their 240px preference, so the window really is short.
+    expect(Math.max(...widths)).toBeLessThan(240);
+    expect(await container.evaluate(element => {
+      const style = getComputedStyle(element);
+      element.scrollLeft = 80;
+      const scrollable = element.scrollLeft > 0;
+      element.scrollLeft = 0;
+      return { x: style.overflowX, y: style.overflowY, scrollable };
+    })).toEqual(layoutTheme === "floating-islands"
+      ? { x: "visible", y: "visible", scrollable: false }
+      : { x: "clip", y: "clip", scrollable: false });
+    // Every pane is usable where it is.
+    const pane = page.locator('.explorer-pane[data-pane-id="viewport-0"]');
+    const entry = pane.locator('.entry-item[data-path="/home/user/Documents/notes.md"]');
+    // Its visible start: a Details row runs past a narrow pane.
+    await entry.click({ position: { x: 40, y: 8 } });
+    await expect(entry).toHaveClass(/selected/);
     await expect(pane).toHaveClass(/active/);
-    // Reveal runs a frame after activation; give it time to (not) happen.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.waitForTimeout(300);
-    expect(await scroll()).toEqual(before);
-    if (target === "entry") await page.screenshot({ path: "screenshots/fix/pane-click-reveal-scroll/clicked-pane-stays-put.png" });
-
-    // Keyboard activation of a cut-off pane still reveals it.
-    await page.keyboard.press("Alt+Quote");
-    await expect(page.locator('.explorer-pane[data-pane-id="viewport-2"]')).toHaveClass(/active/);
-    await page.keyboard.press("Alt+l");
-    await expect(pane).toHaveClass(/active/);
-    await expect.poll(async () => (await scroll()).left).toBe(0);
+    if (layoutTheme === "floating-islands") {
+      await page.screenshot({ path: "screenshots/fix/split-panes-shrink-to-fit/split-panes-fit.png" });
+    }
   });
 }
+
+// #2005: a lone pane's inline Miller columns used to widen its minimum, so a
+// narrow window scrolled the workspace sideways and cut the columns off at
+// its left edge. The columns now give way and the file list keeps its floor.
+test("a lone pane with Miller columns fits a narrow window without a workspace scrollbar", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 500 });
+  await page.addInitScript(() => localStorage.setItem("explorer-settings", JSON.stringify({
+    layoutTheme: "floating-islands", theme: "light", millerLayers: 2,
+  })));
+  await page.goto("/?path=/home/user/Documents/project&viewMode=tiles");
+  await page.locator(".entry-item").first().waitFor();
+  const container = page.locator(".pane-container");
+  const miller = page.locator(".miller-columns");
+  const list = page.locator(".file-list");
+  await expect(miller).toBeVisible();
+  const port = (await container.boundingBox())!;
+  const columns = (await miller.boundingBox())!, files = (await list.boundingBox())!;
+  expect(columns.x).toBeGreaterThanOrEqual(port.x - 0.5);
+  expect(files.x + files.width).toBeLessThanOrEqual(port.x + port.width + 0.5);
+  expect(files.width).toBeGreaterThan(100);
+  // The workspace cannot scroll (#2005); WebKit counts clipped overflow in scrollWidth.
+    expect(await container.evaluate(el => { el.scrollLeft = 80; el.scrollTop = 80; const moved = el.scrollLeft + el.scrollTop; el.scrollLeft = 0; el.scrollTop = 0; return moved; })).toBe(0);
+  await expect(page.locator(".miller-col").first()).toBeInViewport({ ratio: 1 });
+});

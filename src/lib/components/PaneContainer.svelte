@@ -5,20 +5,17 @@
   Issue: tauri-explorer-auj, tauri-explorer-ldfx (window-level tabs), #228
 -->
 <script lang="ts">
-  import { getAbortSignal, tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { layoutStore } from "$lib/state/layout.svelte";
-  import { resizeActivity } from "$lib/state/resize-activity.svelte";
-  import { createActivationReveal, revealPane } from "$lib/domain/pane-viewport";
   import { usePaneDividers } from "$lib/composables/use-pane-dividers.svelte";
   import PaneLayoutView from "./PaneLayoutView.svelte";
 
   // The git graph is no longer a tab kind — panes render it themselves
   // when their gitGraph flag is set (#272).
   const multiPane = $derived(windowTabsManager.dualPaneEnabled);
-  let viewport = $state<HTMLElement>();
-  // Preserve fractional CSS pixels under root zoom. Integer client dimensions
-  // can round the canvas past its scrollport and keep needless gutters alive.
+  // Preserve fractional CSS pixels under root zoom (#975): integer client
+  // dimensions round, and the measured geometry must match the CSS canvas.
   let contentRect = $state<DOMRectReadOnly>();
   const width = $derived(contentRect?.width ?? 0);
   const height = $derived(contentRect?.height ?? 0);
@@ -30,7 +27,7 @@
   $effect(() => {
     const measuredWidth = width, measuredHeight = height;
     untrack(dividers.cancel);
-    // Geometry feeds reveal, directional focus and divider input; the canvas
+    // Geometry feeds directional focus, dwindle and divider input; the canvas
     // itself is sized by CSS, so this deferral never shows a stale frame (#1061).
     // Commit outside ResizeObserver delivery so WebKit can finish the current layout.
     const frame = requestAnimationFrame(() => {
@@ -52,37 +49,12 @@
       || (owner && owner.dataset.paneId !== activePaneId))) focused.blur();
   });
   $effect(() => { geometry; dividers.reconcile(); });
-  const activationReveal = createActivationReveal();
-  function notePointerPress(event: PointerEvent): void {
-    const target = event.target instanceof Element ? event.target : null;
-    activationReveal.press(target?.closest<HTMLElement>(".explorer-pane")?.dataset.paneId ?? null);
-  }
-  $effect(() => {
-    if (dividers.activeId || resizeActivity.active) return;
-    const pane = geometry?.panes.get(windowTabsManager.activePaneId);
-    if (!viewport || !pane || width <= 0 || height <= 0) return;
-    if (!activationReveal.shouldReveal(windowTabsManager.activePaneId)) return;
-    const element = viewport;
-    const size = { width, height };
-    const inset = windowTabsManager.paneViewport.inlineWidth(windowTabsManager.activePaneId);
-    const signal = getAbortSignal();
-    // Inline-width leases can update the geometry before the descendant DOM
-    // grows. Wait for that commit or the browser clamps to the old scroll range.
-    void tick().then(() => {
-      if (signal.aborted) return;
-      const next = revealPane({ left: element.scrollLeft, top: element.scrollTop }, size, pane, inset);
-      element.scrollLeft = next.left;
-      element.scrollTop = next.top;
-    });
-  });
 </script>
 
-<svelte:window onblur={dividers.cancel}
-  onpointerdowncapture={notePointerPress} onkeydowncapture={(event) => activationReveal.key(event.key)} />
+<svelte:window onblur={dividers.cancel} />
 
 <div class="pane-container" data-region="panes" data-split={multiPane || undefined} class:multi-pane={multiPane}
-  bind:this={viewport} bind:contentRect
-  onscroll={dividers.cancel}
+  bind:contentRect
   style:--pane-divider-size={`${gap}px`}>
   <!-- Recently active tabs stay mounted but hidden, so switching back only
        toggles visibility instead of rebuilding the tree (#1173). Keyed by mount
@@ -90,12 +62,10 @@
        still retire. -->
   {#each windowTabsManager.retainedTabs as tab (windowTabsManager.tabInstance(tab))}
     {@const shown = windowTabsManager.tabInstance(tab) === instance}
-    {@const minimum = shown ? minima?.get(tab.layout.id) : undefined}
-    <!-- CSS fills the viewport in the same layout pass that changes it; only
-         minima come from script, so panes never paint at a stale size (#1061). -->
-    <div class="pane-tree" class:retained={!shown} inert={!shown}
-      style:min-width="{minimum?.width ?? 0}px"
-      style:min-height="{minimum?.height ?? 0}px">
+    <!-- CSS fills the viewport in the same layout pass that changes it, so
+         panes never paint at a stale size (#1061). Panes shrink to fit it:
+         the workspace never scrolls (#2005). -->
+    <div class="pane-tree" class:retained={!shown} inert={!shown}>
       <PaneLayoutView node={tab.layout} geometry={shown ? geometry : undefined}
         minima={shown ? minima : undefined} {dividers} {shown} />
     </div>
@@ -108,7 +78,10 @@
     display: flex;
     flex-direction: column;
     flex: 1;
-    overflow: auto;
+    /* Not a scroll container: panes always fit (#2005). Clip, not hidden, so
+       focus cannot scroll it either; a layout whose split panes cast shadows
+       past the container lets it overflow (layouts/floating-islands.css). */
+    overflow: clip;
     min-width: 0;
     min-height: 0;
     gap: 0;
@@ -118,9 +91,8 @@
     box-shadow: var(--layout-shadow, none);
   }
 
-  /* Fill the scrollport (stretched across, grown along); the inline minimum
-     makes it overflow and scroll only when the layout cannot fit. A zero basis
-     keeps tall listings from sizing the canvas by their content. */
+  /* Fill the container (stretched across, grown along). A zero basis keeps
+     tall listings from sizing the canvas by their content. */
   .pane-tree {
     display: flex;
     flex: 1 0 0;

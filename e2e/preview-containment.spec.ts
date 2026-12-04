@@ -245,7 +245,9 @@ async function selectEntry(page: Page, name: string): Promise<void> {
   let moved = await step(true);
   while ((await entry.count()) === 0 && moved) moved = await step(false);
   await entry.scrollIntoViewIfNeeded();
-  await entry.click();
+  // These cases test the preview, not hit testing in the pane: panes shrink
+  // to fit (#2005), and at 150% beside a dock they may leave no row exposed.
+  await entry.dispatchEvent("click");
   await expect(entry).toHaveClass(/selected/);
 }
 
@@ -617,7 +619,9 @@ for (const dock of DOCKS) {
           await page.evaluate((path) => {
             (window as unknown as { __mockControl?: MockControl }).__mockControl?.gitExternalModify?.(path);
           }, LONG_DIFF_PATH);
-          await page.locator('[data-section="changes"] .row', { hasText: "UserAccountServiceImplementation" }).click();
+          // As in selectEntry: in a pane this narrow (#2005) a row's hover
+          // actions cover all of it, so activate the row itself.
+          await page.locator('[data-section="changes"] .row', { hasText: "UserAccountServiceImplementation" }).dispatchEvent("click");
           await expectDiffRendered(page, "UserAccountServiceImplementation.java");
           await expect(pane(page).locator(".preview-info .info-value")).toHaveText(LONG_DIFF_PATH);
           await expectContained(page, "long-path diff", { fileLists: false });
@@ -630,7 +634,7 @@ for (const dock of DOCKS) {
         });
 
         await test.step("staged diff", async () => {
-          await page.locator('[data-section="staged"] .row', { hasText: "App.tsx" }).click();
+          await page.locator('[data-section="staged"] .row', { hasText: "App.tsx" }).dispatchEvent("click");
           await expectDiffRendered(page, "App.tsx");
           await expect(pane(page).locator(".diff-staged")).toBeVisible();
           await expectContained(page, "staged diff", { fileLists: false });

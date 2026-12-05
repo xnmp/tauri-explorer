@@ -21,8 +21,12 @@ pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec
     if n == 1 {
         let (path, is_dir) = &entries[0];
         let kind = if *is_dir { "folder" } else { "file" };
-        let name = paths::basename(path);
-        let title = if permanent { format!("Permanently delete {kind}?") } else { format!("Delete {kind}?") };
+        let name = crate::domain::wire::display(paths::basename(path));
+        let title = if permanent {
+            format!("Permanently delete {kind}?")
+        } else {
+            format!("Delete {kind}?")
+        };
         let mut body = vec![if permanent {
             format!("{name} will be permanently deleted. This cannot be undone.")
         } else {
@@ -37,7 +41,11 @@ pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec
         }
         (title, body, "Delete".into())
     } else {
-        let title = if permanent { format!("Permanently delete {n} items?") } else { format!("Delete {n} items?") };
+        let title = if permanent {
+            format!("Permanently delete {n} items?")
+        } else {
+            format!("Delete {n} items?")
+        };
         let mut body = vec![if permanent {
             format!("These {n} items will be permanently deleted. This cannot be undone.")
         } else {
@@ -47,7 +55,10 @@ pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec
             body.push("Folders and all their contents are included.".into());
         }
         for (path, _) in entries.iter().take(5) {
-            body.push(format!("\u{2022} {}", paths::basename(path)));
+            body.push(format!(
+                "\u{2022} {}",
+                crate::domain::wire::display(paths::basename(path))
+            ));
         }
         if n > 5 {
             body.push(format!("and {} more...", n - 5));
@@ -56,7 +67,13 @@ pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec
     }
 }
 
-pub fn confirm_delete(pane: WeakEntity<PaneView>, entries: Vec<(String, bool)>, permanent: bool, window: &mut Window, cx: &mut App) {
+pub fn confirm_delete(
+    pane: WeakEntity<PaneView>,
+    entries: Vec<(String, bool)>,
+    permanent: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (title, body, ok) = delete_texts(&entries, permanent);
     window.open_dialog(cx, move |dialog, _, _| {
         let pane = pane.clone();
@@ -64,10 +81,23 @@ pub fn confirm_delete(pane: WeakEntity<PaneView>, entries: Vec<(String, bool)>, 
         dialog
             .title(title.clone())
             .w(gpui_kit::px(420.))
-            .child(div().flex().flex_col().gap_1().children(body.iter().cloned().map(|l| div().child(l))))
-            .button_props(DialogButtonProps::default().ok_text(ok.clone()).ok_variant(ButtonVariant::Danger).cancel_text("Cancel").show_cancel(true))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(body.iter().cloned().map(|l| div().child(l))),
+            )
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text(ok.clone())
+                    .ok_variant(ButtonVariant::Danger)
+                    .cancel_text("Cancel")
+                    .show_cancel(true),
+            )
             .on_ok(move |_, _, cx| {
-                pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, cx)).ok();
+                pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, cx))
+                    .ok();
                 true
             })
     });
@@ -75,8 +105,21 @@ pub fn confirm_delete(pane: WeakEntity<PaneView>, entries: Vec<(String, bool)>, 
 
 /// Runs a planned transfer, prompting per conflict (Replace / Skip /
 /// Replace All / Skip All / Cancel), then reports back to the pane.
-pub fn run_transfer(pane: WeakEntity<PaneView>, items: Vec<PasteItem>, mode: TransferMode, dest: PathBuf, window: &mut Window, cx: &mut App) {
-    let run = Rc::new(RefCell::new(TransferRun { items, next: 0, sticky: None, created: Vec::new(), errors: Vec::new() }));
+pub fn run_transfer(
+    pane: WeakEntity<PaneView>,
+    items: Vec<PasteItem>,
+    mode: TransferMode,
+    dest: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let run = Rc::new(RefCell::new(TransferRun {
+        items,
+        next: 0,
+        sticky: None,
+        created: Vec::new(),
+        errors: Vec::new(),
+    }));
     step(pane, run, mode, dest, window, cx);
 }
 
@@ -88,7 +131,14 @@ struct TransferRun {
     errors: Vec<String>,
 }
 
-fn step(pane: WeakEntity<PaneView>, run: Rc<RefCell<TransferRun>>, mode: TransferMode, dest: PathBuf, window: &mut Window, cx: &mut App) {
+fn step(
+    pane: WeakEntity<PaneView>,
+    run: Rc<RefCell<TransferRun>>,
+    mode: TransferMode,
+    dest: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
     loop {
         let item = {
             let r = run.borrow();
@@ -99,10 +149,17 @@ fn step(pane: WeakEntity<PaneView>, run: Rc<RefCell<TransferRun>>, mode: Transfe
         };
         let sticky = run.borrow().sticky;
         if item.conflict && sticky.is_none() {
-            let remaining = run.borrow().items[run.borrow().next..].iter().filter(|i| i.conflict).count();
+            let remaining = run.borrow().items[run.borrow().next..]
+                .iter()
+                .filter(|i| i.conflict)
+                .count();
             return ask_conflict(pane, run, mode, dest, item, remaining, window, cx);
         }
-        let resolution = if item.conflict { sticky.unwrap_or(Resolution::Skip) } else { Resolution::Replace };
+        let resolution = if item.conflict {
+            sticky.unwrap_or(Resolution::Skip)
+        } else {
+            Resolution::Replace
+        };
         let mut r = run.borrow_mut();
         match fs_ops::execute(&item, mode, resolution) {
             Ok(Some(p)) => r.created.push(p),
@@ -113,14 +170,33 @@ fn step(pane: WeakEntity<PaneView>, run: Rc<RefCell<TransferRun>>, mode: Transfe
     }
     let (created, errors) = {
         let mut r = run.borrow_mut();
-        (std::mem::take(&mut r.created), std::mem::take(&mut r.errors))
+        (
+            std::mem::take(&mut r.created),
+            std::mem::take(&mut r.errors),
+        )
     };
-    pane.update(cx, |p, cx| p.finish_transfer(created, &dest, mode, errors, cx)).ok();
+    pane.update(cx, |p, cx| {
+        p.finish_transfer(created, &dest, mode, errors, cx)
+    })
+    .ok();
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ask_conflict(pane: WeakEntity<PaneView>, run: Rc<RefCell<TransferRun>>, mode: TransferMode, dest: PathBuf, item: PasteItem, remaining: usize, window: &mut Window, cx: &mut App) {
-    let name = item.target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+fn ask_conflict(
+    pane: WeakEntity<PaneView>,
+    run: Rc<RefCell<TransferRun>>,
+    mode: TransferMode,
+    dest: PathBuf,
+    item: PasteItem,
+    remaining: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = item
+        .target
+        .file_name()
+        .map(|n| n.display().to_string())
+        .unwrap_or_default();
     window.open_dialog(cx, move |dialog, _, _| {
         let choose = {
             let (pane, run, dest) = (pane.clone(), run.clone(), dest.clone());
@@ -164,11 +240,32 @@ fn ask_conflict(pane: WeakEntity<PaneView>, run: Rc<RefCell<TransferRun>>, mode:
             .child(div().child(format!("{name} already exists in this folder.")))
             .footer(
                 DialogFooter::new()
-                    .child(Button::new("conflict-replace").label("Replace").on_click(choose(Some(Resolution::Replace), false)))
-                    .child(Button::new("conflict-skip").label("Skip").on_click(choose(Some(Resolution::Skip), false)))
-                    .children(more.then(|| Button::new("conflict-replace-all").label(format!("Replace All ({remaining})")).on_click(choose(Some(Resolution::Replace), true))))
-                    .children(more.then(|| Button::new("conflict-skip-all").label(format!("Skip All ({remaining})")).on_click(choose(Some(Resolution::Skip), true))))
-                    .child(Button::new("conflict-cancel").label("Cancel").primary().on_click(choose(None, false))),
+                    .child(
+                        Button::new("conflict-replace")
+                            .label("Replace")
+                            .on_click(choose(Some(Resolution::Replace), false)),
+                    )
+                    .child(
+                        Button::new("conflict-skip")
+                            .label("Skip")
+                            .on_click(choose(Some(Resolution::Skip), false)),
+                    )
+                    .children(more.then(|| {
+                        Button::new("conflict-replace-all")
+                            .label(format!("Replace All ({remaining})"))
+                            .on_click(choose(Some(Resolution::Replace), true))
+                    }))
+                    .children(more.then(|| {
+                        Button::new("conflict-skip-all")
+                            .label(format!("Skip All ({remaining})"))
+                            .on_click(choose(Some(Resolution::Skip), true))
+                    }))
+                    .child(
+                        Button::new("conflict-cancel")
+                            .label("Cancel")
+                            .primary()
+                            .on_click(choose(None, false)),
+                    ),
             )
     });
 }

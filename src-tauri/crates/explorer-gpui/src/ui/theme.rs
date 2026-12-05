@@ -46,8 +46,19 @@ pub fn tokens_for(mode: StoreMode) -> ThemeTokens {
 
 pub fn apply(mode: StoreMode, zoom: u32, cx: &mut App) {
     let t = tokens_for(mode);
-    cx.set_global(Tokens { t, scale: zoom as f32 / 100.0 });
-    Theme::change(if t.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    cx.set_global(Tokens {
+        t,
+        scale: zoom as f32 / 100.0,
+    });
+    Theme::change(
+        if t.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
     // Overrides must follow `change`, which reloads the registered theme.
     Theme::update(cx, |theme| {
         let c = |v: Rgba| hsla(v);

@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::domain::naming::{check_new_name, copy_name};
+use crate::domain::wire;
 
 pub fn already_exists(path: &Path) -> String {
     format!("Path already exists: {}", path.display())
@@ -45,7 +46,11 @@ pub fn create_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
         return Err(msg);
     }
     let target = dir.join(name);
-    match fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
         Ok(_) => Ok(target),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(already_exists(&target)),
         Err(e) => Err(io_message(&e)),
@@ -58,7 +63,9 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, String> {
     if let Some(msg) = check_new_name(new_name) {
         return Err(msg);
     }
-    let parent = path.parent().ok_or_else(|| "Cannot rename the root".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Cannot rename the root".to_string())?;
     let target = parent.join(new_name);
     let case_only = path
         .file_name()
@@ -78,7 +85,11 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
 pub fn delete_permanently(paths: &[PathBuf]) -> Result<(), String> {
     for path in paths {
         let meta = fs::symlink_metadata(path).map_err(|e| io_message(&e))?;
-        let result = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        let result = if meta.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
         result.map_err(|e| io_message(&e))?;
     }
     Ok(())
@@ -108,32 +119,55 @@ pub enum Resolution {
 /// Plans a paste into `dest`. Copying an entry into its own directory takes
 /// a " - Copy" name instead of conflicting; moving into the same directory
 /// is a no-op and is dropped. A folder can never be pasted into itself.
-pub fn plan_paste(sources: &[PathBuf], dest: &Path, mode: TransferMode) -> Result<Vec<PasteItem>, String> {
+pub fn plan_paste(
+    sources: &[PathBuf],
+    dest: &Path,
+    mode: TransferMode,
+) -> Result<Vec<PasteItem>, String> {
     let mut items = Vec::with_capacity(sources.len());
     for source in sources {
-        let name = source.file_name().ok_or_else(|| format!("Invalid source: {}", source.display()))?;
+        let name = source
+            .file_name()
+            .ok_or_else(|| format!("Invalid source: {}", source.display()))?;
         if dest.starts_with(source) {
-            return Err(format!("Cannot paste a folder into itself: {}", source.display()));
+            return Err(format!(
+                "Cannot paste a folder into itself: {}",
+                source.display()
+            ));
         }
         let same_dir = source.parent() == Some(dest);
         if same_dir && mode == TransferMode::Move {
             continue;
         }
         let target = if same_dir {
-            let is_dir = fs::symlink_metadata(source).map(|m| m.is_dir()).unwrap_or(false);
-            let name = name.to_string_lossy();
-            dest.join(copy_name(&name, is_dir, |candidate| exists_no_follow(&dest.join(candidate))))
+            let is_dir = fs::symlink_metadata(source)
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            // Name arithmetic on the wire form keeps non-UTF-8 bytes intact.
+            let name = wire::name_to_wire(name);
+            let copy = copy_name(&name, is_dir, |candidate| {
+                exists_no_follow(&dest.join(wire::native_name(candidate)))
+            });
+            dest.join(wire::native_name(&copy))
         } else {
             dest.join(name)
         };
         let conflict = exists_no_follow(&target);
-        items.push(PasteItem { source: source.clone(), target, conflict });
+        items.push(PasteItem {
+            source: source.clone(),
+            target,
+            conflict,
+        });
     }
     Ok(items)
 }
 
 /// Performs one planned item; returns the created path, or `None` when skipped.
-pub fn execute(item: &PasteItem, mode: TransferMode, resolution: Resolution) -> Result<Option<PathBuf>, String> {
+pub fn execute(
+    item: &PasteItem,
+    mode: TransferMode,
+    resolution: Resolution,
+) -> Result<Option<PathBuf>, String> {
     if item.conflict {
         if resolution == Resolution::Skip {
             return Ok(None);
@@ -199,7 +233,9 @@ mod tests {
         assert!(made.is_dir());
         let err = create_dir(d.path(), "New folder").unwrap_err();
         assert_eq!(err, format!("Path already exists: {}", made.display()));
-        assert!(create_file(d.path(), "a/b").unwrap_err().starts_with("Name cannot contain path separators"));
+        assert!(create_file(d.path(), "a/b")
+            .unwrap_err()
+            .starts_with("Name cannot contain path separators"));
         assert!(create_file(d.path(), "x.txt").unwrap().is_file());
     }
 
@@ -208,7 +244,10 @@ mod tests {
         let d = tmp();
         let a = create_file(d.path(), "a.txt").unwrap();
         create_file(d.path(), "b.txt").unwrap();
-        assert_eq!(rename(&a, "b.txt").unwrap_err(), already_exists(&d.path().join("b.txt")));
+        assert_eq!(
+            rename(&a, "b.txt").unwrap_err(),
+            already_exists(&d.path().join("b.txt"))
+        );
         let renamed = rename(&a, "A.txt").unwrap();
         assert_eq!(renamed.file_name().unwrap(), "A.txt");
         assert!(renamed.exists());
@@ -223,18 +262,30 @@ mod tests {
         create_file(&sub, "inner").unwrap();
         create_file(dst.path(), "f.txt").unwrap();
 
-        let same = plan_paste(&[f.clone()], src.path(), TransferMode::Copy).unwrap();
+        let same = plan_paste(std::slice::from_ref(&f), src.path(), TransferMode::Copy).unwrap();
         assert_eq!(same[0].target, src.path().join("f - Copy.txt"));
         assert!(!same[0].conflict);
-        assert!(plan_paste(&[f.clone()], src.path(), TransferMode::Move).unwrap().is_empty());
+        assert!(
+            plan_paste(std::slice::from_ref(&f), src.path(), TransferMode::Move)
+                .unwrap()
+                .is_empty()
+        );
 
         let items = plan_paste(&[f.clone(), sub.clone()], dst.path(), TransferMode::Copy).unwrap();
         assert!(items[0].conflict && !items[1].conflict);
-        assert_eq!(execute(&items[0], TransferMode::Copy, Resolution::Skip).unwrap(), None);
+        assert_eq!(
+            execute(&items[0], TransferMode::Copy, Resolution::Skip).unwrap(),
+            None
+        );
         execute(&items[1], TransferMode::Copy, Resolution::Replace).unwrap();
         assert!(dst.path().join("sub/inner").is_file());
 
-        assert!(plan_paste(&[sub.clone()], &sub.join("deeper"), TransferMode::Copy).is_err());
+        assert!(plan_paste(
+            std::slice::from_ref(&sub),
+            &sub.join("deeper"),
+            TransferMode::Copy
+        )
+        .is_err());
     }
 
     #[test]
@@ -244,7 +295,7 @@ mod tests {
         let f = create_file(src.path(), "f.txt").unwrap();
         fs::write(&f, b"new").unwrap();
         fs::write(dst.path().join("f.txt"), b"old").unwrap();
-        let items = plan_paste(&[f.clone()], dst.path(), TransferMode::Move).unwrap();
+        let items = plan_paste(std::slice::from_ref(&f), dst.path(), TransferMode::Move).unwrap();
         execute(&items[0], TransferMode::Move, Resolution::Replace).unwrap();
         assert!(!f.exists());
         assert_eq!(fs::read(dst.path().join("f.txt")).unwrap(), b"new");
@@ -268,6 +319,9 @@ mod tests {
         let target = create_file(d.path(), "t").unwrap();
         std::os::unix::fs::symlink(&target, d.path().join("link")).unwrap();
         copy_tree(&d.path().join("link"), &d.path().join("link2")).unwrap();
-        assert!(fs::symlink_metadata(d.path().join("link2")).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(d.path().join("link2"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

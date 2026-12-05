@@ -29,9 +29,17 @@ pub fn init(store: AppState, cx: &mut App) {
 
 pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1200.), px(800.)),
+            cx,
+        ))),
         window_min_size: Some(size(px(480.), px(320.))),
-        titlebar: Some(TitlebarOptions { title: Some("Tauri Explorer".into()), appears_transparent: false, traffic_light_position: None }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Tauri Explorer".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }),
         app_id: Some("tauri-explorer-gpui".into()),
         ..Default::default()
     }
@@ -39,18 +47,22 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
 pub fn open_main_window(start: String, cx: &mut App) {
     let opts = window_options(cx);
-    if let Err(e) = gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| WorkspaceView::new(start, window, cx))) {
+    if let Err(e) = gpui_kit::open_window(opts, cx, move |window, cx| {
+        cx.new(|cx| WorkspaceView::new(start, window, cx))
+    }) {
         eprintln!("explorer-gpui: failed to open window: {e}");
     }
 }
 
 /// Entry point for the binary.
 pub fn run(start: Option<String>) {
-    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
-        let state = AppState::new(crate::model::store::Store::default_path());
-        let start = start.unwrap_or_else(|| state.home.clone());
-        init(state, cx);
-        open_main_window(start, cx);
-        cx.activate(true);
-    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            let state = AppState::new(crate::model::store::Store::default_path());
+            let start = start.unwrap_or_else(|| state.home.clone());
+            init(state, cx);
+            open_main_window(start, cx);
+            cx.activate(true);
+        });
 }

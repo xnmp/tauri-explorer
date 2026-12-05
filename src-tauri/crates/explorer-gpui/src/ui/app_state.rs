@@ -1,12 +1,16 @@
 //! Process-wide state shared by every window: the persisted store, the home
 //! directory and the internal file clipboard.
 
+use std::path::Path;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{App, Global};
 
 use crate::model::fs_ops::TransferMode;
 use crate::model::store::Store;
+use crate::model::watch::{DirWatcher, NotifyWatcher};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileClipboard {
@@ -19,6 +23,16 @@ pub struct AppState {
     store_path: Option<PathBuf>,
     pub home: String,
     pub clipboard: Option<FileClipboard>,
+    /// Directory change source; tests swap in `ManualWatcher`.
+    pub watcher: Rc<dyn DirWatcher>,
+    /// Opens a file with its default application; tests record instead.
+    pub launcher: Launcher,
+}
+
+pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+pub fn system_launcher() -> Launcher {
+    Arc::new(|path: &Path| opener::open(path).map_err(|e| e.to_string()))
 }
 
 impl Global for AppState {}
@@ -26,8 +40,17 @@ impl Global for AppState {}
 impl AppState {
     pub fn new(store_path: Option<PathBuf>) -> Self {
         let store = store_path.as_deref().map(Store::load).unwrap_or_default();
-        let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
-        Self { store, store_path, home, clipboard: None }
+        let home = dirs::home_dir()
+            .map(|h| crate::domain::wire::to_wire(&h))
+            .unwrap_or_else(|| "/".into());
+        Self {
+            store,
+            store_path,
+            home,
+            clipboard: None,
+            watcher: Rc::new(NotifyWatcher),
+            launcher: system_launcher(),
+        }
     }
 
     pub fn get(cx: &App) -> &AppState {

@@ -25,14 +25,24 @@ impl Rgba {
 
     /// `color-mix(in srgb, self p%, transparent)`.
     pub fn mix_transparent(self, percent: f32) -> Self {
-        Rgba(self.0, self.1, self.2, ((self.3 as f32) * percent / 100.0).round() as u8)
+        Rgba(
+            self.0,
+            self.1,
+            self.2,
+            ((self.3 as f32) * percent / 100.0).round() as u8,
+        )
     }
 
     /// Composites `self` over an opaque `base`.
     pub fn over(self, base: Rgba) -> Rgba {
         let a = self.3 as f32 / 255.0;
         let ch = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
-        Rgba(ch(self.0, base.0), ch(self.1, base.1), ch(self.2, base.2), 255)
+        Rgba(
+            ch(self.0, base.0),
+            ch(self.1, base.1),
+            ch(self.2, base.2),
+            255,
+        )
     }
 
     /// WCAG 2.1 relative luminance.
@@ -154,10 +164,18 @@ mod tests {
                 let bg = surface.over(t.background);
                 for (label, fg) in [("primary", t.text_primary), ("secondary", t.text_secondary)] {
                     let ratio = fg.contrast(bg);
-                    assert!(ratio >= 4.5, "{} {label} text on {surface:?}: {ratio:.2}", t.name);
+                    assert!(
+                        ratio >= 4.5,
+                        "{} {label} text on {surface:?}: {ratio:.2}",
+                        t.name
+                    );
                 }
             }
-            assert!(t.text_on_accent.contrast(t.accent) >= 4.5, "{} on-accent", t.name);
+            assert!(
+                t.text_on_accent.contrast(t.accent) >= 4.5,
+                "{} on-accent",
+                t.name
+            );
         }
     }
 }

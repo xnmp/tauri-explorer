@@ -2,7 +2,9 @@
 
 fn main() {
     let start = std::env::args().nth(1).map(|p| {
-        std::fs::canonicalize(&p).map(|c| c.to_string_lossy().into_owned()).unwrap_or(p)
+        std::fs::canonicalize(&p)
+            .map(|c| explorer_gpui::domain::wire::to_wire(&c))
+            .unwrap_or(p)
     });
     explorer_gpui::ui::run(start);
 }

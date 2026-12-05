@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
@@ -18,9 +18,10 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::format::{compact_relative_time, format_size};
-use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::naming::{self, RenameCheck};
+use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::ClickModifiers;
+use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::fs_ops;
 use crate::model::pane::{InlineEdit, LoadError, LoadRequest, PaneState};
@@ -155,7 +156,7 @@ pub struct PaneView {
     edit_input: Option<(Entity<InputState>, Subscription)>,
     pending_select: Vec<String>,
     load_task: Option<Task<()>>,
-    _watch: Option<(notify::RecommendedWatcher, Task<()>)>,
+    _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
     pointer_on_row: bool,
     yazi: bool,
 }
@@ -214,16 +215,23 @@ impl PaneView {
         let LoadRequest { ticket, path } = request;
         let scan_path = path.clone();
         let scan = cx.background_executor().spawn(async move {
-            OsVfs.scan_dir(&scan_path, &ScanOptions::default()).map(|(arena, _)| arena).map_err(load_error)
+            OsVfs
+                .scan_dir(&scan_path, &ScanOptions::default())
+                .map(|(arena, _)| arena)
+                .map_err(load_error)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = scan.await;
             this.update(cx, |this, cx| {
-                let entered = this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
+                let entered =
+                    this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
                     if !this.pending_select.is_empty() {
                         let wanted = std::mem::take(&mut this.pending_select);
-                        let listed: Vec<String> = wanted.into_iter().filter(|p| this.state.position_of(p).is_some()).collect();
+                        let listed: Vec<String> = wanted
+                            .into_iter()
+                            .filter(|p| this.state.position_of(p).is_some())
+                            .collect();
                         if !listed.is_empty() {
                             this.state.selection.select_paths(listed);
                             this.reveal_cursor();
@@ -242,19 +250,11 @@ impl PaneView {
     }
 
     fn watch(&mut self, path: &str, cx: &mut Context<Self>) {
-        use notify::Watcher as _;
         self._watch = None;
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if res.is_ok_and(|e| !e.kind.is_access()) {
-                let _ = tx.unbounded_send(());
-            }
-        }) else {
+        let watcher = AppState::get(cx).watcher.clone();
+        let Some((guard, mut rx)) = watcher.watch(&native(path)) else {
             return;
         };
-        if watcher.watch(Path::new(path), notify::RecursiveMode::NonRecursive).is_err() {
-            return;
-        }
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
                 // Coalesce a burst of events into one rescan.
@@ -265,7 +265,7 @@ impl PaneView {
                 }
             }
         });
-        self._watch = Some((watcher, task));
+        self._watch = Some((guard, task));
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -310,7 +310,9 @@ impl PaneView {
     // ── Opening ───────────────────────────────────────────────────────────
 
     fn open_position(&mut self, pos: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.state.row(pos) else { return };
+        let Some(row) = self.state.row(pos) else {
+            return;
+        };
         let (path, is_dir) = (row.path_wire(), row.is_dir());
         if is_dir {
             self.navigate(&path, cx);
@@ -319,23 +321,35 @@ impl PaneView {
         }
     }
 
-    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+    pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         let now = AppState::now_ms();
         AppState::update_store(cx, |s| s.record_access(&path, now));
+        let launch = AppState::get(cx).launcher.clone();
         let task = cx.background_executor().spawn({
             let path = path.clone();
-            async move { opener::open(&path).map_err(|e| e.to_string()) }
+            async move { launch(&native(&path)) }
         });
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
-                this.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, format!("Failed to open: {e}")))).ok();
+                this.update(cx, |_, cx| {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Error,
+                        format!("Failed to open: {e}"),
+                    ))
+                })
+                .ok();
             }
         })
         .detach();
     }
 
     pub fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let first = self.state.selection.ordered(&self.state.rows()).into_iter().next();
+        let first = self
+            .state
+            .selection
+            .ordered(&self.state.rows())
+            .into_iter()
+            .next();
         if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
             self.open_position(pos, cx);
         }
@@ -374,7 +388,11 @@ impl PaneView {
             CopyToOtherPane | MoveToOtherPane => {
                 let paths = self.selected_paths();
                 if !paths.is_empty() {
-                    let mode = if id == CopyToOtherPane { fs_ops::TransferMode::Copy } else { fs_ops::TransferMode::Move };
+                    let mode = if id == CopyToOtherPane {
+                        fs_ops::TransferMode::Copy
+                    } else {
+                        fs_ops::TransferMode::Move
+                    };
                     cx.emit(PaneEvent::TransferToOther(paths, mode));
                 }
             }
@@ -412,14 +430,21 @@ impl PaneView {
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
-        self.state.selection.ordered(&self.state.rows()).into_iter().map(PathBuf::from).collect()
+        self.state
+            .selection
+            .ordered(&self.state.rows())
+            .iter()
+            .map(|p| native(p))
+            .collect()
     }
 
     fn reveal_cursor(&mut self) {
         if let Some(c) = self.state.cursor() {
             match self.state.view {
                 ViewMode::Details => self.rows_scroll.scroll_to_item(c, ScrollStrategy::Nearest),
-                ViewMode::Tiles => self.rows_scroll.scroll_to_item(c / self.tile_columns().max(1), ScrollStrategy::Nearest),
+                ViewMode::Tiles => self
+                    .rows_scroll
+                    .scroll_to_item(c / self.tile_columns().max(1), ScrollStrategy::Nearest),
                 ViewMode::List => self.reveal_flow_column(c),
             }
         }
@@ -433,51 +458,102 @@ impl PaneView {
             return;
         }
         let label = if paths.len() == 1 {
-            paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            paths[0]
+                .file_name()
+                .map(|n| n.display().to_string())
+                .unwrap_or_default()
         } else {
             format!("{} items", paths.len())
         };
-        let text = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        let text = paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let mode = if cut { fs_ops::TransferMode::Move } else { fs_ops::TransferMode::Copy };
-        cx.global_mut::<AppState>().clipboard = Some(crate::ui::app_state::FileClipboard { paths, mode });
-        cx.emit(PaneEvent::Toast(ToastKind::Info, format!("{}: {label}", if cut { "Cut" } else { "Copied" })));
+        let mode = if cut {
+            fs_ops::TransferMode::Move
+        } else {
+            fs_ops::TransferMode::Copy
+        };
+        cx.global_mut::<AppState>().clipboard =
+            Some(crate::ui::app_state::FileClipboard { paths, mode });
+        cx.emit(PaneEvent::Toast(
+            ToastKind::Info,
+            format!("{}: {label}", if cut { "Cut" } else { "Copied" }),
+        ));
     }
 
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(clip) = AppState::get(cx).clipboard.clone() else { return };
-        let dest = PathBuf::from(self.state.path());
+        let Some(clip) = AppState::get(cx).clipboard.clone() else {
+            return;
+        };
+        let dest = native(self.state.path());
         self.transfer(clip.paths, dest, clip.mode, window, cx);
     }
 
     /// Copies or moves `sources` into `dest`, asking per conflict.
-    pub fn transfer(&mut self, sources: Vec<PathBuf>, dest: PathBuf, mode: fs_ops::TransferMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn transfer(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        mode: fs_ops::TransferMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let items = match fs_ops::plan_paste(&sources, &dest, mode) {
             Ok(items) => items,
             Err(e) => return cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
         };
-        crate::ui::dialogs::run_transfer(cx.entity().downgrade(), items, mode, dest, window, cx);
+        // The runner calls back into this pane (finish_transfer), so it must
+        // start after the current update of this entity has returned.
+        let pane = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            crate::ui::dialogs::run_transfer(pane, items, mode, dest, window, cx)
+        });
     }
 
     /// Called by the transfer runner when it finishes.
-    pub fn finish_transfer(&mut self, created: Vec<PathBuf>, dest: &Path, mode: fs_ops::TransferMode, errors: Vec<String>, cx: &mut Context<Self>) {
+    pub fn finish_transfer(
+        &mut self,
+        created: Vec<PathBuf>,
+        dest: &Path,
+        mode: fs_ops::TransferMode,
+        errors: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         if mode == fs_ops::TransferMode::Move && errors.is_empty() {
             let clip = &mut cx.global_mut::<AppState>().clipboard;
-            if clip.as_ref().is_some_and(|c| c.mode == fs_ops::TransferMode::Move) {
+            if clip
+                .as_ref()
+                .is_some_and(|c| c.mode == fs_ops::TransferMode::Move)
+            {
                 *clip = None;
             }
         }
-        if dest == Path::new(self.state.path()) {
-            self.pending_select = created.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        if dest == native(self.state.path()) {
+            self.pending_select = created.iter().map(|p| wire::to_wire(p)).collect();
             self.refresh(cx);
         }
         if let Some(e) = errors.first() {
             cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
         } else if !created.is_empty() {
-            let verb = if mode == fs_ops::TransferMode::Copy { "Copied" } else { "Moved" };
+            let verb = if mode == fs_ops::TransferMode::Copy {
+                "Copied"
+            } else {
+                "Moved"
+            };
             let n = created.len();
-            let dest_name = paths::basename(&dest.to_string_lossy()).to_string();
-            cx.emit(PaneEvent::Toast(ToastKind::Info, format!("{verb} {n} item{} to {dest_name}", if n == 1 { "" } else { "s" })));
+            let dest_name = dest
+                .file_name()
+                .map_or_else(|| dest.display().to_string(), |n| n.display().to_string());
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                format!(
+                    "{verb} {n} item{} to {dest_name}",
+                    if n == 1 { "" } else { "s" }
+                ),
+            ));
         }
     }
 
@@ -488,31 +564,56 @@ impl PaneView {
         }
         let confirm = permanent || AppState::get(cx).store.settings.confirm_delete;
         if confirm {
-            crate::ui::dialogs::confirm_delete(cx.entity().downgrade(), entries, permanent, window, cx);
+            crate::ui::dialogs::confirm_delete(
+                cx.entity().downgrade(),
+                entries,
+                permanent,
+                window,
+                cx,
+            );
         } else {
             self.delete(entries, permanent, cx);
         }
     }
 
-    pub fn delete(&mut self, entries: Vec<(String, bool)>, permanent: bool, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = entries.iter().map(|(p, _)| PathBuf::from(p)).collect();
+    pub fn delete(
+        &mut self,
+        entries: Vec<(String, bool)>,
+        permanent: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<PathBuf> = entries.iter().map(|(p, _)| native(p)).collect();
         let label = if entries.len() == 1 {
-            paths::basename(&entries[0].0).to_string()
+            wire::display(paths::basename(&entries[0].0))
         } else {
             format!("{} items", entries.len())
         };
         let job = cx.background_executor().spawn(async move {
-            if permanent { fs_ops::delete_permanently(&paths) } else { fs_ops::trash(&paths) }
+            if permanent {
+                fs_ops::delete_permanently(&paths)
+            } else {
+                fs_ops::trash(&paths)
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        let verb = if permanent { "Deleted" } else { "Moved to trash" };
-                        cx.emit(PaneEvent::Toast(ToastKind::Success, format!("{verb}: {label}")));
+                        let verb = if permanent {
+                            "Deleted"
+                        } else {
+                            "Moved to trash"
+                        };
+                        cx.emit(PaneEvent::Toast(
+                            ToastKind::Success,
+                            format!("{verb}: {label}"),
+                        ));
                     }
-                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, format!("Delete failed: {e}"))),
+                    Err(e) => cx.emit(PaneEvent::Toast(
+                        ToastKind::Error,
+                        format!("Delete failed: {e}"),
+                    )),
                 }
                 this.refresh(cx);
             })
@@ -524,12 +625,29 @@ impl PaneView {
     // ── Inline rename / create ────────────────────────────────────────────
 
     fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.state.selection.ordered(&self.state.rows()).into_iter().next();
+        let first = self
+            .state
+            .selection
+            .ordered(&self.state.rows())
+            .into_iter()
+            .next();
         let Some(path) = first else { return };
-        let Some(row) = self.state.position_of(&path).and_then(|p| self.state.row(p)) else { return };
-        let (name, is_dir) = (row.name_wire().into_owned(), row.is_dir());
+        let Some(row) = self
+            .state
+            .position_of(&path)
+            .and_then(|p| self.state.row(p))
+        else {
+            return;
+        };
+        // The editor edits display text; the typed name is literal UTF-8.
+        let (name, is_dir) = (wire::display(&row.name_wire()), row.is_dir());
         let range = naming::rename_selection(&name, is_dir);
-        self.state.edit = Some(InlineEdit::Rename { path, original: name.clone(), is_dir, error: None });
+        self.state.edit = Some(InlineEdit::Rename {
+            path,
+            original: name.clone(),
+            is_dir,
+            error: None,
+        });
         self.open_editor(name, range, window, cx);
         self.reveal_cursor();
     }
@@ -538,27 +656,44 @@ impl PaneView {
         let base = if is_dir { "New folder" } else { "New File" };
         let state = &self.state;
         let taken = |candidate: &str| {
-            (0..state.len()).any(|i| state.row(i).is_some_and(|r| r.is_dir() == is_dir && r.name_wire().eq_ignore_ascii_case(candidate)))
+            (0..state.len()).any(|i| {
+                state.row(i).is_some_and(|r| {
+                    r.is_dir() == is_dir && r.name_wire().eq_ignore_ascii_case(candidate)
+                })
+            })
         };
         let name = naming::next_new_name(base, taken);
         let len = name.len();
-        self.state.edit = Some(InlineEdit::Create { is_dir, error: None });
+        self.state.edit = Some(InlineEdit::Create {
+            is_dir,
+            error: None,
+        });
         self.open_editor(name, 0..len, window, cx);
         self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
-    fn open_editor(&mut self, value: String, select: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_editor(
+        &mut self,
+        value: String,
+        select: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         input.update(cx, |st, cx| {
             st.focus(window, cx);
             st.set_selected_range(select, cx);
         });
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
-            // Blur commits a changed, non-empty draft; otherwise cancels.
-            InputEvent::Blur => this.commit_edit_on_blur(window, cx),
-            _ => {}
-        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
+                // Blur commits a changed, non-empty draft; otherwise cancels.
+                InputEvent::Blur => this.commit_edit_on_blur(window, cx),
+                _ => {}
+            },
+        );
         self.edit_input = Some((input, sub));
         cx.notify();
     }
@@ -575,13 +710,36 @@ impl PaneView {
     }
 
     fn draft(&self, cx: &App) -> String {
-        self.edit_input.as_ref().map(|(i, _)| i.read(cx).value().to_string()).unwrap_or_default()
+        self.edit_input
+            .as_ref()
+            .map(|(i, _)| i.read(cx).value().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The inline rename/create field, shared by all three views. Input's
+    /// Enter and Escape actions propagate after the input handles them; they
+    /// stop here so the list's OpenSelected / ClearSelection bindings never
+    /// see them (bindings dispatch before key listeners). Enter commits via
+    /// the input's PressEnter event.
+    fn editor(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
+                    this.cancel_edit_and_refocus(window, cx);
+                }),
+            )
+            .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+            .child(Input::new(input).small().cleanable(false))
+            .into_any_element()
     }
 
     fn commit_edit_on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft(cx);
         let changed = match &self.state.edit {
-            Some(InlineEdit::Rename { original, .. }) => draft.trim() != original && !draft.trim().is_empty(),
+            Some(InlineEdit::Rename { original, .. }) => {
+                draft.trim() != original && !draft.trim().is_empty()
+            }
             Some(InlineEdit::Create { .. }) => !draft.trim().is_empty(),
             None => return,
         };
@@ -595,14 +753,16 @@ impl PaneView {
 
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft(cx);
-        let dir = PathBuf::from(self.state.path());
+        let dir = native(self.state.path());
         let outcome = match self.state.edit.clone() {
             None => return,
-            Some(InlineEdit::Rename { path, original, .. }) => match naming::check_rename(&original, &draft) {
-                RenameCheck::Unchanged => Ok(None),
-                RenameCheck::Invalid(msg) => Err(msg),
-                RenameCheck::Commit(name) => fs_ops::rename(Path::new(&path), &name).map(Some),
-            },
+            Some(InlineEdit::Rename { path, original, .. }) => {
+                match naming::check_rename(&original, &draft) {
+                    RenameCheck::Unchanged => Ok(None),
+                    RenameCheck::Invalid(msg) => Err(msg),
+                    RenameCheck::Commit(name) => fs_ops::rename(&native(&path), &name).map(Some),
+                }
+            }
             Some(InlineEdit::Create { is_dir, .. }) => {
                 let name = draft.trim();
                 if name.is_empty() {
@@ -618,7 +778,7 @@ impl PaneView {
             Ok(created) => {
                 self.cancel_edit();
                 if let Some(path) = created {
-                    let path = path.to_string_lossy().into_owned();
+                    let path = wire::to_wire(&path);
                     self.state.selection.select_only(path.clone());
                     self.pending_select = vec![path];
                     self.refresh(cx);
@@ -639,7 +799,13 @@ impl PaneView {
 
     // ── Pointer ───────────────────────────────────────────────────────────
 
-    fn row_mouse_down(&mut self, pos: usize, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn row_mouse_down(
+        &mut self,
+        pos: usize,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pointer_on_row = true;
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
@@ -653,7 +819,10 @@ impl PaneView {
                 }
             }
             _ => {
-                let mods = ClickModifiers { toggle: e.modifiers.control || e.modifiers.platform, range: e.modifiers.shift };
+                let mods = ClickModifiers {
+                    toggle: e.modifiers.control || e.modifiers.platform,
+                    range: e.modifiers.shift,
+                };
                 if e.click_count >= 2 && !mods.toggle && !mods.range {
                     self.state.selection = sel;
                     self.open_position(pos, cx);
@@ -670,7 +839,12 @@ impl PaneView {
         cx.notify();
     }
 
-    fn background_mouse_down(&mut self, _e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn background_mouse_down(
+        &mut self,
+        _e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let on_row = std::mem::take(&mut self.pointer_on_row);
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
@@ -683,8 +857,17 @@ impl PaneView {
     // ── Keyboard ──────────────────────────────────────────────────────────
 
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Keys bubbling up from a child (the inline rename/create editor)
+        // belong to that child: no type-ahead, no list navigation.
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let ks = &e.keystroke;
-        let mods = NavModifiers { ctrl: ks.modifiers.control || ks.modifiers.platform, shift: ks.modifiers.shift, alt: ks.modifiers.alt };
+        let mods = NavModifiers {
+            ctrl: ks.modifiers.control || ks.modifiers.platform,
+            shift: ks.modifiers.shift,
+            alt: ks.modifiers.alt,
+        };
         let key = match ks.key.as_str() {
             "up" => Some(NavKey::Up),
             "down" => Some(NavKey::Down),
@@ -715,18 +898,22 @@ impl PaneView {
                 _ => None,
             }
         }) {
-            if self.state.type_ahead(ch, Instant::now()).is_some() {
+            if self
+                .state
+                .type_ahead(ch, cx.background_executor().now())
+                .is_some()
+            {
                 self.reveal_cursor();
                 cx.notify();
             }
             cx.stop_propagation();
         }
-        let _ = window;
     }
 
     fn handle_nav(&mut self, key: NavKey, mods: NavModifiers, cx: &mut Context<Self>) -> bool {
         let count = self.state.len();
-        let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty() {
+        let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty()
+        {
             self.state.cursor()
         } else {
             None
@@ -734,13 +921,34 @@ impl PaneView {
         let outcome = match self.state.view {
             ViewMode::List => {
                 let rows = self.flow_rows();
-                let page = (self.viewport.get().width.to_f64() as f32 / Tokens::get(cx).px(LIST_COLUMN + LIST_GAP).to_f64() as f32).floor().max(1.0) as usize;
-                navigation::resolve_column_flow_move(key, mods, count, rows, page, cursor).map(NavOutcome::Focus)
+                let page = (self.viewport.get().width.to_f64() as f32
+                    / Tokens::get(cx).px(LIST_COLUMN + LIST_GAP).to_f64() as f32)
+                    .floor()
+                    .max(1.0) as usize;
+                navigation::resolve_column_flow_move(key, mods, count, rows, page, cursor)
+                    .map(NavOutcome::Focus)
             }
             view => {
-                let columns = if view == ViewMode::Tiles { self.tile_columns() } else { 1 };
-                let cursor_is_dir = cursor.and_then(|c| self.state.row(c)).is_some_and(|r| r.is_dir());
-                navigation::resolve_nav(key, mods, NavLayout { view, columns, count, cursor, yazi: self.yazi, cursor_is_dir })
+                let columns = if view == ViewMode::Tiles {
+                    self.tile_columns()
+                } else {
+                    1
+                };
+                let cursor_is_dir = cursor
+                    .and_then(|c| self.state.row(c))
+                    .is_some_and(|r| r.is_dir());
+                navigation::resolve_nav(
+                    key,
+                    mods,
+                    NavLayout {
+                        view,
+                        columns,
+                        count,
+                        cursor,
+                        yazi: self.yazi,
+                        cursor_is_dir,
+                    },
+                )
             }
         };
         match outcome {
@@ -790,33 +998,49 @@ impl PaneView {
         } else {
             return;
         };
-        self.flow_scroll.set_offset(point(px(-target.max(0.0)), px(0.)));
+        self.flow_scroll
+            .set_offset(point(px(-target.max(0.0)), px(0.)));
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────
 
     fn entry_texts(&self, pos: usize, now_ms: i64) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
-        let name = row.name_wire().into_owned();
+        let name = wire::display(&row.name_wire());
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
         Some(RowTexts {
             path: row.path_wire(),
-            date: modified.map(|s| compact_relative_time(now_ms - s * 1000)).unwrap_or_default(),
-            date_title: modified.map(explorer_core::format_local_iso).unwrap_or_default(),
+            date: modified
+                .map(|s| compact_relative_time(now_ms - s * 1000))
+                .unwrap_or_default(),
+            date_title: modified
+                .map(explorer_core::format_local_iso)
+                .unwrap_or_default(),
             kind: file_types::type_label(&name, is_dir),
-            size: if is_dir { "\u{2014}".into() } else { format_size(row.size()) },
+            size: if is_dir {
+                "\u{2014}".into()
+            } else {
+                format_size(row.size())
+            },
             hidden: explorer_core::is_hidden_name(row.name_bytes()),
             empty_dir: is_dir && row.is_empty() == Some(true),
             is_dir,
             is_git: row.is_git_repo(),
             is_symlink: row.is_symlink(),
-            symlink_target: row.symlink_target().map(str::to_string),
+            symlink_target: row.symlink_target().map(wire::display),
             name,
         })
     }
 
-    fn name_cell(&self, texts: &RowTexts, editing: bool, tk: &Tokens, icon: f32) -> AnyElement {
+    fn name_cell(
+        &self,
+        texts: &RowTexts,
+        editing: bool,
+        tk: &Tokens,
+        icon: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let secondary = texts.hidden || texts.empty_dir;
         let mut cell = div()
             .flex()
@@ -824,18 +1048,40 @@ impl PaneView {
             .gap(tk.px(10.))
             .min_w_0()
             .overflow_hidden()
-            .child(div().flex_none().opacity(if secondary { 0.55 } else { 1.0 }).child(entry_icon(tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, icon)));
+            .child(
+                div()
+                    .flex_none()
+                    .opacity(if secondary { 0.55 } else { 1.0 })
+                    .child(entry_icon(
+                        tk,
+                        &texts.name,
+                        texts.is_dir,
+                        texts.is_git,
+                        texts.is_symlink,
+                        icon,
+                    )),
+            );
         if editing {
             if let Some((input, _)) = &self.edit_input {
-                let error = self.state.edit.as_ref().and_then(|e| e.error()).map(str::to_string);
+                let error = self
+                    .state
+                    .edit
+                    .as_ref()
+                    .and_then(|e| e.error())
+                    .map(str::to_string);
                 cell = cell.child(
                     div()
                         .flex_1()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(Input::new(input).small().cleanable(false))
-                        .children(error.map(|e| div().text_size(tk.px(11.)).text_color(tk.c(|t| t.critical)).child(e))),
+                        .child(self.editor(input, cx))
+                        .children(error.map(|e| {
+                            div()
+                                .text_size(tk.px(11.))
+                                .text_color(tk.c(|t| t.critical))
+                                .child(e)
+                        })),
                 );
                 return cell.into_any_element();
             }
@@ -846,33 +1092,70 @@ impl PaneView {
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .text_color(if secondary { tk.c(|t| t.text_secondary) } else { tk.c(|t| t.text_primary) })
+                .text_color(if secondary {
+                    tk.c(|t| t.text_secondary)
+                } else {
+                    tk.c(|t| t.text_primary)
+                })
                 .child(texts.name.clone()),
         );
         if texts.is_symlink && !texts.is_dir {
-            let tip: SharedString = texts.symlink_target.as_ref().map_or("Symbolic link".into(), |t| format!("Link to {t}").into());
+            let tip: SharedString = texts
+                .symlink_target
+                .as_ref()
+                .map_or("Symbolic link".into(), |t| format!("Link to {t}").into());
             cell = cell.child(
                 div()
                     .id(SharedString::from(format!("link-{}", texts.path)))
                     .flex_none()
                     .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                    .child(Icon::new(IconName::Link).with_size(tk.px(10.)).text_color(tk.c(|t| t.text_secondary))),
+                    .child(
+                        Icon::new(IconName::Link)
+                            .with_size(tk.px(10.))
+                            .text_color(tk.c(|t| t.text_secondary)),
+                    ),
             );
         }
         cell.into_any_element()
     }
 
-    fn row_shell(&self, pos: usize, selected: bool, tk: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn row_shell(
+        &self,
+        pos: usize,
+        selected: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
         let path = self.state.path_at(pos);
-        let drag_paths = if selected { self.selected_paths() } else { vec![PathBuf::from(&path)] };
-        let ghost = if drag_paths.len() == 1 { paths::basename(&path).to_string() } else { format!("{} items", drag_paths.len()) };
+        let drag_paths = if selected {
+            self.selected_paths()
+        } else {
+            vec![native(&path)]
+        };
+        let ghost = if drag_paths.len() == 1 {
+            wire::display(paths::basename(&path))
+        } else {
+            format!("{} items", drag_paths.len())
+        };
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
         let mut el = div()
             .id(SharedString::from(format!("entry-{path}")))
-            .debug_selector(move || format!("entry:{path}"))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, w, cx| this.row_mouse_down(pos, e, w, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, w, cx| this.row_mouse_down(pos, e, w, cx)))
-            .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| cx.new(|_| DragGhost(ghost.clone())))
+            .test_support()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.row_mouse_down(pos, e, w, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.row_mouse_down(pos, e, w, cx)
+                }),
+            )
+            .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| {
+                cx.new(|_| DragGhost(ghost.clone()))
+            })
             .external_drag_payload::<EntryDrag>(|d, _, _| {
                 let files = d.0.iter().map(|p| (p.clone(), p.is_dir()));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
@@ -880,10 +1163,13 @@ impl PaneView {
         if is_dir {
             let target = self.state.path_at(pos);
             el = el
-                .drag_over::<EntryDrag>(|s, _, _, cx| s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0))))
+                .drag_over::<EntryDrag>(|s, _, _, cx| {
+                    s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+                })
                 .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
-                    let dest = PathBuf::from(&target);
-                    let sources: Vec<PathBuf> = d.0.iter().filter(|p| **p != dest).cloned().collect();
+                    let dest = native(&target);
+                    let sources: Vec<PathBuf> =
+                        d.0.iter().filter(|p| **p != dest).cloned().collect();
                     if !sources.is_empty() {
                         this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
                     }
@@ -892,14 +1178,24 @@ impl PaneView {
         let hover = tk.c(|t| t.hover);
         let pressed = tk.c(|t| t.pressed);
         el = if selected {
-            el.bg(tk.c(|t| t.selection())).border_l(px(3.)).border_color(tk.c(|t| t.accent)).hover(move |s| s.bg(pressed))
+            el.bg(tk.c(|t| t.selection()))
+                .border_l(px(3.))
+                .border_color(tk.c(|t| t.accent))
+                .hover(move |s| s.bg(pressed))
         } else {
-            el.border_l(px(3.)).border_color(transparent_black()).hover(move |s| s.bg(hover))
+            el.border_l(px(3.))
+                .border_color(transparent_black())
+                .hover(move |s| s.bg(hover))
         };
         el
     }
 
-    fn render_details_rows(&mut self, range: std::ops::Range<usize>, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_details_rows(
+        &mut self,
+        range: std::ops::Range<usize>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
         let now_ms = AppState::now_ms();
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
@@ -925,7 +1221,7 @@ impl PaneView {
                     .rounded_r(px(8.))
                     .when(focused_cursor && !selected, |s| s.border_1().border_color(tk.c(|t| t.accent.mix_transparent(50.0))))
                     .text_size(tk.px(13.))
-                    .child(div().w(tk.px(widths[0])).flex_none().overflow_hidden().child(self.name_cell(&texts, editing, &tk, 16.)))
+                    .child(div().w(tk.px(widths[0])).flex_none().overflow_hidden().child(self.name_cell(&texts, editing, &tk, 16., cx)))
                     .child(
                         div()
                             .id(SharedString::from(format!("date-{}", texts.path)))
@@ -943,20 +1239,44 @@ impl PaneView {
             .collect()
     }
 
-    fn render_create_row(&self, tk: &Tokens, _cx: &mut Context<Self>) -> AnyElement {
-        let is_dir = matches!(self.state.edit, Some(InlineEdit::Create { is_dir: true, .. }));
-        let error = self.state.edit.as_ref().and_then(|e| e.error()).map(str::to_string);
+    fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let is_dir = matches!(
+            self.state.edit,
+            Some(InlineEdit::Create { is_dir: true, .. })
+        );
+        let error = self
+            .state
+            .edit
+            .as_ref()
+            .and_then(|e| e.error())
+            .map(str::to_string);
         div()
             .id("create-row")
-            .debug_selector(|| "create-row".into())
+            .test_support()
             .h(tk.px(DETAILS_ROW))
             .flex()
             .items_center()
             .gap(tk.px(10.))
             .pl(tk.px(16.))
-            .child(entry_icon(tk, if is_dir { "folder" } else { "file" }, is_dir, false, false, 16.))
-            .children(self.edit_input.as_ref().map(|(input, _)| div().w(tk.px(260.)).child(Input::new(input).small().cleanable(false))))
-            .children(error.map(|e| div().text_size(tk.px(11.)).text_color(tk.c(|t| t.critical)).child(e)))
+            .child(entry_icon(
+                tk,
+                if is_dir { "folder" } else { "file" },
+                is_dir,
+                false,
+                false,
+                16.,
+            ))
+            .children(
+                self.edit_input
+                    .as_ref()
+                    .map(|(input, _)| div().w(tk.px(260.)).child(self.editor(input, cx))),
+            )
+            .children(error.map(|e| {
+                div()
+                    .text_size(tk.px(11.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(e)
+            }))
             .into_any_element()
     }
 
@@ -976,11 +1296,20 @@ impl PaneView {
             .text_color(tk.c(|t| t.text_secondary))
             .children(Column::ALL.iter().enumerate().map(|(i, &col)| {
                 let active = col.sort_field() == Some(sort.field);
-                let arrow = if sort.direction == SortDirection::Asc { IconName::ArrowUp } else { IconName::ArrowDown };
-                let label = div().flex().items_center().gap_1().child(col.label()).when(active, |d| d.child(Icon::new(arrow).with_size(tk.px(10.))));
+                let arrow = if sort.direction == SortDirection::Asc {
+                    IconName::ArrowUp
+                } else {
+                    IconName::ArrowDown
+                };
+                let label = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(col.label())
+                    .when(active, |d| d.child(Icon::new(arrow).with_size(tk.px(10.))));
                 let mut cell = div()
                     .id(SharedString::from(format!("col-{}", col.label())))
-                    .debug_selector(move || format!("header:{}", col.label()))
+                    .test_support()
                     .relative()
                     .flex()
                     .items_center()
@@ -991,10 +1320,13 @@ impl PaneView {
                     .child(label);
                 if let Some(field) = col.sort_field() {
                     let hover = tk.c(|t| t.hover);
-                    cell = cell.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.click_sort(field);
-                        cx.notify();
-                    }));
+                    cell = cell
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.state.click_sort(field);
+                            cx.notify();
+                        }));
                 }
                 // Resize hit strip on the right edge (wider than its drawn line, #1925).
                 cell.child(
@@ -1006,10 +1338,14 @@ impl PaneView {
                         .h_full()
                         .w(px(8.))
                         .cursor(CursorStyle::ResizeLeftRight)
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                            this.resize_origin = Some((i, f32::from(e.position.x), this.column_widths[i]));
-                            cx.stop_propagation();
-                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                this.resize_origin =
+                                    Some((i, f32::from(e.position.x), this.column_widths[i]));
+                                cx.stop_propagation();
+                            }),
+                        )
                         .on_drag(ColumnResize(i), |_, _, _, cx| cx.new(|_| EmptyDrag)),
                 )
             }))
@@ -1024,19 +1360,28 @@ impl PaneView {
             .size_full()
             .child(self.render_header(tk, cx))
             .child(
-                uniform_list("details-rows", count, cx.processor(|this, range, window, cx| this.render_details_rows(range, window, cx)))
-                    .track_scroll(&self.rows_scroll)
-                    .flex_1()
-                    .pt(tk.px(4.)),
+                uniform_list(
+                    "details-rows",
+                    count,
+                    cx.processor(|this, range, window, cx| {
+                        this.render_details_rows(range, window, cx)
+                    }),
+                )
+                .track_scroll(&self.rows_scroll)
+                .flex_1()
+                .pt(tk.px(4.)),
             )
-            .on_drag_move::<ColumnResize>(cx.listener(|this, e: &DragMoveEvent<ColumnResize>, _, cx| {
-                if let Some((i, start_x, start_w)) = this.resize_origin {
-                    let delta = f32::from(e.event.position.x) - start_x;
-                    let scale = Tokens::get(cx).scale;
-                    this.column_widths[i] = (start_w + delta / scale).clamp(Column::ALL[i].min_width(), 4096.0);
-                    cx.notify();
-                }
-            }))
+            .on_drag_move::<ColumnResize>(cx.listener(
+                |this, e: &DragMoveEvent<ColumnResize>, _, cx| {
+                    if let Some((i, start_x, start_w)) = this.resize_origin {
+                        let delta = f32::from(e.event.position.x) - start_x;
+                        let scale = Tokens::get(cx).scale;
+                        this.column_widths[i] =
+                            (start_w + delta / scale).clamp(Column::ALL[i].min_width(), 4096.0);
+                        cx.notify();
+                    }
+                },
+            ))
             .into_any_element()
     }
 
@@ -1061,7 +1406,7 @@ impl PaneView {
                             let secondary = texts.hidden || texts.empty_dir;
                             let editing = matches!(&this.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                             let label: AnyElement = if editing {
-                                this.edit_input.as_ref().map(|(i, _)| Input::new(i).small().cleanable(false).into_any_element()).unwrap_or_else(|| div().into_any_element())
+                                this.edit_input.as_ref().map(|(i, _)| this.editor(i, cx)).unwrap_or_else(|| div().into_any_element())
                             } else {
                                 div()
                                     .h(tk.px(TILE_NAME_BLOCK))
@@ -1132,7 +1477,7 @@ impl PaneView {
                                 .px(tk.px(8.))
                                 .rounded_r(px(8.))
                                 .text_size(tk.px(13.))
-                                .child(self.name_cell(&texts, editing, tk, 16.)),
+                                .child(self.name_cell(&texts, editing, tk, 16., cx)),
                         )
                     }))
                     .into_any_element()
@@ -1155,7 +1500,13 @@ impl PaneView {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().relative().h_full().w(tk.px(16.0 + columns as f32 * col_w)).children(column_els))
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .w(tk.px(16.0 + columns as f32 * col_w))
+                    .children(column_els),
+            )
             .into_any_element()
     }
 
@@ -1169,7 +1520,11 @@ impl PaneView {
                 .justify_center()
                 .gap(tk.px(8.))
                 .text_color(tk.c(|t| t.text_secondary))
-                .child(Icon::new(IconName::FolderOpen).with_size(tk.px(48.)).text_color(tk.c(|t| t.text_tertiary)))
+                .child(
+                    Icon::new(IconName::FolderOpen)
+                        .with_size(tk.px(48.))
+                        .text_color(tk.c(|t| t.text_tertiary)),
+                )
                 .child(div().text_size(tk.px(14.)).child(title.to_string()))
                 .children(body.map(|b| div().text_size(tk.px(12.)).child(b)))
                 .when(back, |d| {
@@ -1198,13 +1553,16 @@ impl PaneView {
         if self.state.listing().is_none() {
             return Some(msg("Loading...", None, false, cx));
         }
-        if self.state.is_empty_listing() && self.state.edit.is_none() {
-            let title = if self.state.filter().is_empty() { "This folder is empty" } else { "No items match the filter" };
+        if self.state.is_empty() && self.state.edit.is_none() {
+            let title = if self.state.filter().is_empty() {
+                "This folder is empty"
+            } else {
+                "No items match the filter"
+            };
             return Some(msg(title, None, self.state.filter().is_empty(), cx));
         }
         None
     }
-
 }
 
 pub struct RowTexts {
@@ -1238,6 +1596,7 @@ impl Render for PaneView {
         let _ = window;
         div()
             .id(SharedString::from(format!("pane-{}", self.id)))
+            .test_support()
             .key_context(FILE_LIST)
             .track_focus(&self.focus)
             .size_full()
@@ -1249,27 +1608,49 @@ impl Render for PaneView {
                 use CommandId::*;
                 // File-list keys are handled here; everything else bubbles
                 // to the workspace.
-                if matches!(a.0, OpenSelected | Delete | PermanentDelete | Rename | Copy | Cut | Paste | SelectAll | ClearSelection) {
+                if matches!(
+                    a.0,
+                    OpenSelected
+                        | Delete
+                        | PermanentDelete
+                        | Rename
+                        | Copy
+                        | Cut
+                        | Paste
+                        | SelectAll
+                        | ClearSelection
+                ) {
                     this.run(a.0, w, cx);
                 } else {
                     cx.propagate();
                 }
             }))
-            .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(6.0))))
+            .drag_over::<ExternalPaths>(|s, _, _, cx| {
+                s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(6.0)))
+            })
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
-                let dest = PathBuf::from(this.state.path());
+                let dest = native(this.state.path());
                 let sources: Vec<PathBuf> = p.paths().to_vec();
                 this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
-                let dest = PathBuf::from(this.state.path());
-                let sources: Vec<PathBuf> = d.0.iter().filter(|p| p.parent() != Some(dest.as_path())).cloned().collect();
+                let dest = native(this.state.path());
+                let sources: Vec<PathBuf> =
+                    d.0.iter()
+                        .filter(|p| p.parent() != Some(dest.as_path()))
+                        .cloned()
+                        .collect();
                 if !sources.is_empty() {
                     this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
-                let text = this.selected_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+                let text = this
+                    .selected_paths()
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
@@ -1291,9 +1672,12 @@ impl Render for PaneView {
                 None => menu,
             })
             .child(
-                canvas(move |bounds, _, _| viewport.set(bounds.size), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bounds, _, _| viewport.set(bounds.size),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .child(body)
     }

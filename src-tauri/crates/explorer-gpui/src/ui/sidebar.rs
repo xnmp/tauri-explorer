@@ -1,16 +1,14 @@
 //! Sidebar (`Sidebar.svelte`): Bookmarks (system folders + user bookmarks +
 //! Recycle Bin), Removable Drives and Recent folders.
 
-use std::path::Path;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::paths;
 use crate::domain::theme::Rgba;
+use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
@@ -41,9 +39,12 @@ pub struct Section {
 
 /// The XDG trash `files` directory, when it exists.
 pub fn trash_dir(home: &str) -> Option<String> {
-    let data = std::env::var("XDG_DATA_HOME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{home}/.local/share"));
+    let data = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{home}/.local/share"));
     let dir = format!("{data}/Trash/files");
-    Path::new(&dir).is_dir().then_some(dir)
+    wire::native(&dir).is_dir().then_some(dir)
 }
 
 /// Mounted removable volumes under `/run/media/$USER` and `/media/$USER`.
@@ -57,7 +58,12 @@ pub fn removable_drives() -> Vec<(String, String)> {
         .filter_map(|root| std::fs::read_dir(root).ok())
         .flat_map(|rd| rd.flatten())
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().to_string_lossy().into_owned()))
+        .map(|e| {
+            (
+                e.file_name().display().to_string(),
+                wire::to_wire(&e.path()),
+            )
+        })
         .collect();
     out.sort();
     out
@@ -66,23 +72,34 @@ pub fn removable_drives() -> Vec<(String, String)> {
 pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) -> Vec<Section> {
     let home = &state.home;
     let store = &state.store;
-    let mut bookmarks: Vec<Row> = vec![Row { label: "Home".into(), path: home.clone(), icon: IconName::House, color: None, removable: None }];
-    bookmarks.extend(store.system_folders(home).into_iter().map(|(label, path, color)| Row {
-        label: label.into(),
-        icon: match label {
-            "Downloads" => IconName::Download,
-            "Documents" => IconName::FileText,
-            "Pictures" => IconName::Image,
-            "Videos" => IconName::Video,
-            "Music" => IconName::Music,
-            _ => IconName::Folder,
-        },
-        path,
-        color: Rgba::parse(color),
+    let mut bookmarks: Vec<Row> = vec![Row {
+        label: "Home".into(),
+        path: home.clone(),
+        icon: IconName::House,
+        color: None,
         removable: None,
-    }));
+    }];
+    bookmarks.extend(
+        store
+            .system_folders(home)
+            .into_iter()
+            .map(|(label, path, color)| Row {
+                label: label.into(),
+                icon: match label {
+                    "Downloads" => IconName::Download,
+                    "Documents" => IconName::FileText,
+                    "Pictures" => IconName::Image,
+                    "Videos" => IconName::Video,
+                    "Music" => IconName::Music,
+                    _ => IconName::Folder,
+                },
+                path,
+                color: Rgba::parse(color),
+                removable: None,
+            }),
+    );
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
-        label: paths::basename(p).to_string(),
+        label: wire::display(paths::basename(p)),
         path: p.clone(),
         icon: IconName::Folder,
         color: None,
@@ -90,21 +107,39 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
     }));
     if store.settings.show_recycle_bin {
         if let Some(trash) = trash_dir(home) {
-            bookmarks.push(Row { label: "Recycle Bin".into(), path: trash, icon: IconName::Trash, color: None, removable: None });
+            bookmarks.push(Row {
+                label: "Recycle Bin".into(),
+                path: trash,
+                icon: IconName::Trash,
+                color: None,
+                removable: None,
+            });
         }
     }
-    let mut out = vec![Section { title: "Bookmarks", rows: bookmarks }];
+    let mut out = vec![Section {
+        title: "Bookmarks",
+        rows: bookmarks,
+    }];
     if !drives.is_empty() {
         out.push(Section {
             title: "Removable Drives",
-            rows: drives.into_iter().map(|(label, path)| Row { label, path, icon: IconName::Usb, color: None, removable: None }).collect(),
+            rows: drives
+                .into_iter()
+                .map(|(label, path)| Row {
+                    label,
+                    path,
+                    icon: IconName::Usb,
+                    color: None,
+                    removable: None,
+                })
+                .collect(),
         });
     }
     let recent: Vec<Row> = store
         .recent_folders(home, now_ms)
         .into_iter()
         .map(|p| Row {
-            label: paths::basename(&p).to_string(),
+            label: wire::display(paths::basename(&p)),
             removable: Some(SidebarAction::DismissRecent(p.clone())),
             path: p,
             icon: IconName::Clock,
@@ -112,7 +147,10 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
         })
         .collect();
     if !recent.is_empty() {
-        out.push(Section { title: "Recent", rows: recent });
+        out.push(Section {
+            title: "Recent",
+            rows: recent,
+        });
     }
     out
 }
@@ -135,7 +173,7 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
     let selected_bg = tk.c(|t| t.selection().over(t.background));
     div()
         .id("sidebar")
-        .debug_selector(|| "sidebar".into())
+        .test_support()
         .flex_none()
         .w(tk.px(width))
         .h_full()
@@ -156,17 +194,24 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                 .flex()
                 .flex_col()
                 .gap(tk.px(1.))
-                .child(div().px(tk.px(8.)).pb(tk.px(4.)).text_size(tk.px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(tk.c(|t| t.text_secondary)).child(section.title))
+                .child(
+                    div()
+                        .px(tk.px(8.))
+                        .pb(tk.px(4.))
+                        .text_size(tk.px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child(section.title),
+                )
                 .children(section.rows.into_iter().enumerate().map(|(i, row)| {
                     let target = row.path.clone();
                     let is_current = row.path == current;
                     let removable = row.removable.clone();
                     let color = row.color.map(hsla).unwrap_or(tk.c(|t| t.text_secondary));
                     let id = SharedString::from(format!("side-{}-{i}", section.title));
-                    let label = row.label.clone();
                     let row_el = div()
                         .id(id)
-                        .debug_selector(move || format!("sidebar:{label}"))
+                        .test_support()
                         .flex()
                         .items_center()
                         .gap(tk.px(10.))
@@ -177,17 +222,30 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                         .cursor_pointer()
                         .when(is_current, |d| d.bg(selected_bg))
                         .when(!is_current, |d| d.hover(move |s| s.bg(hover)))
-                        .on_click(move |_, window, cx| window.dispatch_action(Box::new(NavigateTo(target.clone())), cx))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(Box::new(NavigateTo(target.clone())), cx)
+                        })
                         .child(Icon::new(row.icon).with_size(tk.px(16.)).text_color(color))
-                        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.label))
-                        ;
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(row.label),
+                        );
                     match removable {
                         Some(action) => {
                             let label = match &action {
                                 SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
                                 SidebarAction::DismissRecent(_) => "Remove from Recent",
                             };
-                            row_el.context_menu(move |menu: PopupMenu, _, _| menu.menu(label, Box::new(action.clone()))).into_any_element()
+                            row_el
+                                .context_menu(move |menu: PopupMenu, _, _| {
+                                    menu.menu(label, Box::new(action.clone()))
+                                })
+                                .into_any_element()
                         }
                         None => row_el.into_any_element(),
                     }
@@ -211,7 +269,7 @@ mod tests {
     #[test]
     fn bookmarks_section_lists_home_system_folders_then_user_bookmarks() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().to_string_lossy().into_owned();
+        let home = crate::domain::wire::to_wire(dir.path());
         std::fs::create_dir(dir.path().join("Downloads")).unwrap();
         let mut st = state(&home);
         st.store.add_bookmark("/srv/data");
@@ -219,9 +277,20 @@ mod tests {
         let labels: Vec<&str> = secs[0].rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels.first(), Some(&"Home"));
         assert!(labels.contains(&"Downloads"), "{labels:?}");
-        assert_eq!(secs[0].rows.last().map(|r| r.label.as_str()).filter(|l| *l != "Recycle Bin").or(Some("data")), Some("data"));
+        assert_eq!(
+            secs[0]
+                .rows
+                .last()
+                .map(|r| r.label.as_str())
+                .filter(|l| *l != "Recycle Bin")
+                .or(Some("data")),
+            Some("data")
+        );
         let user = secs[0].rows.iter().find(|r| r.path == "/srv/data").unwrap();
-        assert_eq!(user.removable, Some(SidebarAction::RemoveBookmark("/srv/data".into())));
+        assert_eq!(
+            user.removable,
+            Some(SidebarAction::RemoveBookmark("/srv/data".into()))
+        );
     }
 
     #[test]
@@ -231,7 +300,10 @@ mod tests {
         assert_eq!(titles, ["Bookmarks"]);
         let mut st = state("/nonexistent-home");
         st.store.record_access("/nonexistent-home/proj", 1_000);
-        let titles: Vec<_> = sections(&st, vec![("USB".into(), "/run/media/u/USB".into())], 2_000).iter().map(|s| s.title).collect();
+        let titles: Vec<_> = sections(&st, vec![("USB".into(), "/run/media/u/USB".into())], 2_000)
+            .iter()
+            .map(|s| s.title)
+            .collect();
         assert_eq!(titles, ["Bookmarks", "Removable Drives", "Recent"]);
     }
 }

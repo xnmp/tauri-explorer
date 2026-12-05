@@ -93,11 +93,7 @@ impl Selection {
         if let Some(i) = self.cursor.as_deref().and_then(|c| rows.index_of(c)) {
             return Some(i);
         }
-        let first_selected = self
-            .selected
-            .iter()
-            .filter_map(|p| rows.index_of(p))
-            .min();
+        let first_selected = self.selected.iter().filter_map(|p| rows.index_of(p)).min();
         Some(first_selected.unwrap_or(0))
     }
 
@@ -124,7 +120,12 @@ impl Selection {
         }
     }
 
-    pub fn move_to<R: VisibleRows + ?Sized>(&mut self, rows: &R, index: usize, change: SelectionChange) {
+    pub fn move_to<R: VisibleRows + ?Sized>(
+        &mut self,
+        rows: &R,
+        index: usize,
+        change: SelectionChange,
+    ) {
         if index >= rows.len() {
             return;
         }
@@ -141,7 +142,14 @@ impl Selection {
     /// Ctrl+Space: toggle the row under the cursor.
     pub fn toggle_cursor<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
         if let Some(i) = self.cursor_index(rows) {
-            self.click(rows, i, ClickModifiers { toggle: true, range: false });
+            self.click(
+                rows,
+                i,
+                ClickModifiers {
+                    toggle: true,
+                    range: false,
+                },
+            );
         }
     }
 
@@ -202,13 +210,28 @@ mod tests {
     }
 
     fn picked(sel: &Selection, rows: &[String]) -> Vec<usize> {
-        sel.ordered(rows).iter().map(|p| rows.index_of(p).unwrap()).collect()
+        sel.ordered(rows)
+            .iter()
+            .map(|p| rows.index_of(p).unwrap())
+            .collect()
     }
 
-    const PLAIN: ClickModifiers = ClickModifiers { toggle: false, range: false };
-    const CTRL: ClickModifiers = ClickModifiers { toggle: true, range: false };
-    const SHIFT: ClickModifiers = ClickModifiers { toggle: false, range: true };
-    const CTRL_SHIFT: ClickModifiers = ClickModifiers { toggle: true, range: true };
+    const PLAIN: ClickModifiers = ClickModifiers {
+        toggle: false,
+        range: false,
+    };
+    const CTRL: ClickModifiers = ClickModifiers {
+        toggle: true,
+        range: false,
+    };
+    const SHIFT: ClickModifiers = ClickModifiers {
+        toggle: false,
+        range: true,
+    };
+    const CTRL_SHIFT: ClickModifiers = ClickModifiers {
+        toggle: true,
+        range: true,
+    };
 
     #[test]
     fn plain_click_replaces_and_anchors() {
@@ -228,7 +251,11 @@ mod tests {
         s.click(r.as_slice(), 5, SHIFT);
         assert_eq!(picked(&s, &r), vec![3, 4, 5]);
         s.click(r.as_slice(), 1, SHIFT);
-        assert_eq!(picked(&s, &r), vec![1, 2, 3], "range re-pivots on the same anchor");
+        assert_eq!(
+            picked(&s, &r),
+            vec![1, 2, 3],
+            "range re-pivots on the same anchor"
+        );
     }
 
     #[test]

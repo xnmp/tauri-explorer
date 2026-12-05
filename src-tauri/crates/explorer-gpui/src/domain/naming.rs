@@ -119,10 +119,22 @@ mod tests {
 
     #[test]
     fn rename_validation_messages() {
-        assert_eq!(check_rename("a", "   "), RenameCheck::Invalid("Name cannot be empty".into()));
+        assert_eq!(
+            check_rename("a", "   "),
+            RenameCheck::Invalid("Name cannot be empty".into())
+        );
         assert_eq!(check_rename("a", " a "), RenameCheck::Unchanged);
-        assert_eq!(check_rename("a", "b/c"), RenameCheck::Invalid("Name cannot contain path separators: b/c".into()));
-        assert_eq!(check_rename("a", ".."), RenameCheck::Invalid("Invalid name: ..".into()));
-        assert_eq!(check_rename("a", " b.txt "), RenameCheck::Commit("b.txt".into()));
+        assert_eq!(
+            check_rename("a", "b/c"),
+            RenameCheck::Invalid("Name cannot contain path separators: b/c".into())
+        );
+        assert_eq!(
+            check_rename("a", ".."),
+            RenameCheck::Invalid("Invalid name: ..".into())
+        );
+        assert_eq!(
+            check_rename("a", " b.txt "),
+            RenameCheck::Commit("b.txt".into())
+        );
     }
 }

@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{self, display_shortcut, spec, CommandId};
-use crate::domain::paths;
+use crate::domain::{paths, wire};
 use crate::model::quick_open::{self, Hit};
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
@@ -57,14 +57,18 @@ impl Picker {
         };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |st, cx| st.focus(window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Change => {
-                let q = input.read(cx).value().to_string();
-                this.query(&q, cx);
-            }
-            InputEvent::PressEnter { .. } => this.confirm(cx),
-            _ => {}
-        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => {
+                    let q = input.read(cx).value().to_string();
+                    this.query(&q, cx);
+                }
+                InputEvent::PressEnter { .. } => this.confirm(cx),
+                _ => {}
+            },
+        );
         let mut picker = Self {
             kind,
             cwd,
@@ -87,7 +91,10 @@ impl Picker {
         self.selected = 0;
         match self.kind {
             PickerKind::Commands => {
-                self.items = commands::search(q, |_| true).into_iter().map(Item::Command).collect();
+                self.items = commands::search(q, |_| true)
+                    .into_iter()
+                    .map(Item::Command)
+                    .collect();
             }
             PickerKind::QuickOpen => {
                 self.cancel.store(true, Ordering::Relaxed);
@@ -100,19 +107,41 @@ impl Picker {
                         .recent_folders(&state.home, now)
                         .into_iter()
                         .take(quick_open::RESULT_LIMIT)
-                        .map(|p| Item::Path(Hit { name: paths::basename(&p).to_string(), path: p, is_dir: true, score: 0.0 }))
+                        .map(|p| {
+                            Item::Path(Hit {
+                                name: wire::display(paths::basename(&p)),
+                                path: p,
+                                is_dir: true,
+                                score: 0.0,
+                            })
+                        })
                         .collect();
                     self.searching = false;
                     self.search_task = None;
                 } else {
                     let cancel = Arc::new(AtomicBool::new(false));
                     self.cancel = cancel.clone();
-                    let frecency: Vec<(String, f64)> = state.store.frecency.iter().map(|e| (e.path.clone(), state.store.frecency_of(&e.path, now))).collect();
-                    let root = std::path::PathBuf::from(&self.cwd);
+                    let frecency: Vec<(String, f64)> = state
+                        .store
+                        .frecency
+                        .iter()
+                        .map(|e| (e.path.clone(), state.store.frecency_of(&e.path, now)))
+                        .collect();
+                    let root = wire::native(&self.cwd);
                     let query = q.to_string();
                     self.searching = true;
                     let bg = cx.background_executor().spawn(async move {
-                        quick_open::search(&root, &query, |p| frecency.iter().find(|(f, _)| f == p).map_or(0.0, |(_, s)| *s), &cancel)
+                        quick_open::search(
+                            &root,
+                            &query,
+                            |p| {
+                                frecency
+                                    .iter()
+                                    .find(|(f, _)| f == p)
+                                    .map_or(0.0, |(_, s)| *s)
+                            },
+                            &cancel,
+                        )
                     });
                     self.search_task = Some(cx.spawn(async move |this, cx| {
                         let hits = bg.await;
@@ -136,7 +165,8 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as isize + delta).rem_euclid(n as isize) as usize;
-        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Nearest);
+        self.scroll
+            .scroll_to_item(self.selected, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -144,7 +174,10 @@ impl Picker {
         self.cancel.store(true, Ordering::Relaxed);
         match self.items.get(self.selected).cloned() {
             Some(Item::Command(id)) => cx.emit(PickerEvent::RunCommand(id)),
-            Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath { path: hit.path, is_dir: hit.is_dir }),
+            Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath {
+                path: hit.path,
+                is_dir: hit.is_dir,
+            }),
             None => {}
         }
     }
@@ -177,7 +210,9 @@ impl Picker {
             .px(tk.px(12.))
             .rounded(px(6.))
             .text_size(tk.px(13.))
-            .when(selected, |d| d.bg(tk.c(|t| t.selection().over(t.background))))
+            .when(selected, |d| {
+                d.bg(tk.c(|t| t.selection().over(t.background)))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = ix;
                 this.confirm(cx);
@@ -186,12 +221,26 @@ impl Picker {
             Item::Command(id) => {
                 let s = spec(*id);
                 base.child(div().flex_1().child(s.label))
-                    .child(div().text_color(tk.c(|t| t.text_tertiary)).text_size(tk.px(11.)).child(s.category.label()))
-                    .children(s.shortcut.map(|k| div().px(tk.px(6.)).rounded(px(4.)).bg(tk.c(|t| t.card_secondary.over(t.background))).text_size(tk.px(11.)).child(display_shortcut(k))))
+                    .child(
+                        div()
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .text_size(tk.px(11.))
+                            .child(s.category.label()),
+                    )
+                    .children(s.shortcut.map(|k| {
+                        div()
+                            .px(tk.px(6.))
+                            .rounded(px(4.))
+                            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                            .text_size(tk.px(11.))
+                            .child(display_shortcut(k))
+                    }))
                     .into_any_element()
             }
             Item::Path(hit) => base
-                .child(icons::entry_icon(tk, &hit.name, hit.is_dir, false, false, 16.))
+                .child(icons::entry_icon(
+                    tk, &hit.name, hit.is_dir, false, false, 16.,
+                ))
                 .child(div().flex_none().child(hit.name.clone()))
                 .child(
                     div()
@@ -202,7 +251,9 @@ impl Picker {
                         .text_ellipsis()
                         .text_color(tk.c(|t| t.text_tertiary))
                         .text_size(tk.px(11.))
-                        .child(quick_open::display_path(&hit.path, &self.cwd)),
+                        .child(wire::display(&quick_open::display_path(
+                            &hit.path, &self.cwd,
+                        ))),
                 )
                 .into_any_element(),
         }
@@ -219,7 +270,7 @@ impl Render for Picker {
             _ => None,
         };
         let count = self.items.len();
-        let tk2 = tk.clone();
+        let tk2 = tk;
         div()
             .id("picker-backdrop")
             .size_full()
@@ -228,11 +279,14 @@ impl Render for Picker {
             .pt(tk.px(80.))
             .bg(black().opacity(0.2))
             .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.dismiss(cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.dismiss(cx)),
+            )
             .child(
                 div()
                     .id("picker")
-                    .debug_selector(|| "picker".into())
+                    .test_support()
                     .w(tk.px(600.))
                     .max_h(tk.px(480.))
                     .flex()
@@ -247,13 +301,23 @@ impl Render for Picker {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(Self::key))
                     .child(Input::new(&self.input).cleanable(false))
-                    .children(empty_text.map(|t| div().p(tk.px(12.)).text_size(tk.px(13.)).text_color(tk.c(|t| t.text_secondary)).child(t)))
+                    .children(empty_text.map(|t| {
+                        div()
+                            .p(tk.px(12.))
+                            .text_size(tk.px(13.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(t)
+                    }))
                     .when(count > 0, |d| {
                         d.child(
                             uniform_list(
                                 "picker-items",
                                 count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.map(|ix| this.render_item(ix, &tk2, cx)).collect::<Vec<_>>()),
+                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                    range
+                                        .map(|ix| this.render_item(ix, &tk2, cx))
+                                        .collect::<Vec<_>>()
+                                }),
                             )
                             .track_scroll(&self.scroll)
                             .h(tk.px((count.min(12) as f32) * 36.)),

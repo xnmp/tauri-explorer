@@ -39,7 +39,12 @@ pub const MAX_RATIO: f32 = 0.9;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     Leaf(PaneId),
-    Split { axis: Axis, ratio: f32, first: Box<Node>, second: Box<Node> },
+    Split {
+        axis: Axis,
+        ratio: f32,
+        first: Box<Node>,
+        second: Box<Node>,
+    },
 }
 
 impl Node {
@@ -69,7 +74,11 @@ impl Node {
     fn split_leaf(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
         match self {
             Node::Leaf(id) if *id == target => {
-                let (first, second) = if side.before() { (new, target) } else { (target, new) };
+                let (first, second) = if side.before() {
+                    (new, target)
+                } else {
+                    (target, new)
+                };
                 *self = Node::Split {
                     axis: side.axis(),
                     ratio: 0.5,
@@ -79,7 +88,9 @@ impl Node {
                 true
             }
             Node::Leaf(_) => false,
-            Node::Split { first, second, .. } => first.split_leaf(target, new, side) || second.split_leaf(target, new, side),
+            Node::Split { first, second, .. } => {
+                first.split_leaf(target, new, side) || second.split_leaf(target, new, side)
+            }
         }
     }
 
@@ -88,8 +99,18 @@ impl Node {
         match self {
             Node::Leaf(id) if id == pane => None,
             leaf @ Node::Leaf(_) => Some(leaf),
-            Node::Split { axis, ratio, first, second } => match (first.remove(pane), second.remove(pane)) {
-                (Some(a), Some(b)) => Some(Node::Split { axis, ratio, first: Box::new(a), second: Box::new(b) }),
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => match (first.remove(pane), second.remove(pane)) {
+                (Some(a), Some(b)) => Some(Node::Split {
+                    axis,
+                    ratio,
+                    first: Box::new(a),
+                    second: Box::new(b),
+                }),
                 (Some(only), None) | (None, Some(only)) => Some(only),
                 (None, None) => None,
             },
@@ -106,11 +127,21 @@ impl Node {
     fn layout(&self, x: f32, y: f32, w: f32, h: f32, out: &mut Vec<(PaneId, f32, f32, f32, f32)>) {
         match self {
             Node::Leaf(id) => out.push((*id, x, y, w, h)),
-            Node::Split { axis: Axis::Row, ratio, first, second } => {
+            Node::Split {
+                axis: Axis::Row,
+                ratio,
+                first,
+                second,
+            } => {
                 first.layout(x, y, w * ratio, h, out);
                 second.layout(x + w * ratio, y, w * (1.0 - ratio), h, out);
             }
-            Node::Split { axis: Axis::Column, ratio, first, second } => {
+            Node::Split {
+                axis: Axis::Column,
+                ratio,
+                first,
+                second,
+            } => {
                 first.layout(x, y, w, h * ratio, out);
                 second.layout(x, y + h * ratio, w, h * (1.0 - ratio), out);
             }
@@ -149,7 +180,15 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(first_pane: PaneId) -> Self {
-        Self { tabs: vec![Tab { id: 1, root: Node::Leaf(first_pane), active: first_pane }], active: 0, next_tab_id: 2 }
+        Self {
+            tabs: vec![Tab {
+                id: 1,
+                root: Node::Leaf(first_pane),
+                active: first_pane,
+            }],
+            active: 0,
+            next_tab_id: 2,
+        }
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -178,7 +217,11 @@ impl Workspace {
 
     /// Opens `pane` in a new tab after the active one and activates it.
     pub fn new_tab(&mut self, pane: PaneId) {
-        let tab = Tab { id: self.next_tab_id, root: Node::Leaf(pane), active: pane };
+        let tab = Tab {
+            id: self.next_tab_id,
+            root: Node::Leaf(pane),
+            active: pane,
+        };
         self.next_tab_id += 1;
         self.tabs.insert(self.active + 1, tab);
         self.active += 1;
@@ -205,7 +248,11 @@ impl Workspace {
         let active_id = self.active_tab().id;
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
-        self.active = self.tabs.iter().position(|t| t.id == active_id).expect("active tab still present");
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .expect("active tab still present");
     }
 
     /// Closes a tab: its right neighbour activates, or the left one when it
@@ -239,7 +286,11 @@ impl Workspace {
         if index + 1 >= self.tabs.len() {
             return Closed::Nothing;
         }
-        let removed = self.tabs.drain(index + 1..).flat_map(|t| t.panes()).collect();
+        let removed = self
+            .tabs
+            .drain(index + 1..)
+            .flat_map(|t| t.panes())
+            .collect();
         self.active = self.active.min(index);
         Closed::Panes(removed)
     }
@@ -253,7 +304,9 @@ impl Workspace {
 
     /// Splits `target` placing `new` on `side`, and focuses it.
     pub fn split(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
-        let Some(t) = self.tab_of(target) else { return false };
+        let Some(t) = self.tab_of(target) else {
+            return false;
+        };
         let tab = &mut self.tabs[t];
         if !tab.root.split_leaf(target, new, side) {
             return false;
@@ -274,13 +327,18 @@ impl Workspace {
 
     /// Removes a pane; closes its tab when it was the only pane there.
     pub fn close_pane(&mut self, pane: PaneId) -> Closed {
-        let Some(t) = self.tab_of(pane) else { return Closed::Nothing };
+        let Some(t) = self.tab_of(pane) else {
+            return Closed::Nothing;
+        };
         if self.tabs[t].panes().len() == 1 {
             return self.close_tab(t);
         }
         let tab = &mut self.tabs[t];
         let order = tab.panes();
-        let pos = order.iter().position(|&p| p == pane).expect("pane is in this tab");
+        let pos = order
+            .iter()
+            .position(|&p| p == pane)
+            .expect("pane is in this tab");
         let root = std::mem::replace(&mut tab.root, Node::Leaf(0));
         tab.root = root.remove(pane).expect("tab keeps at least one pane");
         if tab.active == pane {
@@ -327,7 +385,9 @@ impl Workspace {
     pub fn focus_direction(&mut self, side: Side) -> bool {
         let tab = &mut self.tabs[self.active];
         let rects = tab.root.rects();
-        let Some(&(_, ax, ay, aw, ah)) = rects.iter().find(|r| r.0 == tab.active) else { return false };
+        let Some(&(_, ax, ay, aw, ah)) = rects.iter().find(|r| r.0 == tab.active) else {
+            return false;
+        };
         const EPS: f32 = 1e-4;
         let best = rects
             .iter()
@@ -368,7 +428,9 @@ impl Workspace {
         let mut node = &mut self.tabs[self.active].root;
         for &second in path {
             match node {
-                Node::Split { first, second: s, .. } => node = if second { s } else { first },
+                Node::Split {
+                    first, second: s, ..
+                } => node = if second { s } else { first },
                 Node::Leaf(_) => return,
             }
         }
@@ -412,7 +474,10 @@ mod tests {
         w.new_tab(2);
         w.activate_tab(0);
         w.new_tab(3);
-        assert_eq!(w.tabs().iter().map(|t| t.active).collect::<Vec<_>>(), [1, 3, 2]);
+        assert_eq!(
+            w.tabs().iter().map(|t| t.active).collect::<Vec<_>>(),
+            [1, 3, 2]
+        );
         w.activate_tab(2);
         w.next_tab();
         assert_eq!(w.active_index(), 0);

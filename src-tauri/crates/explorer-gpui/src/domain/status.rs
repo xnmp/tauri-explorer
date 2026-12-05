@@ -21,7 +21,13 @@ fn plural(n: usize, word: &str) -> String {
 }
 
 fn kind_split(c: &KindCounts) -> Option<String> {
-    (c.folders > 0 && c.files > 0).then(|| format!("({}, {})", plural(c.folders, "folder"), plural(c.files, "file")))
+    (c.folders > 0 && c.files > 0).then(|| {
+        format!(
+            "({}, {})",
+            plural(c.folders, "folder"),
+            plural(c.files, "file")
+        )
+    })
 }
 
 /// "12 items (2 folders, 10 files) — 3.4 MB"
@@ -61,9 +67,20 @@ mod tests {
     #[test]
     fn listing_text() {
         assert_eq!(listing_summary(&KindCounts::default()), "0 items");
-        assert_eq!(listing_summary(&KindCounts { folders: 1, files: 0, file_bytes: 0 }), "1 item");
         assert_eq!(
-            listing_summary(&KindCounts { folders: 2, files: 1, file_bytes: 1536 }),
+            listing_summary(&KindCounts {
+                folders: 1,
+                files: 0,
+                file_bytes: 0
+            }),
+            "1 item"
+        );
+        assert_eq!(
+            listing_summary(&KindCounts {
+                folders: 2,
+                files: 1,
+                file_bytes: 1536
+            }),
             "3 items (2 folders, 1 file) \u{2014} 1.5 KB"
         );
     }
@@ -71,9 +88,22 @@ mod tests {
     #[test]
     fn selection_text() {
         assert_eq!(selection_summary(&KindCounts::default()), None);
-        assert_eq!(selection_summary(&KindCounts { folders: 1, files: 0, file_bytes: 0 }).unwrap(), "1 selected");
         assert_eq!(
-            selection_summary(&KindCounts { folders: 1, files: 2, file_bytes: 2048 }).unwrap(),
+            selection_summary(&KindCounts {
+                folders: 1,
+                files: 0,
+                file_bytes: 0
+            })
+            .unwrap(),
+            "1 selected"
+        );
+        assert_eq!(
+            selection_summary(&KindCounts {
+                folders: 1,
+                files: 2,
+                file_bytes: 2048
+            })
+            .unwrap(),
             "3 selected (1 folder, 2 files) (2 KB)"
         );
     }

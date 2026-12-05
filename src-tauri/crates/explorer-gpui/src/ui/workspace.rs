@@ -2,20 +2,21 @@
 //! status bar, overlays and the window-level command router.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{
+    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, spec, CommandId};
-use crate::domain::paths;
 use crate::domain::status::{listing_summary, selection_summary};
+use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
 use crate::ui::actions::{Run, WORKSPACE};
@@ -83,9 +84,19 @@ impl WorkspaceView {
         state
     }
 
-    fn insert_pane(&mut self, id: PaneId, state: PaneState, window: &mut Window, cx: &mut Context<Self>) -> Entity<PaneView> {
+    fn insert_pane(
+        &mut self,
+        id: PaneId,
+        state: PaneState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PaneView> {
         let pane = cx.new(|cx| PaneView::new(id, state, cx));
-        let sub = cx.subscribe_in(&pane, window, move |this, _pane, ev: &PaneEvent, window, cx| this.on_pane_event(id, ev, window, cx));
+        let sub = cx.subscribe_in(
+            &pane,
+            window,
+            move |this, _pane, ev: &PaneEvent, window, cx| this.on_pane_event(id, ev, window, cx),
+        );
         cx.observe(&pane, |_, _, cx| cx.notify()).detach();
         self.panes.insert(id, pane.clone());
         self._pane_subs.insert(id, sub);
@@ -115,10 +126,19 @@ impl WorkspaceView {
         let handle = pane.read(cx).focus_handle_ref().clone();
         handle.focus(window, cx);
         let path = pane.read(cx).state.path().to_string();
-        window.set_window_title(&paths::window_title(&path, Some(&AppState::get(cx).home)));
+        window.set_window_title(&wire::display(&paths::window_title(
+            &path,
+            Some(&AppState::get(cx).home),
+        )));
     }
 
-    fn on_pane_event(&mut self, id: PaneId, ev: &PaneEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_pane_event(
+        &mut self,
+        id: PaneId,
+        ev: &PaneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match ev {
             PaneEvent::Activated => {
                 if self.model.active_pane() != id {
@@ -130,7 +150,10 @@ impl WorkspaceView {
                 let now = AppState::now_ms();
                 AppState::update_store(cx, |s| s.record_access(path, now));
                 if self.model.active_pane() == id {
-                    window.set_window_title(&paths::window_title(path, Some(&AppState::get(cx).home)));
+                    window.set_window_title(&wire::display(&paths::window_title(
+                        path,
+                        Some(&AppState::get(cx).home),
+                    )));
                     self.close_filter(cx);
                 }
             }
@@ -143,9 +166,16 @@ impl WorkspaceView {
                 window.push_notification(n, cx);
             }
             PaneEvent::TransferToOther(sources, mode) => {
-                if let Some(other) = self.model.other_pane(id).and_then(|o| self.panes.get(&o)).cloned() {
-                    let dest = PathBuf::from(other.read(cx).state.path());
-                    other.update(cx, |p, cx| p.transfer(sources.clone(), dest, *mode, window, cx));
+                if let Some(other) = self
+                    .model
+                    .other_pane(id)
+                    .and_then(|o| self.panes.get(&o))
+                    .cloned()
+                {
+                    let dest = wire::native(other.read(cx).state.path());
+                    other.update(cx, |p, cx| {
+                        p.transfer(sources.clone(), dest, *mode, window, cx)
+                    });
                 }
             }
         }
@@ -153,7 +183,11 @@ impl WorkspaceView {
     }
 
     fn drop_panes(&mut self, ids: &[PaneId], cx: &App) {
-        let paths: Vec<String> = ids.iter().filter_map(|id| self.panes.get(id)).map(|p| p.read(cx).state.path().to_string()).collect();
+        let paths: Vec<String> = ids
+            .iter()
+            .filter_map(|id| self.panes.get(id))
+            .map(|p| p.read(cx).state.path().to_string())
+            .collect();
         if !paths.is_empty() {
             self.closed.push(paths);
         }
@@ -210,7 +244,11 @@ impl WorkspaceView {
                 self.apply_closed(closed, window, cx);
             }
             CloseSurface | ClosePane => {
-                let closed = if id == ClosePane { self.model.close_pane(self.model.active_pane()) } else { self.model.close_surface() };
+                let closed = if id == ClosePane {
+                    self.model.close_pane(self.model.active_pane())
+                } else {
+                    self.model.close_surface()
+                };
                 self.apply_closed(closed, window, cx);
             }
             RestoreClosedTab => {
@@ -264,14 +302,24 @@ impl WorkspaceView {
                     pane.update(cx, |p, cx| p.set_show_hidden(show, cx));
                 }
             }
-            ToggleSidebar => AppState::update_store(cx, |s| s.settings.show_sidebar = !s.settings.show_sidebar),
-            ToggleAddressBar => AppState::update_store(cx, |s| s.settings.show_address_bar = !s.settings.show_address_bar),
-            ToggleStatusBar => AppState::update_store(cx, |s| s.settings.show_status_bar = !s.settings.show_status_bar),
+            ToggleSidebar => {
+                AppState::update_store(cx, |s| s.settings.show_sidebar = !s.settings.show_sidebar)
+            }
+            ToggleAddressBar => AppState::update_store(cx, |s| {
+                s.settings.show_address_bar = !s.settings.show_address_bar
+            }),
+            ToggleStatusBar => AppState::update_store(cx, |s| {
+                s.settings.show_status_bar = !s.settings.show_status_bar
+            }),
             ToggleTheme => {
                 AppState::update_store(cx, |s| {
                     s.settings.theme = match s.settings.theme {
-                        crate::model::store::ThemeMode::Light => crate::model::store::ThemeMode::Dark,
-                        crate::model::store::ThemeMode::Dark => crate::model::store::ThemeMode::Light,
+                        crate::model::store::ThemeMode::Light => {
+                            crate::model::store::ThemeMode::Dark
+                        }
+                        crate::model::store::ThemeMode::Dark => {
+                            crate::model::store::ThemeMode::Light
+                        }
                     }
                 });
                 self.apply_theme(window, cx);
@@ -327,28 +375,36 @@ impl WorkspaceView {
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.active_pane().read(cx).state.path().to_string();
         let len = path.len();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter path...").default_value(path));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Enter path...")
+                .default_value(path)
+        });
         input.update(cx, |st, cx| {
             st.focus(window, cx);
             st.set_selected_range(0..len, cx);
         });
-        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => {
-                let text = input.read(cx).value().to_string();
-                this.update_suggestions(&text, cx);
-            }
-            InputEvent::PressEnter { .. } => {
-                let text = match this.suggestion.and_then(|i| this.suggestions.get(i)) {
-                    Some(s) => s.clone(),
-                    None => input.read(cx).value().to_string(),
-                };
-                let target = paths::normalize_input(&text, Some(&AppState::get(cx).home));
-                this.end_address_edit(window, cx);
-                this.navigate_active(&target, cx);
-            }
-            InputEvent::Blur => this.end_address_edit(window, cx),
-            _ => {}
-        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    let text = input.read(cx).value().to_string();
+                    this.update_suggestions(&text, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    let text = match this.suggestion.and_then(|i| this.suggestions.get(i)) {
+                        Some(s) => s.clone(),
+                        None => input.read(cx).value().to_string(),
+                    };
+                    let target = paths::normalize_input(&text, Some(&AppState::get(cx).home));
+                    this.end_address_edit(window, cx);
+                    this.navigate_active(&target, cx);
+                }
+                InputEvent::Blur => this.end_address_edit(window, cx),
+                _ => {}
+            },
+        );
         self.address = Some((input, sub));
         self.suggestions.clear();
         self.suggestion = None;
@@ -366,17 +422,26 @@ impl WorkspaceView {
     fn update_suggestions(&mut self, text: &str, cx: &mut Context<Self>) {
         let home = AppState::get(cx).home.clone();
         let (dir, prefix) = paths::split_autocomplete_input(text, Some(&home));
-        let names: Vec<String> = std::fs::read_dir(&dir)
+        let names: Vec<String> = std::fs::read_dir(wire::native(&dir))
             .map(|rd| {
                 rd.flatten()
                     .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .map(|e| wire::name_to_wire(&e.file_name()))
                     .collect()
             })
             .unwrap_or_default();
         self.suggestions = paths::filter_suggestions(names.iter().map(String::as_str), &prefix)
             .into_iter()
-            .map(|n| format!("{}{n}", if dir.ends_with('/') { dir.clone() } else { format!("{dir}/") }))
+            .map(|n| {
+                format!(
+                    "{}{n}",
+                    if dir.ends_with('/') {
+                        dir.clone()
+                    } else {
+                        format!("{dir}/")
+                    }
+                )
+            })
             .collect();
         self.suggestion = None;
         cx.notify();
@@ -393,7 +458,9 @@ impl WorkspaceView {
                 }
             }
             "down" if n > 0 => self.suggestion = Some(self.suggestion.map_or(0, |i| (i + 1) % n)),
-            "up" if n > 0 => self.suggestion = Some(self.suggestion.map_or(n - 1, |i| (i + n - 1) % n)),
+            "up" if n > 0 => {
+                self.suggestion = Some(self.suggestion.map_or(n - 1, |i| (i + n - 1) % n))
+            }
             "tab" if n > 0 => {
                 let pick = self.suggestions[self.suggestion.unwrap_or(0)].clone() + "/";
                 if let Some((input, _)) = &self.address {
@@ -416,15 +483,21 @@ impl WorkspaceView {
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter..."));
         input.update(cx, |st, cx| st.focus(window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => {
-                let text = input.read(cx).value().to_string();
-                this.active_pane().update(cx, |p, cx| p.set_filter(&text, cx));
-            }
-            InputEvent::PressEnter { .. } => this.focus_active(window, cx),
-            _ => {}
-        });
-        self.active_pane().update(cx, |p, _| p.state.filter_open = true);
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    let text = input.read(cx).value().to_string();
+                    this.active_pane()
+                        .update(cx, |p, cx| p.set_filter(&text, cx));
+                }
+                InputEvent::PressEnter { .. } => this.focus_active(window, cx),
+                _ => {}
+            },
+        );
+        self.active_pane()
+            .update(cx, |p, _| p.state.filter_open = true);
         self.filter = Some((input, sub));
         cx.notify();
     }
@@ -456,14 +529,8 @@ impl WorkspaceView {
                     if *is_dir {
                         this.navigate_active(path, cx);
                     } else {
-                        let p = std::path::Path::new(path);
-                        let now = AppState::now_ms();
-                        AppState::update_store(cx, |s| s.record_access(path, now));
-                        if opener::open(p).is_err() {
-                            if let Some(parent) = paths::parent(path) {
-                                this.navigate_active(&parent, cx);
-                            }
-                        }
+                        let path = path.clone();
+                        this.active_pane().update(cx, |p, cx| p.open_file(path, cx));
                     }
                 }
             }
@@ -479,11 +546,24 @@ impl WorkspaceView {
         if self.model.tabs().len() < 2 {
             return None;
         }
-        let tab_paths: Vec<String> =
-            self.model.tabs().iter().map(|t| self.panes.get(&t.active).map(|p| p.read(cx).state.path().to_string()).unwrap_or_default()).collect();
-        let titles = paths::disambiguate_titles(&tab_paths);
+        let tab_paths: Vec<String> = self
+            .model
+            .tabs()
+            .iter()
+            .map(|t| {
+                self.panes
+                    .get(&t.active)
+                    .map(|p| p.read(cx).state.path().to_string())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let titles: Vec<String> = paths::disambiguate_titles(&tab_paths)
+            .iter()
+            .map(|t| wire::display(t))
+            .collect();
         let active = self.model.active_index();
         let count = titles.len();
+        let hover = tk.c(|t| t.hover);
         Some(
             div()
                 .id("tab-strip")
@@ -496,11 +576,11 @@ impl WorkspaceView {
                 .bg(tk.c(|t| t.background))
                 .children(titles.into_iter().enumerate().map(|(i, title)| {
                     let selected = i == active;
-                    let tip: SharedString = tab_paths[i].clone().into();
+                    let tip: SharedString = wire::display(&tab_paths[i]).into();
                     let hover = tk.c(|t| t.hover);
                     div()
                         .id(("tab", i))
-                        .debug_selector(move || format!("tab:{i}"))
+                        .test_support()
                         .flex()
                         .items_center()
                         .gap(tk.px(6.))
@@ -510,17 +590,40 @@ impl WorkspaceView {
                         .px(tk.px(10.))
                         .rounded_t(px(8.))
                         .text_size(tk.px(13.))
-                        .when(selected, |d| d.bg(tk.c(|t| t.card.over(t.background))).text_color(tk.c(|t| t.text_primary)))
-                        .when(!selected, |d| d.text_color(tk.c(|t| t.text_secondary)).hover(move |s| s.bg(hover)))
+                        .when(selected, |d| {
+                            d.bg(tk.c(|t| t.card.over(t.background)))
+                                .text_color(tk.c(|t| t.text_primary))
+                        })
+                        .when(!selected, |d| {
+                            d.text_color(tk.c(|t| t.text_secondary))
+                                .hover(move |s| s.bg(hover))
+                        })
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.model.activate_tab(i);
                             this.focus_active(w, cx);
                             cx.notify();
                         }))
-                        .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)))
-                        .child(Icon::new(IconName::Folder).with_size(tk.px(14.)).text_color(tk.c(|t| t.folder)))
-                        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
+                        .on_mouse_up(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, w, cx| {
+                                this.run_tab(TabAction::Close(i), w, cx)
+                            }),
+                        )
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .with_size(tk.px(14.))
+                                .text_color(tk.c(|t| t.folder)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(title),
+                        )
                         .child(
                             div()
                                 .id(("tab-close", i))
@@ -535,11 +638,22 @@ impl WorkspaceView {
                         )
                         .context_menu(move |menu: PopupMenu, _, _| {
                             menu.menu("Close", Box::new(TabAction::Close(i)))
-                                .menu_with_disabled("Close Others", Box::new(TabAction::CloseOthers(i)), count == 1)
-                                .menu_with_disabled("Close to the Right", Box::new(TabAction::CloseRight(i)), i + 1 == count)
+                                .menu_with_disabled(
+                                    "Close Others",
+                                    Box::new(TabAction::CloseOthers(i)),
+                                    count == 1,
+                                )
+                                .menu_with_disabled(
+                                    "Close to the Right",
+                                    Box::new(TabAction::CloseRight(i)),
+                                    i + 1 == count,
+                                )
                                 .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
                                 .separator()
-                                .menu("Reopen Closed Tab", Box::new(Run(CommandId::RestoreClosedTab)))
+                                .menu(
+                                    "Reopen Closed Tab",
+                                    Box::new(Run(CommandId::RestoreClosedTab)),
+                                )
                         })
                 }))
                 .child(
@@ -550,7 +664,7 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .rounded(px(6.))
-                        .hover(|s| s.bg(Tokens::get_hover()))
+                        .hover(move |s| s.bg(hover))
                         .tooltip(|w, cx| Tooltip::new("New Tab (Ctrl+T)").build(w, cx))
                         .on_click(cx.listener(|this, _, w, cx| this.run(CommandId::NewTab, w, cx)))
                         .child(Icon::new(IconName::Plus).with_size(tk.px(14.))),
@@ -566,7 +680,10 @@ impl WorkspaceView {
             TabAction::CloseRight(i) => self.model.close_tabs_to_right(i),
             TabAction::Duplicate(i) => {
                 let pane = self.model.tabs().get(i).map(|t| t.active);
-                if let Some(path) = pane.and_then(|p| self.panes.get(&p)).map(|p| p.read(cx).state.path().to_string()) {
+                if let Some(path) = pane
+                    .and_then(|p| self.panes.get(&p))
+                    .map(|p| p.read(cx).state.path().to_string())
+                {
                     self.model.activate_tab(i);
                     self.new_tab_at(&path, window, cx);
                 }
@@ -584,19 +701,24 @@ impl WorkspaceView {
                 let pane = self.panes[id].clone();
                 div()
                     .size_full()
-                    .debug_selector({
-                        let id = *id;
-                        move || format!("pane:{id}")
-                    })
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(if split && active { tk.c(|t| t.accent) } else { transparent_black() })
+                    .border_color(if split && active {
+                        tk.c(|t| t.accent)
+                    } else {
+                        transparent_black()
+                    })
                     .bg(tk.c(|t| t.card.over(t.background)))
                     .overflow_hidden()
                     .child(pane)
                     .into_any_element()
             }
-            Node::Split { axis, ratio, first, second } => {
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let first_el = self.render_node(first, format!("{key}a"), tk, true);
                 let second_el = self.render_node(second, format!("{key}b"), tk, true);
                 let total = 1000.0;
@@ -606,7 +728,11 @@ impl WorkspaceView {
                 };
                 group
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
-                    .child(resizable_panel().size(px(total * (1.0 - ratio))).child(second_el))
+                    .child(
+                        resizable_panel()
+                            .size(px(total * (1.0 - ratio)))
+                            .child(second_el),
+                    )
                     .into_any_element()
             }
         }
@@ -616,17 +742,30 @@ impl WorkspaceView {
         let pane = self.active_pane();
         let (path, can_back, can_fwd, can_up) = {
             let s = &pane.read(cx).state;
-            (s.path().to_string(), s.can_go_back(), s.can_go_forward(), s.can_go_up())
+            (
+                s.path().to_string(),
+                s.can_go_back(),
+                s.can_go_forward(),
+                s.can_go_up(),
+            )
         };
         let home = AppState::get(cx).home.clone();
-        let button = |id: &'static str, icon: IconName, enabled: bool, tip: String, cmd: CommandId, cx: &mut Context<Self>| {
+        let hover = tk.c(|t| t.hover);
+        let button = |id: &'static str,
+                      icon: IconName,
+                      enabled: bool,
+                      tip: String,
+                      cmd: CommandId,
+                      cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
             div()
                 .id(id)
-                .debug_selector(move || format!("nav:{id}"))
+                .test_support()
                 .p(tk.px(6.))
                 .rounded(px(6.))
-                .when(enabled, move |d| d.hover(move |s| s.bg(hover)).cursor_pointer())
+                .when(enabled, move |d| {
+                    d.hover(move |s| s.bg(hover)).cursor_pointer()
+                })
                 .opacity(if enabled { 1.0 } else { 0.4 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_click(cx.listener(move |this, _, w, cx| {
@@ -636,9 +775,18 @@ impl WorkspaceView {
                 }))
                 .child(Icon::new(icon).with_size(tk.px(16.)))
         };
-        let back_tip = format!("Back ({})", display_shortcut(spec(CommandId::GoBack).shortcut.unwrap_or_default()));
-        let fwd_tip = format!("Forward ({})", display_shortcut(spec(CommandId::GoForward).shortcut.unwrap_or_default()));
-        let up_tip = format!("Up ({})", display_shortcut(spec(CommandId::GoUp).shortcut.unwrap_or_default()));
+        let back_tip = format!(
+            "Back ({})",
+            display_shortcut(spec(CommandId::GoBack).shortcut.unwrap_or_default())
+        );
+        let fwd_tip = format!(
+            "Forward ({})",
+            display_shortcut(spec(CommandId::GoForward).shortcut.unwrap_or_default())
+        );
+        let up_tip = format!(
+            "Up ({})",
+            display_shortcut(spec(CommandId::GoUp).shortcut.unwrap_or_default())
+        );
         let center: AnyElement = if let Some((input, _)) = &self.filter {
             div()
                 .flex_1()
@@ -681,8 +829,10 @@ impl WorkspaceView {
                                         .py(tk.px(4.))
                                         .rounded(px(4.))
                                         .text_size(tk.px(13.))
-                                        .when(self.suggestion == Some(i), |d| d.bg(tk.c(|t| t.selection().over(t.background))))
-                                        .hover(|s| s.bg(Tokens::get_hover()))
+                                        .when(self.suggestion == Some(i), |d| {
+                                            d.bg(tk.c(|t| t.selection().over(t.background)))
+                                        })
+                                        .hover(move |s| s.bg(hover))
                                         .on_click(cx.listener(move |this, _, w, cx| {
                                             let t = target.clone();
                                             this.end_address_edit(w, cx);
@@ -696,10 +846,17 @@ impl WorkspaceView {
                 .into_any_element()
         } else {
             let (anchor, crumbs) = paths::breadcrumbs(&path, Some(&home));
-            let widths: Vec<f32> = crumbs.iter().map(|c| c.label.chars().count() as f32 * 7.5 + 32.0).collect();
+            let widths: Vec<f32> = crumbs
+                .iter()
+                .map(|c| c.label.chars().count() as f32 * 7.5 + 32.0)
+                .collect();
             let shown = paths::truncate_crumbs(&widths, 600.0);
             let hover = tk.c(|t| t.hover);
-            let crumb = |id: String, label: String, target: String, current: bool, cx: &mut Context<Self>| {
+            let crumb = |id: String,
+                         label: String,
+                         target: String,
+                         current: bool,
+                         cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(id))
                     .px(tk.px(6.))
@@ -708,18 +865,23 @@ impl WorkspaceView {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .when(current, |d| d.font_weight(FontWeight::MEDIUM))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.navigate_active(&target, cx);
+                        this.focus_active(w, cx);
                     }))
                     .child(label)
             };
-            let anchor_icon = if anchor.label == "~" { IconName::House } else { IconName::HardDrive };
+            let anchor_icon = if anchor.label == "~" {
+                IconName::House
+            } else {
+                IconName::HardDrive
+            };
             let anchor_target = anchor.path.clone();
             let last = crumbs.len().saturating_sub(1);
             div()
                 .id("breadcrumbs")
-                .debug_selector(|| "breadcrumbs".into())
+                .test_support()
                 .flex_1()
                 .h_full()
                 .flex()
@@ -734,20 +896,33 @@ impl WorkspaceView {
                         .p(tk.px(4.))
                         .rounded(px(4.))
                         .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             this.navigate_active(&anchor_target, cx);
+                            this.focus_active(w, cx);
                         }))
                         .child(Icon::new(anchor_icon).with_size(tk.px(14.))),
                 )
-                .children(shown.into_iter().map(|slot| match slot {
-                    None => div().px_1().child("\u{2026}").into_any_element(),
-                    Some(i) => div()
-                        .flex()
-                        .items_center()
-                        .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)).text_color(tk.c(|t| t.text_tertiary)))
-                        .child(crumb(format!("crumb-{i}"), crumbs[i].label.clone(), crumbs[i].path.clone(), i == last, cx))
-                        .into_any_element(),
+                .children(shown.into_iter().map(|slot| {
+                    match slot {
+                        None => div().px_1().child("\u{2026}").into_any_element(),
+                        Some(i) => div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                Icon::new(IconName::ChevronRight)
+                                    .with_size(tk.px(12.))
+                                    .text_color(tk.c(|t| t.text_tertiary)),
+                            )
+                            .child(crumb(
+                                format!("crumb-{i}"),
+                                wire::display(&crumbs[i].label),
+                                crumbs[i].path.clone(),
+                                i == last,
+                                cx,
+                            ))
+                            .into_any_element(),
+                    }
                 }))
                 .into_any_element()
         };
@@ -762,9 +937,30 @@ impl WorkspaceView {
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
-            .child(button("back", IconName::ArrowLeft, can_back, back_tip, CommandId::GoBack, cx))
-            .child(button("forward", IconName::ArrowRight, can_fwd, fwd_tip, CommandId::GoForward, cx))
-            .child(button("up", IconName::ArrowUp, can_up, up_tip, CommandId::GoUp, cx))
+            .child(button(
+                "back",
+                IconName::ArrowLeft,
+                can_back,
+                back_tip,
+                CommandId::GoBack,
+                cx,
+            ))
+            .child(button(
+                "forward",
+                IconName::ArrowRight,
+                can_fwd,
+                fwd_tip,
+                CommandId::GoForward,
+                cx,
+            ))
+            .child(button(
+                "up",
+                IconName::ArrowUp,
+                can_up,
+                up_tip,
+                CommandId::GoUp,
+                cx,
+            ))
             .child(center)
             .into_any_element()
     }
@@ -777,7 +973,7 @@ impl WorkspaceView {
         let path = s.path().to_string();
         div()
             .id("status-bar")
-            .debug_selector(|| "status-bar".into())
+            .test_support()
             .flex()
             .flex_none()
             .items_center()
@@ -793,25 +989,25 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .gap(tk.px(8.))
-                    .child(div().debug_selector(|| "status-listing".into()).child(listing))
+                    .child(div().child(listing))
                     .children(selected.map(|sel| {
-                        div().flex().gap(tk.px(8.)).child("|").child(div().debug_selector(|| "status-selection".into()).text_color(tk.c(|t| t.accent)).child(sel))
+                        div()
+                            .flex()
+                            .gap(tk.px(8.))
+                            .child("|")
+                            .child(div().text_color(tk.c(|t| t.accent)).child(sel))
                     })),
             )
-            .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().max_w(relative(0.5)).child(path))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .max_w(relative(0.5))
+                    .child(wire::display(&path)),
+            )
             .into_any_element()
     }
-}
-
-impl Tokens {
-    /// Hover fill for closures that cannot capture a `Tokens` (`'static` style fns).
-    pub fn get_hover() -> Hsla {
-        HOVER.with(|h| h.get())
-    }
-}
-
-thread_local! {
-    static HOVER: std::cell::Cell<Hsla> = std::cell::Cell::new(transparent_black());
 }
 
 impl Focusable for WorkspaceView {
@@ -823,15 +1019,20 @@ impl Focusable for WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        HOVER.with(|h| h.set(tk.c(|t| t.hover)));
         window.set_rem_size(tk.px(16.));
         let settings = AppState::get(cx).store.settings.clone();
         let tab = self.model.active_tab().clone();
         let split = tab.panes().len() > 1;
         let tree = self.render_node(&tab.root, "r".into(), &tk, split);
-        let sidebar_el = settings.show_sidebar.then(|| sidebar::render(self, &tk, cx));
-        let nav = settings.show_address_bar.then(|| self.render_nav_bar(&tk, cx));
-        let status = settings.show_status_bar.then(|| self.render_status(&tk, cx));
+        let sidebar_el = settings
+            .show_sidebar
+            .then(|| sidebar::render(self, &tk, cx));
+        let nav = settings
+            .show_address_bar
+            .then(|| self.render_nav_bar(&tk, cx));
+        let status = settings
+            .show_status_bar
+            .then(|| self.render_status(&tk, cx));
         let tabs = self.render_tabs(&tk, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         div()
@@ -846,25 +1047,25 @@ impl Render for WorkspaceView {
             .font_family(".SystemUIFont")
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
-            .on_action(cx.listener(|this, a: &NavigateTo, _, cx| this.navigate_active(&a.0, cx)))
+            .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
+                this.navigate_active(&a.0, cx);
+                this.focus_active(w, cx);
+            }))
             .children(tabs)
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .children(sidebar_el)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .children(nav)
-                            .child(div().flex_1().min_h_0().p(tk.px(4.)).child(tree)),
-                    ),
+                div().flex().flex_1().min_h_0().children(sidebar_el).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .children(nav)
+                        .child(div().flex_1().min_h_0().p(tk.px(4.)).child(tree)),
+                ),
             )
             .children(status)
-            .children(picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)))
+            .children(
+                picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
     }
 }

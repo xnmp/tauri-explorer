@@ -145,7 +145,10 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 
@@ -185,15 +188,17 @@ impl Store {
                 entry.accesses.drain(..excess);
             }
             None => {
-                self.frecency.push(FrecencyEntry { path: path.to_string(), accesses: vec![now_ms], dismissed: false });
+                self.frecency.push(FrecencyEntry {
+                    path: path.to_string(),
+                    accesses: vec![now_ms],
+                    dismissed: false,
+                });
                 if self.frecency.len() > MAX_FRECENCY_ENTRIES {
                     // Evict the lowest-scoring entry.
-                    if let Some((i, _)) = self
-                        .frecency
-                        .iter()
-                        .enumerate()
-                        .min_by(|a, b| frecency_score(&a.1.accesses, now_ms).total_cmp(&frecency_score(&b.1.accesses, now_ms)))
-                    {
+                    if let Some((i, _)) = self.frecency.iter().enumerate().min_by(|a, b| {
+                        frecency_score(&a.1.accesses, now_ms)
+                            .total_cmp(&frecency_score(&b.1.accesses, now_ms))
+                    }) {
                         self.frecency.remove(i);
                     }
                 }
@@ -202,7 +207,10 @@ impl Store {
     }
 
     pub fn frecency_of(&self, path: &str, now_ms: i64) -> f64 {
-        self.frecency.iter().find(|e| e.path == path).map_or(0.0, |e| frecency_score(&e.accesses, now_ms))
+        self.frecency
+            .iter()
+            .find(|e| e.path == path)
+            .map_or(0.0, |e| frecency_score(&e.accesses, now_ms))
     }
 
     pub fn dismiss_recent(&mut self, path: &str) {
@@ -214,7 +222,10 @@ impl Store {
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
     /// rows, home, filesystem roots and dismissed entries.
     pub fn recent_folders(&self, home: &str, now_ms: i64) -> Vec<String> {
-        let system: Vec<String> = SYSTEM_FOLDERS.iter().map(|(l, _)| paths::join(home, l)).collect();
+        let system: Vec<String> = SYSTEM_FOLDERS
+            .iter()
+            .map(|(l, _)| paths::join(home, l))
+            .collect();
         let mut ranked: Vec<(f64, &str)> = self
             .frecency
             .iter()
@@ -224,7 +235,11 @@ impl Store {
             .map(|e| (frecency_score(&e.accesses, now_ms), e.path.as_str()))
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        ranked.into_iter().take(self.settings.recent_items_count).map(|(_, p)| p.to_string()).collect()
+        ranked
+            .into_iter()
+            .take(self.settings.recent_items_count)
+            .map(|(_, p)| p.to_string())
+            .collect()
     }
 }
 
@@ -238,13 +253,24 @@ mod tests {
     fn frecency_weights_recent_accesses() {
         assert_eq!(frecency_score(&[0], 0), 1.0);
         assert!((frecency_score(&[0], HOUR) - 0.5).abs() < 1e-9);
-        assert_eq!(frecency_score(&[10], 0), 1.0, "future accesses clamp to now");
+        assert_eq!(
+            frecency_score(&[10], 0),
+            1.0,
+            "future accesses clamp to now"
+        );
     }
 
     #[test]
     fn recent_excludes_home_bookmarks_and_dismissed() {
         let mut s = Store::default();
-        for p in ["/home/u", "/home/u/a", "/home/u/b", "/home/u/Downloads", "/", "/home/u/c"] {
+        for p in [
+            "/home/u",
+            "/home/u/a",
+            "/home/u/b",
+            "/home/u/Downloads",
+            "/",
+            "/home/u/c",
+        ] {
             s.record_access(p, 0);
         }
         s.record_access("/home/u/b", 0);
@@ -252,7 +278,11 @@ mod tests {
         s.dismiss_recent("/home/u/a");
         assert_eq!(s.recent_folders("/home/u", HOUR), ["/home/u/b"]);
         s.record_access("/home/u/a", HOUR);
-        assert_eq!(s.recent_folders("/home/u", HOUR), ["/home/u/a", "/home/u/b"], "re-access un-dismisses and outranks");
+        assert_eq!(
+            s.recent_folders("/home/u", HOUR),
+            ["/home/u/a", "/home/u/b"],
+            "re-access un-dismisses and outranks"
+        );
     }
 
     #[test]
@@ -282,11 +312,18 @@ mod tests {
         assert_eq!(loaded.settings.view_mode(), ViewMode::Tiles);
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(Store::load(&path), Store::default());
-        std::fs::write(&path, br#"{"settings":{"zoomLevel":9999,"sidebarWidth":5}}"#).unwrap();
+        std::fs::write(
+            &path,
+            br#"{"settings":{"zoomLevel":9999,"sidebarWidth":5}}"#,
+        )
+        .unwrap();
         let clamped = Store::load(&path);
         assert_eq!(clamped.settings.zoom_level, 200);
         assert_eq!(clamped.settings.sidebar_width, 180.0);
-        assert!(clamped.settings.confirm_delete, "missing fields keep defaults");
+        assert!(
+            clamped.settings.confirm_delete,
+            "missing fields keep defaults"
+        );
     }
 
     #[test]

@@ -84,7 +84,8 @@ pub fn resolve_nav(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Option
         return None;
     }
     let columns = layout.columns.max(1);
-    let row_view = layout.view == ViewMode::Details || (layout.view == ViewMode::List && columns == 1);
+    let row_view =
+        layout.view == ViewMode::Details || (layout.view == ViewMode::List && columns == 1);
     if layout.yazi && row_view && !mods.ctrl && !mods.shift {
         match (key, layout.cursor) {
             (NavKey::Left, _) => return Some(NavOutcome::Parent),
@@ -113,7 +114,11 @@ pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Optio
         NavKey::Home | NavKey::End => return None,
         NavKey::Left | NavKey::Right if details => return None,
         NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right => {
-            let step = if matches!(key, NavKey::Left | NavKey::Right) { 1 } else { row_step };
+            let step = if matches!(key, NavKey::Left | NavKey::Right) {
+                1
+            } else {
+                row_step
+            };
             let forward = matches!(key, NavKey::Down | NavKey::Right);
             match layout.cursor {
                 None => 0,
@@ -137,7 +142,10 @@ pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Optio
             }
         }
     };
-    let arrow = matches!(key, NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right);
+    let arrow = matches!(
+        key,
+        NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right
+    );
     let change = if mods.shift {
         SelectionChange::Extend
     } else if mods.ctrl && arrow {
@@ -191,7 +199,10 @@ pub fn resolve_column_flow_move(
         (NavKey::PageUp, Some(c)) => c.saturating_sub(rows * page_columns.max(1)),
         (NavKey::PageDown, Some(c)) => (c + rows * page_columns.max(1)).min(count - 1),
     };
-    let arrow = matches!(key, NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right);
+    let arrow = matches!(
+        key,
+        NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right
+    );
     let change = if mods.shift {
         SelectionChange::Extend
     } else if mods.ctrl && arrow {
@@ -215,9 +226,20 @@ mod tests {
     use super::*;
 
     fn layout(view: ViewMode, columns: usize, count: usize, cursor: Option<usize>) -> NavLayout {
-        NavLayout { view, columns, count, cursor, yazi: false, cursor_is_dir: false }
+        NavLayout {
+            view,
+            columns,
+            count,
+            cursor,
+            yazi: false,
+            cursor_is_dir: false,
+        }
     }
-    const NONE: NavModifiers = NavModifiers { ctrl: false, shift: false, alt: false };
+    const NONE: NavModifiers = NavModifiers {
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
 
     fn idx(key: NavKey, mods: NavModifiers, l: NavLayout) -> Option<usize> {
         resolve_move(key, mods, l).map(|m| m.index)
@@ -239,28 +261,68 @@ mod tests {
         assert_eq!(idx(NavKey::Down, NONE, l), Some(9));
         assert_eq!(idx(NavKey::Up, NONE, l), Some(1));
         assert_eq!(idx(NavKey::Right, NONE, l), Some(6));
-        assert_eq!(idx(NavKey::Down, NONE, layout(ViewMode::Tiles, 4, 10, Some(7))), None);
-        assert_eq!(idx(NavKey::Up, NONE, layout(ViewMode::List, 4, 10, Some(2))), None);
-        assert_eq!(idx(NavKey::PageDown, NONE, layout(ViewMode::List, 3, 100, Some(0))), Some(30));
+        assert_eq!(
+            idx(NavKey::Down, NONE, layout(ViewMode::Tiles, 4, 10, Some(7))),
+            None
+        );
+        assert_eq!(
+            idx(NavKey::Up, NONE, layout(ViewMode::List, 4, 10, Some(2))),
+            None
+        );
+        assert_eq!(
+            idx(
+                NavKey::PageDown,
+                NONE,
+                layout(ViewMode::List, 3, 100, Some(0))
+            ),
+            Some(30)
+        );
     }
 
     #[test]
     fn first_key_focuses_the_first_row() {
-        assert_eq!(idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 3, None)), Some(0));
+        assert_eq!(
+            idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 3, None)),
+            Some(0)
+        );
         let ctrl = NavModifiers { ctrl: true, ..NONE };
-        assert_eq!(idx(NavKey::End, ctrl, layout(ViewMode::Details, 1, 3, None)), Some(2));
-        assert_eq!(idx(NavKey::End, NONE, layout(ViewMode::Details, 1, 3, Some(0))), None);
+        assert_eq!(
+            idx(NavKey::End, ctrl, layout(ViewMode::Details, 1, 3, None)),
+            Some(2)
+        );
+        assert_eq!(
+            idx(NavKey::End, NONE, layout(ViewMode::Details, 1, 3, Some(0))),
+            None
+        );
     }
 
     #[test]
     fn modifiers_pick_the_selection_change() {
         let l = layout(ViewMode::Details, 1, 5, Some(2));
-        let shift = NavModifiers { shift: true, ..NONE };
+        let shift = NavModifiers {
+            shift: true,
+            ..NONE
+        };
         let ctrl = NavModifiers { ctrl: true, ..NONE };
-        assert_eq!(resolve_move(NavKey::Down, shift, l).unwrap().change, SelectionChange::Extend);
-        assert_eq!(resolve_move(NavKey::Down, ctrl, l).unwrap().change, SelectionChange::Preserve);
-        assert_eq!(resolve_move(NavKey::End, ctrl, l).unwrap(), FocusMove { index: 4, change: SelectionChange::Replace });
-        assert_eq!(resolve_move(NavKey::Down, NavModifiers { alt: true, ..NONE }, l), None);
+        assert_eq!(
+            resolve_move(NavKey::Down, shift, l).unwrap().change,
+            SelectionChange::Extend
+        );
+        assert_eq!(
+            resolve_move(NavKey::Down, ctrl, l).unwrap().change,
+            SelectionChange::Preserve
+        );
+        assert_eq!(
+            resolve_move(NavKey::End, ctrl, l).unwrap(),
+            FocusMove {
+                index: 4,
+                change: SelectionChange::Replace
+            }
+        );
+        assert_eq!(
+            resolve_move(NavKey::Down, NavModifiers { alt: true, ..NONE }, l),
+            None
+        );
     }
 
     #[test]
@@ -268,14 +330,35 @@ mod tests {
         let mut l = layout(ViewMode::Details, 1, 5, Some(2));
         l.yazi = true;
         assert_eq!(resolve_nav(NavKey::Left, NONE, l), Some(NavOutcome::Parent));
-        assert_eq!(resolve_nav(NavKey::Right, NONE, l), None, "Right on a file does nothing in Details");
+        assert_eq!(
+            resolve_nav(NavKey::Right, NONE, l),
+            None,
+            "Right on a file does nothing in Details"
+        );
         l.cursor_is_dir = true;
-        assert_eq!(resolve_nav(NavKey::Right, NONE, l), Some(NavOutcome::Open(2)));
-        let shift = NavModifiers { shift: true, ..NONE };
-        assert_eq!(resolve_nav(NavKey::Left, shift, l), None, "modified arrows keep classic semantics");
-        let tiles = NavLayout { view: ViewMode::Tiles, columns: 4, ..l };
-        assert!(matches!(resolve_nav(NavKey::Left, NONE, tiles), Some(NavOutcome::Focus(_))));
-        assert_eq!(resolve_nav(NavKey::Left, NONE, layout(ViewMode::Details, 1, 0, None)).is_none(), true);
+        assert_eq!(
+            resolve_nav(NavKey::Right, NONE, l),
+            Some(NavOutcome::Open(2))
+        );
+        let shift = NavModifiers {
+            shift: true,
+            ..NONE
+        };
+        assert_eq!(
+            resolve_nav(NavKey::Left, shift, l),
+            None,
+            "modified arrows keep classic semantics"
+        );
+        let tiles = NavLayout {
+            view: ViewMode::Tiles,
+            columns: 4,
+            ..l
+        };
+        assert!(matches!(
+            resolve_nav(NavKey::Left, NONE, tiles),
+            Some(NavOutcome::Focus(_))
+        ));
+        assert!(resolve_nav(NavKey::Left, NONE, layout(ViewMode::Details, 1, 0, None)).is_none());
     }
 
     #[test]
@@ -283,23 +366,43 @@ mod tests {
         let f = |k, c| resolve_column_flow_move(k, NONE, 10, 4, 1, c).map(|m| m.index);
         // columns: [0..4] [4..8] [8..10]
         assert_eq!(f(NavKey::Down, Some(2)), Some(3));
-        assert_eq!(f(NavKey::Down, Some(3)), None, "no spill into the next column");
+        assert_eq!(
+            f(NavKey::Down, Some(3)),
+            None,
+            "no spill into the next column"
+        );
         assert_eq!(f(NavKey::Up, Some(4)), None);
         assert_eq!(f(NavKey::Right, Some(1)), Some(5));
-        assert_eq!(f(NavKey::Right, Some(7)), Some(9), "clamped to the last entry");
+        assert_eq!(
+            f(NavKey::Right, Some(7)),
+            Some(9),
+            "clamped to the last entry"
+        );
         assert_eq!(f(NavKey::Right, Some(9)), None);
         assert_eq!(f(NavKey::Left, Some(2)), None);
         assert_eq!(f(NavKey::Home, Some(6)), Some(0));
         assert_eq!(f(NavKey::End, None), Some(9));
         assert_eq!(f(NavKey::PageDown, Some(0)), Some(4));
         assert_eq!(f(NavKey::Down, Some(9)), None);
-        assert_eq!(resolve_column_flow_move(NavKey::Down, NONE, 0, 4, 1, None), None);
+        assert_eq!(
+            resolve_column_flow_move(NavKey::Down, NONE, 0, 4, 1, None),
+            None
+        );
     }
 
     #[test]
     fn malformed_layouts_are_rejected() {
-        assert_eq!(idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 0, None)), None);
-        assert_eq!(idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 3, Some(9))), None);
-        assert_eq!(idx(NavKey::Down, NONE, layout(ViewMode::Tiles, 0, 3, Some(0))), Some(1));
+        assert_eq!(
+            idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 0, None)),
+            None
+        );
+        assert_eq!(
+            idx(NavKey::Down, NONE, layout(ViewMode::Details, 1, 3, Some(9))),
+            None
+        );
+        assert_eq!(
+            idx(NavKey::Down, NONE, layout(ViewMode::Tiles, 0, 3, Some(0))),
+            Some(1)
+        );
     }
 }

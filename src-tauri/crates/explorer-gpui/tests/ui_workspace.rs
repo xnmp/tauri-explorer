@@ -1,0 +1,650 @@
+//! Headless UI tests for the GPUI shell: real filesystem (temp dirs), real
+//! views, simulated input. Each test asserts the user-visible outcome — the
+//! listing, the selection, files on disk — not intermediate view state.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::model::pane::PaneState;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+    launched: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{alpha/, beta/, notes.txt, zeta.md, .hidden}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("alpha")).unwrap();
+    fs::create_dir(root.join("beta")).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    fs::write(root.join(".hidden"), "").unwrap();
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        let log = launched.clone();
+        state.launcher = Arc::new(move |p: &Path| {
+            log.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+        launched,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+/// Type-ahead selection, after letting any earlier type-ahead burst lapse.
+fn select(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys(
+        cx,
+        fx,
+        &prefix
+            .chars()
+            .map(String::from)
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn pane<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PaneState) -> R) -> R {
+    fx.ws
+        .read_with(cx, |ws, cx| f(&ws.active_pane().read(cx).state))
+}
+
+fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx, |st| {
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = pane(cx, fx, |st| {
+        st.selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    });
+    out.sort();
+    out
+}
+
+fn path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    pane(cx, fx, |st| st.path().to_string())
+}
+
+fn entry_id(p: &Path) -> String {
+    format!("entry-{}", s(p))
+}
+
+// ── Listing ────────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn lists_folders_first_and_hides_dotfiles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
+    let found = with_window(cx, &fx, |w, _| {
+        w.try_find(entry_id(&fx.root.join("alpha"))).is_some()
+    });
+    assert!(found, "rows are rendered, not just modelled");
+}
+
+#[gpui_kit::test]
+fn toggle_hidden_shows_dotfiles_in_every_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-h");
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+    keys(cx, &fx, "ctrl-h");
+    assert!(!names(cx, &fx).contains(&".hidden".to_string()));
+}
+
+#[gpui_kit::test]
+fn all_three_view_modes_render_entries(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (cmd, mode) in [
+        (CommandId::ViewList, ViewMode::List),
+        (CommandId::ViewTiles, ViewMode::Tiles),
+        (CommandId::ViewDetails, ViewMode::Details),
+    ] {
+        run(cx, &fx, cmd);
+        assert_eq!(pane(cx, &fx, |st| st.view), mode);
+        let id = entry_id(&fx.root.join("notes.txt"));
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find(id.clone()).is_some()),
+            "{mode:?} renders notes.txt"
+        );
+        // Clicking a rendered row selects it in every view.
+        with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+        settle(cx, &fx);
+        assert_eq!(selected(cx, &fx), ["notes.txt"], "{mode:?} click selects");
+    }
+}
+
+#[gpui_kit::test]
+fn watched_folder_refreshes_after_a_debounced_change(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("external.log"), "x").unwrap();
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        1,
+        "the open folder is watched"
+    );
+    settle(cx, &fx);
+    assert!(
+        !names(cx, &fx).contains(&"external.log".to_string()),
+        "debounce holds the rescan"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"external.log".to_string()));
+    // Leaving the folder drops its watch.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(fx.watcher.changed(&fx.root), 0);
+    assert_eq!(fx.watcher.changed(&fx.root.join("alpha")), 1);
+}
+
+// ── Selection & keyboard navigation ───────────────────────────────────────
+
+#[gpui_kit::test]
+fn click_modifiers_toggle_and_extend_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, notes, zeta) = (
+        entry_id(&fx.root.join("alpha")),
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("zeta.md")),
+    );
+    with_window(cx, &fx, |w, cx| w.click(alpha.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(zeta.clone(), gpui_kit::Modifiers::control(), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha", "zeta.md"]);
+    with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(alpha.clone(), gpui_kit::Modifiers::shift(), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha", "beta", "notes.txt"]);
+    keys(cx, &fx, "escape");
+    assert!(selected(cx, &fx).is_empty(), "Escape clears the selection");
+    keys(cx, &fx, "ctrl-a");
+    assert_eq!(selected(cx, &fx).len(), 4);
+}
+
+#[gpui_kit::test]
+fn type_ahead_enter_and_up_round_trip(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    assert_eq!(selected(cx, &fx), ["beta"]);
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert_eq!(
+        selected(cx, &fx),
+        ["beta"],
+        "Up re-selects the folder it came from"
+    );
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("beta")),
+        "Back returns to beta"
+    );
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+#[gpui_kit::test]
+fn arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "down");
+    let first = selected(cx, &fx);
+    assert_eq!(first.len(), 1);
+    keys(cx, &fx, "down");
+    let second = selected(cx, &fx);
+    assert_ne!(first, second, "Down advances");
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "right");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("alpha")),
+        "yazi Right opens a folder"
+    );
+    keys(cx, &fx, "left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "yazi Left goes to the parent");
+}
+
+// ── File operations ────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn enter_on_a_file_launches_it_and_records_frecency(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "enter");
+    assert_eq!(*fx.launched.lock().unwrap(), [fx.root.join("notes.txt")]);
+    assert_eq!(path(cx, &fx), s(&fx.root), "files do not navigate");
+    let id = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.double_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.launched.lock().unwrap().last(),
+        Some(&fx.root.join("zeta.md")),
+        "double-click opens"
+    );
+}
+
+#[gpui_kit::test]
+fn f2_renames_selecting_only_the_stem(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    press(cx, &fx, "enter");
+    assert!(
+        fx.root.join("renamed.txt").exists(),
+        "typing replaced only the stem"
+    );
+    assert!(!fx.root.join("notes.txt").exists());
+    assert_eq!(selected(cx, &fx), ["renamed.txt"]);
+}
+
+#[gpui_kit::test]
+fn rename_escape_cancels_and_invalid_names_are_rejected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "other");
+    press(cx, &fx, "escape");
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "Escape leaves the file alone"
+    );
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "a/b");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("notes.txt").exists(), "a separator is refused");
+    let err = pane(cx, &fx, |st| {
+        st.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+    });
+    assert_eq!(
+        err.as_deref(),
+        Some("Name cannot contain path separators: a/b.txt")
+    );
+}
+
+#[gpui_kit::test]
+fn new_folder_and_new_file_shortcuts_create_on_enter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-n");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("create-row")
+        .is_some()));
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("New folder").is_dir());
+    assert_eq!(selected(cx, &fx), ["New folder"]);
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "projects");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("projects").is_dir());
+    keys(cx, &fx, "ctrl-alt-n");
+    type_text(cx, &fx, "todo.md");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("todo.md").is_file());
+}
+
+#[gpui_kit::test]
+fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "z");
+    keys(cx, &fx, "shift-delete");
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "confirmation dialog shown"
+    );
+    press(cx, &fx, "escape");
+    assert!(fx.root.join("zeta.md").exists());
+    keys(cx, &fx, "shift-delete");
+    press(cx, &fx, "enter");
+    assert!(!fx.root.join("zeta.md").exists());
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt"]);
+}
+
+#[gpui_kit::test]
+fn copy_paste_duplicates_in_place_and_into_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes - Copy.txt")).unwrap(),
+        "notes"
+    );
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "pasted items are selected"
+    );
+}
+
+#[gpui_kit::test]
+fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "conflict dialog shown"
+    );
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(!fx.root.join("notes.txt").exists(), "cut moves the source");
+}
+
+#[gpui_kit::test]
+fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
+        "menu opened"
+    );
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "right-click selects the row"
+    );
+    // Open, ─, Cut, Copy, Copy Path
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(4usize, cx));
+    settle(cx, &fx);
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        text.as_deref(),
+        Some(s(&fx.root.join("notes.txt")).as_str())
+    );
+}
+
+// ── Workspace: tabs, panes, overlays ──────────────────────────────────────
+
+fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len())
+}
+
+#[gpui_kit::test]
+fn tabs_open_close_and_reopen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find(("tab", 0usize)).is_none()),
+        "single tab hides the strip"
+    );
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(("tab", 1usize))
+        .is_some()));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-shift-w");
+    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    keys(cx, &fx, "ctrl-shift-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("alpha")),
+        "restored tab keeps its folder"
+    );
+    with_window(cx, &fx, |w, cx| w.click(("tab", 0usize), cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+#[gpui_kit::test]
+fn dual_pane_split_focus_and_transfer(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 2);
+    // Navigate the new (focused) pane into alpha, then copy notes from the other.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root), "focus moved to the first pane");
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-shift-f5");
+    assert!(
+        fx.root.join("alpha/notes.txt").is_file(),
+        "copied to the other pane's folder"
+    );
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 1);
+}
+
+#[gpui_kit::test]
+fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    assert!(with_window(cx, &fx, |w, _| w.try_find("picker").is_some()));
+    type_text(cx, &fx, "hidden files");
+    press(cx, &fx, "enter");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("picker").is_none()),
+        "palette closes"
+    );
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+}
+
+#[gpui_kit::test]
+fn quick_open_navigates_to_a_nested_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir_all(fx.root.join("alpha/deep/needle")).unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle");
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha/deep/needle")));
+}
+
+#[gpui_kit::test]
+fn filter_bar_narrows_and_escape_restores(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    assert_eq!(names(cx, &fx), ["beta", "zeta.md"]);
+    press(cx, &fx, "escape");
+    assert_eq!(names(cx, &fx).len(), 4);
+}
+
+#[gpui_kit::test]
+fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("beta")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
+}
+
+#[gpui_kit::test]
+fn sidebar_home_row_and_bookmarks_navigate(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    with_window(cx, &fx, |w, cx| w.click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "Home row");
+    // Bookmark alpha through the palette command, then follow the new row.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::BookmarkCurrent);
+    run(cx, &fx, CommandId::GoUp);
+    let bookmarked = cx.update(|cx| {
+        AppState::get(cx)
+            .store
+            .is_bookmarked(&s(&fx.root.join("alpha")))
+    });
+    assert!(bookmarked);
+}
+
+#[gpui_kit::test]
+fn close_surface_closes_pane_then_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-shift-d");
+    keys(cx, &fx, "ctrl-w");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(
+        (tab_count(cx, &fx), panes),
+        (2, 1),
+        "Ctrl+W closes the split pane first"
+    );
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(tab_count(cx, &fx), 1, "then the tab");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppContext) {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let fx = fixture(cx);
+    let raw = fx.root.join(OsStr::from_bytes(b"bad\xffname.txt"));
+    fs::write(&raw, "raw").unwrap();
+    keys(cx, &fx, "f5");
+    let id = entry_id(&raw);
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, "ctrl-v");
+    let copy = fx.root.join(OsStr::from_bytes(b"bad\xffname - Copy.txt"));
+    assert_eq!(
+        fs::read_to_string(&copy).unwrap(),
+        "raw",
+        "the copy keeps the exact bytes"
+    );
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "shift-delete");
+    press(cx, &fx, "enter");
+    assert!(
+        !raw.exists(),
+        "delete removed the original, not a lossy namesake"
+    );
+    assert!(copy.exists());
+}

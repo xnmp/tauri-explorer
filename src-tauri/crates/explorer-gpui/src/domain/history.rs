@@ -77,7 +77,10 @@ mod tests {
         h.push("/b");
         h.back();
         h.push("/a");
-        assert!(h.can_go_forward(), "same-location push must not clear forward");
+        assert!(
+            h.can_go_forward(),
+            "same-location push must not clear forward"
+        );
         h.push("/c");
         assert!(!h.can_go_forward());
         assert_eq!(h.back(), Some("/a"));

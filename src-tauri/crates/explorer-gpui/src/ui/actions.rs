@@ -19,12 +19,31 @@ pub const FILE_LIST: &str = "FileList";
 /// Commands whose keys belong to the focused file list rather than the window.
 pub fn is_file_list_scoped(id: CommandId) -> bool {
     use CommandId::*;
-    matches!(id, OpenSelected | Delete | PermanentDelete | Rename | Copy | Cut | Paste | SelectAll | ClearSelection)
+    matches!(
+        id,
+        OpenSelected
+            | Delete
+            | PermanentDelete
+            | Rename
+            | Copy
+            | Cut
+            | Paste
+            | SelectAll
+            | ClearSelection
+    )
 }
 
 pub fn bindings() -> Vec<KeyBinding> {
-    let context = |id: CommandId| Some(if is_file_list_scoped(id) { FILE_LIST } else { WORKSPACE });
-    let primary = COMMANDS.iter().filter_map(|c| c.shortcut.map(|keys| (c.id, keys)));
+    let context = |id: CommandId| {
+        Some(if is_file_list_scoped(id) {
+            FILE_LIST
+        } else {
+            WORKSPACE
+        })
+    };
+    let primary = COMMANDS
+        .iter()
+        .filter_map(|c| c.shortcut.map(|keys| (c.id, keys)));
     primary
         .chain(ALT_SHORTCUTS.iter().copied())
         .map(|(id, keys)| KeyBinding::new(keys, Run(id), context(id)))

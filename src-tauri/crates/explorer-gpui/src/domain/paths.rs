@@ -13,7 +13,10 @@ fn segments(path: &str) -> Vec<&str> {
 
 /// Last path segment; `/` for the root.
 pub fn basename(path: &str) -> &str {
-    segments(path).last().copied().unwrap_or(if path.is_empty() { "" } else { "/" })
+    segments(path)
+        .last()
+        .copied()
+        .unwrap_or(if path.is_empty() { "" } else { "/" })
 }
 
 /// Parent directory, `None` at the root.
@@ -74,17 +77,30 @@ pub struct Crumb {
 pub fn breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
     let home = home.filter(|h| !h.is_empty() && *h != "/");
     let (anchor, rest) = match home {
-        Some(h) if path == h || path.starts_with(&format!("{}/", h.trim_end_matches('/'))) => {
-            (Crumb { label: "~".into(), path: h.to_string() }, &path[h.trim_end_matches('/').len()..])
-        }
-        _ => (Crumb { label: "/".into(), path: "/".into() }, path),
+        Some(h) if path == h || path.starts_with(&format!("{}/", h.trim_end_matches('/'))) => (
+            Crumb {
+                label: "~".into(),
+                path: h.to_string(),
+            },
+            &path[h.trim_end_matches('/').len()..],
+        ),
+        _ => (
+            Crumb {
+                label: "/".into(),
+                path: "/".into(),
+            },
+            path,
+        ),
     };
     let mut current = anchor.path.trim_end_matches('/').to_string();
     let crumbs = segments(rest)
         .into_iter()
         .map(|seg| {
             current = format!("{current}/{seg}");
-            Crumb { label: seg.to_string(), path: current.clone() }
+            Crumb {
+                label: seg.to_string(),
+                path: current.clone(),
+            }
         })
         .collect();
     (anchor, crumbs)
@@ -146,7 +162,10 @@ pub fn disambiguate_titles(paths: &[String]) -> Vec<String> {
         let max_len = segs.iter().map(Vec::len).max().unwrap_or(0);
         let mut k = 2;
         while k < max_len {
-            let tails: BTreeSet<String> = segs.iter().map(|s| s[s.len().saturating_sub(k)..].join("/")).collect();
+            let tails: BTreeSet<String> = segs
+                .iter()
+                .map(|s| s[s.len().saturating_sub(k)..].join("/"))
+                .collect();
             if tails.len() == distinct.len() {
                 break;
             }
@@ -154,11 +173,23 @@ pub fn disambiguate_titles(paths: &[String]) -> Vec<String> {
         }
         for (path, s) in distinct.iter().zip(&segs) {
             let parents = &s[s.len().saturating_sub(k)..s.len().saturating_sub(1)];
-            let label = if parents.is_empty() { base.clone() } else { format!("{base} · {}", parents.join("/")) };
+            let label = if parents.is_empty() {
+                base.clone()
+            } else {
+                format!("{base} · {}", parents.join("/"))
+            };
             labels.insert(path, label);
         }
     }
-    paths.iter().map(|p| labels.get(p.as_str()).cloned().unwrap_or_else(|| tab_title(p))).collect()
+    paths
+        .iter()
+        .map(|p| {
+            labels
+                .get(p.as_str())
+                .cloned()
+                .unwrap_or_else(|| tab_title(p))
+        })
+        .collect()
 }
 
 /// OS window title: "{folder} - Tauri Explorer", "~" at home.
@@ -191,9 +222,15 @@ pub fn split_autocomplete_input(input: &str, home: Option<&str>) -> (String, Str
 pub const MAX_SUGGESTIONS: usize = 12;
 
 /// Directory names starting with `prefix` (case-insensitive), sorted, capped.
-pub fn filter_suggestions<'a>(dir_names: impl IntoIterator<Item = &'a str>, prefix: &str) -> Vec<&'a str> {
+pub fn filter_suggestions<'a>(
+    dir_names: impl IntoIterator<Item = &'a str>,
+    prefix: &str,
+) -> Vec<&'a str> {
     let lower = prefix.to_lowercase();
-    let mut out: Vec<&str> = dir_names.into_iter().filter(|n| n.to_lowercase().starts_with(&lower)).collect();
+    let mut out: Vec<&str> = dir_names
+        .into_iter()
+        .filter(|n| n.to_lowercase().starts_with(&lower))
+        .collect();
     out.sort_by_key(|n| n.to_lowercase());
     out.truncate(MAX_SUGGESTIONS);
     out
@@ -215,8 +252,17 @@ mod tests {
     #[test]
     fn breadcrumbs_collapse_home() {
         let (anchor, crumbs) = breadcrumbs("/home/u/Documents/x", Some("/home/u"));
-        assert_eq!(anchor, Crumb { label: "~".into(), path: "/home/u".into() });
-        assert_eq!(crumbs.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/home/u/Documents", "/home/u/Documents/x"]);
+        assert_eq!(
+            anchor,
+            Crumb {
+                label: "~".into(),
+                path: "/home/u".into()
+            }
+        );
+        assert_eq!(
+            crumbs.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+            ["/home/u/Documents", "/home/u/Documents/x"]
+        );
         let (anchor, crumbs) = breadcrumbs("/home/user2/x", Some("/home/u"));
         assert_eq!(anchor.label, "/");
         assert_eq!(crumbs[0].path, "/home");
@@ -226,16 +272,33 @@ mod tests {
 
     #[test]
     fn truncation_keeps_first_and_tail() {
-        assert_eq!(truncate_crumbs(&[50.0, 50.0, 50.0], 500.0), vec![Some(0), Some(1), Some(2)]);
-        assert_eq!(truncate_crumbs(&[50.0; 6], 200.0), vec![Some(0), None, Some(4), Some(5)]);
+        assert_eq!(
+            truncate_crumbs(&[50.0, 50.0, 50.0], 500.0),
+            vec![Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(
+            truncate_crumbs(&[50.0; 6], 200.0),
+            vec![Some(0), None, Some(4), Some(5)]
+        );
         // The last crumb is always kept even when it alone overflows.
-        assert_eq!(truncate_crumbs(&[50.0, 50.0, 900.0], 200.0), vec![Some(0), None, Some(2)]);
+        assert_eq!(
+            truncate_crumbs(&[50.0, 50.0, 900.0], 200.0),
+            vec![Some(0), None, Some(2)]
+        );
     }
 
     #[test]
     fn tab_titles_disambiguate_collisions_only() {
-        let paths = vec!["/a/x/src".to_string(), "/b/y/src".into(), "/c/docs".into(), "/a/x/src".into()];
-        assert_eq!(disambiguate_titles(&paths), ["src · x", "src · y", "docs", "src · x"]);
+        let paths = vec![
+            "/a/x/src".to_string(),
+            "/b/y/src".into(),
+            "/c/docs".into(),
+            "/a/x/src".into(),
+        ];
+        assert_eq!(
+            disambiguate_titles(&paths),
+            ["src · x", "src · y", "docs", "src · x"]
+        );
         let deep = vec!["/p/same/src".to_string(), "/q/same/src".into()];
         assert_eq!(disambiguate_titles(&deep), ["src · p/same", "src · q/same"]);
         assert_eq!(disambiguate_titles(&["/".to_string()]), ["/"]);
@@ -243,8 +306,14 @@ mod tests {
 
     #[test]
     fn window_titles() {
-        assert_eq!(window_title("/home/u", Some("/home/u")), "~ - Tauri Explorer");
-        assert_eq!(window_title("/home/u/x", Some("/home/u")), "x - Tauri Explorer");
+        assert_eq!(
+            window_title("/home/u", Some("/home/u")),
+            "~ - Tauri Explorer"
+        );
+        assert_eq!(
+            window_title("/home/u/x", Some("/home/u")),
+            "x - Tauri Explorer"
+        );
         assert_eq!(window_title("", None), "Tauri Explorer");
     }
 
@@ -252,8 +321,17 @@ mod tests {
     fn address_input() {
         assert_eq!(normalize_input("~/a/../b/", Some("/home/u")), "/home/u/b");
         assert_eq!(normalize_input("/../..", None), "/");
-        assert_eq!(split_autocomplete_input("~/Doc", Some("/home/u")), ("/home/u/".into(), "Doc".into()));
-        assert_eq!(split_autocomplete_input("/usr/", None), ("/usr/".into(), String::new()));
-        assert_eq!(filter_suggestions(["b", "Apple", "apricot", "c"], "ap"), ["Apple", "apricot"]);
+        assert_eq!(
+            split_autocomplete_input("~/Doc", Some("/home/u")),
+            ("/home/u/".into(), "Doc".into())
+        );
+        assert_eq!(
+            split_autocomplete_input("/usr/", None),
+            ("/usr/".into(), String::new())
+        );
+        assert_eq!(
+            filter_suggestions(["b", "Apple", "apricot", "c"], "ap"),
+            ["Apple", "apricot"]
+        );
     }
 }

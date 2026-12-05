@@ -21,8 +21,12 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-const VIDEO: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "m4v", "mpg", "mpeg"];
-const AUDIO: &[&str] = &["m4a", "mp3", "flac", "ogg", "opus", "aac", "wma", "m4b", "aiff", "alac"];
+const VIDEO: &[&str] = &[
+    "mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "m4v", "mpg", "mpeg",
+];
+const AUDIO: &[&str] = &[
+    "m4a", "mp3", "flac", "ogg", "opus", "aac", "wma", "m4b", "aiff", "alac",
+];
 const THUMBNAIL_IMAGES: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "icns", "avif"];
 
 pub fn is_video(ext: &str) -> bool {
@@ -361,7 +365,10 @@ mod tests {
     fn labels_match_the_webview_table() {
         assert_eq!(type_label("src", true), "File folder");
         assert_eq!(type_label("a.PNG", false), "PNG Image");
-        assert_eq!(type_label("archive.zip", false), "Compressed (zipped) Folder");
+        assert_eq!(
+            type_label("archive.zip", false),
+            "Compressed (zipped) Folder"
+        );
         assert_eq!(type_label("clip.webm", false), "WEBM Video");
         assert_eq!(type_label("song.opus", false), "OPUS Audio File");
         assert_eq!(type_label("data.xyz", false), "XYZ File");

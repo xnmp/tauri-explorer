@@ -35,7 +35,9 @@ impl MenuModel {
     pub fn of(pane: &PaneView, cx: &App) -> Self {
         let selected = pane.state.selected_entries();
         let state = AppState::get(cx);
-        let bookmarked = selected.first().is_some_and(|(p, _)| state.store.is_bookmarked(p));
+        let bookmarked = selected
+            .first()
+            .is_some_and(|(p, _)| state.store.is_bookmarked(p));
         Self {
             focus: pane.focus_handle_ref().clone(),
             selected,
@@ -51,7 +53,12 @@ fn run(id: CommandId) -> Box<dyn Action> {
     Box::new(Run(id))
 }
 
-pub fn file_menu(model: MenuModel, menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>) -> PopupMenu {
+pub fn file_menu(
+    model: MenuModel,
+    menu: PopupMenu,
+    _window: &mut Window,
+    _cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let menu = menu.action_context(model.focus.clone());
     match model.selected.as_slice() {
         [] => menu
@@ -61,13 +68,33 @@ pub fn file_menu(model: MenuModel, menu: PopupMenu, _window: &mut Window, _cx: &
             .menu("New file", run(CommandId::NewFile))
             .separator()
             .label("View")
-            .menu_with_check("Details", model.view == ViewMode::Details, run(CommandId::ViewDetails))
-            .menu_with_check("List", model.view == ViewMode::List, run(CommandId::ViewList))
-            .menu_with_check("Tiles", model.view == ViewMode::Tiles, run(CommandId::ViewTiles))
+            .menu_with_check(
+                "Details",
+                model.view == ViewMode::Details,
+                run(CommandId::ViewDetails),
+            )
+            .menu_with_check(
+                "List",
+                model.view == ViewMode::List,
+                run(CommandId::ViewList),
+            )
+            .menu_with_check(
+                "Tiles",
+                model.view == ViewMode::Tiles,
+                run(CommandId::ViewTiles),
+            )
             .separator()
-            .menu_with_check("Show hidden files", model.show_hidden, run(CommandId::ToggleHidden)),
+            .menu_with_check(
+                "Show hidden files",
+                model.show_hidden,
+                run(CommandId::ToggleHidden),
+            ),
         [(path, is_dir)] => {
-            let menu = if *is_dir { menu } else { menu.menu("Open", run(CommandId::OpenSelected)).separator() };
+            let menu = if *is_dir {
+                menu
+            } else {
+                menu.menu("Open", run(CommandId::OpenSelected)).separator()
+            };
             let menu = menu
                 .menu("Cut", run(CommandId::Cut))
                 .menu("Copy", run(CommandId::Copy))
@@ -76,8 +103,13 @@ pub fn file_menu(model: MenuModel, menu: PopupMenu, _window: &mut Window, _cx: &
                 .menu("Rename", run(CommandId::Rename))
                 .menu("Delete", run(CommandId::Delete));
             if *is_dir {
-                let label = if model.bookmarked { "Remove Bookmark" } else { "Add to Bookmarks" };
-                menu.separator().menu(label, Box::new(ToggleBookmark(path.clone())))
+                let label = if model.bookmarked {
+                    "Remove Bookmark"
+                } else {
+                    "Add to Bookmarks"
+                };
+                menu.separator()
+                    .menu(label, Box::new(ToggleBookmark(path.clone())))
             } else {
                 menu
             }

@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use explorer_core::{DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec};
+use explorer_core::{
+    DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
+};
 
 use crate::domain::history::NavHistory;
 use crate::domain::navigation::ViewMode;
@@ -40,8 +42,16 @@ impl LoadError {
 /// Inline editor occupying a row (rename) or a sentinel first row (create).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineEdit {
-    Rename { path: String, original: String, is_dir: bool, error: Option<String> },
-    Create { is_dir: bool, error: Option<String> },
+    Rename {
+        path: String,
+        original: String,
+        is_dir: bool,
+        error: Option<String>,
+    },
+    Create {
+        is_dir: bool,
+        error: Option<String>,
+    },
 }
 
 impl InlineEdit {
@@ -106,7 +116,12 @@ impl PaneState {
         pane.view = source.view;
         pane.sort_by_dir = source.sort_by_dir.clone();
         if let Some(listing) = &source.listing {
-            pane.install(PaneModel::new(Arc::clone(listing.arena()), source.sort(), source.show_hidden, String::new()));
+            pane.install(PaneModel::new(
+                Arc::clone(listing.arena()),
+                source.sort(),
+                source.show_hidden,
+                String::new(),
+            ));
         }
         pane
     }
@@ -139,7 +154,10 @@ impl PaneState {
 
     /// The scan for the current location (first load and refresh).
     pub fn reload(&mut self) -> LoadRequest {
-        let request = LoadRequest { ticket: self.next_ticket, path: self.path().to_string() };
+        let request = LoadRequest {
+            ticket: self.next_ticket,
+            path: self.path().to_string(),
+        };
         self.next_ticket += 1;
         self.pending = Some(request.clone());
         request
@@ -199,14 +217,22 @@ impl PaneState {
                 }
                 self.error = None;
                 let arena = Arc::new(arena);
-                let same_dir = self.listing.as_ref().is_some_and(|l| l.path_wire() == request.path);
+                let same_dir = self
+                    .listing
+                    .as_ref()
+                    .is_some_and(|l| l.path_wire() == request.path);
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
                     if listing.reconcile_arena(arena, usize::MAX) != ReconcileOutcome::Unchanged {
                         self.rebuild_positions();
                     }
                 } else {
-                    self.install(PaneModel::new(arena, self.sort(), self.show_hidden, self.filter.clone()));
+                    self.install(PaneModel::new(
+                        arena,
+                        self.sort(),
+                        self.show_hidden,
+                        self.filter.clone(),
+                    ));
                 }
                 let mut selection = std::mem::take(&mut self.selection);
                 selection.retain_listed(&RowsView(self));
@@ -227,7 +253,10 @@ impl PaneState {
             let arena = listing.arena();
             self.positions.reserve(listing.visible_order().len());
             for (pos, &idx) in listing.visible_order().iter().enumerate() {
-                self.positions.insert(arena.row_unchecked(idx).name_wire().into_owned(), pos as u32);
+                self.positions.insert(
+                    arena.row_unchecked(idx).name_wire().into_owned(),
+                    pos as u32,
+                );
             }
         }
     }
@@ -235,7 +264,10 @@ impl PaneState {
     // ── View options ──────────────────────────────────────────────────────
 
     pub fn sort(&self) -> SortSpec {
-        self.sort_by_dir.get(self.path()).copied().unwrap_or_default()
+        self.sort_by_dir
+            .get(self.path())
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Header click: same column toggles direction, another column sorts
@@ -272,7 +304,7 @@ impl PaneState {
     pub fn set_filter(&mut self, filter: &str) {
         self.filter = filter.to_string();
         self.reproject();
-        if !self.is_empty_listing() {
+        if !self.is_empty() {
             let first = self.path_at(0);
             self.selection.select_only(first);
         }
@@ -304,12 +336,12 @@ impl PaneState {
         self.listing.as_ref()
     }
 
-    pub fn len(&self) -> usize {
-        self.listing.as_ref().map_or(0, |l| l.visible_order().len())
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    pub fn is_empty_listing(&self) -> bool {
-        self.len() == 0
+    pub fn len(&self) -> usize {
+        self.listing.as_ref().map_or(0, |l| l.visible_order().len())
     }
 
     pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
@@ -340,7 +372,11 @@ impl PaneState {
     pub fn listing_counts(&self) -> KindCounts {
         self.listing.as_ref().map_or_else(KindCounts::default, |l| {
             let t = l.totals();
-            KindCounts { folders: t.dir_count, files: t.file_count, file_bytes: t.total_bytes }
+            KindCounts {
+                folders: t.dir_count,
+                files: t.file_count,
+                file_bytes: t.total_bytes,
+            }
         })
     }
 
@@ -381,7 +417,10 @@ impl PaneState {
     /// whose lowercased name starts with it. Space only extends a non-empty
     /// buffer. Returns the selected position.
     pub fn type_ahead(&mut self, ch: char, now: Instant) -> Option<usize> {
-        if self.type_ahead_at.is_some_and(|t| now.duration_since(t) > TYPE_AHEAD_RESET) {
+        if self
+            .type_ahead_at
+            .is_some_and(|t| now.duration_since(t) > TYPE_AHEAD_RESET)
+        {
             self.type_ahead.clear();
         }
         if ch == ' ' && self.type_ahead.is_empty() {
@@ -390,7 +429,8 @@ impl PaneState {
         self.type_ahead_at = Some(now);
         self.type_ahead.extend(ch.to_lowercase());
         let found = (0..self.len()).find(|&i| {
-            self.row(i).is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
+            self.row(i)
+                .is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
         })?;
         let path = self.path_at(found);
         self.selection.select_only(path);
@@ -398,7 +438,10 @@ impl PaneState {
     }
 
     pub fn type_ahead_active(&self, now: Instant) -> bool {
-        !self.type_ahead.is_empty() && self.type_ahead_at.is_some_and(|t| now.duration_since(t) <= TYPE_AHEAD_RESET)
+        !self.type_ahead.is_empty()
+            && self
+                .type_ahead_at
+                .is_some_and(|t| now.duration_since(t) <= TYPE_AHEAD_RESET)
     }
 }
 
@@ -436,7 +479,9 @@ mod tests {
     }
 
     fn scan(v: &MemoryVfs, path: &str) -> Result<DirArena, LoadError> {
-        v.scan_dir(path, &ScanOptions::default()).map(|(a, _)| a).map_err(|_| LoadError::NotFound)
+        v.scan_dir(path, &ScanOptions::default())
+            .map(|(a, _)| a)
+            .map_err(|_| LoadError::NotFound)
     }
 
     fn load(pane: &mut PaneState, v: &MemoryVfs, req: LoadRequest) {
@@ -445,7 +490,9 @@ mod tests {
     }
 
     fn names(p: &PaneState) -> Vec<String> {
-        (0..p.len()).map(|i| p.row(i).unwrap().name_wire().into_owned()).collect()
+        (0..p.len())
+            .map(|i| p.row(i).unwrap().name_wire().into_owned())
+            .collect()
     }
 
     #[test]
@@ -484,7 +531,10 @@ mod tests {
         let mut p = PaneState::new("/root");
         let first = p.reload();
         let second = p.navigate("/root/docs");
-        assert!(!p.apply_load(first.ticket, scan(&v, "/root")), "superseded ticket");
+        assert!(
+            !p.apply_load(first.ticket, scan(&v, "/root")),
+            "superseded ticket"
+        );
         assert!(p.listing().is_none());
         load(&mut p, &v, second);
         assert_eq!(names(&p), ["readme.md"]);
@@ -496,7 +546,8 @@ mod tests {
         let mut p = PaneState::new("/root");
         let req = p.reload();
         load(&mut p, &v, req);
-        p.selection.select_paths(["/root/a.txt".to_string(), "/root/b.txt".to_string()]);
+        p.selection
+            .select_paths(["/root/a.txt".to_string(), "/root/b.txt".to_string()]);
         v.remove_entry("/root", "b.txt");
         v.upsert_file("/root", "c.txt", 1, 1);
         let req = p.reload();
@@ -514,7 +565,11 @@ mod tests {
         p.filter_open = true;
         p.set_filter("txt");
         assert_eq!(names(&p), ["a.txt", "b.txt"]);
-        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"], "filter re-selects the first row");
+        assert_eq!(
+            p.selection.ordered(&p.rows()),
+            ["/root/a.txt"],
+            "filter re-selects the first row"
+        );
         let req = p.navigate("/missing");
         assert!(p.apply_load(req.ticket, scan(&v, "/missing")));
         assert_eq!(p.error(), Some(&LoadError::NotFound));
@@ -529,9 +584,24 @@ mod tests {
         let mut p = PaneState::new("/root");
         let req = p.reload();
         load(&mut p, &v, req);
-        assert_eq!(p.listing_counts(), KindCounts { folders: 2, files: 2, file_bytes: 2058 });
-        p.selection.select_paths(["/root/docs".to_string(), "/root/b.txt".to_string()]);
-        assert_eq!(p.selection_counts(), KindCounts { folders: 1, files: 1, file_bytes: 2048 });
+        assert_eq!(
+            p.listing_counts(),
+            KindCounts {
+                folders: 2,
+                files: 2,
+                file_bytes: 2058
+            }
+        );
+        p.selection
+            .select_paths(["/root/docs".to_string(), "/root/b.txt".to_string()]);
+        assert_eq!(
+            p.selection_counts(),
+            KindCounts {
+                folders: 1,
+                files: 1,
+                file_bytes: 2048
+            }
+        );
     }
 
     #[test]
@@ -544,7 +614,11 @@ mod tests {
         assert_eq!(p.type_ahead(' ', t0), None, "space cannot start a search");
         assert_eq!(p.type_ahead('S', t0), Some(1));
         assert_eq!(p.type_ahead('x', t0 + Duration::from_millis(100)), None);
-        assert_eq!(p.type_ahead('b', t0 + Duration::from_secs(2)), Some(3), "buffer reset after idle");
+        assert_eq!(
+            p.type_ahead('b', t0 + Duration::from_secs(2)),
+            Some(3),
+            "buffer reset after idle"
+        );
     }
 
     #[test]

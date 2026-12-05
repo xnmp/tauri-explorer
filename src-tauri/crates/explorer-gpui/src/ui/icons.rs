@@ -27,7 +27,10 @@ pub fn glyph(name: &str, is_dir: bool, is_git_repo: bool, is_symlink: bool) -> I
         IconCategory::Archive => IconName::FileArchive,
         IconCategory::Code => IconName::FileCode,
         IconCategory::Executable => IconName::FileTerminal,
-        IconCategory::Media if file_types::is_audio(&ext) || matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg") => {
+        IconCategory::Media
+            if file_types::is_audio(&ext)
+                || matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg") =>
+        {
             IconName::FileMusic
         }
         IconCategory::Media => IconName::FileVideoCamera,
@@ -35,11 +38,20 @@ pub fn glyph(name: &str, is_dir: bool, is_git_repo: bool, is_symlink: bool) -> I
     }
 }
 
-pub fn entry_icon(tokens: &Tokens, name: &str, is_dir: bool, is_git_repo: bool, is_symlink: bool, size: f32) -> impl IntoElement {
+pub fn entry_icon(
+    tokens: &Tokens,
+    name: &str,
+    is_dir: bool,
+    is_git_repo: bool,
+    is_symlink: bool,
+    size: f32,
+) -> impl IntoElement {
     let color = if is_dir {
         tokens.t.folder
     } else {
-        file_types::icon_color(name, false).and_then(Rgba::parse).unwrap_or(Rgba::hex(0x6d6d6d))
+        file_types::icon_color(name, false)
+            .and_then(Rgba::parse)
+            .unwrap_or(Rgba::hex(0x6d6d6d))
     };
     Icon::new(glyph(name, is_dir, is_git_repo, is_symlink))
         .with_size(px((size * tokens.scale).round()))

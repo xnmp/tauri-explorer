@@ -150,5 +150,8 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         theme.secondary_foreground = c(t.text_primary);
         theme.danger_foreground = c(Rgba::hex(0xffffff));
         theme.font_size = px(14.0 * zoom as f32 / 100.0);
+        // Toasts stack bottom-right, 16px in, as `ToastOverlay.svelte` does;
+        // top-right would cover the pane toolbars (the Recycle Bin's Restore).
+        theme.notification.placement = gpui_kit::Anchor::BottomRight;
     });
 }

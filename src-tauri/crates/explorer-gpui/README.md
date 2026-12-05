@@ -40,9 +40,10 @@ In short:
 
 - **Views:** Details, List and Tiles.
 - **Selection:** click, Ctrl-click and Shift-click, keyboard navigation (with yazi keys), type-ahead.
-- **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation, copy/cut/paste with conflict prompts, drag and drop.
+- **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation (through `explorer-platform`: identity-checked, never crossing a mount, ADR 0019 trash placement, and a confirmed permanent delete offered where a volume has no usable trash), copy/cut/paste with conflict prompts that compare size and age, drag and drop.
+- **Recycle Bin:** the sidebar's Recycle Bin opens `trash://` in the pane (tab "Recycle Bin"; the status bar counts its items). It lists every trash the platform reads, with original location, date deleted and size (sortable). Restore puts items back and refuses an occupied destination or a missing folder. Delete Permanently asks first and removes by entry ID. File commands do nothing there.
 - **Tabs and panes:** split panes with directional focus, copy/move to the other pane.
-- **Chrome:** sidebar (bookmarks, drives, recent), breadcrumbs with path editing and autocomplete, filter bar, status bar.
+- **Chrome:** sidebar (bookmarks, removable drives and cloud/remote volumes from the platform's drive list, updated live on Linux; unmounted volumes mount on click; recent), breadcrumbs with path editing and autocomplete, filter bar, status bar.
 - **Search:** Quick Open (Ctrl+P), command palette (Ctrl+Shift+P).
 - **Preview pane:** Space toggles it (Space still types in inputs and type-ahead). It docks right, bottom, top or auto (Alt+Shift+P cycles), resizes by dragging its edge, and persists its position and size. Formats: images (contained fit, pixel size), text and code (monospace, the first 200 lines of files up to 512 KB, binary detection), Markdown and HTML (gpui-component `TextView`), CSV tables, folders and ZIPs (with single-folder descent), and an info section (Size, Pixels, Modified) that can be hidden. Click an image or double-click text for fullscreen, where the arrows step through sibling files and Escape exits.
 - **Git status:** "Toggle Git Status Indicators" (off by default, as in the WebView) shows a status letter chip and a tinted name in all three views, with folders rolled up from their contents. Edits anywhere in the repository, and staging or commits from outside, refresh them.
@@ -79,7 +80,10 @@ shells has the same default.
 Seams that tests depend on (in `ui/app_state.rs`):
 
 - `AppState::watcher` holds a `DirWatcher`. It is `NotifyWatcher` in the app and `ManualWatcher` in tests, because GPUI's deterministic test scheduler panics on wakeups from inotify's thread. `watch_repo` is its recursive repository watch (one per pane with indicators on); changes to `.git/*.lock` are ignored so our own reads never feed back.
-- `AppState::launcher` opens files with the default app. Tests record the calls instead, so a test can never run `xdg-open`.
+- `AppState::launcher` opens files with the default app through `explorer-platform`'s `external_apps::open_file`. Tests record the calls instead, so a test can never run `xdg-open`.
+- `AppState::blocking` chooses where blocking filesystem work (listings, probes, transfer steps) runs: `BlockingPool::Platform` (the app: `model::platform`'s Tokio blocking pool, which grows, so a hung mount cannot starve it) or `BlockingPool::Executor` (tests: GPUI's scheduler, deterministic under fake time).
+
+Trash, delete, restore, the Recycle Bin listing and drives are `explorer-platform` services. They run on the Tokio runtime in `model/platform.rs`, which the shell installs as the platform executor at startup. Tests that drive them (`tests/ui_trash.rs`) use a private `XDG_DATA_HOME`, `allow_parking`, and a bounded real-time wait.
 
 Paths are wire strings end to end (ADR 0031). Filesystem calls go through
 `domain::wire::native`, text goes through `wire::display`, and native paths
@@ -89,11 +93,11 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 268 unit + 150 headless UI tests
+cargo test                                   # 282 unit + 158 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs` and `tests/ui_git_graph.rs` open the
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs` and `tests/ui_trash.rs` open the
 real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
 it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
 
@@ -106,6 +110,11 @@ conflict dialog was open, or the clipboard is old). The checks:
 - A target that appeared after planning is never overwritten.
 - Replace copies or moves the new entry into a hidden sibling first, then
   swaps it in. A failure leaves the old entry in place.
+- Nothing is created in or pasted into a location that is not an absolute
+  folder (the Recycle Bin's `trash://`).
+- Copies keep file and folder modes, except on filesystems that answer
+  ENOTSUP/EOPNOTSUPP to chmod (GVfs, some FUSE mounts), where the copy
+  goes ahead without them (L:1507).
 
 Transfers run one at a time, across all windows. Each one plans only
 when its turn comes, and its items run off the UI thread. Moves and the
@@ -126,7 +135,18 @@ Known limitations:
 - A transfer's result toast goes to the pane that started it. If that pane
   closes first, errors are not shown. The clipboard is still trimmed.
 - A cross-device move of a folder that contains a mount point copies and
-  then removes the mounted contents.
+  then removes the mounted contents. Copy, move and paste still run on the
+  shell's own `model/fs_ops.rs`: the app's copier and move sessions stay in
+  the Tauri crate because they are bound to its recovery runtime (#2028).
+- Trash, restore and Recycle Bin deletes run through the platform with
+  `Unadmitted`: each selection is prepared once and, on Linux, its claim set
+  is validated, and the shell runs its own mutations one at a time. The
+  app's admission coordinator is not shared, so a Tauri window and this
+  shell acting on the same entries at the same moment are not serialised
+  against each other.
+- The Recycle Bin view is Details-only (no List or Tiles), and the trash has
+  no watcher: items trashed by another program appear on the next visit or
+  F5.
 - Git: if the recursive repository watch cannot register (inotify limit),
   badges stop auto-refreshing for that repository until the pane leaves it.
   Closing the Source Control panel during a stage or commit drops that
@@ -162,6 +182,10 @@ GPUI facts that cost time:
 - Several windows: settings change in one global; each workspace applies the difference in its `cx.observe_global_in::<AppState>` callback. `window.appearance()` with `observe_window_appearance` resolves the "system" theme.
 - `.test_support()` changes the element's type in test builds, so helpers that return `Stateful<Div>` leave it off and callers add it.
 - `window.click(id)` fails on an element scrolled out of view; filter long lists in tests before clicking a row.
+- A plain `Dialog` renders no buttons from `button_props` (they only wire Enter/Escape). Give it a `.footer(...)` (`dialogs::confirm_danger`), or the user cannot click Cancel or Delete.
+- Confirming a dialog with Enter closes it with an exit animation, and focus comes back only when that ends. Under fake time, advance the clock after pressing Enter (`confirm` in `tests/ui_trash.rs`), or later keys and actions go nowhere.
+- Toasts stack bottom-right (`theme.notification.placement`), as in the WebView. At gpui-component's default, top-right, they cover the toolbars at the top right and swallow clicks.
+- `uniform_list` items are not hit-testable through `window.find`. Measure the container that holds the list instead (the bin's `bin`).
 - Keep text inputs outside the `FILE_LIST` key context (the SCM panel is a sibling of the list, not a child), or Enter also fires OpenSelected.
 - `svg()` paints a one-colour alpha mask. Multi-colour icons go through `cx.svg_renderer().render_parsed(..)` into a `RenderImage`, drawn with `img(ImageSource::Custom(..))`, which is told the window's scale factor. Cache by artwork and device pixels (`ui/icons.rs`). usvg cannot read CSS `var()`, so the Material SVGs are rewritten to their fallbacks first.
 - GPUI clips to rectangles: a rounded parent does not round its children. The workspace root takes `window_corner_radii`, and the picker footer takes `rounded_b`.

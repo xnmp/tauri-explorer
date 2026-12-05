@@ -53,6 +53,8 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        // Deterministic: blocking work runs on the test scheduler.
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         let log = launched.clone();
@@ -532,6 +534,8 @@ fn rename_and_create_run_off_the_ui_thread(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
     let fx = fixture(cx);
+    // The delete runs on the platform's runtime and wakes this test from it.
+    cx.executor().allow_parking();
     select(cx, &fx, "z");
     keys(cx, &fx, "shift-delete");
     assert!(
@@ -542,8 +546,29 @@ fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
     assert!(fx.root.join("zeta.md").exists());
     keys(cx, &fx, "shift-delete");
     press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the delete", |cx, fx| {
+        names(cx, fx) == ["alpha", "beta", "notes.txt"]
+    });
     assert!(!fx.root.join("zeta.md").exists());
-    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt"]);
+}
+
+/// Settles until `done` holds, for up to 10 s of real time: deletes run on
+/// the platform's runtime, off GPUI's test scheduler (the test must call
+/// `allow_parking` before starting one).
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext, &Fixture) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx, fx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
 }
 
 /// Dropping entries moves them; holding the copy modifier (Ctrl, Alt on
@@ -613,6 +638,16 @@ fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
         with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
         "conflict dialog shown"
     );
+    // Both sides are described, so Replace is not a blind choice (A:118).
+    let shown: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    for want in ["Source", "5 bytes", "Existing", "3 bytes", "now"] {
+        assert!(shown.iter().any(|t| t == want), "{want} in {shown:?}");
+    }
     with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
     settle(cx, &fx);
     assert_eq!(
@@ -971,7 +1006,7 @@ fn quick_open_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
 
 fn sidebar_recent(cx: &mut TestAppContext) -> Vec<String> {
     cx.update(|cx| {
-        ui::sidebar::sections(AppState::get(cx), Vec::new(), AppState::now_ms())
+        ui::sidebar::sections(AppState::get(cx), AppState::now_ms())
             .into_iter()
             .filter(|s| s.title == "Recent")
             .flat_map(|s| s.rows.into_iter().map(|r| r.label))
@@ -1159,6 +1194,7 @@ fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppCo
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     let fx = fixture(cx);
+    cx.executor().allow_parking();
     let raw = fx.root.join(OsStr::from_bytes(b"bad\xffname.txt"));
     fs::write(&raw, "raw").unwrap();
     keys(cx, &fx, "f5");
@@ -1177,6 +1213,8 @@ fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppCo
     settle(cx, &fx);
     keys(cx, &fx, "shift-delete");
     press(cx, &fx, "enter");
+    let gone = raw.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
     assert!(
         !raw.exists(),
         "delete removed the original, not a lossy namesake"

@@ -371,12 +371,18 @@ impl WorkspaceView {
             PaneEvent::Navigated(path) => {
                 // Quick Open's recent list; the sidebar's Recent ranks only
                 // folders where files were opened (`4bf441b63`).
-                AppState::update_store(cx, |s| s.add_recent(path, true));
+                // The Recycle Bin is not a folder to revisit (L:1893).
+                let in_bin = crate::model::trash::is_location(path);
+                if !in_bin {
+                    AppState::update_store(cx, |s| s.add_recent(path, true));
+                }
                 if self.model.active_pane() == id {
-                    window.set_window_title(&wire::display(&paths::window_title(
-                        path,
-                        Some(&AppState::get(cx).home),
-                    )));
+                    let title = if in_bin {
+                        "Recycle Bin".to_string()
+                    } else {
+                        wire::display(&paths::window_title(path, Some(&AppState::get(cx).home)))
+                    };
+                    window.set_window_title(&title);
                     self.close_filter(cx);
                 }
             }
@@ -625,11 +631,7 @@ impl WorkspaceView {
                     }
                 });
             }
-            OpenRecycleBin => {
-                if let Some(trash) = sidebar::trash_dir(&AppState::get(cx).home) {
-                    self.navigate_active(&trash, cx);
-                }
-            }
+            OpenRecycleBin => self.navigate_active(crate::model::trash::LOCATION, cx),
             _ => {
                 let pane = self.active_pane();
                 pane.update(cx, |p, cx| p.run(id, window, cx));
@@ -781,9 +783,7 @@ impl WorkspaceView {
         let home = AppState::get(cx).home.clone();
         let (dir, prefix) = paths::split_autocomplete_input(&text, Some(&home));
         let native_dir = wire::native(&dir);
-        let listing = cx
-            .background_executor()
-            .spawn(async move { subfolder_names(&native_dir) });
+        let listing = AppState::spawn_blocking(cx, move || subfolder_names(&native_dir));
         cx.spawn(async move |this, cx| {
             let names = listing.await;
             let base = if dir.ends_with('/') {
@@ -1537,9 +1537,15 @@ impl WorkspaceView {
 
     fn render_status(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let pane = self.active_pane();
-        let s = &pane.read(cx).state;
-        let listing = listing_summary(&s.listing_counts());
-        let selected = selection_summary(&s.selection_counts());
+        let view = pane.read(cx);
+        let s = &view.state;
+        let (listed, chosen) = if view.in_bin() {
+            view.bin_counts()
+        } else {
+            (s.listing_counts(), s.selection_counts())
+        };
+        let listing = listing_summary(&listed);
+        let selected = selection_summary(&chosen);
         let path = s.path().to_string();
         div()
             .id("status-bar")
@@ -1561,7 +1567,7 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .gap(tk.px(8.))
-                    .child(div().child(listing))
+                    .child(div().child(listing.clone().test_text(listing)))
                     .flex_none()
                     .whitespace_nowrap()
                     .children(selected.map(|sel| {

@@ -6,13 +6,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::channel::oneshot;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
 
+use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::paths;
-use crate::model::fs_ops::{self, PasteItem, Resolution, TransferMode};
+use crate::model::fs_ops::{self, EntryFacts, PasteItem, Resolution, TransferMode};
 use crate::model::transfer::{Answer, Step, TransferRun};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::PaneView;
@@ -79,18 +81,53 @@ pub fn confirm_delete(
     cx: &mut App,
 ) {
     let (title, body, ok) = delete_texts(&entries, permanent);
+    confirm_danger(title, body, ok, window, cx, move |window, cx| {
+        pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, window, cx))
+            .ok();
+    });
+}
+
+/// Asks before permanently deleting Recycle Bin items.
+pub fn confirm_purge(
+    pane: WeakEntity<PaneView>,
+    entries: Vec<crate::model::trash::TrashEntry>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let named: Vec<(String, bool)> = entries
+        .iter()
+        .map(|e| (e.name.clone(), e.kind == "directory"))
+        .collect();
+    let (title, body, ok) = delete_texts(&named, true);
+    confirm_danger(title, body, ok, window, cx, move |_, cx| {
+        pane.update(cx, |p, cx| p.purge(entries.clone(), cx)).ok();
+    });
+}
+
+/// A destructive confirmation (`DeleteDialog.svelte`): Cancel and a danger
+/// button, Enter confirms and Escape cancels. The buttons are not tab stops,
+/// so the dialog keeps focus and Enter confirms, as in the WebView.
+fn confirm_danger(
+    title: String,
+    body: Vec<String>,
+    ok: String,
+    window: &mut Window,
+    cx: &mut App,
+    confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let confirm = Rc::new(confirm);
     window.open_dialog(cx, move |dialog, _, _| {
-        let pane = pane.clone();
-        let entries = entries.clone();
+        let on_ok = confirm.clone();
+        let on_click = confirm.clone();
         dialog
             .title(title.clone())
             .w(gpui_kit::px(420.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(body.iter().cloned().map(|l| div().child(l))),
+                div().flex().flex_col().gap_1().children(
+                    body.iter()
+                        .cloned()
+                        .map(|l| div().child(l.clone().test_text(l))),
+                ),
             )
             .button_props(
                 DialogButtonProps::default()
@@ -99,11 +136,29 @@ pub fn confirm_delete(
                     .cancel_text("Cancel")
                     .show_cancel(true),
             )
-            .on_ok(move |_, _, cx| {
-                pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, cx))
-                    .ok();
+            .on_ok(move |_, window, cx| {
+                on_ok(window, cx);
                 true
             })
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("confirm-cancel")
+                            .label("Cancel")
+                            .tab_stop(false)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("confirm-ok")
+                            .label(ok.clone())
+                            .danger()
+                            .tab_stop(false)
+                            .on_click(move |_, window, cx| {
+                                on_click(window, cx);
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
     });
 }
 
@@ -125,14 +180,16 @@ pub fn run_transfer(
     cx: &mut App,
 ) {
     let turn = AppState::get(cx).transfers.clone();
+    let pool = AppState::get(cx).blocking;
     window
         .spawn(cx, async move |cx| {
             let _turn = turn.lock().await;
             let plan = {
                 let (sources, dest) = (sources.clone(), dest.clone());
-                cx.background_executor()
-                    .spawn(async move { fs_ops::plan_paste(&sources, &dest, mode) })
-                    .await
+                pool.spawn(cx.background_executor(), move || {
+                    fs_ops::plan_paste(&sources, &dest, mode)
+                })
+                .await
             };
             let mut run = match plan {
                 Ok(items) => TransferRun::new(items, mode),
@@ -149,15 +206,24 @@ pub fn run_transfer(
                 match run.step() {
                     Step::Done => break,
                     Step::Execute(item, resolution) => {
-                        let job = cx
-                            .background_executor()
-                            .spawn(async move { fs_ops::execute(&item, mode, resolution) });
+                        let job = pool.spawn(cx.background_executor(), move || {
+                            fs_ops::execute(&item, mode, resolution)
+                        });
                         run.record(job.await);
                     }
                     Step::Ask(item, remaining) => {
+                        let facts = {
+                            let (source, target) = (item.source.clone(), item.target.clone());
+                            pool.spawn(cx.background_executor(), move || {
+                                (fs_ops::entry_facts(&source), fs_ops::entry_facts(&target))
+                            })
+                            .await
+                        };
                         let (tx, rx) = oneshot::channel();
                         if cx
-                            .update(|window, cx| ask_conflict(&item, remaining, tx, window, cx))
+                            .update(|window, cx| {
+                                ask_conflict(&item, facts, remaining, tx, window, cx)
+                            })
                             .is_err()
                         {
                             // The window closed: nothing can answer.
@@ -200,6 +266,7 @@ fn trim_cut_clipboard(moved: &[PathBuf], cx: &mut App) {
 /// way of dismissing the dialog without a button answers `Cancel`.
 fn ask_conflict(
     item: &PasteItem,
+    (source, existing): (EntryFacts, EntryFacts),
     remaining: usize,
     tx: oneshot::Sender<Answer>,
     window: &mut Window,
@@ -210,6 +277,9 @@ fn ask_conflict(
         .file_name()
         .map(|n| crate::domain::wire::display(&crate::domain::wire::name_to_wire(n)))
         .unwrap_or_default();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
     let tx = Rc::new(RefCell::new(Some(tx)));
     let send = {
         let tx = tx.clone();
@@ -233,6 +303,22 @@ fn ask_conflict(
             .title("File already exists")
             .w(gpui_kit::px(440.))
             .child(div().child(format!("{name} already exists in this folder.")))
+            .children(conflict_details(source, existing, now_ms).into_iter().map(
+                |(label, meta)| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(gpui_kit::px(64.))
+                                .child(label.to_string().test_text(label)),
+                        )
+                        .children(
+                            meta.into_iter()
+                                .map(|m| div().child(m.clone().test_text(m))),
+                        )
+                },
+            ))
             .on_cancel(move |_, _, _| {
                 dismiss(Answer::Cancel);
                 true
@@ -269,9 +355,71 @@ fn ask_conflict(
     });
 }
 
+/// The conflict prompt's comparison lines, as `ConflictDialog.svelte`
+/// shows them: a "Source" and an "Existing" line, each with the size (files
+/// with content only) and the compact modified age; a side with neither is
+/// left out.
+pub fn conflict_details(
+    source: EntryFacts,
+    existing: EntryFacts,
+    now_ms: i64,
+) -> Vec<(&'static str, Vec<String>)> {
+    [("Source", source), ("Existing", existing)]
+        .into_iter()
+        .filter_map(|(label, facts)| {
+            let meta: Vec<String> = facts
+                .size
+                .filter(|&s| s > 0)
+                .map(format_size)
+                .into_iter()
+                .chain(
+                    facts
+                        .modified_ms
+                        .map(|at| compact_relative_time(now_ms - at)),
+                )
+                .collect();
+            (!meta.is_empty()).then_some((label, meta))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::delete_texts;
+    use super::{conflict_details, delete_texts, EntryFacts};
+
+    #[test]
+    fn conflict_details_compare_size_and_age_of_both_sides() {
+        let now = 10 * 86_400_000;
+        let source = EntryFacts {
+            size: Some(2048),
+            modified_ms: Some(now - 5 * 60_000),
+        };
+        let existing = EntryFacts {
+            size: Some(10),
+            modified_ms: Some(now - 3 * 86_400_000),
+        };
+        assert_eq!(
+            conflict_details(source, existing, now),
+            [
+                ("Source", vec!["2 KB".to_string(), "5m".to_string()]),
+                ("Existing", vec!["10 bytes".to_string(), "3d".to_string()]),
+            ]
+        );
+        // Empty files and folders show no size; a side with nothing known
+        // is left out.
+        let folder = EntryFacts {
+            size: None,
+            modified_ms: Some(now),
+        };
+        let empty = EntryFacts {
+            size: Some(0),
+            modified_ms: None,
+        };
+        assert_eq!(
+            conflict_details(folder, empty, now),
+            [("Source", vec!["now".to_string()])]
+        );
+    }
 
     #[test]
     fn delete_dialog_texts_match_the_webview_shell() {

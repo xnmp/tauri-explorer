@@ -7,6 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
+
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
@@ -24,6 +26,9 @@ pub enum SidebarAction {
     HideSystemFolder(String),
     /// The Bookmarks header menu's "Restore default folders".
     RestoreSystemFolders,
+    /// Mount a discovered, unmounted volume by its UDisks identity, then
+    /// open it (ADR 0025).
+    MountDrive(String),
 }
 
 /// One rendered row, built from the store and the filesystem.
@@ -36,6 +41,10 @@ pub struct Row {
     /// The glyph's colour; `None` takes the theme's folder colour.
     pub color: Option<Rgba>,
     pub removable: Option<SidebarAction>,
+    /// Dim text after the label (a drive's letter, or "Not mounted").
+    pub detail: Option<String>,
+    /// Clicking mounts this volume first (it has no path yet).
+    pub mount: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,52 +53,48 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// Where the XDG trash `files` directory lives (it may not exist).
-pub fn trash_path(home: &str) -> String {
-    let data = std::env::var("XDG_DATA_HOME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{home}/.local/share"));
-    format!("{data}/Trash/files")
-}
-
-/// The XDG trash `files` directory, when it exists.
-pub fn trash_dir(home: &str) -> Option<String> {
-    let dir = trash_path(home);
-    wire::native(&dir).is_dir().then_some(dir)
-}
-
-/// Mounted removable volumes under `/run/media/$USER` and `/media/$USER`.
-pub fn removable_drives() -> Vec<(String, String)> {
-    let user = std::env::var("USER").unwrap_or_default();
-    if user.is_empty() {
-        return Vec::new();
-    }
-    let mut out: Vec<(String, String)> = [format!("/run/media/{user}"), format!("/media/{user}")]
-        .iter()
-        .filter_map(|root| std::fs::read_dir(root).ok())
-        .flat_map(|rd| rd.flatten())
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .map(|e| {
-            (
-                e.file_name().display().to_string(),
-                wire::to_wire(&e.path()),
-            )
-        })
-        .collect();
-    out.sort();
-    out
-}
-
 /// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
 const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
 /// Removable drive glyph colour.
 const DRIVE: Rgba = Rgba::hex(0x10b981);
+/// Cloud & Remote glyph colour (`FilesSidebarView.svelte`).
+const CLOUD: Rgba = Rgba::hex(0x3b82f6);
+
+/// The sidebar's drive rows, from the platform's drive list
+/// (`files::drives`, L:546): "Removable Drives" holds removable and
+/// unknown volumes, "Cloud & Remote" the cloud mounts (GVfs Google Drive
+/// only on Windows, as in `sidebarCloudDrives`).
+fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
+    drives
+        .iter()
+        .filter(|d| {
+            if cloud {
+                d.kind == DriveKind::Cloud
+                    && (cfg!(windows) || d.provider != Some(CloudProvider::GoogleDrive))
+            } else {
+                matches!(d.kind, DriveKind::Removable | DriveKind::Unknown)
+            }
+        })
+        .filter(|d| d.path.is_some() || d.device_id.is_some())
+        .map(|d| Row {
+            label: d.name.clone(),
+            path: d.path.clone().unwrap_or_default(),
+            glyph: if cloud { "cloud" } else { "drive" },
+            color: Some(if cloud { CLOUD } else { DRIVE }),
+            removable: None,
+            detail: match &d.path {
+                None => Some("Not mounted".into()),
+                Some(_) => d.detail.clone(),
+            },
+            mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
+        })
+        .collect()
+}
 
 /// The sidebar's sections, as the WebView lists them: Bookmarks (the
 /// system folders, user bookmarks, then Recycle Bin; there is no Home row),
 /// Removable Drives and Recent, each only when it has rows.
-pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) -> Vec<Section> {
+pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
     let home = &state.home;
     let store = &state.store;
     let mut bookmarks: Vec<Row> = store
@@ -108,6 +113,8 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
             path,
             color: Rgba::parse(color),
             removable: Some(SidebarAction::HideSystemFolder(label.into())),
+            detail: None,
+            mount: None,
         })
         .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
@@ -116,41 +123,36 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
         glyph: "bookmark-folder",
         color: None,
         removable: Some(SidebarAction::RemoveBookmark(p.clone())),
+        detail: None,
+        mount: None,
     }));
     if state.settings.show_recycle_bin {
-        if let Some(trash) = trash_dir(home) {
-            bookmarks.push(Row {
-                label: "Recycle Bin".into(),
-                path: trash,
-                glyph: "recycle-bin",
-                color: Some(RECYCLE_BIN),
-                removable: None,
-            });
-        }
+        // The in-app Recycle Bin location, listed through the platform
+        // (L:863), never the raw `Trash/files` folder.
+        bookmarks.push(Row {
+            label: "Recycle Bin".into(),
+            path: crate::model::trash::LOCATION.into(),
+            glyph: "recycle-bin",
+            color: Some(RECYCLE_BIN),
+            removable: None,
+            detail: None,
+            mount: None,
+        });
     }
     let mut out = vec![Section {
         title: "Bookmarks",
         rows: bookmarks,
     }];
-    if !drives.is_empty() {
-        out.push(Section {
-            title: "Removable Drives",
-            rows: drives
-                .into_iter()
-                .map(|(label, path)| Row {
-                    label,
-                    path,
-                    glyph: "drive",
-                    color: Some(DRIVE),
-                    removable: None,
-                })
-                .collect(),
-        });
+    for (title, cloud) in [("Removable Drives", false), ("Cloud & Remote", true)] {
+        let rows = drive_rows(&state.drives, cloud);
+        if !rows.is_empty() {
+            out.push(Section { title, rows });
+        }
     }
     let recent: Vec<Row> = store
         .recent_folders(
             home,
-            Some(&trash_path(home)),
+            Some(crate::model::trash::LOCATION),
             now_ms,
             state.settings.recent_items_count,
         )
@@ -161,6 +163,8 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
             path: p,
             glyph: "recent-folder",
             color: None,
+            detail: None,
+            mount: None,
         })
         .collect();
     if !recent.is_empty() {
@@ -184,13 +188,14 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
         SidebarAction::RestoreSystemFolders => {
             AppState::update_store(cx, |s| s.hidden_system_folders.clear())
         }
+        SidebarAction::MountDrive(_) => {}
     }
 }
 
 pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) -> AnyElement {
     let state = AppState::get(cx);
     let width = state.settings.sidebar_width;
-    let sections = sections(state, removable_drives(), AppState::now_ms());
+    let sections = sections(state, AppState::now_ms());
     let hover = tk.c(|t| t.hover.over(t.card.over(t.background)));
     let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
     let tertiary = tk.c(|t| t.text_tertiary);
@@ -210,8 +215,11 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
         .bg(tk.c(|t| t.card.over(t.background)))
         .border_r_1()
         .border_color(tk.c(|t| t.divider.over(t.background)))
-        .on_action(cx.listener(|_, a: &SidebarAction, _, cx| {
-            handle(a, cx);
+        .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
+            match a {
+                SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
+                _ => handle(a, cx),
+            }
             cx.notify();
         }))
         .children(sections.into_iter().enumerate().map(|(si, section)| {
@@ -315,9 +323,13 @@ fn render_row(
     pressed: Hsla,
 ) -> AnyElement {
     let target = row.path.clone();
+    let mount = row.mount.clone();
     let color = row.color.unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
-    let tip: SharedString = wire::display(&row.path).into();
+    let tip: SharedString = match &row.mount {
+        Some(_) => format!("Mount {}", row.label).into(),
+        None => wire::display(&row.path).into(),
+    };
     let row_el = div()
         .id(id)
         .test_support()
@@ -335,8 +347,11 @@ fn render_row(
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        .on_click(move |_, window, cx| {
-            window.dispatch_action(Box::new(NavigateTo(target.clone())), cx)
+        .on_click(move |_, window, cx| match &mount {
+            Some(device) => {
+                window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
+            }
+            None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
         })
         .child(artwork_image(
             glyph(row.glyph, color),
@@ -350,7 +365,14 @@ fn render_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .child(row.label.clone().test_text(row.label)),
-        );
+        )
+        .children(row.detail.map(|detail| {
+            div()
+                .flex_none()
+                .text_size(tk.px(11.))
+                .text_color(tk.c(|t| t.text_tertiary))
+                .child(detail.clone().test_text(detail))
+        }));
     match row.removable {
         Some(action) => {
             let label = match &action {
@@ -358,6 +380,7 @@ fn render_row(
                 SidebarAction::DismissRecent(_) => "Remove from Recent",
                 SidebarAction::HideSystemFolder(_) => "Remove from Bookmarks",
                 SidebarAction::RestoreSystemFolders => "Restore default folders",
+                SidebarAction::MountDrive(_) => "Mount",
             };
             row_el
                 .context_menu(move |menu: PopupMenu, _, _| {
@@ -371,7 +394,7 @@ fn render_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{sections, AppState, SidebarAction};
+    use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::model::store::Store;
 
     fn state(home: &str) -> AppState {
@@ -388,7 +411,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("Downloads")).unwrap();
         let mut st = state(&home);
         st.store.add_bookmark("/srv/data");
-        let secs = sections(&st, vec![], 0);
+        let secs = sections(&st, 0);
         let labels: Vec<&str> = secs[0].rows.iter().map(|r| r.label.as_str()).collect();
         // The WebView has no Home row (the address bar's anchor and Go to
         // Home reach it).
@@ -411,17 +434,55 @@ mod tests {
         );
     }
 
+    fn drive(name: &str, path: Option<&str>, kind: DriveKind) -> Drive {
+        Drive {
+            name: name.into(),
+            path: path.map(Into::into),
+            device_id: path.is_none().then(|| format!("/org/udisks/{name}")),
+            kind,
+            detail: None,
+            provider: None,
+        }
+    }
+
     #[test]
     fn drives_and_recent_sections_appear_only_when_non_empty() {
         let st = state("/nonexistent-home");
-        let titles: Vec<_> = sections(&st, vec![], 0).iter().map(|s| s.title).collect();
+        let titles: Vec<_> = sections(&st, 0).iter().map(|s| s.title).collect();
         assert_eq!(titles, ["Bookmarks"]);
         let mut st = state("/nonexistent-home");
         st.store.record_access("/nonexistent-home/proj", 1_000);
-        let titles: Vec<_> = sections(&st, vec![("USB".into(), "/run/media/u/USB".into())], 2_000)
-            .iter()
-            .map(|s| s.title)
-            .collect();
+        st.drives = vec![drive("USB", Some("/run/media/u/USB"), DriveKind::Removable)];
+        let titles: Vec<_> = sections(&st, 2_000).iter().map(|s| s.title).collect();
         assert_eq!(titles, ["Bookmarks", "Removable Drives", "Recent"]);
+    }
+
+    /// The sidebar shows the platform's drive list as the WebView groups
+    /// it: removable and unknown volumes (mounted or not), then cloud
+    /// mounts; fixed and network drives stay out (L:546, A:071).
+    #[test]
+    fn drive_rows_follow_the_platform_list_and_offer_to_mount_unmounted_volumes() {
+        let mut st = state("/nonexistent-home");
+        st.drives = vec![
+            drive("Root", Some("/"), DriveKind::Fixed),
+            drive("Backup", Some("/mnt/backup"), DriveKind::Removable),
+            drive("Stick", None, DriveKind::Removable),
+            drive("NAS", Some("/net/nas"), DriveKind::Network),
+            drive("Remote", Some("/mnt/rclone"), DriveKind::Cloud),
+        ];
+        let secs = sections(&st, 0);
+        let removable = &secs[1];
+        assert_eq!(removable.title, "Removable Drives");
+        let labels: Vec<_> = removable.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Backup", "Stick"]);
+        assert_eq!(removable.rows[0].path, "/mnt/backup");
+        assert_eq!(removable.rows[0].mount, None);
+        assert_eq!(
+            removable.rows[1].mount.as_deref(),
+            Some("/org/udisks/Stick")
+        );
+        assert_eq!(removable.rows[1].detail.as_deref(), Some("Not mounted"));
+        assert_eq!(secs[2].title, "Cloud & Remote");
+        assert_eq!(secs[2].rows[0].path, "/mnt/rclone");
     }
 }

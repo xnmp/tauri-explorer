@@ -76,6 +76,8 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        // Deterministic: blocking work runs on the test scheduler.
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path| Ok(()));

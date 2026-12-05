@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, Global};
+use gpui_kit::{App, BackgroundExecutor, Global, Task};
 
 use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
@@ -46,12 +46,54 @@ pub struct AppState {
     pub listing_latency: std::time::Duration,
     /// History prunes: one existence probe in flight at a time.
     prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
+    /// Where blocking filesystem work (listings, probes, transfers) runs.
+    pub blocking: BlockingPool,
+    /// Bumped whenever this process changes the trash (delete, restore,
+    /// purge); panes showing the Recycle Bin list it again.
+    pub trash_revision: u64,
+    /// The platform's drive list (`ui::drives` keeps it current).
+    pub drives: Vec<explorer_platform::files::drives::Drive>,
+}
+
+/// Where [`AppState::spawn_blocking`] runs its job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockingPool {
+    /// The platform runtime's growing blocking pool (`model::platform`), so
+    /// a job stuck on a hung mount never holds one of GPUI's fixed threads.
+    Platform,
+    /// GPUI's background executor. Headless UI tests use it: the test
+    /// scheduler runs it deterministically on the test thread.
+    Executor,
+}
+
+impl BlockingPool {
+    /// Runs `work` on this pool; `executor` awaits it (and runs it, for
+    /// [`BlockingPool::Executor`]).
+    pub fn spawn<R, F>(self, executor: &BackgroundExecutor, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        match self {
+            BlockingPool::Platform => executor.spawn(crate::model::platform::spawn_blocking(work)),
+            BlockingPool::Executor => executor.spawn(async move { work() }),
+        }
+    }
 }
 
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
+/// Opens a file the way the WebView does (`files::external_apps::open_file`):
+/// on Linux the handler comes from the extension through xdg-mime and
+/// gtk-launch (`e2ed5bb44`), not from xdg-open's content sniffing.
 pub fn system_launcher() -> Launcher {
-    Arc::new(|path: &Path| opener::open(path).map_err(|e| e.to_string()))
+    Arc::new(|path: &Path| {
+        let wire = crate::domain::wire::to_wire(path);
+        futures::executor::block_on(crate::model::platform::spawn(
+            explorer_platform::files::external_apps::open_file(wire),
+        ))
+        .map_err(|e| e.to_string())
+    })
 }
 
 impl Global for AppState {}
@@ -99,7 +141,25 @@ impl AppState {
             git_undo: UndoLedger::default(),
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
+            blocking: BlockingPool::Platform,
+            trash_revision: 0,
+            drives: Vec::new(),
         }
+    }
+
+    /// Something in this process changed the trash.
+    pub fn trash_changed(cx: &mut App) {
+        cx.global_mut::<AppState>().trash_revision += 1;
+    }
+
+    /// Runs blocking filesystem work off the UI thread, on the pool
+    /// [`AppState::blocking`] names.
+    pub fn spawn_blocking<R, F>(cx: &App, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        Self::get(cx).blocking.spawn(cx.background_executor(), work)
     }
 
     pub fn get(cx: &App) -> &AppState {
@@ -209,7 +269,7 @@ impl AppState {
 
     fn run_prune(cx: &mut App) {
         let paths = AppState::get(cx).store.history_paths();
-        let check = cx.background_executor().spawn(async move {
+        let check = Self::spawn_blocking(cx, move || {
             paths
                 .into_iter()
                 .filter(|p| matches!(crate::domain::wire::native(p).try_exists(), Ok(false)))

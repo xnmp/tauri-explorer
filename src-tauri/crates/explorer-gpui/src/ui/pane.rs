@@ -25,10 +25,11 @@ use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcom
 use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
 use crate::domain::wire::{self, native};
-use crate::domain::{file_types, paths, trash_label};
+use crate::domain::{file_types, paths};
 use crate::model::fs_ops;
 use crate::model::pane::{vanished_fallback, InlineEdit, LoadError, LoadRequest, PaneState};
 use crate::model::transfer::Outcome;
+use crate::model::trash::{self, RecycleBin};
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
@@ -37,7 +38,10 @@ use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark};
 use crate::ui::theme::Tokens;
 use gpui_kit::base::TestTextExt as _;
 
+mod bin;
 mod git;
+
+pub use bin::BinAction;
 
 /// Details row height (`layout.svelte.ts` default).
 pub const DETAILS_ROW: f32 = 32.0;
@@ -228,6 +232,11 @@ pub struct PaneView {
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The repository root of the listed folder, keyed by that folder.
     repo_root: Option<(String, String)>,
+    /// The Recycle Bin listing, while the pane shows `trash://`.
+    bin: RecycleBin,
+    /// The trash revision the bin last listed (`AppState::trash_revision`).
+    bin_revision: u64,
+    _app_state: Subscription,
 }
 
 impl EventEmitter<PaneEvent> for PaneView {}
@@ -306,6 +315,9 @@ impl PaneView {
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
             repo_root: None,
+            bin: RecycleBin::default(),
+            bin_revision: 0,
+            _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         let request = view.state.reload();
         view.start_load(request, cx);
@@ -339,6 +351,10 @@ impl PaneView {
     }
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
+        if trash::is_location(&request.path) {
+            self.load_bin(request.ticket, request.path, cx);
+            return;
+        }
         // Badges load alongside the listing (every reload, watcher-driven ones
         // included, re-reads them).
         self.refresh_git(cx);
@@ -355,7 +371,9 @@ impl PaneView {
         let scan_path = path.clone();
         let latency = AppState::get(cx).listing_latency;
         let executor = cx.background_executor().clone();
-        let scan = cx.background_executor().spawn(async move {
+        // The disk work runs on the blocking pool (a hung mount must not hold
+        // one of GPUI's fixed threads); the test latency runs after it.
+        let disk = AppState::spawn_blocking(cx, move || {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
@@ -378,10 +396,14 @@ impl PaneView {
                 Err(_) if fall_back => vanished_fallback(&scan_path),
                 _ => None,
             };
+            (listing, root, ancestor)
+        });
+        let scan = cx.background_executor().spawn(async move {
+            let result = disk.await;
             if !latency.is_zero() {
                 executor.timer(latency).await;
             }
-            (listing, root, ancestor)
+            result
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let (result, root, ancestor) = scan.await;
@@ -534,9 +556,9 @@ impl PaneView {
             s.add_recent(&path, false);
         });
         let launch = AppState::get(cx).launcher.clone();
-        let task = cx.background_executor().spawn({
+        let task = AppState::spawn_blocking(cx, {
             let path = path.clone();
-            async move { launch(&native(&path)) }
+            move || launch(&native(&path))
         });
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
@@ -568,6 +590,9 @@ impl PaneView {
 
     pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         use CommandId::*;
+        if self.in_bin() && self.run_in_bin(id, window, cx) {
+            return;
+        }
         match id {
             GoBack => self.back(cx),
             GoForward => self.forward(cx),
@@ -786,53 +811,61 @@ impl PaneView {
                 cx,
             );
         } else {
-            self.delete(entries, permanent, cx);
+            self.delete(entries, permanent, window, cx);
         }
     }
 
+    /// Deletes `entries` through the platform (`model::trash::delete`), one
+    /// file mutation at a time with transfers. Items whose volume has no
+    /// usable trash are left in place and offered for a confirmed permanent
+    /// delete (L:1508, L:1550).
     pub fn delete(
         &mut self,
         entries: Vec<(String, bool)>,
         permanent: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paths: Vec<PathBuf> = entries.iter().map(|(p, _)| native(p)).collect();
-        let label = if entries.len() == 1 {
-            wire::display(paths::basename(&entries[0].0))
-        } else {
-            format!("{} items", entries.len())
-        };
-        let job = cx.background_executor().spawn(async move {
-            if permanent {
-                fs_ops::delete_permanently(&paths)
-            } else {
-                fs_ops::trash(&paths)
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = job.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        let verb = if permanent {
-                            "Deleted".to_string()
-                        } else {
-                            // "Recycle Bin" on Windows (#1919).
-                            trash_label::platform_trash_text("Moved to trash")
-                        };
-                        cx.emit(PaneEvent::Toast(
-                            ToastKind::Success,
-                            format!("{verb}: {label}"),
-                        ));
-                    }
-                    Err(e) => cx.emit(PaneEvent::Toast(
-                        ToastKind::Error,
-                        format!("Delete failed: {e}"),
-                    )),
+        let wire_paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
+        let label = trash::selection_label(&wire_paths);
+        let turn = AppState::get(cx).transfers.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = {
+                let _turn = turn.lock().await;
+                trash::delete(wire_paths, permanent).await
+            };
+            this.update_in(cx, |this, window, cx| {
+                let report = match &result {
+                    Ok(outcome) => trash::delete_report(outcome, permanent, &label),
+                    Err(e) => trash::Report {
+                        success: None,
+                        error: Some(format!("Delete failed: {e}")),
+                        trash_unavailable: Vec::new(),
+                    },
+                };
+                if let Some(message) = report.success {
+                    cx.emit(PaneEvent::Toast(ToastKind::Success, message));
+                }
+                if let Some(message) = report.error {
+                    cx.emit(PaneEvent::Toast(ToastKind::Error, message));
                 }
                 // Deleted folders leave the history (A:034).
                 AppState::request_prune(cx);
+                AppState::trash_changed(cx);
                 this.refresh(cx);
+                let refused: Vec<(String, bool)> = entries
+                    .into_iter()
+                    .filter(|(p, _)| report.trash_unavailable.contains(p))
+                    .collect();
+                if !refused.is_empty() {
+                    crate::ui::dialogs::confirm_delete(
+                        cx.entity().downgrade(),
+                        refused,
+                        true,
+                        window,
+                        cx,
+                    );
+                }
             })
             .ok();
         })
@@ -1232,6 +1265,13 @@ impl PaneView {
             "pagedown" => Some(NavKey::PageDown),
             _ => None,
         };
+        if self.in_bin() {
+            if key.is_some_and(|key| self.bin_nav(key, mods.shift)) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         if let Some(key) = key {
             if self.handle_nav(key, mods, cx) {
                 cx.stop_propagation();
@@ -2157,6 +2197,7 @@ impl Render for PaneView {
         // out of view leaves none.
         self.cursor_row.set(None);
         let body = match self.render_placeholder(&tk, cx) {
+            _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
             None => match self.state.view {
                 ViewMode::Details => self.render_details(&tk, cx),

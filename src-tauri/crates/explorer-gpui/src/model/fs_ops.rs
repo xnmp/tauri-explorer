@@ -1,10 +1,13 @@
-//! Filesystem mutations behind the views. Errors carry the WebView shell's
-//! user-facing strings (`src-tauri/src/error.rs`, `entry_plan.rs`).
+//! Create, rename and copy/move/replace behind the views. Errors carry the
+//! WebView shell's user-facing strings (`src-tauri/src/error.rs`,
+//! `entry_plan.rs`).
 //!
-//! These call `std::fs` and the `trash` crate directly. The Tauri shell's
-//! batch worker, history receipts and recovery (`files/`) are Tauri-coupled
-//! today; once Stage A lifts them into `explorer-platform` this module
-//! becomes a thin adapter over them (ADR 0032, parity ledger "File ops").
+//! Delete, trash, the Recycle Bin and restore are the platform's
+//! (`model::trash`, #2028). What is left here still calls `std::fs`: the
+//! Tauri shell's copy/move sessions and entry plans stay bound to its
+//! recovery runtime (#2023), so this module keeps its own staged Replace,
+//! no-replace renames and per-item revalidation
+//! (`docs/lessons/2022-gpui-paste-replace-safety.md`) until they move.
 
 use std::fs;
 use std::io;
@@ -110,7 +113,19 @@ fn locate(path: &Path) -> Option<PathBuf> {
     Some(parent.join(path.file_name()?))
 }
 
+/// A destination must be a real folder path. Virtual locations such as the
+/// Recycle Bin (`trash://`) are relative as native paths, and joining a name
+/// to one would write under the process's working directory.
+fn real_folder(dir: &Path) -> Result<(), String> {
+    if dir.is_absolute() {
+        Ok(())
+    } else {
+        Err(format!("Items cannot be added here: {}", dir.display()))
+    }
+}
+
 pub fn create_dir(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    real_folder(dir)?;
     if let Some(msg) = check_new_name(name) {
         return Err(msg);
     }
@@ -123,6 +138,7 @@ pub fn create_dir(dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub fn create_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    real_folder(dir)?;
     if let Some(msg) = check_new_name(name) {
         return Err(msg);
     }
@@ -170,23 +186,6 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
-    trash::delete_all(paths).map_err(|e| e.to_string())
-}
-
-pub fn delete_permanently(paths: &[PathBuf]) -> Result<(), String> {
-    for path in paths {
-        let meta = fs::symlink_metadata(path).map_err(|e| io_message(&e))?;
-        let result = if meta.is_dir() {
-            fs::remove_dir_all(path)
-        } else {
-            fs::remove_file(path)
-        };
-        result.map_err(|e| io_message(&e))?;
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferMode {
     Copy,
@@ -200,6 +199,32 @@ pub struct PasteItem {
     pub target: PathBuf,
     /// The target exists and the user must choose Replace or Skip.
     pub conflict: bool,
+}
+
+/// What the conflict prompt shows about one side of a conflict, so Replace
+/// is not a blind choice (A:118, `af31067cc`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EntryFacts {
+    /// Files only; a folder's size is not known without a walk.
+    pub size: Option<u64>,
+    /// Milliseconds since the Unix epoch.
+    pub modified_ms: Option<i64>,
+}
+
+/// Facts about `path` itself (a symlink is not followed). Missing or
+/// unreadable entries give empty facts; this only informs the prompt.
+pub fn entry_facts(path: &Path) -> EntryFacts {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return EntryFacts::default();
+    };
+    EntryFacts {
+        size: meta.is_file().then_some(meta.len()),
+        modified_ms: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +243,7 @@ pub fn plan_paste(
     dest: &Path,
     mode: TransferMode,
 ) -> Result<Vec<PasteItem>, String> {
+    real_folder(dest)?;
     let dest_resolved = fs::canonicalize(dest).ok();
     let mut items: Vec<PasteItem> = Vec::with_capacity(sources.len());
     for source in sources {
@@ -488,8 +514,7 @@ pub fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
             let entry = entry?;
             copy_tree(&entry.path(), &target.join(entry.file_name()))?;
         }
-        fs::set_permissions(target, meta.permissions())?;
-        Ok(())
+        apply_mode(|| fs::set_permissions(target, meta.permissions()))
     } else if meta.is_file() {
         copy_file_new(source, target)
     } else {
@@ -510,12 +535,93 @@ fn copy_file_new(source: &Path, target: &Path) -> io::Result<()> {
         .create_new(true)
         .open(target)?;
     io::copy(&mut from, &mut to)?;
-    to.set_permissions(perms)
+    apply_mode(|| to.set_permissions(perms))
+}
+
+/// Applies a copied entry's mode. A filesystem without Unix modes (a GVfs
+/// Google Drive mount answers chmod with `ENOTSUP`) keeps the mode it
+/// synthesises, as `cp` does; any other failure fails the copy (L:1507,
+/// `anchored_copy::apply_copied_mode`).
+fn apply_mode(set: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    #[cfg(test)]
+    let set = || match tests::MODE_FAULT.get() {
+        Some(code) => Err(io::Error::from_raw_os_error(code)),
+        None => set(),
+    };
+    match set() {
+        Err(e) if mode_unsupported(&e) => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(unix)]
+fn mode_unsupported(error: &io::Error) -> bool {
+    // Linux defines ENOTSUP as EOPNOTSUPP; other Unix targets keep two values.
+    matches!(error.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
+}
+
+#[cfg(not(unix))]
+fn mode_unsupported(_: &io::Error) -> bool {
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Makes every mode change on this thread fail with this errno.
+        pub(super) static MODE_FAULT: std::cell::Cell<Option<i32>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_onto_a_filesystem_without_modes_still_succeeds() {
+        let src = tmp();
+        let dst = tmp();
+        let sub = create_dir(src.path(), "sub").unwrap();
+        fs::write(sub.join("f.txt"), b"data").unwrap();
+        let items = plan_paste(std::slice::from_ref(&sub), dst.path(), TransferMode::Copy).unwrap();
+
+        MODE_FAULT.set(Some(libc::EOPNOTSUPP));
+        let copied = execute(&items[0], TransferMode::Copy, Resolution::Skip);
+        MODE_FAULT.set(None);
+
+        copied.unwrap();
+        assert_eq!(fs::read(dst.path().join("sub/f.txt")).unwrap(), b"data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_mode_failures_still_fail_the_copy_and_leave_nothing() {
+        for code in [libc::EPERM, libc::ENOSYS, libc::EROFS] {
+            let src = tmp();
+            let dst = tmp();
+            let f = create_file(src.path(), "f.txt").unwrap();
+            let items =
+                plan_paste(std::slice::from_ref(&f), dst.path(), TransferMode::Copy).unwrap();
+            MODE_FAULT.set(Some(code));
+            let copied = execute(&items[0], TransferMode::Copy, Resolution::Skip);
+            MODE_FAULT.set(None);
+            assert!(copied.is_err(), "errno {code} fails the copy");
+            assert!(
+                !dst.path().join("f.txt").exists(),
+                "errno {code} leaves no partial copy"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_created_or_pasted_into_a_virtual_location() {
+        let src = tmp();
+        let f = create_file(src.path(), "f.txt").unwrap();
+        let bin = Path::new("trash://");
+        assert!(create_dir(bin, "x").is_err());
+        assert!(create_file(bin, "x").is_err());
+        assert!(plan_paste(&[f], bin, TransferMode::Copy).is_err());
+        assert!(!Path::new("trash:").exists());
+    }
 
     fn tmp() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
@@ -594,17 +700,6 @@ mod tests {
         execute(&items[0], TransferMode::Move, Resolution::Replace).unwrap();
         assert!(!f.exists());
         assert_eq!(fs::read(dst.path().join("f.txt")).unwrap(), b"new");
-    }
-
-    #[test]
-    fn permanent_delete_handles_files_and_trees() {
-        let d = tmp();
-        let sub = create_dir(d.path(), "sub").unwrap();
-        create_file(&sub, "x").unwrap();
-        let f = create_file(d.path(), "f").unwrap();
-        delete_permanently(&[sub.clone(), f.clone()]).unwrap();
-        assert!(!sub.exists() && !f.exists());
-        assert!(delete_permanently(&[f]).is_err());
     }
 
     fn names(dir: &Path) -> Vec<String> {

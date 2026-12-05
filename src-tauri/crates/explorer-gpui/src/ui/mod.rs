@@ -5,6 +5,7 @@ pub mod actions;
 pub mod app_state;
 pub mod cheatsheet;
 pub mod dialogs;
+pub mod drives;
 pub mod git_graph;
 pub mod icons;
 pub mod keybindings;
@@ -157,7 +158,9 @@ pub fn run(start: Option<String>) {
         .run(move |cx| {
             let state = AppState::new(crate::model::store::Store::default_path());
             let start = start.unwrap_or_else(|| state.home.clone());
+            crate::model::platform::install();
             init(state, cx);
+            drives::start(cx);
             open_main_window(start, cx);
             cx.activate(true);
         });

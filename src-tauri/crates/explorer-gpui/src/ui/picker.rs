@@ -159,9 +159,9 @@ impl Picker {
         let store = &state.store;
         let score = |p: &str| store.frecency_of(p, now);
         if q.trim().is_empty() {
-            // Empty query: the recent list. The trash folder shows only
-            // once files were worked on in it (`recentQuickOpenResults`).
-            let trash = crate::ui::sidebar::trash_path(&state.home);
+            // Empty query: the recent list. The Recycle Bin shows only once
+            // files were worked on in it (`recentQuickOpenResults`).
+            let trash = crate::model::trash::LOCATION;
             self.items = store
                 .recent
                 .iter()
@@ -322,9 +322,9 @@ impl Picker {
         {
             let path = paths::normalize_input(&query, Some(&AppState::get(cx).home));
             // Stat off the UI thread: a typed path can sit on a stalled mount.
-            let stat = cx.background_executor().spawn({
+            let stat = AppState::spawn_blocking(cx, {
                 let native = wire::native(&path);
-                async move { native.is_dir() }
+                move || native.is_dir()
             });
             cx.spawn(async move |this, cx| {
                 let is_dir = stat.await;

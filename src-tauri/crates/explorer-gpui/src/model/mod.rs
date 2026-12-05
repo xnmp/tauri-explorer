@@ -12,10 +12,12 @@ pub mod launch;
 #[path = "../../../../src/launch_args.rs"]
 pub mod launch_args;
 pub mod pane;
+pub mod platform;
 pub mod preview;
 pub mod quick_open;
 pub mod settings_file;
 pub mod store;
 pub mod transfer;
+pub mod trash;
 pub mod watch;
 pub mod workspace;

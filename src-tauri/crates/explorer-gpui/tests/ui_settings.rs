@@ -73,6 +73,8 @@ fn fixture_prepared(
     let store = store_path(&config);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(store));
+        // Deterministic: blocking work runs on the test scheduler.
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path| Ok(()));

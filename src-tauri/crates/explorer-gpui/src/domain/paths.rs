@@ -148,6 +148,10 @@ pub fn truncate_crumbs(widths: &[f32], available: f32) -> Vec<Option<usize>> {
 
 /// Tab label for one path (`extractFolderName`): basename, full path at root.
 pub fn tab_title(path: &str) -> String {
+    // The Recycle Bin location (`model::trash::LOCATION`).
+    if path.trim_end_matches('/') == "trash:" {
+        return "Recycle Bin".into();
+    }
     let name = basename(path);
     if !name.is_empty() && name != "/" {
         name.to_string()
@@ -296,6 +300,12 @@ mod tests {
         );
         assert_eq!(basename("/srv/a\\b"), "a\\b");
         assert_eq!(tab_title("/srv/a\\b"), "a\\b");
+    }
+
+    #[test]
+    fn the_recycle_bin_tab_is_named_not_shown_as_its_scheme() {
+        assert_eq!(tab_title("trash://"), "Recycle Bin");
+        assert_eq!(tab_title("/srv/trash:"), "trash:");
     }
 
     #[test]

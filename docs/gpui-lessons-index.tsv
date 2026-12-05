@@ -117,15 +117,15 @@ L:1490-pack-native-repository-folders	lesson	Repository folders follow each icon
 L:1491-special-folder-icons	lesson	#1491 — special folder icons	lazy chunk, bundle budget, scoped CSS	bundle size,startup,icons,chunk	N/A-WEBVIEW	-	-	themes-zoom
 L:1497-dependabot-zip-feature-rename	lesson	Dependabot renames zip's `bzip2` feature on a major bump (#1497)	dependabot rewrites feature list	dependabot,zip,cargo,CI	N/A-INFRA	-	-	other
 L:1499-special-folder-icons-everywhere	lesson	#1499 — special folder icons everywhere	inline SVG surfaces resolve special icons lazily	icons,tab bar,sidebar,bundle	N/A-WEBVIEW	-	-	themes-zoom
-L:1507-gvfs-copy-mode-enotsup	lesson	#1507: Pasting into a GVfs Google Drive mount failed on chmod	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	VIOLATED	wrong-behaviour	file-ops
-L:1508-gvfs-google-drive-delete	lesson	GVfs (Google Drive) locations have no trash and no stable staging identity	trash planner ENOENT on gvfs top dir	delete fails,google drive,gvfs,trash	RULE	VIOLATED	wrong-behaviour	trash
+L:1507-gvfs-copy-mode-enotsup	lesson	#1507: Pasting into a GVfs Google Drive mount failed on chmod	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	HONOURED-TESTED	-	file-ops
+L:1508-gvfs-google-drive-delete	lesson	GVfs (Google Drive) locations have no trash and no stable staging identity	trash planner ENOENT on gvfs top dir	delete fails,google drive,gvfs,trash	RULE	HONOURED-TESTED	-	trash
 L:1520-apt-timeout-orphans-dpkg-lock	lesson	#1520 — `timeout sudo apt-get` orphans apt and keeps the dpkg lock	timeout signals wrong process group	CI,apt,dpkg lock,release	N/A-INFRA	-	-	other
 L:1522-ai-filter-silent-no-op	lesson	#1522 — AI filter: Alt+Enter looked like it did nothing	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	FEATURE-NOT-PORTED	-	ai
 L:1528-pending-plugin-queue-late-ownership	lesson	Queued plugin installs wait for ownership, not for startup	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	FEATURE-NOT-PORTED	-	plugins
 L:1529-plugin-menu-native-controls	lesson	#1529 — Plugins menu controls looked like browser defaults	undefined CSS vars made buttons unstyled	plugin settings,unstyled,buttons	N/A-WEBVIEW	-	-	plugins
 L:1530-plugin-icon-filter-scroll	lesson	#1530 — CSS `filter` on `<img>` icons wrecks Tiles scrolling in WebKitGTK	per-frame filter rasterization	scroll lag,tiles,filter,webkitgtk	N/A-WEBVIEW	-	-	file-list-views
 L:1532-icon-shadow-filter	lesson	#1532 — Icon drop-shadow filter cost Tiles scroll frames	CSS drop-shadow re-rasterized per frame	scroll lag,tiles,drop-shadow	N/A-WEBVIEW	-	-	file-list-views
-L:1550-no-usable-trash-permanent-delete-fallback	lesson	Volumes without a usable trash offer a confirmed permanent delete	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	VIOLATED	wrong-behaviour	trash
+L:1550-no-usable-trash-permanent-delete-fallback	lesson	Volumes without a usable trash offer a confirmed permanent delete	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	HONOURED-TESTED	-	trash
 L:1552-horizon-git-folder-red	lesson	#1552 — Horizon repository folders read as errors	git tint aliased to red accent	git folder,red,theme,horizon	RULE	UNCLEAR	-	themes-zoom
 L:1553-filled-tau-app-icon	lesson	#1553 — Windows app icon read oversized; tau was see-through	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
 L:1554-drag-out-of-trash	lesson	Dragging out of the Trash (#1554)	trash:// entries fed into native drop pipeline	drag,trash,restore,nothing happens	RULE	FEATURE-NOT-PORTED	-	trash
@@ -255,7 +255,7 @@ L:509-settings-toggle-flex-sizing	lesson	Settings toggle flex sizing (#509)	flex
 L:513-git-graph-session-undo	lesson	Git graph session undo (#513)	undo preconditions rechecked in backend	undo,git,ref,tag,merge	SHARED-BACKEND	SHARED	-	git-graph
 L:514-git-avatar-image-validation	lesson	#514: Avatar cache validation must decode pixel data	truncated PNG accepted into avatar cache	avatar,broken image,cache,truncated	RULE	FEATURE-NOT-PORTED	-	git-graph
 L:529-git-graph-file-path-filter	lesson	Git graph file-path filtering (#529)	filter at history producer, literal pathspec	git graph,path filter,wildcard,pagination	SHARED-BACKEND	SHARED	-	git-graph
-L:546-linux-mount-table-drive-enumeration	lesson	Linux mount-table drive enumeration (#546)	scan /media dirs vs mountinfo	drives,usb,removable,missing mount	RULE	VIOLATED	wrong-behaviour	sidebar-bookmarks
+L:546-linux-mount-table-drive-enumeration	lesson	Linux mount-table drive enumeration (#546)	scan /media dirs vs mountinfo	drives,usb,removable,missing mount	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 L:554-report-dialog-button-style	lesson	#554: Keep report dialog actions in the shared control language	dialog button CSS class	report dialog,button,style	N/A-WEBVIEW	-	-	reports-diagnostics
 L:555-solid-report-fallback-toast	lesson	#555: Opaque fallback notification surfaces	translucent toast background	toast,unreadable,acrylic	N/A-WEBVIEW	-	-	reports-diagnostics
 L:564-filechooser-portal-enable	lesson	FileChooser portal enablement	portals.conf backend selection	portal,filechooser,dialog,portals.conf	N/A-INFRA	-	-	linux-desktop-integration
@@ -281,7 +281,7 @@ L:624-file-list-boundary-shortcuts	lesson	#624: Boundary shortcuts must own sele
 L:635-preview-image-pan-compositing	lesson	Preview image pan compositing (#635)	will-change transform on WebKitGTK	laggy pan,compositor,zoomed image	N/A-WEBVIEW	-	-	preview
 L:650-themed-update-notice	lesson	#650 — Keep update notices on shared dialog chrome	update notice used undefined CSS variables	dark theme,light colors,update notice	N/A-WEBVIEW	-	-	updater
 L:651-quick-open-large-directory	lesson	Quick Open in large directories	Bound results; cache walks with watcher invalidation	thousands results,repeat walk,stale cache	RULE	HONOURED-UNTESTED	-	quick-open
-L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	RULE	VIOLATED	cosmetic	trash
+L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	RULE	HONOURED-UNTESTED	-	trash
 L:661-user-report-draft-persistence	lesson	Keep unsent report text outside the dialog	Persist report draft in store	report issue,draft lost,restart	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	FEATURE-NOT-PORTED	-	preview
 L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row limit	quoted newline,csv,corrupt fields	RULE	HONOURED-TESTED	-	preview
@@ -316,7 +316,7 @@ L:732-linux-terminal-paste-webkit-permission	lesson	732 — Linux terminal paste
 L:735-trash-preparation-admission	lesson	Trash admission must reserve its prepared effects	Claim trashinfo/payload names in admission	trash,admission,concurrent copy	RULE	FEATURE-NOT-PORTED	-	trash
 L:736-durable-move-retirement	lesson	#736: Move retirement owns the inverse and both artifact roots	Retire move records after checkpoints	move retirement,undo,partial tree	RULE	FEATURE-NOT-PORTED	-	undo-redo
 L:737-immutable-listing-revisions	lesson	#737: Immutable listings should not acquire per-entry reactive signals	Use $state.raw for listing	reactive proxy,slow filter,large dir	N/A-WEBVIEW	-	-	file-list-views
-L:739-permanent-delete-identity	lesson	#739 — permanent deletion must bind to the selected object	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	VIOLATED	data-loss	file-ops
+L:739-permanent-delete-identity	lesson	#739 — permanent deletion must bind to the selected object	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
 L:740-inverse-trash-admission	lesson	#740: Native history ownership does not exclude filesystem mutations	Prepared admission for trash redo/restore	undo,restore,concurrent mutation	RULE	FEATURE-NOT-PORTED	-	undo-redo
 L:742-cold-recovery-admission	lesson	Cold recovery admission must retry the authority entry before probing emptiness	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	RULE	FEATURE-NOT-PORTED	-	file-ops
 L:743-dedicated-worker-test-permits	lesson	#743 — dedicated-worker tests stranded a queued future and aborted the suite	Noop waker never repolled; drop panic aborts	SIGABRT,semaphore,test hang	N/A-INFRA	-	-	file-ops
@@ -366,7 +366,7 @@ L:848-navigation-shortcut-tooltips	lesson	Navigation shortcut tooltips must use 
 L:849-report-relay-fail-closed	lesson	Shared report limits must validate their acknowledgement	Relay validates Redis ack before publishing	report, relay, Redis, 503	N/A-INFRA	-	-	reports-diagnostics
 L:851-pending-report-draft-ownership	lesson	Report submission outlives the dialog	Report draft/pending state owned by store	report issue, duplicate submit, draft	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:853-marquee-zoom-layout-readiness	lesson	853 — Measure marquee bounds after zoomed layout fits the viewport	Test measured stale zoomed layout	marquee, zoom, test flake, bounds	N/A-WEBVIEW	-	-	marquee
-L:863-in-app-trash	lesson	863: In-app Trash location	Virtual trash:// FsProvider location	trash, virtual location, breadcrumb	RULE	VIOLATED	wrong-behaviour	trash
+L:863-in-app-trash	lesson	863: In-app Trash location	Virtual trash:// FsProvider location	trash, virtual location, breadcrumb	RULE	HONOURED-TESTED	-	trash
 L:871-atomic-cross-window-cut-claim	lesson	#871 — a Cut must be claimed before it is moved	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	FEATURE-NOT-PORTED	-	clipboard
 L:876-clipboard-backend-seam	lesson	#876 — Clipboard platform code behind a backend seam	backend trait; coordinator verifies ownership token	cut fails closed,clipboard ownership,untestable coordinator	RULE	FEATURE-NOT-PORTED	-	clipboard
 L:877-native-cut-ownership	lesson	#877 — Native Cut ownership on Wayland, Windows and macOS	wl-copy held owner proves ownership	cut lost,wayland clipboard,external replacement	RULE	FEATURE-NOT-PORTED	-	clipboard
@@ -459,7 +459,7 @@ A:048	archive	fix/cached-previews-update-when-file-changes: Bust mtime through b
 A:049	archive	feat/manual-hide-via-right-click-context-menu: Per-folder hide list piggybacks the dotfile dim	Per-folder manual hide list, all three views	hide,context menu,manually hidden,views	RULE	FEATURE-NOT-PORTED	-	file-list-views
 A:050	archive	feat/command-palette-sort-modifiers: piggyback existing toggle semantics	Sort commands reuse toggle-direction semantics	sort,palette,type,direction	RULE	HONOURED-UNTESTED	-	palette-commands
 A:051	archive	fix/recent-folders-list-shows-non-existent-paths: Lazy prune in the consumer	Prune recents in consumer on mount/visibility	recent,nonexistent,sidebar,prune	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	VIOLATED	wrong-behaviour	sidebar-bookmarks
+A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 A:053	archive	feat/hide-empty-folders-in-miller-view: emptiness probe must respect the visibility rule	Empty-folder probe respects hidden visibility rule	miller,empty folders,hidden,dotfiles	RULE	FEATURE-NOT-PORTED	-	miller-columns
 A:054	archive	fix/rename-input-font-size-larger-than-file-row-font: `font: inherit` does not protect against later overrides	Rename input font size pinned to label	rename,font size,mismatch	N/A-WEBVIEW	-	-	file-list-views
 A:055	archive	fix/multifile-progress-dialog-persists-after-cancel: Cancellation must dismiss UI separately from worker abort	Cancel dismisses UI separately from worker abort	progress dialog,cancel,persists,jobs	RULE	FEATURE-NOT-PORTED	-	file-ops
@@ -478,7 +478,7 @@ A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop targe
 A:068	archive	feat/remove-recent-paths: Hover-reveal remove on recent entries	frecency remove via sidebar row button	recent,remove,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	FEATURE-NOT-PORTED	-	window-chrome
 A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-A:071	archive	feat/sidebar-removable-drives: Platform-specific volume enumeration	scan /run/media and /media; macOS /Volumes; Windows drives	usb drive,removable,sidebar,mount	RULE	VIOLATED	wrong-behaviour	linux-desktop-integration
+A:071	archive	feat/sidebar-removable-drives: Platform-specific volume enumeration	scan /run/media and /media; macOS /Volumes; Windows drives	usb drive,removable,sidebar,mount	RULE	HONOURED-UNTESTED	-	linux-desktop-integration
 A:072	archive	fix/quickopen-hover-selection: Don't let initial hover override keyboard selection	hover only wins after real pointer movement	quick open,hover,enter,wrong result	RULE	HONOURED-UNTESTED	-	quick-open
 A:073	archive	chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell	CI runner queue	release,macos intel,ci	N/A-INFRA	-	-	other
 A:074	archive	fix/ci-rollup-optional-deps: CI Rollup Optional Deps Fail on Non-Linux Runners	lockfile platform optional deps	ci,rollup,lockfile	N/A-INFRA	-	-	other
@@ -525,7 +525,7 @@ A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style l
 A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	FEATURE-NOT-PORTED	-	dnd
 A:116	archive	fix/remove-sidebar-buttons: Sidebar Cleanup	dead state/CSS removal, label rename	sidebar,dead code,label	N/A-WEBVIEW	-	-	sidebar-bookmarks
 A:117	archive	fix/mock-paste-ops: Mock Paste Operations	mock handler missing for new command	mock,paste,headless,estimate_size	N/A-WEBVIEW	-	-	other
-A:118	archive	fix/conflict-dialog-display: Conflict Dialog Details Missing	extend PasteSource to carry metadata; guard dir size	conflict dialog,size,modified,details	RULE	VIOLATED	cosmetic	file-ops
+A:118	archive	fix/conflict-dialog-display: Conflict Dialog Details Missing	extend PasteSource to carry metadata; guard dir size	conflict dialog,size,modified,details	RULE	HONOURED-TESTED	-	file-ops
 A:119	archive	fix/git-status-display: Git Indicators Not Showing	wire feature into all three views	git badge,list,tiles,parity	RULE	HONOURED-TESTED	-	git-status
 A:120	archive	chore/pin-dolt-port: Dolt Port Race Condition	pin dolt.port for bd hooks	beads,dolt,port,hooks	N/A-INFRA	-	-	other
 A:121	archive	chore/add-unit-test-hook: Pre-Commit Unit Tests	run vitest in pre-commit	hook,unit tests,commit	N/A-INFRA	-	-	other
@@ -709,15 +709,15 @@ C:3552fd73c	commit	fix: keep warm-pool withdraw_ready available to tests on Wind
 C:c5fc23bd4	commit	fix: gate warm-pool withdraw_ready to its macOS/Linux caller (#1612) (#1613)	gate warm-pool fn to macOS/Linux	ci,flake,build,test	N/A-INFRA	-	-	other
 C:7dab88373	commit	fix: frontend races and PDF control wrapping (#1579, #1580, #1581, #1582, #1583) (#1609)	flex-wrap and CSS container query zoom	pdf,toolbar wrap,narrow preview	N/A-WEBVIEW	-	-	preview
 C:c963431f4	commit	fix: audit-cleanup — verified defects, dead code, and Bulk Rename removal (#1562) (#1564)	CSV BOM strip, root isInsideDir, amend author, dangling symlink staging etc	csv,bom,header,amend,symlink	RULE	HONOURED-TESTED	-	preview
-C:71c5fc8ee	commit	fix: offer confirmed permanent delete on volumes without a usable trash (#1550) (#1561)	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	see lesson	-	trash
+C:71c5fc8ee	commit	fix: offer confirmed permanent delete on volumes without a usable trash (#1550) (#1561)	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	HONOURED-TESTED	-	trash
 C:7ac4cfe93	commit	fix: AI filter never fails silently (#1522) (#1559)	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	FEATURE-NOT-PORTED	-	ai
 C:0dd7beb02	commit	fix(icon): fill the tau and stop enlarging the Windows ICO (#1553) (#1556)	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
 C:dd87b7f36	commit	fix: gate the plugin queue-worker test counter to Linux (#1546) (#1547)	gate plugin test counter to Linux	ci,flake,build,test	N/A-INFRA	-	-	plugins
 C:7ae5a921f	commit	fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540)	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	FEATURE-NOT-PORTED	-	plugins
 C:7bd8eb059	commit	fix: drop the CSS filter from plugin file icons (#1530) (#1533)	per-frame filter rasterization	scroll lag,tiles,filter,webkitgtk	N/A-WEBVIEW	-	-	file-list-views
 C:4fb8fffa5	commit	fix: run the apt attempt timeout inside sudo so it stops apt and dpkg (#1520) (#1521)	timeout signals wrong process group	CI,apt,dpkg lock,release	N/A-INFRA	-	-	other
-C:097169015	commit	fix: tolerate unsupported chmod when pasting onto GVfs mounts (#1507) (#1515)	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	see lesson	-	file-ops
-C:20f870e9f	commit	fix: delete from GVfs/Google Drive locations (#1508) (#1513)	trash planner ENOENT on gvfs top dir	delete fails,google drive,gvfs,trash	RULE	see lesson	-	trash
+C:097169015	commit	fix: tolerate unsupported chmod when pasting onto GVfs mounts (#1507) (#1515)	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	HONOURED-TESTED	-	file-ops
+C:20f870e9f	commit	fix: delete from GVfs/Google Drive locations (#1508) (#1513)	trash planner ENOENT on gvfs top dir	delete fails,google drive,gvfs,trash	RULE	HONOURED-TESTED	-	trash
 C:db03a19df	commit	fix: keep zip major bumps out of the cargo Dependabot job (#1497) (#1498)	dependabot rewrites feature list	dependabot,zip,cargo,CI	N/A-INFRA	-	-	other
 C:e251661a5	commit	fix: draw repository folders in each icon pack's native style (#1490) (#1493)	per-icon-pack glyph treatment	git folder icon,icon pack,theme	N/A-WEBVIEW	-	-	themes-zoom
 C:30d16b589	commit	fix: compile the Linux launch-path resolver and its test only on Linux (#1488) (#1489)	compile Linux launch-path resolver only on Linux	ci,flake,build,test	N/A-INFRA	-	-	other
@@ -826,7 +826,7 @@ C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifac
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
 C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
 C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	RULE	FEATURE-NOT-PORTED	-	terminal
-C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	see lesson	-	file-ops
+C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
 C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:db0bf7ac5	commit	fix: admit exact native Trash Undo and Redo effects (#750)	admit exact native Trash undo and redo effects	trash,undo,redo	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:20b1a4787	commit	fix: admission-gate cold recovery initializers (#742)	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	RULE	FEATURE-NOT-PORTED	-	file-ops
@@ -863,7 +863,7 @@ C:bd9ae8a79	commit	fix: build the smoke binary with the frontend embedded (#457)
 C:41826693e	commit	fix: smooth zoomed image preview panning (#639)	CSS compositor transform for pan	image,pan,jank,zoom	N/A-WEBVIEW	-	-	preview
 C:b6fb3a7ba	commit	fix: expand fullscreen preview from top and bottom docks (#631)	fullscreen overlay sized per dock	fullscreen,preview,dock,top,bottom	RULE	HONOURED-UNTESTED	-	preview
 C:c696032a0	commit	fix: Ctrl+Home and Ctrl+End file-list navigation (#632)	jump to first/last entry incl. unselected	ctrl+end,home,boundary,selection	RULE	HONOURED-TESTED	-	keyboard-focus
-C:c0ea4a86a	commit	fix: enumerate Linux removable drives from mount table (#630)	read /proc/self/mountinfo not fixed dirs	drives,usb,missing,mount,USER	RULE	VIOLATED	wrong-behaviour	sidebar-bookmarks
+C:c0ea4a86a	commit	fix: enumerate Linux removable drives from mount table (#630)	read /proc/self/mountinfo not fixed dirs	drives,usb,missing,mount,USER	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 C:9e2b5747d	commit	fix: correct macOS context-menu placement under zoom (#627)	CSS zoom coordinate mapping	macos,context menu,zoom,position	N/A-WEBVIEW	-	-	themes-zoom
 C:7abe389c5	commit	fix: adapt watcher refresh cadence to slow listings (#620)	backoff when listing is slow; drop stale refresh	watcher,slow,refresh,starvation,network	RULE	HONOURED-TESTED	-	watcher-refresh
 C:9e27bbef3	commit	fix: reload symlinked config targets (#626)	watch canonical target of symlinked config	symlink,dotfiles,config,autoreload	RULE	HONOURED-TESTED	-	settings
@@ -1204,7 +1204,7 @@ C:f47f110a1	commit	fix: dismiss delete modal immediately, move progress to toast
 C:3c3860740	commit	fix: refresh inactive-tab explorers on directory-changed	inactive tabs still watch and refresh	tab,refresh,cut,stale	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:c87163757	commit	fix: invalidate preview cache on mtime/size change	preview reloads when file changes	preview,stale,edit,cache	RULE	HONOURED-TESTED	-	preview
 C:d628da500	commit	fix: lazily prune non-existent recent folders in sidebar	recent list drops missing paths	recent,missing,sidebar,stale	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-C:a44bdfc30	commit	fix: refresh drives sidebar on mount-base fs events	drives list refreshes on mount change	drives,eject,mount,stale	RULE	VIOLATED	cosmetic	sidebar-bookmarks
+C:a44bdfc30	commit	fix: refresh drives sidebar on mount-base fs events	drives list refreshes on mount change	drives,eject,mount,stale	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 C:503ba7e55	commit	fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
 C:1a6f7ee27	commit	fix: match rename input font-size to file row label	CSS font-size	visual,coordinates,webview	N/A-WEBVIEW	-	-	file-ops
 C:a191fe490	commit	fix: drag and drop into bookmarks from all sources on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -1337,7 +1337,7 @@ C:b0da74ad4	commit	fix: proper screenshots for responsive nav icons (#fix/respon
 C:f8c44bbad	commit	fix: add proper narrow/wide screenshots for responsive nav icons	screenshot assets only	screenshots,nav	N/A-INFRA	-	-	other
 C:2a8fbf7ec	commit	fix: add mock paste operations for browser dev mode (#fix/mock-paste-ops)	mock-invoke missing paste handlers	mock,paste,browser	N/A-WEBVIEW	-	-	file-ops
 C:03f9aa538	commit	fix: add estimate_size mock and duplicate file for conflict testing	mock-invoke missing handler	mock,estimate_size	N/A-WEBVIEW	-	-	file-ops
-C:af31067cc	commit	fix: conflict dialog details now showing (#fix/conflict-dialog-display)	dialog lacked source/target size and date	conflict,dialog,size,modified	RULE	VIOLATED	cosmetic	file-ops
+C:af31067cc	commit	fix: conflict dialog details now showing (#fix/conflict-dialog-display)	dialog lacked source/target size and date	conflict,dialog,size,modified	RULE	HONOURED-TESTED	-	file-ops
 C:00039da54	commit	fix: pass source metadata and format dates in conflict dialog	metadata not passed to dialog	conflict,metadata,dates	DUP	-	-	file-ops
 C:68a9ef926	commit	fix: git status indicators now visible in all view modes (#fix/git-status-display)	badge missing in List/Tiles	git,badge,list,tiles	RULE	HONOURED-TESTED	-	git-status
 C:c5e0852ef	commit	fix: add git status badges to all view modes and mock handler	badge missing in List/Tiles	git,badge,list,tiles	DUP	-	-	git-status
@@ -1365,7 +1365,7 @@ C:4adffee38	commit	fix: reduce spacing in small tiles mode (#fix/small-tiles-spa
 C:f03d2200a	commit	fix: reduce spacing in small tiles mode for denser layout	CSS spacing	tiles,spacing	N/A-WEBVIEW	-	-	file-list-views
 C:909e1528c	commit	fix: close context menu after Cut/Copy actions	menu stayed open after action	context menu,cut,copy,close	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:6e1a4cf20	commit	fix: close context menu after Cut/Copy actions	same as 909e1528c	context menu,cut,copy	DUP	-	-	keyboard-focus
-C:e2ed5bb44	commit	fix: resolve correct xdg handler for files by extension, not content	xdg-open sniffs content, .md opens as text/plain	open,xdg-open,markdown,wrong app	RULE	VIOLATED	wrong-behaviour	linux-desktop-integration
+C:e2ed5bb44	commit	fix: resolve correct xdg handler for files by extension, not content	xdg-open sniffs content, .md opens as text/plain	open,xdg-open,markdown,wrong app	RULE	HONOURED-UNTESTED	-	linux-desktop-integration
 C:1b8c576d0	commit	fix: avoid UI flash on refresh when nothing changed	refresh reset loading state	refresh,flash,reload	RULE	HONOURED-UNTESTED	-	watcher-refresh
 C:378626121	commit	fix: resolve all 10 svelte-check type errors	type fixes and hooks	svelte-check,types	N/A-INFRA	-	-	other
 C:5de7413c2	commit	fix: post-edit hook filters type errors to edited file only	agent hook script	hook,typecheck	N/A-INFRA	-	-	other

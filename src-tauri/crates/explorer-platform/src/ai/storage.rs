@@ -562,7 +562,8 @@ fn migrate_summary_locked(root: &Path) -> Result<SummaryMigration> {
         return Ok(SummaryMigration::Settled);
     }
     let target = root.join("plugin.trace.json");
-    let resolved = crate::config::resolve_write_target(&target).map_err(|_| storage_error())?;
+    let resolved =
+        crate::config_paths::resolve_write_target(&target).map_err(|_| storage_error())?;
     // An unparseable destination is repaired by the user's next whole-blob
     // save, as before this migration existed; it must not block its own I/O.
     let mut trace = match parsed_or_malformed(read_value(&resolved))? {
@@ -611,7 +612,8 @@ pub fn write_trace_config(root: &Path, data: &str) -> Result<()> {
     let _guard = store.lock()?;
     migrate_summary_locked(root)?;
     let target = root.join("plugin.trace.json");
-    let resolved = crate::config::resolve_write_target(&target).map_err(|_| storage_error())?;
+    let resolved =
+        crate::config_paths::resolve_write_target(&target).map_err(|_| storage_error())?;
     let mut incoming: Value = serde_json::from_str(data)
         .map_err(|_| ServiceError::invalid("Malformed Trace configuration"))?;
     if !incoming.is_object() {

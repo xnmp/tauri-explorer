@@ -1,5 +1,5 @@
 //! §14.3 caller death while the provider is live, with real processes: the
-//! actual Wry handle, production brokers, recovery actor and job reconciler,
+//! shell event sink (`test_host`), production brokers, recovery actor and job reconciler,
 //! and two fake SDK 3 packages. A Trace stand-in consumer registers its host
 //! progress job through `jobs.start` and starts an image operation through
 //! the installed-host service bridge; the Image Generation stand-in holds the
@@ -25,7 +25,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::Listener;
 
 const CONSUMER: &str = "fixture.trace-consumer";
 const LONG: Duration = Duration::from_secs(30);
@@ -397,10 +396,7 @@ fn kill_during_execution(store: &Store, events: &Mutex<Vec<Value>>, order: GateO
 #[ignore = "requires a private native display/profile; execute via dedicated subprocess"]
 fn native_consumer_kill_while_provider_runs_settles_each_gate_order_once() {
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     // What the frontend consumes: host job events, plus any raw plugin
     // outcome event that would bypass the durable job.
     let events = Arc::new(Mutex::new(Vec::<Value>::new()));

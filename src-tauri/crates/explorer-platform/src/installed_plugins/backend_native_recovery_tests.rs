@@ -228,10 +228,7 @@ fn native_startup_recovery_holds_readiness_and_shutdown_for_actual_io() {
     let job = seed(&config, &consumer_generation, &provider_generation);
     assert_eq!(job.state, JobState::Running);
 
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     super::super::initialize(app.handle().clone()).unwrap();
     let store = super::super::service_host::store().unwrap();
     // (a) Startup takes the persisted job out of its running presentation

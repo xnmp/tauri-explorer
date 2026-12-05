@@ -68,16 +68,16 @@ pub fn resolve(profile: &Profile, store: &dyn SecretStore) -> Result<Option<Stri
     }
     Ok(value)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<(String, String), String>>);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl MemorySecrets {
     pub fn count(&self) -> usize {
         self.0.lock().unwrap().len()
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl SecretStore for MemorySecrets {
     fn get(&self, o: &str, i: &str) -> Result<Option<String>> {
         Ok(self.0.lock().unwrap().get(&(o.into(), i.into())).cloned())

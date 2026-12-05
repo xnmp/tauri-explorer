@@ -1,7 +1,7 @@
 //! One native broker per installed package, shared across every webview.
 use super::{package, root};
 use crate::{
-    config,
+    config_paths as config,
     error::{AppError, ProcessRunError},
     plugin_job::JobControl,
     process_ext::NoConsole,
@@ -20,7 +20,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
+/// The shell that receives broker events (`super::PluginHost`).
+type Host = Arc<dyn super::PluginHost>;
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static OWNERSHIP_READY: AtomicBool = AtomicBool::new(false);
 static INCARNATIONS: OnceLock<AtomicU64> = OnceLock::new();
@@ -40,7 +41,7 @@ fn next_incarnation() -> Result<u64, AppError> {
     }
     Ok(incarnation)
 }
-static APP: OnceLock<AppHandle> = OnceLock::new();
+static APP: OnceLock<Host> = OnceLock::new();
 static RECOVERING: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 fn recovering() -> &'static Mutex<HashMap<String, usize>> {
     RECOVERING.get_or_init(|| Mutex::new(HashMap::new()))
@@ -233,11 +234,11 @@ pub(super) fn generation_live(generation: &crate::service_state::model::PackageG
             broker.generation() == *generation && broker.alive.load(Ordering::Acquire)
         })
 }
-pub(super) fn initialize(app: AppHandle) {
+pub(super) fn initialize(app: Host) {
     let _ = APP.set(app);
 }
 /// The host handle, for workers that start after initialization (#1528).
-pub(super) fn app() -> Option<AppHandle> {
+pub(super) fn app() -> Option<Host> {
     APP.get().cloned()
 }
 pub(super) fn finish_initialize() {
@@ -267,7 +268,7 @@ pub(super) struct Broker {
     package_id: String,
     installed: package::Installed,
     validation_only: bool,
-    app: Option<AppHandle>,
+    app: Option<Host>,
     child: Mutex<Child>,
     input: Mutex<Option<Inputs>>,
     alive: AtomicBool,
@@ -444,7 +445,7 @@ mod process_spool_tests {
             digest: "a".repeat(64),
             incarnation: 1,
         };
-        let original = include_bytes!("../../../e2e-tauri/fixtures/image-crop/quadrants.png");
+        let original = include_bytes!("../../../../../e2e-tauri/fixtures/image-crop/quadrants.png");
         let source = root.path().join("original.png");
         fs::write(&source, original).unwrap();
         let (handle, directory, writer) = store
@@ -1693,7 +1694,7 @@ impl Broker {
                             )
                             .map_err(|cause| error(cause.to_string()));
                     }
-                    app.emit(name, payload)
+                    app.emit(name, payload.clone())
                         .map_err(|cause| error(cause.to_string()))?;
                 }
                 "host.process.run" => {
@@ -2227,7 +2228,7 @@ fn schedule_image_migration() {
                 }
             }
             crate::ai::image_migration::migrate(
-                &crate::config::config_dir()?,
+                &crate::config_paths::config_dir()?,
                 &crate::ai::credentials::OsSecrets,
                 &Destination(provider),
             )
@@ -2236,7 +2237,7 @@ fn schedule_image_migration() {
                 message: error.message,
             })?;
             if let Some(app) = &trace.app {
-                crate::config_watch::emit_config_file_changed(app, "plugin.openai-image.json");
+                app.config_file_changed("plugin.openai-image.json");
                 let _ = app.emit("ai:image-migration-changed", json!({"state":"complete"}));
             }
             Ok(())
@@ -2872,7 +2873,7 @@ pub(super) fn is_closing() -> bool {
 
 pub(super) fn emit_operations_changed() {
     if let Some(app) = APP.get() {
-        let _ = app.emit("ai:operations-changed", ());
+        let _ = app.emit("ai:operations-changed", Value::Null);
     }
 }
 pub(super) fn emit_job_event(payload: Value) {

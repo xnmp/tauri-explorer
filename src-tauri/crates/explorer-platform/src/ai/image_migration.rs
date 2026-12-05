@@ -517,12 +517,13 @@ pub(crate) fn migrate(
         // from a lost import reply. Credential IO never holds config guards.
         verify_credential(root, &journal, secrets)?;
         let _guard = store.lock()?;
-        let resolved = crate::config::resolve_write_target(&root.join(SOURCE)).map_err(|_| {
-            issue(
-                "unavailable",
-                "Legacy image source target cannot be resolved",
-            )
-        })?;
+        let resolved =
+            crate::config_paths::resolve_write_target(&root.join(SOURCE)).map_err(|_| {
+                issue(
+                    "unavailable",
+                    "Legacy image source target cannot be resolved",
+                )
+            })?;
         let mut value = storage::read_value(&resolved)?.unwrap_or_else(|| json!({}));
         if !value.is_object() {
             return Err(issue(
@@ -553,7 +554,7 @@ pub(crate) fn migrate(
     Ok(())
 }
 /// Native whole-blob fence survives stale settings windows and host restarts.
-pub(crate) fn write_source(root: &Path, data: &str) -> Result<()> {
+pub fn write_source(root: &Path, data: &str) -> Result<()> {
     let _lifecycle = crate::installed_plugins::read_lifecycle()
         .map_err(|_| issue("unavailable", "Image settings lifecycle is unavailable"))?;
     let mode = crate::installed_plugins::image_source_mode_at(root)
@@ -578,7 +579,7 @@ fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
     let store = storage::Store::new(root.into());
     let _guard = store.lock()?;
     let journal = read(root)?;
-    let resolved = crate::config::resolve_write_target(&root.join(SOURCE))
+    let resolved = crate::config_paths::resolve_write_target(&root.join(SOURCE))
         .map_err(|_| issue("unavailable", "Image settings target cannot be resolved"))?;
     let current = storage::read_value(&resolved)?.unwrap_or_else(|| json!({}));
     if !current.is_object() {

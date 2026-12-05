@@ -37,6 +37,24 @@ drives `ManualWatcher` with the fake clock. The `domain::refresh` unit tests
 cover the in-flight, interval and backoff rules. Each fails with its rule
 reverted.
 
+Review follow-up (2026-12-06):
+
+- With a microsecond clock, scheduler noise alone looked 3x slower than
+  a microsecond baseline and stretched the interval to 8 s. A listing
+  under 100 ms now never counts as slow.
+- The first UI test could not tell whether the pending rescan ran after
+  an in-flight one: removing that reschedule left every suite green.
+  `AppState::listing_latency` (zero in the app) makes listings take fake
+  time, so `a_change_during_a_slow_rescan_is_picked_up_after_it` can land
+  an event during a rescan.
+- Blocking filesystem probes run on GPUI's background pool, which has a
+  fixed thread count. A probe stuck on a hung mount holds one thread. The
+  history prune and the address-bar listing now keep one probe in flight
+  (`domain::coalesce`), so repeated requests cannot park the pool. Folder
+  listings themselves still take one thread per load, as before. A
+  dedicated blocking pool, like tokio's `spawn_blocking` in the Tauri
+  shell, is the general fix.
+
 Process note: revert checks must restore from a backup copy, never with
 `git checkout -- <file>`. Checkout throws away the uncommitted fix along
 with the temporary revert.

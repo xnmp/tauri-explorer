@@ -1393,6 +1393,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/main.rs` — binary entry: `explorer-gpui [FLAGS] [FOLDER]` (`model::launch::start_path`) → `ui::run`.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
+- `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
 - `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).

@@ -40,6 +40,9 @@ pub struct AppState {
     pub transfers: Rc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
     pub git_undo: UndoLedger,
+    /// Test seam: each folder listing returns this much (executor) time
+    /// after it read the disk, as a slow mount would. Zero in the app.
+    pub listing_latency: std::time::Duration,
 }
 
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -91,6 +94,7 @@ impl AppState {
             launcher: system_launcher(),
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
+            listing_latency: std::time::Duration::ZERO,
         }
     }
 

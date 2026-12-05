@@ -13,7 +13,9 @@
 //!   a newer event, so a listing slower than the event rate still lands.
 //! - A listing much slower than its folder's healthy baseline stretches the
 //!   interval (up to [`MAX_INTERVAL`]); the slow sample is not learned, so
-//!   the next healthy listing restores the normal cadence.
+//!   the next healthy listing restores the normal cadence. A listing under
+//!   100 ms is always healthy. (The WebView has no such floor; with a
+//!   microsecond clock, scheduler noise alone looked slow.)
 //!
 //! Any other load of the folder (navigation, F5, a mutation's refresh)
 //! covers the events observed before it started: [`Cadence::covered`].
@@ -24,6 +26,10 @@ pub const DEBOUNCE: Duration = Duration::from_millis(150);
 pub const MIN_INTERVAL: Duration = Duration::from_millis(2000);
 pub const MAX_INTERVAL: Duration = Duration::from_millis(8000);
 const SLOW_LISTING_MULTIPLIER: f64 = 3.0;
+/// A listing faster than this is healthy whatever the baseline: against a
+/// microsecond baseline, scheduler noise alone would otherwise look 3x slow
+/// and stretch the interval to its maximum.
+const SLOW_LISTING_FLOOR: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Default)]
 pub struct Cadence {
@@ -107,7 +113,9 @@ impl Cadence {
             return;
         }
         if let Some(baseline) = self.baseline {
-            if took.as_secs_f64() > baseline.as_secs_f64() * SLOW_LISTING_MULTIPLIER {
+            if took > SLOW_LISTING_FLOOR
+                && took.as_secs_f64() > baseline.as_secs_f64() * SLOW_LISTING_MULTIPLIER
+            {
                 let factor = (took.as_secs_f64() / baseline.as_secs_f64()).ceil();
                 self.interval = Some(
                     MIN_INTERVAL
@@ -202,6 +210,35 @@ mod tests {
             MIN_INTERVAL,
             "the slow sample was not learned"
         );
+    }
+
+    #[test]
+    fn a_fast_listing_never_counts_as_slow() {
+        let t0 = Instant::now();
+        let mut c = Cadence::default();
+        let mut now = t0;
+        let rescan = |c: &mut Cadence, took: Duration, ticket: u64, now: &mut Instant| {
+            *now += ms(10_000);
+            c.request(*now);
+            *now += DEBOUNCE;
+            assert!(c.start(ticket, *now));
+            *now += took;
+            c.finish(ticket, *now);
+        };
+        rescan(&mut c, Duration::from_micros(20), 1, &mut now);
+        rescan(&mut c, Duration::from_micros(700), 2, &mut now);
+        assert_eq!(
+            c.interval(),
+            MIN_INTERVAL,
+            "35x a microsecond baseline is still a fast listing"
+        );
+        rescan(&mut c, SLOW_LISTING_FLOOR * 4, 3, &mut now);
+        assert!(
+            c.interval() > MIN_INTERVAL,
+            "a genuinely slow one backs off"
+        );
+        rescan(&mut c, Duration::from_micros(30), 4, &mut now);
+        assert_eq!(c.interval(), MIN_INTERVAL, "and recovers");
     }
 
     #[test]

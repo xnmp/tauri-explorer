@@ -261,6 +261,38 @@ fn a_busy_folder_is_rescanned_at_most_every_two_seconds(cx: &mut TestAppContext)
     assert!(names(cx, &fx).contains(&"two.log".to_string()));
 }
 
+/// A change during a rescan that is still listing is not lost: it leaves
+/// one pending rescan, which runs after the first lands and the minimum
+/// interval passes (`7abe389c5`; listings here take 1 s of fake time).
+#[gpui_kit::test]
+fn a_change_during_a_slow_rescan_is_picked_up_after_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    fs::write(fx.root.join("one.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    // The rescan read the folder and is still returning its listing.
+    fs::write(fx.root.join("two.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    let listed = names(cx, &fx);
+    assert!(
+        listed.contains(&"one.log".to_string()) && !listed.contains(&"two.log".to_string()),
+        "the first rescan landed with what it read: {listed:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    assert!(
+        names(cx, &fx).contains(&"two.log".to_string()),
+        "the pending rescan ran"
+    );
+}
+
 /// The open folder vanishing (deleted from a terminal or the other pane)
 /// moves the pane to its nearest existing ancestor instead of an error
 /// screen (A:153, `ee3342076`, `c00b8fe66`).

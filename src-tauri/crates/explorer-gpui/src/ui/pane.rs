@@ -350,6 +350,8 @@ impl PaneView {
         }
         let fall_back = origin != LoadOrigin::Navigate;
         let scan_path = path.clone();
+        let latency = AppState::get(cx).listing_latency;
+        let executor = cx.background_executor().clone();
         let scan = cx.background_executor().spawn(async move {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
@@ -373,6 +375,9 @@ impl PaneView {
                 Err(_) if fall_back => vanished_fallback(&scan_path),
                 _ => None,
             };
+            if !latency.is_zero() {
+                executor.timer(latency).await;
+            }
             (listing, root, ancestor)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {

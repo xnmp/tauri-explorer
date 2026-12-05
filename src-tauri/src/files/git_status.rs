@@ -38,12 +38,15 @@ pub async fn cancel_get_git_status(task_id: u64) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::path::Path;
-    use std::process::Command;
     use std::sync::atomic::AtomicBool;
+    // The repository fixtures serve only the Linux-only raw-name test; the
+    // portable badge-status tests moved to explorer-platform (#2025).
+    #[cfg(target_os = "linux")]
+    use std::{fs, path::Path, process::Command};
+    #[cfg(target_os = "linux")]
     use tempfile::TempDir;
 
+    #[cfg(target_os = "linux")]
     fn git(dir: &Path, args: &[&str]) {
         let status = Command::new("git")
             .current_dir(dir)
@@ -57,6 +60,7 @@ mod tests {
         assert!(status.success(), "git {:?} failed", args);
     }
 
+    #[cfg(target_os = "linux")]
     fn init_repo() -> TempDir {
         let dir = TempDir::new().unwrap();
         git(dir.path(), &["init"]);

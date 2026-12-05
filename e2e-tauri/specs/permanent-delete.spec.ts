@@ -5,7 +5,7 @@
  * unselected siblings, link targets and bytes survive, no hidden staging
  * residue remains, and Undo cannot resurrect a permanently deleted entry.
  * Substitution races are covered deterministically by the Rust tests in
- * `src-tauri/test_support/permanent_delete.rs`.
+ * `src-tauri/crates/explorer-platform/test_support/permanent_delete.rs`.
  */
 import { browser, expect } from "@wdio/globals";
 import fs from "node:fs";

@@ -1,5 +1,5 @@
 {
-  "comment": "Shared wire-path vectors (#1592, ADR 0031). `bytes` is the native name in hex; `wire` its canonical wire form; `display` the lossy display text. Consumed by src-tauri/test_support/wire_path_test.rs and tests/domain/wire-name.test.ts.",
+  "comment": "Shared wire-path vectors (#1592, ADR 0031). `bytes` is the native name in hex; `wire` its canonical wire form; `display` the lossy display text. Consumed by src-tauri/crates/explorer-platform/test_support/wire_path_test.rs and tests/domain/wire-name.test.ts.",
   "vectors": [
     { "label": "ascii", "bytes": "612e747874", "wire": "a.txt", "display": "a.txt" },
     { "label": "valid non-ASCII", "bytes": "c3a9e282ac", "wire": "é€", "display": "é€" },

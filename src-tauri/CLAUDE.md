@@ -80,8 +80,12 @@ tracker) and report-attachment routing (`clipboard/report.rs`, built from
 `user_report`) stay in the app; only the archive listing moved. `thumbnails`
 and `image_crop` sit behind the default `native-codecs` feature, because
 libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
-from a host without a target C toolchain (`cargo xwin check`, macOS
-`CC=true cargo check`) pass `--no-default-features`. The platform's `e2e-hooks`
+of `-p explorer-platform` from a host without a target C toolchain
+(`cargo xwin check`, macOS `CC=true cargo check`) pass `--no-default-features`.
+The app always enables the feature, so checking the app crate still needs the
+target's C toolchain. Test fixtures under `src-tauri/` that platform tests read
+are mapped to the platform crate by `scripts/rust-affected.mjs` through the
+string literal naming them. The platform's `e2e-hooks`
 feature is only enabled through the app's `e2e-hooks`.
 
 ## Crate and test layout

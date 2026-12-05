@@ -35,6 +35,7 @@ const metadata = {
 const sources = [
   { rel: "src-tauri/src/process_ext.rs", content: 'let png = include_bytes!("../../static/favicon.png");' },
   { rel: "src-tauri/crates/helper/src/lib.rs", content: 'include_str!("../../../../tests/contract/fixtures/git_status.json")' },
+  { rel: "src-tauri/crates/helper/src/crop.rs", content: 'manifest.join("../../test_support/fixtures").join("crop-hdr.avif")' },
   { rel: "src-tauri/src/notes.rs", content: "// See CLAUDE.md for the policy." },
 ];
 
@@ -78,6 +79,14 @@ describe("selectRust", () => {
   it("maps an external file a Rust string literal names to the crate naming it", () => {
     expect(select(["static/favicon.png"]).result.items).toEqual(["tauri-explorer"]);
     expect(select(["tests/contract/fixtures/git_status.json"]).result.items).toEqual(["helper"]);
+  });
+
+  it("also tests a crate that reads a data file kept under the app crate's directory", () => {
+    expect(select(["src-tauri/test_support/fixtures/crop-hdr.avif"]).result).toEqual({
+      mode: "all",
+      reason: "changed crate(s) helper, tauri-explorer affect every workspace member",
+      items: [],
+    });
   });
 
   it("runs every member when all of them are affected", () => {

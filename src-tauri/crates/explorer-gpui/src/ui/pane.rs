@@ -51,17 +51,30 @@ pub const TILE_NAME_BLOCK: f32 = 37.0;
 pub const TILE_PAD_Y: f32 = 6.0;
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
-/// Details columns (`detail-columns.ts`); Length/Resolution are a ledger gap.
+/// Details columns (`detail-columns.ts`), in the WebView's default set and
+/// order. Length and Resolution have no data source in this shell yet, so
+/// their cells show the WebView's empty-cell dash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
     Date,
     Type,
     Size,
+    Length,
+    Resolution,
 }
 
+pub const COLUMN_COUNT: usize = 6;
+
 impl Column {
-    pub const ALL: [Column; 4] = [Column::Name, Column::Date, Column::Type, Column::Size];
+    pub const ALL: [Column; COLUMN_COUNT] = [
+        Column::Name,
+        Column::Date,
+        Column::Type,
+        Column::Size,
+        Column::Length,
+        Column::Resolution,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -69,6 +82,8 @@ impl Column {
             Column::Date => "Date modified",
             Column::Type => "Type",
             Column::Size => "Size",
+            Column::Length => "Length",
+            Column::Resolution => "Resolution",
         }
     }
 
@@ -77,27 +92,41 @@ impl Column {
             Column::Name => Some(SortField::Name),
             Column::Date => Some(SortField::Modified),
             Column::Size => Some(SortField::Size),
-            // The Type header is not a sort button in the WebView shell.
-            Column::Type => None,
+            // The Type header is not a sort button in the WebView shell;
+            // Length and Resolution sort only with their media metadata.
+            Column::Type | Column::Length | Column::Resolution => None,
         }
     }
 
-    fn default_width(self) -> f32 {
+    /// Size and Length are right-aligned (`.size-cell, .length-cell`).
+    pub fn right_aligned(self) -> bool {
+        matches!(self, Column::Size | Column::Length)
+    }
+
+    pub fn default_width(self) -> f32 {
         match self {
             Column::Name => 300.0,
             Column::Date => 180.0,
             Column::Type => 140.0,
             Column::Size => 100.0,
+            Column::Length => 90.0,
+            Column::Resolution => 160.0,
         }
     }
 
     fn min_width(self) -> f32 {
         match self {
             Column::Name => 150.0,
+            Column::Length => 60.0,
             _ => 80.0,
         }
     }
 }
+
+/// Details grid inset: `.column-headers` and `.file-item` pad 16px each
+/// side, and rows add their 3px selection border on the left.
+pub const DETAILS_INSET: f32 = 16.0;
+pub const SELECTION_BAR: f32 = 3.0;
 
 #[derive(Debug, Clone)]
 pub enum PaneEvent {
@@ -158,7 +187,9 @@ pub struct PaneView {
     rows_scroll: UniformListScrollHandle,
     flow_scroll: ScrollHandle,
     viewport: Rc<Cell<Size<Pixels>>>,
-    column_widths: [f32; 4],
+    column_widths: [f32; COLUMN_COUNT],
+    /// Horizontal scroll of the Details grid when it is wider than the pane.
+    details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
     edit_input: Option<(Entity<InputState>, Subscription)>,
     pending_select: Vec<String>,
@@ -194,6 +225,7 @@ impl PaneView {
             flow_scroll: ScrollHandle::new(),
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
             column_widths: Column::ALL.map(Column::default_width),
+            details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
             pending_select: Vec::new(),
@@ -1046,7 +1078,7 @@ impl PaneView {
                 .unwrap_or_default(),
             kind: file_types::type_label(&name, is_dir),
             size: if is_dir {
-                "\u{2014}".into()
+                EMPTY_CELL.into()
             } else {
                 format_size(row.size())
             },
@@ -1077,8 +1109,13 @@ impl PaneView {
             .min_w_0()
             .overflow_hidden()
             .child(
+                // `.icon`: a 22px box with the 16px glyph centred.
                 div()
                     .flex_none()
+                    .size(tk.px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .opacity(if secondary { 0.55 } else { 1.0 })
                     .child(entry_icon(
                         tk,
@@ -1204,14 +1241,18 @@ impl PaneView {
         }
         let hover = tk.c(|t| t.hover);
         let pressed = tk.c(|t| t.pressed);
+        // `.file-item.selected`: accent 8% with a 3px accent bar and square
+        // left corners; at rest every corner is rounded.
         el = if selected {
             el.bg(tk.c(|t| t.selection()))
-                .border_l(px(3.))
+                .border_l(px(SELECTION_BAR))
                 .border_color(tk.c(|t| t.accent))
+                .rounded_r(px(8.))
                 .hover(move |s| s.bg(pressed))
         } else {
-            el.border_l(px(3.))
+            el.border_l(px(SELECTION_BAR))
                 .border_color(transparent_black())
+                .rounded(px(8.))
                 .hover(move |s| s.bg(hover))
         };
         el
@@ -1220,7 +1261,7 @@ impl PaneView {
     fn render_details_rows(
         &mut self,
         range: std::ops::Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
@@ -1234,33 +1275,44 @@ impl PaneView {
                     return self.render_create_row(&tk, cx);
                 }
                 let pos = if creating { ix - 1 } else { ix };
-                let Some(texts) = self.entry_texts(pos, now_ms, cx) else { return div().into_any_element() };
+                let Some(texts) = self.entry_texts(pos, now_ms, cx) else {
+                    return div().into_any_element();
+                };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                let focused_cursor = cursor.as_deref() == Some(texts.path.as_str()) && self.focus.is_focused(_window);
-                let date_title: SharedString = texts.date_title.clone().into();
-                self.row_shell(pos, selected, &tk, cx)
+                let focused_cursor = cursor.as_deref() == Some(texts.path.as_str())
+                    && self.focus.is_focused(window);
+                let name = self.name_cell(&texts, editing, &tk, 16., cx);
+                let row = self
+                    .row_shell(pos, selected, &tk, cx)
+                    // `.file-item`: the whole list width, 32px, 16px insets
+                    // after the 3px selection border.
+                    .w_full()
                     .h(tk.px(DETAILS_ROW))
                     .flex()
                     .items_center()
-                    .pl(tk.px(13.))
-                    .pr(tk.px(16.))
-                    .rounded_r(px(8.))
-                    .when(focused_cursor && !selected, |s| s.border_1().border_color(tk.c(|t| t.accent.mix_transparent(50.0))))
-                    .text_size(tk.px(13.))
-                    .child(div().w(tk.px(widths[0])).flex_none().overflow_hidden().child(self.name_cell(&texts, editing, &tk, 16., cx)))
+                    .pl(tk.px(DETAILS_INSET))
+                    .pr(tk.px(DETAILS_INSET))
+                    .when(focused_cursor && !selected, |s| {
+                        s.border_1()
+                            .border_l(px(SELECTION_BAR))
+                            .border_color(tk.c(|t| t.accent.mix_transparent(50.0)))
+                    })
                     .child(
                         div()
-                            .id(SharedString::from(format!("date-{}", texts.path)))
-                            .w(tk.px(widths[1]))
+                            .w(tk.px(widths[0]))
                             .flex_none()
-                            .pl(tk.px(8.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .tooltip(move |w, cx| Tooltip::new(date_title.clone()).build(w, cx))
-                            .child(texts.date.clone()),
-                    )
-                    .child(div().w(tk.px(widths[2])).flex_none().pl(tk.px(8.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(tk.c(|t| t.text_secondary)).child(texts.kind.clone()))
-                    .child(div().w(tk.px(widths[3])).flex_none().pl(tk.px(8.)).text_color(tk.c(|t| t.text_secondary)).child(texts.size.clone()))
+                            .overflow_hidden()
+                            .text_size(tk.px(14.))
+                            .child(name),
+                    );
+                Column::ALL
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .fold(row, |row, (i, &col)| {
+                        row.child(detail_cell(col, &texts, widths[i], &tk))
+                    })
                     .into_any_element()
             })
             .collect()
@@ -1309,94 +1361,151 @@ impl PaneView {
 
     fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let sort = self.state.sort();
+        // `.column-headers`: 6px/16px padding on the solid background over a
+        // divider; each header is 11px semibold uppercase tertiary text.
         div()
             .id("details-header")
+            .test_support()
+            .w_full()
             .flex()
             .flex_none()
-            .h(tk.px(28.))
             .items_center()
-            .pl(tk.px(16.))
-            .pr(tk.px(16.))
+            .py(tk.px(6.))
+            .px(tk.px(DETAILS_INSET))
+            .bg(tk.c(|t| t.background))
             .border_b_1()
-            .border_color(tk.c(|t| t.divider))
-            .text_size(tk.px(12.))
-            .text_color(tk.c(|t| t.text_secondary))
+            .border_color(tk.c(|t| t.divider.over(t.background)))
             .children(Column::ALL.iter().enumerate().map(|(i, &col)| {
                 let active = col.sort_field() == Some(sort.field);
-                let arrow = if sort.direction == SortDirection::Asc {
-                    IconName::ArrowUp
-                } else {
-                    IconName::ArrowDown
-                };
-                let label = div()
+                let primary = tk.c(|t| t.text_primary);
+                let hover = tk.c(|t| t.hover.over(t.background));
+                let label = col.label().to_uppercase();
+                let button = div()
+                    .id(SharedString::from(format!("col-{}", col.label())))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .child(col.label())
-                    .when(active, |d| d.child(Icon::new(arrow).with_size(tk.px(10.))));
-                let mut cell = div()
-                    .id(SharedString::from(format!("col-{}", col.label())))
+                    .gap(tk.px(6.))
+                    .px(tk.px(8.))
+                    .py(tk.px(4.))
+                    .rounded(px(3.))
+                    .text_size(tk.px(11.))
+                    .line_height(relative(1.2))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if active {
+                        primary
+                    } else {
+                        tk.c(|t| t.text_tertiary)
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(label.clone().test_text(label)),
+                    )
+                    .when(active, |d| {
+                        d.child(
+                            div().opacity(0.7).child(
+                                Icon::new(if sort.direction == SortDirection::Asc {
+                                    IconName::ArrowUp
+                                } else {
+                                    IconName::ArrowDown
+                                })
+                                .with_size(tk.px(10.)),
+                            ),
+                        )
+                    })
+                    .when_some(col.sort_field(), |d, field| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(primary))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.click_sort(field);
+                                cx.notify();
+                            }))
+                    });
+                let accent = tk.c(|t| t.accent.mix_transparent(30.0));
+                div()
+                    .id(SharedString::from(format!("col-cell-{i}")))
                     .test_support()
                     .relative()
                     .flex()
                     .items_center()
-                    .h_full()
                     .w(tk.px(self.column_widths[i]))
                     .flex_none()
-                    .when(i > 0, |d| d.pl(tk.px(8.)))
-                    .child(label);
-                if let Some(field) = col.sort_field() {
-                    let hover = tk.c(|t| t.hover);
-                    cell = cell
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.click_sort(field);
-                            cx.notify();
-                        }));
-                }
-                // Resize hit strip on the right edge (wider than its drawn line, #1925).
-                cell.child(
-                    div()
-                        .id(SharedString::from(format!("resize-{i}")))
-                        .absolute()
-                        .right(px(-4.))
-                        .top_0()
-                        .h_full()
-                        .w(px(8.))
-                        .cursor(CursorStyle::ResizeLeftRight)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                this.resize_origin =
-                                    Some((i, f32::from(e.position.x), this.column_widths[i]));
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_drag(ColumnResize(i), |_, _, _, cx| cx.new(|_| EmptyDrag)),
-                )
+                    .child(button)
+                    // Resize hit strip centred on the column edge, wider
+                    // than its drawn hairline (#1644, #1925).
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("resize-{i}")))
+                            .absolute()
+                            .right(px(-4.))
+                            .top_0()
+                            .h_full()
+                            .w(px(8.))
+                            .flex()
+                            .justify_center()
+                            .py(relative(0.2))
+                            .cursor(CursorStyle::ResizeLeftRight)
+                            .hover(move |s| s.bg(accent))
+                            .child(div().w(px(1.)).h_full().bg(tk.c(|t| t.divider)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                    this.resize_origin =
+                                        Some((i, f32::from(e.position.x), this.column_widths[i]));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_drag(ColumnResize(i), |_, _, _, cx| cx.new(|_| EmptyDrag)),
+                    )
             }))
+    }
+
+    /// The grid's full width in design pixels: every column plus the row
+    /// insets and selection border.
+    fn details_width(&self) -> f32 {
+        self.column_widths.iter().sum::<f32>() + 2.0 * DETAILS_INSET + SELECTION_BAR
     }
 
     fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
         let count = self.state.len() + usize::from(creating);
+        // Rows and header share one horizontal scroller: a pane narrower
+        // than the grid scrolls sideways instead of clipping the last
+        // columns (`.details-view { min-width: fit-content }`).
         div()
-            .flex()
-            .flex_col()
+            .id("details-scroll")
+            .test_support()
             .size_full()
-            .child(self.render_header(tk, cx))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.details_hscroll)
             .child(
-                uniform_list(
-                    "details-rows",
-                    count,
-                    cx.processor(|this, range, window, cx| {
-                        this.render_details_rows(range, window, cx)
-                    }),
-                )
-                .track_scroll(&self.rows_scroll)
-                .flex_1()
-                .pt(tk.px(4.)),
+                div()
+                    .id("details-grid")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .h_full()
+                    .w_full()
+                    .min_w(tk.px(self.details_width()))
+                    .child(self.render_header(tk, cx))
+                    .child(
+                        uniform_list(
+                            "details-rows",
+                            count,
+                            cx.processor(|this, range, window, cx| {
+                                this.render_details_rows(range, window, cx)
+                            }),
+                        )
+                        .track_scroll(&self.rows_scroll)
+                        .w_full()
+                        .flex_1()
+                        .pt(tk.px(4.)),
+                    ),
             )
             .on_drag_move::<ColumnResize>(cx.listener(
                 |this, e: &DragMoveEvent<ColumnResize>, _, cx| {
@@ -1504,7 +1613,6 @@ impl PaneView {
                                 .flex()
                                 .items_center()
                                 .px(tk.px(8.))
-                                .rounded_r(px(8.))
                                 .text_size(tk.px(13.))
                                 .child(self.name_cell(&texts, editing, tk, 16., cx)),
                         )
@@ -1593,6 +1701,51 @@ impl PaneView {
         None
     }
 }
+
+/// A non-name Details cell (`.date-cell` … `.resolution-cell`): 11px
+/// tertiary, ellipsised; Size and Length right-aligned with 8px to spare.
+/// As in `FileItem.svelte`, a folder's Size is the dash at 30%
+/// (`.empty-cell`), Length is blank without media metadata, and Resolution
+/// reads "—" until an image's size is known (`formatImageResolution`).
+fn detail_cell(col: Column, texts: &RowTexts, width: f32, tk: &Tokens) -> AnyElement {
+    let (shown, faded) = match col {
+        Column::Date => (texts.date.clone(), false),
+        Column::Type => (texts.kind.clone(), false),
+        Column::Size => (texts.size.clone(), texts.is_dir),
+        Column::Resolution => (EMPTY_CELL.to_string(), false),
+        Column::Name | Column::Length => (String::new(), false),
+    };
+    let cell = div()
+        .w(tk.px(width))
+        .flex_none()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(tk.px(11.))
+        .text_color(tk.c(|t| t.text_tertiary))
+        .when(col.right_aligned(), |d| d.justify_end().pr(tk.px(8.)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .when(faded, |d| d.opacity(0.3))
+                .child(shown.clone().test_text(shown)),
+        );
+    if col == Column::Date {
+        let title: SharedString = texts.date_title.clone().into();
+        cell.id(SharedString::from(format!("date-{}", texts.path)))
+            .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+            .test_support()
+            .into_any_element()
+    } else {
+        cell.into_any_element()
+    }
+}
+
+/// The WebView's empty-cell glyph.
+pub const EMPTY_CELL: &str = "\u{2014}";
 
 pub struct RowTexts {
     pub path: String,

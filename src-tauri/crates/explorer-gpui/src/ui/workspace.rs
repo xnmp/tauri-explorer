@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, WindowExt as _,
+    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, TitleBar, WindowExt as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -19,6 +20,7 @@ use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary};
+use crate::domain::titlebar;
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::preview::preview_file_for;
@@ -26,6 +28,7 @@ use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
+use crate::ui::icons;
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
@@ -89,6 +92,8 @@ pub struct WorkspaceView {
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
     _settings_subs: [Subscription; 2],
+    /// Sidebar sections the user folded (by title), for this window.
+    pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
 }
 
 impl WorkspaceView {
@@ -127,6 +132,7 @@ impl WorkspaceView {
             overlay: None,
             applied,
             _settings_subs: settings_subs,
+            sidebar_collapsed: Default::default(),
         };
         let state = view.initial_pane_state(&start, cx);
         view.insert_pane(1, state, window, cx);
@@ -837,8 +843,15 @@ impl WorkspaceView {
 
     // ── Rendering ─────────────────────────────────────────────────────────
 
-    fn render_tabs(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.model.tabs().len() < 2 {
+    /// The title row (`TitleBar.svelte`, `window-tab-bar.css`): a 38px bar
+    /// in the strip shade with the tabs on its bottom edge, the active tab
+    /// cut out of the shade in the pane colour under a 2px accent edge, the
+    /// new-tab button after the last tab, and (off macOS) the window
+    /// controls. The bar drags the window and a double click maximizes it
+    /// (gpui-component's `TitleBar`).
+    fn render_title_bar(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let draws_controls = titlebar::draws_window_controls(cfg!(target_os = "macos"));
+        if !titlebar::show_tab_strip(self.model.tabs().len(), draws_controls) {
             return None;
         }
         let tab_paths: Vec<String> = self
@@ -858,118 +871,193 @@ impl WorkspaceView {
             .collect();
         let active = self.model.active_index();
         let count = titles.len();
-        let hover = tk.c(|t| t.hover);
+        let pane_fill = tk.c(|t| t.card.over(t.background));
+        let strip = tk.c(|t| t.tab_strip_shade());
+        let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
+        let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
+        let tabs = div()
+            .id("tab-strip")
+            .test_support()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_end()
+            .pl(tk.px(12.))
+            .gap(px(1.))
+            .children(titles.into_iter().enumerate().map(|(i, title)| {
+                let selected = i == active;
+                // A separator sits on a tab's right edge, hidden beside the
+                // active tab (`default.css`).
+                let separator = !selected && i + 1 != active && i + 1 < count;
+                let tip: SharedString = wire::display(&tab_paths[i]).into();
+                let primary = tk.c(|t| t.text_primary);
+                div()
+                    .id(("tab", i))
+                    .test_support()
+                    .group("tab")
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .h(tk.px(30.))
+                    .max_w(tk.px(220.))
+                    .pl(tk.px(12.))
+                    .pr(tk.px(5.))
+                    .rounded_t(px(8.))
+                    .border_t(px(2.))
+                    .text_size(tk.px(12.))
+                    .map(|d| {
+                        if selected {
+                            d.bg(pane_fill)
+                                .border_color(tk.c(|t| t.accent))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(primary)
+                        } else {
+                            d.border_color(transparent_black())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .hover(move |s| s.bg(pill).text_color(primary))
+                        }
+                    })
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    // A press on a tab selects it; it must not start a
+                    // window move, and its double click must not maximize.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.model.activate_tab(i);
+                        this.focus_active(w, cx);
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
+                    )
+                    .child(div().opacity(if selected { 1.0 } else { 0.85 }).child(
+                        icons::artwork_image(
+                            icons::Artwork::Folder {
+                                large: false,
+                                fill: icons::rgb_hex(tk.t.accent),
+                                decoration: crate::domain::file_icons::FolderDecoration::None,
+                                knockout: icons::rgb_hex(tk.t.background),
+                            },
+                            f32::from(tk.px(16.)),
+                        ),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(tk.px(150.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(title.clone().test_text(title)),
+                    )
+                    .child(
+                        div()
+                            .id(("tab-close", i))
+                            .flex_none()
+                            .size(tk.px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .when(!selected, |d| {
+                                d.invisible().group_hover("tab", |s| s.visible())
+                            })
+                            .hover(move |s| s.bg(pill).text_color(primary))
+                            .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.run_tab(TabAction::Close(i), w, cx);
+                            }))
+                            .child(Icon::new(IconName::X).with_size(tk.px(12.))),
+                    )
+                    .when(separator, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-1.))
+                                .top(tk.px(8.))
+                                .bottom(tk.px(8.))
+                                .w(px(1.))
+                                .bg(divider)
+                                .opacity(0.5),
+                        )
+                    })
+                    .context_menu(move |menu: PopupMenu, _, _| {
+                        menu.menu("Close", Box::new(TabAction::Close(i)))
+                            .menu_with_disabled(
+                                "Close Others",
+                                Box::new(TabAction::CloseOthers(i)),
+                                count == 1,
+                            )
+                            .menu_with_disabled(
+                                "Close to the Right",
+                                Box::new(TabAction::CloseRight(i)),
+                                i + 1 == count,
+                            )
+                            .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
+                            .separator()
+                            .menu(
+                                "Reopen Closed Tab",
+                                Box::new(Run(CommandId::RestoreClosedTab)),
+                            )
+                    })
+            }))
+            .child({
+                let primary = tk.c(|t| t.text_primary);
+                let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+                div()
+                    .id("new-tab")
+                    .test_support()
+                    .flex_none()
+                    .size(tk.px(30.))
+                    .ml(tk.px(4.))
+                    .mb(tk.px(2.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
+                    .tooltip(|w, cx| {
+                        let label = match actions::shortcut(cx, CommandId::NewTab) {
+                            Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
+                            None => "New Tab".to_string(),
+                        };
+                        Tooltip::new(label).build(w, cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.run(CommandId::NewTab, w, cx)
+                    }))
+                    .child(Icon::new(IconName::Plus).with_size(tk.px(14.)))
+            });
+        let bar = TitleBar::new()
+            .h(tk.px(38.))
+            .pl(px(0.))
+            .bg(strip)
+            .border_b_0()
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(tabs);
         Some(
             div()
-                .id("tab-strip")
-                .flex()
+                .id("title-row")
+                .test_support()
+                .w_full()
                 .flex_none()
-                .items_end()
-                .h(tk.px(36.))
-                .px(tk.px(8.))
-                .gap(tk.px(2.))
-                .bg(tk.c(|t| t.background))
-                .children(titles.into_iter().enumerate().map(|(i, title)| {
-                    let selected = i == active;
-                    let tip: SharedString = wire::display(&tab_paths[i]).into();
-                    let hover = tk.c(|t| t.hover);
-                    div()
-                        .id(("tab", i))
-                        .test_support()
-                        .flex()
-                        .items_center()
-                        .gap(tk.px(6.))
-                        .h(tk.px(30.))
-                        .max_w(tk.px(220.))
-                        .min_w(tk.px(80.))
-                        .px(tk.px(10.))
-                        .rounded_t(px(8.))
-                        .text_size(tk.px(13.))
-                        .when(selected, |d| {
-                            d.bg(tk.c(|t| t.card.over(t.background)))
-                                .text_color(tk.c(|t| t.text_primary))
-                        })
-                        .when(!selected, |d| {
-                            d.text_color(tk.c(|t| t.text_secondary))
-                                .hover(move |s| s.bg(hover))
-                        })
-                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.model.activate_tab(i);
-                            this.focus_active(w, cx);
-                            cx.notify();
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, w, cx| {
-                                this.run_tab(TabAction::Close(i), w, cx)
-                            }),
-                        )
-                        .child(
-                            Icon::new(IconName::Folder)
-                                .with_size(tk.px(14.))
-                                .text_color(tk.c(|t| t.folder)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .id(("tab-close", i))
-                                .rounded(px(4.))
-                                .hover(move |s| s.bg(hover))
-                                .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    cx.stop_propagation();
-                                    this.run_tab(TabAction::Close(i), w, cx);
-                                }))
-                                .child(Icon::new(IconName::X).with_size(tk.px(12.))),
-                        )
-                        .context_menu(move |menu: PopupMenu, _, _| {
-                            menu.menu("Close", Box::new(TabAction::Close(i)))
-                                .menu_with_disabled(
-                                    "Close Others",
-                                    Box::new(TabAction::CloseOthers(i)),
-                                    count == 1,
-                                )
-                                .menu_with_disabled(
-                                    "Close to the Right",
-                                    Box::new(TabAction::CloseRight(i)),
-                                    i + 1 == count,
-                                )
-                                .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
-                                .separator()
-                                .menu(
-                                    "Reopen Closed Tab",
-                                    Box::new(Run(CommandId::RestoreClosedTab)),
-                                )
-                        })
-                }))
-                .child(
-                    div()
-                        .id("new-tab")
-                        .h(tk.px(30.))
-                        .px(tk.px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .hover(move |s| s.bg(hover))
-                        .tooltip(|w, cx| {
-                            let label = match actions::shortcut(cx, CommandId::NewTab) {
-                                Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
-                                None => "New Tab".to_string(),
-                            };
-                            Tooltip::new(label).build(w, cx)
-                        })
-                        .on_click(cx.listener(|this, _, w, cx| this.run(CommandId::NewTab, w, cx)))
-                        .child(Icon::new(IconName::Plus).with_size(tk.px(14.))),
-                )
+                .child(bar)
                 .into_any_element(),
         )
     }
@@ -1059,11 +1147,17 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
+            // `.nav-btn`: 28px square, 8px radius.
             div()
                 .id(id)
                 .test_support()
-                .p(tk.px(6.))
-                .rounded(px(6.))
+                .flex_none()
+                .size(tk.px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .text_color(tk.c(|t| t.text_primary))
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
@@ -1153,6 +1247,8 @@ impl WorkspaceView {
             let shown = paths::truncate_crumbs(&widths, self.crumb_width.get() - 40.0);
             let measured = self.crumb_width.clone();
             let hover = tk.c(|t| t.hover);
+            // `.breadcrumb-item`: 13px medium, 3px/8px, 8px radius; the
+            // current folder semibold in the accent.
             let crumb = |id: String,
                          label: String,
                          target: String,
@@ -1160,12 +1256,21 @@ impl WorkspaceView {
                          cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(id))
-                    .px(tk.px(6.))
+                    .test_support()
+                    .px(tk.px(8.))
                     .py(tk.px(3.))
-                    .rounded(px(4.))
+                    .rounded(px(8.))
+                    .whitespace_nowrap()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .when(current, |d| d.font_weight(FontWeight::MEDIUM))
+                    .map(|d| {
+                        if current {
+                            d.font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.accent))
+                        } else {
+                            d.font_weight(FontWeight::MEDIUM)
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.navigate_active(&target, cx);
@@ -1180,14 +1285,26 @@ impl WorkspaceView {
             };
             let anchor_target = anchor.path.clone();
             let last = crumbs.len().saturating_sub(1);
+            // `.breadcrumbs-container`: a 30px pill with the address-bar
+            // fill, stroke and inset top highlight.
+            let pill_hover = tk.c(|t| t.address_bar_hover);
+            let stroke_hover = tk.c(|t| t.address_bar_stroke_hover);
             div()
                 .id("breadcrumbs")
                 .test_support()
                 .flex_1()
-                .h_full()
+                .min_w_0()
+                .h(tk.px(30.))
+                .px(tk.px(6.))
+                .rounded_full()
+                .bg(tk.c(|t| t.address_bar))
+                .border_1()
+                .border_color(tk.c(|t| t.address_bar_stroke))
+                .hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
                 .flex()
                 .items_center()
                 .text_size(tk.px(13.))
+                .text_color(tk.c(|t| t.text_primary))
                 .overflow_hidden()
                 .cursor_text()
                 .relative()
@@ -1208,15 +1325,18 @@ impl WorkspaceView {
                 .child(
                     div()
                         .id("crumb-anchor")
-                        .p(tk.px(4.))
-                        .rounded(px(4.))
+                        .flex_none()
+                        .px(tk.px(4.))
+                        .py(tk.px(3.))
+                        .rounded(px(8.))
+                        .text_color(tk.c(|t| t.text_tertiary))
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             this.navigate_active(&anchor_target, cx);
                             this.focus_active(w, cx);
                         }))
-                        .child(Icon::new(anchor_icon).with_size(tk.px(14.))),
+                        .child(Icon::new(anchor_icon).with_size(tk.px(16.))),
                 )
                 .children(shown.into_iter().map(|slot| {
                     match slot {
@@ -1225,9 +1345,11 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .with_size(tk.px(12.))
-                                    .text_color(tk.c(|t| t.text_tertiary)),
+                                div().px(tk.px(2.)).py(tk.px(4.)).child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .with_size(tk.px(12.))
+                                        .text_color(tk.c(|t| t.text_tertiary)),
+                                ),
                             )
                             .child(crumb(
                                 format!("crumb-{i}"),
@@ -1246,12 +1368,15 @@ impl WorkspaceView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(tk.px(4.))
+            // `.navigation-bar`: 40px, 4px/10px padding, 6px gap, a divider
+            // under it; the default layout shares the pane surface.
+            .gap(tk.px(6.))
             .h(tk.px(40.))
-            .px(tk.px(8.))
-            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+            .px(tk.px(10.))
+            .py(tk.px(4.))
+            .bg(tk.c(|t| t.card.over(t.background)))
             .border_b_1()
-            .border_color(tk.c(|t| t.divider))
+            .border_color(tk.c(|t| t.divider.over(t.background)))
             .when(shown.back, |d| {
                 d.child(button(
                     "back",
@@ -1309,33 +1434,54 @@ impl WorkspaceView {
             .flex_none()
             .items_center()
             .justify_between()
+            // `.status-bar`: 28px, 16px insets, 11px secondary text.
             .h(tk.px(28.))
-            .px(tk.px(12.))
+            .px(tk.px(16.))
+            .gap(tk.px(16.))
             .text_size(tk.px(11.))
             .text_color(tk.c(|t| t.text_secondary))
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .border_t_1()
-            .border_color(tk.c(|t| t.divider))
+            .border_color(tk.c(|t| t.divider.over(t.background)))
             .child(
                 div()
                     .flex()
                     .gap(tk.px(8.))
                     .child(div().child(listing))
+                    .flex_none()
+                    .whitespace_nowrap()
                     .children(selected.map(|sel| {
                         div()
                             .flex()
                             .gap(tk.px(8.))
-                            .child("|")
+                            .child(
+                                div()
+                                    .text_color(tk.c(|t| t.text_tertiary))
+                                    .opacity(0.5)
+                                    .child("|"),
+                            )
                             .child(div().text_color(tk.c(|t| t.accent)).child(sel))
                     })),
             )
+            // The path keeps its tail: it truncates at the start
+            // (`direction: rtl` in the WebView).
             .child(
                 div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .max_w(relative(0.5))
-                    .child(wire::display(&path)),
+                    .id("status-path")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
+                            .child(wire::display(&path)),
+                    ),
             )
             .into_any_element()
     }
@@ -1420,7 +1566,7 @@ impl Render for WorkspaceView {
         let status = settings
             .show_status_bar
             .then(|| self.render_status(&tk, cx));
-        let tabs = self.render_tabs(&tk, cx);
+        let tabs = self.render_title_bar(&tk, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let files = div()
@@ -1431,8 +1577,15 @@ impl Render for WorkspaceView {
             .child(tree)
             .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
+        // GPUI clips to rectangles, so the root rounds itself to the
+        // client-side frame's corners (zero when tiled or server-decorated).
+        let radii = gpui_kit::component::window_corner_radii(window, cx);
         div()
             .id("workspace")
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .key_context(WORKSPACE)
             .track_focus(&self.focus)
             .size_full()
@@ -1440,7 +1593,7 @@ impl Render for WorkspaceView {
             .flex_col()
             .bg(tk.c(|t| t.background))
             .text_color(tk.c(|t| t.text_primary))
-            .font_family(".SystemUIFont")
+            .font_family(theme::UI_FONT)
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {

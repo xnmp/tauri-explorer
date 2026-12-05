@@ -307,32 +307,49 @@ impl PreviewView {
             .into_any_element()
     }
 
-    fn render_header(&self, tk: &Tokens) -> Option<AnyElement> {
+    /// `.preview-header`: the name (14px semibold) over an uppercase accent
+    /// pill naming the type, above a divider. A wide, short dock keeps them
+    /// on one row so the content keeps its height.
+    fn render_header(&self, stacked: bool, tk: &Tokens) -> Option<AnyElement> {
         let (name, badge) = self.header()?;
         let path: SharedString = self
             .subject()
             .map(|s| wire::display(&s.path))
             .unwrap_or_default()
             .into();
+        let accent = tk.t.accent;
         Some(
             div()
                 .flex()
-                .items_center()
-                .gap(tk.px(8.))
                 .min_w_0()
-                .px(tk.px(16.))
-                .py(tk.px(8.))
+                .map(|d| {
+                    if stacked {
+                        d.flex_none()
+                            .flex_col()
+                            .items_start()
+                            .gap(tk.px(6.))
+                            .pt(tk.px(16.))
+                            .px(tk.px(16.))
+                            .pb(tk.px(14.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                    } else {
+                        d.items_center().gap(tk.px(8.)).px(tk.px(16.)).py(tk.px(8.))
+                    }
+                })
                 .child(
                     div()
                         .id("preview-filename")
                         .test_support()
                         .aria_label(name.clone())
+                        .max_w_full()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(tk.px(13.))
+                        .text_size(tk.px(14.))
+                        .text_color(tk.c(|t| t.text_primary))
                         .tooltip(move |w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
                         })
@@ -344,14 +361,16 @@ impl PreviewView {
                         .test_support()
                         .aria_label(badge.clone())
                         .flex_none()
-                        .px(tk.px(6.))
-                        .py(tk.px(1.))
-                        .rounded(px(4.))
-                        .text_size(tk.px(11.))
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .bg(tk.c(|t| t.hover))
+                        .px(tk.px(8.))
+                        .py(tk.px(3.))
+                        .rounded_full()
+                        .text_size(tk.px(10.))
+                        .line_height(relative(1.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(crate::ui::theme::hsla(accent))
+                        .bg(crate::ui::theme::hsla(accent.mix_transparent(12.0)))
                         .whitespace_nowrap()
-                        .child(badge),
+                        .child(badge.to_uppercase()),
                 )
                 .into_any_element(),
         )
@@ -717,7 +736,9 @@ impl Render for PreviewView {
         let position = dock_position(&settings, window);
         let vertical = position.is_vertical() && !self.fullscreen;
         let show_info = settings.show_preview_info && self.subject().is_some();
-        let header = show_info.then(|| self.render_header(&tk)).flatten();
+        let header = show_info
+            .then(|| self.render_header(!vertical, &tk))
+            .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
         let body = self.render_body(&settings, &tk, window, cx);
         let root = div()

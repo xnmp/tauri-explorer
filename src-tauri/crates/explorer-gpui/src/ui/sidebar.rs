@@ -1,16 +1,17 @@
 //! Sidebar (`Sidebar.svelte`): Bookmarks (system folders + user bookmarks +
 //! Recycle Bin), Removable Drives and Recent folders.
 
-use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
-use crate::ui::theme::{hsla, Tokens};
+use crate::ui::icons::{artwork_image, glyph};
+use crate::ui::theme::Tokens;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
 /// Sidebar row actions.
@@ -26,7 +27,9 @@ pub enum SidebarAction {
 pub struct Row {
     pub label: String,
     pub path: String,
-    pub icon: IconName,
+    /// A glyph from [`crate::ui::icons::glyph_svg`].
+    pub glyph: &'static str,
+    /// The glyph's colour; `None` takes the theme's folder colour.
     pub color: Option<Rgba>,
     pub removable: Option<SidebarAction>,
 }
@@ -69,39 +72,39 @@ pub fn removable_drives() -> Vec<(String, String)> {
     out
 }
 
+/// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
+const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
+/// Removable drive glyph colour.
+const DRIVE: Rgba = Rgba::hex(0x10b981);
+
+/// The sidebar's sections, as the WebView lists them: Bookmarks (the
+/// system folders, user bookmarks, then Recycle Bin; there is no Home row),
+/// Removable Drives and Recent, each only when it has rows.
 pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) -> Vec<Section> {
     let home = &state.home;
     let store = &state.store;
-    let mut bookmarks: Vec<Row> = vec![Row {
-        label: "Home".into(),
-        path: home.clone(),
-        icon: IconName::House,
-        color: None,
-        removable: None,
-    }];
-    bookmarks.extend(
-        store
-            .system_folders(home)
-            .into_iter()
-            .map(|(label, path, color)| Row {
-                label: label.into(),
-                icon: match label {
-                    "Downloads" => IconName::Download,
-                    "Documents" => IconName::FileText,
-                    "Pictures" => IconName::Image,
-                    "Videos" => IconName::Video,
-                    "Music" => IconName::Music,
-                    _ => IconName::Folder,
-                },
-                path,
-                color: Rgba::parse(color),
-                removable: None,
-            }),
-    );
+    let mut bookmarks: Vec<Row> = store
+        .system_folders(home)
+        .into_iter()
+        .map(|(label, path, color)| Row {
+            label: label.into(),
+            glyph: match label {
+                "Downloads" => "download",
+                "Documents" => "document",
+                "Pictures" => "picture",
+                "Videos" => "video",
+                "Music" => "music",
+                _ => "bookmark-folder",
+            },
+            path,
+            color: Rgba::parse(color),
+            removable: None,
+        })
+        .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
         label: wire::display(paths::basename(p)),
         path: p.clone(),
-        icon: IconName::Folder,
+        glyph: "bookmark-folder",
         color: None,
         removable: Some(SidebarAction::RemoveBookmark(p.clone())),
     }));
@@ -110,8 +113,8 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
             bookmarks.push(Row {
                 label: "Recycle Bin".into(),
                 path: trash,
-                icon: IconName::Trash,
-                color: None,
+                glyph: "recycle-bin",
+                color: Some(RECYCLE_BIN),
                 removable: None,
             });
         }
@@ -128,8 +131,8 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
                 .map(|(label, path)| Row {
                     label,
                     path,
-                    icon: IconName::Usb,
-                    color: None,
+                    glyph: "drive",
+                    color: Some(DRIVE),
                     removable: None,
                 })
                 .collect(),
@@ -142,7 +145,7 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
             label: wire::display(paths::basename(&p)),
             removable: Some(SidebarAction::DismissRecent(p.clone())),
             path: p,
-            icon: IconName::Clock,
+            glyph: "recent-folder",
             color: None,
         })
         .collect();
@@ -167,10 +170,13 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
 pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) -> AnyElement {
     let state = AppState::get(cx);
     let width = state.settings.sidebar_width;
-    let current = ws.active_pane().read(cx).state.path().to_string();
     let sections = sections(state, removable_drives(), AppState::now_ms());
-    let hover = tk.c(|t| t.hover);
-    let selected_bg = tk.c(|t| t.selection().over(t.background));
+    let hover = tk.c(|t| t.hover.over(t.card.over(t.background)));
+    let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
+    let tertiary = tk.c(|t| t.text_tertiary);
+    let count = sections.len();
+    // `.sidebar`: the pane surface (the default layout shares it), a 1px
+    // divider on the right edge.
     div()
         .id("sidebar")
         .test_support()
@@ -179,79 +185,150 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
         .h_full()
         .flex()
         .flex_col()
-        .gap(tk.px(12.))
-        .p(tk.px(8.))
         .overflow_y_scroll()
-        .bg(tk.c(|t| t.background))
+        .bg(tk.c(|t| t.card.over(t.background)))
         .border_r_1()
-        .border_color(tk.c(|t| t.divider))
+        .border_color(tk.c(|t| t.divider.over(t.background)))
         .on_action(cx.listener(|_, a: &SidebarAction, _, cx| {
             handle(a, cx);
             cx.notify();
         }))
-        .children(sections.into_iter().map(|section| {
+        .children(sections.into_iter().enumerate().map(|(si, section)| {
+            let title = section.title;
+            let expanded = !ws.sidebar_collapsed.contains(title);
+            // `.nav-section` (4px padding), preceded by a 1px divider
+            // inset 6px/12px from the previous section.
             div()
                 .flex()
                 .flex_col()
-                .gap(tk.px(1.))
+                .when(si > 0, |d| {
+                    d.child(
+                        div()
+                            .h(px(1.))
+                            .mx(tk.px(12.))
+                            .my(tk.px(6.))
+                            .bg(tk.c(|t| t.divider)),
+                    )
+                })
                 .child(
                     div()
-                        .px(tk.px(8.))
-                        .pb(tk.px(4.))
-                        .text_size(tk.px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .child(section.title),
-                )
-                .children(section.rows.into_iter().enumerate().map(|(i, row)| {
-                    let target = row.path.clone();
-                    let is_current = row.path == current;
-                    let removable = row.removable.clone();
-                    let color = row.color.map(hsla).unwrap_or(tk.c(|t| t.text_secondary));
-                    let id = SharedString::from(format!("side-{}-{i}", section.title));
-                    let row_el = div()
-                        .id(id)
-                        .test_support()
+                        .p(tk.px(4.))
                         .flex()
-                        .items_center()
-                        .gap(tk.px(10.))
-                        .h(tk.px(32.))
-                        .px(tk.px(8.))
-                        .rounded(px(6.))
-                        .text_size(tk.px(13.))
-                        .cursor_pointer()
-                        .when(is_current, |d| d.bg(selected_bg))
-                        .when(!is_current, |d| d.hover(move |s| s.bg(hover)))
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(Box::new(NavigateTo(target.clone())), cx)
-                        })
-                        .child(Icon::new(row.icon).with_size(tk.px(16.)).text_color(color))
+                        .flex_col()
+                        // `.section-header`: 11px semibold uppercase
+                        // tertiary with a chevron that turns when open.
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(row.label),
-                        );
-                    match removable {
-                        Some(action) => {
-                            let label = match &action {
-                                SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
-                                SidebarAction::DismissRecent(_) => "Remove from Recent",
-                            };
-                            row_el
-                                .context_menu(move |menu: PopupMenu, _, _| {
-                                    menu.menu(label, Box::new(action.clone()))
-                                })
-                                .into_any_element()
-                        }
-                        None => row_el.into_any_element(),
-                    }
-                }))
+                                .id(SharedString::from(format!("side-header-{title}")))
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(6.))
+                                .px(tk.px(8.))
+                                .py(tk.px(6.))
+                                .rounded(px(4.))
+                                .text_size(tk.px(11.))
+                                .line_height(relative(1.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tertiary)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.sidebar_collapsed.remove(title) {
+                                        this.sidebar_collapsed.insert(title);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(artwork_image(
+                                    glyph(
+                                        if expanded { "chevron-down" } else { "chevron" },
+                                        tk.t.text_tertiary,
+                                    ),
+                                    f32::from(tk.px(12.)),
+                                ))
+                                .child({
+                                    let upper = title.to_uppercase();
+                                    upper.clone().test_text(upper)
+                                }),
+                        )
+                        .when(expanded, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(tk.px(1.))
+                                    .pl(tk.px(4.))
+                                    .children(section.rows.into_iter().enumerate().map(
+                                        |(i, row)| render_row(title, i, row, tk, hover, pressed),
+                                    )),
+                            )
+                        }),
+                )
+                .when(si + 1 == count, |d| d.pb(tk.px(4.)))
         }))
         .into_any_element()
+}
+
+/// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text.
+fn render_row(
+    section: &'static str,
+    i: usize,
+    row: Row,
+    tk: &Tokens,
+    hover: Hsla,
+    pressed: Hsla,
+) -> AnyElement {
+    let target = row.path.clone();
+    let color = row.color.unwrap_or(tk.t.folder);
+    let id = SharedString::from(format!("side-{section}-{i}"));
+    let tip: SharedString = wire::display(&row.path).into();
+    let row_el = div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(tk.px(10.))
+        .min_h(tk.px(34.))
+        .px(tk.px(12.))
+        .py(tk.px(7.))
+        .rounded(px(8.))
+        .text_size(tk.px(13.))
+        .line_height(relative(1.5))
+        .text_color(tk.c(|t| t.text_primary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .on_click(move |_, window, cx| {
+            window.dispatch_action(Box::new(NavigateTo(target.clone())), cx)
+        })
+        .child(artwork_image(
+            glyph(row.glyph, color),
+            f32::from(tk.px(16.)),
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(row.label.clone().test_text(row.label)),
+        );
+    match row.removable {
+        Some(action) => {
+            let label = match &action {
+                SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
+                SidebarAction::DismissRecent(_) => "Remove from Recent",
+            };
+            row_el
+                .context_menu(move |menu: PopupMenu, _, _| {
+                    menu.menu(label, Box::new(action.clone()))
+                })
+                .into_any_element()
+        }
+        None => row_el.into_any_element(),
+    }
 }
 
 #[cfg(test)]
@@ -267,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn bookmarks_section_lists_home_system_folders_then_user_bookmarks() {
+    fn bookmarks_section_lists_system_folders_then_user_bookmarks_without_home() {
         let dir = tempfile::tempdir().unwrap();
         let home = crate::domain::wire::to_wire(dir.path());
         std::fs::create_dir(dir.path().join("Downloads")).unwrap();
@@ -275,7 +352,10 @@ mod tests {
         st.store.add_bookmark("/srv/data");
         let secs = sections(&st, vec![], 0);
         let labels: Vec<&str> = secs[0].rows.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels.first(), Some(&"Home"));
+        // The WebView has no Home row (the address bar's anchor and Go to
+        // Home reach it).
+        assert!(!labels.contains(&"Home"), "{labels:?}");
+        assert_eq!(labels.first(), Some(&"Downloads"));
         assert!(labels.contains(&"Downloads"), "{labels:?}");
         assert_eq!(
             secs[0]

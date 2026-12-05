@@ -1,43 +1,191 @@
-//! Entry icons: folder/file glyph by category, coloured like the WebView
-//! shell's classic icon pack (`file-types.ts` FILE_COLOR_MAP, `--icon-folder`).
+//! Entry icons: the WebView's default Material pack (filled, multi-colour
+//! SVGs) and its two-tone folders, rasterised at the exact device size they
+//! are drawn at. GPUI's `svg()` paints a single-colour mask, so the artwork
+//! goes through the SVG renderer into images instead, cached per artwork,
+//! colour and device size, which keeps icons crisp at every zoom and scale.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{px, IntoElement, Styled as _};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::domain::file_types::{self, IconCategory};
+use gpui_kit::{
+    img, px, size, App, DevicePixels, Global, ImageCacheError, ImageSource, IntoElement,
+    RenderImage, Styled as _, SvgSize, Window,
+};
+
+use crate::domain::file_icons::{self, FolderDecoration};
 use crate::domain::theme::Rgba;
-use crate::ui::theme::{hsla, Tokens};
+use crate::ui::theme::Tokens;
 
-pub fn glyph(name: &str, is_dir: bool, is_git_repo: bool, is_symlink: bool) -> IconName {
-    if is_dir {
-        return match (is_git_repo, is_symlink) {
-            (true, _) => IconName::FolderGit2,
-            (_, true) => IconName::FolderSymlink,
-            _ => IconName::Folder,
-        };
-    }
-    if is_symlink {
-        return IconName::FileSymlink;
-    }
-    let ext = file_types::extension(name);
-    match file_types::icon_category(name, false) {
-        IconCategory::Document => IconName::FileText,
-        IconCategory::Image => IconName::FileImage,
-        IconCategory::Archive => IconName::FileArchive,
-        IconCategory::Code => IconName::FileCode,
-        IconCategory::Executable => IconName::FileTerminal,
-        IconCategory::Media
-            if file_types::is_audio(&ext)
-                || matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg") =>
-        {
-            IconName::FileMusic
+/// Rasterised icons by (artwork key, device pixels).
+#[derive(Default)]
+struct IconCache(HashMap<(String, u32), Option<Arc<RenderImage>>>);
+
+impl Global for IconCache {}
+
+/// The artwork an entry draws, with everything that changes its pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Artwork {
+    File(&'static str),
+    /// A single-colour WebView glyph ([`glyph_svg`]) painted in `color`
+    /// (`#rrggbb`); its own opacities are kept.
+    Glyph {
+        name: &'static str,
+        color: String,
+    },
+    Folder {
+        large: bool,
+        fill: String,
+        decoration: FolderDecoration,
+        knockout: String,
+    },
+}
+
+impl Artwork {
+    pub fn for_entry(
+        tokens: &Tokens,
+        name: &str,
+        is_dir: bool,
+        is_git_repo: bool,
+        is_symlink: bool,
+        size: f32,
+    ) -> Self {
+        if !is_dir {
+            return Artwork::File(file_icons::file_identity(name));
         }
-        IconCategory::Media => IconName::FileVideoCamera,
-        IconCategory::Default => IconName::File,
+        let decoration = FolderDecoration::of(is_symlink, is_git_repo);
+        // A repository folder takes the Git badge colour (= accent) and its
+        // glyph is knocked out in the window background (#1490).
+        let fill = match decoration {
+            FolderDecoration::Repository => tokens.t.accent,
+            _ => tokens.t.folder,
+        };
+        Artwork::Folder {
+            large: size > 24.0,
+            fill: rgb_hex(fill),
+            decoration,
+            knockout: rgb_hex(tokens.t.background),
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Artwork::File(id) => format!("file:{id}"),
+            Artwork::Glyph { name, color } => format!("glyph:{name}:{color}"),
+            Artwork::Folder {
+                large,
+                fill,
+                decoration,
+                knockout,
+            } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}"),
+        }
+    }
+
+    fn svg(&self) -> Option<String> {
+        match self {
+            Artwork::File(id) => file_icons::material_svg(id).map(file_icons::resolve_css_vars),
+            Artwork::Glyph { name, color } => {
+                glyph_svg(name).map(|svg| svg.replace("currentColor", color))
+            }
+            Artwork::Folder {
+                large,
+                fill,
+                decoration,
+                knockout,
+            } => Some(file_icons::folder_svg(*large, fill, *decoration, knockout)),
+        }
     }
 }
 
+/// A glyph in `color`.
+pub fn glyph(name: &'static str, color: Rgba) -> Artwork {
+    Artwork::Glyph {
+        name,
+        color: rgb_hex(color),
+    }
+}
+
+/// Single-colour glyphs copied from the WebView's inline SVGs (16-unit
+/// boxes unless noted): sidebar rows (`FilesSidebarView.svelte`), section
+/// chevrons, and the title bar's window controls (`TitleBar.svelte`, 10-unit
+/// boxes).
+pub fn glyph_svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "download" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 12H13" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
+        "document" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><g transform="translate(0.5 0.5) scale(0.9375)"><path d="M4 2C4 1.44772 4.44772 1 5 1H11L15 5V14C15 14.5523 14.5523 15 14 15H5C4.44772 15 4 14.5523 4 14V2Z" stroke="currentColor" stroke-width="1.25"/><path d="M11 1V4C11 4.55228 11.4477 5 12 5H15" stroke="currentColor" stroke-width="1.25"/><path d="M6.5 7.5H12.5M6.5 10H12.5M6.5 12.5H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></g></svg>"#
+        }
+        "picture" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1" stroke="currentColor" stroke-width="1.25"/><circle cx="5.5" cy="6.5" r="1" fill="currentColor"/><path d="M2 10L5 7L8 10L11 7L14 10V12C14 12.5523 13.5523 13 13 13H3C2.44772 13 2 12.5523 2 12V10Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
+        "video" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="4" width="9" height="8" rx="1" stroke="currentColor" stroke-width="1.25"/><path d="M11 7L14 5V11L11 9" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
+        "music" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 11.5C6 12.3284 5.32843 13 4.5 13C3.67157 13 3 12.3284 3 11.5C3 10.6716 3.67157 10 4.5 10C5.32843 10 6 10.6716 6 11.5ZM6 11.5V3L13 2V9.5M13 9.5C13 10.3284 12.3284 11 11.5 11C10.6716 11 10 10.3284 10 9.5C10 8.67157 10.6716 8 11.5 8C12.3284 8 13 8.67157 13 9.5Z" stroke="currentColor" stroke-width="1.25"/></svg>"#
+        }
+        "recycle-bin" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 4.5H12.5L11.7 14H4.3L3.5 4.5ZM6 2H10L10.75 3.5H5.25L6 2ZM2.5 3.5H13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 7V11.5M9.5 7V11.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>"#
+        }
+        "drive" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="4" width="12" height="8" rx="1.5" stroke="currentColor" stroke-width="1.25"/><circle cx="11" cy="8" r="0.9" fill="currentColor"/><path d="M4 4V3M6 4V3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>"#
+        }
+        "bookmark-folder" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 5.53553C8.30886 5.72307 8.56321 5.82843 8.82843 5.82843H13C13.8284 5.82843 14.5 6.5 14.5 7.32843V12.5C14.5 13.3284 13.8284 14 13 14H3C2.17157 14 1.5 13.3284 1.5 12.5V5.5" stroke="currentColor" stroke-width="1.25" fill="currentColor" fill-opacity="0.15"/></svg>"#
+        }
+        "recent-folder" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 5C2 4.44772 2.44772 4 3 4H5.58579C5.851 4 6.10536 4.10536 6.29289 4.29289L7 5H13C13.5523 5 14 5.44772 14 6V12C14 12.5523 13.5523 13 13 13H3C2.44772 13 2 12.5523 2 12V5Z" fill="currentColor" opacity="0.7"/></svg>"#
+        }
+        "chevron" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 3L7 6L4 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
+        "chevron-down" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4L6 7L9 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
+        "win-minimize" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M0 5H10" stroke="currentColor" stroke-width="1"/></svg>"#
+        }
+        "win-maximize" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1"/></svg>"#
+        }
+        "win-restore" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" stroke="currentColor" stroke-width="1"/><path d="M2 2V1H9V8H8" stroke="currentColor" stroke-width="1"/></svg>"#
+        }
+        "win-close" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#
+        }
+        _ => return None,
+    })
+}
+
+pub fn rgb_hex(c: Rgba) -> String {
+    file_icons::hex((c.0, c.1, c.2))
+}
+
+/// The artwork rasterised at `device_px` square, from the cache when it is
+/// there. `None` when the SVG does not parse (it is cached too, so a broken
+/// file is not re-parsed every frame).
+pub fn rasterise(art: &Artwork, device_px: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let key = (art.key(), device_px.max(1));
+    if let Some(hit) = cx.try_global::<IconCache>().and_then(|c| c.0.get(&key)) {
+        return hit.clone();
+    }
+    let renderer = cx.svg_renderer();
+    let image = art.svg().and_then(|svg| {
+        let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+        let n = DevicePixels(key.1 as i32);
+        renderer
+            .render_parsed(&parsed, SvgSize::ExactSize(size(n, n)))
+            .ok()
+    });
+    cx.default_global::<IconCache>()
+        .0
+        .insert(key, image.clone());
+    image
+}
+
+/// An entry's icon at `size` design pixels (scaled by zoom).
 pub fn entry_icon(
     tokens: &Tokens,
     name: &str,
@@ -46,14 +194,20 @@ pub fn entry_icon(
     is_symlink: bool,
     size: f32,
 ) -> impl IntoElement {
-    let color = if is_dir {
-        tokens.t.folder
-    } else {
-        file_types::icon_color(name, false)
-            .and_then(Rgba::parse)
-            .unwrap_or(Rgba::hex(0x6d6d6d))
+    let logical = (size * tokens.scale).round();
+    let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
+    artwork_image(art, logical)
+}
+
+/// `art` drawn `logical` pixels square, rasterised for the window's scale.
+pub fn artwork_image(art: Artwork, logical: f32) -> impl IntoElement {
+    let loader = move |window: &mut Window,
+                       cx: &mut App|
+          -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let device = (logical * window.scale_factor()).round() as u32;
+        rasterise(&art, device, cx).map(Ok)
     };
-    Icon::new(glyph(name, is_dir, is_git_repo, is_symlink))
-        .with_size(px((size * tokens.scale).round()))
-        .text_color(hsla(color))
+    img(ImageSource::Custom(Arc::new(loader)))
+        .flex_none()
+        .size(px(logical))
 }

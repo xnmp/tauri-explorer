@@ -95,6 +95,12 @@ pub struct ThemeTokens {
     pub success: Rgba,
     pub caution: Rgba,
     pub folder: Rgba,
+    /// `--address-bar-bg` / `-stroke` and their hover values: the address
+    /// field's pill.
+    pub address_bar: Rgba,
+    pub address_bar_stroke: Rgba,
+    pub address_bar_hover: Rgba,
+    pub address_bar_stroke_hover: Rgba,
     /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
     pub git: GitColors,
 }
@@ -128,6 +134,26 @@ impl ThemeTokens {
         }
     }
 
+    /// The title row's strip shade (`--default-strip-shade`, `default.css`)
+    /// composited over the pane colour, which the active tab is cut out of.
+    /// Light: `text-primary` 75% mixed with the accent, at 10%; dark: black
+    /// at 40%.
+    pub fn tab_strip_shade(&self) -> Rgba {
+        let pane = self.card.over(self.background);
+        if self.dark {
+            Rgba(0, 0, 0, 102).over(pane)
+        } else {
+            let mix = |p: u8, a: u8| ((p as f32) * 0.75 + (a as f32) * 0.25).round() as u8;
+            let tint = Rgba(
+                mix(self.text_primary.0, self.accent.0),
+                mix(self.text_primary.1, self.accent.1),
+                mix(self.text_primary.2, self.accent.2),
+                26,
+            );
+            tint.over(pane)
+        }
+    }
+
     /// Selected row fill: accent at 8%.
     pub fn selection(&self) -> Rgba {
         self.accent.mix_transparent(8.0)
@@ -157,6 +183,10 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x0f7b0f),
     caution: Rgba::hex(0x9d5d00),
     folder: Rgba::hex(0xe8a800),
+    address_bar: Rgba::with_alpha(0x000000, 0.04),
+    address_bar_stroke: Rgba::with_alpha(0x000000, 0.12),
+    address_bar_hover: Rgba::with_alpha(0x000000, 0.06),
+    address_bar_stroke_hover: Rgba::with_alpha(0x000000, 0.18),
     git: GitColors {
         modified: Rgba::hex(0x985405),
         added: Rgba::hex(0x13773a),
@@ -191,6 +221,10 @@ pub const DARK: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x69db7c),
     caution: Rgba::hex(0xffd43b),
     folder: Rgba::hex(0xffc83d),
+    address_bar: Rgba::with_alpha(0xffffff, 0.12),
+    address_bar_stroke: Rgba::with_alpha(0xffffff, 0.18),
+    address_bar_hover: Rgba::with_alpha(0xffffff, 0.16),
+    address_bar_stroke_hover: Rgba::with_alpha(0xffffff, 0.24),
     git: GitColors {
         modified: Rgba::hex(0xe5b54a),
         added: Rgba::hex(0x4ade80),

@@ -2,7 +2,7 @@
 //! Shortcut hints come from the live keymap through `action_context`.
 
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::{Action, App, Context, FocusHandle, Window};
+use gpui_kit::{px, Action, App, Context, FocusHandle, Window};
 
 use crate::domain::commands::CommandId;
 use crate::domain::navigation::ViewMode;
@@ -59,7 +59,8 @@ pub fn file_menu(
     _window: &mut Window,
     _cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let menu = menu.action_context(model.focus.clone());
+    // `.context-menu { min-width: 220px }`.
+    let menu = menu.action_context(model.focus.clone()).min_w(px(220.));
     match model.selected.as_slice() {
         [] => menu
             .menu_with_disabled("Paste", run(CommandId::Paste), !model.can_paste)

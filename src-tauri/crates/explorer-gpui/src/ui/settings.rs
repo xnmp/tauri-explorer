@@ -43,7 +43,7 @@ pub(crate) fn backdrop<V: 'static>(
         .flex()
         .justify_center()
         .items_center()
-        .bg(black().opacity(0.3))
+        .bg(crate::ui::theme::modal_backdrop(Tokens::get(cx).t.dark))
         .occlude()
         .on_mouse_down(
             MouseButton::Left,

@@ -12,6 +12,38 @@ pub fn hsla(c: Rgba) -> Hsla {
     rgba(u32::from_be_bytes([c.0, c.1, c.2, c.3])).into()
 }
 
+/// The UI typeface (`--font-family`, `routes/+page.svelte`). The WebView
+/// bundles Inter; this shell embeds its static Regular, Medium, SemiBold and
+/// Bold faces (SIL OFL, `assets/fonts/LICENSE-Inter.txt`), so text looks the
+/// same on every platform whether or not Inter is installed.
+pub const UI_FONT: &str = "Inter";
+
+const INTER_FACES: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Bold.ttf"),
+];
+
+/// Registers the embedded UI faces with the text system. A failure leaves
+/// the platform's fallback font in place (text still renders).
+pub fn load_fonts(cx: &mut App) {
+    let faces = INTER_FACES
+        .iter()
+        .map(|b| std::borrow::Cow::Borrowed(*b))
+        .collect();
+    if let Err(e) = cx.text_system().add_fonts(faces) {
+        eprintln!("explorer-gpui: could not load the Inter UI font: {e}");
+    }
+}
+
+/// The dim layer under a centred dialog (`Modal.svelte`): black at 30%, 50%
+/// in a dark scheme. (The WebView also blurs it 4px; GPUI has no backdrop
+/// blur.)
+pub fn modal_backdrop(dark: bool) -> Hsla {
+    gpui_kit::black().opacity(if dark { 0.5 } else { 0.3 })
+}
+
 /// Active tokens plus zoom, readable from any render.
 #[derive(Clone, Copy)]
 pub struct Tokens {
@@ -101,6 +133,22 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         theme.colors.table_head_foreground = c(t.text_primary);
         theme.colors.table_hover = c(t.hover.over(t.background));
         theme.colors.table_row_border = c(t.divider.over(t.background));
+        theme.font_family = UI_FONT.into();
+        // gpui-component dialogs (delete, conflict) dim the window like
+        // the shell's own modals.
+        theme.overlay = modal_backdrop(t.dark);
+        // The client-side window frame (`--radius-window`, the body's inset
+        // `--surface-stroke` ring) and the title row's controls.
+        theme.window_radius = px(10.);
+        // `--radius-sm`: inputs, buttons and menus (menus take 16px in the
+        // WebView; gpui-component rounds them with this radius).
+        theme.radius = px(8.);
+        theme.window_border = c(t.surface_stroke.over(t.background));
+        theme.title_bar = c(t.tab_strip_shade());
+        theme.title_bar_border = c(t.tab_strip_shade());
+        theme.secondary_hover = c(t.control_fill_secondary.over(t.tab_strip_shade()));
+        theme.secondary_foreground = c(t.text_primary);
+        theme.danger_foreground = c(Rgba::hex(0xffffff));
         theme.font_size = px(14.0 * zoom as f32 / 100.0);
     });
 }

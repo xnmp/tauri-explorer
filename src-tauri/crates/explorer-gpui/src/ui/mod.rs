@@ -27,6 +27,7 @@ use crate::ui::workspace::WorkspaceView;
 /// opening a window (tests call it too).
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
+    theme::load_fonts(cx);
     // `system` resolves against a window once one opens.
     let dark = crate::domain::theme::theme_is_dark(&store.settings.theme, false);
     let zoom = store.settings.zoom_level;
@@ -64,21 +65,45 @@ fn watch_settings(cx: &mut App) {
     .detach();
 }
 
+/// The main window. As in the WebView (`src-tauri/src/lib.rs`, created with
+/// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS
+/// title bar: the app draws its own title row with the tabs and window
+/// controls (`WorkspaceView::render_title_bar`), and gpui-component's `Root`
+/// draws the client-side frame (10px radius, 1px stroke, resize edges) when
+/// the compositor grants client decorations. Where it does not (X11 without
+/// a compositor), the window manager's frame returns and the title row
+/// drops its own controls. macOS keeps its native title bar and traffic
+/// lights.
 pub fn window_options(cx: &App) -> WindowOptions {
-    WindowOptions {
+    let base = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(px(1200.), px(800.)),
             cx,
         ))),
         window_min_size: Some(size(px(480.), px(320.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Tauri Explorer".into()),
-            appears_transparent: false,
-            traffic_light_position: None,
-        }),
         app_id: Some("tauri-explorer-gpui".into()),
         ..Default::default()
+    };
+    if cfg!(target_os = "macos") {
+        return WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Tauri Explorer".into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            ..base
+        };
+    }
+    let drawn = gpui_kit::component::TitleBar::window_options();
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Tauri Explorer".into()),
+            ..gpui_kit::component::TitleBar::title_bar_options()
+        }),
+        app_owns_titlebar_drag: drawn.app_owns_titlebar_drag,
+        window_decorations: Some(WindowDecorations::Client),
+        ..base
     }
 }
 

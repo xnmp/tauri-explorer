@@ -2,6 +2,7 @@
 //! tested through its public API; views only translate input into these calls.
 
 pub mod commands;
+pub mod file_icons;
 pub mod file_types;
 pub mod format;
 pub mod fuzzy;
@@ -17,4 +18,5 @@ pub mod selection;
 pub mod settings;
 pub mod status;
 pub mod theme;
+pub mod titlebar;
 pub mod wire;

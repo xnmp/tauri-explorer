@@ -4,8 +4,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,7 +18,7 @@ use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
-use crate::ui::theme::Tokens;
+use crate::ui::theme::{hsla, Tokens};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKind {
@@ -307,82 +309,225 @@ impl Picker {
         cx.stop_propagation();
     }
 
+    /// One row's height: palette rows are one line (10px + 21px + 10px);
+    /// Quick Open rows stack the name over its path.
+    fn row_height(&self) -> f32 {
+        match self.kind {
+            PickerKind::Commands => PALETTE_ROW,
+            PickerKind::QuickOpen => QUICK_OPEN_ROW,
+        }
+    }
+
     fn render_item(&self, ix: usize, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let selected = ix == self.selected;
+        let hover = tk.c(|t| t.hover.over(t.background));
+        let on_accent = tk.t.text_on_accent;
+        // `.command-item` / `.result-item`: 10px/12px padding, 12px radius,
+        // the selected row filled with the accent.
         let base = div()
             .id(("picker-item", ix))
+            .test_support()
+            .w_full()
+            .h(tk.px(self.row_height()))
             .flex()
             .items_center()
-            .gap(tk.px(10.))
-            .h(tk.px(36.))
+            .gap(tk.px(12.))
             .px(tk.px(12.))
-            .rounded(px(6.))
-            .text_size(tk.px(13.))
-            .when(selected, |d| {
-                d.bg(tk.c(|t| t.selection().over(t.background)))
+            .rounded(tk.px(12.))
+            .text_size(tk.px(14.))
+            .map(|d| {
+                if selected {
+                    d.bg(tk.c(|t| t.accent)).text_color(hsla(on_accent))
+                } else {
+                    d.text_color(tk.c(|t| t.text_primary))
+                        .hover(move |s| s.bg(hover))
+                }
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = ix;
                 this.confirm(cx);
             }));
+        let category = |label: &'static str| {
+            div()
+                .flex_none()
+                .min_w(tk.px(80.))
+                .text_size(tk.px(11.))
+                .text_color(if selected {
+                    hsla(on_accent.mix_transparent(70.0))
+                } else {
+                    tk.c(|t| t.text_tertiary)
+                })
+                .child(label.to_uppercase())
+        };
+        let label = |text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
         match &self.items[ix] {
             Item::Command(id) => {
                 let s = spec(*id);
-                base.child(div().flex_1().child(s.label))
-                    .child(
-                        div()
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .text_size(tk.px(11.))
-                            .child(s.category.label()),
+                base.child(category(s.category.label()))
+                    .child(label(s.label.to_string()))
+                    .children(
+                        crate::ui::actions::shortcut(cx, *id)
+                            .map(|k| shortcut_chips(&display_shortcut(&k), selected, tk)),
                     )
-                    .children(crate::ui::actions::shortcut(cx, *id).map(|k| {
-                        div()
-                            .px(tk.px(6.))
-                            .rounded(px(4.))
-                            .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                            .text_size(tk.px(11.))
-                            .child({
-                                let shown = display_shortcut(&k);
-                                shown.clone().test_text(shown)
-                            })
-                    }))
                     .into_any_element()
             }
             Item::Git(i) => base
-                .child(div().flex_1().child(self.git_targets[*i].label.clone()))
-                .child(
-                    div()
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .text_size(tk.px(11.))
-                        .child("General"),
-                )
+                .child(category("General"))
+                .child(label(self.git_targets[*i].label.clone()))
                 .into_any_element(),
-            Item::Path(hit) => base
+            Item::Path(hit) => {
+                let path = wire::display(&quick_open::display_path(&hit.path, &self.cwd));
+                base.when(hit.is_dir, |d| {
+                    // `.result-item.is-directory`: a 2px folder-colour edge.
+                    d.border_l(px(2.))
+                        .border_color(tk.c(|t| t.folder))
+                        .pl(tk.px(10.))
+                })
                 .child(icons::entry_icon(
                     tk, &hit.name, hit.is_dir, false, false, 16.,
                 ))
-                .child(div().flex_none().child(hit.name.clone()))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .text_size(tk.px(11.))
-                        .child(wire::display(&quick_open::display_path(
-                            &hit.path, &self.cwd,
-                        ))),
+                        .flex()
+                        .flex_col()
+                        .child(label(hit.name.clone()))
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(tk.px(12.))
+                                .text_color(if selected {
+                                    hsla(on_accent.mix_transparent(80.0))
+                                } else {
+                                    tk.c(|t| t.text_tertiary)
+                                })
+                                .child(path),
+                        ),
                 )
-                .into_any_element(),
+                .when(self.showing_recent(cx), |d| {
+                    d.child(pill("recent", selected, tk))
+                })
+                .into_any_element()
+            }
         }
+    }
+
+    /// Whether the rows are the empty query's recent folders.
+    fn showing_recent(&self, cx: &App) -> bool {
+        self.kind == PickerKind::QuickOpen && self.input.read(cx).value().trim().is_empty()
     }
 }
 
+/// Palette row pitch (`.command-item`: 10px padding around a 14px line).
+pub const PALETTE_ROW: f32 = 41.0;
+/// Quick Open row pitch (name over path).
+pub const QUICK_OPEN_ROW: f32 = 60.0;
+/// `.command-list` / `.results-list` cap.
+pub const LIST_MAX: f32 = 400.0;
+
+/// A `<kbd>` chip: 20px tall, 6px padding, subtle fill and control stroke,
+/// 4px radius, 11px secondary text; on a selected row a translucent white
+/// fill with on-accent text.
+pub fn kbd(key: &str, selected: bool, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(tk.px(20.))
+        .h(tk.px(20.))
+        .px(tk.px(6.))
+        .rounded(px(4.))
+        .text_size(tk.px(11.))
+        .map(|d| {
+            if selected {
+                d.bg(white().opacity(0.2))
+                    .text_color(tk.c(|t| t.text_on_accent))
+            } else {
+                d.bg(tk.c(|t| t.pressed.over(t.background)))
+                    .border_1()
+                    .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                    .text_color(tk.c(|t| t.text_secondary))
+            }
+        })
+        .child(key.to_string())
+}
+
+/// The key glyph a chip shows: arrows as arrows, as the WebView prints them.
+fn chip_label(key: &str) -> &str {
+    match key {
+        "Up" => "\u{2191}",
+        "Down" => "\u{2193}",
+        "Left" => "\u{2190}",
+        "Right" => "\u{2192}",
+        k => k,
+    }
+}
+
+/// A shortcut as chips joined by "+" (`.command-shortcut`); chord steps
+/// are joined by "then". The whole shortcut is the group's text.
+fn shortcut_chips(shown: &str, selected: bool, tk: &Tokens) -> AnyElement {
+    let sep = |text: &'static str| {
+        div()
+            .text_size(tk.px(12.))
+            .text_color(if selected {
+                tk.c(|t| t.text_on_accent)
+            } else {
+                tk.c(|t| t.text_tertiary)
+            })
+            .child(text)
+    };
+    let mut row = div().flex_none().flex().items_center().gap(tk.px(2.));
+    for (si, step) in shown.split(' ').enumerate() {
+        if si > 0 {
+            row = row.child(sep("then"));
+        }
+        for (ki, key) in step.split('+').enumerate() {
+            if ki > 0 {
+                row = row.child(sep("+"));
+            }
+            row = row.child(kbd(chip_label(key), selected, tk));
+        }
+    }
+    row.test_text(shown.to_string()).into_any_element()
+}
+
+/// `.result-kind`: an 11px pill on the subtle fill.
+fn pill(text: &'static str, selected: bool, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .px(tk.px(6.))
+        .py(tk.px(2.))
+        .rounded(px(4.))
+        .text_size(tk.px(11.))
+        .map(|d| {
+            if selected {
+                d.bg(white().opacity(0.2))
+                    .text_color(tk.c(|t| t.text_on_accent))
+            } else {
+                d.bg(tk.c(|t| t.hover.over(t.background)))
+                    .text_color(tk.c(|t| t.text_secondary))
+            }
+        })
+        .child(text)
+}
+
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        let commands = self.kind == PickerKind::Commands;
         let empty_text = match (self.kind, self.searching) {
             (_, true) => Some("Searching..."),
             (PickerKind::Commands, false) if self.items.is_empty() => Some("No matching commands"),
@@ -390,59 +535,157 @@ impl Render for Picker {
             _ => None,
         };
         let count = self.items.len();
+        let recent = self.showing_recent(cx) && count > 0;
+        let list_h = (count as f32 * self.row_height()).min(LIST_MAX);
+        // `Modal.svelte` top-aligned: a 40% black backdrop, the box 15% of
+        // the window height from the top, opening without animation.
+        let top = window.viewport_size().height * 0.15;
         let tk2 = tk;
+        let shadow = BoxShadow {
+            color: black().opacity(0.25),
+            offset: point(px(0.), tk.px(25.)),
+            blur_radius: tk.px(50.),
+            spread_radius: -tk.px(12.),
+            inset: false,
+        };
+        let hint = |keys: &[&str], label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(4.))
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_tertiary))
+                .children(keys.iter().map(|k| kbd(k, false, &tk)))
+                .child(label.test_text(label))
+        };
         div()
             .id("picker-backdrop")
+            .test_support()
             .size_full()
             .flex()
             .justify_center()
-            .pt(tk.px(80.))
-            .bg(black().opacity(0.2))
+            .items_start()
+            .pt(top)
+            .bg(black().opacity(0.4))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.dismiss(cx)),
             )
             .child(
+                // `.command-palette` / `.quick-open`: 600px, the solid
+                // background, a surface stroke, 16px radius.
                 div()
                     .id("picker")
                     .test_support()
                     .w(tk.px(600.))
-                    .max_h(tk.px(480.))
+                    .max_w(relative(0.9))
                     .flex()
                     .flex_col()
-                    .gap(tk.px(4.))
-                    .p(tk.px(8.))
-                    .rounded(px(10.))
-                    .bg(tk.c(|t| t.acrylic.over(t.background)))
+                    .rounded(tk.px(16.))
+                    .bg(tk.c(|t| t.background))
                     .border_1()
-                    .border_color(tk.c(|t| t.divider))
-                    .shadow_xl()
+                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                    .shadow(vec![shadow])
+                    .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(Self::key))
-                    .child(Input::new(&self.input).cleanable(false))
+                    // Input row: the palette's ">" prompt or Quick Open's
+                    // magnifier, then a borderless 16px field.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(if commands { 8. } else { 12. }))
+                            .p(tk.px(16.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                            .child(if commands {
+                                div()
+                                    .flex_none()
+                                    .text_size(tk.px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.accent))
+                                    .child(">")
+                                    .into_any_element()
+                            } else {
+                                Icon::new(IconName::Search)
+                                    .with_size(tk.px(16.))
+                                    .text_color(tk.c(|t| t.text_tertiary))
+                                    .into_any_element()
+                            })
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.input)
+                                        .appearance(false)
+                                        .cleanable(false)
+                                        .px(px(0.))
+                                        .py(px(0.))
+                                        .text_size(tk.px(16.)),
+                                ),
+                            ),
+                    )
+                    .when(recent, |d| {
+                        d.child(
+                            div()
+                                .px(tk.px(16.))
+                                .pt(tk.px(8.))
+                                .pb(tk.px(4.))
+                                .text_size(tk.px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child("RECENT"),
+                        )
+                    })
                     .children(empty_text.map(|t| {
                         div()
-                            .p(tk.px(12.))
-                            .text_size(tk.px(13.))
+                            .w_full()
+                            .p(tk.px(24.))
+                            .flex()
+                            .justify_center()
+                            .text_size(tk.px(14.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(t)
                     }))
-                    .when(count > 0, |d| {
+                    .when(count > 0 && !self.searching, |d| {
                         d.child(
-                            uniform_list(
-                                "picker-items",
-                                count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                    range
-                                        .map(|ix| this.render_item(ix, &tk2, cx))
-                                        .collect::<Vec<_>>()
-                                }),
-                            )
-                            .track_scroll(&self.scroll)
-                            .h(tk.px((count.min(12) as f32) * 36.)),
+                            div().w_full().p(tk.px(8.)).child(
+                                uniform_list(
+                                    "picker-items",
+                                    count,
+                                    cx.processor(
+                                        move |this, range: std::ops::Range<usize>, _, cx| {
+                                            range
+                                                .map(|ix| this.render_item(ix, &tk2, cx))
+                                                .collect::<Vec<_>>()
+                                        },
+                                    ),
+                                )
+                                .track_scroll(&self.scroll)
+                                .w_full()
+                                .h(tk.px(list_h)),
+                            ),
                         )
-                    }),
+                    })
+                    // `.footer`: key hints on the secondary card fill.
+                    .child(
+                        div()
+                            .id("picker-footer")
+                            .test_support()
+                            .flex()
+                            .flex_wrap()
+                            .gap(tk.px(16.))
+                            .px(tk.px(16.))
+                            .py(tk.px(10.))
+                            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                            // GPUI clips to rectangles: round with the box.
+                            .rounded_b(tk.px(15.))
+                            .border_t_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                            .child(hint(&["\u{2191}", "\u{2193}"], "Navigate"))
+                            .child(hint(&["Enter"], if commands { "Execute" } else { "Open" }))
+                            .child(hint(&["Esc"], "Close")),
+                    ),
             )
     }
 }

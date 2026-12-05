@@ -20,8 +20,8 @@ use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
-    WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    ScrollDelta, SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -595,9 +595,12 @@ fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
 #[gpui_kit::test]
 fn tabs_open_close_and_reopen(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    assert!(
-        with_window(cx, &fx, |w, _| w.try_find(("tab", 0usize)).is_none()),
-        "single tab hides the strip"
+    // The custom title bar keeps the strip (and its one tab) on Linux and
+    // Windows; macOS draws its native title bar and shows tabs from two.
+    assert_eq!(
+        with_window(cx, &fx, |w, _| w.try_find(("tab", 0usize)).is_some()),
+        !cfg!(target_os = "macos"),
+        "a single tab shows in the custom title bar"
     );
     keys(cx, &fx, "ctrl-t");
     assert_eq!(tab_count(cx, &fx), 2);
@@ -720,13 +723,19 @@ fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn sidebar_home_row_and_bookmarks_navigate(cx: &mut TestAppContext) {
+fn sidebar_system_folders_and_bookmarks_navigate(cx: &mut TestAppContext) {
     let fx = fixture(cx);
+    fs::create_dir(fx.root.join("Downloads")).unwrap();
     select(cx, &fx, "b");
     keys(cx, &fx, "enter");
     with_window(cx, &fx, |w, cx| w.click("side-Bookmarks-0", cx));
     settle(cx, &fx);
-    assert_eq!(path(cx, &fx), s(&fx.root), "Home row");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("Downloads")),
+        "the first row is Downloads: the WebView has no Home row"
+    );
+    run(cx, &fx, CommandId::GoUp);
     // Bookmark alpha through the palette command, then follow the new row.
     select(cx, &fx, "a");
     keys(cx, &fx, "enter");
@@ -828,5 +837,251 @@ fn filter_selection_follows_the_query(cx: &mut TestAppContext) {
     assert!(
         selected(cx, &fx).is_empty(),
         "no match clears the selection"
+    );
+}
+
+// ── Visual polish: bounds ──────────────────────────────────────────────────
+//
+// Headless tests once passed while rows were sized to their content instead
+// of spanning the list (crate CLAUDE.md § Visual polish). These assert the
+// geometry the WebView has: rows span their container, columns line up.
+
+fn find_bounds(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    let id = id.into();
+    with_window(cx, fx, move |w, _| w.find(id).bounds())
+}
+
+/// Texts painted inside the element with id `id`.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
+#[gpui_kit::test]
+fn details_rows_span_the_grid_and_cells_sit_under_their_headers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let grid = find_bounds(cx, &fx, "details-grid");
+    let header = find_bounds(cx, &fx, "details-header");
+    let notes = fx.root.join("notes.txt");
+    let alpha = fx.root.join("alpha");
+    for p in [&notes, &alpha] {
+        let row = find_bounds(cx, &fx, entry_id(p));
+        assert!(
+            near(row.left(), grid.left(), 0.5) && near(row.right(), grid.right(), 0.5),
+            "{p:?} row spans the grid: {row:?} vs {grid:?}"
+        );
+        assert!(near(row.size.height, px(32.), 0.5), "32px rows");
+    }
+    assert!(near(header.left(), grid.left(), 0.5) && near(header.right(), grid.right(), 0.5));
+    // Six uppercase headers, in the WebView's order.
+    assert_eq!(
+        texts_in(cx, &fx, "details-header"),
+        [
+            "NAME",
+            "DATE MODIFIED",
+            "TYPE",
+            "SIZE",
+            "LENGTH",
+            "RESOLUTION"
+        ]
+    );
+    // Header cells abut; each row's date cell starts under its header
+    // (offset only by the row's 3px selection border).
+    let cells: Vec<Bounds<Pixels>> = (0..6)
+        .map(|i| find_bounds(cx, &fx, SharedString::from(format!("col-cell-{i}"))))
+        .collect();
+    for pair in cells.windows(2) {
+        assert!(near(pair[0].right(), pair[1].left(), 0.5), "{pair:?}");
+    }
+    let date = find_bounds(cx, &fx, SharedString::from(format!("date-{}", s(&notes))));
+    assert!(
+        near(date.left(), cells[1].left(), 3.5),
+        "date cell {date:?} under its header {:?}",
+        cells[1]
+    );
+    // Folders show a dash for Size; every row shows one for Resolution.
+    let folder = texts_in(cx, &fx, &entry_id(&alpha));
+    assert_eq!(
+        folder.iter().filter(|t| *t == "\u{2014}").count(),
+        2,
+        "folder size and resolution are dashes: {folder:?}"
+    );
+    let file = texts_in(cx, &fx, &entry_id(&notes));
+    assert!(file.contains(&"5 bytes".to_string()), "{file:?}");
+    assert_eq!(file.last().map(String::as_str), Some("\u{2014}"));
+}
+
+#[gpui_kit::test]
+fn a_narrow_details_view_scrolls_sideways_instead_of_clipping(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let scroller = find_bounds(cx, &fx, "details-scroll");
+    let grid = find_bounds(cx, &fx, "details-grid");
+    assert!(
+        grid.size.width > scroller.size.width,
+        "the 1200px window is narrower than the grid: {grid:?} in {scroller:?}"
+    );
+    let last = SharedString::from("col-cell-5");
+    assert!(find_bounds(cx, &fx, last.clone()).right() > scroller.right());
+    // A vertical wheel must not move the grid sideways.
+    let before = find_bounds(cx, &fx, last.clone()).left();
+    with_window(cx, &fx, |w, cx| {
+        w.scroll(
+            "details-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    assert_eq!(find_bounds(cx, &fx, last.clone()).left(), before);
+    // A horizontal one brings the last column fully into view.
+    with_window(cx, &fx, |w, cx| {
+        w.scroll(
+            "details-scroll",
+            ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let cell = find_bounds(cx, &fx, last);
+    assert!(
+        cell.right() <= scroller.right() + px(0.5) && cell.left() >= scroller.left(),
+        "Resolution {cell:?} is reachable inside {scroller:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn palette_box_rows_and_backdrop_match_the_webview_geometry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let backdrop = find_bounds(cx, &fx, "picker-backdrop");
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    assert!(
+        near(backdrop.size.width, window.width, 0.5)
+            && near(backdrop.size.height, window.height, 0.5),
+        "the backdrop dims the whole window: {backdrop:?}"
+    );
+    let picker = find_bounds(cx, &fx, "picker");
+    assert!(near(picker.size.width, px(600.), 0.5), "{picker:?}");
+    assert!(
+        near(picker.top(), window.height * 0.15, 1.0),
+        "15vh from the top: {picker:?}"
+    );
+    assert!(
+        near(picker.center().x, window.width / 2., 1.0),
+        "centred: {picker:?}"
+    );
+    let rows: Vec<_> = with_window(cx, &fx, |w, _| {
+        (0..6usize)
+            .map_while(|i| w.try_find(("picker-item", i)))
+            .collect()
+    });
+    assert!(rows.len() > 3, "the palette lists commands");
+    let first = rows[0].bounds();
+    // The list has 8px padding inside the box's 1px stroke.
+    assert!(
+        near(first.left(), picker.left() + px(9.), 0.5)
+            && near(first.right(), picker.right() - px(9.), 0.5),
+        "rows span the list: {first:?} in {picker:?}"
+    );
+    for pair in rows.windows(2) {
+        let (a, b) = (pair[0].bounds(), pair[1].bounds());
+        assert_eq!((a.left(), a.size.width), (b.left(), b.size.width));
+    }
+    let footer = texts_in(cx, &fx, "picker-footer");
+    for hint in ["Navigate", "Execute", "Close"] {
+        assert!(footer.iter().any(|t| t == hint), "{hint} in {footer:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let sidebar = find_bounds(cx, &fx, "sidebar");
+    assert!(near(sidebar.size.width, px(240.), 0.5), "{sidebar:?}");
+    let labels = texts_in(cx, &fx, "sidebar");
+    assert!(
+        !labels.iter().any(|t| t == "Home"),
+        "no Home row: {labels:?}"
+    );
+    assert_eq!(labels.first().map(String::as_str), Some("BOOKMARKS"));
+    assert_eq!(labels.get(1).map(String::as_str), Some("Downloads"));
+    let first = find_bounds(cx, &fx, "side-Bookmarks-0");
+    let second = find_bounds(cx, &fx, "side-Bookmarks-1");
+    assert!(
+        near(first.size.height, px(34.), 0.5),
+        "34px rows: {first:?}"
+    );
+    assert_eq!(
+        (first.left(), first.size.width),
+        (second.left(), second.size.width)
+    );
+    // Section padding (4px), list indent (4px) and the 1px right divider.
+    assert!(
+        near(first.left(), sidebar.left() + px(8.), 0.5)
+            && near(first.right(), sidebar.right() - px(5.), 0.5),
+        "rows span the sidebar: {first:?} in {sidebar:?}"
+    );
+    // Visiting a folder lists it under Recent.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    let labels = texts_in(cx, &fx, "sidebar");
+    let recent = labels
+        .iter()
+        .position(|t| t == "RECENT")
+        .expect("Recent section");
+    assert_eq!(labels.get(recent + 1).map(String::as_str), Some("alpha"));
+    // The header's chevron collapses and restores its section.
+    with_window(cx, &fx, |w, cx| w.click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("side-Bookmarks-0")
+        .is_none()));
+    assert!(texts_in(cx, &fx, "sidebar").contains(&"alpha".to_string()));
+    with_window(cx, &fx, |w, cx| w.click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("side-Bookmarks-0")
+        .is_some()));
+}
+
+#[gpui_kit::test]
+fn the_title_bar_holds_the_tab_strip_above_the_navigation(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    if cfg!(target_os = "macos") {
+        return; // the native title bar; tabs appear from two (see above)
+    }
+    let tab = find_bounds(cx, &fx, ("tab", 0usize));
+    let row = find_bounds(cx, &fx, "title-row");
+    assert!(
+        near(row.size.height, px(38.), 0.5),
+        "38px title bar: {row:?}"
+    );
+    assert!(near(tab.size.height, px(30.), 0.5), "30px tabs: {tab:?}");
+    assert!(
+        near(tab.bottom(), row.bottom(), 0.5),
+        "tabs sit on the strip's floor"
+    );
+    let nav = find_bounds(cx, &fx, "sidebar");
+    assert!(
+        nav.top() >= row.bottom(),
+        "content starts below the title bar"
+    );
+    assert!(
+        texts_in(cx, &fx, "title-row")
+            .iter()
+            .any(|t| t == explorer_gpui::domain::paths::basename(&s(&fx.root))),
+        "the tab is titled with its folder"
     );
 }

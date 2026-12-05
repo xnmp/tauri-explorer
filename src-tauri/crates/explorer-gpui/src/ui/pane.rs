@@ -22,11 +22,12 @@ use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
+use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
 use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::fs_ops;
-use crate::model::pane::{InlineEdit, LoadError, LoadRequest, PaneState};
+use crate::model::pane::{vanished_fallback, InlineEdit, LoadError, LoadRequest, PaneState};
 use crate::model::transfer::Outcome;
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
@@ -50,7 +51,20 @@ pub const TILE_MIN_WIDTH: f32 = 84.0;
 pub const TILE_GAP: f32 = 2.0;
 pub const TILE_NAME_BLOCK: f32 = 37.0;
 pub const TILE_PAD_Y: f32 = 6.0;
-const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// Why a listing loads: it decides the vanished-folder fallback and whether
+/// the load covers pending watcher events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoadOrigin {
+    /// A new location the user chose; a missing one shows its error.
+    Navigate,
+    /// Back or Forward.
+    History,
+    /// F5, or a refresh after this shell changed the folder.
+    Reload,
+    /// The watcher cadence's rescan.
+    Watcher,
+}
 
 /// Details columns (`detail-columns.ts`), in the WebView's default set and
 /// order. Length and Resolution have no data source in this shell yet, so
@@ -195,6 +209,10 @@ pub struct PaneView {
     edit_input: Option<(Entity<InputState>, Subscription)>,
     pending_select: Vec<String>,
     load_task: Option<Task<()>>,
+    /// Watcher refresh cadence for the folder it names.
+    cadence: (String, Cadence),
+    /// The scheduled watcher rescan.
+    refresh_timer: Option<Task<()>>,
     /// The rename or create running off the UI thread.
     commit_task: Option<Task<()>>,
     _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
@@ -258,6 +276,8 @@ impl PaneView {
             edit_input: None,
             pending_select: Vec::new(),
             load_task: None,
+            cadence: (String::new(), Cadence::default()),
+            refresh_timer: None,
             commit_task: None,
             _watch: None,
             git: git::PaneGit::default(),
@@ -295,10 +315,23 @@ impl PaneView {
     // ── Loading & watching ─────────────────────────────────────────────────
 
     fn start_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
+        self.load(request, LoadOrigin::Navigate, cx);
+    }
+
+    fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
         // Badges load alongside the listing (every reload, watcher-driven ones
         // included, re-reads them).
         self.refresh_git(cx);
         let LoadRequest { ticket, path } = request;
+        if self.cadence.0 != path {
+            self.cadence = (path.clone(), Cadence::default());
+        }
+        if origin != LoadOrigin::Watcher {
+            // This load sees every change made before it starts.
+            self.cadence.1.covered();
+            self.refresh_timer = None;
+        }
+        let fall_back = origin != LoadOrigin::Navigate;
         let scan_path = path.clone();
         let scan = cx.background_executor().spawn(async move {
             // The tab labels a folder inside a repository by its root
@@ -309,11 +342,26 @@ impl PaneView {
                 .scan_dir(&scan_path, &ScanOptions::default())
                 .map(|(arena, _)| arena)
                 .map_err(load_error);
-            (listing, root)
+            // A refresh or history step to a folder that is gone moves to
+            // its nearest existing ancestor (A:153); a typed path does not.
+            let ancestor = match &listing {
+                Err(_) if fall_back => vanished_fallback(&scan_path),
+                _ => None,
+            };
+            (listing, root, ancestor)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let (result, root) = scan.await;
+            let (result, root, ancestor) = scan.await;
             this.update(cx, |this, cx| {
+                let now = cx.background_executor().now();
+                if let Some(delay) = this.cadence.1.finish(ticket, now) {
+                    this.schedule_refresh(delay, cx);
+                }
+                if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
+                    cx.emit(PaneEvent::Navigated(request.path.clone()));
+                    this.load(request, LoadOrigin::Navigate, cx);
+                    return;
+                }
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
@@ -347,12 +395,14 @@ impl PaneView {
         let Some((guard, mut rx)) = watcher.watch(&native(path)) else {
             return;
         };
+        let watched = path.to_string();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                // Coalesce a burst of events into one rescan.
-                cx.background_executor().timer(WATCH_DEBOUNCE).await;
                 while rx.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| this.watch_event(&watched, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -360,9 +410,39 @@ impl PaneView {
         self._watch = Some((guard, task));
     }
 
+    /// A change in `dir`, as the watcher saw it. The cadence decides when the
+    /// rescan runs (`domain::refresh`); an event for a folder the pane has
+    /// since left is dropped.
+    fn watch_event(&mut self, dir: &str, cx: &mut Context<Self>) {
+        if dir != self.state.path() || self.cadence.0 != dir {
+            return;
+        }
+        let now = cx.background_executor().now();
+        if let Some(delay) = self.cadence.1.request(now) {
+            self.schedule_refresh(delay, cx);
+        }
+    }
+
+    fn schedule_refresh(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(delay);
+        self.refresh_timer = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.refresh_timer = None;
+                if this.cadence.1.ready() {
+                    let request = this.state.reload();
+                    let now = cx.background_executor().now();
+                    this.cadence.1.start(request.ticket, now);
+                    this.load(request, LoadOrigin::Watcher, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let request = self.state.reload();
-        self.start_load(request, cx);
+        self.load(request, LoadOrigin::Reload, cx);
     }
 
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -376,7 +456,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.back() {
             cx.emit(PaneEvent::Navigated(r.path.clone()));
-            self.start_load(r, cx);
+            self.load(r, LoadOrigin::History, cx);
         }
     }
 
@@ -384,7 +464,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
             cx.emit(PaneEvent::Navigated(r.path.clone()));
-            self.start_load(r, cx);
+            self.load(r, LoadOrigin::History, cx);
         }
     }
 

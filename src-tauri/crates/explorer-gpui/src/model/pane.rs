@@ -22,6 +22,23 @@ use crate::model::preview::{PaneSelection, PreviewSubject};
 /// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
 pub const TYPE_AHEAD_RESET: Duration = Duration::from_millis(800);
 
+/// The nearest folder at or above `path` that still exists, unless that is
+/// `path` itself (A:153): where a pane whose folder vanished goes. Reads the
+/// filesystem, so callers run it off the UI thread.
+pub fn vanished_fallback(path: &str) -> Option<String> {
+    if crate::domain::wire::native(path).is_dir() {
+        return None;
+    }
+    let mut current = paths::parent(path);
+    while let Some(dir) = current {
+        if crate::domain::wire::native(&dir).is_dir() {
+            return Some(dir);
+        }
+        current = paths::parent(&dir);
+    }
+    None
+}
+
 /// A scan the view layer must run and report back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadRequest {
@@ -196,6 +213,17 @@ impl PaneState {
         self.filter.clear();
         self.filter_open = false;
         self.type_ahead.clear();
+    }
+
+    /// The current location vanished: move to `ancestor` in place of it
+    /// (no new history step) when scan `ticket` is still the current one.
+    pub fn fall_back(&mut self, ticket: u64, ancestor: &str) -> Option<LoadRequest> {
+        if self.pending.as_ref().map(|p| p.ticket) != Some(ticket) {
+            return None;
+        }
+        self.history.replace_current(ancestor);
+        self.leave_location();
+        Some(self.reload())
     }
 
     /// Applies a finished scan. Returns false for a stale ticket (superseded

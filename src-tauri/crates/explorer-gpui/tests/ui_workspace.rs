@@ -237,6 +237,66 @@ fn watched_folder_refreshes_after_a_debounced_change(cx: &mut TestAppContext) {
     assert_eq!(fx.watcher.changed(&fx.root.join("alpha")), 1);
 }
 
+/// A folder that keeps changing is rescanned at most once per 2 s, not
+/// after every 150 ms burst (`820757a29`; WebView `refresh-manager.ts`).
+#[gpui_kit::test]
+fn a_busy_folder_is_rescanned_at_most_every_two_seconds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("one.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"one.log".to_string()));
+    fs::write(fx.root.join("two.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        !names(cx, &fx).contains(&"two.log".to_string()),
+        "the second burst waits for the minimum interval"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1800));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"two.log".to_string()));
+}
+
+/// The open folder vanishing (deleted from a terminal or the other pane)
+/// moves the pane to its nearest existing ancestor instead of an error
+/// screen (A:153, `ee3342076`, `c00b8fe66`).
+#[gpui_kit::test]
+fn a_deleted_open_folder_falls_back_to_its_nearest_existing_ancestor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let deep = fx.root.join("alpha/deep/deeper");
+    fs::create_dir_all(&deep).unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&deep));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&deep));
+    fs::remove_dir_all(fx.root.join("alpha")).unwrap();
+    fx.watcher.changed(&deep);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(pane(cx, &fx, |st| st.error().is_none()), "no error screen");
+    assert_eq!(names(cx, &fx), ["beta", "notes.txt", "zeta.md"]);
+}
+
+/// Back or Forward to a folder that no longer exists lands on its nearest
+/// existing ancestor (`a49730bbe`).
+#[gpui_kit::test]
+fn history_to_a_deleted_folder_lands_on_its_nearest_ancestor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    fs::remove_dir(fx.root.join("beta")).unwrap();
+    run(cx, &fx, CommandId::GoForward);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(pane(cx, &fx, |st| st.error().is_none()), "no error screen");
+    assert_eq!(names(cx, &fx), ["alpha", "notes.txt", "zeta.md"]);
+}
+
 // ── Selection & keyboard navigation ───────────────────────────────────────
 
 #[gpui_kit::test]

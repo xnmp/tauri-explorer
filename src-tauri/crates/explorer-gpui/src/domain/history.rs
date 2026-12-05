@@ -40,6 +40,15 @@ impl NavHistory {
         self.forward.clear();
     }
 
+    /// Replaces the current location in place (a vanished folder's
+    /// fallback): Back does not return to the folder that is gone.
+    pub fn replace_current(&mut self, path: impl Into<String>) {
+        self.current = path.into();
+        if self.back.last() == Some(&self.current) {
+            self.back.pop();
+        }
+    }
+
     pub fn back(&mut self) -> Option<&str> {
         let target = self.back.pop()?;
         let previous = std::mem::replace(&mut self.current, target);
@@ -84,5 +93,15 @@ mod tests {
         h.push("/c");
         assert!(!h.can_go_forward());
         assert_eq!(h.back(), Some("/a"));
+    }
+
+    #[test]
+    fn replacing_a_vanished_location_does_not_leave_a_dead_back_step() {
+        let mut h = NavHistory::new("/a");
+        h.push("/a/b");
+        h.push("/a/b/c");
+        h.replace_current("/a/b");
+        assert_eq!(h.current(), "/a/b");
+        assert_eq!(h.back(), Some("/a"), "the duplicate step is gone");
     }
 }

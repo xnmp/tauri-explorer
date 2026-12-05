@@ -15,6 +15,7 @@ pub mod naming;
 pub mod navigation;
 pub mod paths;
 pub mod preview;
+pub mod refresh;
 pub mod selection;
 pub mod settings;
 pub mod special_folders;

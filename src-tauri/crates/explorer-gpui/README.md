@@ -89,7 +89,7 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 241 unit + 124 headless UI tests
+cargo test                                   # 265 unit + 143 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -171,3 +171,5 @@ GPUI facts that cost time:
 - `PopupMenu` fixes item height near 28px and uses `theme.radius`, and Shift+F10 opens it at its trigger's bottom-left. The file list therefore draws its own menu: a `deferred(anchored())` child of the pane, holding focus in the `PopupMenu` key context to reuse gpui-component's Up/Down/Enter/Escape bindings, and handling `ShowContextMenu` itself to anchor under the cursor row. `ElementExt::on_prepaint` records that row's bounds. `TextView` has no hook for heading colour. Dialogs draw their backdrop from `theme.overlay`.
 - GPUI has no letter-spacing.
 - Element ids built from tuples (`("picker-item", ix)`) are `NamedInteger`s, so `find_all("picker-item")` does not match them; probe `try_find((name, i))` instead.
+- To prove a handler leaves the UI thread, dispatch in one `update_window` and paint in the next without `run_until_parked`. `Window::dispatch_action` is deferred until its update ends, and `TestAppContext::dispatch_action` (like the `run`/`keys` helpers) parks the executor, which runs background tasks too, so a synchronous and an off-thread handler look the same there.
+- Advance the fake clock with `cx.executor().advance_clock(..)` to pass debounces (`SUGGEST_DEBOUNCE`, `SEARCH_DEBOUNCE`, the refresh cadence); `background_executor().now()` is that clock, so `Instant` arithmetic in the model stays deterministic.

@@ -1390,7 +1390,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).
 
 ## src-tauri/crates/explorer-gpui/ — Native GPUI shell (#2022, ADR 0032; branch `feat/gpui-migration` only). Standalone Cargo workspace (Rust 1.100.0), excluded from the `src-tauri` workspace. README: run, seams, gotchas.
-- `src/main.rs` — binary entry: `explorer-gpui [FOLDER]` → `ui::run`.
+- `src/main.rs` — binary entry: `explorer-gpui [FLAGS] [FOLDER]` (`model::launch::start_path`) → `ui::run`.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
@@ -1407,24 +1407,27 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
 - `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
+- `src/domain/refresh.rs` — `Cadence`: WHEN a watcher rescan of a pane's folder runs (port of `state/refresh-manager.ts`: 150 ms debounce fixed by the first event, 2 s minimum interval, one in flight + one pending, slow-listing backoff to 8 s).
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
 - `src/domain/special_folders.rs` — special-folder kinds ported from `special-folders.ts` (names, hues, GVfs Drive roots, Drive palette), bundled `icons/folder-glyphs/*.svg`, bottom-left badge boxes and the badge SVG fragment.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
 - `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours, and the in-repository tab label (`git_tab_label`, from `gitTabDisplay`).
+- `src/domain/trash_label.rs` — "Recycle Bin" on Windows, "Trash" elsewhere for trash messages (port of `domain/trash-label.ts`, #1919).
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
 - `src/model/git.rs` — ticketed `GitBadges` and `ScmState`, repo scope, blocking badge/SCM loaders and stage/unstage/commit over `explorer-platform` (real-repo unit tests).
 - `src/model/git_graph.rs` — `GraphState`: ticketed snapshot reloads, cursor page appends (stale-cursor reload), selection/detail tickets, keyboard and line moves, layout rebuild, filters; blocking loaders over `explorer-platform::git_history` (real-repo unit tests).
 - `src/model/git_graph_ops.rs` — `GraphOp` (row-menu/palette mutations, WebView toast texts), `run` over `explorer-platform::git_graph_ops`, per-repository session `UndoLedger`.
+- `src/model/launch.rs` — start folder from the command line via the shared `src-tauri/src/launch_args.rs` parser (included with `#[path]` in `model/mod.rs`; flags anywhere, first positional wins).
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
-- `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
+- `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank; `match_history` (recents then frecency, shown before the debounced walk) and `merge`.
 - `src/model/settings_file.rs` — the shared `settings.json`: lenient per-key load, per-key three-way merge on save (WebView keys and concurrent edits survive), refuses unreadable/huge files, atomic write through symlinks, legacy seed.
 - `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
-- `src/model/store.rs` — persisted bookmarks/frecency/keybinding-override JSON store (`gpui-state.json`); reads legacy `settings` for migration only.
+- `src/model/store.rs` — persisted bookmarks/frecency/recent-entries/hidden-system-folder/keybinding-override JSON store (`gpui-state.json`): file actions rank their folder, Recent excludes the trash, `prune` drops vanished paths; reads legacy `settings` for migration only.
 - `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests); `watch_repo` recursive repository watch with `repo_change_is_relevant` (ignores `.git` lock churn).
 - `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
 - `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`) and the debounced config-dir watch that reloads `settings.json`.

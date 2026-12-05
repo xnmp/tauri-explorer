@@ -709,6 +709,7 @@ Planned move journal authority: `src-tauri/src/files/recovery/move_model.rs` own
 
 - Decision and gates: `docs/adr/0032-gpui-native-shell.md`; spec-by-spec parity: `docs/gpui-parity-ledger.md`; run/test/gotchas: `src-tauri/crates/explorer-gpui/README.md`.
 - Pure rules `src-tauri/crates/explorer-gpui/src/domain/{commands,navigation,selection,naming,paths,wire,…}.rs` mirror `src/lib/domain`; command ids and default shortcuts must stay identical to `src/lib/state/commands/*.ts`.
+- Watcher refresh cadence `src-tauri/crates/explorer-gpui/src/domain/refresh.rs` (port of `state/refresh-manager.ts`); trash wording `src/domain/trash_label.rs`; command-line start folder `src/model/launch.rs` (reuses `src-tauri/src/launch_args.rs`).
 - State `src-tauri/crates/explorer-gpui/src/model/{pane,workspace,fs_ops,transfer,store,quick_open,watch}.rs` wraps `explorer-core` `PaneModel`; views `src/ui/{workspace,pane,picker,sidebar,dialogs,menus}.rs`; headless suite `tests/ui_workspace.rs`.
 - Paste/Replace safety rules: `docs/lessons/2022-gpui-paste-replace-safety.md`.
 - Visual polish: spec and punch-list status `docs/gpui-polish-spec.md`; gallery `screenshots/feat/gpui-migration/gallery.html`. Inter and theme mapping `src/ui/theme.rs`, Material icon rasterisation `src/ui/icons.rs` + `src/domain/file_icons.rs`, title bar `src/ui/workspace.rs::render_title_bar` + `src/domain/titlebar.rs`.

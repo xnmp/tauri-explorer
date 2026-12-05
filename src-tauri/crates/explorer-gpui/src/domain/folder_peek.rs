@@ -1,0 +1,904 @@
+//! Folder Peek (#1238): folders expand in place. Pure membership, tree
+//! flattening and gesture policy, ported from `domain/folder-peek.ts`,
+//! `folder-peek-flat.ts`, `folder-peek-memory.ts` and `peek-filter.ts`.
+//!
+//! The expanded set is session-only and per pane. The tree it opens is a
+//! flat list of rows: entries (with depth and parent) and the
+//! Loading/Empty/Error status rows of open peeks, which are never
+//! selectable. Lineage peek (#1431) is not ported.
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use crate::domain::navigation::ViewMode;
+use crate::domain::paths;
+
+/// Remembered expansions per pane (`toggleExpanded`'s cap).
+pub const EXPANDED_CAP: usize = 500;
+/// Open peeks whose folders are watched (`choosePeekWatches`).
+pub const PEEK_WATCH_CAP: usize = 16;
+/// A slow peek listing shows "Loading…" only after this long (#1509).
+pub const LOADING_DELAY: Duration = Duration::from_millis(150);
+/// The caret-less double-click notice repeats at most this often (#1307).
+pub const NOTICE_COOLDOWN: Duration = Duration::from_secs(60);
+/// Levels below a top-level folder the filter searches (#1510).
+pub const FILTER_MAX_DEPTH: usize = 3;
+/// Directory listings one filter scan may read.
+pub const FILTER_MAX_DIRECTORIES: usize = 2_000;
+/// Entries those listings may hold in total.
+pub const FILTER_MAX_ENTRIES: usize = 50_000;
+
+/// Details indent per depth (`--peek-indent`), List per depth.
+pub const DETAILS_INDENT: f32 = 22.0;
+pub const LIST_INDENT: f32 = 16.0;
+
+/// The user's open folders, each with the ordinal of its opening (newer is
+/// larger). Ordinals decide watch priority and eviction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpandedPaths {
+    paths: HashMap<String, u64>,
+    next: u64,
+}
+
+impl ExpandedPaths {
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    pub fn contains(&self, path: &str) -> bool {
+        self.paths.contains_key(path)
+    }
+
+    pub fn ordinal(&self, path: &str) -> Option<u64> {
+        self.paths.get(path).copied()
+    }
+
+    /// Paths in opening order.
+    pub fn paths(&self) -> Vec<String> {
+        let mut all: Vec<(&String, &u64)> = self.paths.iter().collect();
+        all.sort_by_key(|(_, o)| **o);
+        all.into_iter().map(|(p, _)| p.clone()).collect()
+    }
+
+    /// Opens `path`, or closes it when open. Returns whether it is now open.
+    /// Past [`EXPANDED_CAP`] the oldest opening is forgotten.
+    pub fn toggle(&mut self, path: &str) -> bool {
+        if self.paths.remove(path).is_some() {
+            return false;
+        }
+        self.next += 1;
+        self.paths.insert(path.to_string(), self.next);
+        if self.paths.len() > EXPANDED_CAP {
+            if let Some(oldest) = self
+                .paths
+                .iter()
+                .min_by_key(|(_, o)| **o)
+                .map(|(p, _)| p.clone())
+            {
+                self.paths.remove(&oldest);
+            }
+        }
+        true
+    }
+
+    pub fn open(&mut self, path: &str) {
+        if !self.contains(path) {
+            self.toggle(path);
+        }
+    }
+
+    /// Closes every open path at or below any of `roots` (`collapseSubtree`).
+    pub fn collapse_subtree(&mut self, roots: &[String]) {
+        self.paths
+            .retain(|path, _| !roots.iter().any(|root| paths::is_within(path, root)));
+    }
+
+    pub fn clear(&mut self) {
+        self.paths.clear();
+    }
+
+    /// `pruneExpanded`: a complete listing of `parent` proves which of its
+    /// subfolders still exist. An open path below `parent` stays only while
+    /// the child of `parent` on its way is a listed folder.
+    pub fn prune(&mut self, parent: &str, listed_dirs: &HashSet<String>) {
+        if !self
+            .paths
+            .keys()
+            .any(|p| p != parent && paths::is_within(p, parent))
+        {
+            return;
+        }
+        self.paths.retain(|path, _| {
+            if path == parent || !paths::is_within(path, parent) {
+                return true;
+            }
+            let mut child = path.clone();
+            loop {
+                match paths::parent(&child) {
+                    Some(up) if up == parent || up == parent.trim_end_matches('/') => break,
+                    Some(up) if up.len() < child.len() => child = up,
+                    _ => return false,
+                }
+            }
+            listed_dirs.contains(&child)
+        });
+    }
+}
+
+/// Up to `cap` of the `reachable` open folders to watch, most recently
+/// opened first (`choosePeekWatches`).
+pub fn choose_peek_watches(
+    reachable: &[String],
+    expanded: &ExpandedPaths,
+    cap: usize,
+) -> Vec<String> {
+    let mut sorted: Vec<&String> = reachable.iter().collect();
+    sorted.sort_by_key(|p| std::cmp::Reverse(expanded.ordinal(p).unwrap_or(0)));
+    sorted.into_iter().take(cap).cloned().collect()
+}
+
+/// Whether a pane may peek (`peekCapability`): Details and List nest freely;
+/// Tiles panels open top-level folders only (#1241). Off, or a virtual
+/// location such as the Recycle Bin, is "none": no carets, flat entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeekCapability {
+    None,
+    Tree,
+    TopLevel,
+}
+
+pub fn peek_capability(enabled: bool, plain_location: bool, view: ViewMode) -> PeekCapability {
+    if !enabled || !plain_location {
+        return PeekCapability::None;
+    }
+    match view {
+        ViewMode::Details | ViewMode::List => PeekCapability::Tree,
+        ViewMode::Tiles => PeekCapability::TopLevel,
+    }
+}
+
+/// `canPeekAt`: a Tiles panel's subfolder is a leaf, like a file.
+pub fn can_peek_at(capability: PeekCapability, depth: usize) -> bool {
+    match capability {
+        PeekCapability::Tree => true,
+        PeekCapability::TopLevel => depth == 0,
+        PeekCapability::None => false,
+    }
+}
+
+/// A folder row's pointer policy (`rowClickOwnsPeek`): with carets hidden a
+/// plain click toggles its peek, so a double-click (two toggles) does not
+/// also navigate; Open (Enter) is the way in (#1298).
+pub fn row_click_owns_peek(carets_shown: bool, is_dir: bool, eligible: bool) -> bool {
+    !carets_shown && is_dir && eligible
+}
+
+/// `shouldToggleOnRowClick`: modifier clicks and drag ends stay selection
+/// gestures.
+pub fn should_toggle_on_row_click(
+    carets_shown: bool,
+    is_dir: bool,
+    eligible: bool,
+    any_modifier: bool,
+    was_drag: bool,
+) -> bool {
+    row_click_owns_peek(carets_shown, is_dir, eligible) && !was_drag && !any_modifier
+}
+
+/// The toast a refused folder double-click shows; `open_shortcut` is the
+/// Open command's current binding, `None` when unbound.
+pub fn caretless_double_click_notice(open_shortcut: Option<&str>) -> String {
+    let how = match open_shortcut {
+        Some(key) => format!("Use {key}"),
+        None => "Use Open in the context menu".to_string(),
+    };
+    format!("Double-click is disabled while peek carets are off. {how} to navigate into folders.")
+}
+
+/// Window-wide rate limit for the caret-less notice: suppressed gestures do
+/// not postpone the next reminder (#1307).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoticeCooldown {
+    last: Option<Instant>,
+}
+
+impl NoticeCooldown {
+    /// Whether to show the notice now; records the showing.
+    pub fn admit(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) < NOTICE_COOLDOWN)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+/// What Peek into Folder toggles (`resolvePeekCommandTarget`): the cursor's
+/// folder when it can peek, else the peek holding the cursor (closing it).
+pub fn resolve_peek_command_target(
+    capability: PeekCapability,
+    cursor: Option<&TreePlace>,
+) -> Option<String> {
+    let place = cursor?;
+    if capability == PeekCapability::None {
+        return None;
+    }
+    if place.is_dir && can_peek_at(capability, place.depth) {
+        return Some(place.path.clone());
+    }
+    (place.depth > 0).then(|| place.parent.clone())
+}
+
+/// The peek Escape closes (`resolvePeekEscape`): the one holding the cursor.
+pub fn resolve_peek_escape(cursor: Option<&TreePlace>) -> Option<String> {
+    let place = cursor?;
+    (place.depth > 0).then(|| place.parent.clone())
+}
+
+/// An entry's place in the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePlace {
+    pub path: String,
+    pub parent: String,
+    pub depth: usize,
+    pub is_dir: bool,
+}
+
+/// Operation roots of a selection: a path inside another selected folder is
+/// covered by it (a drag of a folder and its peeked child moves the folder).
+pub fn operation_roots(selected: &[String]) -> Vec<String> {
+    selected
+        .iter()
+        .filter(|path| {
+            !selected
+                .iter()
+                .any(|other| other != *path && paths::is_within(path, other))
+        })
+        .cloned()
+        .collect()
+}
+
+/// One child of a folder level, already projected (sorted, hidden rule).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Child<I> {
+    pub item: I,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// A peek folder's listing as the tree sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Level<I> {
+    Loaded(Vec<Child<I>>),
+    /// Requested; `show` once [`LOADING_DELAY`] has passed.
+    Loading {
+        show: bool,
+    },
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeekRow<I> {
+    Entry {
+        item: I,
+        path: String,
+        parent: String,
+        is_dir: bool,
+        depth: usize,
+        /// An open folder (its peek's rows follow).
+        expanded: bool,
+        entry: usize,
+    },
+    /// Loading / Empty / Error / No matching items: not selectable.
+    State {
+        parent: String,
+        depth: usize,
+        message: String,
+    },
+}
+
+impl<I> PeekRow<I> {
+    pub fn depth(&self) -> usize {
+        match self {
+            PeekRow::Entry { depth, .. } | PeekRow::State { depth, .. } => *depth,
+        }
+    }
+}
+
+/// An open folder's rows: `[start_row, end_row)` follow its own row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeekGroup {
+    pub path: String,
+    pub depth: usize,
+    pub start_row: usize,
+    pub end_row: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeekRows<I> {
+    pub rows: Vec<PeekRow<I>>,
+    /// Entry index → row index.
+    pub entry_rows: Vec<usize>,
+    pub groups: Vec<PeekGroup>,
+    /// Open folders whose peeks are reachable (listed and loaded or loading).
+    pub open: Vec<String>,
+}
+
+impl<I> PeekRows<I> {
+    pub fn entry_count(&self) -> usize {
+        self.entry_rows.len()
+    }
+}
+
+/// `flattenPeekEntries` + `buildPeekRows`: the root's children, with every
+/// reachable open folder's level inserted after it. `level` answers a
+/// folder's projected listing (`None`: not requested yet). `filtered`: the
+/// pane filter is on, so a childless peek reads "No matching items" (#1510).
+pub fn flatten<I: Clone>(
+    root: &str,
+    root_children: Vec<Child<I>>,
+    expanded: &ExpandedPaths,
+    capability: PeekCapability,
+    filtered: bool,
+    mut level: impl FnMut(&str) -> Option<Level<I>>,
+) -> PeekRows<I> {
+    let mut rows: Vec<PeekRow<I>> = Vec::with_capacity(root_children.len());
+    let mut entry_rows = Vec::with_capacity(root_children.len());
+    let mut groups: Vec<PeekGroup> = Vec::new();
+    let mut open = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    // Each frame: the remaining children of one level, its parent and depth,
+    // and the group it fills (index into `groups`).
+    struct Frame<I> {
+        children: std::vec::IntoIter<Child<I>>,
+        parent: String,
+        depth: usize,
+        group: Option<usize>,
+    }
+    let mut stack = vec![Frame {
+        children: root_children.into_iter(),
+        parent: root.to_string(),
+        depth: 0,
+        group: None,
+    }];
+    while let Some(frame) = stack.last_mut() {
+        let Some(child) = frame.children.next() else {
+            let done = stack.pop().expect("non-empty");
+            if let Some(g) = done.group {
+                groups[g].end_row = rows.len();
+            }
+            continue;
+        };
+        if !seen.insert(child.path.clone()) {
+            continue;
+        }
+        let depth = frame.depth;
+        let parent = frame.parent.clone();
+        let peekable =
+            child.is_dir && can_peek_at(capability, depth) && expanded.contains(&child.path);
+        entry_rows.push(rows.len());
+        rows.push(PeekRow::Entry {
+            item: child.item,
+            path: child.path.clone(),
+            parent,
+            is_dir: child.is_dir,
+            depth,
+            expanded: peekable,
+            entry: entry_rows.len() - 1,
+        });
+        if !peekable {
+            continue;
+        }
+        open.push(child.path.clone());
+        let group = groups.len();
+        groups.push(PeekGroup {
+            path: child.path.clone(),
+            depth,
+            start_row: rows.len(),
+            end_row: rows.len(),
+        });
+        let state = |message: String| PeekRow::State {
+            parent: child.path.clone(),
+            depth: depth + 1,
+            message,
+        };
+        match level(&child.path) {
+            None | Some(Level::Loading { show: false }) => groups[group].end_row = rows.len(),
+            Some(Level::Loading { show: true }) => {
+                rows.push(state("Loading\u{2026}".into()));
+                groups[group].end_row = rows.len();
+            }
+            Some(Level::Error(e)) => {
+                rows.push(state(format!("Can't open folder: {e}")));
+                groups[group].end_row = rows.len();
+            }
+            Some(Level::Loaded(children)) if children.is_empty() => {
+                rows.push(state(
+                    if filtered {
+                        "No matching items"
+                    } else {
+                        "Empty folder"
+                    }
+                    .into(),
+                ));
+                groups[group].end_row = rows.len();
+            }
+            Some(Level::Loaded(children)) => stack.push(Frame {
+                children: children.into_iter(),
+                parent: child.path.clone(),
+                depth: depth + 1,
+                group: Some(group),
+            }),
+        }
+    }
+    PeekRows {
+        rows,
+        entry_rows,
+        groups,
+        open,
+    }
+}
+
+/// The guides crossing row `row` (`PeekGuides.svelte`): every open group of
+/// depth `d` whose rows include it draws a line at `d`.
+pub fn guides_at(groups: &[PeekGroup], row: usize) -> Vec<usize> {
+    groups
+        .iter()
+        .filter(|g| g.start_row <= row && row < g.end_row)
+        .map(|g| g.depth)
+        .collect()
+}
+
+/// One directory entry as the filter scan reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanEntry {
+    pub path: String,
+    pub name_lower: String,
+    pub is_dir: bool,
+    pub hidden: bool,
+}
+
+/// `peekFilterKeeps`: folders with a name match at most `max_depth` levels
+/// below a top-level folder (each nested folder one level fewer). Unknown
+/// listings prove nothing. `listing` answers the scan's cache.
+pub fn filter_keeps<'a>(
+    top: impl IntoIterator<Item = (&'a str, bool)>,
+    listing: &dyn Fn(&str) -> Option<&'a [ScanEntry]>,
+    query: &str,
+    show_hidden: bool,
+    max_depth: usize,
+) -> HashSet<String> {
+    let needle = query.trim().to_lowercase();
+    let mut keeps = HashSet::new();
+    if needle.is_empty() {
+        return keeps;
+    }
+    let mut visited = HashSet::new();
+    fn reaches<'a>(
+        dir: &str,
+        budget: usize,
+        needle: &str,
+        show_hidden: bool,
+        listing: &dyn Fn(&str) -> Option<&'a [ScanEntry]>,
+        keeps: &mut HashSet<String>,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if budget == 0 || !visited.insert(dir.to_string()) {
+            return false;
+        }
+        let Some(children) = listing(dir) else {
+            return false;
+        };
+        let mut found = false;
+        for child in children.iter().filter(|c| show_hidden || !c.hidden) {
+            if child.name_lower.contains(needle) {
+                found = true;
+            }
+            if child.is_dir
+                && reaches(
+                    &child.path,
+                    budget - 1,
+                    needle,
+                    show_hidden,
+                    listing,
+                    keeps,
+                    visited,
+                )
+            {
+                keeps.insert(child.path.clone());
+                found = true;
+            }
+        }
+        found
+    }
+    for (path, is_dir) in top {
+        if is_dir
+            && reaches(
+                path,
+                max_depth,
+                &needle,
+                show_hidden,
+                listing,
+                &mut keeps,
+                &mut visited,
+            )
+        {
+            keeps.insert(path.to_string());
+        }
+    }
+    keeps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn child(path: &str, is_dir: bool) -> Child<()> {
+        Child {
+            item: (),
+            path: path.into(),
+            is_dir,
+        }
+    }
+
+    fn entry_paths(rows: &PeekRows<()>) -> Vec<String> {
+        rows.rows
+            .iter()
+            .map(|r| match r {
+                PeekRow::Entry { path, depth, .. } => format!("{depth}:{path}"),
+                PeekRow::State { message, depth, .. } => format!("{depth}:[{message}]"),
+            })
+            .collect()
+    }
+
+    fn tree(
+        expanded: &ExpandedPaths,
+        capability: PeekCapability,
+        listings: &HashMap<&str, Level<()>>,
+    ) -> PeekRows<()> {
+        flatten(
+            "/r",
+            vec![
+                child("/r/a", true),
+                child("/r/b", true),
+                child("/r/z.txt", false),
+            ],
+            expanded,
+            capability,
+            false,
+            |p| listings.get(p).cloned(),
+        )
+    }
+
+    #[test]
+    fn toggling_opens_and_closes_and_evicts_the_oldest_past_the_cap() {
+        let mut e = ExpandedPaths::default();
+        assert!(e.toggle("/a"));
+        assert!(!e.toggle("/a"));
+        assert!(e.is_empty());
+        for i in 0..=EXPANDED_CAP {
+            e.toggle(&format!("/d{i}"));
+        }
+        assert_eq!(e.len(), EXPANDED_CAP);
+        assert!(!e.contains("/d0"), "the oldest opening is forgotten");
+        assert!(e.contains(&format!("/d{EXPANDED_CAP}")));
+    }
+
+    #[test]
+    fn collapse_subtree_closes_descendants_only() {
+        let mut e = ExpandedPaths::default();
+        for p in ["/r/a", "/r/a/n", "/r/ab", "/r/b"] {
+            e.toggle(p);
+        }
+        e.collapse_subtree(&["/r/a".into()]);
+        assert_eq!(
+            e.paths(),
+            ["/r/ab", "/r/b"],
+            "siblings sharing a prefix stay"
+        );
+    }
+
+    #[test]
+    fn prune_forgets_branches_whose_folder_left_the_listing() {
+        let mut e = ExpandedPaths::default();
+        for p in ["/r/a", "/r/a/n", "/r/b", "/other/x"] {
+            e.toggle(p);
+        }
+        // `a` was renamed: the listing of /r now has b only.
+        e.prune("/r", &HashSet::from(["/r/b".to_string()]));
+        assert_eq!(e.paths(), ["/r/b", "/other/x"]);
+        // A listing of /r/b says nothing about /r/b itself.
+        e.prune("/r/b", &HashSet::new());
+        assert!(e.contains("/r/b"));
+    }
+
+    #[test]
+    fn flatten_nests_open_levels_with_status_rows_and_groups() {
+        let mut e = ExpandedPaths::default();
+        e.toggle("/r/a");
+        e.toggle("/r/a/n");
+        e.toggle("/r/b");
+        let listings = HashMap::from([
+            (
+                "/r/a",
+                Level::Loaded(vec![child("/r/a/n", true), child("/r/a/f.txt", false)]),
+            ),
+            ("/r/a/n", Level::Loaded(vec![])),
+            ("/r/b", Level::Error("Permission denied".into())),
+        ]);
+        let rows = tree(&e, PeekCapability::Tree, &listings);
+        assert_eq!(
+            entry_paths(&rows),
+            [
+                "0:/r/a",
+                "1:/r/a/n",
+                "2:[Empty folder]",
+                "1:/r/a/f.txt",
+                "0:/r/b",
+                "1:[Can't open folder: Permission denied]",
+                "0:/r/z.txt"
+            ]
+        );
+        assert_eq!(rows.entry_count(), 5, "status rows are not entries");
+        assert_eq!(rows.entry_rows, [0, 1, 3, 4, 6]);
+        assert_eq!(
+            rows.groups,
+            [
+                PeekGroup {
+                    path: "/r/a".into(),
+                    depth: 0,
+                    start_row: 1,
+                    end_row: 4
+                },
+                PeekGroup {
+                    path: "/r/a/n".into(),
+                    depth: 1,
+                    start_row: 2,
+                    end_row: 3
+                },
+                PeekGroup {
+                    path: "/r/b".into(),
+                    depth: 0,
+                    start_row: 5,
+                    end_row: 6
+                },
+            ]
+        );
+        assert_eq!(guides_at(&rows.groups, 2), [0, 1]);
+        assert_eq!(rows.open, ["/r/a", "/r/a/n", "/r/b"]);
+    }
+
+    #[test]
+    fn loading_shows_only_after_the_delay_and_tiles_peek_only_the_top_level() {
+        let mut e = ExpandedPaths::default();
+        e.toggle("/r/a");
+        e.toggle("/r/a/n");
+        let quiet = HashMap::from([("/r/a", Level::Loading { show: false })]);
+        assert_eq!(
+            entry_paths(&tree(&e, PeekCapability::Tree, &quiet)),
+            ["0:/r/a", "0:/r/b", "0:/r/z.txt"]
+        );
+        let slow = HashMap::from([("/r/a", Level::Loading { show: true })]);
+        assert_eq!(
+            entry_paths(&tree(&e, PeekCapability::Tree, &slow))[1],
+            "1:[Loading\u{2026}]"
+        );
+        let loaded = HashMap::from([
+            ("/r/a", Level::Loaded(vec![child("/r/a/n", true)])),
+            ("/r/a/n", Level::Loaded(vec![child("/r/a/n/x", false)])),
+        ]);
+        assert_eq!(
+            entry_paths(&tree(&e, PeekCapability::TopLevel, &loaded)),
+            ["0:/r/a", "1:/r/a/n", "0:/r/b", "0:/r/z.txt"],
+            "a panel's subfolder is a leaf"
+        );
+        assert_eq!(
+            entry_paths(&tree(&e, PeekCapability::None, &loaded)).len(),
+            3,
+            "no capability, no peeks"
+        );
+    }
+
+    #[test]
+    fn filtered_empty_peek_reads_no_matching_items() {
+        let mut e = ExpandedPaths::default();
+        e.toggle("/r/a");
+        let rows = flatten(
+            "/r",
+            vec![child("/r/a", true)],
+            &e,
+            PeekCapability::Tree,
+            true,
+            |_| Some(Level::Loaded(vec![])),
+        );
+        assert_eq!(entry_paths(&rows), ["0:/r/a", "1:[No matching items]"]);
+    }
+
+    #[test]
+    fn click_policy_and_notice() {
+        assert!(should_toggle_on_row_click(false, true, true, false, false));
+        assert!(
+            !should_toggle_on_row_click(true, true, true, false, false),
+            "carets own toggling"
+        );
+        assert!(
+            !should_toggle_on_row_click(false, false, true, false, false),
+            "files never expand"
+        );
+        assert!(
+            !should_toggle_on_row_click(false, true, true, true, false),
+            "modifier clicks select"
+        );
+        assert!(
+            !should_toggle_on_row_click(false, true, false, false, false),
+            "ineligible pane"
+        );
+        assert!(
+            !should_toggle_on_row_click(false, true, true, false, true),
+            "a drag end"
+        );
+        assert_eq!(
+            caretless_double_click_notice(Some("Enter")),
+            "Double-click is disabled while peek carets are off. Use Enter to navigate into folders."
+        );
+        assert!(caretless_double_click_notice(None).contains("Use Open in the context menu"));
+        let mut cooldown = NoticeCooldown::default();
+        let t = Instant::now();
+        assert!(cooldown.admit(t));
+        assert!(!cooldown.admit(t + Duration::from_secs(59)));
+        assert!(
+            !cooldown.admit(t + Duration::from_secs(59)),
+            "suppressed gestures do not postpone"
+        );
+        assert!(cooldown.admit(t + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn capability_and_command_targets() {
+        assert_eq!(
+            peek_capability(false, true, ViewMode::Details),
+            PeekCapability::None
+        );
+        assert_eq!(
+            peek_capability(true, false, ViewMode::Details),
+            PeekCapability::None
+        );
+        assert_eq!(
+            peek_capability(true, true, ViewMode::List),
+            PeekCapability::Tree
+        );
+        assert_eq!(
+            peek_capability(true, true, ViewMode::Tiles),
+            PeekCapability::TopLevel
+        );
+        let folder = TreePlace {
+            path: "/r/a".into(),
+            parent: "/r".into(),
+            depth: 0,
+            is_dir: true,
+        };
+        let child = TreePlace {
+            path: "/r/a/f".into(),
+            parent: "/r/a".into(),
+            depth: 1,
+            is_dir: false,
+        };
+        let nested_dir = TreePlace {
+            path: "/r/a/n".into(),
+            parent: "/r/a".into(),
+            depth: 1,
+            is_dir: true,
+        };
+        let root_file = TreePlace {
+            path: "/r/z".into(),
+            parent: "/r".into(),
+            depth: 0,
+            is_dir: false,
+        };
+        let target = |c, p| resolve_peek_command_target(c, Some(p));
+        assert_eq!(
+            target(PeekCapability::Tree, &folder).as_deref(),
+            Some("/r/a")
+        );
+        assert_eq!(
+            target(PeekCapability::Tree, &child).as_deref(),
+            Some("/r/a")
+        );
+        assert_eq!(
+            target(PeekCapability::Tree, &nested_dir).as_deref(),
+            Some("/r/a/n")
+        );
+        assert_eq!(
+            target(PeekCapability::TopLevel, &nested_dir).as_deref(),
+            Some("/r/a")
+        );
+        assert_eq!(target(PeekCapability::Tree, &root_file), None);
+        assert_eq!(target(PeekCapability::None, &folder), None);
+        assert_eq!(resolve_peek_escape(Some(&child)).as_deref(), Some("/r/a"));
+        assert_eq!(resolve_peek_escape(Some(&folder)), None);
+        assert_eq!(resolve_peek_escape(None), None);
+    }
+
+    #[test]
+    fn covered_children_reduce_to_their_folder() {
+        let roots = operation_roots(&["/r/a".into(), "/r/a/f".into(), "/r/ab".into()]);
+        assert_eq!(roots, ["/r/a", "/r/ab"]);
+    }
+
+    #[test]
+    fn watches_prefer_the_newest_openings() {
+        let mut e = ExpandedPaths::default();
+        for p in ["/a", "/b", "/c"] {
+            e.toggle(p);
+        }
+        let reachable: Vec<String> = ["/a", "/b", "/c"].map(String::from).to_vec();
+        assert_eq!(choose_peek_watches(&reachable, &e, 2), ["/c", "/b"]);
+    }
+
+    #[test]
+    fn filter_keeps_folders_on_the_path_to_a_bounded_match() {
+        let entry = |path: &str, is_dir: bool| ScanEntry {
+            path: path.into(),
+            name_lower: paths::basename(path).to_lowercase(),
+            is_dir,
+            hidden: paths::basename(path).starts_with('.'),
+        };
+        let listings: HashMap<&str, Vec<ScanEntry>> = HashMap::from([
+            (
+                "/r/src",
+                vec![
+                    entry("/r/src/components", true),
+                    entry("/r/src/App.tsx", false),
+                ],
+            ),
+            (
+                "/r/src/components",
+                vec![
+                    entry("/r/src/components/Modal", true),
+                    entry("/r/src/components/Button", true),
+                ],
+            ),
+            (
+                "/r/src/components/Modal",
+                vec![entry("/r/src/components/Modal/Modal.tsx", false)],
+            ),
+            ("/r/src/components/Button", vec![]),
+            ("/r/deep", vec![entry("/r/deep/a", true)]),
+            ("/r/deep/a", vec![entry("/r/deep/a/b", true)]),
+            ("/r/deep/a/b", vec![entry("/r/deep/a/b/c", true)]),
+            ("/r/deep/a/b/c", vec![entry("/r/deep/a/b/c/modal", false)]),
+            ("/r/hid", vec![entry("/r/hid/.modal", false)]),
+        ]);
+        let lookup = |p: &str| listings.get(p).map(Vec::as_slice);
+        let keeps = filter_keeps(
+            [
+                ("/r/src", true),
+                ("/r/deep", true),
+                ("/r/hid", true),
+                ("/r/x.txt", false),
+            ],
+            &lookup,
+            "Modal",
+            false,
+            FILTER_MAX_DEPTH,
+        );
+        let mut sorted: Vec<_> = keeps.into_iter().collect();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            ["/r/src", "/r/src/components", "/r/src/components/Modal"]
+        );
+        let deeper = filter_keeps([("/r/deep", true)], &lookup, "modal", false, 4);
+        assert!(deeper.contains("/r/deep"), "within a larger budget");
+        let hidden = filter_keeps([("/r/hid", true)], &lookup, "modal", true, 3);
+        assert!(hidden.contains("/r/hid"), "hidden matches count when shown");
+        assert!(filter_keeps([("/r/src", true)], &lookup, "  ", false, 3).is_empty());
+    }
+}

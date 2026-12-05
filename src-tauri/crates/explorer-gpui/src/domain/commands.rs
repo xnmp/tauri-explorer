@@ -45,6 +45,11 @@ pub enum CommandId {
     TogglePreviewInfo,
     ToggleGitStatus,
     ToggleScmPanel,
+    // Folder Peek
+    PeekFolder,
+    CollapseAllPeeks,
+    ToggleFolderPeek,
+    ToggleFolderPeekCarets,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -384,6 +389,38 @@ pub const COMMANDS: &[CommandSpec] = &[
         ToggleGitStatus,
         "view.toggleGitStatus",
         "Toggle Git Status Indicators",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PeekFolder,
+        "view.peekFolder",
+        "Peek into Folder",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        CollapseAllPeeks,
+        "view.collapseAllPeeks",
+        "Collapse All Peeks",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleFolderPeek,
+        "view.toggleFolderPeek",
+        "Toggle Folder Peek",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleFolderPeekCarets,
+        "view.toggleFolderPeekCarets",
+        "Toggle Folder Peek Carets",
         View,
         None,
         []
@@ -753,6 +790,10 @@ pub struct Availability {
     /// The address bar is hidden (`showAddressBar` off), so Ctrl+L has no
     /// field to focus.
     pub address_bar_hidden: bool,
+    /// The active pane can peek (Folder Peek on, a plain folder).
+    pub peek_enabled: bool,
+    /// The active pane's cursor has a folder to peek or a peek to close.
+    pub peek_target: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -767,6 +808,10 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.git_graph_enabled
     } else if id == CommandId::FocusAddressBar {
         !ctx.address_bar_hidden
+    } else if id == CommandId::PeekFolder {
+        ctx.peek_target
+    } else if id == CommandId::CollapseAllPeeks {
+        ctx.peek_enabled
     } else {
         true
     }

@@ -176,6 +176,17 @@ impl Selection {
         self.selected.clear();
     }
 
+    /// Moves the keyboard cursor (and range anchor) without selecting.
+    pub fn set_cursor(&mut self, path: String) {
+        self.anchor = Some(path.clone());
+        self.cursor = Some(path);
+    }
+
+    /// Replaces the selected set, keeping cursor and anchor (Ctrl+A).
+    pub fn set_selected(&mut self, paths: impl IntoIterator<Item = String>) {
+        self.selected = paths.into_iter().collect();
+    }
+
     /// Drop selected paths that are no longer listed (deleted, filtered out).
     pub fn retain_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
         self.selected.retain(|p| rows.index_of(p).is_some());

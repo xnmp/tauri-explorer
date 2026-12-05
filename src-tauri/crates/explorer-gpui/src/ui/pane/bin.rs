@@ -92,6 +92,15 @@ impl PaneView {
 
     /// Lists the bin again when something changed the trash.
     pub(super) fn on_app_state(&mut self, cx: &mut Context<Self>) {
+        // The Folder Peek setting applies live (#1238).
+        let classic = !AppState::get(cx).settings.folder_peek;
+        if self.wanted_capability(cx) != self.state.capability()
+            || classic != self.peek.classic_columns.is_some()
+        {
+            self.sync_peek(cx);
+            self.reveal_cursor();
+            cx.notify();
+        }
         let revision = AppState::get(cx).trash_revision;
         if revision != self.bin_revision {
             self.bin_revision = revision;

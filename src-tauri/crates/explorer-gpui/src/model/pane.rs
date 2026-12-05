@@ -11,12 +11,14 @@ use explorer_core::{
     DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
 };
 
+use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::selection::{Selection, VisibleRows};
 use crate::domain::status::KindCounts;
+use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
 use crate::model::preview::{PaneSelection, PreviewSubject};
 
 /// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
@@ -105,6 +107,14 @@ pub struct PaneState {
     pub edit: Option<InlineEdit>,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
+    /// Folder Peek: the expanded set, peek listings and their memory.
+    pub peek: PeekSession,
+    capability: PeekCapability,
+    /// The projected tree while a peek is open or the filter is on, else
+    /// `None` (the flat listing is the tree).
+    tree: Option<Tree>,
+    /// The clock the last peek update saw (decides "Loading…").
+    peek_now: Instant,
 }
 
 impl PaneState {
@@ -125,6 +135,10 @@ impl PaneState {
             edit: None,
             type_ahead: String::new(),
             type_ahead_at: None,
+            peek: PeekSession::default(),
+            capability: PeekCapability::None,
+            tree: None,
+            peek_now: Instant::now(),
         }
     }
 
@@ -213,6 +227,11 @@ impl PaneState {
         self.filter.clear();
         self.filter_open = false;
         self.type_ahead.clear();
+        // Expansions outlive navigation (paths are absolute); their listings
+        // are re-read on return.
+        self.peek.drop_filter_scan();
+        self.peek.mark_all_stale();
+        self.tree = None;
     }
 
     /// The current location vanished: move to `ancestor` in place of it
@@ -239,6 +258,7 @@ impl PaneState {
                 self.error = Some(e);
                 self.listing = None;
                 self.positions.clear();
+                self.tree = None;
             }
             Ok(arena) => {
                 if arena.dir_path_wire() != request.path {
@@ -264,9 +284,11 @@ impl PaneState {
                         self.filter.clone(),
                     ));
                 }
-                let mut selection = std::mem::take(&mut self.selection);
-                selection.retain_listed(&RowsView(self));
-                self.selection = selection;
+                if let Some(listing) = &self.listing {
+                    let arena = Arc::clone(listing.arena());
+                    self.peek.prune_root(&request.path, &arena);
+                }
+                self.rebuild_tree();
             }
         }
         true
@@ -357,11 +379,227 @@ impl PaneState {
         if let Some(listing) = &mut self.listing {
             if listing.update_view(sort, hidden, filter) {
                 self.rebuild_positions();
-                let mut selection = std::mem::take(&mut self.selection);
-                selection.retain_listed(&RowsView(self));
-                self.selection = selection;
+                self.rebuild_tree();
             }
         }
+    }
+
+    // ── Folder Peek ───────────────────────────────────────────────────────
+
+    pub fn capability(&self) -> PeekCapability {
+        self.capability
+    }
+
+    /// The setting, the view or the location changed what may peek.
+    pub fn set_capability(&mut self, capability: PeekCapability) {
+        if self.capability != capability {
+            self.capability = capability;
+            self.rebuild_tree();
+        }
+    }
+
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree.as_ref()
+    }
+
+    /// Re-projects the peek tree and drops selected rows it no longer
+    /// shows. Remembered membership survives a capability of "none".
+    fn rebuild_tree(&mut self) {
+        let active = self.capability != PeekCapability::None
+            && (!self.peek.expanded.is_empty() || !self.filter.trim().is_empty());
+        self.tree = match (&self.listing, active) {
+            (Some(listing), true) if listing.path_wire() == self.path() => Some(peek::build_tree(
+                listing,
+                &self.peek,
+                self.capability,
+                self.sort(),
+                self.show_hidden,
+                &self.filter,
+                self.peek_now,
+            )),
+            _ => None,
+        };
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain_listed(&RowsView(self));
+        self.selection = selection;
+    }
+
+    /// Opens or closes the peek of `path`. Closing moves a cursor inside it
+    /// to the folder (#1365's header keeps focus). Returns whether it opened.
+    pub fn toggle_peek(&mut self, path: &str) -> bool {
+        if self.capability == PeekCapability::None {
+            return false;
+        }
+        let open = self.peek.toggle(path);
+        self.rebuild_tree();
+        if !open
+            && self
+                .selection
+                .cursor()
+                .is_some_and(|c| c != path && paths::is_within(c, path))
+        {
+            self.selection.set_cursor(path.to_string());
+        }
+        open
+    }
+
+    pub fn collapse_all_peeks(&mut self) {
+        let cursor_top = self
+            .selection
+            .cursor()
+            .and_then(|c| self.place_of(c))
+            .and_then(|place| self.top_level_ancestor(&place.path));
+        self.peek.collapse_all();
+        self.rebuild_tree();
+        if let Some(top) = cursor_top {
+            self.selection.set_cursor(top);
+        }
+    }
+
+    fn top_level_ancestor(&self, path: &str) -> Option<String> {
+        let root = self.path();
+        let mut current = path.to_string();
+        loop {
+            let parent = paths::parent(&current)?;
+            if parent == root {
+                return Some(current);
+            }
+            current = parent;
+        }
+    }
+
+    /// Advances the peek clock (a "Loading…" row appears once its delay
+    /// passes).
+    pub fn peek_tick(&mut self, now: Instant) {
+        self.peek_now = now;
+        if self.tree.is_some() {
+            self.rebuild_tree();
+        }
+    }
+
+    /// Scans to start for reachable open folders.
+    pub fn peek_loads(&mut self, now: Instant) -> Vec<PeekLoad> {
+        self.peek_now = now;
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        let loads = self.peek.loads(&reachable, now);
+        if !loads.is_empty() {
+            self.rebuild_tree();
+        }
+        loads
+    }
+
+    pub fn apply_peek_load(
+        &mut self,
+        ticket: u64,
+        path: &str,
+        result: Result<DirArena, String>,
+    ) -> bool {
+        if !self.peek.apply_load(ticket, path, result) {
+            return false;
+        }
+        self.rebuild_tree();
+        true
+    }
+
+    pub fn apply_filter_scan(
+        &mut self,
+        ticket: u64,
+        listings: HashMap<String, Vec<folder_peek::ScanEntry>>,
+    ) -> bool {
+        if !self.peek.apply_filter_scan(ticket, listings) {
+            return false;
+        }
+        self.rebuild_tree();
+        true
+    }
+
+    /// Open folders to watch, newest first, at most [`folder_peek::PEEK_WATCH_CAP`].
+    pub fn peek_watch_targets(&self) -> Vec<String> {
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        folder_peek::choose_peek_watches(
+            &reachable,
+            &self.peek.expanded,
+            folder_peek::PEEK_WATCH_CAP,
+        )
+    }
+
+    /// An entry's tree place (depth 0 under the pane's folder when flat).
+    pub fn place_of(&self, path: &str) -> Option<TreePlace> {
+        let pos = self.position_of(path)?;
+        self.place(pos)
+    }
+
+    pub fn place(&self, pos: usize) -> Option<TreePlace> {
+        match &self.tree {
+            Some(tree) => match tree.entry_row(pos)? {
+                PeekRow::Entry {
+                    path,
+                    parent,
+                    depth,
+                    is_dir,
+                    ..
+                } => Some(TreePlace {
+                    path: path.clone(),
+                    parent: parent.clone(),
+                    depth: *depth,
+                    is_dir: *is_dir,
+                }),
+                PeekRow::State { .. } => None,
+            },
+            None => {
+                let row = self.row(pos)?;
+                Some(TreePlace {
+                    path: row.path_wire(),
+                    parent: self.path().to_string(),
+                    depth: 0,
+                    is_dir: row.is_dir(),
+                })
+            }
+        }
+    }
+
+    pub fn is_expanded(&self, path: &str) -> bool {
+        self.capability != PeekCapability::None && self.peek.expanded.contains(path)
+    }
+
+    /// The folder "Peek into Folder" toggles for the cursor.
+    pub fn peek_command_target(&self) -> Option<String> {
+        let place = self.cursor().and_then(|c| self.place(c));
+        folder_peek::resolve_peek_command_target(self.capability, place.as_ref())
+    }
+
+    /// The peek a second Escape closes: the one holding the cursor.
+    pub fn peek_escape_target(&self) -> Option<String> {
+        if self.capability == PeekCapability::None {
+            return None;
+        }
+        let cursor = self.selection.cursor().and_then(|c| self.place_of(c));
+        folder_peek::resolve_peek_escape(cursor.as_ref())
+    }
+
+    /// Ctrl+A: the folder's own items, never peeked children.
+    pub fn select_all(&mut self) {
+        let paths: Vec<String> = (0..self.len())
+            .filter(|&i| self.tree.as_ref().is_none_or(|t| t.depth(i) == 0))
+            .map(|i| self.path_at(i))
+            .collect();
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.set_selected(paths);
+        self.selection = selection;
+    }
+
+    /// The selection reduced to operation roots: a child inside a selected
+    /// folder moves with it.
+    pub fn operation_roots(&self) -> Vec<String> {
+        folder_peek::operation_roots(&self.selection.ordered(&self.rows()))
     }
 
     // ── Rows ──────────────────────────────────────────────────────────────
@@ -375,10 +613,16 @@ impl PaneState {
     }
 
     pub fn len(&self) -> usize {
+        if let Some(tree) = &self.tree {
+            return tree.len();
+        }
         self.listing.as_ref().map_or(0, |l| l.visible_order().len())
     }
 
     pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
+        if let Some(tree) = &self.tree {
+            return tree.row(pos);
+        }
         let listing = self.listing.as_ref()?;
         let idx = *listing.visible_order().get(pos)?;
         listing.arena().row(idx)
@@ -389,13 +633,17 @@ impl PaneState {
     }
 
     pub fn position_of(&self, path: &str) -> Option<usize> {
+        if let Some(tree) = &self.tree {
+            return tree.position_of(path);
+        }
         let listing = self.listing.as_ref()?;
         let name = path.strip_prefix(listing.arena().path_prefix())?;
         self.positions.get(name).map(|&p| p as usize)
     }
 
     pub fn position_of_name(&self, name: &str) -> Option<usize> {
-        self.positions.get(name).map(|&p| p as usize)
+        let path = paths::join(self.path(), name);
+        self.position_of(&path)
     }
 
     /// Borrowed [`VisibleRows`] adapter for selection operations.
@@ -506,9 +754,12 @@ impl PaneState {
         }
         self.type_ahead_at = Some(now);
         self.type_ahead.extend(ch.to_lowercase());
+        // Type-ahead stays at the folder's own level, never a peeked child.
         let found = (0..self.len()).find(|&i| {
-            self.row(i)
-                .is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
+            self.tree.as_ref().is_none_or(|t| t.depth(i) == 0)
+                && self
+                    .row(i)
+                    .is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
         })?;
         let path = self.path_at(found);
         self.selection.select_only(path);

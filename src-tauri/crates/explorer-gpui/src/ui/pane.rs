@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
+use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
 use crate::domain::naming::{self, RenameCheck};
@@ -40,6 +41,9 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod git;
+mod list;
+mod peek;
+mod tiles;
 
 pub use bin::BinAction;
 
@@ -236,6 +240,8 @@ pub struct PaneView {
     bin: RecycleBin,
     /// The trash revision the bin last listed (`AppState::trash_revision`).
     bin_revision: u64,
+    /// Folder Peek scans, watches and pointer state.
+    peek: peek::PanePeek,
     _app_state: Subscription,
 }
 
@@ -317,8 +323,10 @@ impl PaneView {
             repo_root: None,
             bin: RecycleBin::default(),
             bin_revision: 0,
+            peek: peek::PanePeek::default(),
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
+        view.state.set_capability(view.wanted_capability(cx));
         let request = view.state.reload();
         view.start_load(request, cx);
         view
@@ -351,6 +359,8 @@ impl PaneView {
     }
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
+        let capability = self.wanted_capability(cx);
+        self.state.set_capability(capability);
         if trash::is_location(&request.path) {
             self.load_bin(request.ticket, request.path, cx);
             return;
@@ -422,17 +432,8 @@ impl PaneView {
                 if this.state.apply_load(ticket, result) {
                     this.follow_graph(root.as_deref(), cx);
                     this.repo_root = root.map(|r| (path.clone(), r));
-                    if !this.pending_select.is_empty() {
-                        let wanted = std::mem::take(&mut this.pending_select);
-                        let listed: Vec<String> = wanted
-                            .into_iter()
-                            .filter(|p| this.state.position_of(p).is_some())
-                            .collect();
-                        if !listed.is_empty() {
-                            this.state.selection.select_paths(listed);
-                            this.reveal_cursor();
-                        }
-                    }
+                    this.sync_peek(cx);
+                    this.resolve_pending_select();
                     if entered {
                         this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
                         this.watch(&path, cx);
@@ -497,6 +498,8 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        // Open peeks are re-read with the folder (F5, a mutation).
+        self.state.peek.mark_all_stale();
         let request = self.state.reload();
         self.load(request, LoadOrigin::Reload, cx);
     }
@@ -599,19 +602,14 @@ impl PaneView {
             GoUp => self.up(cx),
             Refresh => self.refresh(cx),
             OpenSelected => self.open_selected(cx),
-            SelectAll => {
-                let rows = self.state.rows();
-                let mut sel = self.state.selection.clone();
-                sel.select_all(&rows);
-                self.state.selection = sel;
-            }
-            ClearSelection => {
-                if self.state.filter_open {
-                    self.state.close_filter();
-                } else {
-                    self.state.selection.clear();
+            SelectAll => self.state.select_all(),
+            ClearSelection => self.escape(cx),
+            PeekFolder => {
+                if let Some(target) = self.state.peek_command_target() {
+                    self.toggle_peek(&target, cx);
                 }
             }
+            CollapseAllPeeks => self.collapse_all_peeks(cx),
             Rename => self.begin_rename(window, cx),
             NewFolder => self.begin_create(true, window, cx),
             NewFile => self.begin_create(false, window, cx),
@@ -649,6 +647,7 @@ impl PaneView {
     fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         self.state.view = view;
         AppState::update_settings(cx, |s| s.set_view_mode(view));
+        self.sync_peek(cx);
         self.reveal_cursor();
     }
 
@@ -668,14 +667,19 @@ impl PaneView {
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.state.set_filter(filter);
+        if filter.trim().is_empty() {
+            self.state.peek.drop_filter_scan();
+        }
+        self.pump_peeks(cx);
         self.reveal_cursor();
         cx.notify();
     }
 
+    /// The selection's operation roots (a peeked child inside a selected
+    /// folder goes with the folder).
     fn selected_paths(&self) -> Vec<PathBuf> {
         self.state
-            .selection
-            .ordered(&self.state.rows())
+            .operation_roots()
             .iter()
             .map(|p| native(p))
             .collect()
@@ -683,12 +687,23 @@ impl PaneView {
 
     fn reveal_cursor(&mut self) {
         if let Some(c) = self.state.cursor() {
+            let row = self
+                .state
+                .tree()
+                .and_then(|t| t.rows.entry_rows.get(c).copied())
+                .unwrap_or(c);
+            let creating = usize::from(matches!(self.state.edit, Some(InlineEdit::Create { .. })));
             match self.state.view {
-                ViewMode::Details => self.rows_scroll.scroll_to_item(c, ScrollStrategy::Nearest),
-                ViewMode::Tiles => self
+                ViewMode::Details => self
                     .rows_scroll
-                    .scroll_to_item(c / self.tile_columns().max(1), ScrollStrategy::Nearest),
-                ViewMode::List => self.reveal_flow_column(c),
+                    .scroll_to_item(row + creating, ScrollStrategy::Nearest),
+                ViewMode::Tiles => self.reveal_tile(c),
+                ViewMode::List => match self.peek.classic_columns {
+                    Some(columns) => self
+                        .rows_scroll
+                        .scroll_to_item(c / columns.max(1), ScrollStrategy::Nearest),
+                    None => self.reveal_list_entry(c),
+                },
             }
         }
     }
@@ -797,7 +812,13 @@ impl PaneView {
     }
 
     fn request_delete(&mut self, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = self.state.selected_entries();
+        let roots = self.state.operation_roots();
+        let entries: Vec<(String, bool)> = self
+            .state
+            .selected_entries()
+            .into_iter()
+            .filter(|(p, _)| roots.contains(p))
+            .collect();
         if entries.is_empty() {
             return;
         }
@@ -1170,15 +1191,43 @@ impl PaneView {
                     toggle: e.modifiers.control || e.modifiers.platform,
                     range: e.modifiers.shift,
                 };
+                // Caret-less peek gives a folder row's clicks to its peek
+                // (#1248): a double-click is two toggles and never
+                // navigates; the notice says Open does (#1298).
+                let capability = self.state.capability();
+                let place = self.state.place(pos);
+                let eligible = place
+                    .as_ref()
+                    .is_some_and(|p| folder_peek::can_peek_at(capability, p.depth));
+                let carets = self.carets_shown(cx);
+                let is_dir = place.as_ref().is_some_and(|p| p.is_dir);
+                let any_modifier = mods.toggle || mods.range || e.modifiers.alt;
+                let owns = folder_peek::row_click_owns_peek(carets, is_dir, eligible);
                 if e.click_count >= 2 && !mods.toggle && !mods.range {
                     self.state.selection = sel;
-                    self.open_position(pos, cx);
+                    if owns {
+                        self.toggle_peek(&path, cx);
+                        self.caretless_notice(cx);
+                    } else {
+                        self.open_position(pos, cx);
+                    }
                     cx.notify();
                     return;
                 }
                 // Pressing an already-selected entry keeps the selection so it can be dragged.
                 if !(sel.is_selected(&path) && !mods.toggle && !mods.range && sel.count() > 1) {
                     sel.click(&rows, pos, mods);
+                }
+                if folder_peek::should_toggle_on_row_click(
+                    carets,
+                    is_dir,
+                    eligible,
+                    any_modifier,
+                    false,
+                ) {
+                    self.state.selection = sel;
+                    self.toggle_peek(&path, cx);
+                    return;
                 }
             }
         }
@@ -1312,6 +1361,28 @@ impl PaneView {
             None
         };
         let outcome = match self.state.view {
+            ViewMode::List if self.peek.classic_columns.is_some() => navigation::resolve_nav(
+                key,
+                mods,
+                NavLayout {
+                    view: ViewMode::List,
+                    columns: self.classic_list_columns(cx),
+                    count,
+                    cursor,
+                    yazi: AppState::get(cx).settings.yazi_navigation,
+                    cursor_is_dir: cursor
+                        .and_then(|c| self.state.row(c))
+                        .is_some_and(|r| r.is_dir()),
+                },
+            ),
+            ViewMode::List if self.list_model().is_some() => {
+                let model = self.list_model().expect("checked");
+                match self.list_flow_nav(&model, key, mods, cursor) {
+                    None => None,
+                    Some(None) => return true,
+                    Some(outcome) => outcome,
+                }
+            }
             ViewMode::List => {
                 let rows = self.flow_rows();
                 let page = (self.viewport.get().width.to_f64() as f32
@@ -1320,6 +1391,10 @@ impl PaneView {
                     .max(1.0) as usize;
                 navigation::resolve_column_flow_move(key, mods, count, rows, page, cursor)
                     .map(NavOutcome::Focus)
+            }
+            ViewMode::Tiles if self.tile_model().is_some() => {
+                let model = self.tile_model().expect("checked");
+                self.tile_panel_nav(&model, key, mods, cursor)
             }
             view => {
                 let columns = if view == ViewMode::Tiles {
@@ -1380,8 +1455,7 @@ impl PaneView {
         ((height / LIST_SLOT).floor() as usize).max(4)
     }
 
-    fn reveal_flow_column(&mut self, pos: usize) {
-        let col = pos / self.flow_rows();
+    fn reveal_flow_column(&mut self, col: usize) {
         let x = col as f32 * (LIST_COLUMN + LIST_GAP);
         let width = self.viewport.get().width.to_f64() as f32;
         let current = -(self.flow_scroll.offset().x.to_f64() as f32);
@@ -1407,7 +1481,14 @@ impl PaneView {
 
     fn entry_texts(&self, pos: usize, now_ms: i64, cx: &App) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
-        let git = self.git_presentation(&row.name_wire(), cx);
+        // Badges are loaded for the listed folder; a peeked child's parent
+        // is another folder.
+        let own = self.state.tree().is_none_or(|t| t.depth(pos) == 0);
+        let git = if own {
+            self.git_presentation(&row.name_wire(), cx)
+        } else {
+            None
+        };
         let name = wire::display(&row.name_wire());
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
@@ -1440,20 +1521,42 @@ impl PaneView {
         })
     }
 
-    fn name_cell(
+    fn name_cell_with(
         &self,
         texts: &RowTexts,
         editing: bool,
         tk: &Tokens,
         icon: f32,
+        deco: NameDeco,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let NameDeco {
+            indent,
+            slot,
+            caret,
+            bold,
+            trailing,
+        } = deco;
         let mut cell = div()
             .flex()
             .items_center()
             .gap(tk.px(10.))
             .min_w_0()
             .overflow_hidden()
+            .pl(tk.px(indent))
+            // `.peek-caret-slot`: 22px with -10px margin, so the name
+            // starts 12px further right than without carets.
+            .when_some(caret, |d, caret| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(slot.0))
+                        .mr(tk.px(slot.1))
+                        .flex()
+                        .items_center()
+                        .children(caret),
+                )
+            })
             .child(
                 // `.icon`: a 22px box with the 16px glyph centred.
                 div()
@@ -1505,9 +1608,11 @@ impl PaneView {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .text_color(name_color(texts, tk))
+                    .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(texts.name.clone()),
             )
-            .children(git_chip(texts, tk));
+            .children(git_chip(texts, tk))
+            .children(trailing);
         if texts.is_symlink && !texts.is_dir {
             let tip: SharedString = texts
                 .symlink_target
@@ -1547,10 +1652,23 @@ impl PaneView {
             format!("{} items", drag_paths.len())
         };
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
-        let (left, right) = (path.clone(), path.clone());
+        let (left, right, hovered) = (path.clone(), path.clone(), path.clone());
         let mut el = div()
             .id(SharedString::from(format!("entry-{path}")))
             .test_support()
+            .relative()
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                // Caret-less folder rows show Open while hovered (#1316).
+                let was = this.peek.hovered.clone();
+                if *over {
+                    this.peek.hovered = Some(hovered.clone());
+                } else if this.peek.hovered.as_deref() == Some(hovered.as_str()) {
+                    this.peek.hovered = None;
+                }
+                if was != this.peek.hovered {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
@@ -1570,20 +1688,19 @@ impl PaneView {
                 let files = d.0.iter().map(|p| (p.clone(), p.is_dir()));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
             });
-        if is_dir {
-            let target = self.state.path_at(pos);
-            el = el
-                .drag_over::<EntryDrag>(|s, _, _, cx| {
-                    s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
-                })
-                .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
-                    let dest = native(&target);
-                    let sources: Vec<PathBuf> =
-                        d.0.iter().filter(|p| **p != dest).cloned().collect();
-                    if !sources.is_empty() {
-                        this.transfer(sources, dest, drop_mode(w), w, cx);
-                    }
-                }));
+        // A folder takes drops; a file inside a peek drops into the peek's
+        // folder (#1323); a file of the listed folder leaves the drop to the
+        // pane background.
+        let drop_target = if is_dir {
+            Some(path.clone())
+        } else {
+            self.state
+                .place(pos)
+                .filter(|p| p.depth > 0)
+                .map(|p| p.parent)
+        };
+        if let Some(target) = drop_target {
+            el = self.drop_into(el, target, cx);
         }
         let hover = tk.c(|t| t.hover);
         let pressed = tk.c(|t| t.pressed);
@@ -1608,6 +1725,88 @@ impl PaneView {
         el
     }
 
+    /// Details rows: the peek tree's rows (entries and status rows) when
+    /// one is projected, else the flat listing.
+    fn details_row_count(&self) -> usize {
+        match self.state.tree() {
+            Some(tree) => tree.rows.rows.len(),
+            None => self.state.len(),
+        }
+    }
+
+    /// What view row `ix` shows: an entry (position, depth, expanded) or a
+    /// status row.
+    fn view_row(&self, ix: usize) -> Option<ViewRow> {
+        match self.state.tree() {
+            Some(tree) => Some(match tree.rows.rows.get(ix)? {
+                PeekRow::Entry {
+                    entry,
+                    depth,
+                    expanded,
+                    is_dir,
+                    ..
+                } => ViewRow::Entry {
+                    pos: *entry,
+                    depth: *depth,
+                    expanded: *expanded,
+                    is_dir: *is_dir,
+                },
+                PeekRow::State {
+                    parent,
+                    depth,
+                    message,
+                } => ViewRow::State {
+                    parent: parent.clone(),
+                    depth: *depth,
+                    message: message.clone(),
+                },
+            }),
+            None => {
+                let is_dir = self.state.row(ix)?.is_dir();
+                Some(ViewRow::Entry {
+                    pos: ix,
+                    depth: 0,
+                    expanded: false,
+                    is_dir,
+                })
+            }
+        }
+    }
+
+    /// A row's peek decorations for `indent` per depth: carets (or the
+    /// caret-less Open action on hover) while the pane can peek.
+    #[allow(clippy::too_many_arguments)]
+    fn peek_deco(
+        &self,
+        path: &str,
+        depth: usize,
+        expanded: bool,
+        is_dir: bool,
+        geometry: peek::CaretGeometry,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> NameDeco {
+        let capability = self.state.capability();
+        if capability == PeekCapability::None {
+            return NameDeco::default();
+        }
+        let can_peek = is_dir && folder_peek::can_peek_at(capability, depth);
+        let carets = self.carets_shown(cx);
+        let editing =
+            matches!(&self.state.edit, Some(InlineEdit::Rename { path: p, .. }) if p == path);
+        NameDeco {
+            indent: depth as f32 * geometry.indent,
+            slot: geometry.slot,
+            caret: carets.then(|| can_peek.then(|| self.caret(path, expanded, geometry, tk, cx))),
+            bold: expanded,
+            trailing: (!carets
+                && can_peek
+                && !editing
+                && self.peek.hovered.as_deref() == Some(path))
+            .then(|| self.open_action(path, tk, cx)),
+        }
+    }
+
     fn render_details_rows(
         &mut self,
         range: std::ops::Range<usize>,
@@ -1619,12 +1818,28 @@ impl PaneView {
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
         let widths = self.column_widths;
         let cursor = self.state.selection.cursor().map(str::to_string);
+        let peek = self.state.capability() != PeekCapability::None;
+        let carets = self.carets_shown(cx);
         range
             .map(|ix| {
                 if creating && ix == 0 {
                     return self.render_create_row(&tk, cx);
                 }
-                let pos = if creating { ix - 1 } else { ix };
+                let vix = if creating { ix - 1 } else { ix };
+                let (pos, depth, expanded, is_dir) = match self.view_row(vix) {
+                    Some(ViewRow::Entry {
+                        pos,
+                        depth,
+                        expanded,
+                        is_dir,
+                    }) => (pos, depth, expanded, is_dir),
+                    Some(ViewRow::State {
+                        parent,
+                        depth,
+                        message,
+                    }) => return self.state_row(vix, &parent, depth, &message, &tk, cx),
+                    None => return div().into_any_element(),
+                };
                 let Some(texts) = self.entry_texts(pos, now_ms, cx) else {
                     return div().into_any_element();
                 };
@@ -1632,7 +1847,22 @@ impl PaneView {
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                 let focused_cursor = cursor.as_deref() == Some(texts.path.as_str())
                     && self.focus.is_focused(window);
-                let name = self.name_cell(&texts, editing, &tk, 16., cx);
+                let deco = self.peek_deco(
+                    &texts.path,
+                    depth,
+                    expanded,
+                    is_dir,
+                    peek::CaretGeometry::DETAILS,
+                    &tk,
+                    cx,
+                );
+                let indent = deco.indent;
+                let name = self.name_cell_with(&texts, editing, &tk, 16., deco, cx);
+                let guides = if peek {
+                    self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, DETAILS_ROW, &tk)
+                } else {
+                    Vec::new()
+                };
                 let row = self
                     .row_shell(pos, selected, &tk, cx)
                     // `.file-item`: the whole list width, 32px, 16px insets
@@ -1648,6 +1878,19 @@ impl PaneView {
                             .border_l(px(SELECTION_BAR))
                             .border_color(tk.c(|t| t.accent.mix_transparent(50.0)))
                     })
+                    // A tree row's selection bar sits at its indent.
+                    .when(peek && selected, |s| {
+                        s.border_color(transparent_black()).child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(tk.px(DETAILS_INSET + indent - SELECTION_BAR))
+                                .w(px(SELECTION_BAR))
+                                .bg(tk.c(|t| t.accent)),
+                        )
+                    })
+                    .children(guides)
                     .child(
                         div()
                             .w(tk.px(widths[0]))
@@ -1666,6 +1909,31 @@ impl PaneView {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// Makes `el` a drop target that moves (or with the copy modifier,
+    /// copies) dragged entries into `target`.
+    fn drop_into<E: InteractiveElement + StatefulInteractiveElement + Styled>(
+        &self,
+        el: E,
+        target: String,
+        cx: &mut Context<Self>,
+    ) -> E {
+        el.drag_over::<EntryDrag>(|s, _, _, cx| {
+            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        })
+        .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
+            let dest = native(&target);
+            let sources: Vec<PathBuf> =
+                d.0.iter()
+                    .filter(|p| **p != dest && p.parent() != Some(dest.as_path()))
+                    .cloned()
+                    .collect();
+            cx.stop_propagation();
+            if !sources.is_empty() {
+                this.transfer(sources, dest, drop_mode(w), w, cx);
+            }
+        }))
     }
 
     fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -1822,7 +2090,7 @@ impl PaneView {
 
     fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
-        let count = self.state.len() + usize::from(creating);
+        let count = self.details_row_count() + usize::from(creating);
         // Rows and header share one horizontal scroller: a pane narrower
         // than the grid scrolls sideways instead of clipping the last
         // columns (`.details-view { min-width: fit-content }`).
@@ -1868,131 +2136,6 @@ impl PaneView {
                     }
                 },
             ))
-            .into_any_element()
-    }
-
-    fn render_tiles(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let columns = self.tile_columns();
-        let rows = self.state.len().div_ceil(columns);
-        uniform_list("tile-rows", rows, cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
-            let tk = Tokens::get(cx);
-            let now = AppState::now_ms();
-            range
-                .map(|r| {
-                    let start = r * columns;
-                    let end = (start + columns).min(this.state.len());
-                    div()
-                        .flex()
-                        .gap(tk.px(TILE_GAP))
-                        .px(tk.px(8.))
-                        .pb(tk.px(TILE_GAP))
-                        .children((start..end).filter_map(|pos| {
-                            let texts = this.entry_texts(pos, now, cx)?;
-                            let selected = this.state.selection.is_selected(&texts.path);
-                            let editing = matches!(&this.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                            let label: AnyElement = if editing {
-                                this.edit_input.as_ref().map(|(i, _)| this.editor(i, cx)).unwrap_or_else(|| div().into_any_element())
-                            } else {
-                                div()
-                                    .h(tk.px(TILE_NAME_BLOCK))
-                                    .w_full()
-                                    .text_center()
-                                    .text_size(tk.px(13.))
-                                    .line_height(relative(1.4))
-                                    .line_clamp(2)
-                                    .overflow_hidden()
-                                    .text_color(name_color(&texts, &tk))
-                                    .child(texts.name.clone())
-                                    .into_any_element()
-                            };
-                            Some(
-                                this.row_shell(pos, selected, &tk, cx)
-                                    .w(tk.px(TILE_MIN_WIDTH))
-                                    .flex_none()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .pt(tk.px(TILE_PAD_Y))
-                                    .gap(tk.px(4.))
-                                    .rounded(px(8.))
-                                    .relative()
-                                    .child(div().opacity(texts.ghost().icon_opacity).child(entry_icon(&tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, TILE_ICON)))
-                                    .child(label)
-                                    .children(git_chip(&texts, &tk).map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip))),
-                            )
-                        }))
-                        .into_any_element()
-                })
-                .collect::<Vec<_>>()
-        }))
-        .track_scroll(&self.rows_scroll)
-        .size_full()
-        .pt(tk.px(6.))
-        .into_any_element()
-    }
-
-    fn render_list(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.flow_rows();
-        let count = self.state.len();
-        let columns = count.div_ceil(rows);
-        let col_w = LIST_COLUMN + LIST_GAP;
-        let width = self.viewport.get().width.to_f64() as f32;
-        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32);
-        let first = ((scroll_x / col_w).floor() as usize).min(columns);
-        let last = (((scroll_x + width) / col_w).ceil() as usize + 1).min(columns);
-        let now = AppState::now_ms();
-        let column_els: Vec<AnyElement> = (first..last)
-            .map(|c| {
-                let start = c * rows;
-                let end = (start + rows).min(count);
-                div()
-                    .absolute()
-                    .left(tk.px(8.0 + c as f32 * col_w))
-                    .top(tk.px(6.))
-                    .w(tk.px(LIST_COLUMN))
-                    .flex()
-                    .flex_col()
-                    .children((start..end).filter_map(|pos| {
-                        let texts = self.entry_texts(pos, now, cx)?;
-                        let selected = self.state.selection.is_selected(&texts.path);
-                        let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                        Some(
-                            self.row_shell(pos, selected, tk, cx)
-                                .h(tk.px(LIST_SLOT))
-                                .flex()
-                                .items_center()
-                                .px(tk.px(8.))
-                                .text_size(tk.px(13.))
-                                .child(self.name_cell(&texts, editing, tk, 16., cx)),
-                        )
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        div()
-            .id("list-flow")
-            .size_full()
-            .overflow_x_scroll()
-            .track_scroll(&self.flow_scroll)
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
-                // Vertical wheel scrolls the column flow horizontally.
-                let delta = e.delta.pixel_delta(w.line_height());
-                if delta.y != px(0.) && delta.x == px(0.) {
-                    let off = this.flow_scroll.offset();
-                    let max = this.flow_scroll.max_offset().x;
-                    let x = (off.x + delta.y).clamp(-max, px(0.));
-                    this.flow_scroll.set_offset(point(x, off.y));
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .relative()
-                    .h_full()
-                    .w(tk.px(16.0 + columns as f32 * col_w))
-                    .children(column_els),
-            )
             .into_any_element()
     }
 
@@ -2095,6 +2238,37 @@ fn detail_cell(col: Column, texts: &RowTexts, width: f32, tk: &Tokens) -> AnyEle
 
 /// The WebView's empty-cell glyph.
 pub const EMPTY_CELL: &str = "\u{2014}";
+
+/// One rendered row: an entry, or a peek's status row.
+enum ViewRow {
+    Entry {
+        pos: usize,
+        depth: usize,
+        expanded: bool,
+        is_dir: bool,
+    },
+    State {
+        parent: String,
+        depth: usize,
+        message: String,
+    },
+}
+
+/// Folder Peek decorations of a name cell.
+#[derive(Default)]
+struct NameDeco {
+    /// Depth indent (design px).
+    indent: f32,
+    /// The caret slot's (width, right margin).
+    slot: (f32, f32),
+    /// The caret slot (with carets shown): the caret, or an empty slot for
+    /// a row that cannot peek.
+    caret: Option<Option<AnyElement>>,
+    /// An open folder's name is semibold.
+    bold: bool,
+    /// The caret-less hover Open action.
+    trailing: Option<AnyElement>,
+}
 
 pub struct RowTexts {
     pub path: String,

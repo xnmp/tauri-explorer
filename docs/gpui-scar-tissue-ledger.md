@@ -34,13 +34,13 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 28 | 37 | 0 | 142 | 16 |
+| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 35 | 41 | 0 | 131 | 16 |
 | Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 42 | 37 | 1 | 43 | 4 |
-| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 87 | 83 | 0 | 219 | 6 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 6 | 9 | 0 | 39 | 0 |
-| **Total** | 1699 | 449 | 369 | 57 | 25 | 163 | 166 | 1 | 443 | 26 |
+| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 90 | 84 | 0 | 215 | 6 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 7 | 9 | 0 | 38 | 0 |
+| **Total** | 1699 | 449 | 369 | 57 | 25 | 174 | 171 | 1 | 427 | 26 |
 
-Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
+Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
 
 
 ## Must fix (VIOLATED)
@@ -727,8 +727,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1233-open-with-catalogue-readiness](lessons/1233-open-with-catalogue-readiness.md) | #1233 — Wait for the Open With catalogue before testing its focus cycle | N/A-INFRA | - | Playwright test readiness fix; Open With not ported. |
 | [L:1236-git-palette-live-targets](lessons/1236-git-palette-live-targets.md) | open palette picks up late Git targets and keeps highlight. | RULE | HONOURED-TESTED | tests/ui_git_graph.rs:944 an_open_palette_updates_its_targets_and_keeps_the_highlight; picker.rs:209 set_git_targets. |
 | [L:1239-list-column-flow](lessons/1239-list-column-flow.md) | List column flow (#1239, phase 2) | N/A-WEBVIEW | - | ResizeObserver/DOM timing and CSS layout mechanics of List view. |
-| [L:1240-folder-peek-list](lessons/1240-folder-peek-list.md) | List cards (#1240, folder peek phase 3) | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
-| [L:1241-folder-peek-tiles](lessons/1241-folder-peek-tiles.md) | Tiles panels (#1241, folder peek phase 4) | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1240-folder-peek-list](lessons/1240-folder-peek-list.md) | List cards (#1240, folder peek phase 3) | RULE | HONOURED-UNTESTED | List cards from domain::list_flow::build_model; header identity is a DOM concern, the card stays under its header (tests/ui_peek.rs bounds). |
+| [L:1241-folder-peek-tiles](lessons/1241-folder-peek-tiles.md) | Tiles panels (#1241, folder peek phase 4) | RULE | HONOURED-TESTED | domain/tile_panels.rs crowded_rows_put_the_second_panel_above_then_stacked, arrows_walk_the_panel_grid_then_leave_it_spatially; tests/ui_peek.rs tiles_show_an_open_folder_in_a_panel_below_its_tile. |
 | [L:1242-folder-peek-spring-load](lessons/1242-folder-peek-spring-load.md) | Spring-loaded peeks (#1242, folder peek phase 5) | RULE | FEATURE-NOT-PORTED | Folder Peek and spring-load not in GPUI. |
 | [L:1244-preview-plain-text-colour](lessons/1244-preview-plain-text-colour.md) | plain text shows literal, no guessed highlighting. | RULE | HONOURED-UNTESTED | GPUI has no syntax highlighting at all (README:44; model/preview.rs text_content). |
 | [L:1245-preview-font-size](lessons/1245-preview-font-size.md) | Markdown descendants must follow the preview font setting (#1245) | N/A-WEBVIEW | - | CSS hardcoded font sizes in {@html} markdown; GPUI TextView styling is separate. |
@@ -743,25 +743,25 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1281-merge-base-jump-filter-reload-race](lessons/1281-merge-base-jump-filter-reload-race.md) | 1281: a debounced path-filter reload retired the merge-base jump | RULE | FEATURE-NOT-PORTED | No merge-base jump in GPUI graph (grep merge_base/ancestor: none). Path filter debounce exists (git_graph.rs:198). |
 | [L:1292-spring-peek-hit-test-readiness](lessons/1292-spring-peek-hit-test-readiness.md) | Spring peek state is earlier than hit-test readiness | N/A-INFRA | - | Playwright test readiness fix. |
 | [L:1294-tiles-peek-tab-and-tile-size](lessons/1294-tiles-peek-tab-and-tile-size.md) | #1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles | RULE | FEATURE-NOT-PORTED | Folder Peek Tiles panels not in GPUI. |
-| [L:1298-caretless-dblclick-toast](lessons/1298-caretless-dblclick-toast.md) | #1298 — caret-less Folder Peek refuses folder double-click | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1298-caretless-dblclick-toast](lessons/1298-caretless-dblclick-toast.md) | #1298 — caret-less Folder Peek refuses folder double-click | RULE | HONOURED-TESTED | tests/ui_peek.rs caretless_rows_toggle_on_click_and_refuse_double_click (one predicate, domain::folder_peek::should_toggle_on_row_click). |
 | [L:1299-preview-source-pixels](lessons/1299-preview-source-pixels.md) | Pixels row shows source dims from file header. | RULE | HONOURED-TESTED | model/preview.rs:273 image_pixels; tests/ui_preview.rs:281 images_show_with_their_pixel_size. |
 | [L:1304-tiles-tab-solid-selection](lessons/1304-tiles-tab-solid-selection.md) | #1304: keep tile text over solid backgrounds | N/A-WEBVIEW | - | axe-core/CSS gradient accessibility scan limitation. |
-| [L:1307-caretless-notice-cooldown](lessons/1307-caretless-notice-cooldown.md) | #1307 — Avoid repeated caret-less Folder Peek advice | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
-| [L:1308-restore-tab-peeks](lessons/1308-restore-tab-peeks.md) | #1308 — Restore peek membership with closed tabs | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1307-caretless-notice-cooldown](lessons/1307-caretless-notice-cooldown.md) | #1307 — Avoid repeated caret-less Folder Peek advice | RULE | HONOURED-TESTED | Cooldown in AppState, not the view; domain/folder_peek.rs click_policy_and_notice (NoticeCooldown). |
+| [L:1308-restore-tab-peeks](lessons/1308-restore-tab-peeks.md) | #1308 — Restore peek membership with closed tabs | RULE | HONOURED-TESTED | tests/ui_peek.rs a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none (closed stack carries ExpandedPaths; fresh tabs unseeded). |
 | [L:1309-legacy-sidebar-binding](lessons/1309-legacy-sidebar-binding.md) | stale obsolete overrides must not hijack chords. | RULE | HONOURED-UNTESTED | GPUI has no focusFilesSidebar command, so stale key in shared overrides is ignored (domain/keybindings.rs:185 effective). |
 | [L:1310-sidebar-rebind-alias](lessons/1310-sidebar-rebind-alias.md) | #1310 — Sidebar rebinding left another command on the old chord | DUP | - | Same lesson as L:1309-legacy-sidebar-binding. |
 | [L:1311-unboxed-list-peeks](lessons/1311-unboxed-list-peeks.md) | #1311 — Remove List peek bounding boxes | N/A-WEBVIEW | - | CSS pseudo-element styling of a WebView component. |
-| [L:1316-caretless-folder-open](lessons/1316-caretless-folder-open.md) | #1316 — Mouse navigation with peek carets hidden | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
-| [L:1323-permanent-peek-drop](lessons/1323-permanent-peek-drop.md) | Permanent peek drop destinations | RULE | FEATURE-NOT-PORTED | Folder Peek and DnD not in GPUI. |
-| [L:1324-list-peek-full-flow](lessons/1324-list-peek-full-flow.md) | List peek overflow has explicit expansion stages (#1324) | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1316-caretless-folder-open](lessons/1316-caretless-folder-open.md) | #1316 — Mouse navigation with peek carets hidden | RULE | HONOURED-UNTESTED | Hover Open action on caret-less folder rows (ui/pane/peek.rs open_action); no test. |
+| [L:1323-permanent-peek-drop](lessons/1323-permanent-peek-drop.md) | Permanent peek drop destinations | RULE | HONOURED-UNTESTED | Nested file rows and status rows drop into their peek folder (ui/pane.rs row_shell drop_target, list/tiles surfaces); no drag test. |
+| [L:1324-list-peek-full-flow](lessons/1324-list-peek-full-flow.md) | List peek overflow has explicit expansion stages (#1324) | RULE | HONOURED-TESTED | domain/list_flow.rs spill_takes_the_column_and_the_next_then_more; tests/ui_peek.rs list_cards_scroll_under_their_folder_and_more_spills_then_less_returns. |
 | [L:1325-caretless-open-placement](lessons/1325-caretless-open-placement.md) | Caretless Open action placement | N/A-WEBVIEW | - | CSS flex layout of a WebView-only control. |
-| [L:1330-list-peek-lineage](lessons/1330-list-peek-lineage.md) | List peek lineage | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1330-list-peek-lineage](lessons/1330-list-peek-lineage.md) | List peek lineage | RULE | HONOURED-UNTESTED | Card guides include the card folder's own group (ui/pane/list.rs card_body); no test. |
 | [L:1332-html-preview](lessons/1332-html-preview.md) | HTML rendered as document, no line cap, no script execution. | RULE | HONOURED-UNTESTED | model/preview.rs:226 Html returns before preview_lines cap; ui/preview.rs:669 native TextView renders (no JS). 512KB cap per README. |
 | [L:1351-pointer-focus-visible-ring](lessons/1351-pointer-focus-visible-ring.md) | pointer clicks show selection edge only, not keyboard cursor ring. | RULE | HONOURED-UNTESTED | pane.rs:1252 ring drawn only when cursor row not selected; no focus-visible inheritance in GPUI. |
 | [L:1357-list-peek-startup-budget](lessons/1357-list-peek-startup-budget.md) | List peek refactor exceeded the startup budget | N/A-WEBVIEW | - | JS bundle budget; no equivalent in native binary. |
-| [L:1360-list-column-stage-less](lessons/1360-list-column-stage-less.md) | #1360 — List peek column stage had no way back to the compact card | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1360-list-column-stage-less](lessons/1360-list-column-stage-less.md) | #1360 — List peek column stage had no way back to the compact card | RULE | HONOURED-TESTED | domain/list_flow.rs stages_are_forgotten_when_their_folder_closes; Less in tests/ui_peek.rs list_cards_scroll_under_their_folder_and_more_spills_then_less_returns. |
 | [L:1361-html-zoom-reflow](lessons/1361-html-zoom-reflow.md) | #1361 — HTML preview zoom reflowed instead of magnifying | RULE | FEATURE-NOT-PORTED | No preview zoom in GPUI (README:44: no image zoom or pan; HTML via TextView). |
-| [L:1365-list-peek-in-place](lessons/1365-list-peek-in-place.md) | #1365 — List peek-in-place: opening a folder and +N more never move its header | RULE | FEATURE-NOT-PORTED | Folder Peek not in GPUI. |
+| [L:1365-list-peek-in-place](lessons/1365-list-peek-in-place.md) | #1365 — List peek-in-place: opening a folder and +N more never move its header | RULE | HONOURED-TESTED | domain/list_flow.rs opening_never_moves_the_header_at_any_row_and_height. |
 | [L:1367-ci-scoping](lessons/1367-ci-scoping.md) | #1367 — PR CI scoping and the slow Playwright install | N/A-INFRA | - | CI workflow tuning. |
 | [L:1368-e2e-impact-map](lessons/1368-e2e-impact-map.md) | Coverage-based E2E selection: what browser coverage cannot see | N/A-INFRA | - | CI test-selection tooling. |
 | [L:1381-shared-e2e-bundle](lessons/1381-shared-e2e-bundle.md) | Serving browser E2E from a prebuilt bundle (#1381) | N/A-INFRA | - | Test-harness plumbing for browser e2e; no product behaviour. |
@@ -1416,16 +1416,16 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `bbf60b4f3` | fix: Quick Open walk survives a busy thread pool and never caches incomplete walks (#1404) (#1407) | RULE | HONOURED-UNTESTED | Same fix as L:1404-quick-open-threadpool-busy. |
 | `a7fa7a8e6` | fix: stop the startup frame sampler forcing a WebKit ResizeObserver loop (#1384) (#1399) | N/A-WEBVIEW | - | Same fix as L:1384-webkit-resize-observer-loop. |
 | `79f29be55` | fix: keep open command palette live for late Git targets (#1236) (#1398) | RULE | HONOURED-TESTED | Same fix as L:1236-git-palette-live-targets. |
-| `209b126b4` | fix: let Less return a List peek column to its compact card (#1360) (#1364) | RULE | FEATURE-NOT-PORTED | Same fix as L:1360-list-column-stage-less. |
+| `209b126b4` | fix: let Less return a List peek column to its compact card (#1360) (#1364) | RULE | HONOURED-TESTED | domain/list_flow.rs stages_are_forgotten_when_their_folder_closes. |
 | `91059588c` | fix: place caretless Details Open action at the Name column's right end (#1359) (#1362) | N/A-WEBVIEW | - | Details layout of peek Open action |
 | `f2f5b3a0c` | fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363) | RULE | FEATURE-NOT-PORTED | Same fix as L:1361-html-zoom-reflow. |
 | `6a4d26aa4` | fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351) | RULE | HONOURED-UNTESTED | Same fix as L:1351-pointer-focus-visible-ring. |
-| `35d91d2be` | peek collapses after full expansion. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `35d91d2be` | peek collapses after full expansion. | RULE | HONOURED-TESTED | tests/ui_peek.rs list_cards_scroll_under_their_folder_and_more_spills_then_less_returns (Less after full flow). |
 | `7a323751a` | folder peek behaviour. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
-| `5ea389e46` | fix: add hover navigation to caretless folder peeks (#1316) (#1321) | RULE | FEATURE-NOT-PORTED | Same fix as L:1316-caretless-folder-open. |
+| `5ea389e46` | fix: add hover navigation to caretless folder peeks (#1316) (#1321) | RULE | HONOURED-UNTESTED | Hover Open action on caret-less folder rows (ui/pane/peek.rs open_action); no test. |
 | `7aec0e7fe` | fix: remove bounding boxes from List folder peeks (#1311) (#1315) | N/A-WEBVIEW | - | Same fix as L:1311-unboxed-list-peeks. |
 | `5ce57099c` | fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313) | RULE | HONOURED-UNTESTED | Same fix as L:1309-legacy-sidebar-binding. |
-| `924a928e7` | tab peeks. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `924a928e7` | tab peeks. | RULE | HONOURED-TESTED | tests/ui_peek.rs a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none; caretless_rows_toggle_on_click_and_refuse_double_click. |
 | `186ea0486` | fix: solid selected tint on an open Tiles folder so axe can measure it (#1304) (#1305) | N/A-WEBVIEW | - | Same fix as L:1304-tiles-tab-solid-selection. |
 | `1a1503a20` | fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296) | RULE | FEATURE-NOT-PORTED | Same fix as L:1294-tiles-peek-tab-and-tile-size. |
 | `8926fb8a6` | fix: route post-dragend native drops to their captured target (#1283) (#1287) | N/A-WEBVIEW | - | HTML5 dragend vs native drop ordering in WebKitGTK |
@@ -2262,7 +2262,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:domain-03 (`src/lib/domain/CLAUDE.md`) | Domain-layer rules: - `git-graph*.ts` (lineage from `assignLayout`) → `src/lib/components/git-graph/CLAUDE.md` | N/A-INFRA | - | Pointer |
 | R:domain-04 (`src/lib/domain/CLAUDE.md`) | Domain-layer rules: - `quick-open-ranking.ts` → `src/lib/state/CLAUDE.md` § Quick Open | N/A-INFRA | - | Pointer |
 | R:domain-05 (`src/lib/domain/CLAUDE.md`) | terminal owns keys except allowlist. | RULE | FEATURE-NOT-PORTED | Terminal not ported |
-| R:domain-06 (`src/lib/domain/CLAUDE.md`) | peek header stable across stages. | RULE | FEATURE-NOT-PORTED | Folder Peek not ported |
+| R:domain-06 (`src/lib/domain/CLAUDE.md`) | peek header stable across stages. | RULE | HONOURED-TESTED | domain/list_flow.rs opening_never_moves_the_header_at_any_row_and_height; spill_takes_the_column_and_the_next_then_more. |
 | R:domain-07 (`src/lib/domain/CLAUDE.md`) | feedback matches source kind. | RULE | FEATURE-NOT-PORTED | No bookmark drop surface in sidebar.rs |
 | R:domain-08 (`src/lib/domain/CLAUDE.md`) | only scalar frontmatter becomes panel, else plain Markdown. | RULE | FEATURE-NOT-PORTED | No frontmatter handling in GPUI (grep) |
 | R:domain-09 (`src/lib/domain/CLAUDE.md`) | Launch parameters: Read every one-shot launch query parameter through `launchRequest` in `domain/window-launch-plan.ts` so a recovered docu | N/A-WEBVIEW | - | Renderer-recovery reload replay; native process has no document reload |

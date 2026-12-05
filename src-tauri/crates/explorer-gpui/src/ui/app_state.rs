@@ -53,6 +53,8 @@ pub struct AppState {
     pub trash_revision: u64,
     /// The platform's drive list (`ui::drives` keeps it current).
     pub drives: Vec<explorer_platform::files::drives::Drive>,
+    /// The caret-less double-click notice's window-wide rate limit (#1307).
+    pub peek_notice: crate::domain::folder_peek::NoticeCooldown,
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -144,6 +146,7 @@ impl AppState {
             blocking: BlockingPool::Platform,
             trash_revision: 0,
             drives: Vec::new(),
+            peek_notice: Default::default(),
         }
     }
 

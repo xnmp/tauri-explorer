@@ -1,0 +1,554 @@
+//! The Tiles view. With Folder Peek panels open (#1241) the grid is laid
+//! out by `domain::tile_panels`: each open folder's contents sit in a panel
+//! in a band below or above its row, or stacked under it, joined to the
+//! folder's tile by a tab. Without panels the grid is a plain uniform list.
+
+use std::collections::HashMap;
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView};
+use super::{TILE_GAP, TILE_ICON, TILE_MIN_WIDTH, TILE_NAME_BLOCK, TILE_PAD_Y};
+use crate::domain::folder_peek::PeekRow;
+use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
+use crate::domain::selection::SelectionChange;
+use crate::domain::tile_panels::{
+    self, Arrow, BandSide, EntryLocation, PanelSource, TileInput, TileKey, TileModel,
+    PANEL_PAD_NEAR, STACKED_LABEL_HEIGHT,
+};
+use crate::ui::app_state::AppState;
+use crate::ui::theme::Tokens;
+
+/// A tile's box: padding, icon, gap and the two-line name block.
+pub const TILE_HEIGHT: f32 = TILE_PAD_Y + TILE_ICON + 4.0 + TILE_NAME_BLOCK;
+/// The grid's side padding and top padding.
+const GRID_X: f32 = 8.0;
+const GRID_TOP: f32 = 6.0;
+
+impl PaneView {
+    /// The panel layout while peeks are open in Tiles.
+    pub(super) fn tile_model(&self) -> Option<TileModel> {
+        if self.state.view != ViewMode::Tiles {
+            return None;
+        }
+        let tree = self.state.tree()?;
+        let rows = &tree.rows.rows;
+        let mut top = Vec::new();
+        let mut index_of: HashMap<&str, usize> = HashMap::new();
+        for row in rows {
+            if let PeekRow::Entry {
+                entry,
+                depth: 0,
+                path,
+                ..
+            } = row
+            {
+                index_of.insert(path.as_str(), top.len());
+                top.push(*entry);
+            }
+        }
+        let mut sources: Vec<(u64, PanelSource)> = tree
+            .rows
+            .groups
+            .iter()
+            .filter(|g| g.depth == 0)
+            .filter_map(|g| {
+                let index = *index_of.get(g.path.as_str())?;
+                let mut entries = Vec::new();
+                let mut message = None;
+                for row in &rows[g.start_row..g.end_row.min(rows.len())] {
+                    match row {
+                        PeekRow::Entry { entry, .. } => entries.push(*entry),
+                        PeekRow::State { message: m, .. } => message = Some(m.clone()),
+                    }
+                }
+                let ordinal = self
+                    .state
+                    .peek
+                    .expanded
+                    .ordinal(&g.path)
+                    .unwrap_or(u64::MAX);
+                Some((
+                    ordinal,
+                    PanelSource {
+                        path: g.path.clone(),
+                        index,
+                        entries,
+                        message,
+                    },
+                ))
+            })
+            .collect();
+        // Placement runs in opening order, so a new panel never moves one
+        // already open.
+        sources.sort_by_key(|(o, _)| *o);
+        let sources: Vec<PanelSource> = sources.into_iter().map(|(_, s)| s).collect();
+        let columns = self.tile_columns();
+        let input = TileInput {
+            columns,
+            width: columns as f32 * TILE_MIN_WIDTH + columns.saturating_sub(1) as f32 * TILE_GAP,
+            gap: TILE_GAP,
+            tile_height: TILE_HEIGHT,
+            viewport_height: self.viewport.get().height.to_f64() as f32,
+        };
+        Some(tile_panels::build_model(
+            top,
+            &sources,
+            input,
+            &self.state.peek.tile_sides,
+            &self.state.peek.tile_heights,
+        ))
+    }
+
+    fn panel_top(&self, path: &str) -> f32 {
+        self.peek.panel_scroll.get(path).copied().unwrap_or(0.0)
+    }
+
+    /// Tiles keys while panels are open (`resolveTileMove`).
+    pub(super) fn tile_panel_nav(
+        &self,
+        model: &TileModel,
+        key: NavKey,
+        mods: NavModifiers,
+        cursor: Option<usize>,
+    ) -> Option<NavOutcome> {
+        if mods.alt {
+            return None;
+        }
+        let (key, arrow) = match key {
+            NavKey::Up => (TileKey::Arrow(Arrow::Up), true),
+            NavKey::Down => (TileKey::Arrow(Arrow::Down), true),
+            NavKey::Left => (TileKey::Arrow(Arrow::Left), true),
+            NavKey::Right => (TileKey::Arrow(Arrow::Right), true),
+            NavKey::Home => (TileKey::Home, false),
+            NavKey::End => (TileKey::End, false),
+            NavKey::PageUp => (TileKey::PageUp, false),
+            NavKey::PageDown => (TileKey::PageDown, false),
+        };
+        let scroll = |p: &str| self.panel_top(p);
+        let index = tile_panels::resolve_tile_move(model, key, mods.ctrl, cursor, &scroll)?;
+        Some(NavOutcome::Focus(FocusMove {
+            index,
+            change: if mods.shift {
+                SelectionChange::Extend
+            } else if mods.ctrl && arrow {
+                SelectionChange::Preserve
+            } else {
+                SelectionChange::Replace
+            },
+        }))
+    }
+
+    /// Scrolls the grid (and a panel) so entry `pos` shows.
+    pub(super) fn reveal_tile(&mut self, pos: usize) {
+        let Some(model) = self.tile_model() else {
+            self.rows_scroll
+                .scroll_to_item(pos / self.tile_columns().max(1), ScrollStrategy::Nearest);
+            return;
+        };
+        let (y0, y1) = match model.location.get(&pos) {
+            None => return,
+            Some(EntryLocation::Grid { group, col }) => {
+                let r = model.grid_rect(*group, *col);
+                (r.y0, r.y1)
+            }
+            Some(EntryLocation::Panel {
+                path,
+                group,
+                offset,
+            }) => {
+                let Some(spec) = model.panels.get(path) else {
+                    return;
+                };
+                let row = offset / spec.cols.max(1);
+                let top = model.panel_reveal_top(path, row, self.panel_top(path));
+                self.peek.panel_scroll.insert(path.clone(), top);
+                let Some((_, b)) = model.panel_box(path) else {
+                    return;
+                };
+                let y = model.offsets[*group] + b.top;
+                (y, y + b.height)
+            }
+        };
+        let view = self.viewport.get().height.to_f64() as f32;
+        let current = -(self.peek.tiles_scroll.offset().y.to_f64() as f32);
+        let (y0, y1) = (y0 + GRID_TOP, y1 + GRID_TOP);
+        let target = if y0 < current {
+            y0 - GRID_TOP
+        } else if y1 > current + view {
+            y1 - view + GRID_TOP
+        } else {
+            return;
+        };
+        self.peek
+            .tiles_scroll
+            .set_offset(point(px(0.), px(-target.max(0.0))));
+    }
+
+    /// One tile: icon, two-line name and Git chip, with its row gestures.
+    fn tile(
+        &self,
+        pos: usize,
+        now: i64,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let texts = self.entry_texts(pos, now, cx)?;
+        let selected = self.state.selection.is_selected(&texts.path);
+        let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+        let open = self.state.is_expanded(&texts.path);
+        let label: AnyElement = if editing {
+            self.edit_input
+                .as_ref()
+                .map(|(i, _)| self.editor(i, cx))
+                .unwrap_or_else(|| div().into_any_element())
+        } else {
+            div()
+                .h(tk.px(TILE_NAME_BLOCK))
+                .w_full()
+                .text_center()
+                .text_size(tk.px(13.))
+                .line_height(relative(1.4))
+                .line_clamp(2)
+                .overflow_hidden()
+                .text_color(name_color(&texts, tk))
+                .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(texts.name.clone())
+                .into_any_element()
+        };
+        Some(
+            self.row_shell(pos, selected, tk, cx)
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(tk.px(TILE_PAD_Y))
+                .gap(tk.px(4.))
+                .rounded(px(8.))
+                .relative()
+                .child(div().opacity(texts.ghost().icon_opacity).child(entry_icon(
+                    tk,
+                    &texts.name,
+                    texts.is_dir,
+                    texts.is_git,
+                    texts.is_symlink,
+                    TILE_ICON,
+                )))
+                .child(label)
+                .children(
+                    git_chip(&texts, tk)
+                        .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_tiles(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(model) = self.tile_model() {
+            // Sides are remembered while their folders stay open (§9.1).
+            self.state.peek.tile_sides = model
+                .panels
+                .iter()
+                .map(|(p, s)| (p.clone(), s.side))
+                .collect();
+            return self.render_tile_panels(&model, tk, cx);
+        }
+        let columns = self.tile_columns();
+        let rows = self.state.len().div_ceil(columns);
+        uniform_list(
+            "tile-rows",
+            rows,
+            cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
+                let tk = Tokens::get(cx);
+                let now = AppState::now_ms();
+                range
+                    .map(|r| {
+                        let start = r * columns;
+                        let end = (start + columns).min(this.state.len());
+                        div()
+                            .flex()
+                            .gap(tk.px(TILE_GAP))
+                            .px(tk.px(GRID_X))
+                            .pb(tk.px(TILE_GAP))
+                            .children((start..end).filter_map(|pos| {
+                                let tile = this.tile(pos, now, &tk, cx)?;
+                                Some(div().w(tk.px(TILE_MIN_WIDTH)).flex_none().child(tile))
+                            }))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.rows_scroll)
+        .size_full()
+        .pt(tk.px(GRID_TOP))
+        .into_any_element()
+    }
+
+    fn render_tile_panels(
+        &mut self,
+        model: &TileModel,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = AppState::now_ms();
+        let c = model.metrics.columns.max(1);
+        let view = self.viewport.get().height.to_f64() as f32;
+        let scroll = -(self.peek.tiles_scroll.offset().y.to_f64() as f32);
+        let total = model.offsets.last().copied().unwrap_or(0.0);
+        let fill = tk.c(|t| t.pressed);
+        let mut children: Vec<AnyElement> = Vec::new();
+        for (g, geometry) in model.geometry.iter().enumerate() {
+            let (g0, g1) = (model.offsets[g], model.offsets[g + 1]);
+            if g1 < scroll - 200.0 || g0 > scroll + view + 200.0 {
+                continue;
+            }
+            let row_y = GRID_TOP + g0 + geometry.row_top;
+            // Tabs first, so tiles and panels paint over them.
+            for b in &geometry.boxes {
+                let (x0, x1) = tile_panels::tab_x(b.col, &model.metrics);
+                let (y0, y1) = match b.side {
+                    BandSide::Above => {
+                        (GRID_TOP + g0 + b.top + b.height - 1.0, row_y + TILE_HEIGHT)
+                    }
+                    BandSide::Below => (row_y, GRID_TOP + g0 + b.top + 1.0),
+                    BandSide::Stacked => (row_y, row_y + TILE_HEIGHT),
+                };
+                children.push(
+                    div()
+                        .absolute()
+                        .left(tk.px(GRID_X + x0))
+                        .w(tk.px(x1 - x0))
+                        .top(tk.px(y0))
+                        .h(tk.px((y1 - y0).max(0.0)))
+                        .bg(fill)
+                        .rounded(px(8.))
+                        .into_any_element(),
+                );
+            }
+            for (i, &entry) in model.top.iter().enumerate().skip(g * c).take(c) {
+                let (x0, x1) = tile_panels::cell_x(i % c, &model.metrics);
+                if let Some(tile) = self.tile(entry, now, tk, cx) {
+                    children.push(
+                        div()
+                            .absolute()
+                            .left(tk.px(GRID_X + x0))
+                            .top(tk.px(row_y))
+                            .w(tk.px(x1 - x0))
+                            .h(tk.px(TILE_HEIGHT))
+                            .child(tile)
+                            .into_any_element(),
+                    );
+                }
+            }
+            for b in &geometry.boxes {
+                children.extend(self.tile_panel(model, &b.path, GRID_TOP + g0, now, tk, cx));
+            }
+        }
+        div()
+            .id("tile-panels")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.peek.tiles_scroll)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(tk.px(total + 2.0 * GRID_TOP))
+                    .children(children),
+            )
+            .into_any_element()
+    }
+
+    /// An open folder's panel: its grid of tiles scrolling inside the box,
+    /// a stacked panel's label, and "+N more".
+    fn tile_panel(
+        &self,
+        model: &TileModel,
+        path: &str,
+        group_top: f32,
+        now: i64,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (Some(spec), Some((_, b))) = (model.panels.get(path), model.panel_box(path)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let max = (spec.content_height - b.height).max(0.0);
+        let top = self.panel_top(path).clamp(0.0, max);
+        let pad_top = tile_panels::panel_pad_top(b.side);
+        let inset = TileModel::panel_inset(spec, b);
+        let cols = spec.cols.max(1);
+        let row_height = model.row_height;
+        let first_row = ((top - pad_top) / row_height).floor().max(0.0) as usize;
+        let last_row = ((top + b.height) / row_height).ceil() as usize + 1;
+        let tiles =
+            spec.entries
+                .iter()
+                .enumerate()
+                .skip(first_row * cols)
+                .take((last_row.saturating_sub(first_row)) * cols)
+                .filter_map(|(offset, &entry)| {
+                    let (row, col) = (offset / cols, offset % cols);
+                    let tile = self.tile(entry, now, tk, cx)?;
+                    Some(
+                        div()
+                            .absolute()
+                            .left(tk.px(PANEL_PAD_NEAR
+                                + inset
+                                + col as f32 * spec.track
+                                + TILE_GAP / 2.0))
+                            .top(tk.px(pad_top + row as f32 * row_height - top))
+                            .w(tk.px(spec.track - TILE_GAP))
+                            .h(tk.px(TILE_HEIGHT))
+                            .child(tile)
+                            .into_any_element(),
+                    )
+                })
+                .collect::<Vec<_>>();
+        let message = spec
+            .message
+            .clone()
+            .filter(|_| spec.entries.is_empty())
+            .map(|m| {
+                div()
+                    .absolute()
+                    .left(tk.px(PANEL_PAD_NEAR))
+                    .right(tk.px(PANEL_PAD_NEAR))
+                    .top(tk.px(pad_top))
+                    .h(tk.px(row_height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(m.clone().test_text(m))
+            });
+        let target = path.to_string();
+        let scroll_path = path.to_string();
+        let panel = div()
+            .id(SharedString::from(format!("tile-panel-{path}")))
+            .test_support()
+            .absolute()
+            .left(tk.px(GRID_X + b.x0))
+            .top(tk.px(group_top + b.top))
+            .w(tk.px(b.width))
+            .h(tk.px(b.height))
+            .rounded(px(tile_panels::R_PANEL))
+            .bg(tk.c(|t| t.pressed))
+            .border_1()
+            .border_color(tk.c(|t| t.surface_stroke))
+            .overflow_hidden()
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                let scale = Tokens::get(cx).scale;
+                let dy = -f32::from(e.delta.pixel_delta(w.line_height()).y) / scale;
+                let current = this.panel_top(&scroll_path).clamp(0.0, max);
+                // Scrolls inside until its end, then the grid scrolls.
+                let consumes = dy != 0.0
+                    && if dy < 0.0 {
+                        current > 0.5
+                    } else {
+                        max - current > 0.5
+                    };
+                if consumes {
+                    this.peek
+                        .panel_scroll
+                        .insert(scroll_path.clone(), (current + dy).clamp(0.0, max));
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .children(message)
+            .children(tiles);
+        out.push(self.drop_into(panel, target, cx).into_any_element());
+        if let Some((x0, width)) = b.label {
+            out.push(self.stacked_label(spec, x0, width, group_top + b.top, tk, cx));
+        }
+        let more = model.panel_more_count(path, top);
+        if more > 0 {
+            let y = if b.side == BandSide::Above {
+                group_top + b.top - 7.0
+            } else {
+                group_top + b.top + b.height - 7.0
+            };
+            let label = format!("+{more} more");
+            out.push(
+                div()
+                    .absolute()
+                    .left(tk.px(GRID_X + b.x0 + b.width / 2.0 + 30.0))
+                    .top(tk.px(y))
+                    .h(tk.px(14.))
+                    .text_size(tk.px(10.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(label.clone().test_text(label))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// `.tile-panel-label`: a stacked panel names its folder, with Close.
+    fn stacked_label(
+        &self,
+        spec: &tile_panels::PanelSpec,
+        x0: f32,
+        width: f32,
+        panel_top: f32,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = crate::domain::paths::basename(&spec.path).to_string();
+        let count = spec.entries.len();
+        let close = spec.path.clone();
+        let hover = tk.c(|t| t.pressed);
+        div()
+            .absolute()
+            .left(tk.px(GRID_X + x0))
+            .top(tk.px(panel_top - STACKED_LABEL_HEIGHT))
+            .w(tk.px(width))
+            .h(tk.px(STACKED_LABEL_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(tk.px(7.))
+            .pl(tk.px(14.))
+            .pr(tk.px(8.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(tk.px(13.))
+            .child(entry_icon(tk, &name, true, false, false, 16.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+            .child(div().text_color(tk.c(|t| t.text_secondary)).child(format!(
+                "· {count} {}",
+                if count == 1 { "item" } else { "items" }
+            )))
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "tile-panel-close-{}",
+                        spec.path
+                    )))
+                    .test_support()
+                    .ml_auto()
+                    .size(tk.px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .child(
+                        gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Close)
+                            .with_size(tk.px(10.)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_peek(&close, cx))),
+            )
+            .into_any_element()
+    }
+}
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::Sizable as _;

@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
+use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
@@ -25,6 +26,7 @@ use crate::domain::status::{listing_summary, selection_summary};
 use crate::domain::titlebar;
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
+use crate::model::peek::PeekSession;
 use crate::model::preview::preview_file_for;
 use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
 use crate::ui::actions::{self, Run, WORKSPACE};
@@ -100,7 +102,8 @@ pub struct WorkspaceView {
     panes: HashMap<PaneId, Entity<PaneView>>,
     _pane_subs: HashMap<PaneId, Subscription>,
     next_pane: PaneId,
-    closed: Vec<Vec<String>>,
+    /// Closed tabs: each pane's path and its open peeks (#1308; session only).
+    closed: Vec<Vec<(String, ExpandedPaths)>>,
     focus: FocusHandle,
     address: Option<(Entity<InputState>, Subscription)>,
     suggestions: Vec<String>,
@@ -417,10 +420,13 @@ impl WorkspaceView {
     }
 
     fn drop_panes(&mut self, ids: &[PaneId], cx: &App) {
-        let paths: Vec<String> = ids
+        let paths: Vec<(String, ExpandedPaths)> = ids
             .iter()
             .filter_map(|id| self.panes.get(id))
-            .map(|p| p.read(cx).state.path().to_string())
+            .map(|p| {
+                let state = &p.read(cx).state;
+                (state.path().to_string(), state.peek.expanded.clone())
+            })
             .collect();
         if !paths.is_empty() {
             self.closed.push(paths);
@@ -443,8 +449,22 @@ impl WorkspaceView {
     }
 
     fn new_tab_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_seeded(path, None, window, cx);
+    }
+
+    /// A new tab; a restored one gets back its peeks (#1308).
+    fn new_tab_seeded(
+        &mut self,
+        path: &str,
+        peeks: Option<ExpandedPaths>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.alloc_pane();
-        let state = self.initial_pane_state(path, cx);
+        let mut state = self.initial_pane_state(path, cx);
+        if let Some(expanded) = peeks {
+            state.peek = PeekSession::seeded(expanded);
+        }
         self.insert_pane(id, state, window, cx);
         self.model.new_tab(id);
         self.focus_active(window, cx);
@@ -488,11 +508,12 @@ impl WorkspaceView {
             RestoreClosedTab => {
                 if let Some(paths) = self.closed.pop() {
                     let mut iter = paths.into_iter();
-                    if let Some(first) = iter.next() {
-                        self.new_tab_at(&first, window, cx);
-                        for p in iter {
+                    if let Some((first, peeks)) = iter.next() {
+                        self.new_tab_seeded(&first, Some(peeks), window, cx);
+                        for (p, peeks) in iter {
                             let id = self.alloc_pane();
-                            let state = self.initial_pane_state(&p, cx);
+                            let mut state = self.initial_pane_state(&p, cx);
+                            state.peek = PeekSession::seeded(peeks);
                             self.insert_pane(id, state, window, cx);
                             self.model.split(self.model.active_pane(), id, Side::Right);
                         }
@@ -559,6 +580,10 @@ impl WorkspaceView {
             }
             ToggleGitStatus => {
                 AppState::update_settings(cx, |s| s.show_git_status = !s.show_git_status)
+            }
+            ToggleFolderPeek => AppState::update_settings(cx, |s| s.folder_peek = !s.folder_peek),
+            ToggleFolderPeekCarets => {
+                AppState::update_settings(cx, |s| s.folder_peek_carets = !s.folder_peek_carets)
             }
             GitShowGraph => {
                 // `when: settingsStore.enableGitGraph`: keys do nothing
@@ -647,6 +672,14 @@ impl WorkspaceView {
             graph_active: self.active_pane().read(cx).graph().is_some(),
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
+            peek_enabled: self.active_pane().read(cx).state.capability()
+                != crate::domain::folder_peek::PeekCapability::None,
+            peek_target: self
+                .active_pane()
+                .read(cx)
+                .state
+                .peek_command_target()
+                .is_some(),
         }
     }
 

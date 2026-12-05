@@ -46,6 +46,15 @@ pub struct Settings {
     pub show_status_bar: bool,
     pub nav_bar_buttons: NavBarButtons,
     pub yazi_navigation: bool,
+    /// Folder Peek (#1238): folders expand in place; List flows into
+    /// columns. Off restores the classic views.
+    pub folder_peek: bool,
+    /// Expand carets beside folders; off, a plain click toggles a peek.
+    pub folder_peek_carets: bool,
+    /// Classic List column count (0 = auto, 1-6); only while Folder Peek is off.
+    pub list_view_columns: usize,
+    /// Classic List auto-column width.
+    pub list_column_max_width: f32,
     pub zoom_level: u32,
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
@@ -84,6 +93,10 @@ impl Default for Settings {
             show_status_bar: true,
             nav_bar_buttons: NavBarButtons::default(),
             yazi_navigation: true,
+            folder_peek: true,
+            folder_peek_carets: true,
+            list_view_columns: 0,
+            list_column_max_width: 250.0,
             zoom_level: 100,
             theme: "light".into(),
             sidebar_width: 240.0,
@@ -128,6 +141,12 @@ impl Settings {
         self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
         self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
+        self.list_view_columns = self.list_view_columns.min(6);
+        self.list_column_max_width = if self.list_column_max_width.is_finite() {
+            self.list_column_max_width.clamp(100.0, 600.0)
+        } else {
+            250.0
+        };
         self.view_mode = self.view_mode().label().to_lowercase();
         self.preview_pane_position = self.dock_mode().as_str().into();
         for (stored, position) in [
@@ -168,6 +187,8 @@ impl Settings {
             NavRefresh => Bool(self.nav_bar_buttons.refresh),
             ShowHidden => Bool(self.show_hidden),
             YaziNavigation => Bool(self.yazi_navigation),
+            FolderPeek => Bool(self.folder_peek),
+            FolderPeekCarets => Bool(self.folder_peek_carets),
             DefaultView => Choice(self.view_mode.clone()),
             GitStatus => Bool(self.show_git_status),
             RecentItems => Number(self.recent_items_count as i64),
@@ -198,6 +219,8 @@ impl Settings {
                     NavRefresh => &mut next.nav_bar_buttons.refresh,
                     ShowHidden => &mut next.show_hidden,
                     YaziNavigation => &mut next.yazi_navigation,
+                    FolderPeek => &mut next.folder_peek,
+                    FolderPeekCarets => &mut next.folder_peek_carets,
                     GitStatus => &mut next.show_git_status,
                     RecycleBin => &mut next.show_recycle_bin,
                     ConfirmDelete => &mut next.confirm_delete,
@@ -247,6 +270,8 @@ pub enum SettingKey {
     NavRefresh,
     ShowHidden,
     YaziNavigation,
+    FolderPeek,
+    FolderPeekCarets,
     DefaultView,
     GitStatus,
     RecentItems,
@@ -343,6 +368,8 @@ impl SettingRow {
             NavRefresh => "nav-refresh",
             ShowHidden => "show-hidden",
             YaziNavigation => "yazi-navigation",
+            FolderPeek => "folder-peek",
+            FolderPeekCarets => "folder-peek-carets",
             DefaultView => "default-view",
             GitStatus => "git-status",
             RecentItems => "recent-items",
@@ -390,6 +417,8 @@ pub const ROWS: &[SettingRow] = &[
     row!(NavRefresh, NavBar, "Refresh", "Show the refresh/reload button", [], TOGGLE),
     row!(ShowHidden, Behavior, "Show Hidden Files", "Show files and folders starting with a dot (Ctrl+H)", [], TOGGLE),
     row!(YaziNavigation, Behavior, "Yazi-style Navigation", "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)", [], TOGGLE),
+    row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
+    row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
     row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
     row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
     row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),

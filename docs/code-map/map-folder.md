@@ -1416,12 +1416,14 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
 - `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
+- `src/domain/folder_peek.rs` — Folder Peek rules (#1238): capability per view/location, `ExpandedPaths` (session, capped, ordinals), caret-less click/double-click policy and notice cooldown, `flatten` into `PeekRows` (Loading/Empty/Error/No matching items rows, groups for guides), command/Escape targets, operation roots, bounded filter-keeps walk (#1510).
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
 - `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
 - `src/domain/git.rs` — Git status presentation (letter, tone, dimmed/emphasis) and SCM rules: sections, row/section actions, folder scoping, commit admission, branch/op labels.
 - `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
+- `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
 - `src/domain/menu.rs` — context-menu model (`MenuEntry`/`MenuItem` generic over the command: hints, danger, checks, disabled), separator tidying, wrapping keyboard steps over actionable rows.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
@@ -1433,6 +1435,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/special_folders.rs` — special-folder kinds ported from `special-folders.ts` (names, hues, GVfs Drive roots, Drive palette), bundled `icons/folder-glyphs/*.svg`, bottom-left badge boxes and the badge SVG fragment.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
+- `src/domain/tile_panels.rs` — Tiles peek panels (#1241): band sides (below/above/stacked, kept while feasible), column segments, panel x/size/height bounds, `build_model` group geometry, `resolve_tile_move` spatial arrows, panel more/reveal.
 - `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours, and the in-repository tab label (`git_tab_label`, from `gitTabDisplay`).
 - `src/domain/trash_label.rs` — "Recycle Bin" on Windows, "Trash" elsewhere for trash messages (port of `domain/trash-label.ts`, #1919).
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
@@ -1445,6 +1448,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/git_graph_ops.rs` — `GraphOp` (row-menu/palette mutations, WebView toast texts), `run` over `explorer-platform::git_graph_ops`, per-repository session `UndoLedger`.
 - `src/model/launch.rs` — start folder from the command line via the shared `src-tauri/src/launch_args.rs` parser (included with `#[path]` in `model/mod.rs`; flags anywhere, first positional wins).
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
+- `src/model/peek.rs` — `PeekSession` (expanded set, ticketed per-folder listings with delayed Loading, stale revalidation, eviction, filter-keeps scan, List/Tiles memory) and `build_tree`, the pane's projected peek `Tree`.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank; `match_history` (recents then frecency, shown before the debounced walk) and `merge`.
 - `src/model/settings_file.rs` — the shared `settings.json`: lenient per-key load, per-key three-way merge on save (WebView keys and concurrent edits survive), refuses unreadable/huge files, atomic write through symlinks, legacy seed.
@@ -1465,6 +1469,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
 - `src/ui/pane/bin.rs` — the pane's Recycle Bin view at `trash://`: sortable Name/Original location/Date deleted/Size rows, selection, Restore and Delete Permanently (toolbar, keys, context menu), relist on trash revision; replaces the file list so no file command writes into the trash.
 - `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel, the indicators toggle, and the per-pane commit graph (`toggle_graph`, `git_fetch`).
+- `src/ui/pane/list.rs` — List view: classic row-major grid (Folder Peek off) or the column flow with peek cards, "+N more"/Less, card grip and wheel, keyboard and reveal.
+- `src/ui/pane/peek.rs` — Folder Peek in the pane: capability sync, peek scans/watches/filter scans, toggles, two-step Escape, caret-less notice, carets, Open action, guides, Details status rows.
+- `src/ui/pane/tiles.rs` — Tiles view: plain grid, or panels laid out by `domain::tile_panels` with tabs, stacked labels, panel scrolling, spatial keys and reveal.
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
@@ -1478,4 +1485,5 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
+- `tests/ui_peek.rs` — headless Folder Peek suite: carets and nesting, status rows, two-step Escape, Ctrl+A/type-ahead at root, caret-less mode, setting toggle, restored tabs, List cards/spill/Less and keys, classic List, Tiles panels and keys, split panes.
 - `tests/ui_settings.rs` — headless Settings/keybinding/cheatsheet suite: controls change behaviour and persist across restart, shared `settings.json` merge and live reload, legacy migration, rebinding/chords/conflicts/reset, row bounds.

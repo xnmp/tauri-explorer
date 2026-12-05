@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 40 | 91 | 153 | 36 |
-| Native (`e2e-tauri/specs/`) | 65 | 4 | 19 | 38 | 4 |
+| Browser (`e2e/`) | 320 | 42 | 100 | 141 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 4 | 20 | 37 | 4 |
 
 ## Verified outside the spec triage
 
@@ -26,7 +26,7 @@ Browser specs:
 
 - Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 22 specs
 - Plugins: 16 specs
-- Folder Peek: 15 specs
+- Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 10 specs
 - Extra Details columns: 10 specs
@@ -56,7 +56,6 @@ Native specs:
 - Plugins: 3 specs
 - Git graph: 3 specs
 - Image editor and clipboard images: 2 specs
-- Folder Peek: 1 spec
 - Git status, palette and badges: 1 spec
 - Miller columns: 1 spec
 - Marquee selection: 1 spec
@@ -126,17 +125,17 @@ Native specs:
 | `filelist-ctrl-home-end.spec.ts` | Ported | Ctrl+Home/End covered in all views; arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave |
 | `filter-auto-select.spec.ts` | Ported | filter_selection_follows_the_query; clearing or no match clears selection |
 | `floating-islands.spec.ts` | Gap | No layout themes |
-| `folder-peek-caret-option.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-details.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-filter.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-interactions.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-list.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-loading.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-renderer.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-setting.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-spring-load.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-tiles.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-peek-toggle.spec.ts` | Gap | Folder Peek not implemented |
+| `folder-peek-caret-option.spec.ts` | Partial | Caretless click toggles and selects, refused double-click notice with 60s cooldown, carets setting and palette toggle live, hover Open action, restored tabs keep peeks (`tests/ui_peek.rs` `caretless_rows_toggle_on_click_and_refuse_double_click`, `a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none`); Open placement under Name-column resize unverified |
+| `folder-peek-details.spec.ts` | Ported | `tests/ui_peek.rs` `a_caret_opens_a_folder_in_place_indented_under_it`, `nested_peeks_are_remembered_and_empty_folders_say_so`; per-level sort in `model::peek` unit tests |
+| `folder-peek-filter.spec.ts` | Partial | Filter keeps folders with a match up to 3 levels deep (bounded walk, `domain::folder_peek::filter_keeps` unit tests); no UI test |
+| `folder-peek-interactions.spec.ts` | Partial | Ctrl+A root-only, two-step Escape, collapse pruning, operation roots, drop on nested rows, type-ahead at root, split pane independent (`tests/ui_peek.rs`); no marquee, no Tab-order or compress checks |
+| `folder-peek-list.spec.ts` | Partial | Cards in the column flow with scroll, guides, +N more, grip resize (remembered), keyboard through cards (`tests/ui_peek.rs` `list_cards_scroll_under_their_folder_and_more_spills_then_less_returns`, `list_arrows_walk_into_a_card_and_stop_at_the_column_end`); no fade masks, no assistive tree, grip untested |
+| `folder-peek-loading.spec.ts` | Partial | Loading only after 150ms, remembered listing while revalidating (`model::peek` unit tests); no UI test |
+| `folder-peek-renderer.spec.ts` | N/A (WebView) | Lazy renderer focus ownership; the native views are not loaded lazily |
+| `folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); no List Columns submenu or Set List View Column Count command |
+| `folder-peek-spring-load.spec.ts` | Gap | Drops into permanent peeks work; temporary spring-open peeks during a drag are not ported |
+| `folder-peek-tiles.spec.ts` | Partial | Panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); no grip, motion, ribbon outlines or above-band scroll anchoring |
+| `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
 | `folder-thumbnails.spec.ts` | Gap | No thumbnails |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
@@ -206,7 +205,7 @@ Native specs:
 | `linux-volume-review-evidence.spec.ts` | Partial | Removable Drives listed; no mount flow or UDisks handling |
 | `list-column-flow.spec.ts` | Partial | List is column-major with horizontal scroll; no windowing or wheel mapping |
 | `list-layout-stable.spec.ts` | Partial | List renders; rename layout-shift behaviour unverified |
-| `list-peek-in-place.spec.ts` | Gap | Folder Peek not implemented |
+| `list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); no marquee across the spill break |
 | `list-peek-lineage.spec.ts` | Gap | Folder Peek not implemented |
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Gap | No macOS vibrancy |
@@ -260,7 +259,7 @@ Native specs:
 | `pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
-| `peek-refinements.spec.ts` | Gap | Folder Peek not implemented |
+| `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
 | `plugin-failure-isolation.spec.ts` | Gap | No plugins |
 | `plugin-file-drop.spec.ts` | Gap | No plugins |
@@ -411,7 +410,7 @@ Native specs:
 | `file-move-recovery.spec.ts` | Gap | No undo or move recovery |
 | `file-ops.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter; f2_renames_selecting_only_the_stem; trash delete |
 | `file-recovery.spec.ts` | Gap | No file recovery |
-| `folder-peek-watch.spec.ts` | Gap | Folder Peek not implemented |
+| `folder-peek-watch.spec.ts` | Partial | Open peeks are watched (16 newest) and rescanned after a 150ms debounce; no native or UI test |
 | `gated-describe.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
 | `git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) |
 | `git-cache-lifetime.spec.ts` | Gap | Git graph: no graph cache (re-show reloads) |

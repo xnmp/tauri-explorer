@@ -1,0 +1,480 @@
+//! Folder Peek in the pane view (#1238): keeps the model's capability in step
+//! with the setting, view and location, runs the open folders' scans and
+//! watches, and draws the carets, guides, status rows and Open action every
+//! view shares. The tree itself is `model::peek`.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use explorer_core::{OsVfs, ScanOptions, Vfs};
+use futures::StreamExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{load_error, PaneEvent, PaneView, ToastKind};
+use crate::domain::commands::CommandId;
+use crate::domain::folder_peek::{self, PeekCapability, LOADING_DELAY};
+use crate::domain::wire::native;
+use crate::model::peek::filter_walk;
+use crate::model::trash;
+use crate::ui::app_state::AppState;
+use crate::ui::theme::Tokens;
+
+/// Debounce for a watched peek folder's rescan.
+const PEEK_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[derive(Default)]
+pub(super) struct PanePeek {
+    watches: HashMap<String, (crate::model::watch::WatchGuard, Task<()>)>,
+    refreshes: HashMap<String, Task<()>>,
+    tick: Option<Task<()>>,
+    /// The row under the pointer (caret-less rows show Open on hover).
+    pub hovered: Option<String>,
+    /// List card content offsets (CSS px), per folder.
+    pub card_scroll: HashMap<String, f32>,
+    /// A List card grip drag: folder, start rows, start y, preview rows.
+    pub grip: Option<Grip>,
+    /// The classic List's column count as last drawn (Folder Peek off).
+    pub classic_columns: Option<usize>,
+    /// Tiles with panels: the grid's own scroll and each panel's offset.
+    pub tiles_scroll: ScrollHandle,
+    pub panel_scroll: HashMap<String, f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Grip {
+    pub path: String,
+    pub start_rows: usize,
+    pub start_y: f32,
+    pub rows: usize,
+    pub limit: usize,
+    pub content: usize,
+}
+
+/// A view's caret box and the slot that holds it before the icon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CaretGeometry {
+    /// The caret button (width, height).
+    pub caret: (f32, f32),
+    /// The slot (width, right margin) ahead of the icon.
+    pub slot: (f32, f32),
+    /// Indent per depth level.
+    pub indent: f32,
+}
+
+impl CaretGeometry {
+    /// Details: a 22×24 caret in a 22px slot with -10px margin, 22px levels.
+    pub const DETAILS: Self = Self {
+        caret: (22.0, 24.0),
+        slot: (22.0, -10.0),
+        indent: folder_peek::DETAILS_INDENT,
+    };
+    /// List: a 14×20 caret; carets move the name 16px right, 16px levels.
+    pub const LIST: Self = Self {
+        caret: (14.0, 20.0),
+        slot: (14.0, -8.0),
+        indent: folder_peek::LIST_INDENT,
+    };
+}
+
+/// Dragged by a List card grip.
+pub struct CardGripDrag;
+
+impl Render for CardGripDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl PaneView {
+    /// The capability this pane has now (`peekCapability`).
+    pub(super) fn wanted_capability(&self, cx: &App) -> PeekCapability {
+        let settings = &AppState::get(cx).settings;
+        folder_peek::peek_capability(
+            settings.folder_peek,
+            !trash::is_location(self.state.path()),
+            self.state.view,
+        )
+    }
+
+    pub fn carets_shown(&self, cx: &App) -> bool {
+        AppState::get(cx).settings.folder_peek_carets
+    }
+
+    /// Applies the capability and starts whatever the open peeks need.
+    pub(super) fn sync_peek(&mut self, cx: &mut Context<Self>) {
+        let capability = self.wanted_capability(cx);
+        self.state.set_capability(capability);
+        // Folder Peek off draws the classic List grid.
+        self.peek.classic_columns =
+            (!AppState::get(cx).settings.folder_peek).then(|| self.classic_list_columns(cx));
+        self.pump_peeks(cx);
+    }
+
+    /// Starts scans for reachable open folders, the filter's walk, and
+    /// keeps watches on the newest open folders.
+    pub(super) fn pump_peeks(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        for load in self.state.peek_loads(now) {
+            let path = load.path.clone();
+            let latency = AppState::get(cx).listing_latency;
+            let executor = cx.background_executor().clone();
+            let disk = AppState::spawn_blocking(cx, move || {
+                let options = ScanOptions {
+                    git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
+                        git2::Repository::open(p).is_ok()
+                    })),
+                    ..ScanOptions::default()
+                };
+                OsVfs
+                    .scan_dir(&path, &options)
+                    .map(|(arena, _)| arena)
+                    .map_err(|e| match load_error(e) {
+                        crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),
+                        crate::model::pane::LoadError::Other(m) => m,
+                    })
+            });
+            cx.spawn(async move |this, cx| {
+                let result = disk.await;
+                if !latency.is_zero() {
+                    executor.timer(latency).await;
+                }
+                this.update(cx, |this, cx| {
+                    if this.state.apply_peek_load(load.ticket, &load.path, result) {
+                        this.resolve_pending_select();
+                        this.pump_peeks(cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        if self.state.peek.loading_without_listing() && self.peek.tick.is_none() {
+            let timer = cx.background_executor().timer(LOADING_DELAY);
+            self.peek.tick = Some(cx.spawn(async move |this, cx| {
+                timer.await;
+                this.update(cx, |this, cx| {
+                    this.peek.tick = None;
+                    let now = cx.background_executor().now();
+                    this.state.peek_tick(now);
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        self.request_filter_scan(cx);
+        self.update_peek_watches(cx);
+    }
+
+    fn request_filter_scan(&mut self, cx: &mut Context<Self>) {
+        if self.state.capability() == PeekCapability::None
+            || self.state.filter().trim().is_empty()
+            || self.state.listing().is_none()
+        {
+            return;
+        }
+        let root = self.state.path().to_string();
+        let Some(request) = self.state.peek.filter_scan_request(&root) else {
+            return;
+        };
+        let task = AppState::spawn_blocking(cx, move || filter_walk(&OsVfs, &request.path));
+        cx.spawn(async move |this, cx| {
+            let listings = task.await;
+            this.update(cx, |this, cx| {
+                if this.state.apply_filter_scan(request.ticket, listings) {
+                    this.pump_peeks(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn update_peek_watches(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.state.peek_watch_targets();
+        self.peek.watches.retain(|p, _| wanted.contains(p));
+        self.peek.refreshes.retain(|p, _| wanted.contains(p));
+        let watcher = AppState::get(cx).watcher.clone();
+        for path in wanted {
+            if self.peek.watches.contains_key(&path) {
+                continue;
+            }
+            let Some((guard, mut rx)) = watcher.watch(&native(&path)) else {
+                continue;
+            };
+            let watched = path.clone();
+            let task = cx.spawn(async move |this, cx| {
+                while rx.next().await.is_some() {
+                    while rx.try_recv().is_ok() {}
+                    if this
+                        .update(cx, |this, cx| this.peek_changed(&watched, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            self.peek.watches.insert(path, (guard, task));
+        }
+    }
+
+    /// A watched peek folder changed on disk: rescan it shortly.
+    fn peek_changed(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.peek.refreshes.contains_key(path) {
+            return;
+        }
+        let timer = cx.background_executor().timer(PEEK_REFRESH_DELAY);
+        let owned = path.to_string();
+        let task = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.peek.refreshes.remove(&owned);
+                this.state.peek.mark_stale(&owned);
+                this.pump_peeks(cx);
+            })
+            .ok();
+        });
+        self.peek.refreshes.insert(path.to_string(), task);
+    }
+
+    /// Opens or closes a folder's peek (caret, click, command).
+    pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.state.toggle_peek(path);
+        if !self.state.is_expanded(path) {
+            self.peek.card_scroll.remove(path);
+        }
+        self.pump_peeks(cx);
+        self.reveal_cursor();
+        cx.notify();
+    }
+
+    pub fn collapse_all_peeks(&mut self, cx: &mut Context<Self>) {
+        self.state.collapse_all_peeks();
+        self.peek.card_scroll.clear();
+        self.pump_peeks(cx);
+        self.reveal_cursor();
+        cx.notify();
+    }
+
+    /// Escape: clears the selection first, then closes the peek holding the
+    /// cursor (two-step Escape).
+    pub(super) fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.state.filter_open {
+            self.state.close_filter();
+            self.state.peek.drop_filter_scan();
+        } else if !self.state.selection.is_empty() {
+            self.state.selection.clear();
+        } else if let Some(folder) = self.state.peek_escape_target() {
+            self.toggle_peek(&folder, cx);
+            self.state.selection.set_cursor(folder);
+        }
+    }
+
+    /// A refused caret-less folder double-click explains Open (#1298),
+    /// at most once a minute (#1307).
+    pub(super) fn caretless_notice(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if !cx.global_mut::<AppState>().peek_notice.admit(now) {
+            return;
+        }
+        let shortcut = crate::ui::menus::hint(cx)(CommandId::OpenSelected);
+        cx.emit(PaneEvent::Toast(
+            ToastKind::Info,
+            folder_peek::caretless_double_click_notice(shortcut.as_deref()),
+        ));
+    }
+
+    /// Paths selected before a scan that may list them later (a rename
+    /// inside a peek) are selected once they appear.
+    pub(super) fn resolve_pending_select(&mut self) {
+        if self.pending_select.is_empty() {
+            return;
+        }
+        let (listed, waiting): (Vec<String>, Vec<String>) =
+            std::mem::take(&mut self.pending_select)
+                .into_iter()
+                .partition(|p| self.state.position_of(p).is_some());
+        if !listed.is_empty() {
+            self.state.selection.select_paths(listed);
+            self.reveal_cursor();
+        }
+        // Keep waiting only for children of open peeks.
+        self.pending_select = waiting
+            .into_iter()
+            .filter(|p| {
+                crate::domain::paths::parent(p)
+                    .is_some_and(|parent| self.state.is_expanded(&parent))
+            })
+            .collect();
+    }
+
+    /// The caret (`.peek-caret`): a pointer affordance that toggles only its
+    /// branch, keeps the selection and is never a tab stop.
+    pub(super) fn caret(
+        &self,
+        path: &str,
+        expanded: bool,
+        geometry: CaretGeometry,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let target = path.to_string();
+        let hover = tk.c(|t| t.pressed);
+        let label = format!(
+            "{} {}",
+            if expanded { "Collapse" } else { "Expand" },
+            crate::domain::paths::basename(path)
+        );
+        div()
+            .id(SharedString::from(format!("caret-{path}")))
+            .test_support()
+            .flex_none()
+            .w(tk.px(geometry.caret.0))
+            .h(tk.px(geometry.caret.1))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_color(tk.c(|t| t.text_secondary))
+            .hover(move |s| s.bg(hover))
+            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .child(
+                Icon::new(if expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .with_size(tk.px(10.)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    cx.emit(PaneEvent::Activated);
+                    this.toggle_peek(&target, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The hover Open action of a caret-less folder row (#1316).
+    pub(super) fn open_action(
+        &self,
+        path: &str,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let target = path.to_string();
+        let hover = tk.c(|t| t.pressed);
+        let label = format!("Open {}", crate::domain::paths::basename(path));
+        div()
+            .id(SharedString::from(format!("peek-open-{path}")))
+            .test_support()
+            .flex_none()
+            .size(tk.px(22.))
+            .ml_auto()
+            .mr(tk.px(4.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_color(tk.c(|t| t.text_secondary))
+            .hover(move |s| s.bg(hover))
+            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .child(Icon::new(IconName::ArrowRight).with_size(tk.px(14.)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    cx.emit(PaneEvent::Activated);
+                    this.navigate(&target, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the
+    /// row belongs to, under its folder's caret (or icon), fading from the
+    /// accent at the group's top to the divider.
+    pub(super) fn guides(
+        &self,
+        row: usize,
+        base: f32,
+        indent: f32,
+        row_height: f32,
+        tk: &Tokens,
+    ) -> Vec<AnyElement> {
+        let Some(tree) = self.state.tree() else {
+            return Vec::new();
+        };
+        tree.rows
+            .groups
+            .iter()
+            .filter(|g| g.start_row <= row && row < g.end_row)
+            .map(|g| {
+                let height = (g.end_row - g.start_row) as f32 * row_height;
+                let into = (row - g.start_row) as f32 * row_height;
+                let fade = (height * 0.6).min(64.0);
+                let t = ((into + row_height / 2.0) / fade).clamp(0.0, 1.0);
+                let color = tk.c(|th| th.accent.mix(th.divider, (1.0 - t) * 100.0));
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(tk.px(base + g.depth as f32 * indent))
+                    .w(tk.px(1.5))
+                    .bg(color)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// A Loading / Empty / Error row inside a peek: never selectable.
+    pub(super) fn state_row(
+        &self,
+        row: usize,
+        parent: &str,
+        depth: usize,
+        message: &str,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let carets = self.carets_shown(cx);
+        // `.peek-state`: padding (carets ? 41 : 29) + depth × 22.
+        let pad = (if carets { 41.0 } else { 29.0 }) + depth as f32 * folder_peek::DETAILS_INDENT;
+        let target = parent.to_string();
+        let message = message.to_string();
+        div()
+            .id(SharedString::from(format!("peek-state-{parent}")))
+            .test_support()
+            .relative()
+            .w_full()
+            .h(tk.px(super::DETAILS_ROW))
+            .flex()
+            .items_center()
+            .pl(tk.px(pad))
+            .text_size(tk.px(13.))
+            .text_color(tk.c(|t| t.text_tertiary))
+            .children(self.guides(
+                row,
+                if carets { 30.0 } else { 26.0 },
+                folder_peek::DETAILS_INDENT,
+                super::DETAILS_ROW,
+                tk,
+            ))
+            .child(message.clone().test_text(message))
+            .when(true, |d| self.drop_into(d, target, cx))
+            .into_any_element()
+    }
+}
+
+use gpui_kit::base::TestTextExt as _;

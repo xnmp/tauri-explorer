@@ -218,14 +218,17 @@ mod tests {
         assert_eq!(HTTP_TIMEOUT, Duration::from_secs(30));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let (accepted_tx, accepted_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        // The server accepts and then holds the request without replying. The
+        // 20 ms global bound also covers connect, so on a loaded runner the
+        // client may time out before this thread reaches `accept`; the test
+        // asserts only the client's outcome, never that the server got there
+        // first (#2037).
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 1024];
             let _ = stream.read(&mut request);
-            accepted_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
+            let _ = release_rx.recv();
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
         });
         let (result_tx, result_rx) = mpsc::channel();
@@ -238,13 +241,18 @@ mod tests {
                 )
                 .unwrap();
         });
-        accepted_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        // Generous wall-clock bound: the server never replies before release,
+        // so only the configured 20 ms bound can end the call in time.
         let result = result_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(10))
             .expect("the configured request bound did not fire");
         assert!(matches!(result, Err(ureq::Error::Timeout(_))), "{result:?}");
-        release_tx.send(()).unwrap();
         client.join().unwrap();
+        release_tx.send(()).unwrap();
+        // If the client timed out before connecting, the server is still in
+        // `accept`; a dummy connection lets it finish. If it already accepted,
+        // this connection is simply never accepted and is dropped.
+        let _ = std::net::TcpStream::connect(address);
         server.join().unwrap();
     }
 

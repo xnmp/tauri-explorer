@@ -91,6 +91,20 @@ are mapped to the platform crate by `scripts/rust-affected.mjs` through the
 string literal naming them. The platform's `e2e-hooks`
 feature is only enabled through the app's `e2e-hooks`.
 
+The AI text/agent service (`ai/`, `ai_rename`, `ai_organize`, `gemini`) and
+the installed-plugin runtime (`installed_plugins/`: package lifecycle,
+brokers, job and service bridges, the AI operations queue, provenance, the
+`--install-plugin` CLI) moved to the platform crate too (#2036), with
+`plugin_job::JobControl`, `process_supervisor`, `recovery_actor`,
+`config_paths` and `portal_mode`. The app's `ai/mod.rs` and
+`installed_plugins/mod.rs` keep only the Tauri commands: they pass window
+callers and window-closed owner checks in, and emit `plugins:changed` and
+`ai:text-configuration-changed` themselves. Brokers reach the windows through
+the `installed_plugins::PluginHost` sink the app installs at startup over its
+`AppHandle`. The Linux `*_native_tests.rs` fixtures moved with the runtime and
+initialize it with a recording `test_host::TestHost` instead of a Wry app, so
+`shared-ai-services.yml` runs them with `-p explorer-platform`.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

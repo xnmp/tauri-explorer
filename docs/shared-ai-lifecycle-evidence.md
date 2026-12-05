@@ -68,7 +68,7 @@ both). They use private fake processes and no real provider or credential
 operations.
 
 1. `native_private_preflight_retirement_and_shutdown`
-   (`src-tauri/src/installed_plugins/backend_native_tests.rs`). It observes an old
+   (`src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_tests.rs`). It observes an old
    index and unchanged real DB during held validation, responsive unrelated RPC,
    all reverse requests denied, zero candidate events, rollback preserving
    DB/index, fresh real-data startup, actual reader/writer/stderr retirement,
@@ -84,7 +84,7 @@ operations.
    fails ("Shutdown finished while an admitted publisher lease was live",
    finished in 2.24 s, i.e. at the poller bound); restored source passes.
 2. `native_startup_recovery_holds_readiness_and_shutdown_for_actual_io`
-   (`src-tauri/src/installed_plugins/backend_native_recovery_tests.rs`). Before
+   (`src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_recovery_tests.rs`). Before
    `initialize`, public `Store` APIs seed the private `service-state` ledger with
    an accepted shared-provider claim owned by dead incarnations of two fake SDK3
    packages and its running presentation job. The provider records every method,

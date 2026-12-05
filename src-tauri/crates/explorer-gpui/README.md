@@ -96,7 +96,7 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 372 unit + 220 headless UI tests
+cargo test                                   # 374 unit + 226 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -194,6 +194,7 @@ GPUI facts that cost time:
 - GPUI clips to rectangles: a rounded parent does not round its children. The workspace root takes `window_corner_radii`, and the picker footer takes `rounded_b`.
 - An `overflow_x_scroll` container turns vertical wheel events sideways unless it also has `.restrict_scroll_to_axis()`. Details needs that, or the wheel scrolls the grid instead of the rows. The reverse holds for a y-only `uniform_list`: GPUI turns a sideways wheel into a vertical scroll unless `list.style().restrict_scroll_to_axis = Some(true)` (`axis_locked` in `ui/pane.rs`; `uniform_list` has no builder method for it).
 - gpui-component's `TitleBar` hides its window controls unless `window.window_decorations()` is `Client`. Hyprland and other tiling compositors grant server-side decorations, so the controls do not appear there. Tabs inside the bar call `window.prevent_default()` on mouse down, so the press does not start a window move, and `cx.stop_propagation()` on click, so a double click does not maximise. The title bar's row cannot shrink below its content (`flex_shrink_0`), so the tab strip lays its tabs out in an absolutely positioned layer: in flow, the strip's own width fed back into the room it measured and pushed New tab off a narrow window. Window-level key listeners (`on_key_event`) only fire on the focus path, and key bindings run before `capture_key_down`, so Escape during a tab drag goes through `intercept_keystrokes`.
+- Mouse events dispatch against the last drawn frame's listeners, without drawing first (only key events draw first). Window-level gesture listeners (`window.on_mouse_event` in a canvas paint) must therefore be registered in every frame and stay idle without a gesture: registered only while a drag exists, they miss a release that arrives before the next frame, leaving a band on screen or a tab press alive. Tests that call `render_frame` between events cannot see this; `tests/ui_marquee.rs` and `tests/ui_tabs.rs` dispatch a press and its release in one update.
 - Style an `Input` through refinement: `.appearance(false)` drops the border and fill, `.text_size(..)` sizes the text, and `.px(0).py(0)` removes the padding.
 - `PopupMenu` fixes item height near 28px and uses `theme.radius`, and Shift+F10 opens it at its trigger's bottom-left. The file list therefore draws its own menu: a `deferred(anchored())` child of the pane, holding focus in the `PopupMenu` key context to reuse gpui-component's Up/Down/Enter/Escape bindings, and handling `ShowContextMenu` itself to anchor under the cursor row. `ElementExt::on_prepaint` records that row's bounds. `TextView` has no hook for heading colour. Dialogs draw their backdrop from `theme.overlay`.
 - GPUI has no letter-spacing.

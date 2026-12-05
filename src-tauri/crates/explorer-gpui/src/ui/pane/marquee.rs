@@ -137,12 +137,13 @@ impl PaneView {
         }
     }
 
-    /// The band, and while it is held, window-level pointer listeners: the
+    /// The band while it is held, and window-level pointer listeners: the
     /// release ends the drag wherever it lands (f88faddeb), and nothing a
-    /// child does with the event can swallow it.
-    pub(super) fn render_marquee(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let band = self.marquee_band()?;
-        let origin = self.list_bounds.get().origin;
+    /// child does with the event can swallow it. The listeners are there in
+    /// every frame, idle without a drag, because a press and its release can
+    /// both arrive before the next frame is drawn.
+    pub(super) fn render_marquee(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.marquee.drag.is_some();
         let this = cx.entity().downgrade();
         let listeners = canvas(
             |_, _, _| {},
@@ -167,14 +168,26 @@ impl PaneView {
                     }
                 });
                 // This frame's rows are recorded now: re-select against them.
-                let weak = this.clone();
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |p, cx| p.apply_marquee_hits(cx));
-                });
+                if active {
+                    let weak = this.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |p, cx| p.apply_marquee_hits(cx));
+                    });
+                }
             },
         )
         .absolute()
         .size_0();
+        let layer = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(listeners);
+        let Some(band) = self.marquee_band() else {
+            return layer.into_any_element();
+        };
+        let origin = self.list_bounds.get().origin;
         // `.marquee-rect`: accent at 15% inside a 1px accent edge; the edge
         // still marks a band that has not left its anchor.
         let band_el = div()
@@ -188,15 +201,6 @@ impl PaneView {
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
             .border_1()
             .border_color(tk.c(|t| t.accent));
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .child(listeners)
-                .child(band_el)
-                .into_any_element(),
-        )
+        layer.child(band_el).into_any_element()
     }
 }

@@ -382,6 +382,40 @@ fn drops_move_into_entries_and_column_folders(cx: &mut TestAppContext) {
     assert!(!fx.root.join("a/b/c/leaf.txt").exists());
 }
 
+/// An ancestor dragged from a column onto the list's background (the folder
+/// it contains) is skipped, not reported as a failed paste; the folder
+/// stays where it is.
+#[gpui_kit::test]
+fn an_ancestor_dropped_on_the_list_background_is_skipped(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let toasts: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(
+            &pane,
+            move |_, ev: &explorer_gpui::ui::pane::PaneEvent, _| {
+                if let explorer_gpui::ui::pane::PaneEvent::Toast(_, msg) = ev {
+                    sink.borrow_mut().push(msg.to_string());
+                }
+            },
+        )
+        .detach()
+    });
+    let b = find(cx, &fx, entry_id(&fx.root.join("a/b"))).expect("a/b in a column");
+    let leaf = find(cx, &fx, list_entry_id(&fx.root.join("a/b/c/leaf.txt"))).unwrap();
+    let background = gpui_kit::point(leaf.center().x, leaf.bottom() + px(120.));
+    with_window(cx, &fx, |w, cx| w.drag(b.center(), background, cx));
+    settle(cx, &fx);
+    assert!(toasts.borrow().is_empty(), "{:?}", toasts.borrow());
+    assert!(fx.root.join("a/b/c/leaf.txt").is_file());
+    assert_eq!(
+        pane_state(cx, &fx, |p| p.path().to_string()),
+        s(&fx.root.join("a/b/c"))
+    );
+}
+
 /// Hide empty folders leaves out folders with no visible entries, but never
 /// the one on the path; what counts as visible follows the hidden setting.
 #[gpui_kit::test]

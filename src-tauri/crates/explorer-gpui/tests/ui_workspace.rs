@@ -175,6 +175,30 @@ fn entry_id(p: &Path) -> String {
 
 // ── Listing ────────────────────────────────────────────────────────────────
 
+/// A batch reports each changed folder once, so moving many files out of
+/// one folder cannot push the destination out of the kept window that the
+/// Miller columns read (#598).
+#[gpui_kit::test]
+fn a_change_batch_keeps_every_folder_it_touched(cx: &mut TestAppContext) {
+    let _fx = fixture(cx);
+    let dest = "/dest".to_string();
+    cx.update(|cx| {
+        AppState::dirs_changed(
+            cx,
+            std::iter::once(dest.clone()).chain((0..400).map(|_| "/source".to_string())),
+        )
+    });
+    let kept: Vec<String> = cx.read(|cx| {
+        AppState::get(cx)
+            .dir_changes
+            .iter()
+            .map(|(_, d)| d.clone())
+            .collect()
+    });
+    assert!(kept.contains(&dest), "{} kept", kept.len());
+    assert_eq!(kept.iter().filter(|d| *d == "/source").count(), 1);
+}
+
 #[gpui_kit::test]
 fn lists_folders_first_and_hides_dotfiles(cx: &mut TestAppContext) {
     let fx = fixture(cx);

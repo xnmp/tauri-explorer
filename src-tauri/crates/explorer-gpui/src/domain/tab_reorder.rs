@@ -7,8 +7,10 @@
 //! coordinates, so a tab moving aside cannot make the target oscillate and
 //! edge scrolling does not invalidate them. The tabs between the source
 //! and the target move aside by the dragged tab's width, and the dragged
-//! tab stands in the gap. A release drops it there; Escape, another press
-//! or anything that ends the gesture leaves the order alone.
+//! tab stands in the gap. Off the strip it is shown at home, so a release
+//! there moves nothing (`reorder.update(id, null)`). A release drops it
+//! where it stands; Escape, another press or anything that ends the gesture
+//! leaves the order alone.
 
 use super::tab_strip::{StripLayout, TAB_GAP};
 
@@ -144,8 +146,8 @@ impl TabDrag {
     }
 
     /// The pointer moved to window point `at`, which is `content_x` along
-    /// the strip's content.
-    pub fn moved(&mut self, at: (f32, f32), content_x: f32) -> Moved {
+    /// the strip's content, or `None` off the strip.
+    pub fn moved(&mut self, at: (f32, f32), content_x: Option<f32>) -> Moved {
         let started =
             !self.dragging && (at.0 - self.start.0).hypot(at.1 - self.start.1) >= DRAG_THRESHOLD;
         if started {
@@ -163,10 +165,13 @@ impl TabDrag {
     }
 
     /// Re-resolves the target for the same pointer after the strip
-    /// scrolled under it.
-    pub fn retarget(&mut self, content_x: f32) {
+    /// scrolled under it; off the strip (`None`) the tab goes home.
+    pub fn retarget(&mut self, content_x: Option<f32>) {
         if self.dragging {
-            self.to = target_index(&self.slots, self.from, content_x);
+            self.to = match content_x {
+                Some(x) => target_index(&self.slots, self.from, x),
+                None => self.from,
+            };
         }
     }
 
@@ -277,7 +282,7 @@ mod tests {
     #[test]
     fn a_press_below_the_threshold_releases_as_a_click() {
         let mut d = TabDrag::press(0, (10.0, 10.0), four());
-        assert_eq!(d.moved((13.0, 13.0), 200.0), Moved::Pressed);
+        assert_eq!(d.moved((13.0, 13.0), Some(200.0)), Moved::Pressed);
         assert_eq!(d.target(), 0, "no target before the drag");
         assert_eq!(d.shifts(), [0.0; 4]);
         assert_eq!(d.release(), Released::Click);
@@ -286,17 +291,28 @@ mod tests {
     #[test]
     fn a_drag_starts_once_tracks_the_pointer_and_drops_at_its_target() {
         let mut d = TabDrag::press(0, (30.0, 10.0), four());
-        assert_eq!(d.moved((35.0, 10.0), 35.0), Moved::Started);
-        assert_eq!(d.moved((200.0, 10.0), 200.0), Moved::Dragging);
+        assert_eq!(d.moved((35.0, 10.0), Some(35.0)), Moved::Started);
+        assert_eq!(d.moved((200.0, 10.0), Some(200.0)), Moved::Dragging);
         assert_eq!(d.target(), 2);
         assert!(d.shifts()[1] < 0.0 && d.shifts()[0] > 0.0);
         // Back over its own slot: no displacement.
-        d.moved((30.0, 10.0), 30.0);
+        d.moved((30.0, 10.0), Some(30.0));
         assert_eq!(d.shifts(), [0.0; 4]);
-        d.moved((250.0, 10.0), 250.0);
+        d.moved((250.0, 10.0), Some(250.0));
         // The strip scrolled under a still pointer.
-        d.retarget(100.0);
+        d.retarget(Some(100.0));
         assert_eq!(d.target(), 1);
         assert_eq!(d.release(), Released::Drop { from: 0, to: 1 });
+    }
+
+    #[test]
+    fn off_the_strip_the_tab_goes_home_and_a_release_moves_nothing() {
+        let mut d = TabDrag::press(0, (30.0, 10.0), four());
+        d.moved((200.0, 10.0), Some(200.0));
+        assert_eq!(d.target(), 2);
+        d.moved((200.0, 300.0), None);
+        assert_eq!(d.target(), 0);
+        assert_eq!(d.shifts(), [0.0; 4]);
+        assert_eq!(d.release(), Released::Drop { from: 0, to: 0 });
     }
 }

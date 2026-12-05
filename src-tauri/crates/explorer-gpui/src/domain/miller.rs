@@ -56,7 +56,10 @@ pub struct ColumnSpec {
 /// The columns for `path` with `layers` layers: its nearest ancestors,
 /// outermost first. The filesystem root is never a column (its crumbs start
 /// below it, `parseBreadcrumbs`), so a folder directly under it has none.
-/// Virtual locations (`trash://`) have none.
+/// Virtual locations (`trash://`) have none. POSIX paths only, like the
+/// rest of `domain::paths` (breadcrumbs, parent): Windows drive and UNC
+/// roots, which the WebView shows as a first column, wait for the shell's
+/// Windows path support.
 pub fn columns(path: &str, layers: u8) -> Vec<ColumnSpec> {
     if layers == 0 || !path.starts_with('/') {
         return Vec::new();

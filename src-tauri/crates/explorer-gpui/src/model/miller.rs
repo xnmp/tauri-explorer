@@ -231,9 +231,11 @@ impl MillerListings {
                 continue;
             }
             self.probes.remove(&path);
-            if let Some(empty) = answer {
-                changed |= self.empty.insert(path, empty) != Some(empty);
-            }
+            // A folder that could not be read is kept, and remembered as
+            // such: otherwise every render would ask about it again. A
+            // change to it forgets the answer, as for any other.
+            let empty = answer.unwrap_or(false);
+            changed |= self.empty.insert(path, empty) != Some(empty);
         }
         changed
     }
@@ -370,5 +372,19 @@ mod tests {
         // Turning hidden files on asks again.
         assert_eq!(m.is_empty("/a/y", true), None);
         assert_eq!(m.probe("/a", true).unwrap().paths.len(), 2);
+    }
+
+    #[test]
+    fn an_unreadable_folder_is_kept_and_not_asked_about_again() {
+        let mut m = MillerListings::default();
+        let load = m.show(&["/a".into()]).remove(0);
+        m.apply(&load, Ok(vec![e("/a", "locked")]));
+        let probe = m.probe("/a", false).unwrap();
+        m.apply_probe(&probe, vec![("/a/locked".into(), None)]);
+        assert_eq!(m.is_empty("/a/locked", false), Some(false), "kept");
+        assert_eq!(m.probe("/a", false), None, "not asked again");
+        // Until it changes.
+        m.changed("/a/locked");
+        assert_eq!(m.probe("/a", false).unwrap().paths, ["/a/locked"]);
     }
 }

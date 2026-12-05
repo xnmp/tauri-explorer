@@ -2606,12 +2606,13 @@ impl Render for PaneView {
                 this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
+                // The listed folder: skip what is already in it, and an
+                // ancestor (a Miller column's entry) that contains it.
                 let dest = native(this.state.path());
-                let sources: Vec<PathBuf> =
-                    d.0.iter()
-                        .filter(|p| p.parent() != Some(dest.as_path()))
-                        .cloned()
-                        .collect();
+                let sources: Vec<PathBuf> = fs_ops::drop_sources(&d.0, &dest)
+                    .into_iter()
+                    .filter(|p| p.parent() != Some(dest.as_path()))
+                    .collect();
                 if !sources.is_empty() {
                     this.transfer(sources, dest, drop_mode(w), w, cx);
                 }
@@ -2661,7 +2662,7 @@ impl Render for PaneView {
                 .size_full(),
             )
             .child(body)
-            .children(band);
+            .child(band);
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

@@ -167,9 +167,14 @@ impl AppState {
         const KEPT: usize = 256;
         let state = cx.global_mut::<AppState>();
         let mut seq = state.dir_changes.last().map_or(0, |(s, _)| *s);
+        // One entry per folder: a batch moving many files out of one folder
+        // must not push its destination out of the kept window.
+        let mut seen = std::collections::HashSet::new();
         for dir in dirs {
-            seq += 1;
-            state.dir_changes.push((seq, dir));
+            if seen.insert(dir.clone()) {
+                seq += 1;
+                state.dir_changes.push((seq, dir));
+            }
         }
         let excess = state.dir_changes.len().saturating_sub(KEPT);
         state.dir_changes.drain(..excess);

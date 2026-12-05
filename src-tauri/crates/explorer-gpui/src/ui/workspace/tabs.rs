@@ -50,8 +50,8 @@ const EDGE_FRAME: Duration = Duration::from_millis(16);
 /// Tab strip state owned by the window.
 #[derive(Default)]
 pub(super) struct TabStrip {
-    /// The tab area's width as last painted (window pixels).
-    area: Rc<Cell<f32>>,
+    /// The tab area as last painted (window pixels).
+    area: Rc<Cell<Bounds<Pixels>>>,
     /// The search button's bounds as last painted (the popover's anchor).
     search_button: Rc<Cell<Bounds<Pixels>>>,
     scroll: ScrollHandle,
@@ -135,7 +135,8 @@ impl TabLabel {
 impl WorkspaceView {
     fn strip_geometry(&self, scale: f32) -> Geometry {
         let count = self.model.tabs().len();
-        let room = self.tabs.area.get() / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
+        let room =
+            f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
         let without_button = room - LEAD - TAB_BLEED;
         // Judged on the room without the button, so showing it cannot
         // un-crowd the tabs and hide it again; it stays while it is open.
@@ -250,17 +251,30 @@ impl WorkspaceView {
             })
             .collect();
         let current = self.model.active_index();
+        // The list is a snapshot: a pick resolves to the tab it showed, by
+        // id, wherever tabs opened, closed or moved meanwhile put it.
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
         let search = cx.new(|cx| TabSearch::new(tabs, current, window, cx));
-        let sub = cx.subscribe_in(&search, window, |this, _, ev: &TabSearchEvent, w, cx| {
-            this.tabs.search = None;
-            match *ev {
-                TabSearchEvent::Select(i) => this.activate_and_reveal(i, w, cx),
-                TabSearchEvent::Dismissed { .. } => {
-                    this.focus_active(w, cx);
-                    cx.notify();
+        let sub = cx.subscribe_in(
+            &search,
+            window,
+            move |this, _, ev: &TabSearchEvent, w, cx| {
+                this.tabs.search = None;
+                let picked = match *ev {
+                    TabSearchEvent::Select(i) => ids
+                        .get(i)
+                        .and_then(|id| this.model.tabs().iter().position(|t| t.id == *id)),
+                    TabSearchEvent::Dismissed { .. } => None,
+                };
+                match picked {
+                    Some(index) => this.activate_and_reveal(index, w, cx),
+                    None => {
+                        this.focus_active(w, cx);
+                        cx.notify();
+                    }
                 }
-            }
-        });
+            },
+        );
         self.tabs.search = Some((search, sub));
         cx.notify();
     }
@@ -320,13 +334,20 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Where `at` falls along the strip's content (CSS pixels).
-    fn content_x(&self, at: Point<Pixels>, scale: f32) -> f32 {
+    /// Where `at` falls along the strip's content (CSS pixels); `None` off
+    /// the tab area (`tabAreaAtPoint`).
+    fn content_x(&self, at: Point<Pixels>, scale: f32) -> Option<f32> {
+        if !self.tabs.area.get().contains(&at) {
+            return None;
+        }
         let view = self.tabs.scroll.bounds();
-        f32::from(at.x - view.left()) / scale + self.strip_scroll(scale)
+        Some(f32::from(at.x - view.left()) / scale + self.strip_scroll(scale))
     }
 
     fn tab_drag_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.tabs.drag.is_none() {
+            return;
+        }
         if e.pressed_button != Some(MouseButton::Left) {
             // The release happened where this window could not see it.
             self.cancel_tab_drag(cx);
@@ -811,8 +832,7 @@ impl WorkspaceView {
                 canvas(
                     // The tabs' widths follow this room; redraw when it changes.
                     move |bounds, window, _| {
-                        let width = f32::from(bounds.size.width);
-                        if area.replace(width) != width {
+                        if area.replace(bounds).size.width != bounds.size.width {
                             window.refresh();
                         }
                     },
@@ -898,11 +918,7 @@ impl WorkspaceView {
                     )
                     .with_priority(2)
                 });
-        let listeners = self
-            .tabs
-            .drag
-            .is_some()
-            .then(|| self.tab_drag_listeners(cx));
+        let listeners = self.tab_drag_listeners(cx);
         let _ = window;
 
         let bar = TitleBar::new()
@@ -919,15 +935,18 @@ impl WorkspaceView {
                 .w_full()
                 .flex_none()
                 .child(bar)
-                .children(listeners)
+                .child(listeners)
                 .children(popover)
                 .children(ghost)
                 .into_any_element(),
         )
     }
 
-    /// Window-level listeners while a tab is pressed: the release ends the
-    /// gesture wherever it lands, another button or Escape cancels it.
+    /// Window-level listeners for a tab press: the release ends the
+    /// gesture wherever it lands, another button cancels it (Escape is the
+    /// session's interceptor). They are there in every frame, idle without
+    /// a press, because a press and its release can both arrive before the
+    /// next frame is drawn.
     fn tab_drag_listeners(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
         canvas(

@@ -458,6 +458,38 @@ fn tab_search_filters_by_path_and_activates_an_offscreen_tab(cx: &mut TestAppCon
     assert_eq!(active_index(cx, &fx), 4, "Escape changes nothing");
 }
 
+/// The search lists the tabs as they were when it opened; a tab opened
+/// meanwhile (Ctrl+T works in its field) does not make a pick activate the
+/// wrong one.
+#[gpui_kit::test]
+fn tab_search_activates_the_tab_it_listed_after_the_strip_changes(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 30);
+    run(cx, &fx, CommandId::NextTab);
+    assert_eq!(active_index(cx, &fx), 0, "wrapped to the first tab");
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.input("my-project src", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let count = tab_ids(cx, &fx).len();
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(
+        tab_ids(cx, &fx).len(),
+        count + 1,
+        "a tab opened under the search"
+    );
+    // The first match was tab 4 when the list was made; it is tab 5 now.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("tab-search-result", 4usize), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-search").is_none());
+    assert_eq!(active_path(cx, &fx), wire(&fx.root.join("my-project/src")));
+}
+
 /// The picker's arrows move the highlight; a press outside closes it and the
 /// button toggles it (`tab-overflow.spec.ts` "picker supports arrow
 /// selection, pointer dismissal and zoomed narrow placement").
@@ -611,6 +643,59 @@ fn a_release_reorders_and_a_still_press_is_a_click(cx: &mut TestAppContext) {
     up(cx, &fx, at + point(px(2.), px(1.)));
     assert_eq!(tab_ids(cx, &fx), before);
     assert_eq!(active_index(cx, &fx), 0, "the click activated the tab");
+}
+
+/// Off the strip the dragged tab goes home (`tabAreaAtPoint`), so a
+/// release down in the file list moves nothing.
+#[gpui_kit::test]
+fn a_tab_dropped_off_the_strip_stays_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    let a = tab(cx, &fx, 0).center();
+    let b = tab(cx, &fx, 2).center();
+    down(cx, &fx, a);
+    drag_to(cx, &fx, a, b);
+    let below = b + point(px(0.), px(200.));
+    drag_to(cx, &fx, b, below);
+    up(cx, &fx, below);
+    assert_eq!(tab_ids(cx, &fx), before);
+}
+
+/// A press and its release can arrive before the next frame is drawn. The
+/// release still ends the press: a later drag elsewhere is not a tab drag.
+#[gpui_kit::test]
+fn a_click_released_before_the_next_frame_leaves_no_tab_press(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    let at = tab(cx, &fx, 0).center();
+    held(cx, &fx, at, None);
+    cx.update_window(fx.handle, |_, w, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        };
+        w.dispatch_event(down.to_platform_input(), cx);
+        w.dispatch_event(up.to_platform_input(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(active_index(cx, &fx), 0, "the click activated the tab");
+    let far = tab(cx, &fx, 2).center();
+    drag_to(cx, &fx, at, far);
+    assert!(find(cx, &fx, "tab-drag-ghost").is_none(), "no tab drag");
+    up(cx, &fx, far);
+    assert_eq!(tab_ids(cx, &fx), before);
 }
 
 /// The lifetime spec: "a replacement drag owns the drop after cancelling

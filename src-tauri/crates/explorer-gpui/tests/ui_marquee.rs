@@ -403,6 +403,44 @@ fn details_rows_are_selected_by_the_band_and_span_the_list(cx: &mut TestAppConte
     assert!(selected(cx, &fx).is_empty());
 }
 
+/// A press and its release can arrive before the next frame is drawn (a
+/// fast click, a busy frame). The release still ends the gesture: a plain
+/// background click clears the selection and leaves no band behind.
+#[gpui_kit::test]
+fn a_release_before_the_next_frame_still_ends_the_band(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let zeta = find(cx, &fx, entry_id(&s(&fx.root.join("zeta.md")))).unwrap();
+    let at = point(zeta.left() + px(400.), zeta.bottom() + px(30.));
+    keys(cx, &fx, "ctrl-a");
+    assert!(!selected(cx, &fx).is_empty());
+    hover(cx, &fx, at);
+    cx.update_window(fx.handle, |_, w, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        };
+        w.dispatch_event(down.to_platform_input(), cx);
+        w.dispatch_event(up.to_platform_input(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(band(cx, &fx).is_none(), "no band left on screen");
+    assert!(
+        selected(cx, &fx).is_empty(),
+        "the click cleared the selection"
+    );
+}
+
 #[gpui_kit::test]
 fn ctrl_adds_to_the_selection_and_keeps_the_cursor_and_anchor(cx: &mut TestAppContext) {
     let fx = fixture(cx);

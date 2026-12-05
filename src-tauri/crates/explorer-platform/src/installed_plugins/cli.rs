@@ -34,10 +34,10 @@ fn absolute_package_path(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-pub(crate) fn run_if_requested() -> Option<i32> {
+pub fn run_if_requested() -> Option<i32> {
     let request = requested(std::env::args_os().skip(1))?;
     #[cfg(windows)]
-    crate::diagnostics_cli::attach_parent_console();
+    crate::windows_console::attach_parent_console();
     let path = match request {
         Ok(path) => path,
         Err(usage) => {

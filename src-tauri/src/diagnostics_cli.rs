@@ -349,18 +349,8 @@ fn collect_and_render() -> String {
     })
 }
 
-/// Release Windows builds use the GUI subsystem and start without a console;
-/// borrow the launching terminal's so the report is visible there. A
-/// redirected stdout is already a valid handle and is left alone.
 #[cfg(windows)]
-pub(crate) fn attach_parent_console() {
-    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-    // SAFETY: plain Win32 call without pointers; failure (no parent console,
-    // or one already attached) leaves the process as it was.
-    unsafe {
-        AttachConsole(ATTACH_PARENT_PROCESS);
-    }
-}
+use explorer_platform::windows_console::attach_parent_console;
 
 /// Print the report and return the exit status when `--diagnostics` was
 /// passed; `None` lets the app start normally.

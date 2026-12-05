@@ -237,3 +237,10 @@ pub fn fill_is_empty(entries: &mut [FileEntry]) {
             );
         });
 }
+
+/// Test accounting uses the native object identity so hard links count once.
+#[cfg(test)]
+pub(crate) fn model_file_identity(path: &std::path::Path) -> std::io::Result<String> {
+    let file = std::fs::File::open(path)?;
+    serde_json::to_string(&self::file_identity::of_file(&file)?).map_err(std::io::Error::other)
+}

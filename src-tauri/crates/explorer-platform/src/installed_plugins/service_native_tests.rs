@@ -1,10 +1,10 @@
-//! Actual Wry handle, production brokers, pipes, reverse workers and the
+//! The shell event sink (`test_host`), production brokers, pipes, reverse workers and the
 //! installed-host service bridge, with fake SDK 3 packages: an Image
 //! Generation provider and two non-Trace consumers. Trace is not installed.
 //! Run only with a private XDG profile under Xvfb and
 //! TE_SERVICE_NATIVE_FIXTURE=1 (see the command in the test's assertion).
 use super::super::{backend, package, root};
-use crate::config;
+use crate::config_paths as config;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -245,10 +245,7 @@ pub(super) fn require_private_fixture() {
 #[ignore = "requires a private native display/profile; execute via dedicated subprocess"]
 fn native_second_consumer_status_timeout_transport_loss_and_reverse_correlation() {
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     super::super::initialize(app.handle().clone()).unwrap();
     let root = root().unwrap();
     fs::create_dir_all(&root).unwrap();
@@ -550,10 +547,7 @@ fn native_review_success_evidence_failure_keeps_querying_provider_for_repair() {
 fn review_startup_output(raw: bool, repair: bool) {
     use crate::service_state::{model::*, Store};
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     backend::initialize(app.handle().clone());
     let store = super::super::service_host::initialize(&config::config_dir().unwrap()).unwrap();
     backend::finish_initialize();
@@ -902,10 +896,7 @@ fn review_host_spool_upgrade(
 ) {
     use crate::service_state::{job::*, model::*, Store};
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     backend::initialize(app.handle().clone());
     let config = config::config_dir().unwrap();
     let store = super::super::service_host::initialize(&config).unwrap();
@@ -1259,10 +1250,7 @@ fn native_review_storage_full_survives_recovery_budget_and_delivers_after_releas
 fn review_consumer_upgrade(old_role: &str, incompatible_upgrade: bool) {
     use crate::service_state::{job::*, model::*};
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     backend::initialize(app.handle().clone());
     let store = super::super::service_host::initialize(&config::config_dir().unwrap()).unwrap();
     backend::finish_initialize();
@@ -1877,10 +1865,7 @@ fn assert_incompatible_upgrade_released(
 fn native_review_uncertain_settlement_bounds_real_status_failures_and_timeouts() {
     use crate::service_state::model::*;
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     backend::initialize(app.handle().clone());
     let store = super::super::service_host::initialize(&config::config_dir().unwrap()).unwrap();
     backend::finish_initialize();
@@ -2028,10 +2013,7 @@ fn native_review_uncertain_settlement_bounds_real_status_failures_and_timeouts()
 #[ignore = "requires a private native display/profile; execute via dedicated subprocess"]
 fn native_service_admission_before_disable_cannot_start_after_reenable() {
     require_private_fixture();
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     super::super::initialize(app.handle().clone()).unwrap();
     let root = root().unwrap();
     fs::create_dir_all(&root).unwrap();

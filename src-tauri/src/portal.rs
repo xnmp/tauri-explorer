@@ -51,10 +51,7 @@ fn pending() -> &'static PendingMap {
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// True when this process was started as the portal backend service.
-pub fn is_portal_mode() -> bool {
-    std::env::args_os().any(|a| a == "--file-chooser-portal")
-}
+pub use explorer_platform::portal_mode::is_portal_mode;
 
 /// Frontend → backend: the picker window's verdict.
 pub async fn picker_respond(token: String, paths: Vec<String>, cancelled: bool) {

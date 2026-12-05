@@ -18,6 +18,7 @@ mod crash_report;
 pub(crate) use explorer_platform::diagnostics;
 mod diagnostics_cli;
 pub use explorer_platform::error;
+mod environment;
 mod fal;
 mod file_history;
 mod file_mutation;
@@ -32,10 +33,8 @@ mod shared_history;
 mod tab_transfer;
 // pub: criterion benches (src-tauri/benches/) call into
 // files::dir_listing::{scan_directory_parallel, sort_entries} directly.
-pub(crate) use explorer_platform::durable_dir;
-mod environment;
 pub mod files;
-mod gemini;
+pub(crate) use explorer_platform::gemini;
 pub mod git;
 pub mod git_actions;
 mod git_avatar;
@@ -63,11 +62,9 @@ mod installed_plugins;
 #[cfg(target_os = "linux")]
 mod jsc_workaround;
 pub mod launch_args;
-pub(crate) use explorer_platform::native_deadline;
 mod native_file_drag;
 #[cfg(unix)]
-mod process_supervisor;
-mod recovery_actor;
+pub(crate) use explorer_platform::process_supervisor;
 #[cfg(unix)]
 mod termination_signals;
 
@@ -80,7 +77,7 @@ pub fn run_diagnostics_cli() -> Option<i32> {
 
 /// Install one local plugin package without starting the app.
 pub fn run_plugin_install_cli() -> Option<i32> {
-    installed_plugins::cli::run_if_requested()
+    explorer_platform::installed_plugins::cli::run_if_requested()
 }
 
 /// Dispatch the private Wayland clipboard owner (#927) before initializing the
@@ -115,7 +112,6 @@ mod renderer_owner;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/renderer_recovery.rs"]
 mod renderer_recovery;
-pub(crate) use explorer_platform::service_state;
 mod update_check;
 mod upscale;
 mod user_report;
@@ -127,9 +123,7 @@ mod window_launch;
 /// Non-Linux stub so the command registry stays platform-independent.
 #[cfg(not(target_os = "linux"))]
 mod portal {
-    pub fn is_portal_mode() -> bool {
-        false
-    }
+    pub use explorer_platform::portal_mode::is_portal_mode;
 }
 mod search;
 // Only the watcher's change tests reach the search cache directly now that

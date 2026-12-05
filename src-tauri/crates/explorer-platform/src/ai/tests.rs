@@ -975,23 +975,6 @@ async fn cli_profiles_describe_by_help_probe_and_generate_titles() {
         assert!(root.path().join("run.json").exists());
     }
 }
-#[test]
-fn ai_configuration_watch_observes_only_committed_file_names() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path();
-    assert_eq!(
-        crate::config_watch::watched_config_name(path, &path.join("ai-connections.json")),
-        Some("ai-connections.json".into())
-    );
-    assert_eq!(
-        crate::config_watch::watched_config_name(path, &path.join(".ai-connections.lock")),
-        None
-    );
-    assert_eq!(
-        crate::config_watch::watched_config_name(path, &path.join(".tmp-ai-connections.json")),
-        None
-    );
-}
 #[tokio::test]
 async fn describe_dead_owner_never_reads_native_configuration() {
     assert_eq!(

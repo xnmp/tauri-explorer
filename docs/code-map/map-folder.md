@@ -1427,20 +1427,24 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ## src-tauri/crates/explorer-gpui/ — Native GPUI shell (#2022, ADR 0032; branch `feat/gpui-migration` only). Standalone Cargo workspace (Rust 1.100.0), excluded from the `src-tauri` workspace. README: run, seams, gotchas.
 - `src/main.rs` — binary entry: `explorer-gpui [FLAGS] [FOLDER]` (`model::launch::start_path`) → `ui::run`.
-- `examples/capture_pointer.rs` — capture driver: the shell plus a scripted pointer (`CAPTURE_POINTER`) played through GPUI's input dispatch, for gesture screenshots on a hidden output without moving the real cursor.
+- `examples/capture_pointer.rs` — capture driver: the shell plus a scripted pointer and keys (`CAPTURE_POINTER`: `down`/`drag`/`key:`/`type:` steps) played through GPUI's input dispatch, for gesture screenshots on a hidden output without moving the real cursor.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).
+- `src/domain/clipboard.rs` — OS file clipboard rules (port of `selectPasteSource` and the clipboard store): `Op`, `Snapshot` of the platform worker, `select_paste_source` (internal entries while the OS clipboard mirrors them, else external paths as a Copy), publish notices, `cut_complete`, and the `Mirror` the UI dims Cut rows from.
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
+- `src/domain/content_search.rs` — Search in Files results (port of `content-search-flatten.ts`): `Results::ingest` of streamed batches, five matches per file then an expandable more row, filenames-only rows, the result filter, UTF-16 highlight offsets and CSS-collapsed `display_parts`, stats/progress text.
 - `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
 - `src/domain/details_columns.rs` — optional Details columns (`OptionalColumn`, menu order and labels) and the `columnVisibility` setting: WebView keys, defaults (Date opened off), missing keys keep their defaults.
 - `src/domain/folder_peek.rs` — Folder Peek rules (#1238): capability per view/location, `ExpandedPaths` (session, capped, ordinals), caret-less click/double-click policy and notice cooldown, `flatten` into `PeekRows` (Loading/Empty/Error/No matching items rows, groups for guides), command/Escape targets, operation roots, bounded filter-keeps walk (#1510).
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
-- `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
+- `src/domain/frontmatter.rs` — Markdown frontmatter (#671, `extractFrontmatter` in `domain/markdown.ts`): a conservative YAML subset (scalars and flat lists) becomes properties; anything else leaves the document as plain Markdown.
+- `src/domain/fuzzy.rs` — fuzzy/path scoring for Quick Open (the WebView's `fuzzyScore`/path scorer).
 - `src/domain/git.rs` — Git status presentation (letter, tone, dimmed/emphasis) and SCM rules: sections, row/section actions, folder scoping, commit admission, branch/op labels.
 - `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
+- `src/domain/image_zoom.rs` — fullscreen image zoom and pan (#219/#236, `image-viewer-zoom.ts`): clamped zoom, cursor-anchored `zoom_around`, wheel and key steps, arrows pan while zoomed, drag slop, the zoom readout.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
 - `src/domain/marquee.rs` — marquee selection geometry: `Marquee` drag (press inside the list below the Details header, clamp, buttonless move abandons), the band, strict-overlap `covered` hit test of painted entries clipped to their scrollers, `take_hits` change detection.
@@ -1450,6 +1454,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
 - `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
+- `src/domain/quick_open.rs` — Quick Open ranking on top of the platform search (port of `quick-open-ranking.ts`/`quick-open-search.ts`): frecency points and the filename bonus, `match_history` (recents then frecency, the Recycle Bin once it has frecency), the pane's own entries (#385), `rank_backend`, stable merge capped at 20, the 10-row Recent list.
 - `src/domain/refresh.rs` — `Cadence`: WHEN a watcher rescan of a pane's folder runs (port of `state/refresh-manager.ts`: 150 ms debounce fixed by the first event, 2 s minimum interval, one in flight + one pending, slow-listing backoff to 8 s).
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
@@ -1458,12 +1463,15 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/tab_reorder.rs` — tab drag-reorder (#1749): resting slots from the strip layout, `target_index` (slot under the pointer, nearer neighbour in a gap), live `shifts`, and the `TabDrag` press/drag/release gesture with its 5px threshold.
 - `src/domain/tab_strip.rs` — Chrome-style tab sizing (`layout`: 220px cap, 120px active floor, 32px icon target, icon-only under 64px, overflow), tab search admission and `filter_open_tabs`, edge-scroll speed, `reveal_delta`/`reveal_scroll` (#1705, #1881).
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
+- `src/domain/thumbnails.rs` — tile thumbnail cache rules: `TileSize` (48px shown, 96px/q75 generated), `ThumbKey` (path, (mtime, size) version, size), `is_thumbnailable`, `ThumbCache` (bounded LRU, 4 concurrent loads, 64-entry newest-first queue, evictions returned for release).
 - `src/domain/tile_outline.rs` — Tiles peek tab-and-page outline (#1241, spec §9.3): `outline_path` contour segments (tab radii, concave fillets, flush sides), the accent's fade span, `attached_outline` per panel box; ribbons not ported.
 - `src/domain/tile_panels.rs` — Tiles peek panels (#1241): band sides (below/above/stacked, kept while feasible), column segments, panel x/size/height bounds, `build_model` group geometry, `resolve_tile_move` spatial arrows, panel more/reveal.
 - `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours, and the in-repository tab label (`git_tab_label`, from `gitTabDisplay`).
 - `src/domain/trash_label.rs` — "Recycle Bin" on Windows, "Trash" elsewhere for trash messages (port of `domain/trash-label.ts`, #1919).
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
+- `src/model/clipboard.rs` — `OsClipboard` seam over explorer-platform's clipboard worker (`Platform`: publish/snapshot/claim/release/compare-and-clear/rekey/image paste on the platform runtime, snapshots read through serde) and `Memory`, the in-process double with the same Cut lease rules for tests.
+- `src/model/content_search.rs` — Search in Files over explorer-platform `content_search` (ripgrep): per-search channel and cancel-on-drop stream of result batches.
 - `src/model/fs_ops.rs` — create/rename, paste planning (" - Copy", conflicts, `entry_facts` for the conflict prompt) and execution with execute-time re-validation, staged Replace and ENOTSUP-tolerant mode copy; refuses virtual (non-absolute) destinations. Trash and delete live in `model/trash.rs`.
 - `src/model/platform.rs` — the shell's Tokio runtime for `explorer-platform` work: installs it as the platform executor, `spawn`/`spawn_detached`/`spawn_blocking` futures any executor can await (#2028).
 - `src/model/trash.rs` — trash, permanent delete, Recycle Bin listing/restore/purge over the platform orchestration with `Unadmitted` (#2028); toast `Report`s (WebView `restoreSummary`/`trashIssuesMessage` texts); `RecycleBin` ticketed list state, sort and selection keyed by entry ID; `LOCATION` = `trash://`.
@@ -1474,17 +1482,20 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/peek.rs` — `PeekSession` (expanded set, ticketed per-folder listings with delayed Loading, stale revalidation, eviction, filter-keeps scan, List/Tiles memory) and `build_tree`, the pane's projected peek `Tree`.
 - `src/model/miller.rs` — `MillerListings`: ticketed per-column folder reads (newest wins, #1642), bounded cache of hidden columns, watcher dirty marks, local-change re-reads (#598), emptiness answers per hidden setting with stale-answer drops.
-- `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
-- `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank; `match_history` (recents then frecency, shown before the debounced walk) and `merge`.
+- `src/model/preview.rs` — `PreviewState` (ticketed loads, held image or rendition, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown (frontmatter properties)/CSV/image header/folder/ZIP (platform `archive::list_archive_contents_sync`), and `rendition` through platform `preview_rendition`.
+- `src/model/quick_open.rs` — Quick Open over explorer-platform `search::start_streaming_search` (the WebView's walk, skip rules and score) with `Unwatched` coverage: a channel per search, cancel on drop (#600/#1581).
 - `src/model/settings_file.rs` — the shared `settings.json`: lenient per-key load, per-key three-way merge on save (WebView keys and concurrent edits survive), refuses unreadable/huge files, atomic write through symlinks, legacy seed.
 - `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
 - `src/model/store.rs` — persisted bookmarks/frecency/recent-entries/hidden-system-folder/keybinding-override JSON store (`gpui-state.json`): file actions rank their folder, Recent excludes the trash, `prune` drops vanished paths; reads legacy `settings` for migration only.
+- `src/model/thumbnails.rs` — off-thread thumbnail loads through explorer-platform `thumbnails::get_thumbnail_data`, decoded to BGRA `Bitmap`s.
 - `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests); `watch_repo` recursive repository watch with `repo_change_is_relevant` (ignores `.git` lock churn).
 - `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
 - `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`) and the debounced config-dir watch that reloads `settings.json`.
 - `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry plus user overrides (`rebind` regenerates them live), `shortcut` for hints.
-- `src/ui/app_state.rs` — process globals: store, settings and their file (`update_settings`, `reload_settings`, `set_keybindings`), home, internal clipboard, watcher and launcher seams, `BlockingPool` seam (platform pool in the app, test scheduler in tests), drive list, trash revision.
+- `src/ui/app_state.rs` — process globals: store, settings and their file (`update_settings`, `reload_settings`, `set_keybindings`), home, clipboard mirror and `OsClipboard` seam, watcher and launcher seams, `BlockingPool` seam (platform pool in the app, test scheduler in tests), drive list, trash revision.
 - `src/ui/cheatsheet.rs` — shortcut cheatsheet dialog (Ctrl+/): live bindings by category in balanced columns, link to the editor.
+- `src/ui/clipboard.rs` — the app's clipboard mirror: `publish` through the `OsClipboard` seam, `reconcile` with the platform snapshot, `rekey` after a rename.
+- `src/ui/content_search.rs` — Search in Files dialog (Ctrl+Shift+F): typing pause, match case/regex/filenames-only, virtual result list sized to its rows (200..500px), filter, Enter opens at the line or re-runs a changed query, stats footer.
 - `src/ui/dialogs.rs` — delete and Recycle Bin purge confirmations, paste-conflict dialog with source/existing size and age, and the serialized async transfer driver.
 - `src/ui/drives.rs` — sidebar drive list from `files::drives` (Linux volume monitor wakes it; 30 s poll when live, 1.5 s otherwise) and mounting an unmounted volume.
 - `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
@@ -1507,13 +1518,18 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/settings.rs` — Settings dialog (Ctrl+,) and the WebView-styled modal pieces shared with the editor and cheatsheet (backdrop, card, title, section, row, switch, buttons).
 - `src/ui/tab_search.rs` — the tab strip's search popover: query input, filtered tabs by title and path with the current one checked, arrows/Enter/click/Escape, "No matching tabs".
 - `src/ui/theme.rs` — embeds and loads the Inter faces (`assets/fonts`, OFL), maps `ThemeTokens` + zoom onto gpui-component's theme (font, window radius/border, modal backdrop, title bar); resolves the `theme` setting (incl. system) against window appearance.
+- `src/ui/thumbnails.rs` — `Thumbnails` global: requests by key per viewer, loads pumped off the UI thread, evicted images dropped from every window.
 - `src/ui/workspace/tabs.rs` — the title bar's tab strip: measured room and `tab_strip` layout, scroller with reveal, arrows and wheel, New tab and tab search outside it, tab labels/icons, the tab menu, and drag-reorder (window-level listeners, Escape interceptor, edge scrolling, ghost).
 - `src/ui/workspace.rs` — window root: custom title bar (gpui-component `TitleBar`, tab strip, window controls), split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs, including visual-polish bounds (Details rows/columns, sideways scroll, palette geometry, sidebar rows and collapse, title bar).
 - `assets/fonts/` — Inter Regular/Medium/SemiBold/Bold static faces and the OFL licence, embedded by `ui/theme.rs`.
 - `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
 - `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
-- `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.
+- `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, frontmatter properties, renditions for large images, docks, resize, fullscreen with zoom/pan and overlay occlusion, image-cache eviction.
+- `tests/ui_thumbnails.rs` — headless Tiles thumbnail suite under a private cache: an image tile shows its thumbnail, an edited image gets a fresh one, an undecodable image keeps its icon.
+- `tests/ui_search.rs` — headless Search in Files suite over temp files: the typing pause, rows spanning the list, the results height, Enter open/re-run, arrows, match case, more rows, filenames only, filter, invalid regex, Escape.
+- `tests/ui_clipboard.rs` — headless OS clipboard suite on the `Memory` double: publish, external paste, Cut dimming and one move, the Cut lease, replaced and refused Cuts, unreadable clipboard, image paste, rename rekey.
+- `tests/clipboard_interop.rs` — the `Platform` adapter against the real worker and an X11 clipboard (`xclip`); ignored unless run under a private Xvfb with `PRIVATE_X11_CLIPBOARD=1`.
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
 - `tests/ui_peek.rs` — headless Folder Peek suite: carets and nesting, status rows, two-step Escape, Ctrl+A/type-ahead at root, caret-less mode, setting toggle, restored tabs, List cards/spill/Less and keys, classic List, Tiles panels and keys, split panes.
 - `tests/ui_miller.rs` — headless Miller suite: toggle and layout bounds, hidden folders, click navigation, per-pane choice and inheritance, watcher freshness, drops into entries and column backgrounds with immediate re-reads, hide empty, resize.

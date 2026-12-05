@@ -34,13 +34,13 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 43 | 43 | 0 | 122 | 15 |
-| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 50 | 38 | 1 | 34 | 4 |
-| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 108 | 86 | 0 | 195 | 6 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 9 | 10 | 0 | 35 | 0 |
-| **Total** | 1699 | 449 | 369 | 57 | 25 | 210 | 177 | 1 | 386 | 25 |
+| Lessons (`docs/lessons/`) | 410 | 88 | 89 | 3 | 12 | 51 | 41 | 0 | 112 | 14 |
+| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 7 | 51 | 40 | 1 | 29 | 4 |
+| Fix commits on `dev` | 878 | 274 | 148 | 48 | 24 | 122 | 93 | 0 | 164 | 5 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 2 | 11 | 10 | 0 | 32 | 0 |
+| **Total** | 1700 | 449 | 369 | 57 | 45 | 235 | 184 | 1 | 337 | 23 |
 
-Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. The marquee port honoured all 13 marquee RULE rows (10 tested). The Miller columns port honoured 25 Miller rows (23 tested); the Bookmarks drop and the Miller context menu remain not ported. The extra Details columns port (column menu, Length, Resolution, Date opened) honoured the keyed-columns rule (R:comp-15, tested); the lazy Length/Resolution/Date opened values stay not ported until `media_duration`, `image_resolution` and `open_history` move to `explorer-platform` (#2023). The tab strip port (overflow, tab search, drag-reorder) honoured the crowded-strip rule (L:1705, tested) and extended the tests behind #1749. The Folder Peek follow-up (Tiles outline, List card fades, drops into a folder's own tree) honoured the seamless-tab rule (L:1294 and its commit, untested: visual) and tested the same-folder drop rule (`0bd82f8a3`). 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
+Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. The marquee port honoured all 13 marquee RULE rows (10 tested). The Miller columns port honoured 25 Miller rows (23 tested); the Bookmarks drop and the Miller context menu remain not ported. The extra Details columns port (column menu, Length, Resolution, Date opened) honoured the keyed-columns rule (R:comp-15, tested); the lazy Length/Resolution/Date opened values stay not ported until `media_duration`, `image_resolution` and `open_history` move to `explorer-platform` (#2023). The tab strip port (overflow, tab search, drag-reorder) honoured the crowded-strip rule (L:1705, tested) and extended the tests behind #1749. The Folder Peek follow-up (Tiles outline, List card fades, drops into a folder's own tree) honoured the seamless-tab rule (L:1294 and its commit, untested: visual) and tested the same-folder drop rule (`0bd82f8a3`). Batch C (Quick Open and Search in Files on the shared search, thumbnails and preview renditions on the shared `thumbnails` service, the OS clipboard through the shared worker, frontmatter and fullscreen zoom) moved 20 rows to SHARED-BACKEND (search, thumbnail encoding and the clipboard backends are explorer-platform code the shell calls), tested 25 more and left 7 untested, resolved 2 UNCLEAR rows (#1054 renditions) and added the GPUI lesson on fullscreen overlay occlusion; video, PDF, syntax highlighting, Quick Open downvote/debug and the image-paste progress UI stay not ported. 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
 
 
 ## Must fix (VIOLATED)
@@ -83,7 +83,6 @@ Each says what would settle it.
 | Item | Feature | Rule | What would resolve it |
 |---|---|---|---|
 | [L:1014-preview-revisit-reload](lessons/1014-preview-revisit-reload.md) | preview | revisiting a recent image should not reload visibly. | GPUI drops images from cache on move-on (tests/ui_preview.rs:660); needs timing check of large-PNG revisit. |
-| [L:1054-large-image-preview-lag](lessons/1054-large-image-preview-lag.md) | preview | preview shows display-sized rendition, not full decode, for huge images. | Need to confirm GPUI downscale/off-thread decode in model/preview.rs (header-only dims seen). |
 | [L:1078-preview-image-click-target](lessons/1078-preview-image-click-target.md) | preview | only clicking the picture enters fullscreen. | GPUI test ui_preview.rs:443 clicking_an_image_goes_fullscreen; padding click not asserted; check ui/preview.rs handler target. |
 | [L:1173-tab-switch-remount](lessons/1173-tab-switch-remount.md) | tabs-panes | tab switch is cheap and keeps scroll offset. | tests/ui_workspace.rs:596 tabs_open_close_and_reopen has no scroll assertion; check GPUI per-tab scroll state. |
 | [L:1416-large-folder-memory](lessons/1416-large-folder-memory.md) | listing-backend | transient listing memory must be returned (malloc_trim/arena cap). | GPUI uses explorer-core listing; resolve by measuring PSS of GPUI after 500k open/close cycles. |
@@ -102,7 +101,6 @@ Each says what would settle it.
 | A:185 | preview | bound image decode dims/alloc and file size. | GPUI previews via gpui img(path) at ui/preview.rs:563 with no explicit size gate; resolve by checking gpui image loader limits. Selection-contract part is Svelte-only. |
 | A:213 | tabs-panes | tab-bar visibility keeps the show-window-controls clause. | No equivalent visibility rule found in GPUI domain or ui/workspace.rs; resolve by checking whether the tab strip is always drawn. |
 | `8aefcc39b` | file-ops | fix: rename word movement stops at every punctuation character (#1746) (#1761) | Same fix as L:1746-rename-word-punctuation. |
-| `f60738923` | preview | fix: show display-sized renditions of large images in the Preview pane (#1054) (#1067) | Same fix as L:1054-large-image-preview-lag. |
 | `9e0a71f9c` | preview | bound image decode dims/alloc. | ui/preview.rs:563 img(path) no explicit limits (model/preview.rs:275 reads header only). Resolve: preview a huge-dimension PNG. |
 | `8b8cb3cd5` | file-ops | fix: details view name overflow + custom word-nav in rename input | No word-boundary code in GPUI src; depends on gpui_kit Input default Ctrl+Arrow motion. Resolve by reading gpui_kit input word motion or a rename test. |
 | `698b1f82b` | breadcrumbs-address | nav buttons yield to address bar when narrow. | GPUI truncates crumbs by measured width (workspace.rs:82) but nav-button hiding not seen; resolve by narrowing window. |
@@ -674,7 +672,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1000-tau-aperture-icns](lessons/1000-tau-aperture-icns.md) | Render every ICNS representation from the canonical artwork | N/A-INFRA | - | App icon asset generation script; no runtime behaviour. |
 | [L:1003-picker-source-navigation](lessons/1003-picker-source-navigation.md) | Picker source window and keyboard ownership | N/A-WEBVIEW | - | Tauri xdg portal FileChooser picker window; GTK/WebKit/localStorage mechanics, no GPUI portal picker. |
 | [L:1006-tab-address-focus](lessons/1006-tab-address-focus.md) | launch focusAddressBar delivered once, not on tab activation. | RULE | FEATURE-NOT-PORTED | GPUI has no launch-URL params (ledger/README not-ported). |
-| [L:1007-quick-open-watch-cancellation](lessons/1007-quick-open-watch-cancellation.md) | search must not own nav watch lock/recursive registration. | RULE | HONOURED-UNTESTED | GPUI quick_open walker registers no watches; repo watch on own thread model/watch.rs:64. |
+| [L:1007-quick-open-watch-cancellation](lessons/1007-quick-open-watch-cancellation.md) | search must not own nav watch lock/recursive registration. | RULE | HONOURED-TESTED | The shell passes `Unwatched` coverage, so a search registers no watch; dropping the stream cancels the walk: model::quick_open::tests::dropping_the_stream_cancels_the_walk; tests/ui_workspace.rs::quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk. |
 | [L:1010-fullscreen-pdf-arrows](lessons/1010-fullscreen-pdf-arrows.md) | fullscreen PDF Left/Right changes page. | RULE | FEATURE-NOT-PORTED | GPUI has no PDF viewer (tests: video_and_pdf_have_no_native_viewer). |
 | [L:1014-preview-revisit-reload](lessons/1014-preview-revisit-reload.md) | revisiting a recent image should not reload visibly. | RULE | UNCLEAR | GPUI drops images from cache on move-on (tests/ui_preview.rs:660); needs timing check of large-PNG revisit. |
 | [L:1022-slow-load-diagnostics](lessons/1022-slow-load-diagnostics.md) | Slow folder loads: capture while stuck (#1022) | N/A-INFRA | - | Diagnostic instrumentation of Tauri IPC/watch-lock path; no GPUI equivalent behaviour. |
@@ -685,7 +683,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1044-linked-folder-tile-icon-size](lessons/1044-linked-folder-tile-icon-size.md) | #1044 - symlinked folder tile icon larger than a real folder's | N/A-WEBVIEW | - | CSS flex-shrink/transform scale bug. |
 | [L:1051-marquee-compositor-only-band](lessons/1051-marquee-compositor-only-band.md) | #1051: Marquee band must be transform-only, not a resized element | N/A-WEBVIEW | - | WebKitGTK compositor cost of resized layer; GPUI has no marquee. |
 | [L:1053-context-menu-single-scale-fixed-offset](lessons/1053-context-menu-single-scale-fixed-offset.md) | 1053 — context menu opened left of the pointer under zoom (Linux) | N/A-WEBVIEW | - | CSS zoom/position:fixed engine difference. |
-| [L:1054-large-image-preview-lag](lessons/1054-large-image-preview-lag.md) | preview shows display-sized rendition, not full decode, for huge images. | RULE | UNCLEAR | Need to confirm GPUI downscale/off-thread decode in model/preview.rs (header-only dims seen). |
+| [L:1054-large-image-preview-lag](lessons/1054-large-image-preview-lag.md) | preview shows display-sized rendition, not full decode, for huge images. | RULE | HONOURED-TESTED | Large JPEG/PNG/WebP/BMP previews draw explorer-platform `preview_rendition::get_preview_image` at a 1024/2048/3072 bucket, fetched off the UI thread; fullscreen draws the original: tests/ui_preview.rs::a_large_image_previews_a_rendition_and_fullscreen_the_original (revert-checked). |
 | [L:1056-startup-crash-report-false-positive](lessons/1056-startup-crash-report-false-positive.md) | 1056: "crashed last time" on every launch | N/A-WEBVIEW | - | Frontend event payload/unhandled rejection crash recording; no GPUI crash reporter. |
 | [L:1057-webkit-renderer-repaint-lag](lessons/1057-webkit-renderer-repaint-lag.md) | #1057 — Disabling WebKitGTK compositing made scroll, marquee and menus CPU-bound | N/A-WEBVIEW | - | WebKitGTK env var renderer workaround. |
 | [L:1058-video-click-fullscreen](lessons/1058-video-click-fullscreen.md) | video click enters fullscreen. | RULE | FEATURE-NOT-PORTED | GPUI has no video viewer (tests/ui_preview video_and_pdf_have_no_native_viewer). |
@@ -735,7 +733,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1254-native-git-watch-readiness](lessons/1254-native-git-watch-readiness.md) | 1254 — Native Git-watch readiness uses acknowledgement identity | N/A-INFRA | - | WebDriver spec helper path-key normalisation. |
 | [L:1255-minimal-icon-color-assertion](lessons/1255-minimal-icon-color-assertion.md) | Assert glyph colors through the file-icon slot | N/A-INFRA | - | Playwright assertion robustness. |
 | [L:1260-peek-overflow-ancestor-notifications](lessons/1260-peek-overflow-ancestor-notifications.md) | 1260 — An evicted peek can receive an ancestor refresh | RULE | FEATURE-NOT-PORTED | Folder Peek leases/watches not in GPUI. |
-| [L:1267-thumbnail-cache-key-shape](lessons/1267-thumbnail-cache-key-shape.md) | #1267: thumbnail-cache invalidation never matched | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| [L:1267-thumbnail-cache-key-shape](lessons/1267-thumbnail-cache-key-shape.md) | #1267: thumbnail-cache invalidation never matched | SHARED-BACKEND | SHARED | The platform disk cache owns its key shape; the shell never invalidates by key, it versions keys by (mtime, size). |
 | [L:1269-spring-load-gesture-identity](lessons/1269-spring-load-gesture-identity.md) | #1269: spring-load follow-ups | RULE | FEATURE-NOT-PORTED | Spring-load/Folder Peek not in GPUI. |
 | [L:1270-command-palette-late-registrations](lessons/1270-command-palette-late-registrations.md) | 1270: command palette misses commands registered after it opens | DUP | - | Same lesson as L:1236-git-palette-live-targets; plugin commands not ported. |
 | [L:1275-tiles-motion-test-clock](lessons/1275-tiles-motion-test-clock.md) | Tiles motion sampling must use controlled time | N/A-INFRA | - | Playwright clock for animation test. |
@@ -768,7 +766,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1386-per-push-impact-map](lessons/1386-per-push-impact-map.md) | #1386 — per-dev-push E2E impact map | N/A-INFRA | - | CI test selection tooling. |
 | [L:1387-marquee-drag-end-initial-time](lessons/1387-marquee-drag-end-initial-time.md) | elapsed-since timestamp starts -Infinity. | RULE | HONOURED-UNTESTED | No drag-end timestamp exists: GPUI fires a row click only for a press and release on that row, so a marquee release never reads as a click (ui/pane/marquee.rs). |
 | [L:1388-spring-peek-first-frame-readiness](lessons/1388-spring-peek-first-frame-readiness.md) | Rows hit-test before the first frame measures the List | N/A-WEBVIEW | - | DOM hit-test before first rendering update; ResizeObserver timing. |
-| [L:1404-quick-open-threadpool-busy](lessons/1404-quick-open-threadpool-busy.md) | walk errors must not become empty cached results. | RULE | HONOURED-UNTESTED | GPUI model/quick_open.rs:77 search uses own std walker, no jwalk/rayon/cache. |
+| [L:1404-quick-open-threadpool-busy](lessons/1404-quick-open-threadpool-busy.md) | walk errors must not become empty cached results. | SHARED-BACKEND | SHARED | Quick Open runs explorer-platform `search::start_streaming_search` (model/quick_open.rs:95); the busy-pool walk and no-cache-on-error rule are the platform's. |
 | [L:1405-ai-operations-model-proptest](lessons/1405-ai-operations-model-proptest.md) | AI-operation fixtures must own the process-wide host gates (#1405) | N/A-INFRA | - | Rust test-fixture flake in AI ops. |
 | [L:1416-large-folder-memory](lessons/1416-large-folder-memory.md) | transient listing memory must be returned (malloc_trim/arena cap). | RULE | UNCLEAR | GPUI uses explorer-core listing; resolve by measuring PSS of GPUI after 500k open/close cycles. |
 | [L:1417-large-folder-pipeline](lessons/1417-large-folder-pipeline.md) | 100k/500k open perf budget. | RULE | UNCLEAR | IPC part N/A natively; scan uses shared explorer-core. Resolve by timing GPUI open of 500k fixture. |
@@ -836,7 +834,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1651-terminal-theme-and-island](lessons/1651-terminal-theme-and-island.md) | #1651 — Terminal didn't match the theme, and wasn't an island | RULE | FEATURE-NOT-PORTED | Terminal not in GPUI. |
 | [L:1656-external-drop-html-marker](lessons/1656-external-drop-html-marker.md) | #1656: external apps pasted the drag session URN | N/A-WEBVIEW | - | HTML5 drag-source marker flavour is a WebKitGTK/DOM mechanism. |
 | [L:1658-settings-native-controls](lessons/1658-settings-native-controls.md) | #1658 — Language models settings rendered native widgets | N/A-WEBVIEW | - | WebKitGTK native form control styling. |
-| [L:1659-avif-thumbnails](lessons/1659-avif-thumbnails.md) | #1659 — AVIF thumbnails missing in release builds | RULE | FEATURE-NOT-PORTED | GPUI has no thumbnails. Rule: every surface uses always-built decoder. |
+| [L:1659-avif-thumbnails](lessons/1659-avif-thumbnails.md) | #1659 — AVIF thumbnails missing in release builds | SHARED-BACKEND | SHARED | AVIF decoding is explorer-platform `thumbnails` (native-codecs). |
 | [L:1660-udisks-auth-message](lessons/1660-udisks-auth-message.md) | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` | RULE | FEATURE-NOT-PORTED | GPUI sidebar lists mounted volumes only (ui/sidebar.rs:50); no mounting. |
 | [L:1666-ubuntu-2604-runner-image](lessons/1666-ubuntu-2604-runner-image.md) | Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils | N/A-INFRA | - | CI image/script. |
 | [L:1682-release-backtrace-symbols](lessons/1682-release-backtrace-symbols.md) | Release panic backtraces need the symbol table (#1682) | N/A-INFRA | - | Release profile and packaging strip settings for the Tauri app. |
@@ -888,7 +886,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1920-thematic-scrollbars](lessons/1920-thematic-scrollbars.md) | #1920 — Thematic scrollbars | N/A-WEBVIEW | - | CSS webkit-scrollbar behaviour. |
 | [L:1925-native-pdf-dock-oracle-hit-strip](lessons/1925-native-pdf-dock-oracle-hit-strip.md) | #1925 — macOS Native UI failed after the unified resize handle | N/A-INFRA | - | WebDriver oracle geometry. |
 | [L:1926-fullscreen-video-click](lessons/1926-fullscreen-video-click.md) | fullscreen video click = play/pause. | RULE | FEATURE-NOT-PORTED | GPUI preview has no video viewer (README:44). |
-| [L:1937-thumbnail-content-version](lessons/1937-thumbnail-content-version.md) | thumbnail cache keys include content version. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| [L:1937-thumbnail-content-version](lessons/1937-thumbnail-content-version.md) | thumbnail cache keys include content version. | RULE | HONOURED-TESTED | Thumbnail keys carry (mtime, size) (ui/pane/tiles.rs `ThumbKey.version`): tests/ui_thumbnails.rs::an_edited_image_gets_a_fresh_thumbnail (revert-checked: a constant version times out). |
 | [L:1944-split-pane-island-corner-clip](lessons/1944-split-pane-island-corner-clip.md) | #1944 — Square shadow wedges at split-pane island corners | N/A-WEBVIEW | - | CSS overflow/box-shadow clipping. |
 | [L:1945-sidebar-section-menu-zoom](lessons/1945-sidebar-section-menu-zoom.md) | 1945 — sidebar section menus misplaced under zoom | N/A-WEBVIEW | - | CSS root zoom scaling position:fixed offsets. |
 | [L:1953-light-theme-translucency](lessons/1953-light-theme-translucency.md) | #1953: light user themes hid the window material | N/A-WEBVIEW | - | CSS variable fallback; no translucency in GPUI. |
@@ -909,6 +907,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:2010-fullscreen-video-double-click](lessons/2010-fullscreen-video-double-click.md) | double-click exits fullscreen video. | RULE | FEATURE-NOT-PORTED | GPUI preview has no video viewer (README). |
 | [L:2011-webkit-narrow-window-containment](lessons/2011-webkit-narrow-window-containment.md) | #2011 — Preview containment asserted a pane floor #2005 removed | N/A-WEBVIEW | - | Playwright spec asserted stale layout floor; WebKit font-metric flake. |
 | [L:2020-webkitgtk-254-file-drag](lessons/2020-webkitgtk-254-file-drag.md) | #2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch | N/A-WEBVIEW | - | WebKitGTK/wry drag pasteboard and Svelte reactivity bug; GPUI uses native on_drag/on_drop. |
+| [L:2022-gpui-fullscreen-preview-occlusion](lessons/2022-gpui-fullscreen-preview-occlusion.md) | full-window overlays occlude the layers below. | RULE | HONOURED-TESTED | ui/workspace.rs wraps the fullscreen preview in an `occlude()`d layer: tests/ui_preview.rs::a_fullscreen_image_zooms_and_pans asserts a press on the picture leaves the list selection alone (fails without it). |
 | [L:2022-gpui-paste-replace-safety](lessons/2022-gpui-paste-replace-safety.md) | re-validate paste/replace at execute time, compare identities. | RULE | HONOURED-TESTED | model/fs_ops.rs:622 replace_refuses_a_target_that_contains_the_source; :653; :803 symlink source |
 | [L:29-drop-policy-differential](lessons/29-drop-policy-differential.md) | drop outcome follows policy matrix. | RULE | UNCLEAR | GPUI ui/pane.rs:1199,1717-1732 hardcodes Move internal/Copy external, no modifier or cross-window handling; need oracle compare to judge. |
 | [L:29-pane-dialog-lifetimes](lessons/29-pane-dialog-lifetimes.md) | dialog close restores focus to still-active owner, no stuck input. | RULE | HONOURED-UNTESTED | ui/workspace.rs:596 DialogEvent::Close => focus_active; native overlays have no host-parking. |
@@ -934,7 +933,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:584-lazy-dialog-import-softlock](lessons/584-lazy-dialog-import-softlock.md) | #584 — Unguarded lazy dialog import soft-locks all hotkeys | N/A-WEBVIEW | - | Code-split dynamic import failure; GPUI dialogs are compiled in. |
 | [L:585-duplicate-theme-id-mount-crash](lessons/585-duplicate-theme-id-mount-crash.md) | user themes dedupe by id, picker cannot crash. | RULE | FEATURE-NOT-PORTED | GPUI has no user themes or picker. |
 | [L:592-fullscreen-preview-vertical-docks](lessons/592-fullscreen-preview-vertical-docks.md) | fullscreen preview fills viewport in every dock and restores dock size. | RULE | HONOURED-UNTESTED | ui/workspace.rs:1440 absolute inset_0 overlay; slot stays spacer (1322); no bounds assertion. |
-| [L:593-thumbnail-scroll-jank](lessons/593-thumbnail-scroll-jank.md) | thumbnail scroll must stay smooth (async decode). | RULE | FEATURE-NOT-PORTED | GPUI has no thumbnails (README). |
+| [L:593-thumbnail-scroll-jank](lessons/593-thumbnail-scroll-jank.md) | thumbnail scroll must stay smooth (async decode). | RULE | HONOURED-TESTED | Decodes run on the platform runtime, 4 at a time, newest-first from a 64-entry queue (domain/thumbnails.rs): domain::thumbnails tests a_request_queues_once_and_loads_start_newest_first_within_the_limit, the_queue_drops_the_oldest_requests_past_its_limit. |
 | [L:595-remove-recent-logs-from-user-reports](lessons/595-remove-recent-logs-from-user-reports.md) | don't attach unanchored log tails to reports. | RULE | FEATURE-NOT-PORTED | GPUI has no report feature. |
 | [L:596-in-flight-report-toast](lessons/596-in-flight-report-toast.md) | optimistic close needs in-flight indicator. | RULE | FEATURE-NOT-PORTED | GPUI has no report dialog. |
 | [L:598-miller-columns-local-mutations](lessons/598-miller-columns-local-mutations.md) | publish affected parent after mutation. | RULE | HONOURED-TESTED | Transfers, deletes, renames and creates publish the changed folders (`AppState::dirs_changed`); every pane re-reads shown columns at once. tests/ui_miller.rs drops_move_into_entries_and_column_folders (revert-checked). Mutations from a Miller context menu do not exist: that menu is not ported. |
@@ -952,7 +951,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:624-file-list-boundary-shortcuts](lessons/624-file-list-boundary-shortcuts.md) | Ctrl+Home/End selects and reveals target. | RULE | HONOURED-UNTESTED | pane.rs:435-470 reveal_cursor after nav. ui_workspace.rs:303 ctrl-home asserts selection only, not scroll. |
 | [L:635-preview-image-pan-compositing](lessons/635-preview-image-pan-compositing.md) | Preview image pan compositing (#635) | N/A-WEBVIEW | - | CSS compositing hint |
 | [L:650-themed-update-notice](lessons/650-themed-update-notice.md) | #650 — Keep update notices on shared dialog chrome | N/A-WEBVIEW | - | CSS variable fallback in Svelte dialog; updater not ported |
-| [L:651-quick-open-large-directory](lessons/651-quick-open-large-directory.md) | bounded result list, no stale walk cache. | RULE | HONOURED-UNTESTED | model/quick_open.rs:17,188 RESULT_LIMIT=20 truncate; no cache exists so no staleness. |
+| [L:651-quick-open-large-directory](lessons/651-quick-open-large-directory.md) | bounded result list, no stale walk cache. | RULE | HONOURED-TESTED | Platform streaming search capped at RESULT_LIMIT 20 (model/quick_open.rs); `Unwatched` coverage means no cached listing can go stale. Tests: model::quick_open::tests::dropping_the_stream_cancels_the_walk, domain::quick_open tests (merge cap). |
 | [L:660-linux-recycle-bin-launcher-fallback](lessons/660-linux-recycle-bin-launcher-fallback.md) | resolve Trash dir from absolute XDG_DATA_HOME, default when empty or relative. | RULE | HONOURED-UNTESTED | Fixed (#2022, 2026-12-06): the shell no longer resolves a Trash dir; the Recycle Bin lists through explorer-platform trash_inventory, which uses an absolute data dir only (`dirs::data_dir().filter(is_absolute)`). External launcher part N/A. |
 | [L:661-user-report-draft-persistence](lessons/661-user-report-draft-persistence.md) | Keep unsent report text outside the dialog | RULE | FEATURE-NOT-PORTED | Report dialog not in GPUI |
 | [L:664-video-preview-resolution](lessons/664-video-preview-resolution.md) | 664 — Video preview resolution | RULE | FEATURE-NOT-PORTED | Video has no native viewer: model/preview.rs:676 video_and_pdf_have_no_native_viewer |
@@ -1031,7 +1030,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:822-installed-application-chooser](lessons/822-installed-application-chooser.md) | stale catalogue results must not reopen chooser; no shell concatenation. | RULE | FEATURE-NOT-PORTED | GPUI has no Open With. |
 | [L:823-video-frame-indicator](lessons/823-video-frame-indicator.md) | video frames visibly distinct from images. | RULE | FEATURE-NOT-PORTED | GPUI has no thumbnails. |
 | [L:828-config-watch-handover-test-race](lessons/828-config-watch-handover-test-race.md) | #828: Observe the replacement source before judging watcher handover | N/A-INFRA | - | Test-race fix for Tauri config watcher; GPUI has no config symlink watch. |
-| [L:835-cross-window-clipboard-order-and-cut-ownership](lessons/835-cross-window-clipboard-order-and-cut-ownership.md) | Cut only moves if our native ownership token still holds. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only. |
+| [L:835-cross-window-clipboard-order-and-cut-ownership](lessons/835-cross-window-clipboard-order-and-cut-ownership.md) | Cut only moves if our native ownership token still holds. | RULE | HONOURED-TESTED | Copy/Cut publish through explorer-platform `clipboard_publish`; a Cut another program replaced is never moved: tests/ui_clipboard.rs::a_replaced_cut_is_never_moved. |
 | [L:836-browser-final-gate-reliability](lessons/836-browser-final-gate-reliability.md) | 836 — Browser qualification must separate refresh completion from fetch feedback | N/A-INFRA | - | Browser e2e test contract fix. |
 | [L:846-tauri-dependency-api-compatibility](lessons/846-tauri-dependency-api-compatibility.md) | #846: Coordinate Tauri upgrades across package and native APIs | N/A-INFRA | - | Dependency management for Tauri stack. |
 | [L:848-navigation-shortcut-tooltips](lessons/848-navigation-shortcut-tooltips.md) | hints show effective (overridden) binding. | RULE | HONOURED-UNTESTED | src/ui/workspace.rs:1056 tip() via actions::shortcut(cx,id). No test asserts tooltip text; New Tab tooltip hardcodes Ctrl+T (workspace.rs:945). |
@@ -1039,15 +1038,15 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:851-pending-report-draft-ownership](lessons/851-pending-report-draft-ownership.md) | pending submission survives dialog close; clear only unchanged draft. | RULE | FEATURE-NOT-PORTED | GPUI has no report dialog. |
 | [L:853-marquee-zoom-layout-readiness](lessons/853-marquee-zoom-layout-readiness.md) | 853 — Measure marquee bounds after zoomed layout fits the viewport | N/A-WEBVIEW | - | Chromium CSS-zoom layout transient in Playwright test. |
 | [L:863-in-app-trash](lessons/863-in-app-trash.md) | Trash is a virtual location (trash://) whose rows map payload+.trashinfo and offer restore. | RULE | HONOURED-TESTED | Fixed (#2022/#2028, 2026-12-06): `trash://` pane view (ui/pane/bin.rs) over platform trash_inventory with original location, restore and purge by ID; file commands are intercepted and fs_ops refuses non-absolute destinations. Tests: tests/ui_trash.rs delete_trashes_the_item_and_the_bin_lists_and_restores_it, restore_refuses_an_occupied_destination, deleting_from_the_bin_asks_then_purges_the_payload, file_commands_cannot_write_into_the_bin; fs_ops.rs nothing_is_created_or_pasted_into_a_virtual_location. |
-| [L:871-atomic-cross-window-cut-claim](lessons/871-atomic-cross-window-cut-claim.md) | only one paster moves a Cut. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app (AppState.clipboard), no multi-window or OS clipboard; trim_cut_clipboard (dialogs.rs:187) only trims after finish. |
-| [L:876-clipboard-backend-seam](lessons/876-clipboard-backend-seam.md) | Cut only if write ownership proven. | RULE | FEATURE-NOT-PORTED | GPUI has no OS file clipboard (pane.rs:481 writes text plus in-app FileClipboard). |
-| [L:877-native-cut-ownership](lessons/877-native-cut-ownership.md) | Cut survives only while we own selection. | RULE | FEATURE-NOT-PORTED | No OS file clipboard in GPUI. |
+| [L:871-atomic-cross-window-cut-claim](lessons/871-atomic-cross-window-cut-claim.md) | only one paster moves a Cut. | RULE | HONOURED-TESTED | Paste claims the Cut (`clipboard_claim_cut`) before moving and releases or compare-and-clears after: tests/ui_clipboard.rs::a_cut_another_paste_holds_is_not_moved_twice (revert-checked). |
+| [L:876-clipboard-backend-seam](lessons/876-clipboard-backend-seam.md) | Cut only if write ownership proven. | SHARED-BACKEND | SHARED | The backend seam is explorer-platform's clipboard worker; the shell adds only `model::clipboard::OsClipboard` over it. |
+| [L:877-native-cut-ownership](lessons/877-native-cut-ownership.md) | Cut survives only while we own selection. | SHARED-BACKEND | SHARED | Native Cut ownership is the platform worker's (`clipboard_snapshot`/`clipboard_claim_cut`). |
 | [L:881-plugin-move-ordered-session](lessons/881-plugin-move-ordered-session.md) | #881: Plugin moves must preserve admission and worker cancellation | RULE | FEATURE-NOT-PORTED | Plugins and admission/undo session stack absent in GPUI. |
 | [L:882-terminal-input-queue](lessons/882-terminal-input-queue.md) | #882 — One terminal input queue, ordered by the backend | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
 | [L:888-linux-volume-dbus-subscription](lessons/888-linux-volume-dbus-subscription.md) | Subscribe to UDisks2 once; do not reconnect per poll (#888) | RULE | FEATURE-NOT-PORTED | Drive/volume listing not in GPUI (no udisks/drives code in src). |
-| [L:912-windows-clipboard-powershell-chain](lessons/912-windows-clipboard-powershell-chain.md) | #912 — Keep process starts off the ordered file-clipboard path | RULE | FEATURE-NOT-PORTED | No OS file clipboard worker in GPUI; paste is in-app. |
+| [L:912-windows-clipboard-powershell-chain](lessons/912-windows-clipboard-powershell-chain.md) | #912 — Keep process starts off the ordered file-clipboard path | SHARED-BACKEND | SHARED | Windows clipboard backends are explorer-platform's. |
 | [L:913-config-watch-lock-across-watcher-calls](lessons/913-config-watch-lock-across-watcher-calls.md) | no callback-shared lock across watch/unwatch. | RULE | HONOURED-UNTESTED | src/model/watch.rs has no Mutex/lock around watcher calls (grep clean); no config-dir watcher either. |
-| [L:927-wayland-cut-per-write-identity](lessons/927-wayland-cut-per-write-identity.md) | #927 — Wayland Cut needs per-write identity, not matching bytes | RULE | FEATURE-NOT-PORTED | No OS file clipboard in GPUI. |
+| [L:927-wayland-cut-per-write-identity](lessons/927-wayland-cut-per-write-identity.md) | #927 — Wayland Cut needs per-write identity, not matching bytes | RULE | HONOURED-UNTESTED | The Wayland owner helper is the platform's; main.rs dispatches `run_owner_mode` first, as the Tauri binary does. No Wayland test in the shell (the platform's data-control test compositor is cfg(test) only). |
 | [L:929-pty-resize-readline-race](lessons/929-pty-resize-readline-race.md) | #929 — A PTY resize lost to readline's prompt preparation | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
 | [L:931-parked-warm-window-wedge](lessons/931-parked-warm-window-wedge.md) | #931 — Never script a parked warm window; a parked page runs no foreground work | N/A-INFRA | - | WebDriver harness plus warm WebView pool. |
 | [L:936-macos-main-webview-startup-stall](lessons/936-macos-main-webview-startup-stall.md) | #936 — A macOS startup timeout hid two different failures | N/A-WEBVIEW | - | WKWebView WebContent crash and CI launch qualifier. |
@@ -1109,7 +1108,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:022 | keep old diff until new arrives. | RULE | FEATURE-NOT-PORTED | SCM diffs not ported. |
 | A:023 | badges refetch on fs change. | RULE | HONOURED-TESTED | tests/ui_git.rs:253 a_change_anywhere_in_the_repo_refreshes_the_badges; model/watch.rs:168. |
 | A:024 | column background is a drop target. | RULE | HONOURED-TESTED | A column's background drops into its folder (ui/pane/miller.rs). tests/ui_miller.rs drops_move_into_entries_and_column_folders (revert-checked). |
-| A:025 | cooldown for watcher refresh after local mutation. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| A:025 | cooldown for watcher refresh after local mutation. | RULE | HONOURED-UNTESTED | A refresh keeps (path, mtime, size) keys, so the cached bitmap is redrawn with no reload or flash (ui/thumbnails.rs). |
 | A:026 | fix/miller-column-contiguous-title (#89): Miller column header styling | N/A-WEBVIEW | - | CSS styling |
 | A:027 | SCM rows scope to browsed folder. | RULE | HONOURED-TESTED | tests/ui_git.rs:435 the_panel_follows_the_pane_into_a_subfolder; domain/git.rs:370. |
 | A:028 | fix/git-scm-layout-shift-hover (#94): SCM row hover shift | N/A-WEBVIEW | - | CSS grid display toggle |
@@ -1130,7 +1129,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:043 | chore/improve-preview-pane-and-progress-dialog-screenshots (#82): Mock parity unlocks UI verification | N/A-WEBVIEW | - | mock-invoke.ts parity |
 | A:044 | capture inputs before dialog teardown. | RULE | HONOURED-UNTESTED | ui/pane.rs:583-600 request_delete passes entries Vec into delete(); no test. |
 | A:045 | dismiss dialog, run async, toast. | RULE | HONOURED-UNTESTED | ui/pane.rs:597 delete spawns background job then toast; no test of non-lingering. |
-| A:046 | all tabs refresh on fs change. | RULE | HONOURED-UNTESTED | ui/pane.rs:269 each pane entity watches own path independent of active tab; no cross-tab test. |
+| A:046 | all tabs refresh on fs change. | RULE | HONOURED-UNTESTED | ui/pane.rs:269 each pane watches its own path whatever tab is active; the Cut dimming reads the app-global clipboard mirror (AppState `clipboard`), so a paste in one tab clears it in every tab. No cross-tab test. |
 | A:047 | investigate/preview-renders-faster-than-thumbnails (issue #69): Different pipelines, not a bug | N/A-WEBVIEW | - | investigation of Tauri asset-protocol path |
 | A:048 | bust preview on modified/size. | RULE | HONOURED-UNTESTED | model/preview.rs show() compares subject incl. mtime_secs (:24,:184 invalidate); a_stale_load test is ticket-only. |
 | A:049 | manual hide parity in all views. | RULE | FEATURE-NOT-PORTED | No manually-hidden feature in GPUI (grep empty). |
@@ -1216,10 +1215,10 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:129 | fix/titlebar-disabled-margin: Top Margin When Title Bar Disabled | N/A-WEBVIEW | - | DOM spacer div. |
 | A:130 | fix/small-tiles-spacing: Reduce Spacing in Small Tiles Mode | N/A-WEBVIEW | - | CSS custom properties styling. |
 | A:131 | tauri-explorer-gmpb: Material Design File Icons | N/A-WEBVIEW | - | Icon font and Playwright locator details. |
-| A:132 | paste enabled when either clipboard has files. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only (README, ledger context-clipboard). |
-| A:133 | content search reuses searcher and skips binaries. | RULE | FEATURE-NOT-PORTED | No content search in GPUI. |
-| A:134 | transparent images must thumbnail correctly. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI; preview decodes images separately. |
-| A:135 | only load thumbnails near viewport. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| A:132 | paste enabled when either clipboard has files. | RULE | HONOURED-TESTED | Copy publishes file URIs other programs paste: tests/ui_clipboard.rs::copy_publishes_the_files_to_the_system_clipboard; tests/clipboard_interop.rs (real X11 clipboard under a private Xvfb, ignored by default). |
+| A:133 | content search reuses searcher and skips binaries. | SHARED-BACKEND | SHARED | Search in Files runs explorer-platform `content_search` (the WebView's backend: reused searcher, binary skip); model/content_search.rs. |
+| A:134 | transparent images must thumbnail correctly. | SHARED-BACKEND | SHARED | Encoding is explorer-platform `thumbnails::get_thumbnail_data`. |
+| A:135 | only load thumbnails near viewport. | RULE | HONOURED-UNTESTED | Only drawn tiles request a thumbnail (ui/pane/tiles.rs `tile_thumbnail` runs in the virtual list's render). |
 | A:136 | same-dir folder copy to 'name - Copy' works. | RULE | HONOURED-UNTESTED | GPUI uses own model/fs_ops.rs:472 copy_tree to the explicit target (no fs_extra); same-dir folder copy not tested end to end. |
 | A:137 | one keystroke runs paste once. | RULE | HONOURED-UNTESTED | GPUI dispatches via keymap actions, one handler (ui/pane.rs:1708). tests/ui_workspace.rs:412 copy_paste... does not assert no extra copy. |
 | A:138 | marquee must hit-test real grid geometry. | RULE | HONOURED-TESTED | Hit tests the painted entry bounds clipped to their scrollers (no row math). tests/ui_marquee.rs tiles_*_marquee, list_band_skips_card_rows_scrolled_out_of_their_card (revert-checked). |
@@ -1330,7 +1329,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `62876c04f` | fix: place sidebar section menus at the pointer under zoom (#1945) (#1947) | N/A-WEBVIEW | - | Same fix as L:1945-sidebar-section-menu-zoom. |
 | `3bda72fdb` | fix(website): default to the Windows EXE installer (#1948) (#1949) | N/A-INFRA | - | website default Windows installer download |
 | `2d711c966` | fix: square shadow wedges at Floating Islands split-pane corners (#1944) (#1946) | N/A-WEBVIEW | - | Same fix as L:1944-split-pane-island-corner-clip. |
-| `04e3f64d7` | fix: reload a thumbnail when its file's contents change (#1937) (#1938) | RULE | FEATURE-NOT-PORTED | Same fix as L:1937-thumbnail-content-version. |
+| `04e3f64d7` | fix: reload a thumbnail when its file's contents change (#1937) (#1938) | RULE | HONOURED-TESTED | Same rule as L:1937-thumbnail-content-version: tests/ui_thumbnails.rs::an_edited_image_gets_a_fresh_thumbnail. |
 | `f8f41aa1b` | fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929) | RULE | FEATURE-NOT-PORTED | Same fix as L:1926-fullscreen-video-click. |
 | `c52d99173` | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) | RULE | HONOURED-UNTESTED | Re-checked 2026-12-06: the WebView delete dialog (`DeleteDialog.svelte`) and sidebar also say "Recycle Bin" on every OS, so the GPUI dialog matches. The trash toast now goes through `domain::trash_label` (`6d5c07617`, unit-tested by `domain::trash_label::tests::windows_says_recycle_bin_and_others_keep_trash`); its wiring changes nothing on Linux, so no test there catches a regression. |
 | `b0664a76d` | fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922) | RULE | FEATURE-NOT-PORTED | Same fix as L:1903-windows-backdrop-inactive. |
@@ -1412,7 +1411,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `fe727306c` | fix: a reveal that beats the lineage load opens it when grouping lands (#1443) (#1453) | RULE | FEATURE-NOT-PORTED | Same fix as L:1443-lineage-peek-reveal-race. |
 | `bc54a2cf3` | fix: macOS Set as Wallpaper reaches every display and Space (#1441) (#1442) | RULE | FEATURE-NOT-PORTED | Same fix as L:1441-macos-wallpaper-all-spaces. |
 | `f610821b6` | fix: exit the FileChooser portal backend when idle (#1427) (#1434) | N/A-INFRA | - | Same fix as L:1427-portal-process-lifecycle. |
-| `bbf60b4f3` | fix: Quick Open walk survives a busy thread pool and never caches incomplete walks (#1404) (#1407) | RULE | HONOURED-UNTESTED | Same fix as L:1404-quick-open-threadpool-busy. |
+| `bbf60b4f3` | fix: Quick Open walk survives a busy thread pool and never caches incomplete walks (#1404) (#1407) | SHARED-BACKEND | SHARED | Same fix as L:1404-quick-open-threadpool-busy: platform streaming search. |
 | `a7fa7a8e6` | fix: stop the startup frame sampler forcing a WebKit ResizeObserver loop (#1384) (#1399) | N/A-WEBVIEW | - | Same fix as L:1384-webkit-resize-observer-loop. |
 | `79f29be55` | fix: keep open command palette live for late Git targets (#1236) (#1398) | RULE | HONOURED-TESTED | Same fix as L:1236-git-palette-live-targets. |
 | `209b126b4` | fix: let Less return a List peek column to its compact card (#1360) (#1364) | RULE | HONOURED-TESTED | domain/list_flow.rs stages_are_forgotten_when_their_folder_closes. |
@@ -1430,22 +1429,22 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `8926fb8a6` | fix: route post-dragend native drops to their captured target (#1283) (#1287) | N/A-WEBVIEW | - | HTML5 dragend vs native drop ordering in WebKitGTK |
 | `afe5cc888` | fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286) | RULE | FEATURE-NOT-PORTED | Same fix as L:1281-merge-base-jump-filter-reload-race. |
 | `af653188c` | fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282) | RULE | FEATURE-NOT-PORTED | Same fix as L:1269-spring-load-gesture-identity. |
-| `7d4fb2285` | fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276) | RULE | FEATURE-NOT-PORTED | Same fix as L:1267-thumbnail-cache-key-shape. |
+| `7d4fb2285` | fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276) | SHARED-BACKEND | SHARED | Same as L:1267-thumbnail-cache-key-shape. |
 | `3b787b13c` | fix: open command palette tracks late plugin command registrations (#1270) (#1271) | DUP | - | Same fix as L:1270-command-palette-late-registrations. |
 | `d7ff25b27` | fix: make native peek overflow check follow ancestor notifications (#1260) (#1261) | RULE | FEATURE-NOT-PORTED | Same fix as L:1260-peek-overflow-ancestor-notifications. |
 | `95191a345` | fix: normalize native Git-watch readiness paths (#1254) (#1256) | N/A-INFRA | - | Same fix as L:1254-native-git-watch-readiness. |
 | `ebd351f3f` | permanent delete in Trash view needs confirmation; Linux drag works. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
-| `c53c2edcd` | OS file clipboard path arrays. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `c53c2edcd` | OS file clipboard path arrays. | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `23cb322ef` | directories on FAT32 must list. | RULE | HONOURED-UNTESTED | Fix is in Tauri-only src/files/native_directory/windows.rs; GPUI lists via explorer-core vfs.rs:604 std fs::read_dir (works on FAT) |
 | `76721ed89` | fix: keep marquee drags from loading previews mid-drag (#1169) (#1192) | RULE | HONOURED-TESTED | Same fix as L:1169-marquee-settled-preview (tests/ui_marquee.rs the_preview_waits_for_the_drag_to_settle). |
-| `f1d462625` | clipboard probe timeouts. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `f1d462625` | clipboard probe timeouts. | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `41e93cd29` | fix: capture GNOME native drag intent from source focus restoration (#1187) | N/A-WEBVIEW | - | WebKitGTK/GTK drag intent capture |
-| `f9d7f055a` | fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184) | RULE | FEATURE-NOT-PORTED | Same fix as L:927-wayland-cut-per-write-identity. |
+| `f9d7f055a` | fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184) | SHARED-BACKEND | SHARED | Same as L:877-native-cut-ownership. |
 | `124c7f123` | fix: gate Unix child environment tests as a complete module (#1180) | N/A-INFRA | - | gate Unix child_env tests |
 | `3a9d03de7` | fix: host.process.run never infers operation custody (#1172) (#1177) | RULE | FEATURE-NOT-PORTED | Same fix as L:1172-process-custody-inference. |
 | `d20c05824` | fix: gate unix-only child_env test helper to unblock Windows clippy (#1178) | N/A-INFRA | - | gate unix test helper for Windows clippy |
 | `e6531eebf` | durable move record resolves when destination edited. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
-| `0361894c8` | cross-window clipboard writes serialized. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `0361894c8` | cross-window clipboard writes serialized. | RULE | HONOURED-TESTED | Same rule as L:835: tests/ui_clipboard.rs::a_replaced_cut_is_never_moved. |
 | `3e8b70abd` | fix: isolate recovery admission creation test (#1161) | N/A-INFRA | - | isolate recovery admission test |
 | `6ace0cc3c` | fix: DOM drop onto a plugin target delivers a recovered session after source dragend (#1095) (#1158) | N/A-WEBVIEW | - | plugin DOM drop after dragend |
 | `b8a536be2` | Quick Open must not hold watch demand that stalls navigation. | RULE | HONOURED-UNTESTED | GPUI walker uses AtomicBool cancel (model/quick_open.rs:130) and registers no recursive watches |
@@ -1467,7 +1466,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `7f0d3b754` | fix: settle tile rows before painting preview exit (#1075) | N/A-WEBVIEW | - | DOM paint ordering |
 | `af385e42e` | fix: CI on dev after #1060/#1066/#1067 — software-GL renderer and WebKit menu probe (#1071) (#1077) | N/A-INFRA | - | CI software-GL renderer and WebKit menu probe |
 | `b568110a9` | fix: keep WebKitGTK compositing on Linux; CPU painting on GPU-less hosts (#1057) (#1060) | N/A-WEBVIEW | - | Same fix as L:1057-webkit-renderer-repaint-lag. |
-| `f60738923` | fix: show display-sized renditions of large images in the Preview pane (#1054) (#1067) | RULE | UNCLEAR | Same fix as L:1054-large-image-preview-lag. |
+| `f60738923` | fix: show display-sized renditions of large images in the Preview pane (#1054) (#1067) | RULE | HONOURED-TESTED | Same fix as L:1054-large-image-preview-lag: tests/ui_preview.rs::a_large_image_previews_a_rendition_and_fullscreen_the_original. |
 | `23b724656` | fix: replace the context-menu fade with a clip reveal that doesn't blink (#1062) (#1066) | N/A-WEBVIEW | - | Same fix as L:1062-context-menu-double-open. |
 | `882263e1c` | fix: isolate recursive search watches from navigation; release v1.11.6 (#1028) | RULE | HONOURED-UNTESTED | Same fix as L:1028-recursive-watch-navigation-isolation. |
 | `3ebfba579` | fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043) | RULE | HONOURED-UNTESTED | Same fix as L:1040-preview-large-folder-lag. |
@@ -1495,14 +1494,14 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `b9b1da095` | fix: clear stale empty-folder markers after moves (#678) | RULE | FEATURE-NOT-PORTED | Same fix as L:678-empty-folder-marker-invalidation. |
 | `78f11845c` | fix: use current atomic update API for latest stable Clippy (#949) (#951) | N/A-INFRA | - | Same fix as L:949-atomic-update-api. |
 | `0b4391a3b` | fix: reload a terminated macOS WebContent and gate qualification on recovery (#942) (#944) | N/A-WEBVIEW | - | Same fix as L:942-macos-renderer-loss-reload. |
-| `5f67c3bbd` | fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945) | RULE | FEATURE-NOT-PORTED | Same fix as L:912-windows-clipboard-powershell-chain. |
+| `5f67c3bbd` | fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945) | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `6da9bd031` | fix: stop config watch handover deadlocking against the notify callback (#913) (#935) | RULE | HONOURED-UNTESTED | Same fix as L:913-config-watch-lock-across-watcher-calls. |
-| `50946c6d7` | fix: claim a Cut before moving it so only one paste moves it (#871) (#908) | RULE | FEATURE-NOT-PORTED | Same fix as L:871-atomic-cross-window-cut-claim. |
+| `50946c6d7` | fix: claim a Cut before moving it so only one paste moves it (#871) (#908) | RULE | HONOURED-TESTED | Same rule as L:871: tests/ui_clipboard.rs::a_cut_another_paste_holds_is_not_moved_twice. |
 | `a75672a26` | terminal shell shims. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `1d68fa931` | plugin failure attribution. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `7167ded7a` | report draft ownership. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `4c3fec510` | fix: keep frozen dependencies in release builds (#840) | N/A-INFRA | - | frozen deps in release builds |
-| `1404dd22d` | Copy then Paste immediately works. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `1404dd22d` | Copy then Paste immediately works. | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `77a0e7cea` | fix: durable move retirement follow-ups (#760) (#790) | RULE | FEATURE-NOT-PORTED | Same fix as L:760-durable-move-retirement-followups. |
 | `32f831360` | fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789) | RULE | FEATURE-NOT-PORTED | Same fix as L:788-stale-alias-identity-rejects-artifact-root. |
 | `252ef918a` | fix: keep plugin failures with the plugin that caused them (#782) (#783) | RULE | FEATURE-NOT-PORTED | Same fix as L:782-plugin-failure-isolation. |
@@ -1528,11 +1527,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `ea256aafe` | dropping files on a bookmark moves them; folders pin. | RULE | FEATURE-NOT-PORTED | GPUI sidebar.rs has no drop handlers. Feature absent in GPUI (README Not ported / no code). |
 | `5f3c50619` | CSV renders as table, bounded, malformed falls back to text. | RULE | HONOURED-TESTED | model/preview.rs:503 loads_text_markdown_csv_and_reports_binary; CSV_ROW_LIMIT domain/preview.rs:228 |
 | `3c1a121ad` | open Trash location on Linux without trash:// URI. | RULE | FEATURE-NOT-PORTED | No trash view in GPUI. |
-| `0f25eb710` | show frontmatter properties incl. | RULE | FEATURE-NOT-PORTED | empty/malformed. Feature absent in GPUI (README Not ported / no code). |
+| `0f25eb710` | show frontmatter properties incl. | RULE | HONOURED-TESTED | Markdown frontmatter shows as a properties panel (domain/frontmatter.rs, scalar and list values only): tests/ui_preview.rs::markdown_frontmatter_shows_as_a_properties_panel (revert-checked); domain::frontmatter tests. |
 | `9c699ba77` | video preview frame sized to need. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `cbfeb3b48` | Recycle Bin open falls back. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `a96550529` | unsent report text persists. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
-| `beeb9d157` | close menu only after copy completes. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `beeb9d157` | close menu only after copy completes. | RULE | HONOURED-UNTESTED | Paste-source selection follows `selectPasteSource` (domain/clipboard.rs `select_paste_source`, unit tested); no UI test for this commit's case. |
 | `20487baaf` | fix(clipboard): await native copy before closing menu | N/A-WEBVIEW | - | Async Tauri clipboard IPC vs menu lifecycle; GPUI clipboard is in-app synchronous |
 | `02d4141a1` | fix(deps): migrate to git2 0.21 APIs | N/A-INFRA | - | Dependency bump in Tauri crate |
 | `b2c81b44d` | fix(deps): update lockfile for TypeScript 6 | N/A-INFRA | - | Frontend toolchain only |
@@ -1623,7 +1622,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `f46ac7c66` | launcher cwd not a start dir. | RULE | HONOURED-UNTESTED | src-tauri/crates/explorer-gpui/src/ui/mod.rs:100 start = CLI arg else home; cwd never used |
 | `f79c12042` | fix: Quick Open delegates WSL UNC walks to the distro's find (#414) | RULE | FEATURE-NOT-PORTED | WSL not supported in GPUI |
 | `144b5f87f` | graph F5 shows refresh feedback. | RULE | HONOURED-TESTED | tests/ui_git_graph.rs:793 f5_fetches_every_remote_then_reloads asserts Refreshing/Fetched toasts |
-| `8d0ff5825` | fix: clipboard read failures surface readably and only when they matter (#401) | RULE | FEATURE-NOT-PORTED | No OS file clipboard in GPUI |
+| `8d0ff5825` | fix: clipboard read failures surface readably and only when they matter (#401) | RULE | HONOURED-TESTED | A failed clipboard read is reported when nothing pastes: tests/ui_clipboard.rs::an_unreadable_clipboard_is_reported_when_nothing_pastes. |
 | `eda51e541` | fix: terminal counter-zooms so xterm selection aligns under app zoom (#419) | N/A-WEBVIEW | - | xterm.js under CSS zoom |
 | `1a526c2e2` | fix: terminal keeps primary-modifier clipboard combos on mac (#403) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
 | `6ee2fdb60` | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
@@ -1659,7 +1658,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `1d4d615c8` | fix: clippy ptr_arg — take &Path instead of &PathBuf in run_seedvr_upscale (#324) | N/A-INFRA | - | Lint-only. |
 | `d84286933` | fix: cargo fmt — align with rustfmt 1.8.0 stable (#322) | N/A-INFRA | - | Formatting-only. |
 | `f40004d61` | archive extraction caps total declared bytes. | RULE | FEATURE-NOT-PORTED | GPUI has no archive extract (ZIP preview lists only); markdown via TextView. |
-| `9757de1ba` | OS clipboard failures show reason. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only. |
+| `9757de1ba` | OS clipboard failures show reason. | RULE | HONOURED-TESTED | A Cut the platform refuses is reported and nothing dims: tests/ui_clipboard.rs::a_refused_cut_is_reported_and_nothing_is_dimmed. |
 | `4eaddf59f` | fix: SCM row action icons as SVGs with a visible hover pill (#270) | N/A-WEBVIEW | - | CSS/SVG styling. |
 | `5d8c98cae` | fix: custom translucent ghost for single-file drags too (#269) | N/A-WEBVIEW | - | DOM drag-image styling. |
 | `4ab4dbac1` | fix: multi-file drag ghost opacity lowered to 0.6 (#269) | N/A-WEBVIEW | - | DOM drag-image styling. |
@@ -1675,7 +1674,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `8ace34fc8` | fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259) | N/A-WEBVIEW | - | DOM img fade; GPUI has no thumbnails. |
 | `4775306ed` | fix: recover multi-file drops from WebKitGTK's flattened uri-list (#253) | N/A-WEBVIEW | - | WebKitGTK DataTransfer quirk; GPUI gets ExternalPaths vec (ui/pane.rs:1717). |
 | `d0ae8be76` | fix: website file-table column priorities and popup-safe downloads (#254) | N/A-INFRA | - | Website. |
-| `d66fce459` | loaded thumbnails persist across layout changes. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| `d66fce459` | loaded thumbnails persist across layout changes. | RULE | HONOURED-UNTESTED | The cache is an app-global keyed by path and version (ui/thumbnails.rs), so a re-laid-out or re-created tile finds its bitmap. |
 | `fdf7d29b2` | Super+Alt split defaults must fire on Linux. | RULE | HONOURED-UNTESTED | GPUI keystroke cmd-alt-l etc. native (domain/commands.rs:538-562); no Linux Super test. |
 | `01cb5cd86` | fix: drive letter renders as a normal breadcrumb after the usb icon (#252) | N/A-WEBVIEW | - | Visual styling of Windows drive anchor. |
 | `8b8877fc0` | fix: active tab and fillets composite opaquely over background-solid (#243) | N/A-WEBVIEW | - | CSS compositing. |
@@ -1691,7 +1690,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `badb4983c` | fix: marquee coordinate conversions use standardized CSS zoom on every engine (#241) | N/A-WEBVIEW | - | Engine CSS zoom behaviour; no marquee in GPUI. |
 | `57d91c031` | split defaults cmd-alt-p/l/;/'. | RULE | HONOURED-UNTESTED | domain/commands.rs:538-562 match. |
 | `44f4140c9` | fix: Alt+M T opens the integrated terminal panel when the option is enabled (#237) | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
-| `4b087d270` | fullscreen image centred, pan and cursor-anchored zoom. | RULE | FEATURE-NOT-PORTED | README: no image zoom or pan. |
+| `4b087d270` | fullscreen image centred, pan and cursor-anchored zoom. | RULE | HONOURED-TESTED | Fullscreen images zoom about the centre or the cursor, pan by drag or arrows, and show the zoom readout (domain/image_zoom.rs): tests/ui_preview.rs::a_fullscreen_image_zooms_and_pans. |
 | `61b66e823` | fix: tab strip blends seamlessly with the titlebar; unfocused tabs get a visible fill (#238) | N/A-WEBVIEW | - | CSS styling. |
 | `539feaf1d` | fix: unfocused tab hover is an inset pill that respects the active tab's fillet (#235) | N/A-WEBVIEW | - | CSS styling. |
 | `dfb6aeb0a` | fix: remove entrance fades from palette-style surfaces — legible in ~27ms instead of ~150ms (#234) | N/A-WEBVIEW | - | CSS transitions on Svelte modals. |
@@ -1720,7 +1719,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `e4276bb70` | fix: run perf benches isolated from the unit suite (#147) | N/A-INFRA | - | Test config. |
 | `66cb44fa7` | fix: run perf benches isolated from the unit suite (#147) | N/A-INFRA | - | Test config. |
 | `472672bbe` | stage-from-diff follows file across index. | RULE | FEATURE-NOT-PORTED | GPUI has no diffs (README). Stage/commit covered in ui_git.rs. |
-| `4ec00e9d7` | fix: macOS clipboard image paste (#162) | RULE | FEATURE-NOT-PORTED | No OS clipboard in GPUI. |
+| `4ec00e9d7` | fix: macOS clipboard image paste (#162) | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `703ec8222` | native drag-out URIs percent-encoded. | RULE | FEATURE-NOT-PORTED | GPUI has in-app EntryDrag only, no drag-out. |
 | `044673a8f` | fix: terminal/plugin hardening batch (#154) | RULE | FEATURE-NOT-PORTED | No terminal or plugins in GPUI. |
 | `56e630899` | fix: guard virtual scheme:// paths out of real-fs operations (#152) | RULE | FEATURE-NOT-PORTED | Virtual scheme paths come from plugins; not in GPUI. |
@@ -1769,7 +1768,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `6493a8de4` | fix(windows): keep normal surface colours under Mica/Acrylic | N/A-WEBVIEW | - | CSS transparency handling. |
 | `20d117870` | fix(windows): control Acrylic strength via CSS tint (slider now works) | N/A-WEBVIEW | - | CSS tint workaround. |
 | `4976d65d9` | fix(windows): tint Acrylic backdrop, apply live, clarify Mica vs Acrylic | N/A-WEBVIEW | - | CSS tint of WebView backdrop. |
-| `bb59cb2bb` | fix(windows): system-clipboard paste, follow .lnk shortcuts, rounded new windows | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only (no OS file clipboard); .lnk following absent. |
+| `bb59cb2bb` | fix(windows): system-clipboard paste, follow .lnk shortcuts, rounded new windows | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `393359df6` | fix(windows): revert image open to plain opener; re-embed icon on change | N/A-INFRA | - | Build/packaging of Tauri app. |
 | `4a5e80e01` | fix(windows): image viewer folder navigation + larger taskbar icon | N/A-INFRA | - | Icon asset generation and Tauri opener config. |
 | `b76e26494` | spawned CLIs (git) must not flash consoles on Windows. | RULE | FEATURE-NOT-PORTED | GPUI has no Windows port yet. |
@@ -1792,7 +1791,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `fc7740af1` | fuzzy scorer survives case-folding length changes, long candidates stay >0. | RULE | HONOURED-TESTED | src/domain/fuzzy.rs:172 unicode_does_not_misalign and :179 very_long_candidates_keep_a_positive_score |
 | `02b181f3f` | settings writes are temp+rename. | RULE | HONOURED-UNTESTED | model/settings_file.rs:128 write_atomic; model/store.rs:103-108 json.tmp then rename. |
 | `34fa5245c` | fix(backend): git badges in subdirectories, -z parsing, watcher debounce | SHARED-BACKEND | SHARED | explorer-platform git_badge_status.rs:92 parse_porcelain_z and :114 show-prefix; GPUI model/git.rs:11 get_git_status_sync. |
-| `41308da28` | fix(backend): search and content-search correctness | RULE | FEATURE-NOT-PORTED | Content search not in GPUI (README Not ported). |
+| `41308da28` | fix(backend): search and content-search correctness | RULE | HONOURED-TESTED | Invalid regex is reported in place, not as zero results: tests/ui_search.rs::an_invalid_regex_reports_its_error. The SIGBUS/mmap half lives in explorer-platform content_search (shared). |
 | `cf3a23337` | Replace never deletes source or loses old target. | RULE | HONOURED-TESTED | src/model/fs_ops.rs:653 replace_refuses_an_item_whose_target_is_its_source; :772 replacing_a_folder_swaps_in_the_new_contents |
 | `4820bb9fa` | fix: hide MS Office temp files (~$) by default | SHARED-BACKEND | SHARED | explorer-core dir_arena.rs:826 is_hidden_name (~$ and dotfiles); GPUI lists via PaneModel (tests/ui_workspace.rs:176). |
 | `8b8cb3cd5` | fix: details view name overflow + custom word-nav in rename input | RULE | UNCLEAR | No word-boundary code in GPUI src; depends on gpui_kit Input default Ctrl+Arrow motion. Resolve by reading gpui_kit input word motion or a rename test. |
@@ -1810,8 +1809,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `ae908d7a1` | fix(e2e): update thumbnail size and palette icon tests for xlarge option | N/A-INFRA | - | Playwright spec plumbing. |
 | `f08a28e79` | empty/removed-folder escape hatch goes back. | RULE | HONOURED-UNTESTED | ui/pane.rs:1565-1572 "Go back" button calls back() (falls to up() only without history). |
 | `eaf29e6e1` | fix: show error toast on failed undo and fix paste-overwrite duplicate key crash | RULE | FEATURE-NOT-PORTED | File-op undo/redo not in GPUI (README Not ported). |
-| `b14e80525` | fix: Enter opens selected file in content search when results exist | RULE | FEATURE-NOT-PORTED | Content search not in GPUI. |
-| `75a4b74d7` | fix: suppress autocomplete pill on content search inputs | RULE | FEATURE-NOT-PORTED | Content search not in GPUI. |
+| `b14e80525` | fix: Enter opens selected file in content search when results exist | RULE | HONOURED-TESTED | Enter opens the highlighted match at its line, or re-runs a changed query: tests/ui_search.rs::enter_opens_the_highlighted_match_at_its_line_and_closes, enter_reruns_a_changed_query_instead_of_opening_a_stale_result. |
+| `75a4b74d7` | fix: suppress autocomplete pill on content search inputs | RULE | HONOURED-UNTESTED | GPUI inputs have no address-bar autocomplete pill to suppress (ui/content_search.rs uses plain `Input`). |
 | `62370dd2b` | fix: enable undo for cross-window drag-and-drop operations | RULE | FEATURE-NOT-PORTED | Undo and multi-window not in GPUI. |
 | `617d7e062` | fix: use FileIcon component for new folder inline input | N/A-WEBVIEW | - | Svelte component reuse. |
 | `cbd66be53` | fix: theme picker scroll follows keyboard selection | RULE | FEATURE-NOT-PORTED | No theme picker list in GPUI (only light/dark dropdown in settings). |
@@ -1855,11 +1854,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `043d84ac6` | fix: add mock handlers for 8 unmocked Tauri commands | N/A-WEBVIEW | - | mock-invoke gaps |
 | `a0a9d181c` | fix: align GitStatusCode frontend type with backend enum | N/A-WEBVIEW | - | IPC type mismatch |
 | `29e8a54a0` | fix: replace Mutex lock().unwrap() with proper error handling | N/A-WEBVIEW | - | Tauri-crate mutex poison handling |
-| `f1fa15fa0` | fix: improve thumbnail scroll performance on Linux | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: thumbnails |
+| `f1fa15fa0` | fix: improve thumbnail scroll performance on Linux | RULE | HONOURED-TESTED | Same rule as L:593-thumbnail-scroll-jank (bounded, newest-first queue; domain::thumbnails tests). |
 | `6a23ab416` | delete confirm key must not leak to list. | RULE | HONOURED-TESTED | tests/ui_workspace.rs:395 permanent_delete_asks_first_and_escape_cancels (Enter confirms, listing asserted) |
 | `31857f9e0` | fix: restore app icons lost during macos-vibrancy merge | N/A-INFRA | - | No product behaviour |
 | `6a8e848d6` | fix: platform-aware zoom handling for marquee selection on macOS | N/A-WEBVIEW | - | CSS zoom coordinate math |
-| `2390084e4` | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: thumbnails |
+| `2390084e4` | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux | RULE | HONOURED-UNTESTED | Same as A:025: unchanged keys redraw from the cache. |
 | `742a6969e` | fix: enable drag-and-drop into Miller column entries and backgrounds | RULE | HONOURED-TESTED | Same as A:094 (drops_move_into_entries_and_column_folders). |
 | `5cd790f38` | fix: show browser default drag ghost on Linux instead of blank canvas | N/A-WEBVIEW | - | WebKitGTK drag image |
 | `e8d90c617` | fix: correct zoom coordinate spaces for marquee and drag-drop hit detection | N/A-WEBVIEW | - | CSS zoom coordinate math |
@@ -1872,7 +1871,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `4f366b2ad` | fix: prevent diff view blinking on refresh (#98) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: scm |
 | `c4f120ea6` | badges refresh on repo edits. | RULE | HONOURED-TESTED | tests/ui_git.rs:253 a_change_anywhere_in_the_repo_refreshes_the_badges |
 | `ece9df02e` | fix: allow dropping files onto empty space in miller columns (#84) | RULE | HONOURED-TESTED | Same as A:024 (drops_move_into_entries_and_column_folders). |
-| `91d49e193` | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: thumbnails |
+| `91d49e193` | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) | RULE | HONOURED-UNTESTED | Same as A:025: unchanged keys redraw from the cache. |
 | `64ea91b0a` | fix: make miller column headers contiguous with folder entries (#89) | RULE | HONOURED-TESTED | tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list asserts the header sits on the first entry. |
 | `67f1ceaf2` | SCM rows scoped to cwd. | RULE | HONOURED-TESTED | model/git.rs:447 scm_rows_are_scoped_to_the_browsed_subfolder |
 | `aa21ed24b` | fix: eliminate SCM row layout shift on hover | N/A-WEBVIEW | - | CSS hover layout shift |
@@ -2051,7 +2050,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `1b8c576d0` | refresh keeps old rows until new listing lands. | RULE | HONOURED-UNTESTED | model/pane.rs:158 reload() only sets pending; no loading reset. Not fingerprint-skipped. |
 | `378626121` | fix: resolve all 10 svelte-check type errors | N/A-INFRA | - | Type errors and agent hooks |
 | `5de7413c2` | fix: post-edit hook filters type errors to edited file only | N/A-INFRA | - | Agent tooling |
-| `2005daccb` | fix: reload thumbnails when size/quality changes | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI |
+| `2005daccb` | fix: reload thumbnails when size/quality changes | RULE | HONOURED-UNTESTED | The tile size is part of the key (`ThumbKey.size`), so another size or quality loads anew. |
 | `9f7f1f7c9` | fix: move waitForTimeout outside command filter perf measurement | N/A-INFRA | - | Playwright spec only |
 | `f4356f393` | fix: scale file icons to fill tile at medium/large sizes | N/A-WEBVIEW | - | CSS sizing |
 | `671c1abdc` | menus stay on screen. | RULE | UNCLEAR | GPUI uses gpui_kit PopupMenu (pane.rs:1753); edge fitting unverified, open a menu at bottom-right to check. |
@@ -2059,7 +2058,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `14ebb2e0c` | fix: reduce marquee drag lag at medium/large tile sizes | RULE | HONOURED-TESTED | `Marquee::take_hits` reports only changed hit sets, so unchanged moves touch no selection; domain::marquee take_hits_reports_only_changes. |
 | `b35e26de7` | fix: dev.sh default path nukes caches directly instead of via clean-rebuild | N/A-INFRA | - | Dev script |
 | `444941d3e` | fix: sync SvelteKit before dev server start to prevent PostCSS errors | N/A-INFRA | - | Dev script |
-| `2cfaa5671` | fix: separate display size from backend genSize in ThumbnailImage | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI |
+| `2cfaa5671` | fix: separate display size from backend genSize in ThumbnailImage | RULE | HONOURED-UNTESTED | Display size (48px) and generated size (96px, quality 75) are separate (`TileSize`). |
 | `13519da66` | fix: pass None for quality in thumbnail test calls | N/A-INFRA | - | Rust test call fix only |
 | `a3d087e8d` | rename input owns keys. | RULE | HONOURED-UNTESTED | ui/pane.rs:889 `if !self.focus.is_focused(window) { return; }` skips type-ahead; no test types into rename. |
 | `40f13b2bc` | fix: use .targets() to actually suppress stdout logging in release | N/A-INFRA | - | Tauri log plugin config |
@@ -2105,7 +2104,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `9ef425246` | fix: remove redundant focus ring on details view file items | N/A-WEBVIEW | - | CSS outline |
 | `6c94f3e0e` | fix: unify selection highlight and focus ring in file list | N/A-WEBVIEW | - | CSS/DOM styling of Svelte list rows |
 | `3356987e9` | fix: use img.decode() for truly async image decoding in preview | N/A-WEBVIEW | - | browser img decode API |
-| `85db8b0e7` | thumbnail cache key must include requested size. | RULE | FEATURE-NOT-PORTED | GPUI has no thumbnails. |
+| `85db8b0e7` | thumbnail cache key must include requested size. | SHARED-BACKEND | SHARED | The platform thumbnail disk cache keys by size; the shell's memory cache keys by `TileSize` too. |
 | `d42938ed3` | fix: revert to thumbnail approach with larger size for preview pane | N/A-WEBVIEW | - | WebView image loading tradeoff |
 | `fa795b38f` | fix: use full-resolution images in preview pane | N/A-WEBVIEW | - | WebView asset loading choice, superseded |
 | `388f58415` | fix: set up search event listener before starting search | N/A-WEBVIEW | - | Tauri event listen/invoke ordering; GPUI uses in-process task |
@@ -2174,16 +2173,16 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `b9765cd60` | folder copy in place works. | RULE | HONOURED-UNTESTED | model/fs_ops.rs:472 copy_tree to a pre-resolved unique target; tests only name planning (fs_ops.rs:552) and ui_workspace.rs:412 for a file. |
 | `7dc203254` | fix: Use DOM-based hit testing for tiles view marquee selection | N/A-WEBVIEW | - | DOM geometry hit-testing |
 | `3679e5b23` | Enter confirms delete dialog. | RULE | HONOURED-TESTED | tests/ui_workspace.rs:395 permanent_delete_asks_first_and_escape_cancels presses enter and asserts file gone. |
-| `4888cb5bb` | detect image format by content. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
-| `1ee586c1d` | thumbnail loading must not block list. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
+| `4888cb5bb` | detect image format by content. | SHARED-BACKEND | SHARED | Format sniffing is explorer-platform `thumbnails::get_thumbnail_data`. |
+| `1ee586c1d` | thumbnail loading must not block list. | RULE | HONOURED-TESTED | Same rule as L:593-thumbnail-scroll-jank (bounded, newest-first queue; domain::thumbnails tests). |
 | `84aabf9a9` | fix: DnD Quick Access pinning fallback for WebKitGTK/Wayland | N/A-WEBVIEW | - | WebKitGTK HTML5 DnD workaround; contract covered by C:441c1658d |
 | `bb1b2f987` | fix: Content search text clipping and horizontal scroll whitespace | N/A-WEBVIEW | - | CSS layout |
 | `80140c3dc` | fix: Increase file header height and improve result item layout | N/A-WEBVIEW | - | CSS layout |
 | `ec13ac37c` | fix: Add missing tauri-plugin-clipboard-x-api npm dependency | N/A-INFRA | - | JS dependency |
-| `890866da4` | paste accepts files copied by other apps. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only. |
-| `167792bab` | reopening search dialog resets state. | RULE | FEATURE-NOT-PORTED | No content search in GPUI. |
+| `890866da4` | paste accepts files copied by other apps. | RULE | HONOURED-TESTED | Files another program copied paste as a Copy: tests/ui_clipboard.rs::files_another_program_copied_paste_as_a_copy. |
+| `167792bab` | reopening search dialog resets state. | RULE | HONOURED-TESTED | The dialog is a fresh entity per open; Escape drops it with its pending pause and search: tests/ui_search.rs::escape_closes_and_stops_the_search. |
 | `4d8c64499` | fix: Restore file headers in content search results | N/A-WEBVIEW | - | rendering regression |
-| `5ed3e1224` | stream results in time-batched chunks. | RULE | FEATURE-NOT-PORTED | No content search in GPUI. |
+| `5ed3e1224` | stream results in time-batched chunks. | RULE | HONOURED-UNTESTED | Results render through a virtual `list` and stream in as the platform's batched events (domain/content_search.rs `Results::ingest`); no timing test. |
 | `5d5906883` | fix for wayland compatibility | N/A-WEBVIEW | - | WebKitGTK-specific env vars |
 | `d75a97892` | fix: Use CSS-based rounded corners for transparent window | N/A-WEBVIEW | - | CSS radius on transparent webview window |
 | `08e3d437d` | while recording a chord keys do not trigger commands. | RULE | HONOURED-UNTESTED | ui/keybindings.rs in-progress editor (WIP, untracked tests); not verified. |
@@ -2249,7 +2248,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:state-07 (`src/lib/state/CLAUDE.md`) | stale watcher event must not refresh new dir. | RULE | HONOURED-UNTESTED | ui/pane.rs:269 watch task dropped via _watch=None; refresh() uses tickets from state.reload; no navigate-race test |
 | R:state-08 (`src/lib/state/CLAUDE.md`) | Miller source column refreshes after mutation. | RULE | HONOURED-TESTED | Same rule as L:598-miller-columns-local-mutations (drops_move_into_entries_and_column_folders, revert-checked). |
 | R:state-09 (`src/lib/state/CLAUDE.md`) | restore by opaque IDs, trash change republished. | RULE | FEATURE-NOT-PORTED | Trash view not ported (brief) |
-| R:state-10 (`src/lib/state/CLAUDE.md`) | cap 20 rows, cancel superseded walk. | RULE | HONOURED-TESTED | model/quick_open.rs:17 RESULT_LIMIT, :188 truncate; test :290 cancelled_and_empty_queries_return_nothing; no debounce in picker.rs (cancel flag only) |
+| R:state-10 (`src/lib/state/CLAUDE.md`) | cap 20 rows, cancel superseded walk. | RULE | HONOURED-TESTED | Local rows render at once, the walk waits 150 ms and new input drops the old stream (#600/#651/#1007): tests/ui_workspace.rs::quick_open_matches_history_now_and_walks_after_the_debounce, quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk. The start folder is in the recent list (quick_open_offers_the_folder_the_window_opened_on). |
 | R:state-11 (`src/lib/state/CLAUDE.md`) | title follows active path from creation. | RULE | HONOURED-UNTESTED | ui/workspace.rs:133 focus_active at construction sets title; :314 on Navigated; only pure format tested (domain/paths.rs:308 window_titles) |
 | R:state-12 (`src/lib/state/CLAUDE.md`) | new window focuses address bar after initial path. | RULE | FEATURE-NOT-PORTED | Multi-window not ported |
 | R:state-13 (`src/lib/state/CLAUDE.md`) | Windows: titles, launch and startup: - Startup marks belong to one owner: `window-session` records `mount`/`settings-ready`/`commands-ready… | N/A-INFRA | - | Native qualification instrumentation |
@@ -2263,7 +2262,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:domain-05 (`src/lib/domain/CLAUDE.md`) | terminal owns keys except allowlist. | RULE | FEATURE-NOT-PORTED | Terminal not ported |
 | R:domain-06 (`src/lib/domain/CLAUDE.md`) | peek header stable across stages. | RULE | HONOURED-TESTED | domain/list_flow.rs opening_never_moves_the_header_at_any_row_and_height; spill_takes_the_column_and_the_next_then_more. |
 | R:domain-07 (`src/lib/domain/CLAUDE.md`) | feedback matches source kind. | RULE | FEATURE-NOT-PORTED | No bookmark drop surface in sidebar.rs |
-| R:domain-08 (`src/lib/domain/CLAUDE.md`) | only scalar frontmatter becomes panel, else plain Markdown. | RULE | FEATURE-NOT-PORTED | No frontmatter handling in GPUI (grep) |
+| R:domain-08 (`src/lib/domain/CLAUDE.md`) | only scalar frontmatter becomes panel, else plain Markdown. | RULE | HONOURED-TESTED | Only scalar and flat-list frontmatter becomes the panel; anything else stays plain Markdown: domain::frontmatter tests; tests/ui_preview.rs::markdown_frontmatter_shows_as_a_properties_panel. |
 | R:domain-09 (`src/lib/domain/CLAUDE.md`) | Launch parameters: Read every one-shot launch query parameter through `launchRequest` in `domain/window-launch-plan.ts` so a recovered docu | N/A-WEBVIEW | - | Renderer-recovery reload replay; native process has no document reload |
 | R:themes-01 (`src/lib/themes/CLAUDE.md`) | Theme rules: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep it distinct from `--icon-folder` (th | DUP | - | Duplicate of R:comp-10 |
 | R:themes-02 (`src/lib/themes/CLAUDE.md`) | Theme rules: - Keep the badge's compact corner geometry (`FileIcon.svelte`) and its `--icon-git-badge` / `--icon-git-badge-glyph` the | DUP | - | Duplicate of R:comp-11 |
@@ -2297,8 +2296,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:files-11 (`src-tauri/src/files/CLAUDE.md`) | only mounted drives navigable, no per-poll refetch. | RULE | HONOURED-UNTESTED | ui/sidebar.rs:51 removable_drives lists /run/media\|/media dirs only (mounted); no UDisks/rclone/live push, re-read each render sidebar.rs:171 |
 | R:files-12 (`src-tauri/src/files/CLAUDE.md`) | Linux volumes (#677, #888; ADR 0025): ADR 0025 governs Linux volume mount authority, eligible targets, path validation, and mount timeout/c… | N/A-INFRA | - | Docs/evidence process for volume work |
 | R:renderer-01 (`src-tauri/src/renderer_owner/CLAUDE.md`) | Renderer recovery rules: macOS and Linux recover a terminated web process through one shared path (`renderer_owner::on_renderer_terminated`… | N/A-WEBVIEW | - | WebKit/WKWebView renderer process loss; GPUI has no web process |
-| R:clipboard-01 (`src-tauri/src/clipboard/CLAUDE.md`) | accepted clipboard write publishes invalidation. | RULE | FEATURE-NOT-PORTED | GPUI clipboard is in-app only, single window |
-| R:clipboard-02 (`src-tauri/src/clipboard/CLAUDE.md`) | mixed image/file clipboard routing. | RULE | FEATURE-NOT-PORTED | No OS file clipboard in GPUI (README: OS clipboard interop not ported) |
+| R:clipboard-01 (`src-tauri/src/clipboard/CLAUDE.md`) | accepted clipboard write publishes invalidation. | RULE | HONOURED-TESTED | Writes go to the process-wide platform worker and the shell mirrors its revision (domain/clipboard.rs `Mirror`): tests/ui_clipboard.rs::a_replaced_cut_is_never_moved, a_cut_dims_its_items_and_one_paste_moves_them. |
+| R:clipboard-02 (`src-tauri/src/clipboard/CLAUDE.md`) | mixed image/file clipboard routing. | SHARED-BACKEND | SHARED | Routing and availability are the platform's `clipboard/content.rs`; report attachments stay in the Tauri app. |
 | R:nfd-01 (`src-tauri/src/native_file_drag/CLAUDE.md`) | unknown copy intent cancels drop not move. | RULE | FEATURE-NOT-PORTED | GPUI has no native OS drag-out; in-app EntryDrag always Move pane.rs:1722 |
 | R:nfd-02 (`src-tauri/src/native_file_drag/CLAUDE.md`) | verified file:// URIs on drag-out. | RULE | FEATURE-NOT-PORTED | GPUI has no native drag-out of files; only ExternalPaths drop in pane.rs:1717 |
 | R:wallpaper-01 (`src-tauri/src/wallpaper/CLAUDE.md`) | Wallpaper platform checks: Modules enabled by `cfg(any(target_os = "macos", test))` also compile in Windows library tests. A helper used on… | N/A-INFRA | - | Lint/CI platform validation; GPUI has no wallpaper module |

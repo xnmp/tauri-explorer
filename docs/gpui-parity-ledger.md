@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 53 | 107 | 122 | 38 |
-| Native (`e2e-tauri/specs/`) | 65 | 5 | 21 | 35 | 4 |
+| Browser (`e2e/`) | 320 | 56 | 110 | 116 | 38 |
+| Native (`e2e-tauri/specs/`) | 65 | 7 | 21 | 33 | 4 |
 
 ## Verified outside the spec triage
 
@@ -24,7 +24,7 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 22 specs
+- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 21 specs
 - Plugins: 16 specs
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
@@ -33,8 +33,8 @@ Browser specs:
 - AI features: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
-- Thumbnails: 7 specs
-- Image editor and clipboard images: 5 specs
+- Thumbnails: 3 specs (folder and row thumbnails, the size setting)
+- Image editor and clipboard images: 4 specs
 - Themes and layouts: 6 specs
 - Undo/redo and recovery: 4 specs
 - Multiple windows and window chrome: 4 specs
@@ -46,13 +46,13 @@ Browser specs:
 Native specs:
 
 - Undo/redo and recovery: 7 specs
-- Multiple windows and window chrome: 6 specs
-- Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 6 specs
+- Multiple windows and window chrome: 5 specs
+- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 5 specs
 - Previews (PDF, video): 4 specs
 - Terminal: 4 specs
 - Plugins: 3 specs
 - Git graph: 3 specs
-- Image editor and clipboard images: 2 specs
+- Image editor and clipboard images: 1 spec
 - Git status, palette and badges: 1 spec
 
 ## Browser specs (`e2e/*.spec.ts`)
@@ -73,13 +73,13 @@ Native specs:
 | `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
 | `breadcrumb-truncation.spec.ts` | Ported | Truncates to the measured strip width with home anchor (verified in release binary) |
 | `bug-report.spec.ts` | Gap | No bug/crash reporting |
-| `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
-| `clipboard-paste.spec.ts` | Gap | No paste-clipboard-as-text-file |
+| `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
+| `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
 | `code-preview-font.spec.ts` | Gap | No syntax highlighting (text is monospace at the preview font size) |
 | `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
 | `compress-refresh.spec.ts` | Gap | No compress/extract |
 | `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
-| `content-search.spec.ts` | Gap | Ctrl+Shift+F content search not implemented |
+| `content-search.spec.ts` | Ported | tests/ui_search.rs: typing_searches_file_contents_after_the_pause, the_filter_narrows_received_results, match_case_narrows_the_results, arrows_move_the_highlight_and_wrap, enter_opens_the_highlighted_match_at_its_line_and_closes, escape_closes_and_stops_the_search, a_busy_file_collapses_behind_a_more_row_that_expands; regex via an_invalid_regex_reports_its_error and the model tests |
 | `context-menu-actions.spec.ts` | Gap | No Compress/Extract menu actions |
 | `context-menu-island-position.spec.ts` | N/A (WebView) | Island layout/material CSS stacking |
 | `context-menu-single-open.spec.ts` | Ported | Context menu opens on right-click in all views |
@@ -132,7 +132,7 @@ Native specs:
 | `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); no grip, motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
 | `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
-| `folder-thumbnails.spec.ts` | Gap | No thumbnails |
+| `folder-thumbnails.spec.ts` | Gap | No folder thumbnails |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
 | `git-command-palette.spec.ts` | Ported | the_palette_offers_live_git_targets_only_with_a_graph (branch checkout/merge, commit checkout/cherry-pick/rebase/jump, stash targets from the shown graph) |
 | `git-graph.spec.ts` | Partial | ui_git_graph.rs: palette/Ctrl+Alt+G open with refs, toggle off, per-pane, outside-repo toast, branch filter, F5 fetch with feedback, remote-only tracking checkout, detail files, uncommitted row, merge muting, compact dates, row menu, create branch, checkout, copy hash. Missing: PR badges/CI logs (out of scope), F5 local-branch sync setting, author checkboxes, column resize/parent column, lineage tracing, inline expansion and per-file diffs (details are a bottom panel), instant cached re-show |
@@ -175,7 +175,7 @@ Native specs:
 | `image-editor.spec.ts` | Gap | No image editor |
 | `image-generation-progress.spec.ts` | Gap | No AI features |
 | `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
-| `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (click enters, arrows step files, click and Escape exit); checkerboard-click and opaque-surface cases unverified |
+| `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
 | `image-resolution.spec.ts` | Partial | Resolution column, menu toggle and persisted visibility (length_resolution_and_date_opened_follow_their_toggles); dimensions blank: image_resolution is still Tauri-only (#2023) |
 | `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
@@ -271,7 +271,7 @@ Native specs:
 | `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
 | `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
 | `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |
-| `preview-containment.spec.ts` | Partial | Image fit and bounded text; no zoom levels, SCM diffs or frontmatter layout |
+| `preview-containment.spec.ts` | Partial | Image fit, bounded text and the frontmatter panel (markdown_frontmatter_shows_as_a_properties_panel); narrow-dock frontmatter stacking, zoom levels and SCM diffs unverified |
 | `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
 | `preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested |
 | `preview-image-resolution.spec.ts` | Ported | images_show_with_their_pixel_size (Pixels row from the file header) |
@@ -282,8 +282,8 @@ Native specs:
 | `preview-pane-position.spec.ts` | Partial | dock_commands_move_the_pane_and_show_it (cycle and direct docks), bottom height drag persists; auto re-dock on window resize untested |
 | `preview-resize-contract.spec.ts` | Partial | Drag commits once on release; keyboard resize, blur/scroll retirement and dock-switch drafts unported |
 | `preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner |
-| `quick-open-large-directory.spec.ts` | Partial | Background walk exists; bounded-latency claim unmeasured |
-| `quick-open-search-debounce.spec.ts` | Partial | Background walk exists; debounce behaviour unverified |
+| `quick-open-large-directory.spec.ts` | Partial | Walk is explorer-platform streaming search, capped at 20 rows; latency unmeasured |
+| `quick-open-search-debounce.spec.ts` | Ported | tests/ui_workspace.rs quick_open_matches_history_now_and_walks_after_the_debounce, quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk |
 | `quickopen-debug.spec.ts` | Gap | No Quick Open debug view |
 | `quickopen-downvote.spec.ts` | Gap | No Quick Open downvote |
 | `recent-count-menu.spec.ts` | Gap | No Recent header menu or count setting |
@@ -298,7 +298,7 @@ Native specs:
 | `report-trails.spec.ts` | Gap | No bug reports |
 | `resizable-preview.spec.ts` | Ported | dragging_the_edge_resizes_within_bounds_and_persists (drag, min 160, max 600, persisted) |
 | `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
-| `row-thumbnails.spec.ts` | Gap | No thumbnails |
+| `row-thumbnails.spec.ts` | Gap | Thumbnails only in Tiles; no Details/List row thumbnails |
 | `scm-diff-view.spec.ts` | Gap | No SCM diff viewer |
 | `scm-file-history.spec.ts` | Gap | No SCM file-history entry point (the graph has a file path filter) |
 | `scm-filter.spec.ts` | Gap | No SCM filter |
@@ -344,11 +344,11 @@ Native specs:
 | `theme-no-flash.spec.ts` | N/A (WebView) | Pre-paint theme application in WebView |
 | `theme-picker.spec.ts` | Partial | Light/Dark toggle only; no picker |
 | `themed-scrollbars.spec.ts` | N/A (WebView) | CSS scrollbar styling |
-| `thumbnail-cache.spec.ts` | Gap | No thumbnails |
-| `thumbnail-content-refresh.spec.ts` | Gap | No thumbnails |
-| `thumbnail-crop-refresh.spec.ts` | Gap | No thumbnails |
-| `thumbnail-loads.spec.ts` | Gap | No thumbnails |
-| `thumbnail-size.spec.ts` | Gap | No thumbnails or settings UI |
+| `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
+| `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
+| `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
+| `thumbnail-loads.spec.ts` | Partial | A queued key is requested once (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
+| `thumbnail-size.spec.ts` | Gap | Tiles thumbnails are fixed at 48px; no Thumbnail Size setting |
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
 | `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |
 | `tiles-perf-logging.spec.ts` | N/A (WebView) | DOM onscroll handler wiring |
@@ -384,11 +384,11 @@ Native specs:
 
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
-| `clipboard-cross-window.spec.ts` | Gap | No native clipboard ownership or multi-window |
+| `clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) |
 | `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
 | `config-autoreload.spec.ts` | Gap | No external config watch; store not shared |
-| `content-search.spec.ts` | Gap | No content search |
-| `context-clipboard.spec.ts` | Partial | In-app copy/cut/paste covered; no OS file-clipboard interop (external Copy) |
+| `content-search.spec.ts` | Ported | tests/ui_search.rs runs real ripgrep over temp files: typing_searches_file_contents_after_the_pause (recursive), a_busy_file_collapses_behind_a_more_row_that_expands, enter_reruns_a_changed_query_instead_of_opening_a_stale_result |
+| `context-clipboard.spec.ts` | Ported | tests/ui_clipboard.rs (on the in-process clipboard double): a_cut_dims_its_items_and_one_paste_moves_them, files_another_program_copied_paste_as_a_copy, a_replaced_cut_is_never_moved; tests/clipboard_interop.rs drives the real worker on a private X11 clipboard |
 | `cross-device-move-history.spec.ts` | Gap | No undo history |
 | `directory-identity.spec.ts` | Partial | Wire-path identity covered; shared pane identity/watch registration not |
 | `directory-listing-errors.spec.ts` | Partial | "Unable to access folder" state with Go back; untested in GPUI suite |
@@ -429,7 +429,7 @@ Native specs:
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
-| `search-watch-isolation.spec.ts` | Partial | Quick Open walk exists; recursive registration isolation n/a |
+| `search-watch-isolation.spec.ts` | Partial | Quick Open passes `Unwatched` coverage, so it registers no recursive watch that could block a listing; the cached-listing path it guards is not used |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
 | `shared-ai-services.spec.ts` | Gap | No AI or plugins |
 | `smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check |

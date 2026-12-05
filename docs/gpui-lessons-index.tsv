@@ -2,7 +2,7 @@ id	source	heading	mechanism	triggers	class	status	severity	feature
 L:1000-tau-aperture-icns	lesson	Render every ICNS representation from the canonical artwork	Pillow ICNS generator enlarged 16px for retina entry	icon,blurry,retina,macOS	N/A-INFRA	-	-	macos
 L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
-L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-UNTESTED	-	quick-open
+L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-TESTED	-	quick-open
 L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	FEATURE-NOT-PORTED	-	preview
 L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed the spinner again	No per-pane image cache; latest-only queue wait	preview,spinner,revisit,large image	RULE	UNCLEAR	-	preview
 L:1022-slow-load-diagnostics	lesson	Slow folder loads: capture while stuck (#1022)	Phase-tagged diagnostics captured while load pending	slow load,loading stuck,diagnostics,mount	N/A-INFRA	-	-	reports-diagnostics
@@ -13,7 +13,7 @@ L:1040-preview-large-folder-lag	lesson	#1040 — Previewing a huge folder lagged
 L:1044-linked-folder-tile-icon-size	lesson	#1044 - symlinked folder tile icon larger than a real folder's	CSS flex-shrink on scaled tile icon children	tile,icon size,symlink,folder	N/A-WEBVIEW	-	-	file-list-views
 L:1051-marquee-compositor-only-band	lesson	#1051: Marquee band must be transform-only, not a resized element	Resizing composited layer repaints in WebKitGTK	marquee,drag select,lag,Linux	N/A-WEBVIEW	-	-	marquee
 L:1053-context-menu-single-scale-fixed-offset	lesson	1053 — context menu opened left of the pointer under zoom (Linux)	position:fixed double-scale zoom engine probe	context menu,zoom,offset,position	N/A-WEBVIEW	-	-	themes-zoom
-L:1054-large-image-preview-lag	lesson	#1054 — Large wallpapers made the Preview pane lag	Full-res image decode on WebKitGTK main thread	preview,large image,lag,arrow keys	RULE	UNCLEAR	-	preview
+L:1054-large-image-preview-lag	lesson	#1054 — Large wallpapers made the Preview pane lag	Full-res image decode on WebKitGTK main thread	preview,large image,lag,arrow keys	RULE	HONOURED-TESTED	-	preview
 L:1056-startup-crash-report-false-positive	lesson	1056: "crashed last time" on every launch	Unhandled JS rejection recorded as crash; bad event payload	crash report,launch,false positive	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1057-webkit-renderer-repaint-lag	lesson	#1057 — Disabling WebKitGTK compositing made scroll, marquee and menus CPU-bound	WEBKIT_DISABLE_COMPOSITING_MODE env workaround	scroll,lag,Linux,NVIDIA	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1058-video-click-fullscreen	lesson	Video preview click toggles fullscreen	Click handler on video element	video,click,fullscreen,preview	RULE	FEATURE-NOT-PORTED	-	preview
@@ -63,7 +63,7 @@ L:1246-selectable-icon-packs	lesson	Selectable file icon packs	SVG icon cutout d
 L:1254-native-git-watch-readiness	lesson	1254 — Native Git-watch readiness uses acknowledgement identity	E2E path key normalisation on Windows	windows,flaky,git watch,lease	N/A-INFRA	-	-	git-status
 L:1255-minimal-icon-color-assertion	lesson	Assert glyph colors through the file-icon slot	Test selector race on placeholder replacement	flaky,icon colour,video tile	N/A-INFRA	-	-	thumbnails
 L:1260-peek-overflow-ancestor-notifications	lesson	1260 — An evicted peek can receive an ancestor refresh	Lease-less peek refreshed via ancestor watch event	peek,watcher,refresh,windows modify	RULE	FEATURE-NOT-PORTED	-	folder-peek
-L:1267-thumbnail-cache-key-shape	lesson	#1267: thumbnail-cache invalidation never matched	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	RULE	FEATURE-NOT-PORTED	-	thumbnails
+L:1267-thumbnail-cache-key-shape	lesson	#1267: thumbnail-cache invalidation never matched	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	SHARED-BACKEND	SHARED	-	thumbnails
 L:1269-spring-load-gesture-identity	lesson	#1269: spring-load follow-ups	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
 L:1270-command-palette-late-registrations	lesson	1270: command palette misses commands registered after it opens	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
 L:1275-tiles-motion-test-clock	lesson	Tiles motion sampling must use controlled time	rAF-throttled animation probe flaky	flaky,animation,webkit,height samples	N/A-INFRA	-	-	folder-peek
@@ -96,7 +96,7 @@ L:1384-webkit-resize-observer-loop	lesson	The ResizeObserver loop at dense islan
 L:1386-per-push-impact-map	lesson	#1386 — per-dev-push E2E impact map	coverage-based e2e test selection	CI,coverage,impact map,selection	N/A-INFRA	-	-	other
 L:1387-marquee-drag-end-initial-time	lesson	#1387 — first clicks after page load read as a marquee drag release	elapsed timestamp initialised to 0	first click,ignored,marquee,startup	RULE	HONOURED-UNTESTED	-	marquee
 L:1388-spring-peek-first-frame-readiness	lesson	Rows hit-test before the first frame measures the List	rows exist before ResizeObserver measures height	spring load,flaky,webkit,list layout	N/A-WEBVIEW	-	-	folder-peek
-L:1404-quick-open-threadpool-busy	lesson	Busy rayon pool emptied Quick Open (#1404)	jwalk on busy global rayon pool yields ThreadpoolBusy	quick open,empty results,large folder,stale	RULE	HONOURED-UNTESTED	-	quick-open
+L:1404-quick-open-threadpool-busy	lesson	Busy rayon pool emptied Quick Open (#1404)	jwalk on busy global rayon pool yields ThreadpoolBusy	quick open,empty results,large folder,stale	SHARED-BACKEND	SHARED	-	quick-open
 L:1405-ai-operations-model-proptest	lesson	AI-operation fixtures must own the process-wide host gates (#1405)	test fixtures share process-wide mutex	proptest,flaky,ai,timeout	N/A-INFRA	-	-	ai
 L:1416-large-folder-memory	lesson	#1416 — large-folder memory: what the 2.37 GB was, and what held it	glibc arenas retain transient listing memory; RSS vs PSS	memory,large folder,rss,500k	RULE	UNCLEAR	-	listing-backend
 L:1417-large-folder-pipeline	lesson	#1417 — large-folder pipeline: where a 100k-500k open spent its time	IPC encode/drop of 500k entries; scan phases	slow open,large folder,500k,latency	RULE	UNCLEAR	-	listing-backend
@@ -164,7 +164,7 @@ L:1647-apt-mirror-fallback	lesson	#1647 — hosted runners' Ubuntu mirror outage
 L:1651-terminal-theme-and-island	lesson	#1651 — Terminal didn't match the theme, and wasn't an island	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	FEATURE-NOT-PORTED	-	terminal
 L:1656-external-drop-html-marker	lesson	#1656: external apps pasted the drag session URN	WebKitGTK offers text/html marker to external drop targets	drag to obsidian,urn pasted,text/html	N/A-WEBVIEW	-	-	dnd
 L:1658-settings-native-controls	lesson	#1658 — Language models settings rendered native widgets	component CSS lacked shared appearance:none chrome	gtk dropdown,native select,checkbox	N/A-WEBVIEW	-	-	settings
-L:1659-avif-thumbnails	lesson	#1659 — AVIF thumbnails missing in release builds	thumbnail decoder gated on optional cargo feature	avif,generic icon,tiles,release build	RULE	FEATURE-NOT-PORTED	-	thumbnails
+L:1659-avif-thumbnails	lesson	#1659 — AVIF thumbnails missing in release builds	thumbnail decoder gated on optional cargo feature	avif,generic icon,tiles,release build	SHARED-BACKEND	SHARED	-	thumbnails
 L:1660-udisks-auth-message	lesson	#1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain`	raw D-Bus error gave no remedy; map to message	mount failed,udisks,polkit,not authorized	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils	apt package rename and pipefail SIGPIPE in CI script	webkit driver,apt,runner image	N/A-INFRA	-	-	other
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
@@ -216,7 +216,7 @@ L:1919-recycle-bin-label	lesson	#1919 — "Trash" shown on Windows instead of "R
 L:1920-thematic-scrollbars	lesson	#1920 — Thematic scrollbars	theme tokens drive ::-webkit-scrollbar; scrollbar-width disables it	scrollbar,theme,unthemed,thin	N/A-WEBVIEW	-	-	themes-zoom
 L:1925-native-pdf-dock-oracle-hit-strip	lesson	#1925 — macOS Native UI failed after the unified resize handle	e2e oracle encoded old handle box	native UI,oracle,resize handle,macOS	N/A-INFRA	-	-	other
 L:1926-fullscreen-video-click	lesson	Fullscreen video click paused nothing and exited fullscreen	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	FEATURE-NOT-PORTED	-	preview
-L:1937-thumbnail-content-version	lesson	#1937 — Edited files kept their stale thumbnail	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	FEATURE-NOT-PORTED	-	thumbnails
+L:1937-thumbnail-content-version	lesson	#1937 — Edited files kept their stale thumbnail	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	HONOURED-TESTED	-	thumbnails
 L:1944-split-pane-island-corner-clip	lesson	#1944 — Square shadow wedges at split-pane island corners	ancestor clip vs rounded box-shadow	shadow,corner,wedge,split pane	N/A-WEBVIEW	-	-	tabs-panes
 L:1945-sidebar-section-menu-zoom	lesson	1945 — sidebar section menus misplaced under zoom	fixed popup coordinates scaled by CSS zoom	menu,zoom,misplaced,pointer	N/A-WEBVIEW	-	-	themes-zoom
 L:1953-light-theme-translucency	lesson	#1953: light user themes hid the window material	fallback card alpha in layout CSS	light theme,translucency,opaque,user theme	N/A-WEBVIEW	-	-	themes-zoom
@@ -237,6 +237,7 @@ L:2005-split-panes-shrink-to-fit	lesson	#2005 — Split panes shrink to fit; the
 L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscreen video leaves fullscreen	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	FEATURE-NOT-PORTED	-	preview
 L:2011-webkit-narrow-window-containment	lesson	#2011 — Preview containment asserted a pane floor #2005 removed	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 L:2020-webkitgtk-254-file-drag	lesson	#2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
+L:2022-gpui-fullscreen-preview-occlusion	lesson	GPUI fullscreen preview: the overlay must occlude the list (#2022)	deferred overlay without occlude() let presses reach the list below	fullscreen,overlay,click through,selection,occlude	RULE	HONOURED-TESTED	-	preview
 L:2022-gpui-paste-replace-safety	lesson	GPUI paste/replace: re-validate at execute time (#2022)	Replace plan stale; identity compare, target contains source	replace,data loss,symlink,case,overwrite	RULE	HONOURED-TESTED	-	file-ops
 L:29-drop-policy-differential	lesson	#29: differential drop policy and gesture identity	drop policy matrix source/target/modifier/transport	drop,modifier,copy move,cross-window	RULE	UNCLEAR	-	dnd
 L:29-pane-dialog-lifetimes	lesson	TraceExplorer #29: pane dialog lifetime and input ownership	dialog scope/focus restore to active owner	dialog,focus,keyboard blocked,restore	RULE	HONOURED-UNTESTED	-	keyboard-focus
@@ -262,7 +263,7 @@ L:564-filechooser-portal-enable	lesson	FileChooser portal enablement	portals.con
 L:584-lazy-dialog-import-softlock	lesson	#584 — Unguarded lazy dialog import soft-locks all hotkeys	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 L:585-duplicate-theme-id-mount-crash	lesson	#585 — Duplicate theme id crashes ThemePicker; mount crashes soft-lock hotkeys	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	FEATURE-NOT-PORTED	-	themes-zoom
 L:592-fullscreen-preview-vertical-docks	lesson	Fullscreen preview in vertical docks (#592)	inline dock height overrides fullscreen	fullscreen,preview,top dock,bottom dock	RULE	HONOURED-UNTESTED	-	preview
-L:593-thumbnail-scroll-jank	lesson	#593 — Scrolling in a directory full of image thumbnails is laggy	sync decode and spinner animation per tile	thumbnails,scroll,jank,lag	RULE	FEATURE-NOT-PORTED	-	thumbnails
+L:593-thumbnail-scroll-jank	lesson	#593 — Scrolling in a directory full of image thumbnails is laggy	sync decode and spinner animation per tile	thumbnails,scroll,jank,lag	RULE	HONOURED-TESTED	-	thumbnails
 L:595-remove-recent-logs-from-user-reports	lesson	#595 — "Recent logs" made every in-app report worse	submit-time log tail unrelated to bug	report,logs,noise	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:596-in-flight-report-toast	lesson	#596 — an optimistic close needs an in-flight signal	modal closed before async result no feedback	submit,toast,feedback,slow relay	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:598-miller-columns-local-mutations	lesson	Miller columns and local file mutations	ancestor cache stale after off-pane mutation	miller,stale column,context menu	RULE	HONOURED-TESTED	-	miller-columns
@@ -280,7 +281,7 @@ L:611-scm-dispose-teardown-race	lesson	#611 — teardown must own every async pa
 L:624-file-list-boundary-shortcuts	lesson	#624: Boundary shortcuts must own selection and virtualization together	scrollToEntry after Ctrl+Home/End selection	ctrl+end,offscreen,selection,scroll	RULE	HONOURED-UNTESTED	-	keyboard-focus
 L:635-preview-image-pan-compositing	lesson	Preview image pan compositing (#635)	will-change transform on WebKitGTK	laggy pan,compositor,zoomed image	N/A-WEBVIEW	-	-	preview
 L:650-themed-update-notice	lesson	#650 — Keep update notices on shared dialog chrome	update notice used undefined CSS variables	dark theme,light colors,update notice	N/A-WEBVIEW	-	-	updater
-L:651-quick-open-large-directory	lesson	Quick Open in large directories	Bound results; cache walks with watcher invalidation	thousands results,repeat walk,stale cache	RULE	HONOURED-UNTESTED	-	quick-open
+L:651-quick-open-large-directory	lesson	Quick Open in large directories	Bound results; cache walks with watcher invalidation	thousands results,repeat walk,stale cache	RULE	HONOURED-TESTED	-	quick-open
 L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	RULE	HONOURED-UNTESTED	-	trash
 L:661-user-report-draft-persistence	lesson	Keep unsent report text outside the dialog	Persist report draft in store	report issue,draft lost,restart	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	FEATURE-NOT-PORTED	-	preview
@@ -359,7 +360,7 @@ L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase s
 L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	FEATURE-NOT-PORTED	-	open-with
 L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	FEATURE-NOT-PORTED	-	thumbnails
 L:828-config-watch-handover-test-race	lesson	#828: Observe the replacement source before judging watcher handover	Test waited on silence instead of source event	config watch, symlink, flaky test	N/A-INFRA	-	-	watcher-refresh
-L:835-cross-window-clipboard-order-and-cut-ownership	lesson	835 — Cross-window clipboard order and Cut ownership	Process-wide ordered OS clipboard worker, cut token	clipboard, cut, ordering, external manager	RULE	FEATURE-NOT-PORTED	-	clipboard
+L:835-cross-window-clipboard-order-and-cut-ownership	lesson	835 — Cross-window clipboard order and Cut ownership	Process-wide ordered OS clipboard worker, cut token	clipboard, cut, ordering, external manager	RULE	HONOURED-TESTED	-	clipboard
 L:836-browser-final-gate-reliability	lesson	836 — Browser qualification must separate refresh completion from fetch feedback	Playwright test waits on wrong signal	playwright, flake, git graph, F5	N/A-INFRA	-	-	git-graph
 L:846-tauri-dependency-api-compatibility	lesson	#846: Coordinate Tauri upgrades across package and native APIs	Tauri/@tauri-apps/api/wry version lockstep	Tauri upgrade, wry patch, lockfile	N/A-INFRA	-	-	other
 L:848-navigation-shortcut-tooltips	lesson	Navigation shortcut tooltips must use effective bindings	Tooltips read effective rebindable shortcut	tooltip, shortcut, override, stale label	RULE	HONOURED-UNTESTED	-	keybindings
@@ -367,15 +368,15 @@ L:849-report-relay-fail-closed	lesson	Shared report limits must validate their a
 L:851-pending-report-draft-ownership	lesson	Report submission outlives the dialog	Report draft/pending state owned by store	report issue, duplicate submit, draft	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:853-marquee-zoom-layout-readiness	lesson	853 — Measure marquee bounds after zoomed layout fits the viewport	Test measured stale zoomed layout	marquee, zoom, test flake, bounds	N/A-WEBVIEW	-	-	marquee
 L:863-in-app-trash	lesson	863: In-app Trash location	Virtual trash:// FsProvider location	trash, virtual location, breadcrumb	RULE	HONOURED-TESTED	-	trash
-L:871-atomic-cross-window-cut-claim	lesson	#871 — a Cut must be claimed before it is moved	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	FEATURE-NOT-PORTED	-	clipboard
-L:876-clipboard-backend-seam	lesson	#876 — Clipboard platform code behind a backend seam	backend trait; coordinator verifies ownership token	cut fails closed,clipboard ownership,untestable coordinator	RULE	FEATURE-NOT-PORTED	-	clipboard
-L:877-native-cut-ownership	lesson	#877 — Native Cut ownership on Wayland, Windows and macOS	wl-copy held owner proves ownership	cut lost,wayland clipboard,external replacement	RULE	FEATURE-NOT-PORTED	-	clipboard
+L:871-atomic-cross-window-cut-claim	lesson	#871 — a Cut must be claimed before it is moved	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	HONOURED-TESTED	-	clipboard
+L:876-clipboard-backend-seam	lesson	#876 — Clipboard platform code behind a backend seam	backend trait; coordinator verifies ownership token	cut fails closed,clipboard ownership,untestable coordinator	SHARED-BACKEND	SHARED	-	clipboard
+L:877-native-cut-ownership	lesson	#877 — Native Cut ownership on Wayland, Windows and macOS	wl-copy held owner proves ownership	cut lost,wayland clipboard,external replacement	SHARED-BACKEND	SHARED	-	clipboard
 L:881-plugin-move-ordered-session	lesson	#881: Plugin moves must preserve admission and worker cancellation	plugin move uses ordered session with admission	plugin move,cancel race,claims	RULE	FEATURE-NOT-PORTED	-	plugins
 L:882-terminal-input-queue	lesson	#882 — One terminal input queue, ordered by the backend	single ordered PTY write queue	dropped keys,terminal startup,ordering	RULE	FEATURE-NOT-PORTED	-	terminal
 L:888-linux-volume-dbus-subscription	lesson	Subscribe to UDisks2 once; do not reconnect per poll (#888)	one D-Bus subscription with cached snapshot	drives polling,udisks,dbus connections	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-L:912-windows-clipboard-powershell-chain	lesson	#912 — Keep process starts off the ordered file-clipboard path	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	RULE	FEATURE-NOT-PORTED	-	clipboard
+L:912-windows-clipboard-powershell-chain	lesson	#912 — Keep process starts off the ordered file-clipboard path	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
 L:913-config-watch-lock-across-watcher-calls	lesson	Never hold a lock the notify callback takes across `watch`/`unwatch` (#913)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	RULE	HONOURED-UNTESTED	-	watcher-refresh
-L:927-wayland-cut-per-write-identity	lesson	#927 — Wayland Cut needs per-write identity, not matching bytes	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	FEATURE-NOT-PORTED	-	clipboard
+L:927-wayland-cut-per-write-identity	lesson	#927 — Wayland Cut needs per-write identity, not matching bytes	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	HONOURED-UNTESTED	-	clipboard
 L:929-pty-resize-readline-race	lesson	#929 — A PTY resize lost to readline's prompt preparation	resize raced readline winsize rewrite	flaky resize,stty size,macOS CI	RULE	FEATURE-NOT-PORTED	-	terminal
 L:931-parked-warm-window-wedge	lesson	#931 — Never script a parked warm window; a parked page runs no foreground work	harness scripted hidden warm webview	session deleted,webdriver hang,CI flake	N/A-INFRA	-	-	other
 L:936-macos-main-webview-startup-stall	lesson	#936 — A macOS startup timeout hid two different failures	launch qualifier parser and WebContent crash	startup markers missing,launch-smoke flake	N/A-WEBVIEW	-	-	macos
@@ -432,7 +433,7 @@ A:021	archive	fix/zoom-drag-drop-marquee-broken (#88): Zoom breaks drag-drop hit
 A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh	Diff view must not flash Loading on refresh	diff,blinking,loading,refresh	RULE	FEATURE-NOT-PORTED	-	scm
 A:023	archive	fix/git-badges-not-updating (#93): Git status badges stale after file changes	Git badges must refresh on watcher events, bypass cache	badges,stale,git status,watcher	RULE	HONOURED-TESTED	-	git-status
 A:024	archive	fix/miller-column-drop-empty-space (#84): Drop onto empty space in miller columns	Drop onto empty space of Miller column	miller,drop,empty space,dragleave	RULE	HONOURED-TESTED	-	miller-columns
-A:025	archive	fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload	Suppress watcher refresh after local mutation (thumbnail flash)	thumbnails,reload,flash,delete,rename	RULE	FEATURE-NOT-PORTED	-	thumbnails
+A:025	archive	fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload	Suppress watcher refresh after local mutation (thumbnail flash)	thumbnails,reload,flash,delete,rename	RULE	HONOURED-UNTESTED	-	thumbnails
 A:026	archive	fix/miller-column-contiguous-title (#89): Miller column header styling	Miller column header styling	miller,header,border,styling	N/A-WEBVIEW	-	-	miller-columns
 A:027	archive	fix/git-scm-files-reflect-cwd (#95): Filter SCM to current directory	SCM filtered to current directory; commit counts repo-wide	scm,filter,cwd,commit count	RULE	HONOURED-TESTED	-	scm
 A:028	archive	fix/git-scm-layout-shift-hover (#94): SCM row hover shift	SCM row hover action buttons reflow grid	hover,layout shift,scm,actions	N/A-WEBVIEW	-	-	scm
@@ -539,10 +540,10 @@ A:128	archive	fix/new-folder-tile-size: New Folder Sizing in Tiles	inherit CSS v
 A:129	archive	fix/titlebar-disabled-margin: Top Margin When Title Bar Disabled	gate drag spacer on showWindowControls	titlebar,gap,spacer,drag region	N/A-WEBVIEW	-	-	window-chrome
 A:130	archive	fix/small-tiles-spacing: Reduce Spacing in Small Tiles Mode	parameterize tile gap/padding via CSS vars	small tiles,spacing,density	N/A-WEBVIEW	-	-	file-list-views
 A:131	archive	tauri-explorer-gmpb: Material Design File Icons	icon font, BMP codepoints, distinct CSS classes	icons,nerd font,strict mode,select	N/A-WEBVIEW	-	-	themes-zoom
-A:132	archive	tauri-explorer-rdra / tauri-explorer-za55: OS Clipboard Integration	UI guards must consider internal and OS clipboard	paste,os clipboard,disabled,context menu	RULE	FEATURE-NOT-PORTED	-	clipboard
-A:133	archive	tauri-ygaq: Content Search Performance Optimization	reuse Searcher per worker; mmap; NUL quit	content search,slow,mmap,binary	RULE	FEATURE-NOT-PORTED	-	content-search
-A:134	archive	tauri-qbx6: PNG Image Previews Not Working	convert RGBA to RGB before JPEG encode	png,transparency,thumbnail,jpeg	RULE	FEATURE-NOT-PORTED	-	thumbnails
-A:135	archive	tauri-1rzt: Laggy Image Previews	defer thumbnail IPC until near viewport	thumbnails,lag,tiles,offscreen	RULE	FEATURE-NOT-PORTED	-	thumbnails
+A:132	archive	tauri-explorer-rdra / tauri-explorer-za55: OS Clipboard Integration	UI guards must consider internal and OS clipboard	paste,os clipboard,disabled,context menu	RULE	HONOURED-TESTED	-	clipboard
+A:133	archive	tauri-ygaq: Content Search Performance Optimization	reuse Searcher per worker; mmap; NUL quit	content search,slow,mmap,binary	SHARED-BACKEND	SHARED	-	content-search
+A:134	archive	tauri-qbx6: PNG Image Previews Not Working	convert RGBA to RGB before JPEG encode	png,transparency,thumbnail,jpeg	SHARED-BACKEND	SHARED	-	thumbnails
+A:135	archive	tauri-1rzt: Laggy Image Previews	defer thumbnail IPC until near viewport	thumbnails,lag,tiles,offscreen	RULE	HONOURED-UNTESTED	-	thumbnails
 A:136	archive	tauri-qz5t: Copy/Paste Folder with Files Not Working	create target dir, content_only copy for renamed target	copy folder,same dir,Copy name,fails	RULE	HONOURED-UNTESTED	-	file-ops
 A:137	archive	tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times	single canonical key handler	paste,triple,duplicate,shortcut	RULE	HONOURED-UNTESTED	-	keyboard-focus
 A:138	archive	tauri-n5sr: Tiles View Drag Selection Mismatch	DOM AABB hit test instead of row math	marquee,tiles,selection,grid	RULE	HONOURED-TESTED	-	marquee
@@ -648,7 +649,7 @@ C:c24d51989	commit	fix: explain when Windows translucency takes effect (#1950) (
 C:62876c04f	commit	fix: place sidebar section menus at the pointer under zoom (#1945) (#1947)	fixed popup coordinates scaled by CSS zoom	menu,zoom,misplaced,pointer	N/A-WEBVIEW	-	-	themes-zoom
 C:3bda72fdb	commit	fix(website): default to the Windows EXE installer (#1948) (#1949)	website default Windows installer download	ci,flake,build,test	N/A-INFRA	-	-	website
 C:2d711c966	commit	fix: square shadow wedges at Floating Islands split-pane corners (#1944) (#1946)	ancestor clip vs rounded box-shadow	shadow,corner,wedge,split pane	N/A-WEBVIEW	-	-	tabs-panes
-C:04e3f64d7	commit	fix: reload a thumbnail when its file's contents change (#1937) (#1938)	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:04e3f64d7	commit	fix: reload a thumbnail when its file's contents change (#1937) (#1938)	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	HONOURED-TESTED	-	thumbnails
 C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929)	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	FEATURE-NOT-PORTED	-	preview
 C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 C:b0664a76d	commit	fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922)	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
@@ -730,7 +731,7 @@ C:17b277e31	commit	fix: caret-less peek gives lineage parents a toggle (#1448) (
 C:fe727306c	commit	fix: a reveal that beats the lineage load opens it when grouping lands (#1443) (#1453)	reveal at depth 0 pruned after grouping lands	reveal,selection lost,peek,race	RULE	FEATURE-NOT-PORTED	-	folder-peek
 C:bc54a2cf3	commit	fix: macOS Set as Wallpaper reaches every display and Space (#1441) (#1442)	NSWorkspace per screen; Spaces limitation	wallpaper,macOS,spaces,multi display	RULE	FEATURE-NOT-PORTED	-	macos
 C:f610821b6	commit	fix: exit the FileChooser portal backend when idle (#1427) (#1434)	D-Bus portal backend never exits	portal,dbus,stale binary,file chooser	N/A-INFRA	-	-	linux-desktop-integration
-C:bbf60b4f3	commit	fix: Quick Open walk survives a busy thread pool and never caches incomplete walks (#1404) (#1407)	jwalk on busy global rayon pool yields ThreadpoolBusy	quick open,empty results,large folder,stale	RULE	HONOURED-UNTESTED	-	quick-open
+C:bbf60b4f3	commit	fix: Quick Open walk survives a busy thread pool and never caches incomplete walks (#1404) (#1407)	jwalk on busy global rayon pool yields ThreadpoolBusy	quick open,empty results,large folder,stale	SHARED-BACKEND	SHARED	-	quick-open
 C:a7fa7a8e6	commit	fix: stop the startup frame sampler forcing a WebKit ResizeObserver loop (#1384) (#1399)	WebKit ResizeObserver with pending stylesheet	ResizeObserver,loop,startup,webkit	N/A-WEBVIEW	-	-	window-chrome
 C:79f29be55	commit	fix: keep open command palette live for late Git targets (#1236) (#1398)	Registry not reactive; open list not refreshed	palette,git targets,late load,missing checkout	RULE	HONOURED-TESTED	-	palette-commands
 C:209b126b4	commit	fix: let Less return a List peek column to its compact card (#1360) (#1364)	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
@@ -748,22 +749,22 @@ C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek
 C:8926fb8a6	commit	fix: route post-dragend native drops to their captured target (#1283) (#1287)	post-dragend native drop to captured target	drop,dragend,native,webview	N/A-WEBVIEW	-	-	dnd
 C:afe5cc888	commit	fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286)	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	FEATURE-NOT-PORTED	-	git-graph
 C:af653188c	commit	fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282)	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
-C:7d4fb2285	commit	fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276)	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:7d4fb2285	commit	fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276)	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	SHARED-BACKEND	SHARED	-	thumbnails
 C:3b787b13c	commit	fix: open command palette tracks late plugin command registrations (#1270) (#1271)	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
 C:d7ff25b27	commit	fix: make native peek overflow check follow ancestor notifications (#1260) (#1261)	Lease-less peek refreshed via ancestor watch event	peek,watcher,refresh,windows modify	RULE	FEATURE-NOT-PORTED	-	folder-peek
 C:95191a345	commit	fix: normalize native Git-watch readiness paths (#1254) (#1256)	E2E path key normalisation on Windows	windows,flaky,git watch,lease	N/A-INFRA	-	-	git-status
 C:ebd351f3f	commit	fix: restore Linux drag/drop and add Trash actions (#1218)	Linux HTML5 drag ownership; trash permanent delete	drag,drop,trash,purge	RULE	FEATURE-NOT-PORTED	-	trash
-C:c53c2edcd	commit	fix: preserve Windows clipboard fixture path arrays (#1203)	Windows clipboard fixture path arrays	clipboard,windows,paths	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:c53c2edcd	commit	fix: preserve Windows clipboard fixture path arrays (#1203)	Windows clipboard fixture path arrays	clipboard,windows,paths	SHARED-BACKEND	SHARED	-	clipboard
 C:23cb322ef	commit	fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181)	Windows native directory reopen without file IDs for FAT32	fat32,windows,directory,listing	RULE	HONOURED-UNTESTED	-	listing-backend
 C:76721ed89	commit	fix: keep marquee drags from loading previews mid-drag (#1169) (#1192)	Preview loads on transient one-file selection	marquee,preview,stall,drag	RULE	HONOURED-TESTED	-	marquee
-C:f1d462625	commit	fix: bound Windows clipboard probes without hiding timeout errors (#1189)	bound Windows clipboard probes	clipboard,windows,timeout	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:f1d462625	commit	fix: bound Windows clipboard probes without hiding timeout errors (#1189)	bound Windows clipboard probes	clipboard,windows,timeout	SHARED-BACKEND	SHARED	-	clipboard
 C:41e93cd29	commit	fix: capture GNOME native drag intent from source focus restoration (#1187)	GNOME Wayland native drag intent via GTK focus	drag,gnome,wayland,focus	N/A-WEBVIEW	-	-	dnd
-C:f9d7f055a	commit	fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184)	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:f9d7f055a	commit	fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184)	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	SHARED-BACKEND	SHARED	-	clipboard
 C:124c7f123	commit	fix: gate Unix child environment tests as a complete module (#1180)	gate Unix child_env tests	ci,flake,build,test	N/A-INFRA	-	-	other
 C:3a9d03de7	commit	fix: host.process.run never infers operation custody (#1172) (#1177)	Plugin process admission ledger ambiguous ownership	plugin,process,custody,codex	RULE	FEATURE-NOT-PORTED	-	plugins
 C:d20c05824	commit	fix: gate unix-only child_env test helper to unblock Windows clippy (#1178)	gate unix test helper for Windows clippy	ci,flake,build,test	N/A-INFRA	-	-	other
 C:e6531eebf	commit	fix: edited-durable-move-record has no exit after the destination changes (#1163)	edited durable move record exit after destination changes	move,recovery,undo,edited	RULE	FEATURE-NOT-PORTED	-	undo-redo
-C:0361894c8	commit	fix: coordinate clipboard file-list writes across windows (#1155)	coordinate clipboard file-list writes across windows	clipboard,multi-window,race	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:0361894c8	commit	fix: coordinate clipboard file-list writes across windows (#1155)	coordinate clipboard file-list writes across windows	clipboard,multi-window,race	RULE	HONOURED-TESTED	-	clipboard
 C:3e8b70abd	commit	fix: isolate recovery admission creation test (#1161)	isolate recovery admission test	ci,flake,build,test	N/A-INFRA	-	-	other
 C:6ace0cc3c	commit	fix: DOM drop onto a plugin target delivers a recovered session after source dragend (#1095) (#1158)	plugin drop target session after dragend	plugin,drop,dragend	N/A-WEBVIEW	-	-	dnd
 C:b8a536be2	commit	fix: quick-open-watch-navigation-stall — directories can remain Loading for ~30 seconds (#1157)	cancel obsolete Quick Open recursive watch registration on navigation	loading,stall,navigation,quick open,watch	RULE	HONOURED-UNTESTED	-	watcher-refresh
@@ -785,7 +786,7 @@ C:d2e47c3bf	commit	fix: show effective navigation shortcuts in tooltips (#997)	n
 C:7f0d3b754	commit	fix: settle tile rows before painting preview exit (#1075)	settle tile rows before painting preview exit	tiles,preview,exit,flicker	N/A-WEBVIEW	-	-	file-list-views
 C:af385e42e	commit	fix: CI on dev after #1060/#1066/#1067 — software-GL renderer and WebKit menu probe (#1071) (#1077)	CI software-GL renderer and WebKit menu probe	ci,flake,build,test	N/A-INFRA	-	-	other
 C:b568110a9	commit	fix: keep WebKitGTK compositing on Linux; CPU painting on GPU-less hosts (#1057) (#1060)	WEBKIT_DISABLE_COMPOSITING_MODE env workaround	scroll,lag,Linux,NVIDIA	N/A-WEBVIEW	-	-	linux-desktop-integration
-C:f60738923	commit	fix: show display-sized renditions of large images in the Preview pane (#1054) (#1067)	Full-res image decode on WebKitGTK main thread	preview,large image,lag,arrow keys	RULE	UNCLEAR	-	preview
+C:f60738923	commit	fix: show display-sized renditions of large images in the Preview pane (#1054) (#1067)	Full-res image decode on WebKitGTK main thread	preview,large image,lag,arrow keys	RULE	HONOURED-TESTED	-	preview
 C:23b724656	commit	fix: replace the context-menu fade with a clip reveal that doesn't blink (#1062) (#1066)	WebKitGTK backdrop-filter compositor glitch	context menu,flicker,blink,backdrop	N/A-WEBVIEW	-	-	file-list-views
 C:882263e1c	commit	fix: isolate recursive search watches from navigation; release v1.11.6 (#1028)	Recursive watch registration on dedicated worker, not dir lease mutex	navigation,stall,recursive watch,inotify	RULE	HONOURED-UNTESTED	-	watcher-refresh
 C:3ebfba579	commit	fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043)	Preview folder list not virtualized	preview,huge folder,freeze,lag	RULE	HONOURED-UNTESTED	-	preview
@@ -813,14 +814,14 @@ C:e72dcecb7	commit	fix: replace HTML shields with web-document icons (#950)	HTML
 C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
 C:78f11845c	commit	fix: use current atomic update API for latest stable Clippy (#949) (#951)	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 C:0b4391a3b	commit	fix: reload a terminated macOS WebContent and gate qualification on recovery (#942) (#944)	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
-C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
 C:6da9bd031	commit	fix: stop config watch handover deadlocking against the notify callback (#913) (#935)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	RULE	HONOURED-UNTESTED	-	watcher-refresh
-C:50946c6d7	commit	fix: claim a Cut before moving it so only one paste moves it (#871) (#908)	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:50946c6d7	commit	fix: claim a Cut before moving it so only one paste moves it (#871) (#908)	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	HONOURED-TESTED	-	clipboard
 C:a75672a26	commit	fix: prune stale zsh shims and isolate PTY tests (#883) (#904)	prune stale zsh shims, isolate PTY tests	zsh,pty,terminal,shim	RULE	FEATURE-NOT-PORTED	-	terminal
 C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures (#890) (#906)	attribute plugin event/provider/activation failures	plugin,failure,attribution	RULE	FEATURE-NOT-PORTED	-	plugins
 C:7167ded7a	commit	fix: preserve report submission and draft ownership (#852)	preserve report submission and draft ownership	report,draft,submit	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:4c3fec510	commit	fix: keep frozen dependencies in release builds (#840)	frozen deps in release builds	ci,flake,build,test	N/A-INFRA	-	-	release
-C:1404dd22d	commit	fix: keep immediate Windows Copy → Paste responsive (#834)	immediate Windows Copy then Paste responsive	copy,paste,windows,clipboard	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:1404dd22d	commit	fix: keep immediate Windows Copy → Paste responsive (#834)	immediate Windows Copy then Paste responsive	copy,paste,windows,clipboard	SHARED-BACKEND	SHARED	-	clipboard
 C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admission budgets for durable move records	move, recovery, discard, budget	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
@@ -846,11 +847,11 @@ C:478d40a23	commit	fix: retain virtualized file-list tab entry	virtualized list 
 C:ea256aafe	commit	fix: move files onto bookmarked folders (#676)	move files dropped onto bookmarked folders	bookmark,drop,move,sidebar	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
 C:5f3c50619	commit	fix: render CSV previews as tables (#667)	CSV preview as table with bounds and malformed fallback	csv,table,malformed,large	RULE	HONOURED-TESTED	-	preview
 C:3c1a121ad	commit	fix: open Linux recycle bin without trash URI (#673)	open Linux recycle bin without trash URI	trash,recycle bin,uri,open	RULE	FEATURE-NOT-PORTED	-	trash
-C:0f25eb710	commit	fix: render Markdown frontmatter properties (#671)	Markdown frontmatter properties panel	markdown,frontmatter,properties	RULE	FEATURE-NOT-PORTED	-	preview
+C:0f25eb710	commit	fix: render Markdown frontmatter properties (#671)	Markdown frontmatter properties panel	markdown,frontmatter,properties	RULE	HONOURED-TESTED	-	preview
 C:9c699ba77	commit	fix: request preview-sized video frames (#665)	request preview-sized video frames	video,frame,preview,size	RULE	FEATURE-NOT-PORTED	-	preview
 C:cbfeb3b48	commit	fix: fall back when Linux Recycle Bin URI is unavailable (#662)	fallback when Linux Recycle Bin URI unavailable	trash,uri,fallback	RULE	FEATURE-NOT-PORTED	-	trash
 C:a96550529	commit	fix: persist unsent report text (#663)	persist unsent report text	report,draft,lost text	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
-C:beeb9d157	commit	fix(clipboard): await native copy before closing menu	await native copy before closing menu	copy,menu,clipboard,race	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:beeb9d157	commit	fix(clipboard): await native copy before closing menu	await native copy before closing menu	copy,menu,clipboard,race	RULE	HONOURED-UNTESTED	-	clipboard
 C:20487baaf	commit	fix(clipboard): await native copy before closing menu	menu closed before async IPC copy finished	copy,menu,race,clipboard	N/A-WEBVIEW	-	-	clipboard
 C:02d4141a1	commit	fix(deps): migrate to git2 0.21 APIs	dependency upgrade API migration	git2,deps,build	N/A-INFRA	-	-	other
 C:b2c81b44d	commit	fix(deps): update lockfile for TypeScript 6	JS lockfile/type fix	typescript,lockfile,build	N/A-INFRA	-	-	other
@@ -941,7 +942,7 @@ C:dce5ae6f0	commit	fix: re-assert webview focus on window activation so shortcut
 C:f46ac7c66	commit	fix: ignore launcher-artifact cwd on startup (#408)	cwd '/' or install dir ignored	startup,cwd,finder,install dir	RULE	HONOURED-UNTESTED	-	startup-session
 C:f79c12042	commit	fix: Quick Open delegates WSL UNC walks to the distro's find (#414)	WSL find delegation	wsl,unc,quick open,slow	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:144b5f87f	commit	fix: F5 in git graph refreshes with visible feedback; toasts mounted at app root (#417)	toast on refresh	F5,graph,feedback,toast	RULE	HONOURED-TESTED	-	git-graph
-C:8d0ff5825	commit	fix: clipboard read failures surface readably and only when they matter (#401)	OS clipboard errors	clipboard,error,toast	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:8d0ff5825	commit	fix: clipboard read failures surface readably and only when they matter (#401)	OS clipboard errors	clipboard,error,toast	RULE	HONOURED-TESTED	-	clipboard
 C:eda51e541	commit	fix: terminal counter-zooms so xterm selection aligns under app zoom (#419)	xterm under CSS zoom	terminal,zoom,selection	N/A-WEBVIEW	-	-	terminal
 C:1a526c2e2	commit	fix: terminal keeps primary-modifier clipboard combos on mac (#403)	terminal key ownership	terminal,mac,cmd+c	RULE	FEATURE-NOT-PORTED	-	terminal
 C:6ee2fdb60	commit	fix: terminal cd sync speaks the spawned shell's dialect (#409, #418)	shell-specific cd command	terminal,cd,powershell,sync	RULE	FEATURE-NOT-PORTED	-	terminal
@@ -977,7 +978,7 @@ C:7868c323d	commit	fix: guard Tauri listen() outside Tauri + install crash captu
 C:1d4d615c8	commit	fix: clippy ptr_arg — take &Path instead of &PathBuf in run_seedvr_upscale (#324)	lint fix	clippy,ptr_arg	N/A-INFRA	-	-	other
 C:d84286933	commit	fix: cargo fmt — align with rustfmt 1.8.0 stable (#322)	formatting	fmt,rustfmt	N/A-INFRA	-	-	other
 C:f40004d61	commit	fix: pre-release security hardening residuals (#303)	zip-bomb cap, asset denies, markdown remote images	zip bomb,extract,security,markdown	RULE	FEATURE-NOT-PORTED	-	file-ops
-C:9757de1ba	commit	fix: clipboard failures surface reasons via AppError (#279)	OS clipboard error propagation	clipboard,error,silent failure	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:9757de1ba	commit	fix: clipboard failures surface reasons via AppError (#279)	OS clipboard error propagation	clipboard,error,silent failure	RULE	HONOURED-TESTED	-	clipboard
 C:4eaddf59f	commit	fix: SCM row action icons as SVGs with a visible hover pill (#270)	SVG icons CSS hover	scm,icons,hover	N/A-WEBVIEW	-	-	scm
 C:5d8c98cae	commit	fix: custom translucent ghost for single-file drags too (#269)	DOM drag image	drag ghost,opacity	N/A-WEBVIEW	-	-	dnd
 C:4ab4dbac1	commit	fix: multi-file drag ghost opacity lowered to 0.6 (#269)	DOM drag image opacity	drag ghost,opacity	N/A-WEBVIEW	-	-	dnd
@@ -993,7 +994,7 @@ C:4c20710e3	commit	fix: hairline border traces the active tab's fillet curves (#
 C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	N/A-WEBVIEW	-	-	thumbnails
 C:4775306ed	commit	fix: recover multi-file drops from WebKitGTK's flattened uri-list (#253)	parse flattened text/uri-list	drop,multi-file,uri-list,WebKitGTK	N/A-WEBVIEW	-	-	dnd
 C:d0ae8be76	commit	fix: website file-table column priorities and popup-safe downloads (#254)	website JS/CSS	website,download	N/A-INFRA	-	-	other
-C:d66fce459	commit	fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248)	thumbnail component remount cache	thumbnail,blank,remount	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:d66fce459	commit	fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248)	thumbnail component remount cache	thumbnail,blank,remount	RULE	HONOURED-UNTESTED	-	thumbnails
 C:fdf7d29b2	commit	fix: Super+Alt pane-split hotkeys work on Linux/WebKitGTK (#244)	track Super key held in WebKitGTK	Super,Alt,hotkey,pane split	RULE	HONOURED-UNTESTED	-	keybindings
 C:01cb5cd86	commit	fix: drive letter renders as a normal breadcrumb after the usb icon (#252)	breadcrumb styling	usb,drive letter,breadcrumb	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:8b8877fc0	commit	fix: active tab and fillets composite opaquely over background-solid (#243)	CSS compositing	tab,transparent,contrast	N/A-WEBVIEW	-	-	window-chrome
@@ -1009,7 +1010,7 @@ C:fa5efb6f7	commit	fix: folder drop-target highlight no longer blinks while drag
 C:badb4983c	commit	fix: marquee coordinate conversions use standardized CSS zoom on every engine (#241)	CSS zoom coordinate maths	marquee,zoom,offset	N/A-WEBVIEW	-	-	marquee
 C:57d91c031	commit	fix: directional pane split defaults move to Cmd/Super+Alt+P/L/;/' (#239)	default shortcut change	pane split,hotkey,defaults	RULE	HONOURED-UNTESTED	-	keybindings
 C:44f4140c9	commit	fix: Alt+M T opens the integrated terminal panel when the option is enabled (#237)	command wiring	terminal,Alt+M T	RULE	FEATURE-NOT-PORTED	-	terminal
-C:4b087d270	commit	fix: fullscreen preview centers under UI zoom, adds drag-pan and cursor-anchored wheel zoom (#236)	preview pan/zoom	preview,fullscreen,pan,zoom	RULE	FEATURE-NOT-PORTED	-	preview
+C:4b087d270	commit	fix: fullscreen preview centers under UI zoom, adds drag-pan and cursor-anchored wheel zoom (#236)	preview pan/zoom	preview,fullscreen,pan,zoom	RULE	HONOURED-TESTED	-	preview
 C:61b66e823	commit	fix: tab strip blends seamlessly with the titlebar; unfocused tabs get a visible fill (#238)	CSS styling	tab strip,titlebar,fill	N/A-WEBVIEW	-	-	window-chrome
 C:539feaf1d	commit	fix: unfocused tab hover is an inset pill that respects the active tab's fillet (#235)	CSS hover	tab,hover,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:dfb6aeb0a	commit	fix: remove entrance fades from palette-style surfaces — legible in ~27ms instead of ~150ms (#234)	CSS animation latency	palette,fade,latency	N/A-WEBVIEW	-	-	palette-commands
@@ -1038,7 +1039,7 @@ C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v
 C:e4276bb70	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	FEATURE-NOT-PORTED	-	scm
-C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	SHARED-BACKEND	SHARED	-	clipboard
 C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	FEATURE-NOT-PORTED	-	dnd
 C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	FEATURE-NOT-PORTED	-	terminal
 C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	FEATURE-NOT-PORTED	-	plugins
@@ -1087,7 +1088,7 @@ C:a7d99389d	commit	fix(windows): use theme card colour for backdrop islands (not
 C:6493a8de4	commit	fix(windows): keep normal surface colours under Mica/Acrylic	CSS surface colours under backdrop	mica, acrylic, surface colour	N/A-WEBVIEW	-	-	window-chrome
 C:20d117870	commit	fix(windows): control Acrylic strength via CSS tint (slider now works)	CSS tint overlay for Acrylic slider	acrylic, tint, slider	N/A-WEBVIEW	-	-	window-chrome
 C:4976d65d9	commit	fix(windows): tint Acrylic backdrop, apply live, clarify Mica vs Acrylic	CSS tint and settings copy	acrylic, mica, settings, live apply	N/A-WEBVIEW	-	-	window-chrome
-C:bb59cb2bb	commit	fix(windows): system-clipboard paste, follow .lnk shortcuts, rounded new windows	OS clipboard preferred when it differs from internal	clipboard, paste, lnk, system clipboard	RULE	FEATURE-NOT-PORTED	-	clipboard
+C:bb59cb2bb	commit	fix(windows): system-clipboard paste, follow .lnk shortcuts, rounded new windows	OS clipboard preferred when it differs from internal	clipboard, paste, lnk, system clipboard	SHARED-BACKEND	SHARED	-	clipboard
 C:393359df6	commit	fix(windows): revert image open to plain opener; re-embed icon on change	build.rs icon embedding	image open, icon embed, build.rs	N/A-INFRA	-	-	other
 C:4a5e80e01	commit	fix(windows): image viewer folder navigation + larger taskbar icon	icon assets and opener args	taskbar icon, image viewer	N/A-INFRA	-	-	other
 C:b76e26494	commit	fix(windows): suppress console-window flash from spawned CLI processes	process_ext no-window creation flag	console flash, spawn, git, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1110,7 +1111,7 @@ C:9e79cd049	commit	fix(state): navigation/refresh races, leaks, dual-pane bleed,
 C:fc7740af1	commit	fix(domain+api): scoring, parsing, formatting fixes; mock parity; new pure modules	length-safe case folding and positive clamped fuzzy scores	fuzzy score, Turkish i, crash, negative score	RULE	HONOURED-TESTED	-	quick-open
 C:02b181f3f	commit	fix(backend): harden aux modules; enable CSP and trim capabilities	atomic temp+rename config writes	settings corrupt, crash mid-write, atomic write	RULE	HONOURED-UNTESTED	-	settings
 C:34fa5245c	commit	fix(backend): git badges in subdirectories, -z parsing, watcher debounce	git status prefix stripping and porcelain -z parsing	git badges, subdirectory, non-ASCII, missing	SHARED-BACKEND	SHARED	-	git-status
-C:41308da28	commit	fix(backend): search and content-search correctness	regex errors surfaced; UTF-16 offsets; no mmap	content search, invalid regex, zero results, SIGBUS	RULE	FEATURE-NOT-PORTED	-	content-search
+C:41308da28	commit	fix(backend): search and content-search correctness	regex errors surfaced; UTF-16 offsets; no mmap	content search, invalid regex, zero results, SIGBUS	RULE	HONOURED-TESTED	-	content-search
 C:cf3a23337	commit	fix(backend): transactional file ops, symlink safety, watcher and trash fixes	reject source==target; stage overwrite then swap	overwrite, data loss, drop on parent, symlink	RULE	HONOURED-TESTED	-	file-ops
 C:4820bb9fa	commit	fix: hide MS Office temp files (~$) by default	hidden-name rule includes ~$ prefix	hidden, office temp, ~$, lock files	SHARED-BACKEND	SHARED	-	listing-backend
 C:8b8cb3cd5	commit	fix: details view name overflow + custom word-nav in rename input	filename-aware Ctrl+Arrow word boundaries	rename, ctrl+arrow, word boundary, underscore	RULE	UNCLEAR	-	file-ops
@@ -1128,8 +1129,8 @@ C:88ad663e6	commit	fix(e2e): update SCM diff view and miller column tests for cu
 C:ae908d7a1	commit	fix(e2e): update thumbnail size and palette icon tests for xlarge option	spec updates	e2e, thumbnail size, palette	N/A-INFRA	-	-	other
 C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-UNTESTED	-	navigation-history
 C:eaf29e6e1	commit	fix: show error toast on failed undo and fix paste-overwrite duplicate key crash	undo failure surfaces toast	undo failed, toast, silent, duplicate key	RULE	FEATURE-NOT-PORTED	-	undo-redo
-C:b14e80525	commit	fix: Enter opens selected file in content search when results exist	Enter activates result	content search, enter, open result	RULE	FEATURE-NOT-PORTED	-	content-search
-C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	FEATURE-NOT-PORTED	-	content-search
+C:b14e80525	commit	fix: Enter opens selected file in content search when results exist	Enter activates result	content search, enter, open result	RULE	HONOURED-TESTED	-	content-search
+C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	HONOURED-UNTESTED	-	content-search
 C:62370dd2b	commit	fix: enable undo for cross-window drag-and-drop operations	record undo receipt for drag transfers	undo, cross-window drag, drop	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:617d7e062	commit	fix: use FileIcon component for new folder inline input	Svelte component reuse for icon	new folder, inline input, icon	N/A-WEBVIEW	-	-	file-list-views
 C:cbd66be53	commit	fix: theme picker scroll follows keyboard selection	scrollIntoView on arrow keys in picker	theme picker, scroll, keyboard selection	RULE	FEATURE-NOT-PORTED	-	themes-zoom
@@ -1173,11 +1174,11 @@ C:9c86bdd7c	commit	fix e2e tests always creating screenshots	CI/packaging/test p
 C:043d84ac6	commit	fix: add mock handlers for 8 unmocked Tauri commands	mock-invoke gaps	visual,coordinates,webview	N/A-WEBVIEW	-	-	other
 C:a0a9d181c	commit	fix: align GitStatusCode frontend type with backend enum	IPC type mismatch	visual,coordinates,webview	N/A-WEBVIEW	-	-	git-status
 C:29e8a54a0	commit	fix: replace Mutex lock().unwrap() with proper error handling	Tauri-crate mutex poison handling	panic,mutex,poison	N/A-WEBVIEW	-	-	other
-C:f1fa15fa0	commit	fix: improve thumbnail scroll performance on Linux	thumbnail loading	thumbnails,scroll,perf	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:f1fa15fa0	commit	fix: improve thumbnail scroll performance on Linux	thumbnail loading	thumbnails,scroll,perf	RULE	HONOURED-TESTED	-	thumbnails
 C:6a23ab416	commit	fix: miller column context menu, delete dialog key leak, and internal drag always copying	dialog Enter leaks to list; internal drag copy	delete,dialog,enter,leak	RULE	HONOURED-TESTED	-	file-ops
 C:31857f9e0	commit	fix: restore app icons lost during macos-vibrancy merge	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	macos
 C:6a8e848d6	commit	fix: platform-aware zoom handling for marquee selection on macOS	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	marquee
-C:2390084e4	commit	fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux	thumbnail reload after local mutation	thumbnails,reload,watcher	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:2390084e4	commit	fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux	thumbnail reload after local mutation	thumbnails,reload,watcher	RULE	HONOURED-UNTESTED	-	thumbnails
 C:742a6969e	commit	fix: enable drag-and-drop into Miller column entries and backgrounds	Miller drop targets	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:5cd790f38	commit	fix: show browser default drag ghost on Linux instead of blank canvas	WebKitGTK drag image	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
 C:e8d90c617	commit	fix: correct zoom coordinate spaces for marquee and drag-drop hit detection	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	themes-zoom
@@ -1190,7 +1191,7 @@ C:bf810b19f	commit	fix: adjust coordinates for CSS zoom in drag-drop, hit detect
 C:4f366b2ad	commit	fix: prevent diff view blinking on refresh (#98)	SCM diff view	diff,blink,refresh	RULE	FEATURE-NOT-PORTED	-	scm
 C:c4f120ea6	commit	fix: refresh git status badges on file changes (#93)	repo watcher refreshes badges	git,badges,refresh,watcher	RULE	HONOURED-TESTED	-	git-status
 C:ece9df02e	commit	fix: allow dropping files onto empty space in miller columns (#84)	Miller drop empty space	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
-C:91d49e193	commit	fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90)	thumbnail mutation cooldown	thumbnails,reload,watcher	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:91d49e193	commit	fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90)	thumbnail mutation cooldown	thumbnails,reload,watcher	RULE	HONOURED-UNTESTED	-	thumbnails
 C:64ea91b0a	commit	fix: make miller column headers contiguous with folder entries (#89)	Miller headers	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:67f1ceaf2	commit	fix: filter SCM sidebar files to current directory	SCM rows scoped to browsed folder	scm,cwd,filter,scope	RULE	HONOURED-TESTED	-	scm
 C:aa21ed24b	commit	fix: eliminate SCM row layout shift on hover	CSS hover layout shift	visual,coordinates,webview	N/A-WEBVIEW	-	-	scm
@@ -1369,7 +1370,7 @@ C:e2ed5bb44	commit	fix: resolve correct xdg handler for files by extension, not 
 C:1b8c576d0	commit	fix: avoid UI flash on refresh when nothing changed	refresh reset loading state	refresh,flash,reload	RULE	HONOURED-UNTESTED	-	watcher-refresh
 C:378626121	commit	fix: resolve all 10 svelte-check type errors	type fixes and hooks	svelte-check,types	N/A-INFRA	-	-	other
 C:5de7413c2	commit	fix: post-edit hook filters type errors to edited file only	agent hook script	hook,typecheck	N/A-INFRA	-	-	other
-C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	HONOURED-UNTESTED	-	thumbnails
 C:9f7f1f7c9	commit	fix: move waitForTimeout outside command filter perf measurement	e2e perf spec	e2e,perf	N/A-INFRA	-	-	other
 C:f4356f393	commit	fix: scale file icons to fill tile at medium/large sizes	CSS icon sizing	tiles,icon size	N/A-WEBVIEW	-	-	file-list-views
 C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	UNCLEAR	-	window-chrome
@@ -1377,7 +1378,7 @@ C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow 
 C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	HONOURED-TESTED	-	marquee
 C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via clean-rebuild	dev script	dev script,cache	N/A-INFRA	-	-	other
 C:444941d3e	commit	fix: sync SvelteKit before dev server start to prevent PostCSS errors	dev script	sveltekit,postcss	N/A-INFRA	-	-	other
-C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	HONOURED-UNTESTED	-	thumbnails
 C:13519da66	commit	fix: pass None for quality in thumbnail test calls	test call signature	thumbnail,test	N/A-INFRA	-	-	thumbnails
 C:a3d087e8d	commit	fix: prevent type-ahead from hijacking keystrokes during inline rename	type-ahead ran while rename input focused	type-ahead,rename,keystrokes	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:40f13b2bc	commit	fix: use .targets() to actually suppress stdout logging in release	tauri log plugin config	logging,stdout,release	N/A-INFRA	-	-	other
@@ -1423,7 +1424,7 @@ C:8b9cc3708	commit	fix: remove border-color transition to eliminate curved selec
 C:9ef425246	commit	fix: remove redundant focus ring on details view file items	CSS focus ring	focus ring,details	N/A-WEBVIEW	-	-	file-list-views
 C:6c94f3e0e	commit	fix: unify selection highlight and focus ring in file list	CSS styling of selection vs focus ring	selection,focus ring,highlight	N/A-WEBVIEW	-	-	selection
 C:3356987e9	commit	fix: use img.decode() for truly async image decoding in preview	HTMLImageElement.decode avoids main-thread jank	image,preview,decode,jank	N/A-WEBVIEW	-	-	preview
-C:85db8b0e7	commit	fix: include size in thumbnail cache key and use 1024px for preview	thumbnail cache keyed by path only	thumbnail,cache,size,blurry	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:85db8b0e7	commit	fix: include size in thumbnail cache key and use 1024px for preview	thumbnail cache keyed by path only	thumbnail,cache,size,blurry	SHARED-BACKEND	SHARED	-	thumbnails
 C:d42938ed3	commit	fix: revert to thumbnail approach with larger size for preview pane	preview image source sizing	preview,image,thumbnail,size	N/A-WEBVIEW	-	-	preview
 C:fa795b38f	commit	fix: use full-resolution images in preview pane	preview image source sizing	preview,image,resolution	N/A-WEBVIEW	-	-	preview
 C:388f58415	commit	fix: set up search event listener before starting search	IPC event listener registered after search start loses events	quick open,empty results,race	N/A-WEBVIEW	-	-	quick-open
@@ -1492,16 +1493,16 @@ C:09a0d924e	commit	fix: Prevent triple paste by stopping event propagation	paste
 C:b9765cd60	commit	fix: Use content_only mode for recursive directory copy/move	dir copy into same parent failed	copy folder,same directory,duplicate	RULE	HONOURED-UNTESTED	-	file-ops
 C:7dc203254	commit	fix: Use DOM-based hit testing for tiles view marquee selection	marquee hit-test via DOM rects	tiles,marquee,hit test	N/A-WEBVIEW	-	-	marquee
 C:3679e5b23	commit	fix: Enter key for delete dialog, go-up shortcut, thumbnail freeze	Enter confirms delete dialog	enter,delete dialog,confirm	RULE	HONOURED-TESTED	-	keyboard-focus
-C:4888cb5bb	commit	fix: Improve PNG thumbnail reliability with proper format detection	sniff image format not extension	png,thumbnail,format	RULE	FEATURE-NOT-PORTED	-	thumbnails
-C:1ee586c1d	commit	fix: Fix PNG image previews and reduce thumbnail loading lag	thumbnail loading	png,preview,thumbnail,lag	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:4888cb5bb	commit	fix: Improve PNG thumbnail reliability with proper format detection	sniff image format not extension	png,thumbnail,format	SHARED-BACKEND	SHARED	-	thumbnails
+C:1ee586c1d	commit	fix: Fix PNG image previews and reduce thumbnail loading lag	thumbnail loading	png,preview,thumbnail,lag	RULE	HONOURED-TESTED	-	thumbnails
 C:84aabf9a9	commit	fix: DnD Quick Access pinning fallback for WebKitGTK/Wayland	WebKitGTK DnD drop missed	dnd,quick access,wayland	N/A-WEBVIEW	-	-	dnd
 C:bb1b2f987	commit	fix: Content search text clipping and horizontal scroll whitespace	CSS in results dialog	content search,clipping,scroll	N/A-WEBVIEW	-	-	content-search
 C:80140c3dc	commit	fix: Increase file header height and improve result item layout	CSS layout	content search,header	N/A-WEBVIEW	-	-	content-search
 C:ec13ac37c	commit	fix: Add missing tauri-plugin-clipboard-x-api npm dependency	npm dependency	npm,clipboard	N/A-INFRA	-	-	other
-C:890866da4	commit	fix: Allow paste from OS clipboard by removing internal-only guard	paste ignores OS file clipboard	paste,os clipboard,external files	RULE	FEATURE-NOT-PORTED	-	clipboard
-C:167792bab	commit	fix: Reset loading state on dialog reopen, prevent conflicting messages	stale dialog state	content search,loading,reopen	RULE	FEATURE-NOT-PORTED	-	content-search
+C:890866da4	commit	fix: Allow paste from OS clipboard by removing internal-only guard	paste ignores OS file clipboard	paste,os clipboard,external files	RULE	HONOURED-TESTED	-	clipboard
+C:167792bab	commit	fix: Reset loading state on dialog reopen, prevent conflicting messages	stale dialog state	content search,loading,reopen	RULE	HONOURED-TESTED	-	content-search
 C:4d8c64499	commit	fix: Restore file headers in content search results	content search layout	content search,headers	N/A-WEBVIEW	-	-	content-search
-C:5ed3e1224	commit	fix: Eliminate content search lag with virtual scrolling and time-based batching	batch result events, virtualize	content search,lag,results	RULE	FEATURE-NOT-PORTED	-	content-search
+C:5ed3e1224	commit	fix: Eliminate content search lag with virtual scrolling and time-based batching	batch result events, virtualize	content search,lag,results	RULE	HONOURED-UNTESTED	-	content-search
 C:5d5906883	commit	fix for wayland compatibility	WebKitGTK env vars for compositing/dmabuf	wayland,webkit,protocol error	N/A-WEBVIEW	-	-	linux-desktop-integration
 C:d75a97892	commit	fix: Use CSS-based rounded corners for transparent window	transparent window and CSS radius	rounded corners,transparent	N/A-WEBVIEW	-	-	window-chrome
 C:08e3d437d	commit	fix: Capture keyboard events during shortcut recording	recorder must swallow keys	shortcut recording,capture,keybinding editor	RULE	HONOURED-UNTESTED	-	keybindings
@@ -1576,7 +1577,7 @@ R:domain-04	rule	Domain-layer rules: - `quick-open-ranking.ts` → `src/lib/stat
 R:domain-05	rule	Terminal key ownership: Terminal focus gives terminal-hosted applications ownership of every key except the sm	terminal owns keys except core allowlist	terminal,keys,chord,focus	RULE	FEATURE-NOT-PORTED	-	terminal
 R:domain-06	rule	List peek stages (#1365): List peek stages never move a folder's header (#1365): every open header uses the `S	SPRING_CARD_FIT, +N more spill	list peek,folder header,more rows	RULE	HONOURED-TESTED	-	folder-peek
 R:domain-07	rule	Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al	dirs say Drop to pin, files Move to bookmark	drop feedback,pin,bookmark	RULE	FEATURE-NOT-PORTED	-	dnd
-R:domain-08	rule	Markdown frontmatter (ADR 0007): Markdown frontmatter is parsed in `domain/markdown.ts` before Marked renders 	only non-empty scalar YAML maps shown	frontmatter,yaml,markdown preview	RULE	FEATURE-NOT-PORTED	-	preview
+R:domain-08	rule	Markdown frontmatter (ADR 0007): Markdown frontmatter is parsed in `domain/markdown.ts` before Marked renders 	only non-empty scalar YAML maps shown	frontmatter,yaml,markdown preview	RULE	HONOURED-TESTED	-	preview
 R:domain-09	rule	Launch parameters: Read every one-shot launch query parameter through `launchRequest` in `domain/window-launch	one-shot params so recovered doc restores session	launch param,renderer recovery,replay	N/A-WEBVIEW	-	-	startup-session
 R:themes-01	rule	Theme rules: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep it distinct f	--icon-git-badge per theme	git badge,theme,folder colour	DUP	-	-	git-status
 R:themes-02	rule	Theme rules: - Keep the badge's compact corner geometry (`FileIcon.svelte`) and its `--icon-git-badge` / `--ic	FileIcon svg badge corner	badge geometry,svg	DUP	-	-	git-status
@@ -1610,8 +1611,8 @@ R:files-10	rule	Trash and Recycle Bin (ADR 0019): Windows Recycle Bin inventory 
 R:files-11	rule	Linux volumes (#677, #888; ADR 0025): Linux removable-volume discovery combines a single mount-table snapshot 	Linux volume discovery via cached UDisks subscription, null path never navigated	sidebar drives,mount,usb,stale	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 R:files-12	rule	Linux volumes (#677, #888; ADR 0025): ADR 0025 governs Linux volume mount authority, eligible targets, path va	ADR 0025 evidence and cargo fmt module order	volumes,screenshots,fmt	N/A-INFRA	-	-	linux-desktop-integration
 R:renderer-01	rule	Renderer recovery rules: macOS and Linux recover a terminated web process through one shared path (`renderer_o	web-process termination recovery reload	renderer crash,blank,reload	N/A-WEBVIEW	-	-	other
-R:clipboard-01	rule	Clipboard rules: File clipboard writes are accepted by the process-wide Rust worker. Publish its revision inva	OS file clipboard worker revision invalidation across windows	stale clipboard,multi-window,paste	RULE	FEATURE-NOT-PORTED	-	clipboard
-R:clipboard-02	rule	Clipboard rules: Clipboard routing and availability share `clipboard/content.rs`; test mixed image/file clipbo	clipboard routing for mixed image/file owners, report attachments	clipboard,image,files,paste	RULE	FEATURE-NOT-PORTED	-	clipboard
+R:clipboard-01	rule	Clipboard rules: File clipboard writes are accepted by the process-wide Rust worker. Publish its revision inva	OS file clipboard worker revision invalidation across windows	stale clipboard,multi-window,paste	RULE	HONOURED-TESTED	-	clipboard
+R:clipboard-02	rule	Clipboard rules: Clipboard routing and availability share `clipboard/content.rs`; test mixed image/file clipbo	clipboard routing for mixed image/file owners, report attachments	clipboard,image,files,paste	SHARED-BACKEND	SHARED	-	clipboard
 R:nfd-01	rule	Native file drag rules: GNOME Wayland native drags consume keyboard events in Mutter. In-app copy intent comes	GNOME Wayland native drag copy intent from wl_keyboard modifiers	drag copy,ctrl,wayland,move vs copy	RULE	FEATURE-NOT-PORTED	-	dnd
 R:nfd-02	rule	Native file drag rules: On Linux Tauri, JS never writes `file://` into `text/uri-list` (WebKitGTK 2.54.4+ omit	Linux text/uri-list swap in GTK drag-data-get	drag out,uri-list,webkitgtk,file manager	RULE	FEATURE-NOT-PORTED	-	dnd
 R:wallpaper-01	rule	Wallpaper platform checks: Modules enabled by `cfg(any(target_os = "macos", test))` also compile in Windows li	cfg(macos,test) helper dead code on Windows clippy	clippy,dead code,windows lint	N/A-INFRA	-	-	other

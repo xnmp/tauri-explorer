@@ -3,7 +3,7 @@ const MAX_MESSAGES: usize = 32;
 const MAX_BYTES: usize = 16 * 1024;
 const OMITTED: &str = "Additional warnings were omitted";
 
-pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<String>()
         .map(String::as_str)
@@ -15,14 +15,14 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 #[derive(Default)]
-pub(crate) struct Warnings {
+pub struct Warnings {
     messages: Vec<String>,
     bytes: usize,
     omitted: bool,
 }
 
 impl Warnings {
-    pub(crate) fn push(&mut self, message: impl AsRef<str>) {
+    pub fn push(&mut self, message: impl AsRef<str>) {
         let message = message.as_ref();
         if self.omitted || message.is_empty() || self.messages.iter().any(|entry| entry == message)
         {
@@ -50,7 +50,7 @@ impl Warnings {
         self.messages.push(message.to_owned());
     }
 
-    pub(crate) fn extend(&mut self, messages: impl IntoIterator<Item = String>) {
+    pub fn extend(&mut self, messages: impl IntoIterator<Item = String>) {
         for message in messages {
             self.push(message);
             if self.omitted {
@@ -59,7 +59,7 @@ impl Warnings {
         }
     }
 
-    pub(crate) fn into_vec(self) -> Vec<String> {
+    pub fn into_vec(self) -> Vec<String> {
         self.messages
     }
 }

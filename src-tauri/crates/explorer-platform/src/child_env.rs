@@ -11,29 +11,29 @@ use std::sync::OnceLock;
 
 /// Marker naming the variables the app applied, so a self-restarted process
 /// can tell its own choices from the user's. Never passed to children.
-pub(crate) const APPLIED_MARKER_VAR: &str = "TAURI_EXPLORER_WEBKIT_RENDERER_APPLIED";
+pub const APPLIED_MARKER_VAR: &str = "TAURI_EXPLORER_WEBKIT_RENDERER_APPLIED";
 
 static APP_SET: OnceLock<Vec<&'static str>> = OnceLock::new();
 
 /// Record the variables the app set. First call wins.
 #[cfg(target_os = "linux")]
-pub(crate) fn record_app_set(names: Vec<&'static str>) {
+pub fn record_app_set(names: Vec<&'static str>) {
     let _ = APP_SET.set(names);
 }
 
 /// Variables the app set itself (never user-set ones).
-pub(crate) fn app_set_vars() -> &'static [&'static str] {
+pub fn app_set_vars() -> &'static [&'static str] {
     APP_SET.get().map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// Names to strip from a child's environment: app-set variables + the marker.
-pub(crate) fn scrub_names() -> impl Iterator<Item = &'static str> {
+pub fn scrub_names() -> impl Iterator<Item = &'static str> {
     let marker = (!app_set_vars().is_empty()).then_some(APPLIED_MARKER_VAR);
     app_set_vars().iter().copied().chain(marker)
 }
 
 /// Remove app-set variables from a `std::process::Command`'s environment.
-pub(crate) fn scrub_command(command: &mut std::process::Command) -> &mut std::process::Command {
+pub fn scrub_command(command: &mut std::process::Command) -> &mut std::process::Command {
     for name in scrub_names() {
         command.env_remove(name);
     }
@@ -41,7 +41,7 @@ pub(crate) fn scrub_command(command: &mut std::process::Command) -> &mut std::pr
 }
 
 /// Remove app-set variables from a pty `CommandBuilder`'s environment.
-pub(crate) fn scrub_pty(command: &mut portable_pty::CommandBuilder) {
+pub fn scrub_pty(command: &mut portable_pty::CommandBuilder) {
     for name in scrub_names() {
         command.env_remove(name);
     }

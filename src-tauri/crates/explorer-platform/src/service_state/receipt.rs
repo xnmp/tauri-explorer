@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 /// Host policy never starts a request. Recovery only drives an existing result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AutoSettlement {
+pub enum AutoSettlement {
     Recover,
     Settle,
     Leave,
 }
-pub(crate) fn auto_settlement(
+pub fn auto_settlement(
     _state: AdmissionPhase,
     execution: &str,
     _delivery: &str,
@@ -33,14 +33,14 @@ pub(crate) fn auto_settlement(
 /// recovery was explicitly stopped, the provider's outcome is unknown and it
 /// holds no retained output. A succeeded execution keeps its bytes until
 /// discarded; an unstopped one is still recoverable.
-pub(crate) fn dismissable(stopped: bool, execution: &str, delivery: &str) -> bool {
+pub fn dismissable(stopped: bool, execution: &str, delivery: &str) -> bool {
     stopped && execution == "unknown" && delivery == "none"
 }
 /// Whether a dismissal marker still hides an operation. The marker pins the
 /// provider receipt revision the user accepted; any newer provider evidence
 /// (for example a later success with retained bytes) or any change that makes
 /// the operation no longer dismissable brings it back.
-pub(crate) fn dismissal_holds(
+pub fn dismissal_holds(
     marked_revision: Option<u64>,
     receipt_revision: Option<u64>,
     stopped: bool,
@@ -97,7 +97,7 @@ impl Billing {
     }
 }
 /// Consumer compatibility is projected at delivery, never in durable evidence.
-pub(crate) fn for_consumer(mut receipt: Value, receipt_billing: bool) -> Value {
+pub fn for_consumer(mut receipt: Value, receipt_billing: bool) -> Value {
     if !receipt_billing {
         if let Some(object) = receipt.as_object_mut() {
             object.remove("billing");
@@ -166,7 +166,7 @@ struct Metadata {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Options {
+pub struct Options {
     size: String,
     resolution: Option<String>,
     aspect_ratio: Option<String>,
@@ -174,7 +174,7 @@ pub(crate) struct Options {
     background: String,
 }
 impl Options {
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         let size = if self.size == "auto" {
             true
         } else {
@@ -207,10 +207,10 @@ impl Options {
             })
     }
 }
-pub(crate) fn model(value: &str) -> bool {
+pub fn model(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 256 && !value.chars().any(char::is_control)
 }
-pub(crate) fn identity(value: &str) -> bool {
+pub fn identity(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -220,7 +220,7 @@ pub(crate) fn identity(value: &str) -> bool {
 /// An image adapter identifier such as `openai-images`, `codex-cli` or
 /// `gemini`: providers add adapters without a host change, so the host checks
 /// the identifier's shape rather than a fixed list.
-pub(crate) fn adapter(value: &str) -> bool {
+pub fn adapter(value: &str) -> bool {
     (1..=64).contains(&value.len())
         && value.as_bytes()[0].is_ascii_lowercase()
         && value
@@ -320,7 +320,7 @@ impl OperationDiagnostics {
     }
 }
 
-pub(crate) fn validate_structure(value: &Value) -> Result<Value, AppError> {
+pub fn validate_structure(value: &Value) -> Result<Value, AppError> {
     let invalid = || AppError::Other("Invalid image service receipt".into());
     if serde_json::to_vec(value).map_err(|_| invalid())?.len() > 16 * 1024 {
         return Err(invalid());
@@ -430,7 +430,7 @@ pub(crate) fn validate_structure(value: &Value) -> Result<Value, AppError> {
     serde_json::to_value(receipt).map_err(|_| invalid())
 }
 /// Ledger identity is an additional check, independent of receipt shape/bounds.
-pub(crate) fn validate(value: &Value, admission: &Admission) -> Result<Value, AppError> {
+pub fn validate(value: &Value, admission: &Admission) -> Result<Value, AppError> {
     let receipt = validate_structure(value)?;
     if receipt["operationId"] != admission.operation_id
         || receipt["requestFingerprint"] != admission.fingerprint
@@ -443,7 +443,7 @@ pub(crate) fn validate(value: &Value, admission: &Admission) -> Result<Value, Ap
     Ok(receipt)
 }
 
-pub(crate) fn validate_transition(previous: &Value, next: &Value) -> Result<(), AppError> {
+pub fn validate_transition(previous: &Value, next: &Value) -> Result<(), AppError> {
     let reject = || AppError::Other("Image receipt conflicts with its durable outcome".into());
     // Unknown fences replay; it does not disprove a delayed original result.
     // Only authoritative success can refine it, never a new execution start.

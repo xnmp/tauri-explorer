@@ -5,13 +5,13 @@ use crate::error::AppError;
 use git2::{Repository, RepositoryOpenFlags};
 use std::path::Path;
 
-pub(crate) fn to_app_err(e: git2::Error) -> AppError {
+pub fn to_app_err(e: git2::Error) -> AppError {
     AppError::Other(format!("git: {}", e.message()))
 }
 
 /// Open the repository containing `path` without crossing filesystem
 /// boundaries upward indefinitely (plain `open_ext` with no ceiling dirs).
-pub(crate) fn open_repo(path: &Path) -> Result<Repository, AppError> {
+pub fn open_repo(path: &Path) -> Result<Repository, AppError> {
     Repository::open_ext(
         path,
         RepositoryOpenFlags::empty(),
@@ -22,12 +22,12 @@ pub(crate) fn open_repo(path: &Path) -> Result<Repository, AppError> {
 
 /// Open the repository at a wire-spelled path (#1592): the path is decoded,
 /// never taken as literal text.
-pub(crate) fn open_repo_at(wire: &str) -> Result<Repository, AppError> {
+pub fn open_repo_at(wire: &str) -> Result<Repository, AppError> {
     open_repo(&crate::wire_path::decode(wire)?)
 }
 
 /// The native directory a wire-spelled repository path names.
-pub(crate) fn repo_dir(wire: &str) -> Result<std::borrow::Cow<'_, Path>, AppError> {
+pub fn repo_dir(wire: &str) -> Result<std::borrow::Cow<'_, Path>, AppError> {
     crate::wire_path::decode(wire)
 }
 
@@ -35,7 +35,7 @@ pub(crate) fn repo_dir(wire: &str) -> Result<std::borrow::Cow<'_, Path>, AppErro
 /// trailing separator stripped (git2's `workdir()` keeps one, while pane
 /// paths and the mock backend don't — the mismatch gave the same repo two
 /// cache identities across the frontend's repo-keyed caches, #369).
-pub(crate) fn workdir_key(repo: &Repository) -> Option<String> {
+pub fn workdir_key(repo: &Repository) -> Option<String> {
     repo.workdir().map(|wd| {
         let mut s = crate::wire_path::encode_path(wd).into_owned();
         while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) {
@@ -48,7 +48,7 @@ pub(crate) fn workdir_key(repo: &Repository) -> Option<String> {
 /// A renderer-supplied repository path that SCM mutations treat as a literal
 /// index path (#1589).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct LiteralRepoPath<'a> {
+pub struct LiteralRepoPath<'a> {
     /// `/`-separated, relative, normalised, without a trailing `/`.
     pub path: &'a str,
     /// The request ended in `/`, as status does for an untracked directory it
@@ -67,7 +67,7 @@ pub(crate) struct LiteralRepoPath<'a> {
 /// than the one the user selected) or a segment ending in `.` or ` `.
 /// libgit2 would otherwise panic on an absolute path (`Index::get_path`), and a
 /// non-normalised one silently names nothing in the index.
-pub(crate) fn literal_repo_path(raw: &str) -> Result<LiteralRepoPath<'_>, AppError> {
+pub fn literal_repo_path(raw: &str) -> Result<LiteralRepoPath<'_>, AppError> {
     // Index paths are bytes git2 takes as text; phase 1 of #1592 refuses an
     // escaped (non-UTF-8) path before any effect rather than naming another.
     crate::wire_path::refuse_escaped(raw)?;

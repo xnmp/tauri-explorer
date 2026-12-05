@@ -8,7 +8,7 @@
 //! fail closed instead of claiming durability.
 use std::{io, path::Path};
 
-pub(crate) fn sync(directory: &Path) -> io::Result<()> {
+pub fn sync(directory: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         let handle = std::fs::File::open(directory)?;
@@ -55,8 +55,8 @@ pub(crate) fn sync(directory: &Path) -> io::Result<()> {
 /// Flushes an existing regular file by path. Windows only flushes through a
 /// writable handle, so a read-only handle used to verify bytes cannot also
 /// serve as the durability barrier there.
-pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
-    #[cfg(test)]
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
     if FAIL_FILE_SYNC.with(|fail| fail.replace(false)) {
         return Err(io::Error::other("injected file sync failure"));
     }
@@ -98,7 +98,7 @@ pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
             "durable file must be a regular file",
         ));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         // Keep the probe non-mutating; sync_all enforces writable access on Windows.
         use std::io::Write;
@@ -108,17 +108,17 @@ pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     handle.sync_all()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static FILE_SYNCS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
     static FAIL_FILE_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-#[cfg(test)]
-pub(crate) fn fail_next_file_sync() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn fail_next_file_sync() {
     FAIL_FILE_SYNC.with(|fail| fail.set(true));
 }
-#[cfg(test)]
-pub(crate) fn take_file_syncs() -> Vec<std::path::PathBuf> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_file_syncs() -> Vec<std::path::PathBuf> {
     FILE_SYNCS.with(|paths| std::mem::take(&mut *paths.borrow_mut()))
 }
 

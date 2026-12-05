@@ -7,7 +7,35 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
 };
-pub(crate) fn for_root(root: &Path) -> Arc<TestFs> {
+/// Native object identity (not path) so hard links and renames are recognised.
+/// Mirrors the app's `files::model_file_identity` without depending on it.
+#[cfg(unix)]
+fn model_file_identity(path: &Path) -> std::io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::File::open(path)?.metadata()?;
+    Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn model_file_identity(path: &Path) -> std::io::Result<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let file = fs::File::open(path)?;
+    // SAFETY: the handle is live for the call and the out-pointer is a valid
+    // zeroed struct of the documented type.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(format!(
+        "{}:{}:{}",
+        info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+    ))
+}
+
+pub fn for_root(root: &Path) -> Arc<TestFs> {
     static ROOTS: OnceLock<Mutex<HashMap<PathBuf, Weak<TestFs>>>> = OnceLock::new();
     let mut roots = ROOTS.get_or_init(Default::default).lock().unwrap();
     roots.retain(|_, x| x.strong_count() > 0);
@@ -20,7 +48,7 @@ pub(crate) fn for_root(root: &Path) -> Arc<TestFs> {
 }
 
 #[derive(Default)]
-pub(crate) struct TestFs(Mutex<State>);
+pub struct TestFs(Mutex<State>);
 #[derive(Default)]
 struct State {
     checkpoint: Option<&'static str>,
@@ -105,7 +133,7 @@ impl TestFs {
         }
     }
     pub fn possible_file_identity(&self, path: &Path) -> String {
-        crate::files::model_file_identity(path).unwrap_or_else(|_| {
+        model_file_identity(path).unwrap_or_else(|_| {
             self.0
                 .lock()
                 .unwrap()
@@ -166,7 +194,7 @@ impl TestFs {
             .cloned()
             .or_else(|| fs::read(path).ok());
         let newly_created = matches!(state.entries.get(path), Some(Entry::Missing));
-        let identity = crate::files::model_file_identity(path).ok();
+        let identity = model_file_identity(path).ok();
         let aliases = identity
             .as_ref()
             .map(|id| {
@@ -176,8 +204,7 @@ impl TestFs {
                     .filter_map(|entry| entry.ok())
                     .map(|e| e.path())
                     .filter(|other| {
-                        other != path
-                            && crate::files::model_file_identity(other).ok().as_ref() == Some(id)
+                        other != path && model_file_identity(other).ok().as_ref() == Some(id)
                     })
                     .collect::<Vec<_>>()
             })
@@ -259,7 +286,7 @@ impl TestFs {
                 }
                 let expected = restored_ids.get(identity).unwrap_or(identity);
                 paths.iter().find(|p| {
-                    crate::files::model_file_identity(p).ok().as_ref() == Some(expected)
+                    model_file_identity(p).ok().as_ref() == Some(expected)
                         && fs::read(p).ok().as_ref() == Some(&bytes)
                 })
             });
@@ -270,10 +297,7 @@ impl TestFs {
             }
             if let Some((old, _)) = aliases.get(&path) {
                 restored_sources.entry(old.clone()).or_insert(path.clone());
-                restored_ids.insert(
-                    old.clone(),
-                    crate::files::model_file_identity(&path).unwrap(),
-                );
+                restored_ids.insert(old.clone(), model_file_identity(&path).unwrap());
             }
         }
         state.unlink = false;
@@ -296,8 +320,8 @@ mod tests {
         oracle.unlink(&published).unwrap();
         oracle.power_loss();
         assert_eq!(
-            crate::files::model_file_identity(&pending).unwrap(),
-            crate::files::model_file_identity(&published).unwrap()
+            model_file_identity(&pending).unwrap(),
+            model_file_identity(&published).unwrap()
         );
         assert_eq!(fs::read(&pending).unwrap(), b"sole original");
     }

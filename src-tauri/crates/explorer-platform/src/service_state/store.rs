@@ -7,25 +7,25 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub(crate) struct Store {
+pub struct Store {
     pub(super) root: PathBuf,
     pub(super) limits: Limits,
     pub(super) output_recovery: super::artifacts::OutputRecoveries,
     pub(super) pending_success: super::receipts::PendingSuccess,
-    #[cfg(test)]
-    pub(crate) test_fs: std::sync::Arc<super::test_fs::TestFs>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub test_fs: std::sync::Arc<super::test_fs::TestFs>,
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fail_next_commit: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fail_next_original_sync: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) pause_output_reservation: std::sync::Mutex<
         Option<(
             std::sync::Arc<std::sync::Barrier>,
             std::sync::Arc<std::sync::Barrier>,
         )>,
     >,
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     pub(super) fail_evidence_sync_at: std::sync::Mutex<Option<PathBuf>>,
 }
 pub(super) fn sql(_: rusqlite::Error) -> crate::error::AppError {
@@ -42,7 +42,7 @@ pub(super) fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
 }
 impl Store {
     pub(super) fn checkpoint(&self, name: &'static str) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.test_fs.checkpoint(name)?;
         }
@@ -81,18 +81,18 @@ impl Store {
             dunce::canonicalize(&root).map_err(|_| reject("service directory is unreadable"))?;
         let store = Self {
             output_recovery: super::artifacts::output_recovery_for_root(&root),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_fs: super::test_fs::for_root(&root),
             pending_success: super::receipts::pending_success_for_root(&root)?,
             root,
             limits,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fail_next_commit: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fail_next_original_sync: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             pause_output_reservation: Default::default(),
-            #[cfg(all(test, unix))]
+            #[cfg(all(any(test, feature = "test-support"), unix))]
             fail_evidence_sync_at: std::sync::Mutex::new(None),
         };
         let init_path = store.root.join(".initialize.lock");
@@ -351,28 +351,25 @@ impl Store {
     }
     /// Failure injection for cross-module recovery tests: the next durable
     /// transaction is rolled back after its work, before commit.
-    #[cfg(test)]
-    pub(crate) fn fail_next_write(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_next_write(&self) {
         self.fail_next_commit
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    #[cfg(test)]
-    pub(crate) fn clear_write_failure(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_write_failure(&self) {
         self.fail_next_commit
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
-    #[cfg(test)]
-    pub(crate) fn fail_next_original_sync(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_next_original_sync(&self) {
         self.fail_next_original_sync
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     /// Holds an artifact's IO lease, as a concurrent reader would, so tests
     /// can observe deferred byte collection.
-    #[cfg(test)]
-    pub(crate) fn hold_artifact_io(
-        &self,
-        handle: &str,
-    ) -> Result<super::artifacts::ArtifactLease<'_>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_artifact_io(&self, handle: &str) -> Result<super::artifacts::ArtifactLease<'_>> {
         self.lease(handle)
     }
     pub(super) fn connect(&self) -> Result<Connection> {
@@ -397,7 +394,7 @@ impl Store {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql)?;
         let result = work(&tx)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self
             .fail_next_commit
             .swap(false, std::sync::atomic::Ordering::Relaxed)
@@ -738,7 +735,7 @@ impl Store {
             Ok((a, true))
         })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn forwarding(&self, caller: &PackageGeneration, op: &str) -> Result<Admission> {
         self.claim_forwarding(caller, op).map(|(a, _)| a)
     }
@@ -823,7 +820,7 @@ impl Store {
             Ok(a)
         })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn release_execution_after_attention(
         &self,
         provider: &PackageGeneration,
@@ -1080,7 +1077,7 @@ impl Store {
                 }
             })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self, package: &str) -> Result<bool> {
         if self.snapshot_jobs()?.jobs.iter().any(|j| {
             j.owner.package_id == package
@@ -1194,7 +1191,7 @@ impl Store {
         }
         Ok(rows)
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_preparations(&self) -> Result<Vec<PackageGeneration>> {
         let mut owners = Vec::new();
         for (_, owner) in self.preparation_rows()? {

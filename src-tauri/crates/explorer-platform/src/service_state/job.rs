@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum JobState {
+pub enum JobState {
     Accepting,
     Running,
     Recovering,
@@ -24,7 +24,7 @@ impl JobState {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct JobRecord {
+pub struct JobRecord {
     pub job_key: String,
     pub owner: PackageGeneration,
     /// Host-authorized preparation ownership transfers; never consumer-authored.
@@ -71,33 +71,33 @@ pub(crate) struct JobRecord {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct JobSnapshot {
+pub struct JobSnapshot {
     pub watermark: u64,
     pub jobs: Vec<JobRecord>,
 }
 
 #[derive(Default)]
-pub(crate) struct JobPresentation {
+pub struct JobPresentation {
     pub cost: Option<JobCost>,
     pub reveal: Option<JobReveal>,
     pub model_estimate_ms: Option<u64>,
 }
 
-pub(crate) fn valid_model_estimate_ms(value: u64) -> bool {
+pub fn valid_model_estimate_ms(value: u64) -> bool {
     (1_000..=3_600_000).contains(&value)
 }
 
 /// Optional job metadata is untrusted: discard it without losing the job.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct JobCost {
+pub struct JobCost {
     pub amount: String,
     pub currency: String,
     pub estimated: bool,
     pub source: String,
 }
 impl JobCost {
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         let mut parts = self.amount.split('.');
         let whole = parts.next().unwrap_or("");
         let fraction = parts.next();
@@ -121,7 +121,7 @@ impl JobCost {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(crate) enum JobReveal {
+pub enum JobReveal {
     File {
         path: String,
     },
@@ -132,7 +132,7 @@ pub(crate) enum JobReveal {
     },
 }
 impl JobReveal {
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         let text =
             |s: &str, max| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control);
         match self {
@@ -154,12 +154,12 @@ impl JobReveal {
         }
     }
 }
-pub(crate) fn cost(value: &serde_json::Value) -> Option<JobCost> {
+pub fn cost(value: &serde_json::Value) -> Option<JobCost> {
     serde_json::from_value::<JobCost>(value.clone())
         .ok()
         .filter(JobCost::valid)
 }
-pub(crate) fn reveal(value: &serde_json::Value) -> Option<JobReveal> {
+pub fn reveal(value: &serde_json::Value) -> Option<JobReveal> {
     serde_json::from_value::<JobReveal>(value.clone())
         .ok()
         .filter(JobReveal::valid)

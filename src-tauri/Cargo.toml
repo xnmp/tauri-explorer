@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "crates/explorer-core"]
+members = [".", "crates/explorer-core", "crates/explorer-platform"]
+exclude = ["crates/explorer-gpui"]
 
 [package]
 name = "tauri-explorer"
@@ -25,6 +26,7 @@ tauri-build = { version = "2", features = [] }
 criterion = "0.8"
 proptest = "1.11"
 tauri = { version = "2", features = ["test"] }
+explorer-platform = { path = "crates/explorer-platform", features = ["test-support"] }
 # The macOS wallpaper store transform (wallpaper/macos_store.rs, #1441) is
 # unit-tested on every host; production only links it on macOS.
 plist = "1.8"
@@ -43,6 +45,7 @@ harness = false
 
 [dependencies]
 explorer-core = { path = "crates/explorer-core" }
+explorer-platform = { path = "crates/explorer-platform" }
 url = "2"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "json", "stream"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }

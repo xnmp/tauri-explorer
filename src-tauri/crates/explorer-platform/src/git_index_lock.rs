@@ -35,7 +35,7 @@ use crate::git_common::to_app_err;
 
 /// How lookups in the opened index treat case.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum IndexCase {
+pub enum IndexCase {
     /// Exact-case lookups whatever `core.ignorecase` says: literal unstage
     /// and discard. `Repository::index()` inherits `core.ignorecase`, and
     /// libgit2 then finds, removes and replaces entries without regard to
@@ -50,7 +50,7 @@ pub(crate) enum IndexCase {
 
 /// Whether the caller's update must be written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum IndexUpdate {
+pub enum IndexUpdate {
     Write,
     Unchanged,
 }
@@ -105,8 +105,8 @@ fn use_repository_caps(index: &mut Index) -> Result<(), AppError> {
 }
 
 /// [`with_locked_index_hooked`] without a hook (tests).
-#[cfg(test)]
-pub(crate) fn with_locked_index<T>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_locked_index<T>(
     repo: &Repository,
     case: IndexCase,
     update: impl FnOnce(&mut Index) -> Result<(T, IndexUpdate), AppError>,
@@ -124,7 +124,7 @@ pub(crate) fn with_locked_index<T>(
 /// so checkout and racily-clean smudging see it. On return, success or not,
 /// the handle gets the repository's own index back, read afresh, so later
 /// use of `repo` (a status, say) sees what is on disk.
-pub(crate) fn with_locked_index_hooked<T>(
+pub fn with_locked_index_hooked<T>(
     repo: &Repository,
     case: IndexCase,
     update: impl FnOnce(&mut Index) -> Result<(T, IndexUpdate), AppError>,
@@ -143,7 +143,7 @@ pub(crate) fn with_locked_index_hooked<T>(
 ///   its turn for the gitdir. A git CLI command that takes `index.lock`
 ///   itself runs there: it then reads the index this update committed, and no
 ///   other in-app writer can take the lock first (#1616, #1617).
-pub(crate) fn with_locked_index_mapped<T>(
+pub fn with_locked_index_mapped<T>(
     repo: &Repository,
     case: IndexCase,
     update: impl FnOnce(&mut Index) -> Result<(T, IndexUpdate), AppError>,
@@ -348,8 +348,11 @@ impl Drop for GitdirTurn {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+// Under `test-support` only the shared helpers are reachable; the #[test]s are
+// stripped, leaving their private fixtures unused.
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod tests {
     use std::path::Path;
     use std::process::Command;
 
@@ -359,7 +362,7 @@ pub(crate) mod tests {
     use super::{with_locked_index, with_locked_index_hooked, IndexCase, IndexUpdate};
 
     /// No lock and no private index copy remain in `gitdir`.
-    pub(crate) fn assert_no_leftovers(gitdir: &Path) {
+    pub fn assert_no_leftovers(gitdir: &Path) {
         let names: Vec<String> = std::fs::read_dir(gitdir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

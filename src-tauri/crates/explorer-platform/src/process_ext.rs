@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{AppError, ProcessRunError};
 #[path = "process_ext/pipe_capture.rs"]
-pub(crate) mod pipe_capture;
+pub mod pipe_capture;
 #[cfg(windows)]
 #[path = "process_ext/windows_job.rs"]
 mod windows_job;
@@ -58,7 +58,7 @@ pub fn output_cancellable(
 }
 
 /// Bounded subprocess output with the same cancellation/process-tree ownership.
-pub(crate) fn output_controlled(
+pub fn output_controlled(
     command: &mut Command,
     cancelled: impl Fn() -> bool,
     limits: (usize, usize),
@@ -69,7 +69,7 @@ pub(crate) fn output_controlled(
 
 /// The owned text service supplies a bounded private prompt file as stdin.
 /// File-backed input cannot block a writer thread or exceed argv limits.
-pub(crate) fn output_with_stdin(
+pub fn output_with_stdin(
     command: &mut Command,
     cancelled: impl Fn() -> bool,
     limits: (usize, usize),
@@ -92,7 +92,7 @@ pub(crate) fn output_with_stdin(
 /// exactly those bytes and is then closed; without it, stdin is null. Failures
 /// are classified by whether the program could have executed. A completed
 /// child's original exit and output remain authoritative after cancellation.
-pub(crate) fn output_with_input_streaming(
+pub fn output_with_input_streaming(
     command: &mut Command,
     cancelled: impl Fn() -> bool,
     limits: (usize, usize),
@@ -401,7 +401,7 @@ fn exited_without_reaping(child: &mut std::process::Child) -> std::io::Result<bo
 }
 
 /// Reap after signalling; a stale running observation cannot erase natural success.
-pub(crate) fn reap_after_cancellation(
+pub fn reap_after_cancellation(
     reap: impl FnOnce() -> std::io::Result<std::process::ExitStatus>,
     cancel_message: &str,
 ) -> Result<std::process::ExitStatus, AppError> {
@@ -576,7 +576,7 @@ mod tests {
     fn completed_png_remains_captured_when_close_wins_reader_scheduling() {
         use std::io::Write;
         use std::os::unix::net::UnixStream;
-        let png = include_bytes!("../../static/favicon.png");
+        let png = include_bytes!("../../../../static/favicon.png");
         let (output, mut writer) = UnixStream::pair().unwrap();
         writer.write_all(png).unwrap();
         drop(writer);

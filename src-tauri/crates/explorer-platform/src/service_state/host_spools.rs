@@ -15,7 +15,7 @@ pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS host_spools(handle TE
 
 /// `AppError::Service` code for a process whose explicit operation custody
 /// cannot be granted. Its message is user-facing: it names the reason.
-pub(crate) const CUSTODY_REFUSED: &str = "process_custody_refused";
+pub const CUSTODY_REFUSED: &str = "process_custody_refused";
 
 fn custody_refused(message: &str) -> crate::error::AppError {
     crate::error::AppError::Service {
@@ -112,7 +112,7 @@ fn spool_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) struct HostSpoolWriter<'a> {
+pub struct HostSpoolWriter<'a> {
     handle: String,
     store: &'a Store,
     _lease: ArtifactLease<'a>,
@@ -121,15 +121,15 @@ pub(crate) struct HostSpoolWriter<'a> {
 impl Store {
     fn sync_host_spool_file(&self, path: &Path) -> Result<()> {
         crate::durable_dir::sync_file(path)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs.file_synced(path);
         Ok(())
     }
 
     fn observe_host_spool_mutation(&self, path: &Path) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs.before_mutation(path);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = path;
     }
 
@@ -170,9 +170,9 @@ impl Store {
     }
 
     fn sync_host_spool_directory(&self, path: &Path) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs.sync(path)?;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         crate::durable_dir::sync(path)?;
         Ok(())
     }
@@ -223,7 +223,7 @@ impl Store {
                 "completed.json",
                 &completion,
                 &mut |point| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     self.test_fs.checkpoint(
                         [
                             "host-seal-temp-create",
@@ -235,7 +235,7 @@ impl Store {
                             "host-seal-directory-sync",
                         ][usize::from(point - 1)],
                     )?;
-                    #[cfg(not(test))]
+                    #[cfg(not(any(test, feature = "test-support")))]
                     let _ = point;
                     Ok(())
                 },
@@ -312,7 +312,7 @@ impl Store {
             return checkpoint(6);
         }
         let mut stage = tempfile::NamedTempFile::new_in(directory)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs.created(stage.path());
         if let Err(cause) = checkpoint(1) {
             let _ = stage.keep();
@@ -337,7 +337,7 @@ impl Store {
             let _ = stage.keep();
             return Err(cause);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs
             .before_rename(stage.path(), &directory.join(name));
         stage
@@ -360,7 +360,7 @@ impl Store {
         Ok(self.root.join("host-spools").join(handle))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reserve_host_spool(
         &self,
         owner: &PackageGeneration,
@@ -371,7 +371,7 @@ impl Store {
         Ok((handle, path))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reserve_host_spool_with_custody(
         &self,
         owner: &PackageGeneration,
@@ -384,7 +384,7 @@ impl Store {
         Ok((handle, path))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reserve_pinned_host_spool(
         &self,
         owner: &PackageGeneration,
@@ -459,7 +459,7 @@ impl Store {
 
     /// Ledgers written by hosts that inferred custody (before #1172) link
     /// custody-less spools to admissions. Tests recreate such rows here.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn link_legacy_inferred_custody(
         &self,
         handle: &str,
@@ -476,7 +476,7 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn bind_host_spool(
         &self,
         owner: &PackageGeneration,
@@ -506,7 +506,7 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_bound_host_output(&self, consumer: &str, operation: &str) -> Result<bool> {
         self.has_bound_host_output_at(&self.connect()?, consumer, operation)
     }
@@ -610,7 +610,7 @@ impl Store {
         Ok(false)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn release_operation_spools(&self, consumer: &str, operation: &str) -> Result<()> {
         self.transaction(|tx| Self::release_operation_spools_in(tx, consumer, operation, true))?;
         self.sweep_host_spools(|_| true)
@@ -643,7 +643,7 @@ impl Store {
 
     /// Completion is durable before a success reply can leave the host. The
     /// fsynced manifest repairs the ledger if the following commit is lost.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seal_host_spool(
         &self,
         owner: &PackageGeneration,
@@ -677,7 +677,7 @@ impl Store {
         self.commit_pinned_host_seal(owner, writer)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn sync_pinned_host_reply(&self, writer: &HostSpoolWriter<'_>) -> Result<()> {
         if !std::ptr::eq(self, writer.store) {
             return Err(reject("host output writer belongs to another store"));
@@ -699,7 +699,7 @@ impl Store {
         self.publish_pinned_host_manifest_observed(owner, writer, status, |_| Ok(()))
     }
 
-    pub(crate) fn publish_pinned_host_manifest_observed(
+    pub fn publish_pinned_host_manifest_observed(
         &self,
         owner: &PackageGeneration,
         writer: &HostSpoolWriter<'_>,
@@ -724,7 +724,7 @@ impl Store {
     }
 
     /// Open the sole process reader's stdout destination under its writer pin.
-    pub(crate) fn open_pinned_host_stdout(&self, writer: &HostSpoolWriter<'_>) -> Result<fs::File> {
+    pub fn open_pinned_host_stdout(&self, writer: &HostSpoolWriter<'_>) -> Result<fs::File> {
         if !std::ptr::eq(self, writer.store) {
             return Err(reject("host output writer belongs to another store"));
         }
@@ -773,7 +773,7 @@ impl Store {
 
     /// The ordinary persistence path, observed at individual filesystem and
     /// transaction boundaries by crash tests. Observers never supply reply IO.
-    pub(crate) fn write_pinned_host_reply_observed(
+    pub fn write_pinned_host_reply_observed(
         &self,
         owner: &PackageGeneration,
         writer: &HostSpoolWriter<'_>,
@@ -841,7 +841,7 @@ impl Store {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn seal_host_spool_inner(
         &self,
         owner: &PackageGeneration,
@@ -852,7 +852,7 @@ impl Store {
         self.commit_host_spool_seal(owner, handle)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn publish_host_spool_manifest(
         &self,
         owner: &PackageGeneration,
@@ -992,8 +992,8 @@ impl Store {
             .collect())
     }
 
-    #[cfg(test)]
-    pub(crate) fn host_spool_has_recorded_identity(&self, handle: &str) -> Result<bool> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn host_spool_has_recorded_identity(&self, handle: &str) -> Result<bool> {
         Ok(!self.recorded_host_completions(handle)?.is_empty())
     }
 
@@ -1092,7 +1092,7 @@ impl Store {
 
     /// A lost response is recovered by its original reverse request ID;
     /// this never starts the process again or changes its execution result.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn host_spool_result(&self, package: &str, request_id: &str) -> Result<Option<Value>> {
         self.host_spool_result_for_owner(package, request_id, None)
     }
@@ -1277,7 +1277,7 @@ impl Store {
 
     /// Destructor cleanup can abandon temporary capture, never a seal.
     /// Explicit delivery acknowledgement/settlement uses release_host_spool.
-    pub(crate) fn abandon_unsealed_host_spool(&self, package: &str, handle: &str) -> Result<()> {
+    pub fn abandon_unsealed_host_spool(&self, package: &str, handle: &str) -> Result<()> {
         let lease = self.lease(handle)?;
         if self
             .host_spool_path(handle)?
@@ -1408,11 +1408,11 @@ impl Store {
                     let removed = if entry.file_type()?.is_dir() {
                         fs::remove_dir_all(entry.path())
                     } else {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         {
                             self.test_fs.unlink(&entry.path())
                         }
-                        #[cfg(not(test))]
+                        #[cfg(not(any(test, feature = "test-support")))]
                         {
                             fs::remove_file(entry.path())
                         }
@@ -1952,7 +1952,7 @@ mod tests {
                 Some((consumer, operation)),
             )
             .unwrap();
-        let original = include_bytes!("../../../static/favicon.png");
+        let original = include_bytes!("../../../../../static/favicon.png");
         store
             .write_pinned_host_reply(&owner(), &writer, original, b"nonempty diagnostic", 0)
             .unwrap();

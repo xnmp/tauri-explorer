@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 const CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_CACHED_ROOTS: usize = 4;
-pub(crate) const MAX_CACHED_LISTING_ENTRIES: usize = 100_000;
+pub const MAX_CACHED_LISTING_ENTRIES: usize = 100_000;
 const MAX_TRACKED_ROOTS: usize = 64;
 
 struct CompletedListing<T> {
@@ -31,21 +31,27 @@ impl<T> Default for CacheState<T> {
 
 /// A loaded listing and whether it covers the whole tree. A walk that hit an
 /// error is still returned to its caller but never cached (#1404).
-pub(crate) struct WalkedListing<T> {
-    pub(crate) entries: Vec<T>,
-    pub(crate) complete: bool,
+pub struct WalkedListing<T> {
+    pub entries: Vec<T>,
+    pub complete: bool,
 }
 
 /// Process-local store for completed recursive Quick Open listings.
 ///
 /// A listing is published only after its walk completes, so a later query can
 /// reuse it without confusing a cancelled partial walk for a complete tree.
-pub(crate) struct SearchEntryCache<T> {
+pub struct SearchEntryCache<T> {
     state: OnceLock<Mutex<CacheState<T>>>,
 }
 
+impl<T> Default for SearchEntryCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> SearchEntryCache<T> {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             state: OnceLock::new(),
         }
@@ -72,7 +78,7 @@ impl<T> SearchEntryCache<T> {
         revision
     }
 
-    pub(crate) fn completed(&self, root: &Path) -> Option<Arc<Vec<T>>> {
+    pub fn completed(&self, root: &Path) -> Option<Arc<Vec<T>>> {
         let mut state = self.state().lock().ok()?;
         state
             .listings
@@ -83,7 +89,7 @@ impl<T> SearchEntryCache<T> {
             .map(|listing| Arc::clone(&listing.entries))
     }
 
-    pub(crate) fn begin_load(&self, root: &Path) -> u64 {
+    pub fn begin_load(&self, root: &Path) -> u64 {
         let Ok(mut state) = self.state().lock() else {
             return 0;
         };
@@ -94,12 +100,7 @@ impl<T> SearchEntryCache<T> {
         Self::advance_revision(&mut state, root)
     }
 
-    pub(crate) fn publish_if_unchanged(
-        &self,
-        root: &Path,
-        entries: Arc<Vec<T>>,
-        load_revision: u64,
-    ) {
+    pub fn publish_if_unchanged(&self, root: &Path, entries: Arc<Vec<T>>, load_revision: u64) {
         if entries.len() > MAX_CACHED_LISTING_ENTRIES {
             return;
         }
@@ -135,7 +136,7 @@ impl<T> SearchEntryCache<T> {
     /// Advance one root's publication epoch without invalidating overlapping
     /// ancestor or descendant listings. Coverage lifecycle transitions use
     /// this; filesystem changes use `invalidate_for_change` below.
-    pub(crate) fn invalidate_root(&self, root: &Path) {
+    pub fn invalidate_root(&self, root: &Path) {
         let Ok(mut state) = self.state().lock() else {
             return;
         };
@@ -143,7 +144,7 @@ impl<T> SearchEntryCache<T> {
         state.listings.remove(root);
     }
 
-    pub(crate) fn invalidate_for_change(&self, changed_path: &Path) {
+    pub fn invalidate_for_change(&self, changed_path: &Path) {
         let Ok(mut state) = self.state().lock() else {
             return;
         };
@@ -162,8 +163,8 @@ impl<T> SearchEntryCache<T> {
             .retain(|root, _| !changed_path.starts_with(root) && !root.starts_with(changed_path));
     }
 
-    #[cfg(test)]
-    pub(crate) fn get_or_load<F>(&self, root: &Path, load: F) -> Arc<Vec<T>>
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn get_or_load<F>(&self, root: &Path, load: F) -> Arc<Vec<T>>
     where
         F: FnOnce() -> Vec<T>,
     {
@@ -175,7 +176,7 @@ impl<T> SearchEntryCache<T> {
 
     /// Reuse a completed listing, or load one and publish it only if the load
     /// was complete and no invalidation raced it.
-    pub(crate) fn get_or_load_listing<F>(&self, root: &Path, load: F) -> Arc<Vec<T>>
+    pub fn get_or_load_listing<F>(&self, root: &Path, load: F) -> Arc<Vec<T>>
     where
         F: FnOnce() -> WalkedListing<T>,
     {

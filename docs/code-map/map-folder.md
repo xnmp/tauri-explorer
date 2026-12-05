@@ -807,20 +807,16 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `main.rs` — binary entry (console-window guard).
 - `launch_args.rs` — `tauri-explorer [--new-tab] [PATH]` parsing shared by `main.rs` and the Linux single-instance handoff; flags in any position, unknown `--flags` ignored, `--` terminator (#1478).
 - `lib.rs` — app entry: builder, command registration, plugin setup. Grep here to find where a command is wired.
-- `error.rs` — unified command error type.
 - `config.rs` — JSON config file persistence; user theme listing (#1595).
 - `user_theme_protocol.rs` — `usertheme:` URI scheme (#1996): `/` is every `<config>/themes/*.css` in one sheet (not `@import`s: WebKit loads those without CORS, so discovery cannot read them), skipping files that leave a block/bracket/string/comment open; CORS-readable, `no-store`. Registered in `lib.rs`; named in the CSP `style-src`.
 - `config_watch.rs` — watches the config dir and emits `config-file-changed` for reloadable JSON / `themes/*.css` so external edits apply live (#599); `watched_config_name` is the allowlist. Symlink handover restores surviving descendant coverage after recursive ancestor retirement (#938, ADR 0004); Linux contracts live in `src-tauri/test_support/config_watch_nested_roots_test.rs`.
 - `search.rs` — fuzzy search (nucleo). Two-pass walk: fast pass, then build-output trees (`target`, `node_modules`, …) deferred + score-penalized (#393); WSL UNC roots delegate the walk to the distro's `find` (#414); complete walks feed the shared listing cache (#651). Walks run on a dedicated bounded rayon pool, and any walk error (other than an unreadable directory) marks the walk incomplete and uncacheable (#1404, `test_support/issue_1404_walk_pool_test.rs`).
-- `search_cache.rs` — bounded five-second cache of completed recursive Quick Open listings for watched roots; per-root invalidation revisions prevent an in-flight cold walk from republishing stale entries without discarding unrelated roots, and incomplete/cancelled walks are never published (#651).
-- `wsl.rs` — WSL UNC path parsing (`\\wsl.localhost\<distro>\…` → distro + Linux path), shared by terminal/search/git delegation.
 - `content_search.rs` — grep-across-files (ripgrep/grep crate).
 - `thumbnails.rs` — image/video thumbnail generation + cache; `with_decode_gate` clamps concurrent decodes to `cores/4` (2-8, override `TAURI_EXPLORER_DECODE_PERMITS`, 0=off) and lowers decode-thread priority to avoid starving the webview compositor; `diag` module logs slow (`>100ms`) requests + rolling aggregates (#593); disk-cache pruning by write count or bytes written. Hot.
 - `thumbnails/preview_rendition.rs` — `get_preview_image`: bounded header-only check, then a cached display-sized JPEG (4:4:4) / PNG (premultiplied downscale) rendition of large still rasters, ICC profile kept, in the thumbnail cache's `previews/` subdirectory with its own 300 MB budget (namespaced key, inflight lock, decode gate); small/animated/CMYK/GIF/AVIF/SVG/rotated non-JPEG stay originals. `allow_rendition_assets` (called first in `lib.rs` setup) adds that directory to the asset scope, which `$HOME/**/*` misses on Unix (leading-dot rule) (#1054).
 - `media_duration.rs` — `get_media_durations`: native MP4 `mvhd` / Matroska `Info/Duration` header parsing with bounded sibling scans, ffmpeg `Duration:` fallback via `thumbnails::ffmpeg_path` with a kill deadline and capped stderr; bounds per ADR 0028 (#995).
 - `memory_release.rs` — after a large listing reply is encoded (and once more at the next listing), returns glibc arenas' freed pages with `malloc_trim` on Linux/glibc; a no-op elsewhere (#1416).
 - `palette.rs` — dominant-color extraction for themes (#203).
-- `src-tauri/src/platform.rs` — host capabilities that shape recorded history: `TRASH_RESTORE_SUPPORTED` and the `TrashRestore` value passed to history admission (macOS has no trash restore).
 - `src-tauri/src/wallpaper/mod.rs` — set desktop wallpaper (mac/Linux/Windows); returns `WallpaperOutcome { notice }` describing a partial result; `macos_outcome` logs every macOS result and passes only the short notice to the UI (#1731).
 - `src-tauri/src/wallpaper/macos.rs` — macOS: store snapshot, NSWorkspace per `NSScreen` (objc2 on the main dispatch queue via `bounded::hand_off`: 10 s to start, 20 s grace once started; typed `ScreenResult`s), then on macOS 14+ wait for macOS's own save, return the wallpaper store to all-Spaces mode, atomic replace, WallpaperAgent reload (kickstart → killall under SIP, each command time-bounded) and post-reload verify with diagnostics; returns `Option<Partial { user, detail }>`; OS behind the injected `MacWallpaperOs` seam, flow serialised by a mutex (#1441, #1731).
 - `src-tauri/src/wallpaper/macos_store.rs` — pure, fail-safe logic for the private `com.apple.wallpaper/Store/Index.plist`: image URLs from `Files` (14/15) or the nested `Configuration` plist (26), detect macOS's fresh entry for the image, rewrite to all-Spaces mode (`AllSpacesAndDisplays` ← that entry, `Spaces`/`Displays` emptied), `coverage` (incl. macOS 26's reloaded per-Space form), `kept_everywhere` (reloaded form must keep every Space/display recorded before the rewrite), rewrite keeps per-Space `Idle`, bounded `describe` for logs (#1441, #1731).
@@ -829,7 +825,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `archive.rs` — zip compress/extract; both commands are admitted mutations (renderer owner, Linux recovery claim on the output, forward history position) whose blocking job is cancelled when its renderer retires.
 - `clipboard/` — OS clipboard commands, the ordered file-clipboard worker and per-platform backends; see the `src-tauri/src/clipboard/` section below.
 - `progress.rs` — byte-level progress + cooperative cancellation for streaming file ops.
-- `task_registry.rs` — cancellable background task registry.
 - `terminal.rs` — embedded terminal (PTY) backend (#139).
 - `terminal/input.rs` — per-terminal input sequencer: admits `terminal_write` in sequence-number order (early arrivals held, repeats ignored), holds 64 KiB of pre-start typeahead (an overflow discards all of it), and feeds one writer thread per PTY through a channel (#882).
 - `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
@@ -837,7 +832,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — typed async report relay command, full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.
 - `user_report_github.rs` — optional GitHub token for reports (#1455): keyring-backed write-only token commands and direct GitHub REST issue creation as the token's user, with definite/uncertain failure classification.
-- `process_ext.rs` — suppress console-window flash and own cancellable process trees; drain both pipes with optional output limits and continue cancellation after launcher exit.
 - `portal/parent_identifier.rs` — pure, bounded validation of X11 XIDs and Wayland exported handles.
 - `portal/parent.rs` — validates portal window identifiers and attaches GTK picker surfaces to native Wayland/X11 parents before mapping.
 - `shared_history/mod.rs`, `shared_history/model.rs`, `shared_history/store.rs` — async IPC, pure bounded history policy and cross-process SQLite transactions.
@@ -869,7 +863,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `warm_pool.rs` — native warm registry with label-scoped spawn reservations, bounded claims and committed activation.
 - `tab_transfer.rs` — atomic single-mutex cross-window tab transfer registry (`Pending -> Adopted` vs `Pending -> Cancelled`, TTL pruning) eliminating the timeout duplicate-tab race (#2007).
 - `files/pane_sessions.rs` — Tauri IPC adapter for per-pane `explorer_core::PaneModel` sessions, sub-8 KiB `Channel` delta pushes, raw `TEL1` range pulls, and anti-race open/rescan sequencing (#2007).
-- `wire_path.rs` — canonical wire text for native paths (#1592, ADR 0031): bijective encode/decode (invalid bytes ↔ U+EF00+byte), wire path algebra (`parent`/`file_name`/`join`), lossy display text and `refuse_escaped` for surfaces without phase-1 support. The only sanctioned native↔text conversion (`clippy.toml`). Tests: `test_support/wire_path_test.rs` (vectors + proptests), `test_support/wire_path_fs_test.rs` (real-filesystem regressions, mounted from `files/mod.rs`).
 - `gemini.rs` — shared helpers for shelling out to `gemini` CLI.
 - `ai_organize.rs` — AI destination suggestions via Gemini (#158).
 - `ai_rename.rs` — AI rename suggestions via Gemini (#145).
@@ -893,9 +886,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/file_history/plan.rs` — owned directional inverse requests and pre-execution refresh projection; preserves invalid leaves in their partial-execution position and derives move parents from recorded effect paths.
 - `file_history/execution.rs` — injected native inverse execution with ordered completed/opposite/remaining partitions.
 - `file_history/retention.rs` — complete history-entry budget for forward and inverse recovery; preserves unfinished work and a dependency-safe prefix of the opposite execution with explicit warnings.
-- `src-tauri/src/diagnostics.rs` — bounded, ordered completion diagnostics, independent of batch failures; lazy formatting stops at the output limit; bounded panic descriptions are shared by worker and replacement execution.
 - `webkit_renderer.rs` — Linux-only pure WebKitGTK renderer policy applied before GTK starts: NVIDIA proprietary → shared-memory DMABuf (composited) on WebKitGTK ≥2.44 or legacy disable vars below; other GPUs keep WebKit defaults; never overrides user `WEBKIT_*` vars; `TAURI_EXPLORER_WEBKIT_RENDERER` escape hatch; logs `Renderer(webkit)` (#1057).
-- `child_env.rs` — records the WebKitGTK renderer vars the app set itself (never user-set ones) and strips them (plus the restart marker) from child environments via `scrub_command`/`scrub_pty`/`scrub_names` at terminal, external-app and Linux trash launch seams (#1079).
 - `jsc_workaround.rs` — Linux-only pure JavaScriptCore policy applied before GTK starts: on the WebKitGTK 2.52 series sets `JSC_useDFGJIT=0` (WebContent GC aborts in `MarkedBlock::aboutToMarkSlow`, #1026) unless the user set it; logs `Renderer(jsc)`.
 - `renderer_owner.rs` — concrete-window resource identity and acknowledged sessions shared by directory/Git leases; nonblocking lifecycle retirement; `on_renderer_terminated`, the one renderer-loss path (log `Renderer(web-content-terminated)`, retire, recover) for the macOS hook and the Linux all-webview `termination_recovery` plugin (WebKitGTK reason; `terminated-by-api` is never reloaded).
 - `renderer_owner/termination.rs` — lazy acknowledged native renderer termination listeners; weak ownership, cancellation-safe installation and main-renderer-only WebView2 filtering.
@@ -904,9 +895,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch/service.rs` — dedicated worker owns window-scoped leases, shared observers, cancellation/reclamation, coalesced event flags, debounce/recovery deadlines and invalidation delivery retries.
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
 - `git_actions.rs` — mutating git actions for commit-graph tab (VSCode parity); returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
-- `git_common.rs` — shared git plumbing (used by git/git_log/git_actions), incl. `literal_repo_path`: the normalised repo-relative path check for SCM mutations, rejecting `.git` aliases everywhere (#1589); and `exact_case_index`, the index opened without `core.ignorecase` so mutations match paths exact-case.
 - `git_discard.rs` — `git_discard` core: validates and plans every path, then removes untracked ones (refusing any `.git` or ignored entry, #1615; Unix: through `files/contained_removal.rs`, #1618) before restoring tracked paths from HEAD with an exact-case index, all under `index.lock` (#1617) (unlinking a symlink first, #1604; refusing a non-empty directory in its place, #1606, or a file/symlink in a parent's place).
-- `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
 - `git_index_reset.rs` — `git_unstage` core: literal-path, exact-case index reset matching `git --literal-pathspecs reset` (only differing entries rewritten, skip-worktree kept, binary-searched index; #1589); `index_differs_from_tree` is discard's staged-change check.
 - `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055).
 - `http_timeouts.rs` — shared bounded `ureq` agent (10 s connect, 30 s overall) for the update manifest and GitHub PR lookups (#1827); the report relay keeps its own deliberate no-timeout policy.
@@ -1266,8 +1255,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/installed_plugins/lifecycle.rs` — declared state snapshots, preflight/commit/rollback journal and interrupted upgrade recovery.
 - `src-tauri/src/installed_plugins/provenance.rs` — optional recording facade and host-retained publisher leases for core edits/rename.
 - `src-tauri/src/file_picker.rs` — owned native open/save picker requests; replies are scoped to their creating window.
-- `src-tauri/src/process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
-- `src-tauri/src/process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
 - `src/lib/plugins/installed.ts` — load/remove installed contributions and synchronize package changes between windows.
 - `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
 - `src/test-support/lineage-provider.ts` — browser-test `entryLineage` provider over the mock filesystem: install, update (fires `changed`), optional load delay and `labels` (`e2e/lineage-peek.spec.ts`, `e2e/lineage-prompt-labels.spec.ts`).
@@ -1320,29 +1307,13 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/src/installed_plugins/service_graph.rs` — pure declared service dependency, enablement and pre-admission replacement compatibility validation.
 - `src-tauri/src/installed_plugins/service_graph_tests.rs` — service graph version, identity, optional dependency and cycle contracts.
 - `src-tauri/src/installed_plugins/service_host.rs` — host lifetime service store and legacy recovery compatibility.
-- `src-tauri/src/native_deadline.rs` — scoped monotonic native lock, queue and RPC budgets.
 - `src-tauri/src/native_file_drag/linux_html5.rs` — adopts WebKitGTK’s original HTML5 drag with shared, exact-source native signal and renderer retirement handling; never starts a competing GTK drag.
 - `src-tauri/src/native_file_drag/wayland_intent.rs` — GNOME Wayland per-gesture source keyboard channel; freezes the first post-grab focus modifier snapshot independently of GTK cache and OS actions.
 - `src-tauri/test_support/wayland_drag_intent_test.rs` — in-process Wayland compositor tests for late Ctrl, post-drop key changes, foreign connection/queue isolation and snapshot lifetime.
 - `src-tauri/src/native_file_drag.rs` — async OS drag start (rejects shortcut sources before export), synchronous platform-completion retirement, sequence-bearing provenance and per-window receiver snapshots emitted before frontend channel reordering.
 - `src-tauri/test_support/native_file_drag.rs` — native session ordering, completion-backlog interleavings, gesture-sequence admission, complete-set verification, successor retirement and later external same-path contracts.
-- `src-tauri/src/durable_dir.rs` — per-platform directory-entry durability barrier (Unix fsync, Windows writable directory-handle flush).
 - `src-tauri/src/process_supervisor.rs` — Unix parent-death process group anchor and bounded owned CLI output.
 - `src-tauri/src/recovery_actor.rs` — fixed-worker generation recovery ownership, queue limits and original deadlines.
-- `src-tauri/src/service_state/artifacts.rs` — captured inputs, reserved output stages, sealing, acquisition proof and retained artifact custody.
-- `src-tauri/src/service_state/host_spools.rs` — shared atomic sealed-sidecar completion commit and derived identity recovery, immutable recorded stdout/stderr custody and empty-stream repair, generation-scoped recovery, persistence checkpoints, writer pins and quota-visible collection.
-- `src-tauri/src/service_state/intents.rs` — immutable semantic admission identities and replay-conflict validation.
-- `src-tauri/src/service_state/job.rs` — durable host job presentation and snapshot wire records.
-- `src-tauri/src/service_state/job_store.rs` — transactional job revisions, acquired-output completion, participant-removal terminalization, quota-full delivery presentation, recovery and pruning.
-- `src-tauri/src/service_state/mod.rs` — service ledger module boundary.
-- `src-tauri/src/service_state/model.rs` — native package generations, artifact descriptors, admissions and quotas.
-- `src-tauri/src/service_state/receipt.rs` — pure automatic settlement policy and strict canonical provider receipt validation including bounded Codex diagnostics.
-- `src-tauri/src/service_state/receipts.rs` — durable monotonic receipt acceptance, shared session success witnesses, compatible preparation adoption grants, explicit participant removal, automatic dismissal and immutable execution evidence.
-- `src-tauri/src/service_state/request.rs` — credential-free image request semantics and input/option validation.
-- `src-tauri/src/service_state/rules.rs` — pure service ownership, phase, identity and quota rules.
-- `src-tauri/src/service_state/store.rs` — SQLite service ownership transactions, all-phase participant inventory, durable generation retirement, retention and execution claims.
-- `src-tauri/src/service_state/tests.rs` — private native ledger, custody, restart, corruption and commit-failure fixtures.
-- `src-tauri/src/service_state/test_fs.rs` — per-ledger filesystem fault and power-loss oracle for creation, partial writes, rename, and unlink; tracks entry and content durability separately.
 - `src/lib/api/mock-ai-presentation.ts` — mock command parity for native jobs and automatic AI settlement.
 - `src/lib/api/native-plugin-jobs.ts` — native job snapshots, events and immutable-key controls.
 - `src/lib/domain/ai-operations.ts` — native AI operation fixture metadata validation and action capabilities.
@@ -1372,3 +1343,44 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>`, packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
 - `vfs.rs` — `Vfs` trait, Linux `getdents64` + parallel `fstatat` `OsVfs` (portable fallback elsewhere), `ScanMode::{Full, LazyName}`, and deterministic `MemoryVfs`.
 - `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation, and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).
+
+
+## src-tauri/crates/explorer-platform/src/ — Tauri-free shared backend services (CI-guarded by `scripts/check-core-purity.mjs`, #2022). The Tauri crate re-exports each module at its old `crate::<name>` path; `test-support` feature exposes the cfg(test) fault hooks to app tests.
+
+- `lib.rs` — crate entry: `pub mod` for every moved service (`error`, `wire_path`, `process_ext`, `service_state`, `durable_dir`, `git_index_lock`, `search_cache`, ...).
+
+- `error.rs` — unified command error type.
+- `search_cache.rs` — bounded five-second cache of completed recursive Quick Open listings for watched roots; per-root invalidation revisions prevent an in-flight cold walk from republishing stale entries without discarding unrelated roots, and incomplete/cancelled walks are never published (#651).
+- `wsl.rs` — WSL UNC path parsing (`\\wsl.localhost\<distro>\…` → distro + Linux path), shared by terminal/search/git delegation.
+- `platform.rs` — host capabilities that shape recorded history: `TRASH_RESTORE_SUPPORTED` and the `TrashRestore` value passed to history admission (macOS has no trash restore).
+- `task_registry.rs` — cancellable background task registry.
+- `process_ext.rs` — suppress console-window flash and own cancellable process trees; drain both pipes with optional output limits and continue cancellation after launcher exit.
+- `wire_path.rs` — canonical wire text for native paths (#1592, ADR 0031): bijective encode/decode (invalid bytes ↔ U+EF00+byte), wire path algebra (`parent`/`file_name`/`join`), lossy display text and `refuse_escaped` for surfaces without phase-1 support. The only sanctioned native↔text conversion (`clippy.toml`). Tests: `test_support/wire_path_test.rs` (vectors + proptests), `test_support/wire_path_fs_test.rs` (real-filesystem regressions, mounted from `files/mod.rs`).
+- `diagnostics.rs` — bounded, ordered completion diagnostics, independent of batch failures; lazy formatting stops at the output limit; bounded panic descriptions are shared by worker and replacement execution.
+- `child_env.rs` — records the WebKitGTK renderer vars the app set itself (never user-set ones) and strips them (plus the restart marker) from child environments via `scrub_command`/`scrub_pty`/`scrub_names` at terminal, external-app and Linux trash launch seams (#1079).
+- `git_common.rs` — shared git plumbing (used by git/git_log/git_actions), incl. `literal_repo_path`: the normalised repo-relative path check for SCM mutations, rejecting `.git` aliases everywhere (#1589); and `exact_case_index`, the index opened without `core.ignorecase` so mutations match paths exact-case.
+- `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
+- `process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
+- `process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
+- `native_deadline.rs` — scoped monotonic native lock, queue and RPC budgets.
+- `durable_dir.rs` — per-platform directory-entry durability barrier (Unix fsync, Windows writable directory-handle flush).
+- `service_state/artifacts.rs` — captured inputs, reserved output stages, sealing, acquisition proof and retained artifact custody.
+- `service_state/host_spools.rs` — shared atomic sealed-sidecar completion commit and derived identity recovery, immutable recorded stdout/stderr custody and empty-stream repair, generation-scoped recovery, persistence checkpoints, writer pins and quota-visible collection.
+- `service_state/intents.rs` — immutable semantic admission identities and replay-conflict validation.
+- `service_state/job.rs` — durable host job presentation and snapshot wire records.
+- `service_state/job_store.rs` — transactional job revisions, acquired-output completion, participant-removal terminalization, quota-full delivery presentation, recovery and pruning.
+- `service_state/mod.rs` — service ledger module boundary.
+- `service_state/model.rs` — native package generations, artifact descriptors, admissions and quotas.
+- `service_state/receipt.rs` — pure automatic settlement policy and strict canonical provider receipt validation including bounded Codex diagnostics.
+- `service_state/receipts.rs` — durable monotonic receipt acceptance, shared session success witnesses, compatible preparation adoption grants, explicit participant removal, automatic dismissal and immutable execution evidence.
+- `service_state/request.rs` — credential-free image request semantics and input/option validation.
+- `service_state/rules.rs` — pure service ownership, phase, identity and quota rules.
+- `service_state/store.rs` — SQLite service ownership transactions, all-phase participant inventory, durable generation retirement, retention and execution claims.
+- `service_state/tests.rs` — private native ledger, custody, restart, corruption and commit-failure fixtures.
+- `service_state/test_fs.rs` — per-ledger filesystem fault and power-loss oracle for creation, partial writes, rename, and unlink; tracks entry and content durability separately.
+- `src-tauri/test_support/wire_path_listing_test.rs` — reserved-Unicode listing + rename regression (#1592) using the production listing and mutation; split from the wire-path codec tests in `explorer-platform`.
+
+## src-tauri/crates/explorer-platform/test_support/ — unit-test bodies included by `#[path]` from the platform crate
+- `diagnostics.rs` — bounded ordered completion-diagnostics contracts for `diagnostics.rs`.
+- `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
+- `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).

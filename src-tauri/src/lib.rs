@@ -9,15 +9,15 @@ pub(crate) mod ai;
 mod ai_organize;
 mod ai_rename;
 mod archive;
-mod child_env;
+pub(crate) use explorer_platform::child_env;
 mod clipboard;
 mod config;
 pub mod config_watch;
 mod content_search;
 mod crash_report;
-mod diagnostics;
+pub(crate) use explorer_platform::diagnostics;
 mod diagnostics_cli;
-pub mod error;
+pub use explorer_platform::error;
 mod fal;
 mod file_history;
 mod file_mutation;
@@ -32,7 +32,7 @@ mod shared_history;
 mod tab_transfer;
 // pub: criterion benches (src-tauri/benches/) call into
 // files::dir_listing::{scan_directory_parallel, sort_entries} directly.
-mod durable_dir;
+pub(crate) use explorer_platform::durable_dir;
 mod environment;
 pub mod files;
 mod gemini;
@@ -40,9 +40,9 @@ pub mod git;
 pub mod git_actions;
 mod git_avatar;
 pub mod git_branch_status;
-mod git_common;
+pub(crate) use explorer_platform::git_common;
 mod git_discard;
-mod git_index_lock;
+pub(crate) use explorer_platform::git_index_lock;
 mod git_index_reset;
 pub mod git_log;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
@@ -57,7 +57,7 @@ mod installed_plugins;
 #[cfg(target_os = "linux")]
 mod jsc_workaround;
 pub mod launch_args;
-mod native_deadline;
+pub(crate) use explorer_platform::native_deadline;
 mod native_file_drag;
 #[cfg(unix)]
 mod process_supervisor;
@@ -99,17 +99,17 @@ mod media_duration;
 mod memory_release;
 mod nano_banana;
 mod palette;
-mod platform;
+pub(crate) use explorer_platform::platform;
 mod plugin_job;
 #[cfg(target_os = "linux")]
 mod portal;
-mod process_ext;
+pub(crate) use explorer_platform::process_ext;
 mod progress;
 mod renderer_owner;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/renderer_recovery.rs"]
 mod renderer_recovery;
-mod service_state;
+pub(crate) use explorer_platform::service_state;
 mod update_check;
 mod upscale;
 mod user_report;
@@ -126,14 +126,14 @@ mod portal {
     }
 }
 mod search;
-mod search_cache;
+pub(crate) use explorer_platform::search_cache;
 pub mod system;
-pub mod task_registry;
+pub use explorer_platform::task_registry;
 mod terminal;
 mod thumbnails;
 mod wallpaper;
 mod warm_pool;
-mod wire_path;
+pub(crate) use explorer_platform::wire_path;
 
 #[cfg(all(target_os = "windows", feature = "e2e-webview2-attach"))]
 fn e2e_webview2_browser_args() -> String {
@@ -152,7 +152,7 @@ fn e2e_webview2_browser_args() -> String {
     )
 }
 pub mod translucency;
-mod wsl;
+pub(crate) use explorer_platform::wsl;
 
 use system::{
     get_log_dir, log_startup_progress, log_startup_timing, open_recycle_bin, set_window_theme,

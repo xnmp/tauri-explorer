@@ -21,7 +21,7 @@ struct Start {
 fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
-pub(crate) fn semantic(value: &Value) -> Result<String, AppError> {
+pub fn semantic(value: &Value) -> Result<String, AppError> {
     let reject = || AppError::Other("Invalid image start request".into());
     let request: Start = serde_json::from_value(value.clone()).map_err(|_| reject())?;
     let valid_id = !request.operation_id.is_empty()

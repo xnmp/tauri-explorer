@@ -61,7 +61,7 @@ fn original_output_bytes(path: &Path) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-pub(crate) struct OutputRecoveryGuard<'a> {
+pub struct OutputRecoveryGuard<'a> {
     store: &'a Store,
     key: (String, String),
 }
@@ -98,7 +98,7 @@ impl Store {
         op: &str,
         handle: &str,
     ) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             let pause = self.pause_output_reservation.lock().unwrap().take();
             if let Some((entered, resume)) = pause {
@@ -392,7 +392,7 @@ fn sync_directory(path: &Path) -> Result<()> {
 /// and exec) still has a duplicate descriptor, which made a following seal,
 /// read or collection fail with "artifact IO is already owned".
 /// A forked child's copy never unlocks the still-live parent's lease.
-pub(crate) struct ArtifactLease<'a> {
+pub struct ArtifactLease<'a> {
     file: File,
     pid: u32,
     collection: Option<(&'a Store, String)>,
@@ -667,7 +667,7 @@ impl Store {
                     .mode(0o600)
                     .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.before_mutation(&pending);
             let mut temp = options
                 .open(&pending)
@@ -683,27 +683,27 @@ impl Store {
             temp.set_len(0)
                 .map_err(|_| reject("artifact truncate failed"))?;
             self.checkpoint("seal-pending-truncated")?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 temp.write_all(&bytes[..bytes.len() / 2])?;
                 self.checkpoint("seal-pending-partial")?;
                 temp.write_all(&bytes[bytes.len() / 2..])?;
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             temp.write_all(bytes)?;
             self.checkpoint("seal-pending-full")?;
             temp.sync_all()
                 .map_err(|_| reject("artifact write/sync failed"))?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.file_synced(&pending);
             self.checkpoint("seal-file-sync")?;
             // Hard-link publication refuses an existing destination and
             // consumes no second allocation of the sealed bytes.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.before_mutation(&target);
             fs::hard_link(&pending, &target)
                 .map_err(|_| reject("immutable artifact publication failed"))?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.file_synced(&target);
             self.checkpoint("seal-published")?;
         }
@@ -856,7 +856,7 @@ impl Store {
     /// Preserve the source until publication and directory sync succeed.
     fn sync_original_copy(&self, path: &Path) -> Result<()> {
         let file = open_regular(path)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self
             .fail_next_original_sync
             .swap(false, std::sync::atomic::Ordering::Relaxed)
@@ -1114,7 +1114,7 @@ impl Store {
                 use std::os::unix::fs::OpenOptionsExt;
                 o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.before_mutation(&path);
             let file = o
                 .open(&path)
@@ -1122,7 +1122,7 @@ impl Store {
             self.checkpoint("stage-created")?;
             file.sync_all()
                 .map_err(|_| reject("output stage sync failed"))?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.test_fs.file_synced(&path);
             self.checkpoint("stage-file-sync")?;
             self.sync_artifact_directory(path.parent().unwrap())?;
@@ -1374,16 +1374,16 @@ impl Store {
             return Err(reject("consumer copy does not match the sealed output"));
         }
         sync_verified(&file, &physical).map_err(|_| reject("consumer evidence sync failed"))?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.test_fs.file_synced(&physical);
         self.checkpoint("acquisition-file-sync")?;
         #[cfg(unix)]
         for (path, directory) in evidence_parents.into_iter().rev() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if self.fail_evidence_sync_at.lock().unwrap().as_ref() == Some(&path) {
                 return Err(reject("injected consumer ancestor directory sync failure"));
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let _ = path;
             directory
                 .sync_all()
@@ -1522,19 +1522,19 @@ impl Store {
     }
 
     fn unlink_artifact_file(&self, path: &Path) -> std::io::Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.test_fs.unlink(path)
         }
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         {
             fs::remove_file(path)
         }
     }
     fn sync_artifact_directory(&self, path: &Path) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let result = self.test_fs.sync(path);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let result = crate::durable_dir::sync(path);
         result.map_err(|_| reject("artifact directory sync failed"))
     }

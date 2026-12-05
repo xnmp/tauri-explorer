@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 thread_local! {static DEADLINE:Cell<Option<Instant>>=const{Cell::new(None)};}
-pub(crate) fn current() -> Option<Instant> {
+pub fn current() -> Option<Instant> {
     DEADLINE.get()
 }
 fn expired() -> AppError {
@@ -17,20 +17,20 @@ fn expired() -> AppError {
         message: "Native recovery budget elapsed; original operation evidence is retained".into(),
     }
 }
-pub(crate) fn check() -> Result<(), AppError> {
+pub fn check() -> Result<(), AppError> {
     if current().is_some_and(|until| Instant::now() >= until) {
         Err(expired())
     } else {
         Ok(())
     }
 }
-pub(crate) fn remaining(cap: Duration) -> Result<Duration, AppError> {
+pub fn remaining(cap: Duration) -> Result<Duration, AppError> {
     check()?;
     Ok(current()
         .map(|until| until.saturating_duration_since(Instant::now()).min(cap))
         .unwrap_or(cap))
 }
-pub(crate) fn scoped<T>(until: Instant, work: impl FnOnce() -> T) -> T {
+pub fn scoped<T>(until: Instant, work: impl FnOnce() -> T) -> T {
     struct Restore(Option<Instant>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -42,10 +42,7 @@ pub(crate) fn scoped<T>(until: Instant, work: impl FnOnce() -> T) -> T {
     DEADLINE.set(Some(old.map_or(until, |old| old.min(until))));
     work()
 }
-pub(crate) fn lock<'a, T>(
-    mutex: &'a Mutex<T>,
-    message: &str,
-) -> Result<MutexGuard<'a, T>, AppError> {
+pub fn lock<'a, T>(mutex: &'a Mutex<T>, message: &str) -> Result<MutexGuard<'a, T>, AppError> {
     if current().is_none() {
         return mutex.lock().map_err(|_| AppError::Other(message.into()));
     }
@@ -60,10 +57,7 @@ pub(crate) fn lock<'a, T>(
         }
     }
 }
-pub(crate) fn read<'a, T>(
-    lock: &'a RwLock<T>,
-    message: &str,
-) -> Result<RwLockReadGuard<'a, T>, AppError> {
+pub fn read<'a, T>(lock: &'a RwLock<T>, message: &str) -> Result<RwLockReadGuard<'a, T>, AppError> {
     if current().is_none() {
         return lock.read().map_err(|_| AppError::Other(message.into()));
     }

@@ -17,7 +17,7 @@ use std::os::fd::AsRawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 
-pub(crate) trait OutputPipe: Read + Send + 'static {
+pub trait OutputPipe: Read + Send + 'static {
     fn configure(&self) -> io::Result<()>;
     /// Returns queued bytes, or zero for an empty/closed pipe. The pipe's only
     /// reader consumes no more than this snapshot once retirement is observed.
@@ -104,7 +104,7 @@ impl<T: Read + AsRawHandle + Send + 'static> OutputPipe for T {
     }
 }
 
-pub(crate) fn spawn_streaming(
+pub fn spawn_streaming(
     mut pipe: impl OutputPipe,
     limit: usize,
     overflow: Arc<AtomicBool>,
@@ -118,7 +118,7 @@ pub(crate) fn spawn_streaming(
 }
 
 /// Diagnostics are bounded independently of stdout and never cancel a child.
-pub(crate) fn spawn_diagnostics(
+pub fn spawn_diagnostics(
     mut pipe: impl OutputPipe,
     limit: usize,
     retire: Arc<AtomicBool>,
@@ -177,14 +177,14 @@ impl Diagnostics {
 
 /// Output workers are always joined. Retirement makes every read finite even
 /// when a descendant escaped the process group and retained a pipe handle.
-pub(crate) struct Readers {
+pub struct Readers {
     retire: Arc<AtomicBool>,
     stdout: Option<JoinHandle<io::Result<Vec<u8>>>>,
     stderr: Option<JoinHandle<io::Result<Vec<u8>>>>,
 }
 
 impl Readers {
-    pub(crate) fn new_streaming(
+    pub fn new_streaming(
         stdout: impl OutputPipe,
         stderr: impl OutputPipe,
         limits: (usize, usize),
@@ -208,17 +208,17 @@ impl Readers {
         Ok(readers)
     }
 
-    pub(crate) fn retire(&self) {
+    pub fn retire(&self) {
         self.retire.store(true, Ordering::Release);
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    pub fn is_finished(&self) -> bool {
         [&self.stdout, &self.stderr]
             .iter()
             .all(|reader| reader.as_ref().is_none_or(JoinHandle::is_finished))
     }
 
-    pub(crate) fn finish(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    pub fn finish(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
         self.retire();
         // Join both before propagating an error, so no worker outlives cleanup.
         let stdout = join(self.stdout.take().expect("stdout reader"));

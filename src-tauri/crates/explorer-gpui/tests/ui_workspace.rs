@@ -391,6 +391,51 @@ fn new_folder_and_new_file_shortcuts_create_on_enter(cx: &mut TestAppContext) {
     assert!(fx.root.join("todo.md").is_file());
 }
 
+/// Rename and create touch the disk on the background executor, never in
+/// the key handler: on a stalled network mount the UI thread must stay
+/// free (A:098, `bf6f667d0`). The press returns before the disk changes;
+/// the executor then completes it.
+#[gpui_kit::test]
+fn rename_and_create_run_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "the key handler did not rename on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("renamed.txt").exists());
+    assert_eq!(selected(cx, &fx), ["renamed.txt"]);
+
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "made");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert!(
+        !fx.root.join("made").exists(),
+        "the key handler did not create on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("made").is_dir());
+    assert_eq!(selected(cx, &fx), ["made"]);
+
+    // A failure arrives later too, and keeps the editor open with the error.
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "alpha");
+    press(cx, &fx, "enter");
+    let err = pane(cx, &fx, |st| {
+        st.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+    });
+    assert!(
+        err.is_some_and(|e| e.contains("already exists")),
+        "an existing name reports in the editor"
+    );
+}
+
 #[gpui_kit::test]
 fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
     let fx = fixture(cx);

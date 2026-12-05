@@ -195,6 +195,8 @@ pub struct PaneView {
     edit_input: Option<(Entity<InputState>, Subscription)>,
     pending_select: Vec<String>,
     load_task: Option<Task<()>>,
+    /// The rename or create running off the UI thread.
+    commit_task: Option<Task<()>>,
     _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
@@ -214,6 +216,23 @@ impl EventEmitter<PaneEvent> for PaneView {}
 impl Focusable for PaneView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// A validated inline-edit commit, run on the background executor.
+enum EditCommit {
+    Rename(PathBuf, String),
+    CreateDir(PathBuf, String),
+    CreateFile(PathBuf, String),
+}
+
+impl EditCommit {
+    fn run(self) -> Result<PathBuf, String> {
+        match self {
+            EditCommit::Rename(path, name) => fs_ops::rename(&path, &name),
+            EditCommit::CreateDir(dir, name) => fs_ops::create_dir(&dir, &name),
+            EditCommit::CreateFile(dir, name) => fs_ops::create_file(&dir, &name),
+        }
     }
 }
 
@@ -239,6 +258,7 @@ impl PaneView {
             edit_input: None,
             pending_select: Vec::new(),
             load_task: None,
+            commit_task: None,
             _watch: None,
             git: git::PaneGit::default(),
             pointer_on_row: false,
@@ -828,48 +848,89 @@ impl PaneView {
         }
     }
 
+    /// Validates the draft here and runs the rename or create on the
+    /// background executor: even a one-entry `rename(2)` can block for
+    /// seconds on a stalled network mount (A:098). The editor stays open
+    /// until the result lands; a second Enter meanwhile is ignored.
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.commit_task.is_some() {
+            return;
+        }
+        let Some(edit) = self.state.edit.clone() else {
+            return;
+        };
         let draft = self.draft(cx);
         let dir = native(self.state.path());
-        let outcome = match self.state.edit.clone() {
-            None => return,
-            Some(InlineEdit::Rename { path, original, .. }) => {
-                match naming::check_rename(&original, &draft) {
+        let op: Result<Option<EditCommit>, String> = match &edit {
+            InlineEdit::Rename { path, original, .. } => {
+                match naming::check_rename(original, &draft) {
                     RenameCheck::Unchanged => Ok(None),
                     RenameCheck::Invalid(msg) => Err(msg),
-                    RenameCheck::Commit(name) => fs_ops::rename(&native(&path), &name).map(Some),
+                    RenameCheck::Commit(name) => Ok(Some(EditCommit::Rename(native(path), name))),
                 }
             }
-            Some(InlineEdit::Create { is_dir, .. }) => {
-                let name = draft.trim();
+            InlineEdit::Create { is_dir, .. } => {
+                let name = draft.trim().to_string();
                 if name.is_empty() {
                     Ok(None)
-                } else if is_dir {
-                    fs_ops::create_dir(&dir, name).map(Some)
+                } else if *is_dir {
+                    Ok(Some(EditCommit::CreateDir(dir, name)))
                 } else {
-                    fs_ops::create_file(&dir, name).map(Some)
+                    Ok(Some(EditCommit::CreateFile(dir, name)))
                 }
             }
         };
-        match outcome {
-            Ok(created) => {
-                self.cancel_edit();
-                if let Some(path) = created {
-                    let path = wire::to_wire(&path);
-                    self.state.selection.select_only(path.clone());
-                    self.pending_select = vec![path];
-                    self.refresh(cx);
-                }
-                self.focus.focus(window, cx);
+        match op {
+            Ok(Some(op)) => {
+                let task = cx.background_executor().spawn(async move { op.run() });
+                let listed_dir = self.state.path().to_string();
+                self.commit_task = Some(cx.spawn_in(window, async move |this, cx| {
+                    let outcome = task.await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.commit_task = None;
+                        // Navigation or Escape may have closed this edit while
+                        // the disk worked; the result then only refreshes.
+                        let current = this.state.edit.as_ref() == Some(&edit);
+                        let here = this.state.path() == listed_dir;
+                        match outcome {
+                            Ok(path) if current => this.finish_edit(Some(path), window, cx),
+                            Ok(_) if here => this.refresh(cx),
+                            Err(message) if current => this.fail_edit(message, window, cx),
+                            _ => {}
+                        }
+                    })
+                    .ok();
+                }));
             }
-            Err(message) => {
-                if let Some(edit) = &mut self.state.edit {
-                    edit.set_error(Some(message));
-                }
-                if let Some((input, _)) = &self.edit_input {
-                    input.update(cx, |st, cx| st.focus(window, cx));
-                }
-            }
+            Ok(None) => self.finish_edit(None, window, cx),
+            Err(message) => self.fail_edit(message, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn finish_edit(
+        &mut self,
+        created: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_edit();
+        if let Some(path) = created {
+            let path = wire::to_wire(&path);
+            self.state.selection.select_only(path.clone());
+            self.pending_select = vec![path];
+            self.refresh(cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn fail_edit(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = &mut self.state.edit {
+            edit.set_error(Some(message));
+        }
+        if let Some((input, _)) = &self.edit_input {
+            input.update(cx, |st, cx| st.focus(window, cx));
         }
         cx.notify();
     }

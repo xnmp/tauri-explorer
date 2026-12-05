@@ -9,10 +9,19 @@ license = "MIT"
 doctest = false
 
 [features]
+default = ["native-codecs"]
+# Thumbnails and crop encoding (`thumbnails`, `image_crop`) with the native
+# libjpeg-turbo and AVIF codecs. Both are C libraries built with CMake, so a
+# cross-check without a target C toolchain disables default features.
+native-codecs = ["dep:turbojpeg", "dep:explorer-avif"]
 # Exposes the fault-injection and filesystem-oracle hooks that are `cfg(test)`
 # here to the Tauri crate's own tests (a dependency's `cfg(test)` is never set).
 # Dev-dependency only; release builds never enable it.
 test-support = []
+# Native E2E hooks (#884), forwarded from the app's `e2e-hooks` feature, which
+# stays the single Rust gate: the clipboard worker can hold a publication on a
+# fixture's hidden sidecar. Release builds never enable it.
+e2e-hooks = []
 
 [dependencies]
 explorer-core = { path = "../explorer-core" }
@@ -41,6 +50,29 @@ trash = "5"
 opener = "0.8"
 # recently-used.xbel URI decoding (os_recent).
 percent-encoding = "2.3"
+# Quick Open (search): parallel walk and fuzzy ranking.
+nucleo-matcher = "0.3"
+jwalk = "0.9"
+# Content search (content_search): the ripgrep library stack.
+grep-regex = "0.1"
+grep-searcher = "0.1"
+grep-matcher = "0.1"
+ignore = "0.4"
+regex = "1"
+num_cpus = "1"
+# Thumbnails and crop encoding (thumbnails, image_crop).
+icns = "0.5"
+explorer-avif = { path = "../../vendor/explorer-avif", optional = true }
+gif = "0.14"
+png = "0.18"
+turbojpeg = { version = "1", features = ["image"], optional = true }
+lru = "0.18"
+# SVG crop (image_crop/svg_crop.rs); also recently-used.xbel on Linux (os_recent).
+quick-xml = "0.42"
+# File clipboard owner on X11 and file reads on macOS (clipboard/).
+clipboard-rs = "0.3.5"
+# ZIP preview listing (archive).
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd", "lzma"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
@@ -50,8 +82,35 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 gio = "0.22"
 # GDesktopAppInfo moved out of gio in gtk-rs 0.22.
 gio-unix = "0.22"
-# recently-used.xbel (os_recent).
-quick-xml = "0.42"
+# X11 clipboard selection owner identity (clipboard/linux/x11.rs).
+x11rb = "0.14"
+
+# The Wayland Cut owner: a data-control clipboard source that also offers a
+# private per-write token, so Cut ownership is proven by identity, not by
+# matching bytes (clipboard/linux/data_control.rs, #927). Pure-Rust backend.
+# Gated like `clipboard::linux`, which serves every non-Windows, non-macOS OS.
+[target.'cfg(all(not(windows), not(target_os = "macos")))'.dependencies]
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+# An in-process test compositor for that owner.
+[target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]
+wayland-server = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["server"] }
+
+# NSPasteboard change count and a private token type prove Cut ownership
+# (clipboard/macos.rs, #877). NSScreen/NSWorkspace/NSError/NSDictionary: the
+# per-display desktop image for Set as Wallpaper (wallpaper/macos.rs, #1731),
+# on the main dispatch queue.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSPasteboard", "NSPasteboardItem", "NSScreen", "NSWorkspace"] }
+dispatch2 = "0.3"
+# The private Sonoma+ wallpaper store (wallpaper/macos_store.rs, #1441).
+plist = "1.8"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
@@ -61,6 +120,9 @@ windows-core = "0.62.2"
 windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# The macOS wallpaper store transform (wallpaper/macos_store.rs, #1441) is
+# unit-tested on every host; production only links it on macOS.
+plist = "1.8"
 tokio = { version = "1", features = ["macros", "time"] }
 proptest = "1.11"
 tempfile = "3"

@@ -9,7 +9,10 @@
 // (clippy.toml, #1592) is enforced on production code by the non-test build.
 #![cfg_attr(any(test, feature = "test-support"), allow(clippy::disallowed_methods))]
 
+pub mod archive;
 pub mod child_env;
+pub mod clipboard;
+pub mod content_search;
 pub mod diagnostics;
 pub mod durable_dir;
 pub mod error;
@@ -23,12 +26,22 @@ pub mod git_history;
 pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_scm;
+// Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
+// with CMake); `native-codecs` is a default feature so only a host without a
+// C toolchain for the target (cross-checks) leaves them out.
+#[cfg(feature = "native-codecs")]
+pub mod image_crop;
+pub mod media_magic;
 pub mod native_deadline;
 pub mod os_recent;
 pub mod platform;
 pub mod process_ext;
+pub mod search;
 pub mod search_cache;
 pub mod service_state;
 pub mod task_registry;
+#[cfg(feature = "native-codecs")]
+pub mod thumbnails;
+pub mod wallpaper;
 pub mod wire_path;
 pub mod wsl;

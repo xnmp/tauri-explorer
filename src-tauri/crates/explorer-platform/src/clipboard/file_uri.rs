@@ -2,7 +2,7 @@
 //! (`text/uri-list`, `x-special/gnome-copied-files`).
 
 /// Parse `file://` URIs into filesystem paths.
-pub(super) fn parse_file_uris(text: &str) -> Vec<String> {
+pub fn parse_file_uris(text: &str) -> Vec<String> {
     text.lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
@@ -49,7 +49,7 @@ fn percent_decode(input: &str) -> String {
 
 /// Percent-encode the native bytes of a wire path for a `file://` URI. The
 /// coordinator admits only canonical spellings, so decoding cannot fail.
-fn percent_encode_path(path: &str) -> String {
+pub fn percent_encode_path(path: &str) -> String {
     let bytes =
         crate::wire_path::decode_bytes(path).unwrap_or(std::borrow::Cow::Borrowed(path.as_bytes()));
     let mut result = String::with_capacity(bytes.len() * 2);
@@ -69,7 +69,7 @@ fn percent_encode_path(path: &str) -> String {
 }
 
 /// Build file URIs from paths.
-pub(super) fn paths_to_uris(paths: &[String]) -> Vec<String> {
+pub fn paths_to_uris(paths: &[String]) -> Vec<String> {
     paths
         .iter()
         .map(|p| format!("file://{}", percent_encode_path(p)))
@@ -78,7 +78,7 @@ pub(super) fn paths_to_uris(paths: &[String]) -> Vec<String> {
 
 /// Paths from an `x-special/gnome-copied-files` payload, whose first line is
 /// the `copy`/`cut` verb and the rest are URIs.
-pub(super) fn parse_gnome_copied_files(text: &str) -> Vec<String> {
+pub fn parse_gnome_copied_files(text: &str) -> Vec<String> {
     let uris = text.lines().skip(1).collect::<Vec<_>>().join("\n");
     parse_file_uris(&uris)
 }
@@ -86,7 +86,7 @@ pub(super) fn parse_gnome_copied_files(text: &str) -> Vec<String> {
 /// An `x-special/gnome-copied-files` payload for `uris`. Every mirror is
 /// advertised as `copy`: only the app's own paste may consume its Cut, so an
 /// external file manager must never move files the app has cut.
-pub(super) fn gnome_copied_files(uris: &[String]) -> String {
+pub fn gnome_copied_files(uris: &[String]) -> String {
     format!("copy\n{}", uris.join("\n"))
 }
 
@@ -102,42 +102,6 @@ mod tests {
         let uris = paths_to_uris(std::slice::from_ref(&wire));
         assert_eq!(uris, ["file:///tmp/bad%FF.txt"]);
         assert_eq!(parse_file_uris(&uris[0]), [wire]);
-    }
-
-    /// #1592: a listed non-UTF-8 name exports its exact byte as `%FF`, and
-    /// importing that URI yields the listed wire path, which opens the file.
-    // APFS rejects invalid UTF-8 filenames before the operation can run.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_listed_raw_name_round_trips_through_file_uris_exactly() {
-        use std::os::unix::ffi::OsStrExt;
-        let root = tempfile::tempdir().unwrap();
-        let native = root
-            .path()
-            .join(std::ffi::OsStr::from_bytes(b"bad\xff.txt"));
-        std::fs::write(&native, b"raw bytes").unwrap();
-        std::fs::write(root.path().join("bad\u{FFFD}.txt"), b"bystander").unwrap();
-        let root_wire = crate::wire_path::encode_path(root.path()).into_owned();
-        let listing = tauri::async_runtime::block_on(crate::files::dir_listing::read_directory(
-            root_wire.clone(),
-        ))
-        .unwrap();
-        let mut listed: Vec<String> = listing.entries.iter().map(|e| e.path.clone()).collect();
-        listed.sort();
-        let uris = paths_to_uris(&listed);
-        let root_uri = format!("file://{}", percent_encode_path(&root_wire));
-        assert_eq!(
-            uris,
-            vec![
-                format!("{root_uri}/bad%FF.txt"),
-                format!("{root_uri}/bad%EF%BF%BD.txt"),
-            ]
-        );
-        assert_eq!(parse_file_uris(&uris.join("\n")), listed);
-        assert_eq!(parse_gnome_copied_files(&gnome_copied_files(&uris)), listed);
-        let imported = parse_file_uris(&uris[0]);
-        let opened = crate::wire_path::decode(&imported[0]).unwrap();
-        assert_eq!(std::fs::read(opened).unwrap(), b"raw bytes");
     }
 
     #[test]

@@ -1,127 +1,22 @@
-//! Persisted user state: settings, bookmarks and frecency history.
+//! Persisted user state: bookmarks, frecency history and keybinding
+//! overrides.
 //!
 //! The WebView shell keeps these in `localStorage`, which a native process
 //! cannot read; this shell persists the same shapes as JSON under the user
-//! config directory (`tauri-explorer/gpui-state.json`). Sharing one store
-//! between both shells is a D6 item in the parity ledger.
+//! config directory (`tauri-explorer/gpui-state.json`). Settings are not
+//! here: both shells share `settings.json` (`model/settings_file.rs`); an
+//! old file's `settings` object only seeds a missing `settings.json`.
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::domain::navigation::ViewMode;
+use crate::domain::keybindings::Overrides;
 use crate::domain::paths;
-use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 
 pub const MAX_FRECENCY_ENTRIES: usize = 200;
 pub const MAX_ACCESSES_PER_ENTRY: usize = 10;
 const MS_PER_HOUR: f64 = 3_600_000.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeMode {
-    #[default]
-    Light,
-    Dark,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Settings {
-    pub show_hidden: bool,
-    pub confirm_delete: bool,
-    pub view_mode: String,
-    pub show_sidebar: bool,
-    pub show_address_bar: bool,
-    pub show_status_bar: bool,
-    pub yazi_navigation: bool,
-    pub zoom_level: u32,
-    pub theme: ThemeMode,
-    pub sidebar_width: f32,
-    pub recent_items_count: usize,
-    pub show_recycle_bin: bool,
-    pub show_preview_pane: bool,
-    /// Info rows under the preview (name, type, size, modified).
-    pub show_preview_info: bool,
-    /// `right`, `bottom`, `top` or `auto` ([`DockMode`]).
-    pub preview_pane_position: String,
-    /// Docked width at the right; 0 = default (280).
-    pub preview_pane_width: f32,
-    /// Docked height at the top or bottom; 0 = default (240).
-    pub preview_pane_height: f32,
-    /// Base font size for text, code and Markdown previews.
-    pub preview_font_size: f32,
-    /// Git status chips and tinted names in the file list (default off).
-    pub show_git_status: bool,
-}
-
-impl Default for Settings {
-    /// `DEFAULT_SETTINGS` in `src/lib/state/settings.svelte.ts`.
-    fn default() -> Self {
-        Self {
-            show_hidden: false,
-            confirm_delete: true,
-            view_mode: "details".into(),
-            show_sidebar: true,
-            show_address_bar: true,
-            show_status_bar: true,
-            yazi_navigation: true,
-            zoom_level: 100,
-            theme: ThemeMode::Light,
-            sidebar_width: 240.0,
-            recent_items_count: 6,
-            show_recycle_bin: true,
-            show_preview_pane: false,
-            show_preview_info: true,
-            preview_pane_position: "right".into(),
-            preview_pane_width: 0.0,
-            preview_pane_height: 0.0,
-            preview_font_size: 12.0,
-            show_git_status: false,
-        }
-    }
-}
-
-impl Settings {
-    pub fn view_mode(&self) -> ViewMode {
-        match self.view_mode.as_str() {
-            "list" => ViewMode::List,
-            "tiles" => ViewMode::Tiles,
-            _ => ViewMode::Details,
-        }
-    }
-
-    pub fn set_view_mode(&mut self, mode: ViewMode) {
-        self.view_mode = mode.label().to_lowercase();
-    }
-
-    /// Zoom 50..=200 in steps of 10.
-    pub fn zoom_by(&mut self, delta: i32) {
-        self.zoom_level = (self.zoom_level as i32 + delta).clamp(50, 200) as u32;
-    }
-
-    pub fn sanitize(&mut self) {
-        self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
-        self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
-        self.recent_items_count = self.recent_items_count.min(50);
-        self.preview_pane_position = self.dock_mode().as_str().into();
-        for (stored, position) in [
-            (&mut self.preview_pane_width, DockPosition::Right),
-            (&mut self.preview_pane_height, DockPosition::Bottom),
-        ] {
-            if *stored != 0.0 {
-                *stored = clamp_dock_size(position, *stored);
-            }
-        }
-        if !(8.0..=28.0).contains(&self.preview_font_size) {
-            self.preview_font_size = 12.0;
-        }
-    }
-
-    pub fn dock_mode(&self) -> DockMode {
-        DockMode::parse(&self.preview_pane_position)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrecencyEntry {
@@ -143,11 +38,36 @@ pub fn frecency_score(accesses: &[i64], now_ms: i64) -> f64 {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Store {
-    pub settings: Settings,
+    /// Settings persisted here before `settings.json` was shared; read once
+    /// to seed a missing `settings.json`, then dropped.
+    #[serde(rename = "settings", skip_serializing_if = "Option::is_none")]
+    pub legacy_settings: Option<serde_json::Value>,
     pub bookmarks: Vec<String>,
     /// System bookmark rows the user removed ("Downloads", …).
     pub hidden_system_folders: Vec<String>,
     pub frecency: Vec<FrecencyEntry>,
+    /// Keybinding overrides in the WebView's `explorer-keybindings` shape:
+    /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
+    #[serde(deserialize_with = "lenient_overrides")]
+    pub keybindings: Overrides,
+}
+
+/// Keeps every well-typed entry of a keybinding map: a hand-edited entry
+/// of the wrong type is dropped instead of failing the whole store (which
+/// would reset bookmarks and history).
+fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(map) = value.as_object() else {
+        return Ok(Overrides::new());
+    };
+    Ok(map
+        .iter()
+        .filter_map(|(k, v)| match v {
+            serde_json::Value::Null => Some((k.clone(), None)),
+            serde_json::Value::String(s) => Some((k.clone(), Some(s.clone()))),
+            _ => None,
+        })
+        .collect())
 }
 
 /// Default system bookmark rows, in order, with their accent colours
@@ -171,7 +91,6 @@ impl Store {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        store.settings.sanitize();
         store.frecency.truncate(MAX_FRECENCY_ENTRIES);
         store
     }
@@ -258,7 +177,7 @@ impl Store {
 
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
     /// rows, home, filesystem roots and dismissed entries.
-    pub fn recent_folders(&self, home: &str, now_ms: i64) -> Vec<String> {
+    pub fn recent_folders(&self, home: &str, now_ms: i64, recent_count: usize) -> Vec<String> {
         let system: Vec<String> = SYSTEM_FOLDERS
             .iter()
             .map(|(l, _)| paths::join(home, l))
@@ -274,7 +193,7 @@ impl Store {
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         ranked
             .into_iter()
-            .take(self.settings.recent_items_count)
+            .take(recent_count)
             .map(|(_, p)| p.to_string())
             .collect()
     }
@@ -313,10 +232,10 @@ mod tests {
         s.record_access("/home/u/b", 0);
         s.add_bookmark("/home/u/c");
         s.dismiss_recent("/home/u/a");
-        assert_eq!(s.recent_folders("/home/u", HOUR), ["/home/u/b"]);
+        assert_eq!(s.recent_folders("/home/u", HOUR, 6), ["/home/u/b"]);
         s.record_access("/home/u/a", HOUR);
         assert_eq!(
-            s.recent_folders("/home/u", HOUR),
+            s.recent_folders("/home/u", HOUR, 6),
             ["/home/u/a", "/home/u/b"],
             "re-access un-dismisses and outranks"
         );
@@ -341,50 +260,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested/state.json");
         let mut s = Store::default();
-        s.settings.set_view_mode(ViewMode::Tiles);
         s.add_bookmark("/x");
+        s.keybindings.insert("edit.copy".into(), Some("Ctrl+Shift+C".into()));
+        s.keybindings.insert("edit.paste".into(), None);
         s.save(&path).unwrap();
         let loaded = Store::load(&path);
         assert_eq!(loaded, s);
-        assert_eq!(loaded.settings.view_mode(), ViewMode::Tiles);
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(Store::load(&path), Store::default());
-        std::fs::write(
-            &path,
-            br#"{"settings":{"zoomLevel":9999,"sidebarWidth":5}}"#,
-        )
-        .unwrap();
-        let clamped = Store::load(&path);
-        assert_eq!(clamped.settings.zoom_level, 200);
-        assert_eq!(clamped.settings.sidebar_width, 180.0);
-        assert!(
-            clamped.settings.confirm_delete,
-            "missing fields keep defaults"
-        );
     }
 
     #[test]
-    fn preview_settings_persist_and_malformed_values_are_repaired() {
+    fn a_bad_keybinding_entry_does_not_reset_the_store() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let mut s = Store::default();
-        assert!(!s.settings.show_preview_pane && s.settings.show_preview_info);
-        s.settings.show_preview_pane = true;
-        s.settings.preview_pane_position = "bottom".into();
-        s.settings.preview_pane_height = 333.0;
-        s.save(&path).unwrap();
-        assert_eq!(Store::load(&path), s);
         std::fs::write(
             &path,
-            br#"{"settings":{"previewPanePosition":"sideways","previewPaneWidth":5000,"previewPaneHeight":0,"previewFontSize":-3}}"#,
+            br#"{"bookmarks":["/b"],"keybindings":{"edit.copy":"Ctrl+K","edit.cut":42,"edit.paste":null}}"#,
         )
         .unwrap();
-        let repaired = Store::load(&path).settings;
-        assert_eq!(repaired.dock_mode(), DockMode::Right);
-        assert_eq!(repaired.preview_pane_position, "right");
-        assert_eq!(repaired.preview_pane_width, 600.0);
-        assert_eq!(repaired.preview_pane_height, 0.0, "zero keeps the default");
-        assert_eq!(repaired.preview_font_size, 12.0);
+        let loaded = Store::load(&path);
+        assert_eq!(loaded.bookmarks, ["/b"]);
+        assert_eq!(loaded.keybindings.len(), 2);
+        assert_eq!(loaded.keybindings["edit.copy"].as_deref(), Some("Ctrl+K"));
+        assert_eq!(loaded.keybindings["edit.paste"], None);
+        std::fs::write(&path, br#"{"bookmarks":["/b"],"keybindings":"nope"}"#).unwrap();
+        assert_eq!(Store::load(&path).bookmarks, ["/b"]);
+    }
+
+    #[test]
+    fn legacy_settings_are_read_but_not_written_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, br#"{"settings":{"showHidden":true},"bookmarks":[]}"#).unwrap();
+        let mut loaded = Store::load(&path);
+        assert_eq!(
+            loaded.legacy_settings,
+            Some(serde_json::json!({"showHidden": true}))
+        );
+        loaded.legacy_settings = None;
+        loaded.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("settings"), "{text}");
     }
 
     #[test]
@@ -396,8 +313,5 @@ mod tests {
         assert_eq!(rows[0].1, "/home/u/Downloads");
         assert!(s.add_bookmark("/p") && !s.add_bookmark("/p"));
         assert!(s.remove_bookmark("/p") && !s.remove_bookmark("/p"));
-        let mut z = Settings::default();
-        z.zoom_by(-100);
-        assert_eq!(z.zoom_level, 50);
     }
 }

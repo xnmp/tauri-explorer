@@ -14,7 +14,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{display_shortcut, spec, CommandId};
+use crate::domain::commands::{display_shortcut, Availability, CommandId};
+use crate::domain::settings::Settings;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::status::{listing_summary, selection_summary};
@@ -22,11 +23,14 @@ use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::preview::preview_file_for;
 use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
-use crate::ui::actions::{Run, WORKSPACE};
+use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::app_state::AppState;
+use crate::ui::cheatsheet::CheatsheetView;
+use crate::ui::keybindings::KeybindingsView;
 use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
+use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
 
@@ -38,6 +42,24 @@ pub enum TabAction {
     CloseOthers(usize),
     CloseRight(usize),
     Duplicate(usize),
+}
+
+/// A modal dialog over the window.
+#[derive(Clone)]
+pub enum Overlay {
+    Settings(Entity<SettingsView>),
+    Keybindings(Entity<KeybindingsView>),
+    Cheatsheet(Entity<CheatsheetView>),
+}
+
+impl Overlay {
+    fn view(&self) -> AnyView {
+        match self {
+            Overlay::Settings(v) => v.clone().into(),
+            Overlay::Keybindings(v) => v.clone().into(),
+            Overlay::Cheatsheet(v) => v.clone().into(),
+        }
+    }
 }
 
 /// Navigate the active pane (sidebar rows, breadcrumbs).
@@ -62,12 +84,31 @@ pub struct WorkspaceView {
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
+    /// Settings, keybinding editor or shortcut cheatsheet.
+    overlay: Option<(Overlay, Subscription)>,
+    /// The settings this window last applied (theme, panes, git, graph).
+    applied: Settings,
+    _settings_subs: [Subscription; 2],
 }
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let preview = cx.new(PreviewView::new);
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
+        // Settings change from any window, the Settings dialog, commands or
+        // settings.json on disk; each window applies what changed to itself.
+        let settings_subs = [
+            cx.observe_global_in::<AppState>(window, |this, window, cx| {
+                this.settings_changed(window, cx)
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                let settings = AppState::get(cx).settings.clone();
+                theme::apply_settings(&settings, window, cx);
+                window.refresh();
+            }),
+        ];
+        let applied = AppState::get(cx).settings.clone();
+        theme::apply_settings(&applied, window, cx);
         let mut view = Self {
             model: Workspace::new(1),
             panes: HashMap::new(),
@@ -83,6 +124,9 @@ impl WorkspaceView {
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             preview,
             _preview_sub: preview_sub,
+            overlay: None,
+            applied,
+            _settings_subs: settings_subs,
         };
         let state = view.initial_pane_state(&start, cx);
         view.insert_pane(1, state, window, cx);
@@ -91,7 +135,7 @@ impl WorkspaceView {
     }
 
     fn initial_pane_state(&self, path: &str, cx: &App) -> PaneState {
-        let settings = &AppState::get(cx).store.settings;
+        let settings = &AppState::get(cx).settings;
         let mut state = PaneState::new(path);
         state.view = settings.view_mode();
         state.set_show_hidden(settings.show_hidden);
@@ -148,10 +192,48 @@ impl WorkspaceView {
         &self.preview
     }
 
+    /// The open Settings / Keyboard Shortcuts / cheatsheet dialog, if any.
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref().map(|(o, _)| o)
+    }
+
+    /// Applies settings that changed since this window last looked: list
+    /// options to its panes, the theme, and the graph's feature flag.
+    fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = AppState::get(cx).settings.clone();
+        if now == self.applied {
+            return;
+        }
+        let before = std::mem::replace(&mut self.applied, now.clone());
+        let panes: Vec<Entity<PaneView>> = self.panes.values().cloned().collect();
+        if before.show_hidden != now.show_hidden {
+            for pane in &panes {
+                pane.update(cx, |p, cx| p.set_show_hidden(now.show_hidden, cx));
+            }
+        }
+        if before.show_git_status != now.show_git_status {
+            for pane in &panes {
+                pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
+            }
+        }
+        if before.enable_git_graph && !now.enable_git_graph {
+            for pane in panes.iter().filter(|p| p.read(cx).graph().is_some()) {
+                pane.update(cx, |p, cx| p.toggle_graph(window, cx));
+            }
+            self.focus_active(window, cx);
+        }
+        if before.theme != now.theme || before.zoom_level != now.zoom_level {
+            theme::apply_settings(&now, window, cx);
+            window.refresh();
+        }
+        self.sync_preview(cx);
+        cx.notify();
+    }
+
     /// Points the preview at the active pane's selection (nothing while
     /// the preview is hidden, so a hidden preview never reads files).
     fn sync_preview(&self, cx: &mut Context<Self>) {
-        let subject = if AppState::get(cx).store.settings.show_preview_pane {
+        let subject = if AppState::get(cx).settings.show_preview_pane {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
             let shown = self.preview.read(cx).subject().cloned();
@@ -188,9 +270,9 @@ impl WorkspaceView {
 
     /// Shows the preview (if hidden) docked at `mode`.
     fn dock_preview(&mut self, mode: impl FnOnce(DockMode) -> DockMode, cx: &mut Context<Self>) {
-        AppState::update_store(cx, |s| {
-            s.settings.show_preview_pane = true;
-            s.settings.preview_pane_position = mode(s.settings.dock_mode()).as_str().into();
+        AppState::update_settings(cx, |s| {
+            s.show_preview_pane = true;
+            s.preview_pane_position = mode(s.dock_mode()).as_str().into();
         });
     }
 
@@ -388,38 +470,31 @@ impl WorkspaceView {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 crate::ui::open_main_window(path, cx);
             }
-            ToggleHidden => {
-                let show = !AppState::get(cx).store.settings.show_hidden;
-                AppState::update_store(cx, |s| s.settings.show_hidden = show);
-                for pane in self.panes.values() {
-                    pane.update(cx, |p, cx| p.set_show_hidden(show, cx));
-                }
+            ToggleHidden => AppState::update_settings(cx, |s| s.show_hidden = !s.show_hidden),
+            ToggleSidebar => AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar),
+            ToggleAddressBar => {
+                AppState::update_settings(cx, |s| s.show_address_bar = !s.show_address_bar)
             }
-            ToggleSidebar => {
-                AppState::update_store(cx, |s| s.settings.show_sidebar = !s.settings.show_sidebar)
+            ToggleStatusBar => {
+                AppState::update_settings(cx, |s| s.show_status_bar = !s.show_status_bar)
             }
-            ToggleAddressBar => AppState::update_store(cx, |s| {
-                s.settings.show_address_bar = !s.settings.show_address_bar
-            }),
-            ToggleStatusBar => AppState::update_store(cx, |s| {
-                s.settings.show_status_bar = !s.settings.show_status_bar
-            }),
             TogglePreviewPane => {
-                AppState::update_store(cx, |s| {
-                    s.settings.show_preview_pane = !s.settings.show_preview_pane
-                });
+                AppState::update_settings(cx, |s| s.show_preview_pane = !s.show_preview_pane);
                 self.focus_active(window, cx);
             }
-            TogglePreviewInfo => AppState::update_store(cx, |s| {
-                s.settings.show_preview_info = !s.settings.show_preview_info
-            }),
+            TogglePreviewInfo => {
+                AppState::update_settings(cx, |s| s.show_preview_info = !s.show_preview_info)
+            }
             ToggleGitStatus => {
-                let show = !AppState::get(cx).store.settings.show_git_status;
-                self.set_git_status(show, window, cx);
+                AppState::update_settings(cx, |s| s.show_git_status = !s.show_git_status)
             }
             GitShowGraph => {
-                self.active_pane()
-                    .update(cx, |p, cx| p.toggle_graph(window, cx));
+                // `when: settingsStore.enableGitGraph`: keys do nothing
+                // while the feature flag is off.
+                if AppState::get(cx).settings.enable_git_graph {
+                    self.active_pane()
+                        .update(cx, |p, cx| p.toggle_graph(window, cx));
+                }
             }
             GitFetch => self.active_pane().update(cx, |p, cx| p.git_fetch(cx)),
             GitGraphRefresh
@@ -441,8 +516,8 @@ impl WorkspaceView {
                     .update(cx, |p, cx| p.toggle_scm(window, cx));
                 // The panel depends on the indicators, so opening it turns
                 // them on (`view.toggleScmPanel`).
-                if opened && !AppState::get(cx).store.settings.show_git_status {
-                    self.set_git_status(true, window, cx);
+                if opened {
+                    AppState::update_settings(cx, |s| s.show_git_status = true);
                 }
             }
             CyclePreviewPanePosition => self.dock_preview(DockMode::cycle, cx),
@@ -451,26 +526,19 @@ impl WorkspaceView {
             PreviewPanePositionTop => self.dock_preview(|_| DockMode::Top, cx),
             PreviewPanePositionAuto => self.dock_preview(|_| DockMode::Auto, cx),
             ToggleTheme => {
-                AppState::update_store(cx, |s| {
-                    s.settings.theme = match s.settings.theme {
-                        crate::model::store::ThemeMode::Light => {
-                            crate::model::store::ThemeMode::Dark
-                        }
-                        crate::model::store::ThemeMode::Dark => {
-                            crate::model::store::ThemeMode::Light
-                        }
-                    }
+                let dark = theme::is_dark(&AppState::get(cx).settings, window);
+                AppState::update_settings(cx, |s| {
+                    s.theme = if dark { "light" } else { "dark" }.into()
                 });
-                self.apply_theme(window, cx);
             }
-            ZoomIn | ZoomOut | ZoomReset => {
-                AppState::update_store(cx, |s| match id {
-                    ZoomIn => s.settings.zoom_by(10),
-                    ZoomOut => s.settings.zoom_by(-10),
-                    _ => s.settings.zoom_level = 100,
-                });
-                self.apply_theme(window, cx);
-            }
+            ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
+                ZoomIn => s.zoom_by(10),
+                ZoomOut => s.zoom_by(-10),
+                _ => s.zoom_level = 100,
+            }),
+            OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
+            OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
+            ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
             FocusAddressBar => self.begin_address_edit(window, cx),
             FilterCurrentDir => self.open_filter(window, cx),
             QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
@@ -499,18 +567,43 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn set_git_status(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
-        AppState::update_store(cx, |s| s.settings.show_git_status = show);
-        let panes: Vec<_> = self.panes.values().cloned().collect();
-        for pane in panes {
-            pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
+    /// What palette rows and keys are offered now.
+    fn availability(&self, cx: &App) -> Availability {
+        Availability {
+            graph_active: self.active_pane().read(cx).graph().is_some(),
+            git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
         }
     }
 
-    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let s = &AppState::get(cx).store.settings;
-        theme::apply(s.theme, s.zoom_level, cx);
-        window.refresh();
+    fn open_overlay(&mut self, kind: OverlayKind, window: &mut Window, cx: &mut Context<Self>) {
+        let available = self.availability(cx);
+        let overlay = match kind {
+            OverlayKind::Settings => Overlay::Settings(cx.new(|cx| SettingsView::new(window, cx))),
+            OverlayKind::Keybindings => {
+                Overlay::Keybindings(cx.new(|cx| KeybindingsView::new(window, cx)))
+            }
+            OverlayKind::Cheatsheet => {
+                Overlay::Cheatsheet(cx.new(|cx| CheatsheetView::new(available, window, cx)))
+            }
+        };
+        let on_event = |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
+            this.overlay = None;
+            match ev {
+                DialogEvent::Close => this.focus_active(window, cx),
+                DialogEvent::OpenKeybindings => {
+                    this.open_overlay(OverlayKind::Keybindings, window, cx)
+                }
+            }
+            cx.notify();
+        };
+        let sub = match &overlay {
+            Overlay::Settings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
+            Overlay::Keybindings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
+            Overlay::Cheatsheet(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
+        };
+        self.picker = None;
+        self.overlay = Some((overlay, sub));
+        cx.notify();
     }
 
     pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -677,14 +770,16 @@ impl WorkspaceView {
             return;
         };
         let picker = picker.clone();
-        let (graph, targets) = self.git_palette(cx);
-        picker.update(cx, |p, cx| p.set_git_targets(graph, targets, cx));
+        let (_, targets) = self.git_palette(cx);
+        let available = self.availability(cx);
+        picker.update(cx, |p, cx| p.set_git_targets(available, targets, cx));
     }
 
     fn open_picker(&mut self, kind: PickerKind, window: &mut Window, cx: &mut Context<Self>) {
         let cwd = self.active_pane().read(cx).state.path().to_string();
-        let (graph, targets) = self.git_palette(cx);
-        let picker = cx.new(|cx| Picker::with_git(kind, cwd, graph, targets, window, cx));
+        let (_, targets) = self.git_palette(cx);
+        let available = self.availability(cx);
+        let picker = cx.new(|cx| Picker::with_git(kind, cwd, available, targets, window, cx));
         let sub = cx.subscribe_in(&picker, window, |this, _, ev: &PickerEvent, window, cx| {
             this.picker = None;
             match ev {
@@ -951,18 +1046,16 @@ impl WorkspaceView {
                 }))
                 .child(Icon::new(icon).with_size(tk.px(16.)))
         };
-        let back_tip = format!(
-            "Back ({})",
-            display_shortcut(spec(CommandId::GoBack).shortcut.unwrap_or_default())
-        );
-        let fwd_tip = format!(
-            "Forward ({})",
-            display_shortcut(spec(CommandId::GoForward).shortcut.unwrap_or_default())
-        );
-        let up_tip = format!(
-            "Up ({})",
-            display_shortcut(spec(CommandId::GoUp).shortcut.unwrap_or_default())
-        );
+        // Tooltips name the effective (possibly rebound) shortcut.
+        let tip = |label: &str, id: CommandId, cx: &App| match actions::shortcut(cx, id) {
+            Some(keys) => format!("{label} ({})", display_shortcut(&keys)),
+            None => label.to_string(),
+        };
+        let back_tip = tip("Back", CommandId::GoBack, cx);
+        let fwd_tip = tip("Forward", CommandId::GoForward, cx);
+        let up_tip = tip("Up", CommandId::GoUp, cx);
+        let refresh_tip = tip("Refresh", CommandId::Refresh, cx);
+        let shown = AppState::get(cx).settings.nav_bar_buttons;
         let center: AnyElement = if let Some((input, _)) = &self.filter {
             div()
                 .flex_1()
@@ -1129,30 +1222,46 @@ impl WorkspaceView {
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
-            .child(button(
-                "back",
-                IconName::ArrowLeft,
-                can_back,
-                back_tip,
-                CommandId::GoBack,
-                cx,
-            ))
-            .child(button(
-                "forward",
-                IconName::ArrowRight,
-                can_fwd,
-                fwd_tip,
-                CommandId::GoForward,
-                cx,
-            ))
-            .child(button(
-                "up",
-                IconName::ArrowUp,
-                can_up,
-                up_tip,
-                CommandId::GoUp,
-                cx,
-            ))
+            .when(shown.back, |d| {
+                d.child(button(
+                    "back",
+                    IconName::ArrowLeft,
+                    can_back,
+                    back_tip,
+                    CommandId::GoBack,
+                    cx,
+                ))
+            })
+            .when(shown.forward, |d| {
+                d.child(button(
+                    "forward",
+                    IconName::ArrowRight,
+                    can_fwd,
+                    fwd_tip,
+                    CommandId::GoForward,
+                    cx,
+                ))
+            })
+            .when(shown.up, |d| {
+                d.child(button(
+                    "up",
+                    IconName::ArrowUp,
+                    can_up,
+                    up_tip,
+                    CommandId::GoUp,
+                    cx,
+                ))
+            })
+            .when(shown.refresh, |d| {
+                d.child(button(
+                    "refresh",
+                    IconName::RefreshCw,
+                    true,
+                    refresh_tip,
+                    CommandId::Refresh,
+                    cx,
+                ))
+            })
             .child(center)
             .into_any_element()
     }
@@ -1209,7 +1318,7 @@ impl WorkspaceView {
     fn render_preview_dock(
         &self,
         files: AnyElement,
-        settings: &crate::model::store::Settings,
+        settings: &Settings,
         tk: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1268,7 +1377,7 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         window.set_rem_size(tk.px(16.));
-        let settings = AppState::get(cx).store.settings.clone();
+        let settings = AppState::get(cx).settings.clone();
         let tab = self.model.active_tab().clone();
         let split = tab.panes().len() > 1;
         let tree = self.render_node(&tab.root, "r".into(), &tk, split);
@@ -1283,6 +1392,7 @@ impl Render for WorkspaceView {
             .then(|| self.render_status(&tk, cx));
         let tabs = self.render_tabs(&tk, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
+        let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let files = div()
             .flex_1()
             .min_h_0()
@@ -1326,5 +1436,15 @@ impl Render for WorkspaceView {
             .children(
                 picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
+            .children(
+                overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
+            )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverlayKind {
+    Settings,
+    Keybindings,
+    Cheatsheet,
 }

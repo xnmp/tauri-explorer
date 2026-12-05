@@ -1,5 +1,5 @@
-//! Process-wide state shared by every window: the persisted store, the home
-//! directory and the internal file clipboard.
+//! Process-wide state shared by every window: settings, the persisted
+//! store, the home directory and the internal file clipboard.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -8,8 +8,11 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Global};
 
+use crate::domain::keybindings::Overrides;
+use crate::domain::settings::Settings;
 use crate::model::fs_ops::TransferMode;
 use crate::model::git_graph_ops::UndoLedger;
+use crate::model::settings_file::{self, SettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
@@ -20,6 +23,11 @@ pub struct FileClipboard {
 }
 
 pub struct AppState {
+    /// Live settings, shared with the WebView through `settings.json`.
+    pub settings: Settings,
+    settings_file: Option<SettingsFile>,
+    /// Why the last settings save failed (shown in the Settings dialog).
+    pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
     pub home: String,
@@ -43,12 +51,34 @@ pub fn system_launcher() -> Launcher {
 impl Global for AppState {}
 
 impl AppState {
+    /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
+    /// it; `None` keeps everything in memory (tests).
     pub fn new(store_path: Option<PathBuf>) -> Self {
-        let store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let mut settings = Settings::default();
+        let mut settings_file = None;
+        if let Some(store_path) = &store_path {
+            let path = store_path.with_file_name(settings_file::FILE_NAME);
+            let (mut file, loaded, seeded) =
+                SettingsFile::load(path, store.legacy_settings.as_ref());
+            // The old settings move to settings.json once; keep them only
+            // while that write fails.
+            let migrated = !seeded || file.save(&loaded).is_ok();
+            if migrated && store.legacy_settings.take().is_some() {
+                if let Err(e) = store.save(store_path) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            }
+            settings = loaded;
+            settings_file = Some(file);
+        }
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
         Self {
+            settings,
+            settings_file,
+            settings_error: None,
             store,
             store_path,
             home,
@@ -73,6 +103,62 @@ impl AppState {
                 eprintln!("explorer-gpui: failed to save state: {e}");
             }
         }
+    }
+
+    /// Mutates the settings and persists the change to `settings.json`.
+    /// Window views observe `AppState` and apply what changed.
+    pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = state.settings.clone();
+        f(&mut next);
+        next.sanitize();
+        if next == state.settings {
+            return;
+        }
+        state.settings = next;
+        state.save_settings();
+    }
+
+    fn save_settings(&mut self) {
+        let Some(file) = &mut self.settings_file else {
+            return;
+        };
+        self.settings_error = file.save(&self.settings).err();
+        if let Some(e) = &self.settings_error {
+            eprintln!("explorer-gpui: settings not saved: {e}");
+        }
+    }
+
+    /// Re-reads `settings.json` after it changed on disk (the other shell or
+    /// a hand edit) and adopts it; our own writes read back unchanged.
+    pub fn reload_settings(cx: &mut App) {
+        let state = cx.global::<AppState>();
+        let Some(mut file) = state.settings_file.clone() else {
+            return;
+        };
+        let adopted = file.reload(&state.settings);
+        let state = cx.global_mut::<AppState>();
+        state.settings_file = Some(file);
+        if let Some(settings) = adopted {
+            state.settings = settings;
+            state.settings_error = None;
+        }
+    }
+
+    /// The directory `settings.json` lives in, for the config watch.
+    pub fn settings_dir(&self) -> Option<PathBuf> {
+        self.settings_file
+            .as_ref()
+            .and_then(|f| f.path().parent().map(Path::to_path_buf))
+    }
+
+    /// Replaces the keybinding overrides, persists them and rebinds keys.
+    pub fn set_keybindings(cx: &mut App, overrides: Overrides) {
+        if AppState::get(cx).store.keybindings == overrides {
+            return;
+        }
+        AppState::update_store(cx, |s| s.keybindings = overrides);
+        crate::ui::actions::rebind(cx);
     }
 
     pub fn now_ms() -> i64 {

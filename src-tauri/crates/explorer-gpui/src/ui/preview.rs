@@ -22,7 +22,7 @@ use crate::domain::wire;
 use crate::model::preview::{
     self as model, PreviewContent, PreviewLoad, PreviewState, PreviewSubject,
 };
-use crate::model::store::Settings;
+use crate::domain::settings::Settings;
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;
@@ -713,7 +713,7 @@ impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.evict_images(window, cx);
         let tk = Tokens::get(cx);
-        let settings = AppState::get(cx).store.settings.clone();
+        let settings = AppState::get(cx).settings.clone();
         let position = dock_position(&settings, window);
         let vertical = position.is_vertical() && !self.fullscreen;
         let show_info = settings.show_preview_info && self.subject().is_some();
@@ -828,12 +828,12 @@ impl PreviewView {
         let Some(size) = self.draft.take() else {
             return;
         };
-        let position = dock_position(&AppState::get(cx).store.settings, window);
-        AppState::update_store(cx, |s| {
+        let position = dock_position(&AppState::get(cx).settings, window);
+        AppState::update_settings(cx, |s| {
             if position.is_vertical() {
-                s.settings.preview_pane_height = size;
+                s.preview_pane_height = size;
             } else {
-                s.settings.preview_pane_width = size;
+                s.preview_pane_width = size;
             }
         });
         cx.notify();

@@ -3,10 +3,10 @@
 //! views read directly.
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{px, rgba, App, Global, Hsla, Pixels};
+use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, Window, WindowAppearance};
 
-use crate::domain::theme::{Rgba, ThemeTokens, DARK, LIGHT};
-use crate::model::store::ThemeMode as StoreMode;
+use crate::domain::settings::Settings;
+use crate::domain::theme::{theme_is_dark, tokens, Rgba, ThemeTokens};
 
 pub fn hsla(c: Rgba) -> Hsla {
     rgba(u32::from_be_bytes([c.0, c.1, c.2, c.3])).into()
@@ -37,15 +37,31 @@ impl Tokens {
     }
 }
 
-pub fn tokens_for(mode: StoreMode) -> ThemeTokens {
-    match mode {
-        StoreMode::Light => LIGHT,
-        StoreMode::Dark => DARK,
-    }
+/// Whether `settings` draw dark in `window` (`system` follows the window's
+/// appearance).
+pub fn is_dark(settings: &Settings, window: &Window) -> bool {
+    let system_dark = matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    theme_is_dark(&settings.theme, system_dark)
 }
 
-pub fn apply(mode: StoreMode, zoom: u32, cx: &mut App) {
-    let t = tokens_for(mode);
+/// Applies the theme and zoom of `settings` (no-op when already applied).
+pub fn apply_settings(settings: &Settings, window: &Window, cx: &mut App) {
+    let dark = is_dark(settings, window);
+    let scale = settings.zoom_level as f32 / 100.0;
+    if cx
+        .try_global::<Tokens>()
+        .is_some_and(|t| t.t.dark == dark && t.scale == scale)
+    {
+        return;
+    }
+    apply(dark, settings.zoom_level, cx);
+}
+
+pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
+    let t = tokens(dark);
     cx.set_global(Tokens {
         t,
         scale: zoom as f32 / 100.0,

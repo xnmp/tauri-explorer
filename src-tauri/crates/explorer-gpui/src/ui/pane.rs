@@ -187,7 +187,7 @@ fn load_error(e: CoreError) -> LoadError {
 
 impl PaneView {
     pub fn new(id: PaneId, state: PaneState, cx: &mut Context<Self>) -> Self {
-        let settings = &AppState::get(cx).store.settings;
+        let settings = &AppState::get(cx).settings;
         let yazi = settings.yazi_navigation;
         let mut view = Self {
             id,
@@ -431,7 +431,7 @@ impl PaneView {
 
     fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         self.state.view = view;
-        AppState::update_store(cx, |s| s.settings.set_view_mode(view));
+        AppState::update_settings(cx, |s| s.set_view_mode(view));
         self.reveal_cursor();
     }
 
@@ -580,7 +580,7 @@ impl PaneView {
         if entries.is_empty() {
             return;
         }
-        let confirm = permanent || AppState::get(cx).store.settings.confirm_delete;
+        let confirm = permanent || AppState::get(cx).settings.confirm_delete;
         if confirm {
             crate::ui::dialogs::confirm_delete(
                 cx.entity().downgrade(),

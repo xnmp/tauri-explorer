@@ -190,9 +190,55 @@ pub const DARK: ThemeTokens = ThemeTokens {
     },
 };
 
+/// WebView theme ids whose stylesheet declares `color-scheme: dark`
+/// (`src/lib/themes/*.css`). This shell draws only its light and dark token
+/// sets, so a WebView theme shows as the one matching its scheme.
+pub const DARK_THEME_IDS: &[&str] = &[
+    "dark",
+    "aurora",
+    "catppuccin",
+    "desert",
+    "gruvbox",
+    "hacker",
+    "horizon",
+    "nord",
+    "ocean-blue",
+];
+
+/// Whether the `theme` setting draws dark: `system` follows the OS
+/// appearance, a known dark WebView theme is dark, anything else (including
+/// unknown ids) is light, as the WebView falls back to its first theme.
+pub fn theme_is_dark(id: &str, system_dark: bool) -> bool {
+    match id {
+        "system" => system_dark,
+        id => DARK_THEME_IDS.contains(&id),
+    }
+}
+
+/// The token set for a resolved darkness.
+pub fn tokens(dark: bool) -> ThemeTokens {
+    if dark {
+        DARK
+    } else {
+        LIGHT
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_ids_resolve_to_light_or_dark() {
+        assert!(!theme_is_dark("light", true));
+        assert!(theme_is_dark("dark", false));
+        assert!(theme_is_dark("nord", false));
+        assert!(!theme_is_dark("solarized-light", true));
+        assert!(!theme_is_dark("no-such-theme", true), "unknown ids fall back to light");
+        assert!(theme_is_dark("system", true));
+        assert!(!theme_is_dark("system", false));
+        assert!(tokens(true).dark && !tokens(false).dark);
+    }
 
     #[test]
     fn parse_and_mix() {

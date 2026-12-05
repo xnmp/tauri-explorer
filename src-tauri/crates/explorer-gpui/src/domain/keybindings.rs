@@ -1,0 +1,581 @@
+//! User keybindings: overrides over the registry defaults, the bindings they
+//! produce, conflict detection, recording, and the shortcut cheatsheet
+//! (`state/keybindings.svelte.ts`, `domain/keybinding-parser.ts`,
+//! `domain/shortcut-conflicts.ts`, `components/KeybindingsSettings.svelte`,
+//! `components/ShortcutCheatsheet.svelte`).
+//!
+//! Overrides use the WebView's persisted shape: command id → shortcut in its
+//! spelling (`"Ctrl+Shift+C"`, chords `"Alt+M B"`), or `null` for a command
+//! the user unbound. Bindings and the registry use GPUI's spelling
+//! (`"ctrl-shift-c"`, `"alt-m b"`).
+
+use std::collections::{BTreeMap, HashSet};
+
+use crate::domain::commands::{
+    display_shortcut, is_git_graph_scoped, spec, Category, CommandId, ALT_SHORTCUTS, COMMANDS,
+};
+
+/// Command id → override (`None` = explicitly unbound).
+pub type Overrides = BTreeMap<String, Option<String>>;
+
+/// Fixed secondary chords the cheatsheet lists beside the registry's
+/// (`BUILTIN_ENTRIES` in `ShortcutCheatsheet.svelte`).
+pub const CHEATSHEET_ALTS: &[CommandId] = &[CommandId::OpenSettings, CommandId::ToggleDualPane];
+
+/// One key press of a binding, compared by meaning rather than spelling.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Stroke {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub cmd: bool,
+    pub key: String,
+}
+
+const MODIFIER_KEYS: &[&str] = &[
+    "shift", "control", "ctrl", "alt", "platform", "cmd", "super", "function", "fn",
+];
+
+/// Splits `step` into modifier tokens and the key, where `sep` joins them
+/// and a trailing doubled separator is the separator key itself
+/// (`"ctrl--"`, `"Ctrl++"`).
+fn split_step(step: &str, sep: char) -> Option<(Vec<&str>, &str)> {
+    let doubled: String = [sep, sep].iter().collect();
+    let (mods, key) = if step.len() == sep.len_utf8() && step.starts_with(sep) {
+        ("", &step[..])
+    } else if let Some(mods) = step.strip_suffix(doubled.as_str()) {
+        (mods, &step[step.len() - sep.len_utf8()..])
+    } else {
+        step.rsplit_once(sep).unwrap_or(("", step))
+    };
+    let mods: Vec<&str> = if mods.is_empty() {
+        Vec::new()
+    } else {
+        mods.split(sep).collect()
+    };
+    (!key.is_empty()).then_some((mods, key))
+}
+
+fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
+    let mut s = Stroke {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        cmd: false,
+        key: String::new(),
+    };
+    for m in mods {
+        match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => s.ctrl = true,
+            "alt" | "option" | "opt" => s.alt = true,
+            "shift" => s.shift = true,
+            "cmd" | "command" | "meta" | "super" | "win" | "windows" => s.cmd = true,
+            _ => return None,
+        }
+    }
+    let lower = key.to_lowercase();
+    let key = if webview {
+        match lower.as_str() {
+            "arrowleft" => "left".to_string(),
+            "arrowright" => "right".to_string(),
+            "arrowup" => "up".to_string(),
+            "arrowdown" => "down".to_string(),
+            " " | "spacebar" => "space".to_string(),
+            "esc" => "escape".to_string(),
+            "del" => "delete".to_string(),
+            "return" => "enter".to_string(),
+            _ => lower,
+        }
+    } else {
+        // GPUI reads an upper-case letter as Shift + that letter.
+        if key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase() {
+            s.shift = true;
+        }
+        lower
+    };
+    if key.trim().is_empty() || MODIFIER_KEYS.contains(&key.as_str()) {
+        return None;
+    }
+    s.key = key;
+    Some(s)
+}
+
+/// Parses GPUI spelling: one or two space-separated steps.
+pub fn parse(keys: &str) -> Option<Vec<Stroke>> {
+    let steps: Vec<&str> = keys.split_whitespace().collect();
+    if steps.is_empty() || steps.len() > 2 {
+        return None;
+    }
+    steps
+        .into_iter()
+        .map(|step| split_step(step, '-').and_then(|(m, k)| stroke_from(&m, k, false)))
+        .collect()
+}
+
+fn gpui_step(s: &Stroke) -> String {
+    let mut out = String::new();
+    for (on, name) in [
+        (s.ctrl, "ctrl-"),
+        (s.alt, "alt-"),
+        (s.shift, "shift-"),
+        (s.cmd, "cmd-"),
+    ] {
+        if on {
+            out.push_str(name);
+        }
+    }
+    out.push_str(&s.key);
+    out
+}
+
+/// A WebView-spelled shortcut in GPUI spelling, keeping its modifier order
+/// where it is one GPUI accepts; `None` when it does not parse.
+pub fn from_webview(shortcut: &str) -> Option<String> {
+    let steps: Vec<&str> = shortcut.split_whitespace().collect();
+    if steps.is_empty() || steps.len() > 2 {
+        return None;
+    }
+    let strokes: Option<Vec<Stroke>> = steps
+        .into_iter()
+        .map(|step| split_step(step, '+').and_then(|(m, k)| stroke_from(&m, k, true)))
+        .collect();
+    Some(
+        strokes?
+            .iter()
+            .map(gpui_step)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// GPUI spelling → the WebView's persisted spelling ("Ctrl+Shift+C").
+pub fn to_webview(keys: &str) -> String {
+    display_shortcut(keys)
+}
+
+/// A recorded key press in GPUI spelling; `None` for a bare modifier.
+pub fn stroke_string(ctrl: bool, alt: bool, shift: bool, cmd: bool, key: &str) -> Option<String> {
+    let stroke = stroke_from(&[], key, false)?;
+    Some(gpui_step(&Stroke {
+        ctrl,
+        alt,
+        shift: shift || stroke.shift,
+        cmd,
+        key: stroke.key,
+    }))
+}
+
+fn same_class(a: CommandId, b: CommandId) -> bool {
+    is_git_graph_scoped(a) == is_git_graph_scoped(b)
+}
+
+/// `shortcutsConflict`: equal first steps, and equal second steps unless
+/// either is a single step (which shadows the other's chord prefix).
+pub fn overlaps(a: &str, b: &str) -> bool {
+    match (parse(a), parse(b)) {
+        (Some(a), Some(b)) => a[0] == b[0] && (a.len() == 1 || b.len() == 1 || a[1] == b[1]),
+        _ => false,
+    }
+}
+
+/// The binding `id` runs on, in GPUI spelling: the user's override, `None`
+/// when unbound, else the registry default. An override that does not parse
+/// is ignored (the default applies), so a hand-edited typo cannot leave a
+/// command unreachable.
+pub fn effective(overrides: &Overrides, id: CommandId) -> Option<String> {
+    let default = spec(id).shortcut.map(str::to_string);
+    match overrides.get(spec(id).key) {
+        Some(None) => None,
+        Some(Some(s)) => from_webview(s).or(default),
+        None => default,
+    }
+}
+
+pub fn is_custom(overrides: &Overrides, id: CommandId) -> bool {
+    overrides.contains_key(spec(id).key)
+}
+
+/// Every key binding to register: each command's effective chord, then the
+/// fixed secondary chords that no effective chord in their key scope
+/// overlaps (a user binding takes its keys over).
+pub fn bindings(overrides: &Overrides) -> Vec<(CommandId, String)> {
+    let primary: Vec<(CommandId, String)> = COMMANDS
+        .iter()
+        .filter_map(|c| effective(overrides, c.id).map(|k| (c.id, k)))
+        .collect();
+    let fixed: Vec<(CommandId, String)> = ALT_SHORTCUTS
+        .iter()
+        .filter(|(id, keys)| {
+            !primary
+                .iter()
+                .any(|(p, pk)| same_class(*p, *id) && overlaps(pk, keys))
+        })
+        .map(|(id, keys)| (*id, keys.to_string()))
+        .collect();
+    primary.into_iter().chain(fixed).collect()
+}
+
+/// A binding that `keys` would collide with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Conflict {
+    pub id: CommandId,
+    /// A fixed secondary chord (it yields to the new binding by itself).
+    pub fixed: bool,
+}
+
+/// Bindings in `target`'s key scope that `keys` overlaps, excluding
+/// `target`'s own.
+pub fn conflicts(overrides: &Overrides, target: CommandId, keys: &str) -> Vec<Conflict> {
+    let mut out: Vec<Conflict> = Vec::new();
+    for (id, bound) in bindings(overrides) {
+        if id == target || !same_class(id, target) || !overlaps(&bound, keys) {
+            continue;
+        }
+        let fixed = effective(overrides, id).as_deref() != Some(bound.as_str());
+        if !out.iter().any(|c| c.id == id && c.fixed == fixed) {
+            out.push(Conflict { id, fixed });
+        }
+    }
+    out
+}
+
+/// Commands whose effective binding overlaps another command's in the same
+/// key scope (possible after resets or hand edits); the editor flags them.
+pub fn conflicted(overrides: &Overrides) -> HashSet<CommandId> {
+    let all = bindings(overrides);
+    let mut out = HashSet::new();
+    for (i, (a, ka)) in all.iter().enumerate() {
+        for (b, kb) in &all[i + 1..] {
+            if a != b && same_class(*a, *b) && overlaps(ka, kb) {
+                out.insert(*a);
+                out.insert(*b);
+            }
+        }
+    }
+    out
+}
+
+/// Binds `target` to `keys` and unbinds `displace` (an accepted override).
+/// Recording a command's own default clears its override instead.
+pub fn assign(
+    overrides: &Overrides,
+    target: CommandId,
+    keys: &str,
+    displace: &[CommandId],
+) -> Overrides {
+    let mut next = overrides.clone();
+    let is_default = spec(target)
+        .shortcut
+        .is_some_and(|d| parse(d).is_some() && parse(d) == parse(keys));
+    if is_default {
+        next.remove(spec(target).key);
+    } else {
+        next.insert(spec(target).key.to_string(), Some(to_webview(keys)));
+    }
+    for id in displace.iter().filter(|id| **id != target) {
+        next.insert(spec(*id).key.to_string(), None);
+    }
+    next
+}
+
+pub fn reset(overrides: &Overrides, id: CommandId) -> Overrides {
+    let mut next = overrides.clone();
+    next.remove(spec(id).key);
+    next
+}
+
+/// Editor rows: every command, grouped by category in registry order,
+/// filtered by label, category or effective shortcut.
+pub fn editor_groups(overrides: &Overrides, query: &str) -> Vec<(Category, Vec<CommandId>)> {
+    let q = query.trim().to_lowercase();
+    let mut groups: Vec<(Category, Vec<CommandId>)> = Vec::new();
+    for c in COMMANDS {
+        let shortcut = effective(overrides, c.id)
+            .map(|k| display_shortcut(&k).to_lowercase())
+            .unwrap_or_default();
+        let hit = q.is_empty()
+            || c.label.to_lowercase().contains(&q)
+            || c.category.label().to_lowercase().contains(&q)
+            || shortcut.contains(&q);
+        if !hit {
+            continue;
+        }
+        match groups.iter_mut().find(|(cat, _)| *cat == c.category) {
+            Some((_, ids)) => ids.push(c.id),
+            None => groups.push((c.category, vec![c.id])),
+        }
+    }
+    groups
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheatGroup {
+    pub label: &'static str,
+    /// `(command label, displayed shortcut)`, sorted by label.
+    pub entries: Vec<(String, String)>,
+}
+
+/// The live cheatsheet: every available bound command plus the listed fixed
+/// chords, grouped by category, groups and entries sorted by label.
+pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) -> Vec<CheatGroup> {
+    let mut groups: Vec<CheatGroup> = Vec::new();
+    for (id, keys) in bindings(overrides) {
+        let primary = effective(overrides, id).as_deref() == Some(keys.as_str());
+        if !available(id) || !(primary || CHEATSHEET_ALTS.contains(&id)) {
+            continue;
+        }
+        let label = spec(id).category.label();
+        let entry = (spec(id).label.to_string(), display_shortcut(&keys));
+        match groups.iter_mut().find(|g| g.label == label) {
+            Some(g) => g.entries.push(entry),
+            None => groups.push(CheatGroup {
+                label,
+                entries: vec![entry],
+            }),
+        }
+    }
+    for g in &mut groups {
+        g.entries.sort();
+    }
+    groups.sort_by_key(|g| g.label);
+    groups
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordMode {
+    /// One key press ("Press keys...").
+    Single,
+    /// Two key presses ("Press first key…", then "… — Press second key…").
+    Chord,
+}
+
+/// An unfinished recording (`domain/shortcut-recording.ts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    pub target: CommandId,
+    pub mode: RecordMode,
+    /// The chord's first step once pressed.
+    pub prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Captured {
+    Pending(Recording),
+    Complete { target: CommandId, keys: String },
+}
+
+impl Recording {
+    pub fn new(target: CommandId, mode: RecordMode) -> Self {
+        Self {
+            target,
+            mode,
+            prefix: None,
+        }
+    }
+
+    /// Feeds one key press (GPUI spelling).
+    pub fn capture(&self, stroke: String) -> Captured {
+        match (self.mode, &self.prefix) {
+            (RecordMode::Chord, None) => Captured::Pending(Recording {
+                prefix: Some(stroke),
+                ..self.clone()
+            }),
+            (RecordMode::Chord, Some(prefix)) => Captured::Complete {
+                target: self.target,
+                keys: format!("{prefix} {stroke}"),
+            },
+            (RecordMode::Single, _) => Captured::Complete {
+                target: self.target,
+                keys: stroke,
+            },
+        }
+    }
+
+    pub fn status(&self) -> String {
+        match (self.mode, &self.prefix) {
+            (RecordMode::Single, _) => "Press keys...".into(),
+            (RecordMode::Chord, None) => "Press first key\u{2026}".into(),
+            (RecordMode::Chord, Some(p)) => {
+                format!("{} \u{2014} Press second key\u{2026}", display_shortcut(p))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use CommandId::*;
+
+    fn ov(pairs: &[(&str, Option<&str>)]) -> Overrides {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect()
+    }
+
+    #[test]
+    fn every_default_round_trips_through_the_webview_spelling() {
+        for c in COMMANDS {
+            if let Some(keys) = c.shortcut {
+                let back = from_webview(&to_webview(keys)).unwrap();
+                assert_eq!(parse(&back), parse(keys), "{keys}");
+                assert!(parse(keys).is_some(), "{keys}");
+            }
+        }
+        assert_eq!(from_webview("Ctrl+Shift+C").as_deref(), Some("ctrl-shift-c"));
+        assert_eq!(from_webview("Alt+M B").as_deref(), Some("alt-m b"));
+        assert_eq!(from_webview("Ctrl+-").as_deref(), Some("ctrl--"));
+        assert_eq!(from_webview("Ctrl++").as_deref(), Some("ctrl-+"));
+        assert_eq!(from_webview("Ctrl+Alt+ArrowLeft").as_deref(), Some("ctrl-alt-left"));
+        assert_eq!(from_webview("Meta+Esc").as_deref(), Some("cmd-escape"));
+        assert_eq!(from_webview("Cmd+Alt+L").as_deref(), Some("alt-cmd-l"));
+    }
+
+    #[test]
+    fn malformed_shortcuts_are_rejected() {
+        for bad in ["", "   ", "Ctrl+", "Hyper+K", "Ctrl+Shift", "A B C", "Shift"] {
+            assert_eq!(from_webview(bad), None, "{bad:?}");
+        }
+        for bad in ["", "ctrl-", "hyper-k", "a b c", "shift"] {
+            assert_eq!(parse(bad), None, "{bad:?}");
+        }
+        let huge = "Ctrl+".repeat(10_000) + "K";
+        assert_eq!(from_webview(&huge).as_deref(), Some("ctrl-k"));
+    }
+
+    #[test]
+    fn effective_prefers_overrides_and_ignores_unparseable_ones() {
+        let o = ov(&[
+            ("edit.copy", Some("Ctrl+Shift+C")),
+            ("edit.paste", None),
+            ("edit.cut", Some("Hyper+K")),
+        ]);
+        assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-shift-c"));
+        assert_eq!(effective(&o, Paste), None);
+        assert_eq!(effective(&o, Cut).as_deref(), Some("ctrl-x"));
+        assert_eq!(effective(&o, SelectAll).as_deref(), Some("ctrl-a"));
+        let b = bindings(&o);
+        assert!(b.contains(&(Copy, "ctrl-shift-c".into())));
+        assert!(!b.iter().any(|(id, _)| *id == Paste));
+        assert!(!b.contains(&(Copy, "ctrl-c".into())), "the old key is gone");
+    }
+
+    #[test]
+    fn conflicts_cover_duplicates_prefixes_and_respect_scopes() {
+        let o = Overrides::new();
+        assert_eq!(
+            conflicts(&o, Copy, "ctrl-v"),
+            [Conflict { id: Paste, fixed: false }]
+        );
+        assert!(conflicts(&o, Copy, "ctrl-shift-c").is_empty());
+        // A single key shadows chords that start with it, and vice versa.
+        let prefix: Vec<CommandId> = conflicts(&o, Copy, "alt-m").iter().map(|c| c.id).collect();
+        assert!(prefix.contains(&ToggleSidebar) && prefix.contains(&ToggleScmPanel));
+        assert_eq!(conflicts(&o, Copy, "alt-m b")[0].id, ToggleSidebar);
+        assert!(conflicts(&o, Copy, "alt-m z").is_empty());
+        // F5 belongs to Refresh in the window and to the graph's refresh in
+        // its own scope: no conflict across scopes.
+        assert!(conflicts(&o, GitGraphRefresh, "f5").is_empty());
+        assert_eq!(conflicts(&o, Copy, "f5")[0].id, Refresh);
+        // A command never conflicts with itself, and a fixed chord is
+        // reported as such.
+        assert!(conflicts(&o, Copy, "ctrl-c").is_empty());
+        assert_eq!(
+            conflicts(&o, Copy, "ctrl-\\"),
+            [Conflict { id: ToggleDualPane, fixed: true }]
+        );
+    }
+
+    #[test]
+    fn assign_displaces_and_fixed_chords_yield() {
+        let o = assign(&Overrides::new(), Copy, "ctrl-v", &[Paste]);
+        assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-v"));
+        assert_eq!(effective(&o, Paste), None);
+        assert_eq!(o.get("edit.copy"), Some(&Some("Ctrl+V".into())));
+        assert!(conflicted(&o).is_empty());
+        // Taking a fixed chord drops it from the bindings.
+        let o = assign(&Overrides::new(), Copy, "ctrl-\\", &[]);
+        let b = bindings(&o);
+        assert!(b.contains(&(Copy, "ctrl-\\".into())));
+        assert!(!b.contains(&(ToggleDualPane, "ctrl-\\".into())));
+        assert!(b.contains(&(ToggleDualPane, "ctrl-shift-d".into())));
+        // Recording the default removes the override; reset restores.
+        let o = assign(&ov(&[("edit.copy", Some("Ctrl+K"))]), Copy, "ctrl-c", &[]);
+        assert!(!is_custom(&o, Copy));
+        let o = reset(&ov(&[("edit.copy", Some("Ctrl+K"))]), Copy);
+        assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-c"));
+    }
+
+    #[test]
+    fn conflicted_flags_both_sides_of_a_hand_edited_duplicate() {
+        let o = ov(&[("edit.copy", Some("Ctrl+V"))]);
+        let c = conflicted(&o);
+        assert!(c.contains(&Copy) && c.contains(&Paste));
+        assert!(conflicted(&Overrides::new()).is_empty(), "defaults are clean");
+    }
+
+    #[test]
+    fn recording_single_and_chord() {
+        let r = Recording::new(Copy, RecordMode::Single);
+        assert_eq!(r.status(), "Press keys...");
+        assert_eq!(
+            r.capture("ctrl-k".into()),
+            Captured::Complete { target: Copy, keys: "ctrl-k".into() }
+        );
+        let r = Recording::new(Copy, RecordMode::Chord);
+        let Captured::Pending(r) = r.capture("alt-k".into()) else {
+            panic!("chord waits for its second key")
+        };
+        assert_eq!(r.status(), "Alt+K \u{2014} Press second key\u{2026}");
+        assert_eq!(
+            r.capture("j".into()),
+            Captured::Complete { target: Copy, keys: "alt-k j".into() }
+        );
+        assert_eq!(stroke_string(true, false, true, false, "c").as_deref(), Some("ctrl-shift-c"));
+        assert_eq!(stroke_string(false, false, false, false, "C").as_deref(), Some("shift-c"));
+        assert_eq!(stroke_string(true, false, false, false, "control"), None);
+        assert_eq!(stroke_string(false, false, true, false, "shift"), None);
+    }
+
+    #[test]
+    fn cheatsheet_groups_live_bindings_and_listed_fixed_chords() {
+        let o = ov(&[("edit.copy", Some("Ctrl+Shift+C"))]);
+        let sheet = cheatsheet(&o, |id| !is_git_graph_scoped(id));
+        let labels: Vec<&str> = sheet.iter().map(|g| g.label).collect();
+        let mut sorted = labels.clone();
+        sorted.sort_unstable();
+        assert_eq!(labels, sorted, "groups sorted by label");
+        let edit = sheet.iter().find(|g| g.label == "Edit").unwrap();
+        assert!(edit.entries.contains(&("Copy".into(), "Ctrl+Shift+C".into())));
+        let general = sheet.iter().find(|g| g.label == "General").unwrap();
+        assert!(general.entries.contains(&("Settings".into(), "Ctrl+,".into())));
+        let view = sheet.iter().find(|g| g.label == "View").unwrap();
+        assert!(view.entries.contains(&("Toggle Dual Pane".into(), "Ctrl+\\".into())));
+        assert!(view.entries.contains(&("Toggle Dual Pane".into(), "Ctrl+Shift+D".into())));
+        assert!(
+            !sheet.iter().flat_map(|g| &g.entries).any(|e| e.1 == "Ctrl+PageDown"),
+            "unlisted fixed chords stay out"
+        );
+        assert!(
+            !sheet.iter().flat_map(|g| &g.entries).any(|e| e.0.starts_with("Git Graph:")),
+            "unavailable commands stay out"
+        );
+        let mut entries = edit.entries.clone();
+        entries.sort();
+        assert_eq!(entries, edit.entries, "entries sorted by label");
+    }
+
+    #[test]
+    fn editor_groups_filter_by_label_category_and_shortcut() {
+        let o = Overrides::new();
+        let all: usize = editor_groups(&o, "").iter().map(|g| g.1.len()).sum();
+        assert_eq!(all, COMMANDS.len());
+        let copy: Vec<CommandId> = editor_groups(&o, "copy").into_iter().flat_map(|g| g.1).collect();
+        assert!(copy.contains(&Copy) && copy.contains(&CopyToOtherPane));
+        assert!(copy.len() < all);
+        let by_key: Vec<CommandId> = editor_groups(&o, "ctrl+shift+p").into_iter().flat_map(|g| g.1).collect();
+        assert_eq!(by_key, [CommandPalette]);
+        assert!(editor_groups(&o, "xyznonexistent123").is_empty());
+    }
+}

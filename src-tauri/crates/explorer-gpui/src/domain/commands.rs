@@ -84,6 +84,9 @@ pub enum CommandId {
     QuickOpen,
     CommandPalette,
     FilterCurrentDir,
+    OpenSettings,
+    OpenKeybindings,
+    ShortcutCheatsheet,
     // Bookmarks
     BookmarkCurrent,
     RemoveCurrentBookmark,
@@ -676,6 +679,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["filter", "find in folder"]
     ),
     cmd!(
+        OpenSettings,
+        "general.openSettings",
+        "Settings",
+        General,
+        None,
+        ["preferences", "options", "configuration"]
+    ),
+    cmd!(
+        OpenKeybindings,
+        "general.openKeybindings",
+        "Keyboard Shortcuts",
+        General,
+        None,
+        ["keybindings", "hotkeys", "rebind"]
+    ),
+    cmd!(
+        ShortcutCheatsheet,
+        "help.shortcuts",
+        "Keyboard Shortcut Reference",
+        General,
+        Some("ctrl-/"),
+        ["cheatsheet", "keybindings", "hotkeys", "help"]
+    ),
+    cmd!(
         BookmarkCurrent,
         "bookmarks.addCurrent",
         "Bookmark Current Folder",
@@ -693,11 +720,15 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
 ];
 
-/// Secondary default chords (`tabs.nextTab` alt Ctrl+PageDown, …).
+/// Fixed secondary chords (`tabs.nextTab` alt Ctrl+PageDown, and the
+/// WebView's hard-wired window keys: Ctrl+, opens Settings, `window-keys.ts`).
+/// They are not rebindable; a user binding on the same keys takes them over
+/// (`domain/keybindings.rs`).
 pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::NextTab, "ctrl-pagedown"),
     (CommandId::PrevTab, "ctrl-pageup"),
     (CommandId::ToggleDualPane, "ctrl-\\"),
+    (CommandId::OpenSettings, "ctrl-,"),
 ];
 
 /// Commands that exist only while the active pane shows the commit graph
@@ -712,14 +743,25 @@ pub fn is_git_graph_scoped(id: CommandId) -> bool {
     )
 }
 
-/// Whether `id` is offered right now, given whether the active pane shows
-/// the commit graph. Graph commands need the graph; the file list's Refresh
-/// gives F5 to the graph while it is shown.
-pub fn available(id: CommandId, graph_active: bool) -> bool {
+/// What command availability depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Availability {
+    /// The active pane shows the commit graph.
+    pub graph_active: bool,
+    /// The `enableGitGraph` feature flag.
+    pub git_graph_enabled: bool,
+}
+
+/// Whether `id` is offered right now. Graph commands need the graph; the
+/// file list's Refresh gives F5 to the graph while it is shown; the graph
+/// toggle needs its feature flag (`when: settingsStore.enableGitGraph`).
+pub fn available(id: CommandId, ctx: Availability) -> bool {
     if is_git_graph_scoped(id) {
-        graph_active
+        ctx.graph_active
     } else if id == CommandId::Refresh {
-        !graph_active
+        !ctx.graph_active
+    } else if id == CommandId::GitShowGraph {
+        ctx.git_graph_enabled
     } else {
         true
     }
@@ -775,6 +817,10 @@ fn display_key(key: &str) -> String {
         "space" => "Space".into(),
         "pageup" => "PageUp".into(),
         "pagedown" => "PageDown".into(),
+        "backspace" => "Backspace".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "insert" => "Insert".into(),
         k if k.len() > 1 && k.starts_with('f') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
             k.to_uppercase()
         }
@@ -837,10 +883,11 @@ pub fn score_command(
     score + ((frecency * 10.0).round().clamp(0.0, 30.0) as u32)
 }
 
-/// Palette results for `query`, best first. An empty query lists every
-/// command in registry order (frecency ordering is applied by the caller).
+/// Palette results for `query` over the default shortcuts, best first. An
+/// empty query lists every command in registry order (frecency ordering is
+/// applied by the caller).
 pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
-    search_all(query, available, &[])
+    search_all(query, available, |id| spec(id).shortcut.map(str::to_string), &[])
         .into_iter()
         .filter_map(|hit| match hit {
             Hit::Command(id) => Some(id),
@@ -859,10 +906,12 @@ pub enum Hit {
 /// Registry commands and dynamic entries (the commit graph's Git targets,
 /// #520) ranked together by the same score; extras sort after registry
 /// commands on ties and list after them for an empty query. Extras are
-/// labels in the General category with no shortcut.
+/// labels in the General category with no shortcut. `shortcut` gives each
+/// command's effective binding (GPUI spelling), which the query also matches.
 pub fn search_all(
     query: &str,
     available: impl Fn(CommandId) -> bool,
+    shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
 ) -> Vec<Hit> {
     let q = query.trim().to_lowercase();
@@ -870,9 +919,8 @@ pub fn search_all(
         .iter()
         .filter(|c| available(c.id))
         .map(|c| {
-            let shortcut = c
-                .shortcut
-                .map(display_shortcut)
+            let shortcut = shortcut(c.id)
+                .map(|k| display_shortcut(&k))
                 .unwrap_or_default()
                 .to_lowercase();
             (
@@ -949,11 +997,23 @@ mod tests {
 
     #[test]
     fn graph_commands_are_offered_only_with_the_graph_and_take_over_f5() {
-        assert!(!available(CommandId::GitGraphRefresh, false));
-        assert!(available(CommandId::GitGraphRefresh, true));
-        assert!(available(CommandId::Refresh, false));
-        assert!(!available(CommandId::Refresh, true));
-        assert!(available(CommandId::GitShowGraph, false));
+        let plain = Availability {
+            graph_active: false,
+            git_graph_enabled: true,
+        };
+        let graph = Availability {
+            graph_active: true,
+            git_graph_enabled: true,
+        };
+        assert!(!available(CommandId::GitGraphRefresh, plain));
+        assert!(available(CommandId::GitGraphRefresh, graph));
+        assert!(available(CommandId::Refresh, plain));
+        assert!(!available(CommandId::Refresh, graph));
+        assert!(available(CommandId::GitShowGraph, plain));
+        assert!(
+            !available(CommandId::GitShowGraph, Availability::default()),
+            "the graph toggle needs its feature flag"
+        );
         assert_eq!(spec(CommandId::GitGraphRefresh).shortcut, Some("f5"));
         assert_eq!(spec(CommandId::GitShowGraph).shortcut, Some("ctrl-alt-g"));
     }
@@ -964,16 +1024,17 @@ mod tests {
             "Git: Checkout Branch feature".to_string(),
             "Git: Merge Branch feature".to_string(),
         ];
-        let hits = search_all("checkout feature", |_| true, &extras);
+        let none = |_| None;
+        let hits = search_all("checkout feature", |_| true, none, &extras);
         assert_eq!(hits.first(), Some(&Hit::Extra(0)));
-        let hits = search_all("git:", |_| true, &extras);
+        let hits = search_all("git:", |_| true, none, &extras);
         assert!(hits.contains(&Hit::Command(CommandId::GitShowGraph)));
         assert!(hits.contains(&Hit::Extra(1)));
         // Unavailable registry commands never show; extras always list.
-        let hits = search_all("", |id| id != CommandId::Paste, &extras);
+        let hits = search_all("", |id| id != CommandId::Paste, none, &extras);
         assert!(!hits.contains(&Hit::Command(CommandId::Paste)));
         assert_eq!(hits.last(), Some(&Hit::Extra(1)));
-        assert!(search_all("zzzz", |_| true, &extras).is_empty());
+        assert!(search_all("zzzz", |_| true, none, &extras).is_empty());
     }
 
     #[test]

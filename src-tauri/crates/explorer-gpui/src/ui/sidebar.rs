@@ -105,7 +105,7 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
         color: None,
         removable: Some(SidebarAction::RemoveBookmark(p.clone())),
     }));
-    if store.settings.show_recycle_bin {
+    if state.settings.show_recycle_bin {
         if let Some(trash) = trash_dir(home) {
             bookmarks.push(Row {
                 label: "Recycle Bin".into(),
@@ -136,7 +136,7 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
         });
     }
     let recent: Vec<Row> = store
-        .recent_folders(home, now_ms)
+        .recent_folders(home, now_ms, state.settings.recent_items_count)
         .into_iter()
         .map(|p| Row {
             label: wire::display(paths::basename(&p)),
@@ -166,7 +166,7 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
 
 pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) -> AnyElement {
     let state = AppState::get(cx);
-    let width = state.store.settings.sidebar_width;
+    let width = state.settings.sidebar_width;
     let current = ws.active_pane().read(cx).state.path().to_string();
     let sections = sections(state, removable_drives(), AppState::now_ms());
     let hover = tk.c(|t| t.hover);

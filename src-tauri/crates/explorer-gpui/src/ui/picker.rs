@@ -8,7 +8,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{self, display_shortcut, spec, CommandId, Hit};
+use crate::domain::commands::{self, display_shortcut, spec, Availability, CommandId, Hit};
+use crate::domain::keybindings;
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
@@ -53,7 +54,7 @@ pub struct Picker {
     search_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
     /// Whether the active pane shows the commit graph (command availability).
-    graph_active: bool,
+    available: Availability,
     git_targets: Vec<PaletteTarget>,
     _sub: Subscription,
 }
@@ -62,7 +63,11 @@ impl EventEmitter<PickerEvent> for Picker {}
 
 impl Picker {
     pub fn new(kind: PickerKind, cwd: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_git(kind, cwd, false, Vec::new(), window, cx)
+        let available = Availability {
+            graph_active: false,
+            git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
+        };
+        Self::with_git(kind, cwd, available, Vec::new(), window, cx)
     }
 
     /// The command palette over the active pane's graph state: graph-only
@@ -70,7 +75,7 @@ impl Picker {
     pub fn with_git(
         kind: PickerKind,
         cwd: String,
-        graph_active: bool,
+        available: Availability,
         git_targets: Vec<PaletteTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -103,7 +108,7 @@ impl Picker {
             cancel: Arc::new(AtomicBool::new(false)),
             search_task: None,
             scroll: UniformListScrollHandle::new(),
-            graph_active,
+            available,
             git_targets,
             _sub: sub,
         };
@@ -117,10 +122,16 @@ impl Picker {
         self.selected = 0;
         match self.kind {
             PickerKind::Commands => {
-                let graph = self.graph_active;
+                let available = self.available;
                 let labels: Vec<String> =
                     self.git_targets.iter().map(|t| t.label.clone()).collect();
-                self.items = commands::search_all(q, |id| commands::available(id, graph), &labels)
+                let overrides = &AppState::get(cx).store.keybindings;
+                self.items = commands::search_all(
+                    q,
+                    |id| commands::available(id, available),
+                    |id| keybindings::effective(overrides, id),
+                    &labels,
+                )
                     .into_iter()
                     .map(|hit| match hit {
                         Hit::Command(id) => Item::Command(id),
@@ -136,7 +147,7 @@ impl Picker {
                     // Empty query: recent folders by frecency.
                     self.items = state
                         .store
-                        .recent_folders(&state.home, now)
+                        .recent_folders(&state.home, now, state.settings.recent_items_count)
                         .into_iter()
                         .take(quick_open::RESULT_LIMIT)
                         .map(|p| {
@@ -196,7 +207,7 @@ impl Picker {
     /// on the same command.
     pub fn set_git_targets(
         &mut self,
-        graph_active: bool,
+        available: Availability,
         targets: Vec<PaletteTarget>,
         cx: &mut Context<Self>,
     ) {
@@ -209,7 +220,7 @@ impl Picker {
             _ => None,
         };
         let highlighted = key(self.items.get(self.selected), &self.git_targets);
-        self.graph_active = graph_active;
+        self.available = available;
         self.git_targets = targets;
         let q = self.input.read(cx).value().to_string();
         self.query(&q, cx);
@@ -322,13 +333,13 @@ impl Picker {
                             .text_size(tk.px(11.))
                             .child(s.category.label()),
                     )
-                    .children(s.shortcut.map(|k| {
+                    .children(crate::ui::actions::shortcut(cx, *id).map(|k| {
                         div()
                             .px(tk.px(6.))
                             .rounded(px(4.))
                             .bg(tk.c(|t| t.card_secondary.over(t.background)))
                             .text_size(tk.px(11.))
-                            .child(display_shortcut(k))
+                            .child(display_shortcut(&k))
                     }))
                     .into_any_element()
             }

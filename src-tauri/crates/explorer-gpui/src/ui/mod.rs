@@ -3,14 +3,17 @@
 
 pub mod actions;
 pub mod app_state;
+pub mod cheatsheet;
 pub mod dialogs;
 pub mod git_graph;
 pub mod icons;
+pub mod keybindings;
 pub mod menus;
 pub mod pane;
 pub mod picker;
 pub mod preview;
 pub mod scm;
+pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod workspace;
@@ -24,9 +27,11 @@ use crate::ui::workspace::WorkspaceView;
 /// opening a window (tests call it too).
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
-    let (mode, zoom) = (store.store.settings.theme, store.store.settings.zoom_level);
+    // `system` resolves against a window once one opens.
+    let dark = crate::domain::theme::theme_is_dark(&store.settings.theme, false);
+    let zoom = store.settings.zoom_level;
     cx.set_global(store);
-    theme::apply(mode, zoom, cx);
+    theme::apply(dark, zoom, cx);
     actions::bind(cx);
 }
 

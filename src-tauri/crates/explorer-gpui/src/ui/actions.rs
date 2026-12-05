@@ -1,9 +1,14 @@
-//! Key bindings generated from the command registry, so the keymap, the
-//! palette and menu shortcut hints can never disagree.
+//! Key bindings generated from the command registry and the user's
+//! overrides, so the keymap, the palette and menu shortcut hints can never
+//! disagree.
 
-use gpui_kit::{App, KeyBinding};
+use std::rc::Rc;
 
-use crate::domain::commands::{is_git_graph_scoped, CommandId, ALT_SHORTCUTS, COMMANDS};
+use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
+
+use crate::domain::commands::{is_git_graph_scoped, CommandId};
+use crate::domain::keybindings::{self, Overrides};
+use crate::ui::app_state::AppState;
 
 /// Runs a registry command. Dispatched by key bindings, menus and the palette.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -45,25 +50,53 @@ fn file_list_key(id: CommandId) -> bool {
     is_file_list_scoped(id) || id == CommandId::TogglePreviewPane
 }
 
-pub fn bindings() -> Vec<KeyBinding> {
-    let context = |id: CommandId| {
-        Some(if file_list_key(id) {
-            FILE_LIST
-        } else if is_git_graph_scoped(id) {
-            GIT_GRAPH
-        } else {
-            WORKSPACE
+/// The key context `id`'s binding lives in.
+pub fn context(id: CommandId) -> &'static str {
+    if file_list_key(id) {
+        FILE_LIST
+    } else if is_git_graph_scoped(id) {
+        GIT_GRAPH
+    } else {
+        WORKSPACE
+    }
+}
+
+/// The bindings for `overrides` (defaults where there is none).
+pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
+    keybindings::bindings(overrides)
+        .into_iter()
+        .filter_map(|(id, keys)| {
+            let predicate = KeyBindingContextPredicate::parse(context(id)).ok()?;
+            KeyBinding::load(&keys, Box::new(Run(id)), Some(Rc::new(predicate)), false, None, cx)
+                .inspect_err(|e| eprintln!("explorer-gpui: ignoring binding {keys:?}: {e}"))
+                .ok()
         })
-    };
-    let primary = COMMANDS
-        .iter()
-        .filter_map(|c| c.shortcut.map(|keys| (c.id, keys)));
-    primary
-        .chain(ALT_SHORTCUTS.iter().copied())
-        .map(|(id, keys)| KeyBinding::new(keys, Run(id), context(id)))
         .collect()
 }
 
+/// Registers the command bindings for the current overrides.
 pub fn bind(cx: &mut App) {
-    cx.bind_keys(bindings());
+    let ours = bindings(&AppState::get(cx).store.keybindings, cx);
+    cx.bind_keys(ours);
+}
+
+/// Replaces the command bindings after the overrides changed. Other
+/// bindings (the component library's) are kept, in their order and ahead
+/// of ours, as at startup.
+pub fn rebind(cx: &mut App) {
+    let keymap = cx.key_bindings();
+    let others: Vec<KeyBinding> = keymap
+        .borrow()
+        .bindings()
+        .filter(|b| !b.action().as_any().is::<Run>())
+        .cloned()
+        .collect();
+    cx.clear_key_bindings();
+    cx.bind_keys(others);
+    bind(cx);
+}
+
+/// The chord `id` runs on now (GPUI spelling), for hints and the palette.
+pub fn shortcut(cx: &App, id: CommandId) -> Option<String> {
+    keybindings::effective(&AppState::get(cx).store.keybindings, id)
 }

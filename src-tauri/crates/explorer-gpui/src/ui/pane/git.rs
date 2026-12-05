@@ -55,7 +55,7 @@ impl Drop for PaneGit {
 
 impl PaneView {
     fn git_enabled(cx: &App) -> bool {
-        AppState::get(cx).store.settings.show_git_status
+        AppState::get(cx).settings.show_git_status
     }
 
     /// Reloads the badges for the pane's folder (and the SCM panel, when

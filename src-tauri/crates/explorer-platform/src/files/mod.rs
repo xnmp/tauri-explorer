@@ -7,6 +7,7 @@
 // run their unit tests on macOS, but only Linux production paths call some of
 // them until a macOS adapter is connected (#772). Their dead-code allowance is
 // scoped to these modules so macOS still reports dead code elsewhere (#870).
+pub mod admission;
 pub mod batch;
 #[cfg(unix)]
 pub mod contained_removal;

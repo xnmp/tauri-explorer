@@ -1,41 +1,39 @@
 //! Durable recovery infrastructure; Linux simple-entry admission is connected.
 #[cfg(unix)]
-mod artifact_layout;
+use explorer_platform::files::recovery::artifact_layout;
 #[cfg(unix)]
-mod checkpoint;
+use explorer_platform::files::recovery::checkpoint;
 pub(crate) mod commands;
 #[cfg(unix)]
 mod context;
 #[cfg(unix)]
 mod coordinator;
-#[cfg(unix)]
-mod durable_model;
 #[cfg(any(unix, test))]
 mod file_lock;
 #[cfg(target_os = "linux")]
 mod forward_copy;
 #[cfg(target_os = "linux")]
 mod forward_move;
-#[cfg(any(unix, test))]
-mod journal;
+#[cfg(unix)]
+use explorer_platform::files::recovery::journal;
 #[cfg(unix)]
 mod locks;
-mod model;
+use explorer_platform::files::recovery::model;
 #[cfg(unix)]
 mod move_capability;
 #[cfg(unix)]
-mod move_capability_model;
+use explorer_platform::files::recovery::move_capability_model;
 #[cfg(unix)]
-mod move_cleanup;
+use explorer_platform::files::recovery::move_cleanup;
 #[cfg(unix)]
 mod move_execution;
 #[cfg(unix)]
-mod move_model;
+use explorer_platform::files::recovery::move_model;
 pub(crate) use model::{ReplacementDirection, ReplacementHistory, ReplacementOutcome};
 #[cfg(target_os = "linux")]
 mod history;
-#[cfg(any(unix, test))]
-mod native_path;
+#[cfg(unix)]
+use explorer_platform::files::recovery::native_path;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../../../test_support/file_recovery_native.rs"]
 pub(crate) mod native_probe;
@@ -50,9 +48,9 @@ mod replacement_reapplication;
 #[cfg(unix)]
 mod replacement_restoration;
 #[cfg(unix)]
-pub(super) mod resources;
+pub(super) use explorer_platform::files::recovery::resources;
 #[cfg(unix)]
-mod retention;
+use explorer_platform::files::recovery::retention;
 #[cfg(unix)]
 mod retirement;
 #[cfg(unix)]
@@ -75,3 +73,8 @@ pub(crate) use context::{MutationAdmission, MutationContext};
 pub(crate) use resources::{Access, Request as ResourceRequest, Scope};
 #[cfg(target_os = "linux")]
 pub(crate) use runtime::Runtime;
+
+// The platform retention policy, driven through the app coordinator's fixture.
+#[cfg(all(test, unix))]
+#[path = "../../../test_support/recovery_retention.rs"]
+mod retention_tests;

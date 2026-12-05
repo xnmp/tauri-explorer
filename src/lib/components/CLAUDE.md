@@ -83,6 +83,7 @@ assertion can succeed on the first transparent frame of the shared modal fade.
 ## Drag and drop
 
 - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves bookmark identity so files transfer into it but folders pin, while empty `.quick-access` space remains a folder-pinning target. Resolve the row before its containing section so Linux native and macOS/Windows pointer drags agree (#675). Feedback wording: `src/lib/domain/CLAUDE.md`.
+- Drop feedback must not change layout: the Bookmarks `.drop-hint` is absolutely positioned over its header, because an in-flow badge grew the header and moved rows under the pointer mid-drag (#2019, `e2e/bookmark-drop-hint-layout.spec.ts`).
 
 ## Previews
 

@@ -502,70 +502,6 @@ pub const ARCHIVE_ROOT_NOTE: &str = "single top-level folder";
 /// cycles included).
 pub const MAX_FOLDER_DESCENT: usize = 40;
 
-/// One ZIP entry as its path components (wire names).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveItem {
-    pub components: Vec<String>,
-    pub is_dir: bool,
-    pub size: u64,
-}
-
-/// A ZIP preview listing: the children shown, and the folder path the
-/// preview descended into when the archive holds a single folder chain.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveListing {
-    pub root: Option<String>,
-    pub children: Vec<FolderChild>,
-}
-
-fn archive_level(items: &[ArchiveItem], prefix: &[String]) -> Vec<FolderChild> {
-    let depth = prefix.len();
-    let mut level: Vec<FolderChild> = Vec::new();
-    for item in items {
-        if item.components.len() <= depth || item.components[..depth] != *prefix {
-            continue;
-        }
-        let name = &item.components[depth];
-        let is_dir = item.components.len() > depth + 1 || item.is_dir;
-        match level.iter_mut().find(|c| &c.name == name) {
-            Some(existing) => {
-                if is_dir {
-                    existing.is_dir = true;
-                    existing.size = 0;
-                } else if !existing.is_dir {
-                    existing.size = item.size;
-                }
-            }
-            None => level.push(FolderChild {
-                name: name.clone(),
-                is_dir,
-                size: if is_dir { 0 } else { item.size },
-            }),
-        }
-    }
-    level
-}
-
-/// Lists an archive one level deep, descending while the only entry is a
-/// folder (`list_archive_contents`).
-pub fn archive_listing(items: &[ArchiveItem]) -> ArchiveListing {
-    let mut prefix: Vec<String> = Vec::new();
-    loop {
-        let level = archive_level(items, &prefix);
-        match level.as_slice() {
-            [only] if only.is_dir => prefix.push(only.name.clone()),
-            _ => {
-                let mut children = level;
-                sort_children(&mut children);
-                return ArchiveListing {
-                    root: (!prefix.is_empty()).then(|| prefix.join("/")),
-                    children,
-                };
-            }
-        }
-    }
-}
-
 // ── Info rows ─────────────────────────────────────────────────────────────
 
 /// Pixel dimensions as the info row shows them ("1920 × 1080"); empty for
@@ -867,39 +803,6 @@ mod tests {
         let widths = csv.column_widths();
         assert_eq!(widths[0], 128.0);
         assert_eq!(widths[1], 35.0 * 8.0 + 20.0);
-    }
-
-    #[test]
-    fn archive_listing_descends_single_folder_chains() {
-        let item = |p: &str, is_dir: bool, size: u64| ArchiveItem {
-            components: p.split('/').map(String::from).collect(),
-            is_dir,
-            size,
-        };
-        let flat = archive_listing(&[
-            item("b.txt", false, 3),
-            item("a", true, 0),
-            item("a/x", false, 1),
-        ]);
-        assert_eq!(flat.root, None);
-        assert_eq!(
-            flat.children
-                .iter()
-                .map(|c| (c.name.as_str(), c.is_dir))
-                .collect::<Vec<_>>(),
-            [("a", true), ("b.txt", false)]
-        );
-        // Implied directories (no explicit entry) still count.
-        let nested = archive_listing(&[
-            item("top/inner/one.txt", false, 5),
-            item("top/inner/two.txt", false, 7),
-        ]);
-        assert_eq!(nested.root.as_deref(), Some("top/inner"));
-        assert_eq!(nested.children.len(), 2);
-        assert_eq!(nested.children[1].size, 7);
-        let single_file = archive_listing(&[item("only.txt", false, 1)]);
-        assert_eq!(single_file.root, None);
-        assert!(archive_listing(&[]).children.is_empty());
     }
 
     #[test]

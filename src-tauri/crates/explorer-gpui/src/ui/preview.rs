@@ -6,6 +6,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::HandleEdge;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{resize_handle, ActiveTheme as _, Icon, Sizable as _};
@@ -14,6 +15,8 @@ use gpui_kit::*;
 
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
+use crate::domain::frontmatter::Property;
+use crate::domain::image_zoom::{self, ZoomView};
 use crate::domain::preview::{
     self, dock_size, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition,
     FullscreenKey, InfoRow, PreviewKind,
@@ -124,6 +127,15 @@ pub struct PreviewView {
     draft: Option<f32>,
     /// Measured box the picture is fitted into.
     image_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
+    /// The picture area's centre, for cursor-anchored wheel zoom.
+    image_center: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Fullscreen zoom and pan, in unscaled pixels (#219, #236).
+    zoom: ZoomView,
+    /// A press on the zoomed picture: where the pointer last was, and
+    /// whether it moved far enough to be a drag rather than a click.
+    drag: Option<(Point<Pixels>, bool)>,
+    /// The press that just ended was a drag: its click does not toggle.
+    drag_ended: bool,
     /// Device pixels per logical pixel where the picture was last drawn.
     image_scale: std::rc::Rc<std::cell::Cell<f32>>,
     /// The image files the applied content may draw (wire paths): the
@@ -157,6 +169,10 @@ impl PreviewView {
             draft: None,
             image_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
             image_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
+            image_center: std::rc::Rc::new(std::cell::Cell::new(Point::default())),
+            zoom: ZoomView::default(),
+            drag: None,
+            drag_ended: false,
             shown_image: Vec::new(),
             evictions: Vec::new(),
         }
@@ -239,6 +255,10 @@ impl PreviewView {
             self.evictions.append(&mut self.shown_image);
         }
         let changed = self.state.subject() != subject.as_ref();
+        if changed {
+            // Each picture opens at fit.
+            self.zoom = ZoomView::default();
+        }
         if let Some(load) = self.state.show(subject) {
             self.start_load(load, cx);
         }
@@ -299,6 +319,8 @@ impl PreviewView {
         }
         self.fullscreen = on;
         self.draft = None;
+        self.zoom = ZoomView::default();
+        self.drag = None;
         if on {
             self.focus.focus(window, cx);
         } else {
@@ -318,6 +340,20 @@ impl PreviewView {
         let kind = self
             .subject()
             .map_or(PreviewKind::Unsupported, |s| s.kind());
+        if kind == PreviewKind::Image {
+            // `+` arrives as `=` with Shift; its character names it.
+            let key = ks
+                .key_char
+                .as_deref()
+                .filter(|c| matches!(*c, "+" | "-" | "_" | "=" | "0"))
+                .unwrap_or(&ks.key);
+            if let Some(action) = image_zoom::zoom_key(key, self.zoom) {
+                self.zoom = image_zoom::apply_key(self.zoom, action);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         match fullscreen_key(&ks.key, kind) {
             Some(FullscreenKey::Exit) => self.set_fullscreen(false, window, cx),
             Some(FullscreenKey::Step(delta)) => cx.emit(PreviewEvent::StepSibling(delta)),
@@ -475,6 +511,90 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// A Markdown document under its frontmatter properties panel
+    /// (`.md-properties`): key and value columns, list values as pills.
+    fn render_markdown(
+        &self,
+        properties: &[Property],
+        view: TextView,
+        font: f32,
+        tk: &Tokens,
+    ) -> AnyElement {
+        if properties.is_empty() {
+            return self.render_document(view, font, tk);
+        }
+        let panel = div()
+            .id("preview-properties")
+            .test_support()
+            .aria_label("Properties")
+            .w_full()
+            .mb(tk.px(14.))
+            .px(tk.px(10.))
+            .py(tk.px(8.))
+            .border_1()
+            .border_color(tk.c(|t| t.divider))
+            .rounded(tk.px(4.))
+            .bg(tk.c(|t| t.hover.over(t.background)))
+            .flex()
+            .flex_col()
+            .children(properties.iter().enumerate().map(|(i, property)| {
+                let value: AnyElement = match property {
+                    Property::Scalar { value, .. } => div()
+                        .min_w_0()
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(value.clone().test_text(value.clone()))
+                        .into_any_element(),
+                    Property::Sequence { values, .. } => div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap(tk.px(4.))
+                        .children(values.iter().map(|v| {
+                            div()
+                                .px(tk.px(5.))
+                                .py(tk.px(1.))
+                                .rounded_full()
+                                .bg(tk.c(|t| t.pressed.over(t.background)))
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child(v.clone().test_text(v.clone()))
+                        }))
+                        .into_any_element(),
+                };
+                div()
+                    .id(("preview-property", i))
+                    .test_support()
+                    .aria_label(property.key().to_string())
+                    .w_full()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .py(tk.px(3.))
+                    .when(i > 0, |d| d.border_t_1().border_color(tk.c(|t| t.divider)))
+                    .child(
+                        div()
+                            .id(("preview-property-key", i))
+                            .test_support()
+                            .flex_none()
+                            .w(relative(0.38))
+                            .min_w(tk.px(76.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(property.key().to_string().test_text(property.key())),
+                    )
+                    .child(div().flex_1().min_w_0().child(value))
+            }));
+        div()
+            .id("preview-document")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.text_scroll)
+            .p(tk.px(12.))
+            .text_size(tk.px(font))
+            .child(panel)
+            .child(view.selectable(true))
+            .into_any_element()
+    }
+
     fn render_document(&self, view: TextView, font: f32, tk: &Tokens) -> AnyElement {
         div()
             .id("preview-document")
@@ -599,9 +719,19 @@ impl PreviewView {
             }
             None => area,
         };
+        // Fullscreen zooms about the area's centre and pans (#236).
+        let view = if self.fullscreen {
+            self.zoom
+        } else {
+            ZoomView::default()
+        };
+        let (w, h) = (w * view.zoom, h * view.zoom);
+        let (pan_x, pan_y) = (view.pan_x * tk.scale, view.pan_y * tk.scale);
         let measured = self.image_area.clone();
         let measured_scale = self.image_scale.clone();
+        let measured_center = self.image_center.clone();
         let inset = tk.px(8.);
+        let scale = tk.scale;
         div()
             .relative()
             .flex_1()
@@ -609,18 +739,65 @@ impl PreviewView {
             .min_h_0()
             .child(
                 div()
+                    .id("preview-image-area")
                     .absolute()
                     .top(inset)
                     .left(inset)
                     .right(inset)
                     .bottom(inset)
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                        // Ctrl+wheel zooms at the cursor (fullscreen only).
+                        if !this.fullscreen || !e.modifiers.control {
+                            return;
+                        }
+                        let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                        if dy == 0.0 {
+                            return;
+                        }
+                        let c = this.image_center.get();
+                        let offset = (
+                            f32::from(e.position.x - c.x) / scale,
+                            f32::from(e.position.y - c.y) / scale,
+                        );
+                        let zoom = image_zoom::wheel_zoom(this.zoom.zoom, dy);
+                        this.zoom = image_zoom::zoom_around(this.zoom, zoom, Some(offset));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        let Some((last, moved)) = this.drag else {
+                            return;
+                        };
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            this.drag = None;
+                            return;
+                        }
+                        let (dx, dy) = (
+                            f32::from(e.position.x - last.x) / scale,
+                            f32::from(e.position.y - last.y) / scale,
+                        );
+                        let moved = moved || image_zoom::exceeds_drag_slop(dx, dy);
+                        this.zoom = image_zoom::pan_by(this.zoom, dx, dy);
+                        this.drag = Some((e.position, moved));
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, _| {
+                            if let Some((_, moved)) = this.drag.take() {
+                                this.drag_ended = moved;
+                            }
+                        }),
+                    )
                     .child(
                         canvas(
                             move |bounds, window, _| {
                                 measured_scale.set(window.scale_factor());
+                                measured_center.set(bounds.center());
                                 if measured.replace(bounds.size) != bounds.size {
                                     window.refresh();
                                 }
@@ -638,10 +815,29 @@ impl PreviewView {
                             .w(px(w))
                             .h(px(h))
                             .flex_none()
-                            .cursor_pointer()
+                            .relative()
+                            .left(px(pan_x))
+                            .top(px(pan_y))
+                            .when(view.is_zoomed(), |d| d.cursor_grab())
+                            .when(!view.is_zoomed(), |d| d.cursor_pointer())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, e: &MouseDownEvent, _, _| {
+                                    if this.fullscreen && this.zoom.is_zoomed() {
+                                        this.drag = Some((e.position, false));
+                                    }
+                                }),
+                            )
                             .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                                // One click toggles; the second of a double
-                                // click must not undo the first.
+                                // A drag's release, or a click while zoomed,
+                                // does not toggle. One click toggles; the
+                                // second of a double click must not undo it.
+                                if std::mem::take(&mut this.drag_ended)
+                                    || (this.fullscreen && this.zoom.is_zoomed())
+                                {
+                                    cx.stop_propagation();
+                                    return;
+                                }
                                 if e.click_count() == 1 {
                                     cx.stop_propagation();
                                     let on = !this.fullscreen;
@@ -737,9 +933,9 @@ impl PreviewView {
                     .child(DataTable::new(&state).stripe(true).bordered(false))
                     .into_any_element()
             }
-            PreviewContent::Markdown { source, .. } => {
-                self.render_document(TextView::markdown(id, source.clone()), font, tk)
-            }
+            PreviewContent::Markdown {
+                properties, source, ..
+            } => self.render_markdown(properties, TextView::markdown(id, source.clone()), font, tk),
             PreviewContent::Html { source } => {
                 self.render_document(TextView::html(id, source.clone()), font, tk)
             }

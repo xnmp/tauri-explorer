@@ -8,9 +8,9 @@ use std::io::Read as _;
 use std::path::Path;
 
 use crate::domain::preview::{
-    self, archive_listing, decode_text, folder_chain_note, parse_csv, preview_lines, sort_children,
-    ArchiveItem, CsvPreview, FolderChild, PreviewKind, Truncated, ARCHIVE_ROOT_NOTE, CSV_ROW_LIMIT,
-    MARKDOWN_RENDER_LIMIT, MAX_FOLDER_DESCENT, TEXT_READ_LIMIT,
+    self, decode_text, folder_chain_note, parse_csv, preview_lines, sort_children, CsvPreview,
+    FolderChild, PreviewKind, Truncated, ARCHIVE_ROOT_NOTE, CSV_ROW_LIMIT, MARKDOWN_RENDER_LIMIT,
+    MAX_FOLDER_DESCENT, TEXT_READ_LIMIT,
 };
 use crate::domain::{paths, wire};
 
@@ -63,7 +63,10 @@ pub enum PreviewContent {
     Csv {
         table: CsvPreview,
     },
+    /// `properties` is the frontmatter panel (ADR 0007), empty when the
+    /// header is absent or not one the panel shows; `source` is the body.
     Markdown {
+        properties: Vec<crate::domain::frontmatter::Property>,
         source: String,
         truncated: Option<Truncated>,
     },
@@ -260,8 +263,13 @@ fn text_content(kind: PreviewKind, text: String) -> PreviewContent {
     }
     let (shown, truncated) = preview_lines(&text);
     if kind == PreviewKind::Markdown && shown.chars().count() < MARKDOWN_RENDER_LIMIT {
+        let (properties, source) = match crate::domain::frontmatter::extract(&shown) {
+            Some((properties, body)) => (properties, body.to_string()),
+            None => (Vec::new(), shown),
+        };
         PreviewContent::Markdown {
-            source: shown,
+            properties,
+            source,
             truncated,
         }
     } else {
@@ -377,43 +385,26 @@ fn load_folder(dir: &Path) -> PreviewContent {
 
 /// A ZIP archive's top level from its central directory (nothing is
 /// decompressed). Entries with unsafe names are skipped.
+/// A ZIP's children through `explorer-platform`'s archive listing, the
+/// WebView's (`list_archive_contents`): one level deep, descending while the
+/// archive holds a single folder chain, folders first.
 fn load_zip(path: &Path) -> PreviewContent {
-    let listing = std::fs::File::open(path)
-        .map_err(|e| e.to_string())
-        .and_then(|f| {
-            zip::ZipArchive::new(f).map_err(|e| format!("Failed to read ZIP archive: {e}"))
-        })
-        .and_then(|mut archive| {
-            let mut items = Vec::with_capacity(archive.len());
-            for i in 0..archive.len() {
-                let entry = archive
-                    .by_index_raw(i)
-                    .map_err(|e| format!("Failed to read ZIP entry: {e}"))?;
-                let Some(enclosed) = entry.enclosed_name() else {
-                    continue;
-                };
-                let components: Vec<String> = enclosed
-                    .components()
-                    .map(|c| wire::name_to_wire(c.as_os_str()))
-                    .filter(|c| !c.is_empty())
-                    .collect();
-                if !components.is_empty() {
-                    items.push(ArchiveItem {
-                        components,
-                        is_dir: entry.is_dir(),
-                        size: entry.size(),
-                    });
-                }
-            }
-            Ok(archive_listing(&items))
-        });
-    match listing {
+    use explorer_platform::files::FileKind;
+    match explorer_platform::archive::list_archive_contents_sync(&wire::to_wire(path)) {
         Ok(listing) => PreviewContent::Folder {
-            collapsed_note: listing.root.as_ref().map(|_| ARCHIVE_ROOT_NOTE),
-            collapsed_root: listing.root,
-            children: listing.children,
+            collapsed_note: listing.root_folder.as_ref().map(|_| ARCHIVE_ROOT_NOTE),
+            collapsed_root: listing.root_folder,
+            children: listing
+                .entries
+                .into_iter()
+                .map(|e| FolderChild {
+                    is_dir: matches!(e.kind, FileKind::Directory),
+                    size: e.size,
+                    name: e.name,
+                })
+                .collect(),
         },
-        Err(message) => PreviewContent::Error(message),
+        Err(e) => PreviewContent::Error(e.to_string()),
     }
 }
 

@@ -1639,9 +1639,19 @@ impl Render for WorkspaceView {
                 ),
             )
             .children(status)
-            .children(
-                fullscreen.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
-            )
+            .children(fullscreen.map(|p| {
+                // The overlay owns the pointer: a press must never fall
+                // through to the file list hidden under it.
+                deferred(
+                    div()
+                        .id("preview-overlay")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .child(p),
+                )
+                .with_priority(1)
+            }))
             .children(
                 picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )

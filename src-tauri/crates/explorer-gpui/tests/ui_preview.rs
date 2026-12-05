@@ -20,8 +20,8 @@ use explorer_gpui::ui::preview::PreviewView;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
-    WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Point,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -414,6 +414,85 @@ fn a_large_image_previews_a_rendition_and_fullscreen_the_original(cx: &mut TestA
     );
 }
 
+/// Markdown frontmatter shows as a properties panel above the body (ADR
+/// 0007): keys beside their values, lists as items, rows spanning the
+/// panel with their key columns lined up. The header is not rendered as
+/// Markdown, and a nested header falls back to plain Markdown.
+#[gpui_kit::test]
+fn markdown_frontmatter_shows_as_a_properties_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("zz-note.md"),
+        "---\ntitle: Field notes\ntags: [rust, gpui]\n---\n# Heading\n",
+    )
+    .unwrap();
+    fs::write(
+        fx.root.join("zz-nested.md"),
+        "---\nauthor:\n  name: Ada\n---\n# Nested\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-no");
+    assert!(labelled(cx, &fx, "Properties"));
+    let panel = bounds(cx, &fx, "preview-properties");
+    let rows: Vec<_> = (0..2usize)
+        .map(|i| with_window(cx, &fx, |w, _| w.find(("preview-property", i)).bounds()))
+        .collect();
+    let keys_: Vec<_> = (0..2usize)
+        .map(|i| with_window(cx, &fx, |w, _| w.find(("preview-property-key", i)).bounds()))
+        .collect();
+    for row in &rows {
+        assert!(
+            (row.size.width - (panel.size.width - px(22.))).abs() <= px(1.),
+            "row {row:?} spans the panel {panel:?}"
+        );
+    }
+    assert_eq!(keys_[0].origin.x, keys_[1].origin.x, "keys line up");
+    assert_eq!(keys_[0].size.width, keys_[1].size.width, "one key column");
+    assert!(rows[0].origin.y < rows[1].origin.y);
+    let shown = texts(cx, &fx);
+    for want in ["title", "Field notes", "tags", "rust", "gpui"] {
+        assert!(shown.iter().any(|t| t == want), "{want} in {shown:?}");
+    }
+    assert!(
+        !shown.iter().any(|t| t.contains("title:")),
+        "the header is not rendered as Markdown"
+    );
+    match content(cx, &fx) {
+        PreviewContent::Markdown { source, .. } => assert_eq!(source, "# Heading\n"),
+        other => panic!("{other:?}"),
+    }
+
+    select(cx, &fx, "zz-ne");
+    assert!(!shown_id(cx, &fx, "preview-properties"), "nested: no panel");
+    match content(cx, &fx) {
+        PreviewContent::Markdown {
+            properties, source, ..
+        } => {
+            assert!(properties.is_empty());
+            assert!(source.starts_with("---"), "rendered as Markdown");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn shown_id(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> bool {
+    with_window(cx, fx, |w, _| w.try_find(id).is_some())
+}
+
 #[gpui_kit::test]
 fn long_code_is_cut_at_200_lines_with_a_note(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -588,6 +667,155 @@ fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppCon
     with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
     settle(cx, &fx);
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+/// Fullscreen images zoom and pan (#219, #236): +/- zoom about the
+/// centre, 0 resets, arrows pan while zoomed instead of stepping files,
+/// Ctrl+wheel zooms keeping the point under the cursor, a drag pans, and
+/// neither a drag nor a click while zoomed leaves fullscreen.
+#[gpui_kit::test]
+fn a_fullscreen_image_zooms_and_pans(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let fit = bounds(cx, &fx, "preview-image");
+    let centre = fit.center();
+
+    keys(cx, &fx, "=");
+    let zoomed = bounds(cx, &fx, "preview-image");
+    assert!(
+        (zoomed.size.width - fit.size.width * 1.25).abs() < px(0.5),
+        "{fit:?} -> {zoomed:?}"
+    );
+    assert!(
+        (zoomed.center().x - centre.x).abs() < px(0.5),
+        "about the centre"
+    );
+
+    // Zoomed, Right pans the picture left instead of stepping files.
+    keys(cx, &fx, "right");
+    assert_eq!(selected_name(cx, &fx), ["pic1.png"]);
+    let panned = bounds(cx, &fx, "preview-image");
+    assert!(
+        panned.origin.x < zoomed.origin.x,
+        "{zoomed:?} -> {panned:?}"
+    );
+
+    keys(cx, &fx, "0");
+    assert_eq!(bounds(cx, &fx, "preview-image"), fit, "reset to fit");
+
+    // Ctrl+wheel up at a point right of centre: that image point stays put.
+    let at = point(centre.x + px(100.), centre.y);
+    let image_x =
+        |b: Bounds<gpui_kit::Pixels>| f32::from(at.x - b.origin.x) / f32::from(b.size.width);
+    let before = image_x(fit);
+    input(cx, &fx, scroll(at, 30.0, gpui_kit::Modifiers::control()));
+    let wheeled = bounds(cx, &fx, "preview-image");
+    assert!(wheeled.size.width > fit.size.width, "zoomed in");
+    assert!((image_x(wheeled) - before).abs() < 0.005, "cursor-anchored");
+
+    // A drag pans; its release and a plain click while zoomed stay.
+    let start = wheeled.center();
+    input(cx, &fx, mouse_move(start, None));
+    input(cx, &fx, mouse_down(start));
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["pic1.png"],
+        "a press in fullscreen never reaches the list under it"
+    );
+    for step in 1..=4 {
+        let p = point(
+            start.x + px(10. * step as f32),
+            start.y + px(5. * step as f32),
+        );
+        input(cx, &fx, mouse_move(p, Some(gpui_kit::MouseButton::Left)));
+    }
+    input(
+        cx,
+        &fx,
+        mouse_up(point(start.x + px(40.), start.y + px(20.))),
+    );
+    let dragged = bounds(cx, &fx, "preview-image");
+    assert!(
+        (dragged.origin.x - wheeled.origin.x - px(40.)).abs() < px(0.5)
+            && (dragged.origin.y - wheeled.origin.y - px(20.)).abs() < px(0.5),
+        "{wheeled:?} -> {dragged:?}"
+    );
+    assert!(
+        preview(cx, &fx, |p| p.is_fullscreen()),
+        "a drag does not exit"
+    );
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(
+        preview(cx, &fx, |p| p.is_fullscreen()),
+        "nor does a zoomed click"
+    );
+
+    // Leaving fullscreen drops the zoom: the docked picture fits again.
+    keys(cx, &fx, "escape");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert_eq!(bounds(cx, &fx, "preview-image"), fit);
+}
+
+fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn scroll(
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+    dy: f32,
+    modifiers: gpui_kit::Modifiers,
+) -> gpui_kit::PlatformInput {
+    gpui_kit::ScrollEvent {
+        position: at,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(dy))),
+        modifiers,
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    }
+    .to_platform_input()
+}
+
+fn mouse_down(at: gpui_kit::Point<gpui_kit::Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: at,
+        modifiers: Default::default(),
+        click_count: 1,
+        first_mouse: false,
+    }
+    .to_platform_input()
+}
+
+fn mouse_move(
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+    button: Option<gpui_kit::MouseButton>,
+) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: button,
+        modifiers: Default::default(),
+    }
+    .to_platform_input()
+}
+
+fn mouse_up(at: gpui_kit::Point<gpui_kit::Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseUpEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: at,
+        modifiers: Default::default(),
+        click_count: 1,
+    }
+    .to_platform_input()
 }
 
 #[gpui_kit::test]

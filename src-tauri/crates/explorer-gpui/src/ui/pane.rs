@@ -254,6 +254,22 @@ impl EditCommit {
     }
 }
 
+/// A drop moves; the copy modifier held at the drop (Ctrl, Alt on macOS:
+/// `isCopyModifier`) copies, for in-app and external drops alike (A:143).
+fn drop_mode(window: &Window) -> fs_ops::TransferMode {
+    let m = window.modifiers();
+    let copy = if cfg!(target_os = "macos") {
+        m.alt
+    } else {
+        m.control
+    };
+    if copy {
+        fs_ops::TransferMode::Copy
+    } else {
+        fs_ops::TransferMode::Move
+    }
+}
+
 fn load_error(e: CoreError) -> LoadError {
     match e {
         CoreError::NotFound(_) => LoadError::NotFound,
@@ -1464,7 +1480,7 @@ impl PaneView {
                     let sources: Vec<PathBuf> =
                         d.0.iter().filter(|p| **p != dest).cloned().collect();
                     if !sources.is_empty() {
-                        this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
+                        this.transfer(sources, dest, drop_mode(w), w, cx);
                     }
                 }));
         }
@@ -2114,7 +2130,7 @@ impl Render for PaneView {
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
                 let dest = native(this.state.path());
                 let sources: Vec<PathBuf> = p.paths().to_vec();
-                this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
+                this.transfer(sources, dest, drop_mode(w), w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 let dest = native(this.state.path());
@@ -2124,7 +2140,7 @@ impl Render for PaneView {
                         .cloned()
                         .collect();
                 if !sources.is_empty() {
-                    this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
+                    this.transfer(sources, dest, drop_mode(w), w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {

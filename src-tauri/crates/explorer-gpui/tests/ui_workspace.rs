@@ -513,6 +513,39 @@ fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt"]);
 }
 
+/// Dropping entries moves them; holding the copy modifier (Ctrl, Alt on
+/// macOS) copies instead, for drops on a folder row (A:143).
+#[gpui_kit::test]
+fn dragging_onto_a_folder_moves_and_the_copy_modifier_copies(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let copy_modifier = if cfg!(target_os = "macos") {
+        gpui_kit::Modifiers::alt()
+    } else {
+        gpui_kit::Modifiers::control()
+    };
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(copy_modifier);
+    let (notes, alpha) = (
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("alpha")),
+    );
+    with_window(cx, &fx, |w, cx| w.drag_to(notes.clone(), alpha.clone(), cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/notes.txt").is_file(), "copied in");
+    assert!(
+        fx.root.join("notes.txt").is_file(),
+        "the copy modifier keeps the source"
+    );
+
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    let zeta = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.drag_to(zeta.clone(), alpha.clone(), cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/zeta.md").is_file(), "moved in");
+    assert!(!fx.root.join("zeta.md").exists(), "a plain drop moves");
+}
+
 #[gpui_kit::test]
 fn copy_paste_duplicates_in_place_and_into_folders(cx: &mut TestAppContext) {
     let fx = fixture(cx);

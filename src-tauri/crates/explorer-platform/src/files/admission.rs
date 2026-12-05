@@ -6,8 +6,11 @@
 //! through its recovery coordinator (its `Runtime` implements [`Admit`]);
 //! hosts without a coordinator use [`Unadmitted`], which prepares on the
 //! platform executor and runs with no owner. The identity, trash-placement and
-//! restore checks live in the prepared selections either way; admission adds
-//! only exclusion against other admitted operations.
+//! restore checks live in the prepared selections either way. Admission adds
+//! exclusion against other admitted operations (in this process and in other
+//! processes sharing the coordinator's storage) and retries a preparation
+//! that raced a concurrent admission. On Linux `Unadmitted` still validates
+//! the prepared claim set (its size and path budget), as admission does.
 use crate::error::AppError;
 #[cfg(unix)]
 use std::future::Future;
@@ -66,8 +69,18 @@ impl Admit for Unadmitted {
         E: FnOnce(T, Self::Owner) -> F + Send,
         F: Future<Output = O> + Send,
     {
-        match super::run_blocking(prepare).await {
-            Ok((prepared, _)) => execute(prepared, ()).await,
+        let prepared = super::run_blocking(move || {
+            let mut prepare = prepare;
+            let (prepared, _resources) = prepare()?;
+            // The coordinator validates every admitted claim set; only Linux
+            // admits, so other hosts keep their unvalidated behaviour.
+            #[cfg(target_os = "linux")]
+            super::recovery::resources::validate(&_resources)?;
+            Ok(prepared)
+        })
+        .await;
+        match prepared {
+            Ok(prepared) => execute(prepared, ()).await,
             Err(error) => O::refused(error),
         }
     }
@@ -117,6 +130,25 @@ mod tests {
                 },
             ));
         assert!(matches!(outcome, Err(AppError::Other(message)) if message == "prepare failed"));
+        assert!(!executed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// Admission refuses an invalid claim set before any effect; so does
+    /// `Unadmitted` on Linux, where the app admits.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unadmitted_refuses_an_invalid_claim_set_without_executing() {
+        let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ran = std::sync::Arc::clone(&executed);
+        let outcome: Result<FileBatchOutcome, AppError> =
+            crate::executor::block_on(Unadmitted.admit_prepared(
+                || Ok(((), Vec::new())),
+                move |(), ()| async move {
+                    ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(FileBatchOutcome::default())
+                },
+            ));
+        assert!(outcome.is_err(), "an empty claim set is refused");
         assert!(!executed.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

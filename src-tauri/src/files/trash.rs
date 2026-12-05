@@ -4,7 +4,7 @@
 //! crate's (`explorer_platform::files::trash`, #2028). The app passes its
 //! recovery runtime (`admission::Runtime`), which admits Linux deletion, Redo,
 //! exact-copy Undo and restore through the recovery coordinator.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use super::batch::{self, BatchPlan};
 #[cfg(all(test, target_os = "linux"))]
 use explorer_platform::files::trash::run_prepared;

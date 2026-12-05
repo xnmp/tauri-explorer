@@ -24,6 +24,13 @@ pub struct FileClipboardSnapshot {
     pub(super) mirror_error: Option<String>,
 }
 
+impl FileClipboardSnapshot {
+    /// The OS clipboard's file list, as wire paths.
+    pub fn into_paths(self) -> Vec<String> {
+        self.paths
+    }
+}
+
 /// Which clipboard revision's Cut a paste currently holds (#871). Every window
 /// shares the one worker, so claims are ordered with every publish; only the
 /// claimant moves the files. A lease on an older revision is simply stale.

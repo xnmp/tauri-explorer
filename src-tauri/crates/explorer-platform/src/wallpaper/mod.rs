@@ -433,7 +433,7 @@ pub struct WallpaperOutcome {
 
 /// Set the given image as desktop wallpaper.
 /// Auto-detects the desktop environment and uses the appropriate tool.
-#[tauri::command]
+/// The app's `set_as_wallpaper` command is a thin wrapper over this.
 pub async fn set_as_wallpaper(path: String) -> Result<WallpaperOutcome, AppError> {
     // Phase 1 of #1592: wallpaper backends take UTF-8 command arguments.
     let path = crate::wire_path::native_text(&path)?.into_owned();

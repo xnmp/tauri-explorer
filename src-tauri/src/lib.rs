@@ -57,7 +57,7 @@ mod git_observation_probe;
 mod git_watch;
 mod github;
 mod http_timeouts;
-mod image_crop;
+pub(crate) use explorer_platform::image_crop;
 mod image_operation;
 mod installed_plugins;
 #[cfg(target_os = "linux")]
@@ -132,6 +132,9 @@ mod portal {
     }
 }
 mod search;
+// Only the watcher's change tests reach the search cache directly now that
+// Quick Open lives in explorer-platform.
+#[cfg(test)]
 pub(crate) use explorer_platform::search_cache;
 pub mod system;
 pub use explorer_platform::task_registry;

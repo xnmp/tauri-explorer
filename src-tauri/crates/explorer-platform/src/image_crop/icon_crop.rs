@@ -176,7 +176,7 @@ fn jpeg2000_dimensions(bytes: &[u8]) -> Result<(u32, u32), AppError> {
     }
 }
 
-pub(crate) fn preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
+pub fn preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     preflight(bytes)?;
     let family = icns::IconFamily::read(bytes).map_err(failure)?;
     let kind = crate::thumbnails::complete_icns_icons(&family)

@@ -15,7 +15,7 @@ use std::{borrow::Cow, io::Write};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SvgViewport {
+pub struct SvgViewport {
     pub width: u32,
     pub height: u32,
 }

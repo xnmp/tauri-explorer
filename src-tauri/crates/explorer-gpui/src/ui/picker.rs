@@ -172,6 +172,15 @@ impl Picker {
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
+        // A query that is a path (`/…`, `~…`) opens that path directly.
+        let query = self.input.read(cx).value().trim().to_string();
+        if self.kind == PickerKind::QuickOpen && (query.starts_with('/') || query.starts_with('~'))
+        {
+            let path = paths::normalize_input(&query, Some(&AppState::get(cx).home));
+            let is_dir = wire::native(&path).is_dir();
+            cx.emit(PickerEvent::OpenPath { path, is_dir });
+            return;
+        }
         match self.items.get(self.selected).cloned() {
             Some(Item::Command(id)) => cx.emit(PickerEvent::RunCommand(id)),
             Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath {

@@ -693,3 +693,29 @@ fn inline_edits_survive_the_window_losing_focus(cx: &mut TestAppContext) {
     );
     assert!(fx.root.join("notes.txt").exists(), "and does not commit it");
 }
+
+#[gpui_kit::test]
+fn quick_open_path_queries_navigate_directly(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "~/beta");
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")), "~ expands to home");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, &s(&fx.root.join("alpha")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+}
+
+#[gpui_kit::test]
+fn filter_selection_follows_the_query(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    assert_eq!(selected(cx, &fx), ["beta"], "first match selected");
+    type_text(cx, &fx, "qq");
+    assert!(
+        selected(cx, &fx).is_empty(),
+        "no match clears the selection"
+    );
+}

@@ -301,10 +301,14 @@ impl PaneState {
     }
 
     /// Live substring filter; re-selects the first displayed entry.
+    /// Filters the listing (`filter-auto-select`): a non-empty query selects
+    /// the first match; clearing it, or matching nothing, clears selection.
     pub fn set_filter(&mut self, filter: &str) {
         self.filter = filter.to_string();
         self.reproject();
-        if !self.is_empty() {
+        if self.filter.is_empty() || self.is_empty() {
+            self.selection.clear();
+        } else {
             let first = self.path_at(0);
             self.selection.select_only(first);
         }
@@ -570,6 +574,15 @@ mod tests {
             ["/root/a.txt"],
             "filter re-selects the first row"
         );
+        p.set_filter("zzz");
+        assert!(p.selection.is_empty(), "no match clears the selection");
+        p.set_filter("txt");
+        p.set_filter("");
+        assert!(
+            p.selection.is_empty(),
+            "clearing the query clears the selection"
+        );
+        assert_eq!(names(&p).len(), 4);
         let req = p.navigate("/missing");
         assert!(p.apply_load(req.ticket, scan(&v, "/missing")));
         assert_eq!(p.error(), Some(&LoadError::NotFound));

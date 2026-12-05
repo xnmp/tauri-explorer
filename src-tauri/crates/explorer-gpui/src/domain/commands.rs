@@ -291,7 +291,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(
         SortByModified,
-        "view.sortByModified",
+        "view.sortByDateModified",
         "Sort by Date Modified",
         View,
         None,

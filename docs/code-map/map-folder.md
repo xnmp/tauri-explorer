@@ -872,7 +872,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `upscale.rs` — `start_upscale_job` command: uploads the image, runs the SeedVR2 queue job via `fal.rs`, writes the result.
 - `plugin_job.rs` — shared plugin-job scaffolding: job-id alloc, output-path validation, timeout wrapper, complete/error events.
 - `git.rs` — SCM panel git backend: status/stage/commit/diff (#53). Status/diff delegate to native `wsl.exe git` (porcelain=v2 parser) for `\\wsl.localhost\…` repos, falling back to libgit2 (#398).
-- `git_log.rs` — git history / commit-graph backend (#57).
+- `git_log.rs` — git history / commit-graph Tauri commands (#57); the log/refs/branch-author/commit-file logic lives in `explorer-platform/src/git_history.rs` and is re-exported here.
 - `git_branch_status.rs` — `git_branch_statuses`: trunk-aware merged / squash-merged (patch-id) / stale classification with bounded searches (#1081).
 - `git_avatar.rs` — privacy-gated GitHub noreply/opt-in Gravatar resolution, bounded image validation, negative results, and restart-safe disk cache (#514).
 - `src/lib/api/git-branch-status.ts` — lazy graph-only IPC wrapper for `git_branch_statuses` (#1081); kept out of the startup `git-log.ts` chunk.
@@ -894,7 +894,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `renderer_owner/reload.rs` — macOS + Linux web-process-loss recovery (#942, #1138): pure per-window reload budget (3 per 60 s, API teardown exempt) and recovery document URL (`warm` removed, `rendererRecovery=1` added); `WindowRecovery::on_terminated` decides, logs `Renderer(recovery)` and applies through `RecoveryEffects`, whose native adapter reloads the last committed document or retires parked warm windows.
 - `git_watch/service.rs` — dedicated worker owns window-scoped leases, shared observers, cancellation/reclamation, coalesced event flags, debounce/recovery deadlines and invalidation delivery retries.
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
-- `git_actions.rs` — mutating git actions for commit-graph tab (VSCode parity); returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
+- `git_actions.rs` — mutating git action commands for commit-graph tab (VSCode parity); local mutations and undo are thin `spawn_blocking` wrappers over `explorer-platform/src/git_graph_ops.rs`, pull/sync/remote-delete stay here; returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
 - `git_discard.rs` — `git_discard` core: validates and plans every path, then removes untracked ones (refusing any `.git` or ignored entry, #1615; Unix: through `files/contained_removal.rs`, #1618) before restoring tracked paths from HEAD with an exact-case index, all under `index.lock` (#1617) (unlinking a symlink first, #1604; refusing a non-empty directory in its place, #1606, or a file/symlink in a parent's place).
 - `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055).
 - `http_timeouts.rs` — shared bounded `ureq` agent (10 s connect, 30 s overall) for the update manifest and GitHub PR lookups (#1827); the report relay keeps its own deliberate no-timeout policy.
@@ -1360,6 +1360,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_common.rs` — shared git plumbing (used by git/git_log/git_actions), incl. `literal_repo_path`: the normalised repo-relative path check for SCM mutations, rejecting `.git` aliases everywhere (#1589); and `exact_case_index`, the index opened without `core.ignorecase` so mutations match paths exact-case.
 - `git_badge_status.rs` — file-list Git badge status: `git rev-parse` + `git --no-optional-locks status --porcelain -z -unormal .` (WSL-delegated under `\\wsl.localhost`), rolled up per direct entry by precedence; `get_git_status_sync` is called by the Tauri `files/git_status.rs` commands and the GPUI shell (#2022).
 - `git_scm.rs` — SCM status summary (`collect_status`: staged/changes/untracked/merge rows, intent-to-add, rename policy, Windows empty-diff hiding), `stage_paths` under `index.lock`, and `commit` (conflict and nothing-staged guards, amend); re-exported by `src-tauri/src/git.rs` (#2022).
+- `git_history.rs` — commit-graph reads shared by the Tauri `git_log.rs` commands and the GPUI graph: `build_log`/`load_log` (cursor paging, `STALE_CURSOR_CODE`, path filter, branch subset, woven stashes), refs, cached branch authors, merge base, commit files and per-file diff (#2022).
+- `git_graph_ops.rs` — local commit-graph mutations shared by Tauri `git_actions.rs` and the GPUI graph: checkout (incl. tracking), branch/tag create/delete/rename, cherry-pick, revert, merge, rebase, reset modes, stash apply/pop, fetch-all with cancellation, and `GitUndoAction` snapshots whose `undo` re-verifies refs/HEAD/worktree with CAS ref updates (#513, #2022).
 - `git_index_reset.rs` — `git_unstage` core: literal-path, exact-case index reset matching `git --literal-pathspecs reset` (only differing entries rewritten, skip-worktree kept, binary-searched index; #1589); `index_differs_from_tree` is discard's staged-change check. Moved from the Tauri crate (#2022).
 - `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
 - `process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
@@ -1396,6 +1398,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
 - `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
 - `src/domain/git.rs` — Git status presentation (letter, tone, dimmed/emphasis) and SCM rules: sections, row/section actions, folder scoping, commit admission, branch/op labels.
+- `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
@@ -1408,6 +1411,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
 - `src/model/git.rs` — ticketed `GitBadges` and `ScmState`, repo scope, blocking badge/SCM loaders and stage/unstage/commit over `explorer-platform` (real-repo unit tests).
+- `src/model/git_graph.rs` — `GraphState`: ticketed snapshot reloads, cursor page appends (stale-cursor reload), selection/detail tickets, keyboard and line moves, layout rebuild, filters; blocking loaders over `explorer-platform::git_history` (real-repo unit tests).
+- `src/model/git_graph_ops.rs` — `GraphOp` (row-menu/palette mutations, WebView toast texts), `run` over `explorer-platform::git_graph_ops`, per-repository session `UndoLedger`.
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
@@ -1419,11 +1424,12 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry, file-list scoping.
 - `src/ui/app_state.rs` — process globals: store, home, internal clipboard, watcher and launcher seams.
 - `src/ui/dialogs.rs` — delete confirmation, paste-conflict dialog, and the serialized async transfer driver.
+- `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
 - `src/ui/icons.rs` — entry icon glyph/colour.
 - `src/ui/menus.rs` — file-list context menus (`MenuModel`).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
-- `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel and the indicators toggle.
-- `src/ui/picker.rs` — Quick Open + command palette modal.
+- `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel, the indicators toggle, and the per-pane commit graph (`toggle_graph`, `git_fetch`).
+- `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
@@ -1431,4 +1437,5 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.
 - `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
+- `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.

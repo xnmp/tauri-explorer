@@ -15,6 +15,8 @@ pub mod durable_dir;
 pub mod error;
 pub mod git_badge_status;
 pub mod git_common;
+pub mod git_graph_ops;
+pub mod git_history;
 pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_scm;

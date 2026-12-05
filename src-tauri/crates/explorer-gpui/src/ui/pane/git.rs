@@ -13,9 +13,12 @@ use gpui_kit::*;
 use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
-use crate::model::git::{load_badges, GitBadges};
+use crate::model::git::{load_badges, scope, GitBadges};
+use crate::model::git_graph_ops::{self as graph_ops, GraphOp};
 use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
+use crate::ui::git_graph::{GitGraphView, GraphEvent};
+use crate::ui::pane::ToastKind;
 use crate::ui::scm::{ScmEvent, ScmPanel};
 
 /// Coalesces a burst of repository changes (a checkout, a build) into one
@@ -31,6 +34,8 @@ pub(super) struct PaneGit {
     repo_watch: Option<(String, WatchGuard, Task<()>)>,
     scm: Option<(Entity<ScmPanel>, Subscription)>,
     scm_visible: bool,
+    /// The commit graph shown in place of the file list.
+    graph: Option<(Entity<GitGraphView>, Subscription)>,
 }
 
 impl PaneGit {
@@ -184,5 +189,73 @@ impl PaneView {
             return None;
         }
         self.git.scm.as_ref().map(|(p, _)| p.clone())
+    }
+
+    /// `git.showGraph` (#272): shows the commit graph of the repository the
+    /// pane is browsing in place of its file list, or hides it again.
+    /// Outside a repository it toasts instead. Returns whether it is shown.
+    pub fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.git.graph.take().is_some() {
+            self.focus(window, cx);
+            cx.notify();
+            return false;
+        }
+        let Some(repo) = scope(self.state.path()) else {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                "Not inside a git repository".into(),
+            ));
+            return false;
+        };
+        let graph = cx.new(|cx| GitGraphView::new(&repo.root, cx));
+        let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
+            GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
+            GraphEvent::RepoChanged => this.refresh_git(cx),
+            GraphEvent::TargetsChanged => cx.emit(PaneEvent::GraphTargetsChanged),
+        });
+        self.git.graph = Some((graph, sub));
+        self.focus(window, cx);
+        cx.emit(PaneEvent::GraphTargetsChanged);
+        cx.notify();
+        true
+    }
+
+    /// The commit graph, when the pane shows it.
+    pub fn graph(&self) -> Option<Entity<GitGraphView>> {
+        self.git.graph.as_ref().map(|(g, _)| g.clone())
+    }
+
+    /// `git.fetch`: fetch from every remote of the pane's repository (the
+    /// graph runs it when shown, so it reloads too).
+    pub fn git_fetch(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph() {
+            graph.update(cx, |g, cx| g.run_op(GraphOp::Fetch, cx));
+            return;
+        }
+        let Some(repo) = scope(self.state.path()) else {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                "Not inside a git repository".into(),
+            ));
+            return;
+        };
+        let job = cx.background_executor().spawn(async move {
+            graph_ops::run(&repo.root, &GraphOp::Fetch, &AtomicBool::new(false))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => cx.emit(PaneEvent::Toast(
+                        ToastKind::Success,
+                        GraphOp::Fetch.success_message(),
+                    )),
+                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
+                }
+                this.refresh_git(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 }

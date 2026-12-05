@@ -3,7 +3,7 @@
 
 use gpui_kit::{App, KeyBinding};
 
-use crate::domain::commands::{CommandId, ALT_SHORTCUTS, COMMANDS};
+use crate::domain::commands::{is_git_graph_scoped, CommandId, ALT_SHORTCUTS, COMMANDS};
 
 /// Runs a registry command. Dispatched by key bindings, menus and the palette.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -15,6 +15,9 @@ pub const WORKSPACE: &str = "Workspace";
 /// Key context of a focused file list (not inputs): Enter, Delete, F2,
 /// clipboard and selection keys only act here.
 pub const FILE_LIST: &str = "FileList";
+/// Key context of a focused commit graph: its F5, Ctrl+Up/Down and Ctrl+Z
+/// shadow the window's bindings there.
+pub const GIT_GRAPH: &str = "GitGraph";
 
 /// Commands whose keys belong to the focused file list rather than the window.
 pub fn is_file_list_scoped(id: CommandId) -> bool {
@@ -46,6 +49,8 @@ pub fn bindings() -> Vec<KeyBinding> {
     let context = |id: CommandId| {
         Some(if file_list_key(id) {
             FILE_LIST
+        } else if is_git_graph_scoped(id) {
+            GIT_GRAPH
         } else {
             WORKSPACE
         })

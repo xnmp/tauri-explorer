@@ -8,14 +8,14 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 30 | 78 | 177 | 35 |
+| Browser (`e2e/`) | 320 | 35 | 86 | 163 | 36 |
 | Native (`e2e-tauri/specs/`) | 65 | 3 | 20 | 38 | 4 |
 
 ## Verified outside the spec triage
 
-- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git graph, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
-- **Headless suite:** 61 `gpui_kit::test` integration tests (`ui_workspace.rs` 30, `ui_preview.rs` 16, `ui_git.rs` 15) plus 152 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
+- **Headless suite:** 93 `gpui_kit::test` integration tests (`ui_git_graph.rs` 32, `ui_workspace.rs` 30, `ui_preview.rs` 16, `ui_git.rs` 15) plus 190 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`). The git graph tests drive real temp repositories (git CLI) and assert refs, HEAD and files afterwards.
 - **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
 
 ## Biggest gaps
@@ -24,15 +24,15 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Git graph: 25 specs
 - Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 22 specs
 - Plugins: 16 specs
 - Folder Peek: 15 specs
+- Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 10 specs
 - Extra Details columns: 10 specs
 - AI features: 9 specs
 - Settings UI, keybinding editor, cheatsheet: 9 specs
-- Git status, palette and badges: 6 specs
+- Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
 - Thumbnails: 7 specs
 - Image editor and clipboard images: 5 specs
@@ -141,39 +141,39 @@ Native specs:
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
 | `folder-thumbnails.spec.ts` | Gap | No thumbnails |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
-| `git-command-palette.spec.ts` | Gap | Palette Git targets (checkout, merge, stash, jump) come from the git graph |
-| `git-graph.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-author-avatars.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-base-update-merges.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-branch-line-jump.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-branch-status.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-cache-remount.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-changed-files-font.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-changed-files-overflow.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-commit-panel.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-detached-head.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-detail-layout.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-file-path-filter.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-flag.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-header-layout.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-hide-remote-only.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-long-file-names.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-merge-base.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-pr-actions.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-pr-conversation.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-reference-scroll.spec.ts` | Gap | Git graph not implemented |
-| `git-graph-undo.spec.ts` | Gap | Git graph not implemented |
-| `git-network-cancellation.spec.ts` | Gap | Git graph not implemented |
+| `git-command-palette.spec.ts` | Ported | the_palette_offers_live_git_targets_only_with_a_graph (branch checkout/merge, commit checkout/cherry-pick/rebase/jump, stash targets from the shown graph) |
+| `git-graph.spec.ts` | Partial | ui_git_graph.rs: palette/Ctrl+Alt+G open with refs, toggle off, per-pane, outside-repo toast, branch filter, F5 fetch with feedback, remote-only tracking checkout, detail files, uncommitted row, merge muting, compact dates, row menu, create branch, checkout, copy hash. Missing: PR badges/CI logs (out of scope), F5 local-branch sync setting, author checkboxes, column resize/parent column, lineage tracing, inline expansion and per-file diffs (details are a bottom panel), instant cached re-show |
+| `git-graph-author-avatars.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-base-update-merges.spec.ts` | Gap | No base-update merge muting preference |
+| `git-graph-branch-line-jump.spec.ts` | Partial | ctrl_up_and_down_follow_the_selected_line; graph-only palette availability unit-tested (commands::available). Stash-row skip, end-of-line no-op and leaving the pane untested |
+| `git-graph-branch-status.spec.ts` | Gap | Git graph: no branch-status badges |
+| `git-graph-cache-remount.spec.ts` | Partial | long_histories_load_in_pages_as_the_list_scrolls paginates to the oldest commit; no graph cache, re-show reloads |
+| `git-graph-changed-files-font.spec.ts` | Partial | Detail files render in the app font (selecting_a_row_lists_its_changed_files); no inline diff |
+| `git-graph-changed-files-overflow.spec.ts` | Partial | Detail panel is a fixed-height scroll area; scrolling to the last file untested |
+| `git-graph-commit-panel.spec.ts` | Partial | SCM panel stays beside the graph and the graph reloads on repo changes; commit-then-row-appears and Ctrl+Enter not tested together |
+| `git-graph-detached-head.spec.ts` | Ported | a_detached_head_is_flagged; checkout_switches_to_the_rows_branch (badge stands until HEAD is reattached) |
+| `git-graph-detail-layout.spec.ts` | N/A (WebView) | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel |
+| `git-graph-file-path-filter.spec.ts` | Ported | a_file_path_filter_keeps_only_commits_touching_it |
+| `git-graph-flag.spec.ts` | Gap | No settings UI: the experimental shell always offers the graph (deliberate) |
+| `git-graph-header-layout.spec.ts` | Gap | No zoom-aware header, horizontal scroll, column hiding or reference disclosure |
+| `git-graph-hide-remote-only.spec.ts` | Ported | local_only_and_hide_remote_only_drop_remote_lines |
+| `git-graph-long-file-names.spec.ts` | Partial | One file per row; directory-prefix elision rule not ported |
+| `git-graph-merge-base.spec.ts` | Gap | No merge-base / fork-point jump |
+| `git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-reference-scroll.spec.ts` | Gap | No chip-scoped reference actions |
+| `git-graph-undo.spec.ts` | Partial | deleting_an_unmerged_branch_needs_force_and_can_be_undone, deleting_a_tag_can_be_undone, merge_then_undo_restores_the_branch, undo_is_refused_when_the_branch_moved_since, undo_with_nothing_recorded_says_so. No pull (so no pull undo), no file-operation undo to retain, rename undo untested |
+| `git-network-cancellation.spec.ts` | Gap | No pull/push and no Cancel UI for graph network operations (fetch is uncancellable from the UI) |
 | `git-open-issues.spec.ts` | Gap | No git commands |
-| `git-palette-live-targets.spec.ts` | Gap | Palette Git targets come from the git graph |
+| `git-palette-live-targets.spec.ts` | Ported | an_open_palette_updates_its_targets_and_keeps_the_highlight |
 | `git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked |
 | `git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge |
 | `git-status.spec.ts` | Partial | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette, but there is no Settings dialog toggle |
 | `git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend |
 | `google-drive-sidebar.spec.ts` | Gap | No Google Drive support |
-| `graph-gutter-resize.spec.ts` | Gap | Git graph not implemented |
+| `graph-gutter-resize.spec.ts` | Gap | Graph gutter width follows lane count; no manual resize |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
 | `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
@@ -307,7 +307,7 @@ Native specs:
 | `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
 | `row-thumbnails.spec.ts` | Gap | No thumbnails |
 | `scm-diff-view.spec.ts` | Gap | No SCM diff viewer |
-| `scm-file-history.spec.ts` | Gap | No SCM file history (needs the git graph) |
+| `scm-file-history.spec.ts` | Gap | No SCM file-history entry point (the graph has a file path filter) |
 | `scm-filter.spec.ts` | Gap | No SCM filter |
 | `scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue |
 | `scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging |
@@ -414,9 +414,9 @@ Native specs:
 | `file-recovery.spec.ts` | Gap | No file recovery |
 | `folder-peek-watch.spec.ts` | Gap | Folder Peek not implemented |
 | `gated-describe.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
-| `git-author-avatar.spec.ts` | Gap | No git graph |
-| `git-cache-lifetime.spec.ts` | Gap | No git graph |
-| `git-graph-pull.spec.ts` | Gap | No git graph |
+| `git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) |
+| `git-cache-lifetime.spec.ts` | Gap | Git graph: no graph cache (re-show reloads) |
+| `git-graph-pull.spec.ts` | Gap | Git graph: no pull (out of scope) |
 | `git-watch-renderer-crash.spec.ts` | N/A (WebView) | Renderer crash lease reclaim; no renderer process |
 | `git-watch-window-lifetime.spec.ts` | Gap | No git observation or multi-window |
 | `helpers.ts` | N/A (WebView) | Shared WebDriver helper, no tests |

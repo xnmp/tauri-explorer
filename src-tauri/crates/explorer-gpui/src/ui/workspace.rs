@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, spec, CommandId};
+use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::status::{listing_summary, selection_summary};
 use crate::domain::{paths, wire};
@@ -130,6 +131,11 @@ impl WorkspaceView {
         self.panes[&self.model.active_pane()].clone()
     }
 
+    /// The open Quick Open / command palette, if any.
+    pub fn picker(&self) -> Option<Entity<Picker>> {
+        self.picker.as_ref().map(|(p, _)| p.clone())
+    }
+
     pub fn pane(&self, id: PaneId) -> Option<&Entity<PaneView>> {
         self.panes.get(&id)
     }
@@ -191,8 +197,8 @@ impl WorkspaceView {
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_preview(cx);
         let pane = self.active_pane();
-        let handle = pane.read(cx).focus_handle_ref().clone();
-        handle.focus(window, cx);
+        // The pane's graph when it shows one: its list is not rendered then.
+        pane.update(cx, |p, cx| p.focus(window, cx));
         let path = pane.read(cx).state.path().to_string();
         window.set_window_title(&wire::display(&paths::window_title(
             &path,
@@ -233,6 +239,11 @@ impl WorkspaceView {
                     ToastKind::Error => Notification::error(message.clone()),
                 };
                 window.push_notification(n, cx);
+            }
+            PaneEvent::GraphTargetsChanged => {
+                if self.model.active_pane() == id {
+                    self.sync_picker_targets(cx);
+                }
             }
             PaneEvent::TransferToOther(sources, mode) => {
                 if let Some(other) = self
@@ -405,6 +416,24 @@ impl WorkspaceView {
             ToggleGitStatus => {
                 let show = !AppState::get(cx).store.settings.show_git_status;
                 self.set_git_status(show, window, cx);
+            }
+            GitShowGraph => {
+                self.active_pane()
+                    .update(cx, |p, cx| p.toggle_graph(window, cx));
+            }
+            GitFetch => self.active_pane().update(cx, |p, cx| p.git_fetch(cx)),
+            GitGraphRefresh
+            | GitGraphSelectOlderOnLine
+            | GitGraphSelectNewerOnLine
+            | GitGraphUndo => {
+                if let Some(graph) = self.active_pane().read(cx).graph() {
+                    graph.update(cx, |g, cx| match id {
+                        GitGraphRefresh => g.refresh_with_fetch(cx),
+                        GitGraphSelectOlderOnLine => g.step_on_line(LineDirection::Older, cx),
+                        GitGraphSelectNewerOnLine => g.step_on_line(LineDirection::Newer, cx),
+                        _ => g.request_undo(cx),
+                    });
+                }
             }
             ToggleScmPanel => {
                 let opened = self
@@ -633,9 +662,29 @@ impl WorkspaceView {
 
     // ── Overlays ──────────────────────────────────────────────────────────
 
+    /// The active pane's graph state for the palette: whether it shows a
+    /// graph, and that graph's live Git targets.
+    fn git_palette(&self, cx: &App) -> (bool, Vec<PaletteTarget>) {
+        match self.active_pane().read(cx).graph() {
+            Some(g) => (true, g.read(cx).state().palette_targets()),
+            None => (false, Vec::new()),
+        }
+    }
+
+    /// Keeps an open palette's Git rows in step with the active graph.
+    fn sync_picker_targets(&mut self, cx: &mut Context<Self>) {
+        let Some((picker, _)) = &self.picker else {
+            return;
+        };
+        let picker = picker.clone();
+        let (graph, targets) = self.git_palette(cx);
+        picker.update(cx, |p, cx| p.set_git_targets(graph, targets, cx));
+    }
+
     fn open_picker(&mut self, kind: PickerKind, window: &mut Window, cx: &mut Context<Self>) {
         let cwd = self.active_pane().read(cx).state.path().to_string();
-        let picker = cx.new(|cx| Picker::new(kind, cwd, window, cx));
+        let (graph, targets) = self.git_palette(cx);
+        let picker = cx.new(|cx| Picker::with_git(kind, cwd, graph, targets, window, cx));
         let sub = cx.subscribe_in(&picker, window, |this, _, ev: &PickerEvent, window, cx| {
             this.picker = None;
             match ev {
@@ -643,6 +692,13 @@ impl WorkspaceView {
                 PickerEvent::RunCommand(id) => {
                     this.focus_active(window, cx);
                     window.dispatch_action(Box::new(Run(*id)), cx);
+                }
+                PickerEvent::RunGitTarget(action) => {
+                    this.focus_active(window, cx);
+                    if let Some(graph) = this.active_pane().read(cx).graph() {
+                        let action = action.clone();
+                        graph.update(cx, |g, cx| g.run_palette(action, cx));
+                    }
                 }
                 PickerEvent::OpenPath { path, is_dir } => {
                     this.focus_active(window, cx);

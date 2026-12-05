@@ -8,9 +8,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{self, display_shortcut, spec, CommandId};
+use crate::domain::commands::{self, display_shortcut, spec, CommandId, Hit};
+use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::{paths, wire};
-use crate::model::quick_open::{self, Hit};
+use crate::model::quick_open;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
 use crate::ui::theme::Tokens;
@@ -25,13 +26,20 @@ pub enum PickerKind {
 pub enum PickerEvent {
     Dismissed,
     RunCommand(CommandId),
-    OpenPath { path: String, is_dir: bool },
+    /// A live Git target of the active pane's commit graph (#520).
+    RunGitTarget(PaletteAction),
+    OpenPath {
+        path: String,
+        is_dir: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Command(CommandId),
-    Path(Hit),
+    /// Index into the picker's Git targets.
+    Git(usize),
+    Path(quick_open::Hit),
 }
 
 pub struct Picker {
@@ -44,6 +52,9 @@ pub struct Picker {
     cancel: Arc<AtomicBool>,
     search_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    /// Whether the active pane shows the commit graph (command availability).
+    graph_active: bool,
+    git_targets: Vec<PaletteTarget>,
     _sub: Subscription,
 }
 
@@ -51,6 +62,19 @@ impl EventEmitter<PickerEvent> for Picker {}
 
 impl Picker {
     pub fn new(kind: PickerKind, cwd: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_git(kind, cwd, false, Vec::new(), window, cx)
+    }
+
+    /// The command palette over the active pane's graph state: graph-only
+    /// commands are offered while it shows a graph, plus its Git targets.
+    pub fn with_git(
+        kind: PickerKind,
+        cwd: String,
+        graph_active: bool,
+        git_targets: Vec<PaletteTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let placeholder = match kind {
             PickerKind::QuickOpen => "Search files...",
             PickerKind::Commands => "Type a command...",
@@ -79,6 +103,8 @@ impl Picker {
             cancel: Arc::new(AtomicBool::new(false)),
             search_task: None,
             scroll: UniformListScrollHandle::new(),
+            graph_active,
+            git_targets,
             _sub: sub,
         };
         picker.query("", cx);
@@ -91,9 +117,15 @@ impl Picker {
         self.selected = 0;
         match self.kind {
             PickerKind::Commands => {
-                self.items = commands::search(q, |_| true)
+                let graph = self.graph_active;
+                let labels: Vec<String> =
+                    self.git_targets.iter().map(|t| t.label.clone()).collect();
+                self.items = commands::search_all(q, |id| commands::available(id, graph), &labels)
                     .into_iter()
-                    .map(Item::Command)
+                    .map(|hit| match hit {
+                        Hit::Command(id) => Item::Command(id),
+                        Hit::Extra(i) => Item::Git(i),
+                    })
                     .collect();
             }
             PickerKind::QuickOpen => {
@@ -108,7 +140,7 @@ impl Picker {
                         .into_iter()
                         .take(quick_open::RESULT_LIMIT)
                         .map(|p| {
-                            Item::Path(Hit {
+                            Item::Path(quick_open::Hit {
                                 name: wire::display(paths::basename(&p)),
                                 path: p,
                                 is_dir: true,
@@ -159,6 +191,55 @@ impl Picker {
         cx.notify();
     }
 
+    /// The graph's targets changed while the palette is open (#1236): the
+    /// rows update in place for the unchanged query, and the highlight stays
+    /// on the same command.
+    pub fn set_git_targets(
+        &mut self,
+        graph_active: bool,
+        targets: Vec<PaletteTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind != PickerKind::Commands {
+            return;
+        }
+        let key = |item: Option<&Item>, targets: &[PaletteTarget]| match item {
+            Some(Item::Command(id)) => Some(format!("cmd:{id:?}")),
+            Some(Item::Git(i)) => targets.get(*i).map(|t| format!("git:{}", t.id)),
+            _ => None,
+        };
+        let highlighted = key(self.items.get(self.selected), &self.git_targets);
+        self.graph_active = graph_active;
+        self.git_targets = targets;
+        let q = self.input.read(cx).value().to_string();
+        self.query(&q, cx);
+        if let Some(h) = highlighted {
+            if let Some(pos) = (0..self.items.len())
+                .find(|&i| key(self.items.get(i), &self.git_targets).as_ref() == Some(&h))
+            {
+                self.selected = pos;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Each row's primary text (command label, Git target label, path name).
+    pub fn item_labels(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .map(|item| match item {
+                Item::Command(id) => spec(*id).label.to_string(),
+                Item::Git(i) => self.git_targets[*i].label.clone(),
+                Item::Path(hit) => hit.name.clone(),
+            })
+            .collect()
+    }
+
+    /// The highlighted row's label.
+    pub fn selected_label(&self) -> Option<String> {
+        self.item_labels().get(self.selected).cloned()
+    }
+
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let n = self.items.len();
         if n == 0 {
@@ -183,6 +264,11 @@ impl Picker {
         }
         match self.items.get(self.selected).cloned() {
             Some(Item::Command(id)) => cx.emit(PickerEvent::RunCommand(id)),
+            Some(Item::Git(i)) => {
+                if let Some(t) = self.git_targets.get(i) {
+                    cx.emit(PickerEvent::RunGitTarget(t.action.clone()));
+                }
+            }
             Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath {
                 path: hit.path,
                 is_dir: hit.is_dir,
@@ -246,6 +332,15 @@ impl Picker {
                     }))
                     .into_any_element()
             }
+            Item::Git(i) => base
+                .child(div().flex_1().child(self.git_targets[*i].label.clone()))
+                .child(
+                    div()
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .text_size(tk.px(11.))
+                        .child("General"),
+                )
+                .into_any_element(),
             Item::Path(hit) => base
                 .child(icons::entry_icon(
                     tk, &hit.name, hit.is_dir, false, false, 16.,

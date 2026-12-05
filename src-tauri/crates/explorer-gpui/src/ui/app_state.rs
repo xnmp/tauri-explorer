@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::{App, Global};
 
 use crate::model::fs_ops::TransferMode;
+use crate::model::git_graph_ops::UndoLedger;
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
@@ -29,6 +30,8 @@ pub struct AppState {
     pub launcher: Launcher,
     /// Held by the running paste/move; the next one waits for it.
     pub transfers: Rc<futures::lock::Mutex<()>>,
+    /// Session-only git graph undo receipts, per repository (#513).
+    pub git_undo: UndoLedger,
 }
 
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -53,6 +56,7 @@ impl AppState {
             watcher: Rc::new(NotifyWatcher),
             launcher: system_launcher(),
             transfers: Rc::new(futures::lock::Mutex::new(())),
+            git_undo: UndoLedger::default(),
         }
     }
 

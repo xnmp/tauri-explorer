@@ -45,6 +45,13 @@ pub enum CommandId {
     TogglePreviewInfo,
     ToggleGitStatus,
     ToggleScmPanel,
+    // Git graph
+    GitShowGraph,
+    GitFetch,
+    GitGraphRefresh,
+    GitGraphSelectOlderOnLine,
+    GitGraphSelectNewerOnLine,
+    GitGraphUndo,
     CyclePreviewPanePosition,
     PreviewPanePositionRight,
     PreviewPanePositionBottom,
@@ -387,6 +394,54 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        GitShowGraph,
+        "git.showGraph",
+        "Git: Toggle Commit Graph",
+        General,
+        Some("ctrl-alt-g"),
+        []
+    ),
+    cmd!(
+        GitFetch,
+        "git.fetch",
+        "Git: Fetch from Origin",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        GitGraphRefresh,
+        "gitGraph.refresh",
+        "Git Graph: Refresh (fetch from remotes)",
+        Navigation,
+        Some("f5"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectOlderOnLine,
+        "gitGraph.selectOlderOnLine",
+        "Git Graph: Select Older Commit on Branch Line",
+        Navigation,
+        Some("ctrl-down"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectNewerOnLine,
+        "gitGraph.selectNewerOnLine",
+        "Git Graph: Select Newer Commit on Branch Line",
+        Navigation,
+        Some("ctrl-up"),
+        []
+    ),
+    cmd!(
+        GitGraphUndo,
+        "gitGraph.undo",
+        "Git Graph: Undo Last Operation",
+        Edit,
+        Some("ctrl-z"),
+        []
+    ),
+    cmd!(
         CyclePreviewPanePosition,
         "view.cyclePreviewPanePosition",
         "Cycle Preview Pane Position",
@@ -645,6 +700,31 @@ pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::ToggleDualPane, "ctrl-\\"),
 ];
 
+/// Commands that exist only while the active pane shows the commit graph
+/// (the WebView's `when: activePaneIsGraph()`); their keys bind in the
+/// graph's key context, where they shadow the window's (F5 refreshes the
+/// graph, not the hidden listing).
+pub fn is_git_graph_scoped(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(
+        id,
+        GitGraphRefresh | GitGraphSelectOlderOnLine | GitGraphSelectNewerOnLine | GitGraphUndo
+    )
+}
+
+/// Whether `id` is offered right now, given whether the active pane shows
+/// the commit graph. Graph commands need the graph; the file list's Refresh
+/// gives F5 to the graph while it is shown.
+pub fn available(id: CommandId, graph_active: bool) -> bool {
+    if is_git_graph_scoped(id) {
+        graph_active
+    } else if id == CommandId::Refresh {
+        !graph_active
+    } else {
+        true
+    }
+}
+
 pub fn spec(id: CommandId) -> &'static CommandSpec {
     COMMANDS
         .iter()
@@ -760,32 +840,79 @@ pub fn score_command(
 /// Palette results for `query`, best first. An empty query lists every
 /// command in registry order (frecency ordering is applied by the caller).
 pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
+    search_all(query, available, &[])
+        .into_iter()
+        .filter_map(|hit| match hit {
+            Hit::Command(id) => Some(id),
+            Hit::Extra(_) => None,
+        })
+        .collect()
+}
+
+/// A palette row: a registry command or the `n`th extra (dynamic) entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Command(CommandId),
+    Extra(usize),
+}
+
+/// Registry commands and dynamic entries (the commit graph's Git targets,
+/// #520) ranked together by the same score; extras sort after registry
+/// commands on ties and list after them for an empty query. Extras are
+/// labels in the General category with no shortcut.
+pub fn search_all(
+    query: &str,
+    available: impl Fn(CommandId) -> bool,
+    extras: &[String],
+) -> Vec<Hit> {
     let q = query.trim().to_lowercase();
-    let candidates = COMMANDS.iter().filter(|c| available(c.id));
-    if q.is_empty() {
-        return candidates.map(|c| c.id).collect();
-    }
-    let mut scored: Vec<(u32, usize, CommandId)> = candidates
-        .enumerate()
-        .filter_map(|(order, c)| {
+    let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
+        .iter()
+        .filter(|c| available(c.id))
+        .map(|c| {
             let shortcut = c
                 .shortcut
                 .map(display_shortcut)
                 .unwrap_or_default()
                 .to_lowercase();
-            let s = score_command(
-                &c.label.to_lowercase(),
-                &c.category.label().to_lowercase(),
-                &shortcut,
+            (
+                Hit::Command(c.id),
+                c.label.to_lowercase(),
+                c.category.label(),
+                shortcut,
                 c.keywords,
+            )
+        })
+        .chain(extras.iter().enumerate().map(|(i, label)| {
+            (
+                Hit::Extra(i),
+                label.to_lowercase(),
+                Category::General.label(),
+                String::new(),
+                &[][..],
+            )
+        }))
+        .collect();
+    if q.is_empty() {
+        return candidates.into_iter().map(|c| c.0).collect();
+    }
+    let mut scored: Vec<(u32, usize, Hit)> = candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, (hit, label, category, shortcut, keywords))| {
+            let s = score_command(
+                &label,
+                &category.to_lowercase(),
+                &shortcut,
+                keywords,
                 &q,
                 0.0,
             );
-            (s > 0).then_some((s, order, c.id))
+            (s > 0).then_some((s, order, hit))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, id)| id).collect()
+    scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
 #[cfg(test)]
@@ -804,16 +931,49 @@ mod tests {
     }
 
     #[test]
-    fn no_two_commands_share_a_default_chord() {
-        let mut chords: Vec<&str> = COMMANDS
+    fn no_two_commands_share_a_default_chord_within_a_key_scope() {
+        let mut chords: Vec<(bool, &str)> = COMMANDS
             .iter()
-            .filter_map(|c| c.shortcut)
-            .chain(ALT_SHORTCUTS.iter().map(|(_, s)| *s))
+            .filter_map(|c| c.shortcut.map(|s| (is_git_graph_scoped(c.id), s)))
+            .chain(
+                ALT_SHORTCUTS
+                    .iter()
+                    .map(|(id, s)| (is_git_graph_scoped(*id), *s)),
+            )
             .collect();
         let total = chords.len();
         chords.sort_unstable();
         chords.dedup();
         assert_eq!(chords.len(), total);
+    }
+
+    #[test]
+    fn graph_commands_are_offered_only_with_the_graph_and_take_over_f5() {
+        assert!(!available(CommandId::GitGraphRefresh, false));
+        assert!(available(CommandId::GitGraphRefresh, true));
+        assert!(available(CommandId::Refresh, false));
+        assert!(!available(CommandId::Refresh, true));
+        assert!(available(CommandId::GitShowGraph, false));
+        assert_eq!(spec(CommandId::GitGraphRefresh).shortcut, Some("f5"));
+        assert_eq!(spec(CommandId::GitShowGraph).shortcut, Some("ctrl-alt-g"));
+    }
+
+    #[test]
+    fn extras_rank_with_registry_commands() {
+        let extras = vec![
+            "Git: Checkout Branch feature".to_string(),
+            "Git: Merge Branch feature".to_string(),
+        ];
+        let hits = search_all("checkout feature", |_| true, &extras);
+        assert_eq!(hits.first(), Some(&Hit::Extra(0)));
+        let hits = search_all("git:", |_| true, &extras);
+        assert!(hits.contains(&Hit::Command(CommandId::GitShowGraph)));
+        assert!(hits.contains(&Hit::Extra(1)));
+        // Unavailable registry commands never show; extras always list.
+        let hits = search_all("", |id| id != CommandId::Paste, &extras);
+        assert!(!hits.contains(&Hit::Command(CommandId::Paste)));
+        assert_eq!(hits.last(), Some(&Hit::Extra(1)));
+        assert!(search_all("zzzz", |_| true, &extras).is_empty());
     }
 
     #[test]

@@ -3,6 +3,8 @@
 
 pub mod fs_ops;
 pub mod git;
+pub mod git_graph;
+pub mod git_graph_ops;
 pub mod pane;
 pub mod preview;
 pub mod quick_open;

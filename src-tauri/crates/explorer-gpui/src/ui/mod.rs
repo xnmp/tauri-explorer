@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app_state;
 pub mod dialogs;
+pub mod git_graph;
 pub mod icons;
 pub mod menus;
 pub mod pane;

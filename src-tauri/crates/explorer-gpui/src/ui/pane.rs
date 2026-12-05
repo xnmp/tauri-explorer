@@ -109,6 +109,8 @@ pub enum PaneEvent {
     Toast(ToastKind, String),
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
     TransferToOther(Vec<PathBuf>, fs_ops::TransferMode),
+    /// The pane's commit graph has new palette targets (#1236).
+    GraphTargetsChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,8 +215,12 @@ impl PaneView {
         &self.focus
     }
 
+    /// Focuses the pane's commit graph when it shows one, else its list.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.focus.focus(window, cx);
+        match self.graph() {
+            Some(graph) => graph.read(cx).focus_handle(cx).focus(window, cx),
+            None => self.focus.focus(window, cx),
+        }
     }
 
     // ── Loading & watching ─────────────────────────────────────────────────
@@ -1765,10 +1771,24 @@ impl Render for PaneView {
                 .size_full(),
             )
             .child(body);
+        // The commit graph replaces the file list while it is shown
+        // (`git.showGraph`); the SCM panel stays beside it (#333).
+        let main = match self.graph() {
+            Some(graph) => div()
+                .id(SharedString::from(format!("pane-graph-{}", self.id)))
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _: &MouseDownEvent, _, cx| cx.emit(PaneEvent::Activated)),
+                )
+                .child(graph)
+                .into_any_element(),
+            None => list.into_any_element(),
+        };
         div()
             .size_full()
             .flex()
             .children(scm)
-            .child(div().flex_1().min_w_0().h_full().child(list))
+            .child(div().flex_1().min_w_0().h_full().child(main))
     }
 }

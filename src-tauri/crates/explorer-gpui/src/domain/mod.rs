@@ -6,6 +6,7 @@ pub mod file_types;
 pub mod format;
 pub mod fuzzy;
 pub mod git;
+pub mod git_graph;
 pub mod history;
 pub mod naming;
 pub mod navigation;

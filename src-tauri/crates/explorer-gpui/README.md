@@ -34,11 +34,12 @@ In short:
 - **Preview pane:** Space toggles it (Space still types in inputs and type-ahead). It docks right, bottom, top or auto (Alt+Shift+P cycles), resizes by dragging its edge, and persists its position and size. Formats: images (contained fit, pixel size), text and code (monospace, the first 200 lines of files up to 512 KB, binary detection), Markdown and HTML (gpui-component `TextView`), CSV tables, folders and ZIPs (with single-folder descent), and an info section (Size, Pixels, Modified) that can be hidden. Click an image or double-click text for fullscreen, where the arrows step through sibling files and Escape exits.
 - **Git status:** "Toggle Git Status Indicators" (off by default, as in the WebView) shows a status letter chip and a tinted name in all three views, with folders rolled up from their contents. Edits anywhere in the repository, and staging or commits from outside, refresh them.
 - **Source Control panel:** Alt+M G or "Toggle Source Control Panel", per pane. It shows the branch, Staged / Changes / Untracked (and Merge) groups scoped to the browsed folder, stage and unstage per file and per group, and commit or amend (Enter commits). A merge or rebase in progress shows a banner, and conflicts block the commit.
+- **Git graph:** Ctrl+Alt+G or "Git: Toggle Commit Graph" shows the history of the browsed repository in place of the pane's file list (per pane; the SCM panel stays beside it). It draws lanes, merge edges, branch/remote/tag/stash/HEAD chips, a detached-HEAD badge and an uncommitted-changes row. Long histories load 300 commits at a time as the list scrolls. Selecting a row (click or arrows, Ctrl+Up/Down along its line) lists its changed files in a bottom panel. The row menu creates, renames and deletes branches and tags, checks out (including a tracking branch for a remote-only ref), cherry-picks, reverts, merges, rebases, resets (soft/mixed/hard, confirmed), applies or pops stashes, and copies the hash or subject. Deletes are confirmed and Ctrl+Z undoes graph operations after re-checking that refs still match. F5 fetches every remote, and the filter bar narrows by branch, local-only, hide remote-only and file path. Repository changes reload the graph, and while it is shown the palette offers live "Git: Checkout Branch …", merge, commit checkout/cherry-pick/rebase/jump and stash targets.
 - **Other:** zoom, light/dark theme, directory watching.
 
 Not ported yet:
 
-- **Developer tools:** the git graph (and the palette's branch, stash and jump targets it supplies), PR features, terminal.
+- **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), chip-scoped menus, and the `enableGitGraph` setting (the graph is always available here).
 - **SCM:** discard and remove (the WebView's `git_discard` safety lives in the Tauri crate's ~5k-line contained-removal stack, which is not shared yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, row keyboard selection, and a Settings toggle for the indicators.
 - **Content views:** thumbnails, Folder Peek, Miller columns. The preview pane has no PDF, video or audio viewer, no syntax highlighting, no math rendering and no image zoom or pan.
 - **Selection and history:** marquee selection, undo/redo.
@@ -53,8 +54,8 @@ shells has the same default.
 
 | Layer | Rule |
 |---|---|
-| `src/domain/` | Pure rules ported from `src/lib/domain` (formatting, naming, fuzzy ranking, navigation resolution, selection, command registry, theme tokens, Git presentation and SCM rules, the wire-path boundary). No GPUI. |
-| `src/model/` | Stateful, GPUI-free models: `PaneState` (over `explorer-core`'s `PaneModel`), `Workspace` tab/split topology, fs operations, the persisted store, the Quick Open walker, directory and repository watchers, Git badge and SCM loads (over `explorer-platform`). Unit tested against real temp repositories. |
+| `src/domain/` | Pure rules ported from `src/lib/domain` (formatting, naming, fuzzy ranking, navigation resolution, selection, command registry, theme tokens, Git presentation and SCM rules, git graph lane layout / ref chips / branch filters / palette targets, the wire-path boundary). No GPUI. |
+| `src/model/` | Stateful, GPUI-free models: `PaneState` (over `explorer-core`'s `PaneModel`), `Workspace` tab/split topology, fs operations, the persisted store, the Quick Open walker, directory and repository watchers, Git badge and SCM loads, the git graph's ticketed history/page/detail state and its operations with the undo ledger (over `explorer-platform`'s `git_history` and `git_graph_ops`, shared with the Tauri commands). Unit tested against real temp repositories. |
 | `src/ui/` | GPUI views that render the model and turn input into model calls. Window-level routing lives in `workspace.rs`, and each file list is a `pane.rs` entity. |
 
 Seams that tests depend on (in `ui/app_state.rs`):
@@ -70,13 +71,13 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 152 unit + 61 headless UI tests
+cargo test                                   # 190 unit + 93 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs` and `tests/ui_git.rs` open the real workspace over temp
-directories (real git repositories for `ui_git.rs`) and drive it with simulated keys and clicks. They assert results
-on disk and in the listing. No display is needed.
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_git.rs` and `tests/ui_git_graph.rs` open the
+real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
+it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
 
 Paste and drop safety (`model/fs_ops.rs`, `model/transfer.rs`): each item
 is checked again when it runs, because the plan can be stale by then (the
@@ -113,6 +114,14 @@ Known limitations:
   Closing the Source Control panel during a stage or commit drops that
   operation's error toast. After navigating within a repository, the panel
   shows the previous folder's rows until the new status lands.
+- Git graph: a graph operation and F5's fetch cannot be cancelled from the
+  UI. Operations run one at a time per graph view (two panes on one
+  repository each have their own queue; git's own locks still apply). The
+  undo ledger is per repository and lasts for the session (not persisted);
+  a refused undo consumes its receipt, as in the WebView. Stash rows act on
+  their `stash@{n}` position from the last reload, and an open delete/reset
+  confirmation is not re-checked if the repository changes underneath it
+  (the WebView behaves the same).
 
 GPUI facts that cost time:
 
@@ -122,4 +131,8 @@ GPUI facts that cost time:
 - `.test_support()` makes an element addressable by `window.find(id)`. It needs an `.id()` and must come before `.track_focus()`.
 - `TextareaState::set_value` and `set_placeholder` need the `Window`. Subscribe with `cx.subscribe_in` and spawn with `cx.spawn_in` / `update_in` to have one.
 - Assert on rendered text by tagging it with `gpui_kit::base::TestTextExt::test_text` and reading `gpui_kit::base::test_support::texts(window)`. A `Textarea` is focused in tests by clicking `("input", entity_id)`.
+- Bindings resolve in the deepest key context first, so graph-only commands (F5 fetch, Ctrl+Z undo, Ctrl+Up/Down) bind in a `GitGraph` context on the graph's root and shadow the Workspace's F5/Ctrl+Z only while it has focus.
+- A focus handle that is not rendered swallows keys: when the graph replaces the list, focus must go to the graph's handle (`PaneView::focus`), never the list's.
+- `InputState::set_value` does not emit `InputEvent::Change`; tests that need a change listener type into the focused input instead.
+- Popup-menu labels and toasts are not recorded by `test_support::texts`; tests pick menu items by index (separators count) and subscribe to `PaneEvent::Toast`.
 - Keep text inputs outside the `FILE_LIST` key context (the SCM panel is a sibling of the list, not a child), or Enter also fires OpenSelected.

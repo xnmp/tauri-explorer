@@ -82,3 +82,16 @@ export const TRASH_PATH = "trash://";
 export function isTrashPath(path: string): boolean {
   return /^trash:\/\//i.test(path);
 }
+
+/**
+ * The address bar's leading anchor for a Trash location (#2018): the
+ * `trash://` root crumb collapses into a trash icon, the way a home prefix
+ * collapses into the home icon, instead of a root-folder icon followed by the
+ * raw scheme. `slice` is how many leading crumbs the anchor stands in for.
+ * Null when the crumbs are not inside the Trash.
+ */
+export function trashBreadcrumbAnchor(
+  crumbs: readonly { path: string }[]
+): { path: string; slice: number } | null {
+  return crumbs.length > 0 && isTrashPath(crumbs[0].path) ? { path: TRASH_PATH, slice: 1 } : null;
+}

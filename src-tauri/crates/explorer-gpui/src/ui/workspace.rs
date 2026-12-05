@@ -38,6 +38,9 @@ use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
 
+/// The file area a top or bottom preview dock always leaves (#699).
+const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
+
 /// Address-bar autocomplete trailing debounce (`BreadcrumbAutocomplete`).
 const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -1581,18 +1584,32 @@ impl WorkspaceView {
                 p.is_fullscreen(),
             )
         };
+        // A top or bottom dock keeps its preferred height but yields to the
+        // file list's 120px floor in a short window (`min(preferred,
+        // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
+        // nothing feeds back into the saved height.
         let slot = div()
             .id("preview-dock")
             .test_support()
-            .flex_none()
             .map(|d| {
                 if position.is_vertical() {
-                    d.h(size).w_full()
+                    d.h(size).w_full().flex_shrink(1.).min_h(tk.px(4.))
                 } else {
-                    d.w(size).h_full()
+                    d.flex_none().w(size).h_full()
                 }
             })
             .when(!fullscreen, |d| d.child(self.preview.clone()));
+        let files = if position.is_vertical() {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h(tk.px(VERTICAL_DOCK_FILE_FLOOR))
+                .child(files)
+                .into_any_element()
+        } else {
+            files
+        };
         let row = div().flex().flex_1().min_h_0().min_w_0();
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),

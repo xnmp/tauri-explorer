@@ -628,6 +628,46 @@ fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext)
     assert_eq!(stored(cx), 160., "width untouched by a height drag");
 }
 
+/// A tall top or bottom dock yields to a short window: the file list keeps
+/// a usable height, the dock stays inside the window, and the saved height
+/// is untouched, so a taller window restores it (R:comp-28, #699).
+#[gpui_kit::test]
+fn a_vertical_dock_never_starves_the_file_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.preview_pane_height = 600.));
+    settle(cx, &fx);
+    let pane_id = fx.ws.read_with(cx, |ws, cx| {
+        format!("pane-{}", ws.active_pane().read(cx).id)
+    });
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(1200.), px(520.)));
+    settle(cx, &fx);
+    let list = with_window(cx, &fx, |w, _| w.find(pane_id.clone()).bounds());
+    let dock = bounds(cx, &fx, "preview-dock");
+    assert!(
+        list.size.height >= px(100.),
+        "the file list stays usable: {list:?}"
+    );
+    assert!(
+        dock.bottom() <= px(520.),
+        "the dock stays in the window: {dock:?}"
+    );
+    let stored = fx
+        .ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.preview_pane_height);
+    assert_eq!(stored, 600., "the preferred height is kept");
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(1200.), px(1100.)));
+    settle(cx, &fx);
+    assert_eq!(
+        bounds(cx, &fx, "preview-dock").size.height,
+        px(600.),
+        "a taller window restores it"
+    );
+}
+
 #[gpui_kit::test]
 fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut TestAppContext) {
     let fx = fixture(cx);

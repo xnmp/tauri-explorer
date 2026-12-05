@@ -254,14 +254,24 @@ pub struct TreePlace {
 /// Operation roots of a selection: a path inside another selected folder is
 /// covered by it (a drag of a folder and its peeked child moves the folder).
 pub fn operation_roots(selected: &[String]) -> Vec<String> {
+    // Component order puts a folder right before its descendants, so one
+    // pass against the last kept root finds the covered paths: O(n log n).
+    let mut order: Vec<usize> = (0..selected.len()).collect();
+    order.sort_by(|&a, &b| selected[a].split('/').cmp(selected[b].split('/')));
+    let mut covered = vec![false; selected.len()];
+    let mut root: Option<&str> = None;
+    for i in order {
+        let path = selected[i].as_str();
+        match root {
+            Some(r) if r != path && paths::is_within(path, r) => covered[i] = true,
+            _ => root = Some(path),
+        }
+    }
     selected
         .iter()
-        .filter(|path| {
-            !selected
-                .iter()
-                .any(|other| other != *path && paths::is_within(path, other))
-        })
-        .cloned()
+        .zip(covered)
+        .filter(|(_, c)| !c)
+        .map(|(p, _)| p.clone())
         .collect()
 }
 
@@ -900,5 +910,17 @@ mod tests {
         let hidden = filter_keeps([("/r/hid", true)], &lookup, "modal", true, 3);
         assert!(hidden.contains("/r/hid"), "hidden matches count when shown");
         assert!(filter_keeps([("/r/src", true)], &lookup, "  ", false, 3).is_empty());
+    }
+
+    #[test]
+    fn operation_roots_drop_covered_paths_in_any_order_and_keep_siblings() {
+        let sel: Vec<String> = ["/r/a/x", "/r/a-c", "/r/a", "/r/a-c/y", "/r/b", "/r/a/x/z"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(operation_roots(&sel), ["/r/a-c", "/r/a", "/r/b"]);
+        // Large selections stay fast (was quadratic).
+        let many: Vec<String> = (0..20_000).map(|i| format!("/r/f{i}")).collect();
+        assert_eq!(operation_roots(&many).len(), 20_000);
     }
 }

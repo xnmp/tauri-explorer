@@ -421,6 +421,7 @@ impl PaneState {
         };
         let mut selection = std::mem::take(&mut self.selection);
         selection.retain_listed(&RowsView(self));
+        selection.lift_to_listed(&RowsView(self));
         self.selection = selection;
     }
 

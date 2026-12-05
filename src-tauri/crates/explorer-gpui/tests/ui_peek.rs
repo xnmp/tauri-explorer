@@ -463,3 +463,33 @@ fn a_split_pane_starts_without_peeks(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::SplitRight);
     assert!(!rows(cx, &fx).contains(&"alpha/one.txt".to_string()));
 }
+
+#[gpui_kit::test]
+fn a_tile_caret_opens_and_closes_its_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    assert!(
+        find(cx, &fx, id("caret", &fx.root.join("notes.txt"))).is_none(),
+        "files have none"
+    );
+    click(cx, &fx, id("caret", &alpha));
+    assert!(find(cx, &fx, id("tile-panel", &alpha)).is_some());
+    click(cx, &fx, id("caret", &alpha));
+    assert!(find(cx, &fx, id("tile-panel", &alpha)).is_none());
+}
+
+/// Any way the tree shrinks under the cursor (here the setting going off)
+/// leaves it on the folder that held it, so arrows continue from there.
+#[gpui_kit::test]
+fn a_cursor_inside_a_vanishing_peek_moves_to_its_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    click(cx, &fx, id("entry", &big.join("f03.txt")));
+    run(cx, &fx, CommandId::ToggleFolderPeek);
+    assert_eq!(cursor(cx, &fx).as_deref(), Some("big"));
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+}

@@ -155,6 +155,15 @@ impl PaneView {
                     cx.stop_propagation();
                 }
             }))
+            // A grip drag ends on release, wherever the pointer is.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_grip(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_grip(cx)),
+            )
             .on_drag_move::<CardGripDrag>(cx.listener(
                 |this, e: &DragMoveEvent<CardGripDrag>, _, cx| {
                     let Some(grip) = this.peek.grip.clone() else {
@@ -185,6 +194,12 @@ impl PaneView {
                     .children(children),
             )
             .into_any_element()
+    }
+
+    fn end_grip(&mut self, cx: &mut Context<Self>) {
+        if self.peek.grip.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// One List entry row: caret, icon and name with its depth indent.

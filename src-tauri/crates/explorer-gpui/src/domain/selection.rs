@@ -192,6 +192,23 @@ impl Selection {
         self.selected.retain(|p| rows.index_of(p).is_some());
     }
 
+    /// After rows disappear (a peek closed, the tree flattened): a cursor
+    /// or anchor that is no longer listed moves to its nearest listed
+    /// ancestor (the folder that held it), or clears.
+    pub fn lift_to_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
+        let lift = |p: Option<String>| {
+            let mut at = p?;
+            loop {
+                if rows.index_of(&at).is_some() {
+                    return Some(at);
+                }
+                at = crate::domain::paths::parent(&at)?;
+            }
+        };
+        self.cursor = lift(self.cursor.take());
+        self.anchor = lift(self.anchor.take());
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }

@@ -61,6 +61,8 @@ pub struct PeekSession {
     /// Tiles band heights set by the grip, per folder.
     pub tile_heights: HashMap<String, f32>,
     filter_scan: Option<FilterScan>,
+    /// Open folders reachable at the last `loads`.
+    reachable: std::collections::HashSet<String>,
 }
 
 impl PeekSession {
@@ -111,11 +113,18 @@ impl PeekSession {
     /// or stale, and not already scanning.
     pub fn loads(&mut self, reachable: &[String], now: Instant) -> Vec<PeekLoad> {
         let mut out = Vec::new();
+        let previous = std::mem::take(&mut self.reachable);
         for path in reachable {
             self.clock += 1;
             let clock = self.clock;
             let listing = self.listings.entry(path.clone()).or_default();
             listing.used = clock;
+            // A cached level that comes back into view (its parent reopened,
+            // the view or setting changed back) went unwatched meanwhile:
+            // paint it and revalidate.
+            if !previous.contains(path) && listing.arena.is_some() {
+                listing.stale = true;
+            }
             let wanted = listing.arena.is_none() && listing.error.is_none() || listing.stale;
             if !wanted || listing.pending.is_some() {
                 continue;
@@ -128,6 +137,7 @@ impl PeekSession {
                 path: path.clone(),
             });
         }
+        self.reachable = reachable.iter().cloned().collect();
         self.evict();
         out
     }
@@ -195,6 +205,17 @@ impl PeekSession {
         self.listings
             .values()
             .any(|l| l.pending.is_some() && l.arena.is_none() && l.error.is_none())
+    }
+
+    /// When the next quiet "Loading…" row is due: the earliest pending scan
+    /// without a listing whose delay has not passed by `now`.
+    pub fn next_loading_reveal(&self, now: Instant) -> Option<Instant> {
+        self.listings
+            .values()
+            .filter(|l| l.arena.is_none() && l.error.is_none())
+            .filter_map(|l| l.pending.map(|(_, since)| since + LOADING_DELAY))
+            .filter(|due| *due > now)
+            .min()
     }
 
     fn level(&self, path: &str, now: Instant) -> Option<LevelSource<'_>> {
@@ -717,5 +738,44 @@ mod tests {
         s.toggle("/r/b");
         s.collapse_all();
         assert!(s.expanded.is_empty());
+    }
+
+    #[test]
+    fn a_nested_level_that_comes_back_into_view_is_revalidated() {
+        let v = vfs();
+        let mut s = PeekSession::default();
+        let now = Instant::now();
+        open_and_load(&mut s, &v, "/r/a", now);
+        s.toggle("/r/a/n");
+        let both = ["/r/a".to_string(), "/r/a/n".to_string()];
+        for load in s.loads(&both, now) {
+            assert!(s.apply_load(load.ticket, &load.path, Ok(scan(&v, &load.path))));
+        }
+        assert!(
+            s.loads(&both, now).is_empty(),
+            "nothing to do while in view"
+        );
+        // Close the outer folder: the nested one is out of view, unwatched.
+        s.toggle("/r/a");
+        assert!(s.loads(&[], now).is_empty());
+        s.toggle("/r/a");
+        let paths: Vec<String> = s.loads(&both, now).into_iter().map(|l| l.path).collect();
+        assert!(paths.contains(&"/r/a/n".to_string()), "{paths:?}");
+    }
+
+    #[test]
+    fn every_quiet_scan_gets_its_own_loading_reveal() {
+        let mut s = PeekSession::default();
+        let t0 = Instant::now();
+        s.toggle("/r/a");
+        s.loads(&["/r/a".to_string()], t0);
+        s.toggle("/r/b");
+        let t1 = t0 + Duration::from_millis(100);
+        s.loads(&["/r/a".to_string(), "/r/b".to_string()], t1);
+        assert_eq!(s.next_loading_reveal(t0), Some(t0 + LOADING_DELAY));
+        // After the first reveal the second is still due.
+        let after = t0 + LOADING_DELAY;
+        assert_eq!(s.next_loading_reveal(after), Some(t1 + LOADING_DELAY));
+        assert_eq!(s.next_loading_reveal(t1 + LOADING_DELAY), None);
     }
 }

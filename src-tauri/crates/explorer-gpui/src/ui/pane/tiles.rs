@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView};
 use super::{TILE_GAP, TILE_ICON, TILE_MIN_WIDTH, TILE_NAME_BLOCK, TILE_PAD_Y};
-use crate::domain::folder_peek::PeekRow;
+use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::domain::tile_panels::{
@@ -19,6 +19,8 @@ use crate::domain::tile_panels::{
 };
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 
 /// A tile's box: padding, icon, gap and the two-line name block.
 pub const TILE_HEIGHT: f32 = TILE_PAD_Y + TILE_ICON + 4.0 + TILE_NAME_BLOCK;
@@ -239,8 +241,84 @@ impl PaneView {
                     git_chip(&texts, tk)
                         .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip)),
                 )
+                .children(self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx))
                 .into_any_element(),
         )
+    }
+
+    /// `.tile-caret`: a round badge on a top-level folder's icon that opens
+    /// or closes its panel (carets shown only). It never takes the row press.
+    fn tile_caret(
+        &self,
+        pos: usize,
+        path: &str,
+        is_dir: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let capability = self.state.capability();
+        let depth = self.state.place(pos).map_or(0, |p| p.depth);
+        if !is_dir || !self.carets_shown(cx) || !folder_peek::can_peek_at(capability, depth) {
+            return None;
+        }
+        let open = self.state.is_expanded(path);
+        let side = open
+            .then(|| {
+                self.tile_model_sides()
+                    .and_then(|sides| sides.get(path).copied())
+            })
+            .flatten();
+        let accent = tk.c(|t| t.accent);
+        let target = path.to_string();
+        let icon = match (open, side) {
+            (false, _) => IconName::ChevronRight,
+            (true, Some(BandSide::Above)) => IconName::ChevronUp,
+            (true, _) => IconName::ChevronDown,
+        };
+        Some(
+            div()
+                .id(SharedString::from(format!("caret-{path}")))
+                .test_support()
+                .absolute()
+                .left(tk.px(TILE_MIN_WIDTH / 2.0 + TILE_ICON / 2.0 - 14.0))
+                .top(tk.px(TILE_PAD_Y + TILE_ICON - 14.0))
+                .size(tk.px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(if open {
+                    accent
+                } else {
+                    tk.c(|t| t.control_stroke)
+                })
+                .bg(tk.c(|t| t.background))
+                .text_color(if open {
+                    accent
+                } else {
+                    tk.c(|t| t.text_secondary)
+                })
+                .cursor_pointer()
+                .hover(move |s| s.border_color(accent))
+                .child(Icon::new(icon).with_size(tk.px(11.)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.focus.focus(window, cx);
+                        cx.emit(super::PaneEvent::Activated);
+                        this.toggle_peek(&target, cx);
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The sides of the open panels as last laid out.
+    fn tile_model_sides(&self) -> Option<&HashMap<String, BandSide>> {
+        (self.state.view == ViewMode::Tiles && !self.state.peek.tile_sides.is_empty())
+            .then_some(&self.state.peek.tile_sides)
     }
 
     pub(super) fn render_tiles(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {

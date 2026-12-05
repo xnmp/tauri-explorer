@@ -1201,7 +1201,6 @@ impl PaneView {
                     .is_some_and(|p| folder_peek::can_peek_at(capability, p.depth));
                 let carets = self.carets_shown(cx);
                 let is_dir = place.as_ref().is_some_and(|p| p.is_dir);
-                let any_modifier = mods.toggle || mods.range || e.modifiers.alt;
                 let owns = folder_peek::row_click_owns_peek(carets, is_dir, eligible);
                 if e.click_count >= 2 && !mods.toggle && !mods.range {
                     self.state.selection = sel;
@@ -1218,21 +1217,42 @@ impl PaneView {
                 if !(sel.is_selected(&path) && !mods.toggle && !mods.range && sel.count() > 1) {
                     sel.click(&rows, pos, mods);
                 }
-                if folder_peek::should_toggle_on_row_click(
-                    carets,
-                    is_dir,
-                    eligible,
-                    any_modifier,
-                    false,
-                ) {
-                    self.state.selection = sel;
-                    self.toggle_peek(&path, cx);
-                    return;
-                }
+                // A plain click toggles a caret-less folder's peek on release
+                // (`row_click`), so a press that starts a drag never does.
             }
         }
         self.state.selection = sel;
         cx.notify();
+    }
+
+    /// A completed left click (GPUI drops it when the press became a drag):
+    /// a caret-less folder row toggles its peek (`shouldToggleOnRowClick`).
+    fn row_click(&mut self, path: &str, e: &ClickEvent, cx: &mut Context<Self>) {
+        let ClickEvent::Mouse(click) = e else {
+            return;
+        };
+        if click.up.button != MouseButton::Left || click.up.click_count != 1 {
+            return;
+        }
+        let Some(pos) = self.state.position_of(path) else {
+            return;
+        };
+        let m = click.down.modifiers;
+        let any_modifier = m.control || m.platform || m.shift || m.alt;
+        let place = self.state.place(pos);
+        let eligible = place
+            .as_ref()
+            .is_some_and(|p| folder_peek::can_peek_at(self.state.capability(), p.depth));
+        let is_dir = place.as_ref().is_some_and(|p| p.is_dir);
+        if folder_peek::should_toggle_on_row_click(
+            self.carets_shown(cx),
+            is_dir,
+            eligible,
+            any_modifier,
+            false,
+        ) {
+            self.toggle_peek(path, cx);
+        }
     }
 
     /// Opens the file menu for the current selection at `at` (window
@@ -1652,7 +1672,8 @@ impl PaneView {
             format!("{} items", drag_paths.len())
         };
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
-        let (left, right, hovered) = (path.clone(), path.clone(), path.clone());
+        let (left, right, hovered, clicked) =
+            (path.clone(), path.clone(), path.clone(), path.clone());
         let mut el = div()
             .id(SharedString::from(format!("entry-{path}")))
             .test_support()
@@ -1680,6 +1701,9 @@ impl PaneView {
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                     this.row_mouse_down(&right, e, w, cx)
                 }),
+            )
+            .on_click(
+                cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
             )
             .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| {
                 cx.new(|_| DragGhost(ghost.clone()))

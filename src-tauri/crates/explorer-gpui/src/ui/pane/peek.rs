@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use super::{load_error, PaneEvent, PaneView, ToastKind};
 use crate::domain::commands::CommandId;
-use crate::domain::folder_peek::{self, PeekCapability, LOADING_DELAY};
+use crate::domain::folder_peek::{self, PeekCapability};
 use crate::domain::wire::native;
 use crate::model::peek::filter_walk;
 use crate::model::trash;
@@ -30,7 +30,8 @@ const PEEK_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis
 pub(super) struct PanePeek {
     watches: HashMap<String, (crate::model::watch::WatchGuard, Task<()>)>,
     refreshes: HashMap<String, Task<()>>,
-    tick: Option<Task<()>>,
+    /// The pending "Loading…" wake-up and when it is due.
+    tick: Option<(std::time::Instant, Task<()>)>,
     /// The row under the pointer (caret-less rows show Open on hover).
     pub hovered: Option<String>,
     /// List card content offsets (CSS px), per folder.
@@ -153,21 +154,36 @@ impl PaneView {
             })
             .detach();
         }
-        if self.state.peek.loading_without_listing() && self.peek.tick.is_none() {
-            let timer = cx.background_executor().timer(LOADING_DELAY);
-            self.peek.tick = Some(cx.spawn(async move |this, cx| {
+        self.arm_loading_tick(cx);
+        self.request_filter_scan(cx);
+        self.update_peek_watches(cx);
+    }
+
+    /// Wakes when the next pending scan's 150 ms delay ends, so its
+    /// "Loading…" row appears then; re-arms while others are still quiet.
+    fn arm_loading_tick(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let Some(due) = self.state.peek.next_loading_reveal(now) else {
+            return;
+        };
+        if self.peek.tick.as_ref().is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let timer = cx.background_executor().timer(due - now);
+        self.peek.tick = Some((
+            due,
+            cx.spawn(async move |this, cx| {
                 timer.await;
                 this.update(cx, |this, cx| {
                     this.peek.tick = None;
                     let now = cx.background_executor().now();
                     this.state.peek_tick(now);
+                    this.arm_loading_tick(cx);
                     cx.notify();
                 })
                 .ok();
-            }));
-        }
-        self.request_filter_scan(cx);
-        self.update_peek_watches(cx);
+            }),
+        ));
     }
 
     fn request_filter_scan(&mut self, cx: &mut Context<Self>) {

@@ -3,7 +3,7 @@
 //! views read directly.
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, Window, WindowAppearance};
+use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance};
 
 use crate::domain::settings::Settings;
 use crate::domain::theme::{theme_is_dark, tokens, Rgba, ThemeTokens};
@@ -90,6 +90,12 @@ pub fn apply_settings(settings: &Settings, window: &Window, cx: &mut App) {
         return;
     }
     apply(dark, settings.zoom_level, cx);
+}
+
+/// The installed monospace family. A bare `"monospace"` is not a family GPUI
+/// resolves on Linux, so text asked for in it fell back to the UI font.
+pub fn mono_font(cx: &App) -> SharedString {
+    cx.global::<Theme>().mono_font_family.clone()
 }
 
 pub fn apply(dark: bool, zoom: u32, cx: &mut App) {

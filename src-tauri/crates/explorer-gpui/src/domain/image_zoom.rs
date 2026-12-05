@@ -97,6 +97,11 @@ pub fn wheel_zoom(zoom: f32, delta_y: f32) -> f32 {
     }
 }
 
+/// The fullscreen zoom readout (`.fs-zoom-indicator`): whole percent.
+pub fn zoom_label(zoom: f32) -> String {
+    format!("{}%", (clamp_zoom(zoom) * 100.0).round())
+}
+
 /// Whether one pointer move travelled far enough to count as a drag.
 pub fn exceeds_drag_slop(dx: f32, dy: f32) -> bool {
     dx.abs() + dy.abs() > DRAG_SLOP
@@ -197,6 +202,14 @@ mod tests {
             BASE_VIEW
         );
         assert_eq!(zoom_key("x", zoomed), None);
+    }
+
+    #[test]
+    fn the_readout_is_whole_percent_of_the_clamped_zoom() {
+        assert_eq!(zoom_label(1.0), "100%");
+        assert_eq!(zoom_label(KEY_ZOOM_STEP * KEY_ZOOM_STEP), "156%");
+        assert_eq!(zoom_label(f32::NAN), "100%");
+        assert_eq!(zoom_label(99.0), "800%");
     }
 
     #[test]

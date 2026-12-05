@@ -649,7 +649,7 @@ fn tag(text: String, folder: bool, selected: bool, tk: &Tokens) -> Div {
                 .bg(white().opacity(0.2))
                 .text_color(tk.c(|t| t.text_on_accent)),
             (false, true) => d
-                .bg(tk.c(|t| t.folder.mix_transparent(85.0).over(t.background)))
+                .bg(tk.c(|t| t.folder.mix_transparent(15.0).over(t.background)))
                 .text_color(tk.c(|t| t.folder)),
             (false, false) => d
                 .bg(tk.c(|t| t.hover.over(t.background)))

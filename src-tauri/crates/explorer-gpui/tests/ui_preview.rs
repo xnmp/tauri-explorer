@@ -683,8 +683,13 @@ fn a_fullscreen_image_zooms_and_pans(cx: &mut TestAppContext) {
     assert!(preview(cx, &fx, |p| p.is_fullscreen()));
     let fit = bounds(cx, &fx, "preview-image");
     let centre = fit.center();
+    assert!(
+        texts(cx, &fx).contains(&"100%".to_string()),
+        "the zoom readout"
+    );
 
     keys(cx, &fx, "=");
+    assert!(texts(cx, &fx).contains(&"125%".to_string()));
     let zoomed = bounds(cx, &fx, "preview-image");
     assert!(
         (zoomed.size.width - fit.size.width * 1.25).abs() < px(0.5),

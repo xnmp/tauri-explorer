@@ -248,6 +248,43 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
     );
 }
 
+fn results_height(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    cx.update_window(fx.handle, |_, w, _| {
+        f32::from(w.find("content-search-results").bounds().size.height)
+    })
+    .unwrap()
+}
+
+/// `.results-container` holds a content-sized virtual list between its
+/// 200px minimum and 500px maximum: a few results leave the dialog short.
+#[gpui_kit::test]
+fn the_results_area_fits_its_rows_between_200_and_500(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "LOUDLY");
+    assert_eq!(rows(cx, &fx).len(), 1);
+    assert_eq!(results_height(cx, &fx), 200.0, "one result: the minimum");
+
+    // many.txt alone: its header row (54), four more matches and the
+    // "more" row (30 each), inside the list's 4px top and bottom padding.
+    keys(cx, &fx, "ctrl-a");
+    press(cx, &fx, "backspace");
+    search(cx, &fx, "greet number");
+    assert_eq!(rows(cx, &fx).len(), 6, "{:?}", rows(cx, &fx));
+    assert_eq!(results_height(cx, &fx), 54.0 + 5.0 * 30.0 + 8.0);
+
+    keys(cx, &fx, "ctrl-a");
+    press(cx, &fx, "backspace");
+    search(cx, &fx, "e");
+    assert!(rows(cx, &fx).len() > 12, "{}", rows(cx, &fx).len());
+    // 500px, or less when the 80vh dialog cannot hold that (800px window:
+    // 640px less the header, filter and footer).
+    let tall = results_height(cx, &fx);
+    assert!(
+        (470.0..=500.0).contains(&tall),
+        "many: as tall as allowed, {tall}"
+    );
+}
+
 #[gpui_kit::test]
 fn enter_opens_the_highlighted_match_at_its_line_and_closes(cx: &mut TestAppContext) {
     let fx = fixture(cx);

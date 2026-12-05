@@ -607,6 +607,7 @@ impl GitGraphView {
     }
 
     fn render_row(&self, ix: usize, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mono = crate::ui::theme::mono_font(cx);
         let commit = self.graph.rows()[ix].clone();
         let vertex = self
             .graph
@@ -713,7 +714,7 @@ impl GitGraphView {
                 div()
                     .flex_none()
                     .w(tk.px(60.))
-                    .font_family("monospace")
+                    .font_family(mono.clone())
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(if synthetic {
                         String::new()
@@ -944,7 +945,7 @@ impl GitGraphView {
         )
     }
 
-    fn render_detail(&self, tk: &Tokens) -> Option<AnyElement> {
+    fn render_detail(&self, tk: &Tokens, mono: SharedString) -> Option<AnyElement> {
         let detail = self.graph.detail()?;
         let commit = self.graph.rows().iter().find(|r| r.oid == detail.oid)?;
         let synthetic = commit.oid == UNCOMMITTED_OID;
@@ -988,7 +989,7 @@ impl GitGraphView {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .font_family("monospace")
+                                .font_family(mono.clone())
                                 .child(
                                     div()
                                         .flex_shrink(1.)
@@ -1674,7 +1675,7 @@ impl Render for GitGraphView {
             .child(self.render_header(&tk, cx))
             .children(self.render_filter_bar(&tk, cx))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-            .children(self.render_detail(&tk))
+            .children(self.render_detail(&tk, crate::ui::theme::mono_font(cx)))
             .children(self.render_modal(&tk, cx))
     }
 }

@@ -35,6 +35,10 @@ pub struct OpenMatch {
 pub const ROW_HEIGHT: f32 = 30.;
 pub const HEADER_ROW_HEIGHT: f32 = 54.;
 pub const FILE_ROW_HEIGHT: f32 = 32.;
+/// The results list's vertical padding.
+const LIST_PAD_Y: f32 = 4.;
+/// `.search-status`: 12px padding around a 16px spinner, and its border.
+const STATUS_HEIGHT: f32 = 12. + 16. + 12. + 1.;
 
 pub struct ContentSearchView {
     root: String,
@@ -342,16 +346,10 @@ impl ContentSearchView {
             return div().into_any_element();
         };
         let selected = ix == self.selected();
+        let mono = crate::ui::theme::mono_font(cx);
         let on_accent = hsla(tk.t.text_on_accent);
         let hover = tk.c(|t| t.hover.over(t.background));
-        let height = match row {
-            Row::Match {
-                first_in_file: true,
-                ..
-            } => HEADER_ROW_HEIGHT,
-            Row::File { .. } => FILE_ROW_HEIGHT,
-            _ => ROW_HEIGHT,
-        };
+        let height = row_height(&row);
         // `.result-item`: 8px side padding, the small radius, the accent
         // fill when selected.
         let item = div()
@@ -483,7 +481,7 @@ impl ContentSearchView {
             } => {
                 let m = &file.matches[index];
                 let (before, mark, after) =
-                    shaping::highlight(&m.line_content, m.match_start, m.match_end);
+                    shaping::display_parts(&m.line_content, m.match_start, m.match_end);
                 let text = format!("{before}{mark}{after}");
                 let range = before.len()..before.len() + mark.len();
                 let mark_bg = if selected {
@@ -511,7 +509,7 @@ impl ContentSearchView {
                         .items_center()
                         .gap(tk.px(12.))
                         .min_h(tk.px(20.))
-                        .font_family("monospace")
+                        .font_family(mono)
                         .text_size(tk.px(12.))
                         .line_height(tk.px(20.))
                         .child(
@@ -547,8 +545,39 @@ impl ContentSearchView {
     }
 }
 
+/// A row's fixed height (`getItemHeight`).
+fn row_height(row: &Row) -> f32 {
+    match row {
+        Row::Match {
+            first_in_file: true,
+            ..
+        } => HEADER_ROW_HEIGHT,
+        Row::File { .. } => FILE_ROW_HEIGHT,
+        _ => ROW_HEIGHT,
+    }
+}
+
+/// `.results-container`'s height: its content (the virtual list's rows and
+/// 4px vertical padding, the search status while one runs) between 200 and
+/// 500px, as the WebView's content-sized `VirtualList` gives it.
+fn results_height(rows: &[Row], status: bool) -> f32 {
+    let list = if rows.is_empty() {
+        0.0
+    } else {
+        rows.iter().map(row_height).sum::<f32>() + LIST_PAD_Y * 2.0
+    };
+    let status = if status { STATUS_HEIGHT } else { 0.0 };
+    (list + status).clamp(200.0, 500.0)
+}
+
 /// `.option-btn`: monospace 12px on the subtle fill, the accent when active.
-fn option_button(id: &'static str, label: AnyElement, active: bool, tk: &Tokens) -> Stateful<Div> {
+fn option_button(
+    id: &'static str,
+    label: AnyElement,
+    active: bool,
+    mono: SharedString,
+    tk: &Tokens,
+) -> Stateful<Div> {
     let hover = tk.c(|t| t.pressed.over(t.background));
     div()
         .id(id)
@@ -558,7 +587,7 @@ fn option_button(id: &'static str, label: AnyElement, active: bool, tk: &Tokens)
         .py(tk.px(4.))
         .rounded(tk.px(4.))
         .border_1()
-        .font_family("monospace")
+        .font_family(mono)
         .text_size(tk.px(12.))
         .cursor_pointer()
         .map(|d| {
@@ -579,6 +608,7 @@ fn option_button(id: &'static str, label: AnyElement, active: bool, tk: &Tokens)
 impl Render for ContentSearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        let mono = crate::ui::theme::mono_font(cx);
         let has_query = !self.query(cx).trim().is_empty();
         let file_count = self.results.files.len();
         let top = window.viewport_size().height * 0.10;
@@ -682,6 +712,7 @@ impl Render for ContentSearchView {
                                                     "content-search-case",
                                                     "Aa".into_any_element(),
                                                     self.options.case_sensitive,
+                                                    mono.clone(),
                                                     &tk,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -693,6 +724,7 @@ impl Render for ContentSearchView {
                                                     "content-search-regex",
                                                     ".*".into_any_element(),
                                                     self.options.regex,
+                                                    mono.clone(),
                                                     &tk,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -706,6 +738,7 @@ impl Render for ContentSearchView {
                                                         .with_size(tk.px(12.))
                                                         .into_any_element(),
                                                     self.files_only,
+                                                    mono.clone(),
                                                     &tk,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -774,9 +807,10 @@ impl Render for ContentSearchView {
                             .test_support()
                             .flex()
                             .flex_col()
+                            // `flex: 1` in the 80vh dialog: a short window
+                            // shrinks it, down to the 200px minimum.
                             .min_h(tk.px(200.))
-                            .h(tk.px(500.))
-                            .max_h(tk.px(500.))
+                            .h(tk.px(results_height(&self.rows, self.loading)))
                             .overflow_hidden()
                             .when(self.loading, |d| {
                                 let text = shaping::progress(
@@ -817,7 +851,7 @@ impl Render for ContentSearchView {
                                     .flex_1()
                                     .w_full()
                                     .px(tk.px(8.))
-                                    .py(tk.px(4.)),
+                                    .py(tk.px(LIST_PAD_Y)),
                                 )
                             })
                             .children(empty_text.map(|text| {

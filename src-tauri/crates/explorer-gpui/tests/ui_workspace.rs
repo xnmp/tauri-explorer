@@ -1141,6 +1141,27 @@ fn quick_open_matches_history_now_and_walks_after_the_debounce(cx: &mut TestAppC
     });
 }
 
+/// The folder a window or tab opens on is a visit like any other: Quick
+/// Open's recent list offers it (`navigateTo` adds every resolved folder to
+/// `recentFilesStore`, the startup load included).
+#[gpui_kit::test]
+fn quick_open_offers_the_folder_the_window_opened_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let name = fx.root.file_name().unwrap().to_str().unwrap().to_string();
+    keys(cx, &fx, "ctrl-p");
+    assert!(
+        quick_open_labels(cx, &fx).contains(&name),
+        "empty query: {:?}",
+        quick_open_labels(cx, &fx)
+    );
+    type_text(cx, &fx, &name);
+    assert!(
+        quick_open_labels(cx, &fx).contains(&name),
+        "typed: {:?}",
+        quick_open_labels(cx, &fx)
+    );
+}
+
 fn quick_open_searching(cx: &mut TestAppContext, fx: &Fixture) -> bool {
     fx.ws.read_with(cx, |ws, cx| {
         ws.picker().is_some_and(|p| p.read(cx).searching)

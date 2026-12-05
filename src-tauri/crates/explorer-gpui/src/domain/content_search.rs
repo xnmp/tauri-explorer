@@ -192,6 +192,38 @@ pub fn highlight(line: &str, start16: usize, end16: usize) -> (&str, &str, &str)
     (&line[..start], &line[start..end], &line[end..])
 }
 
+/// The line as the WebView shows it: `.line-content` is `white-space:
+/// nowrap`, so CSS collapses every run of spaces, tabs and line breaks to one
+/// space and drops it at the line's start and end, across the `<mark>`
+/// boundary too. Returns before, match and after, collapsed.
+pub fn display_parts(line: &str, start16: usize, end16: usize) -> (String, String, String) {
+    let (before, mark, after) = highlight(line, start16, end16);
+    let mut parts = [String::new(), String::new(), String::new()];
+    // At the line's start a space is dropped, as after another space.
+    let mut after_space = true;
+    for (part, src) in parts.iter_mut().zip([before, mark, after]) {
+        for c in src.chars() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}') {
+                if !after_space {
+                    part.push(' ');
+                }
+                after_space = true;
+            } else {
+                part.push(c);
+                after_space = false;
+            }
+        }
+    }
+    // A collapsed space left at the line's end is dropped too.
+    if after_space {
+        if let Some(last) = parts.iter_mut().rev().find(|p| !p.is_empty()) {
+            last.pop();
+        }
+    }
+    let [before, mark, after] = parts;
+    (before, mark, after)
+}
+
 /// The footer's stats (`N matches in M files`), shown once files arrived.
 pub fn stats(total_matches: usize, file_count: usize) -> Option<String> {
     (file_count > 0).then(|| {
@@ -215,6 +247,37 @@ pub fn progress(files_searched: usize, total_matches: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parts(line: &str, start: usize, end: usize) -> (String, String, String) {
+        display_parts(line, start, end)
+    }
+
+    fn owned(a: &str, b: &str, c: &str) -> (String, String, String) {
+        (a.into(), b.into(), c.into())
+    }
+
+    #[test]
+    fn lines_show_with_whitespace_collapsed_as_css_does() {
+        assert_eq!(
+            parts("    // TODO: fix", 7, 11),
+            owned("// ", "TODO", ": fix"),
+            "indentation dropped"
+        );
+        assert_eq!(parts("a\t\t  b  TODO", 8, 12), owned("a b ", "TODO", ""));
+        assert_eq!(
+            parts("x   TODO   y  ", 4, 8),
+            owned("x ", "TODO", " y"),
+            "inner runs collapse, the end is trimmed"
+        );
+        // A run spanning the mark boundary leaves one space, before it.
+        assert_eq!(parts("a  \t b", 2, 4), owned("a ", "", "b"));
+        assert_eq!(parts("   ", 0, 3), owned("", "", ""), "blank line");
+        assert_eq!(parts("", 0, 0), owned("", "", ""));
+        // Offsets past the line clamp (`highlight`).
+        assert_eq!(parts("ab", 5, 9), owned("ab", "", ""));
+        // Only the CSS collapsible set: a no-break space stays.
+        assert_eq!(parts("\u{a0}x", 1, 2), owned("\u{a0}", "x", ""));
+    }
 
     fn m(line: u64, content: &str) -> Match {
         Match {

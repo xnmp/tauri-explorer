@@ -6,7 +6,10 @@
 //! `CAPTURE_POINTER="wait:1500;down:400,600;drag:700,300;wait:500"` with
 //! steps `wait:MS`, `move:X,Y` (no button), `down:X,Y[,ctrl]`, `drag:X,Y`
 //! (left held, in 8 steps from the last point), `up:X,Y`, `rclick:X,Y` (a
-//! right press and release), in logical pixels.
+//! right press and release), in logical pixels, plus `key:KEYSTROKE`
+//! (GPUI spelling, e.g. `key:ctrl-p`, `key:escape`) and `type:TEXT`, which
+//! go through `Window::dispatch_keystroke` (bindings first, then text input).
+//! A script holding `;` cannot type it; nothing here needs to.
 //! The script ends with the button still held unless it says `up`, so the
 //! screenshot shows the gesture in flight.
 //!
@@ -25,6 +28,13 @@ enum Step {
     Drag(f32, f32),
     Up(f32, f32),
     RightClick(f32, f32),
+    Keys(Vec<Keystroke>),
+}
+
+/// `Keystroke::parse` wants a `'static` source; a capture script is parsed
+/// once per run, so leaking it is fine.
+fn keystroke(source: String) -> Option<Keystroke> {
+    Keystroke::parse(Box::leak(source.into_boxed_str())).ok()
 }
 
 fn parse(script: &str) -> Vec<Step> {
@@ -41,6 +51,19 @@ fn parse(script: &str) -> Vec<Step> {
                 "drag" => xy().map(|(x, y)| Step::Drag(x, y))?,
                 "up" => xy().map(|(x, y)| Step::Up(x, y))?,
                 "rclick" => xy().map(|(x, y)| Step::RightClick(x, y))?,
+                "key" => Step::Keys(vec![keystroke(args.to_string())?]),
+                "type" => Step::Keys(
+                    args.chars()
+                        .map(|c| {
+                            let key = if c == ' ' {
+                                "space".into()
+                            } else {
+                                c.to_string()
+                            };
+                            keystroke(key)
+                        })
+                        .collect::<Option<_>>()?,
+                ),
                 _ => return None,
             })
         })
@@ -69,6 +92,17 @@ fn main() {
                 let mut at = point(px(0.), px(0.));
                 for step in steps {
                     let events: Vec<PlatformInput> = match step {
+                        Step::Keys(keys) => {
+                            for key in keys {
+                                let _ = cx.update_window(handle, |_, window, cx| {
+                                    window.dispatch_keystroke(key, cx);
+                                });
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(30))
+                                    .await;
+                            }
+                            continue;
+                        }
                         Step::Wait(ms) => {
                             cx.background_executor()
                                 .timer(Duration::from_millis(ms))

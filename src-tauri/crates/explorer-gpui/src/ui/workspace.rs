@@ -217,6 +217,9 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PaneView> {
+        // A pane's first folder is a visit too: the WebView's `navigateTo`
+        // records the startup load and every new tab's.
+        record_visit(state.path(), cx);
         let pane = cx.new(|cx| PaneView::new(id, state, cx));
         let sub = cx.subscribe_in(
             &pane,
@@ -385,13 +388,8 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::Navigated(path) => {
-                // Quick Open's recent list; the sidebar's Recent ranks only
-                // folders where files were opened (`4bf441b63`).
-                // The Recycle Bin is not a folder to revisit (L:1893).
+                record_visit(path, cx);
                 let in_bin = crate::model::trash::is_location(path);
-                if !in_bin {
-                    AppState::update_store(cx, |s| s.add_recent(path, true));
-                }
                 if self.model.active_pane() == id {
                     let title = if in_bin {
                         "Recycle Bin".to_string()
@@ -1572,6 +1570,15 @@ impl WorkspaceView {
 impl Focusable for WorkspaceView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// Quick Open's recent list (`recentFilesStore.add`); the sidebar's Recent
+/// ranks only folders where files were opened (`4bf441b63`). The Recycle
+/// Bin is not a folder to revisit (L:1893).
+fn record_visit(path: &str, cx: &mut App) {
+    if !crate::model::trash::is_location(path) {
+        AppState::update_store(cx, |s| s.add_recent(path, true));
     }
 }
 

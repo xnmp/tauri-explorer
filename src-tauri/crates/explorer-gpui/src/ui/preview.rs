@@ -730,7 +730,9 @@ impl PreviewView {
         let measured = self.image_area.clone();
         let measured_scale = self.image_scale.clone();
         let measured_center = self.image_center.clone();
-        let inset = tk.px(8.);
+        // `.preview-image-container`: 20px padding docked, none fullscreen.
+        let fullscreen = self.fullscreen;
+        let inset = if fullscreen { px(0.) } else { tk.px(20.) };
         let scale = tk.scale;
         div()
             .relative()
@@ -818,6 +820,27 @@ impl PreviewView {
                             .relative()
                             .left(px(pan_x))
                             .top(px(pan_y))
+                            // `.preview-image`: `--radius-sm` and
+                            // `--shadow-card` docked, square fullscreen.
+                            .when(!fullscreen, |d| {
+                                d.rounded(tk.px(crate::ui::settings::RADIUS_SM))
+                                    .shadow(vec![
+                                        BoxShadow {
+                                            color: hsla(0., 0., 0., 0.06),
+                                            offset: point(px(0.), tk.px(1.)),
+                                            blur_radius: tk.px(3.),
+                                            spread_radius: px(0.),
+                                            inset: false,
+                                        },
+                                        BoxShadow {
+                                            color: hsla(0., 0., 0., 0.04),
+                                            offset: point(px(0.), px(0.)),
+                                            blur_radius: tk.px(1.),
+                                            spread_radius: px(0.),
+                                            inset: false,
+                                        },
+                                    ])
+                            })
                             .when(view.is_zoomed(), |d| d.cursor_grab())
                             .when(!view.is_zoomed(), |d| d.cursor_pointer())
                             .on_mouse_down(
@@ -846,6 +869,30 @@ impl PreviewView {
                             })),
                     ),
             )
+            .when(fullscreen, |d| {
+                // `.fs-zoom-indicator`: a pill 16px above the bottom edge.
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(tk.px(16.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("preview-zoom-indicator")
+                                .px(tk.px(12.))
+                                .py(tk.px(4.))
+                                .rounded_full()
+                                .bg(hsla(0., 0., 0., 0.55))
+                                .text_color(gpui_kit::white())
+                                .text_size(tk.px(12.))
+                                .test_text(image_zoom::zoom_label(view.zoom))
+                                .child(image_zoom::zoom_label(view.zoom)),
+                        ),
+                )
+            })
             .into_any_element()
     }
 

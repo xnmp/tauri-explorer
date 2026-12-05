@@ -299,12 +299,15 @@ impl PaneView {
                 .test_support()
                 .size(tk.px(TILE_ICON))
                 .flex_none()
-                .rounded(tk.px(4.))
-                .overflow_hidden()
+                // `.thumbnail-container`: `border-radius: var(--radius-sm)`.
+                // A div's content mask is rectangular, so the image rounds
+                // its own corners.
+                .rounded(tk.px(crate::ui::settings::RADIUS_SM))
                 .bg(tk.c(|t| t.hover.over(t.card)))
                 .child(
                     img(ImageSource::Render(image))
                         .size_full()
+                        .rounded(tk.px(crate::ui::settings::RADIUS_SM))
                         .object_fit(ObjectFit::Cover),
                 )
                 .into_any_element(),

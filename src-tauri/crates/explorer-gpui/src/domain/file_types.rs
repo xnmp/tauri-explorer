@@ -357,9 +357,107 @@ pub fn icon_category(name: &str, is_dir: bool) -> IconCategory {
     })
 }
 
+/// Well-known extensionless or dotfiles that are plain text (`KNOWN_TEXT_FILES`).
+const KNOWN_TEXT_FILES: &[&str] = &[
+    ".gitignore",
+    ".gitattributes",
+    ".gitmodules",
+    ".dockerignore",
+    ".editorconfig",
+    ".eslintrc",
+    ".prettierrc",
+    ".npmrc",
+    ".nvmrc",
+    ".env",
+    ".envrc",
+    ".flake8",
+    "Dockerfile",
+    "Makefile",
+    "Gemfile",
+    "Procfile",
+    "Rakefile",
+    "Justfile",
+    "Vagrantfile",
+    "Brewfile",
+    "CMakeLists.txt",
+    "PKGBUILD",
+    "LICENSE",
+    "CHANGELOG",
+    "AUTHORS",
+    "CONTRIBUTORS",
+    "CODEOWNERS",
+];
+
+/// Text extensions outside the icon category map (`EXTRA_TEXT_EXTENSIONS`).
+const EXTRA_TEXT_EXTENSIONS: &[&str] = &[
+    "txt",
+    "md",
+    "log",
+    "cfg",
+    "ini",
+    "toml",
+    "conf",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "env",
+    "properties",
+    "patch",
+    "diff",
+    "lock",
+    "gitignore",
+    "dockerignore",
+    "editorconfig",
+    "svelte",
+    "vue",
+    "lua",
+    "pl",
+    "pm",
+    "r",
+    "tex",
+    "bib",
+    "csv",
+    "tsv",
+];
+
+/// "document" icon extensions that are binary containers, not text.
+const BINARY_DOCUMENT_EXTENSIONS: &[&str] = &[
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pdf",
+];
+
+/// `isTextFile`: a text or code file the preview can show as text.
+pub fn is_text_file(name: &str, is_dir: bool) -> bool {
+    if is_dir {
+        return false;
+    }
+    if KNOWN_TEXT_FILES.contains(&name) {
+        return true;
+    }
+    let ext = extension(name);
+    if BINARY_DOCUMENT_EXTENSIONS.contains(&ext.as_str()) {
+        return false;
+    }
+    matches!(
+        mapped_category(&ext),
+        Some(IconCategory::Code | IconCategory::Document)
+    ) || EXTRA_TEXT_EXTENSIONS.contains(&ext.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_files_follow_the_webview_rules() {
+        for name in ["a.txt", "a.rs", "Makefile", ".gitignore", "a.csv", "a.toml"] {
+            assert!(is_text_file(name, false), "{name}");
+        }
+        for name in ["a.docx", "a.pdf", "a.png", "a.bin", "noext"] {
+            assert!(!is_text_file(name, false), "{name}");
+        }
+        assert!(!is_text_file("a.txt", true), "folders are never text");
+    }
 
     #[test]
     fn labels_match_the_webview_table() {

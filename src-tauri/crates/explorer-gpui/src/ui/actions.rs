@@ -35,9 +35,16 @@ pub fn is_file_list_scoped(id: CommandId) -> bool {
     )
 }
 
+/// Keys bound only while the file list has focus. Space toggles the preview
+/// from the list (it types a space in inputs) but the command itself is
+/// window-level: the pane lets it bubble unless a type-ahead is running.
+fn file_list_key(id: CommandId) -> bool {
+    is_file_list_scoped(id) || id == CommandId::TogglePreviewPane
+}
+
 pub fn bindings() -> Vec<KeyBinding> {
     let context = |id: CommandId| {
-        Some(if is_file_list_scoped(id) {
+        Some(if file_list_key(id) {
             FILE_LIST
         } else {
             WORKSPACE

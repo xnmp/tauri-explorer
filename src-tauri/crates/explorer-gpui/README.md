@@ -31,12 +31,13 @@ In short:
 - **Tabs and panes:** split panes with directional focus, copy/move to the other pane.
 - **Chrome:** sidebar (bookmarks, drives, recent), breadcrumbs with path editing and autocomplete, filter bar, status bar.
 - **Search:** Quick Open (Ctrl+P), command palette (Ctrl+Shift+P).
+- **Preview pane:** Space toggles it (Space still types in inputs and type-ahead). It docks right, bottom, top or auto (Alt+Shift+P cycles), resizes by dragging its edge, and persists its position and size. Formats: images (contained fit, pixel size), text and code (monospace, the first 200 lines of files up to 512 KB, binary detection), Markdown and HTML (gpui-component `TextView`), CSV tables, folders and ZIPs (with single-folder descent), and an info section (Size, Pixels, Modified) that can be hidden. Click an image or double-click text for fullscreen, where the arrows step through sibling files and Escape exits.
 - **Other:** zoom, light/dark theme, directory watching.
 
 Not ported yet:
 
 - **Developer tools:** git and SCM, terminal.
-- **Content views:** previews, thumbnails, Folder Peek, Miller columns.
+- **Content views:** thumbnails, Folder Peek, Miller columns. The preview pane has no PDF, video or audio viewer, no syntax highlighting, no math rendering and no image zoom or pan.
 - **Selection and history:** marquee selection, undo/redo.
 - **Extensions and integrations:** plugins, AI features, settings UI and keybinding editor, themes beyond light/dark, OS file-clipboard interop.
 - **Windowing:** multiple windows sharing a session.
@@ -66,11 +67,11 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 102 unit + 30 headless UI tests
+cargo test                                   # 132 unit + 46 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs` open the real workspace over temp
+The UI tests in `tests/ui_workspace.rs` and `tests/ui_preview.rs` open the real workspace over temp
 directories and drive it with simulated keys and clicks. They assert results
 on disk and in the listing. No display is needed.
 

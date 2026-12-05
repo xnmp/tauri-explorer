@@ -1397,6 +1397,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
+- `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark), colour maths, WCAG contrast test.
@@ -1404,6 +1405,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
+- `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
 - `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
 - `src/model/store.rs` — persisted settings/bookmarks/frecency JSON store (`gpui-state.json`).
@@ -1417,7 +1419,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/menus.rs` — file-list context menus (`MenuModel`).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
 - `src/ui/picker.rs` — Quick Open + command palette modal.
+- `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
 - `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme.
 - `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.
+- `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.

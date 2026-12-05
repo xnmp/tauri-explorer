@@ -41,6 +41,13 @@ pub enum CommandId {
     ToggleSidebar,
     ToggleAddressBar,
     ToggleStatusBar,
+    TogglePreviewPane,
+    TogglePreviewInfo,
+    CyclePreviewPanePosition,
+    PreviewPanePositionRight,
+    PreviewPanePositionBottom,
+    PreviewPanePositionTop,
+    PreviewPanePositionAuto,
     ToggleTheme,
     ZoomIn,
     ZoomOut,
@@ -346,6 +353,62 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        TogglePreviewPane,
+        "view.togglePreviewPane",
+        "Toggle Preview Pane",
+        View,
+        Some("space"),
+        ["preview", "inspector"]
+    ),
+    cmd!(
+        TogglePreviewInfo,
+        "view.togglePreviewInfo",
+        "Toggle Preview Info",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        CyclePreviewPanePosition,
+        "view.cyclePreviewPanePosition",
+        "Cycle Preview Pane Position",
+        View,
+        Some("alt-shift-p"),
+        []
+    ),
+    cmd!(
+        PreviewPanePositionRight,
+        "view.previewPanePositionRight",
+        "Dock Preview Pane Right",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionBottom,
+        "view.previewPanePositionBottom",
+        "Dock Preview Pane Bottom",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionTop,
+        "view.previewPanePositionTop",
+        "Dock Preview Pane Top",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionAuto,
+        "view.previewPanePositionAuto",
+        "Dock Preview Pane Auto",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ToggleTheme,
         "view.toggleTheme",
         "Toggle Dark/Light Theme",
@@ -611,6 +674,7 @@ fn display_key(key: &str) -> String {
         "escape" => "Escape".into(),
         "delete" => "Delete".into(),
         "tab" => "Tab".into(),
+        "space" => "Space".into(),
         "pageup" => "PageUp".into(),
         "pagedown" => "PageDown".into(),
         k if k.len() > 1 && k.starts_with('f') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
@@ -740,6 +804,8 @@ mod tests {
         assert_eq!(display_shortcut("alt-m b"), "Alt+M B");
         assert_eq!(display_shortcut("ctrl--"), "Ctrl+-");
         assert_eq!(display_shortcut("f2"), "F2");
+        assert_eq!(display_shortcut("space"), "Space");
+        assert_eq!(display_shortcut("alt-shift-p"), "Alt+Shift+P");
         assert_eq!(display_shortcut("ctrl-alt-left"), "Ctrl+Alt+Left");
     }
 

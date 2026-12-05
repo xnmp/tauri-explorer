@@ -78,6 +78,13 @@ pub fn apply(mode: StoreMode, zoom: u32, cx: &mut App) {
         theme.colors.popover_foreground = c(t.text_primary);
         theme.colors.danger = c(t.critical);
         theme.colors.sidebar = c(t.card_secondary.over(t.background));
+        // Tables (the CSV preview) sit on the card surface.
+        theme.colors.table = c(t.card.over(t.background));
+        theme.colors.table_even = c(t.hover.over(t.card.over(t.background)));
+        theme.colors.table_head = c(t.card_secondary.over(t.background));
+        theme.colors.table_head_foreground = c(t.text_primary);
+        theme.colors.table_hover = c(t.hover.over(t.background));
+        theme.colors.table_row_border = c(t.divider.over(t.background));
         theme.font_size = px(14.0 * zoom as f32 / 100.0);
     });
 }

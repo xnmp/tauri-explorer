@@ -9,6 +9,7 @@ pub mod history;
 pub mod naming;
 pub mod navigation;
 pub mod paths;
+pub mod preview;
 pub mod selection;
 pub mod status;
 pub mod theme;

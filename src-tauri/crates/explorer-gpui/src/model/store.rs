@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
+use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 
 pub const MAX_FRECENCY_ENTRIES: usize = 200;
 pub const MAX_ACCESSES_PER_ENTRY: usize = 10;
@@ -39,6 +40,17 @@ pub struct Settings {
     pub sidebar_width: f32,
     pub recent_items_count: usize,
     pub show_recycle_bin: bool,
+    pub show_preview_pane: bool,
+    /// Info rows under the preview (name, type, size, modified).
+    pub show_preview_info: bool,
+    /// `right`, `bottom`, `top` or `auto` ([`DockMode`]).
+    pub preview_pane_position: String,
+    /// Docked width at the right; 0 = default (280).
+    pub preview_pane_width: f32,
+    /// Docked height at the top or bottom; 0 = default (240).
+    pub preview_pane_height: f32,
+    /// Base font size for text, code and Markdown previews.
+    pub preview_font_size: f32,
 }
 
 impl Default for Settings {
@@ -57,6 +69,12 @@ impl Default for Settings {
             sidebar_width: 240.0,
             recent_items_count: 6,
             show_recycle_bin: true,
+            show_preview_pane: false,
+            show_preview_info: true,
+            preview_pane_position: "right".into(),
+            preview_pane_width: 0.0,
+            preview_pane_height: 0.0,
+            preview_font_size: 12.0,
         }
     }
 }
@@ -83,6 +101,22 @@ impl Settings {
         self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
         self.recent_items_count = self.recent_items_count.min(50);
+        self.preview_pane_position = self.dock_mode().as_str().into();
+        for (stored, position) in [
+            (&mut self.preview_pane_width, DockPosition::Right),
+            (&mut self.preview_pane_height, DockPosition::Bottom),
+        ] {
+            if *stored != 0.0 {
+                *stored = clamp_dock_size(position, *stored);
+            }
+        }
+        if !(8.0..=28.0).contains(&self.preview_font_size) {
+            self.preview_font_size = 12.0;
+        }
+    }
+
+    pub fn dock_mode(&self) -> DockMode {
+        DockMode::parse(&self.preview_pane_position)
     }
 }
 
@@ -324,6 +358,30 @@ mod tests {
             clamped.settings.confirm_delete,
             "missing fields keep defaults"
         );
+    }
+
+    #[test]
+    fn preview_settings_persist_and_malformed_values_are_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let mut s = Store::default();
+        assert!(!s.settings.show_preview_pane && s.settings.show_preview_info);
+        s.settings.show_preview_pane = true;
+        s.settings.preview_pane_position = "bottom".into();
+        s.settings.preview_pane_height = 333.0;
+        s.save(&path).unwrap();
+        assert_eq!(Store::load(&path), s);
+        std::fs::write(
+            &path,
+            br#"{"settings":{"previewPanePosition":"sideways","previewPaneWidth":5000,"previewPaneHeight":0,"previewFontSize":-3}}"#,
+        )
+        .unwrap();
+        let repaired = Store::load(&path).settings;
+        assert_eq!(repaired.dock_mode(), DockMode::Right);
+        assert_eq!(repaired.preview_pane_position, "right");
+        assert_eq!(repaired.preview_pane_width, 600.0);
+        assert_eq!(repaired.preview_pane_height, 0.0, "zero keeps the default");
+        assert_eq!(repaired.preview_font_size, 12.0);
     }
 
     #[test]

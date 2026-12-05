@@ -3,6 +3,7 @@
 
 pub mod fs_ops;
 pub mod pane;
+pub mod preview;
 pub mod quick_open;
 pub mod store;
 pub mod transfer;

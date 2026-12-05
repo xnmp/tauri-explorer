@@ -14,8 +14,10 @@ use explorer_core::{
 use crate::domain::history::NavHistory;
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
+use crate::domain::preview::sibling_file_index;
 use crate::domain::selection::{Selection, VisibleRows};
 use crate::domain::status::KindCounts;
+use crate::model::preview::{PaneSelection, PreviewSubject};
 
 /// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
 pub const TYPE_AHEAD_RESET: Duration = Duration::from_millis(800);
@@ -411,6 +413,50 @@ impl PaneState {
             .collect()
     }
 
+    /// The selection as the preview sees it (cheap for large selections).
+    pub fn preview_selection(&self) -> PaneSelection {
+        match self.selection.count() {
+            0 => PaneSelection::Nothing,
+            1 => self
+                .selection
+                .ordered(&self.rows())
+                .into_iter()
+                .next()
+                .and_then(|p| {
+                    let row = self.position_of(&p).and_then(|i| self.row(i))?;
+                    Some(PaneSelection::One(PreviewSubject {
+                        name: row.name_wire().into_owned(),
+                        is_dir: row.is_dir(),
+                        size: row.size(),
+                        mtime_secs: row.mtime_secs(),
+                        path: p,
+                    }))
+                })
+                .unwrap_or(PaneSelection::Nothing),
+            _ => PaneSelection::Many,
+        }
+    }
+
+    /// True until the listing for the current location has arrived (a new
+    /// tab or split, or a navigation in flight).
+    pub fn awaiting_first_listing(&self) -> bool {
+        self.listing
+            .as_ref()
+            .is_none_or(|l| l.path_wire() != self.path())
+    }
+
+    /// Selects the previous/next file (skipping folders, wrapping) from
+    /// `path`. Returns the newly selected path.
+    pub fn select_sibling_file(&mut self, path: &str, delta: i32) -> Option<String> {
+        let from = self.position_of(path)?;
+        let is_dir: Vec<bool> = (0..self.len())
+            .map(|i| self.row(i).is_some_and(|r| r.is_dir()))
+            .collect();
+        let next = self.path_at(sibling_file_index(&is_dir, from, delta)?);
+        self.selection.select_only(next.clone());
+        Some(next)
+    }
+
     pub fn cursor(&self) -> Option<usize> {
         self.selection.cursor_index(&self.rows())
     }
@@ -508,6 +554,40 @@ mod tests {
         assert_eq!(names(&p), ["docs", "src", "a.txt", "b.txt"]);
         p.set_show_hidden(true);
         assert_eq!(names(&p), ["docs", "src", ".hidden", "a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn preview_subjects_awaiting_listing_and_sibling_files() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        assert!(p.awaiting_first_listing());
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(!p.awaiting_first_listing());
+        p.selection.select_only("/root/a.txt".into());
+        let PaneSelection::One(subject) = p.preview_selection() else {
+            panic!("one entry selected");
+        };
+        assert_eq!(
+            (subject.name.as_str(), subject.is_dir, subject.size),
+            ("a.txt", false, 10)
+        );
+        // docs, src, a.txt, b.txt: stepping skips folders and wraps.
+        assert_eq!(
+            p.select_sibling_file("/root/a.txt", 1).as_deref(),
+            Some("/root/b.txt")
+        );
+        assert_eq!(
+            p.select_sibling_file("/root/b.txt", 1).as_deref(),
+            Some("/root/a.txt")
+        );
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.selection
+            .select_paths(vec!["/root/a.txt".into(), "/root/b.txt".into()]);
+        assert_eq!(p.preview_selection(), PaneSelection::Many);
+        assert_eq!(p.select_sibling_file("/root/docs", 1), None);
+        p.navigate("/root/docs");
+        assert!(p.awaiting_first_listing(), "a navigation in flight");
     }
 
     #[test]

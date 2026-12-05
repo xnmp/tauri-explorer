@@ -1,0 +1,685 @@
+//! Headless tests for the preview pane: real files in a temp dir, the real
+//! workspace, simulated input. Each test asserts what the preview shows for
+//! a selection (content, header, info rows, layout), not internal state.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::preview::InfoRow;
+use explorer_gpui::model::preview::PreviewContent;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::preview::PreviewView;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{docs/inner/{a.txt,b.txt}, empty/, bad.csv, blob.bin, bundle.zip,
+/// data.csv, long.rs, my file.txt, notes.txt, pic1.png, pic2.png, readme.md}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("docs/inner")).unwrap();
+    fs::write(root.join("docs/inner/a.txt"), "a").unwrap();
+    fs::write(root.join("docs/inner/b.txt"), "b").unwrap();
+    fs::create_dir(root.join("empty")).unwrap();
+    fs::write(root.join("bad.csv"), "a,b\n1,2,3\n").unwrap();
+    fs::write(root.join("blob.bin"), [0u8, 1, 2]).unwrap();
+    fs::write(
+        root.join("data.csv"),
+        "name,age\nAda,36\n\"Lovelace, A\",37\n",
+    )
+    .unwrap();
+    fs::write(root.join("long.rs"), "fn x() {}\n".repeat(300)).unwrap();
+    fs::write(root.join("my file.txt"), "spaced").unwrap();
+    fs::write(root.join("notes.txt"), "hello\nworld").unwrap();
+    fs::write(root.join("readme.md"), "# Title\n\nBody").unwrap();
+    image::RgbaImage::new(1500, 1000)
+        .save(root.join("pic1.png"))
+        .unwrap();
+    image::RgbaImage::new(4, 5)
+        .save(root.join("pic2.png"))
+        .unwrap();
+    let mut zw = zip::ZipWriter::new(fs::File::create(root.join("bundle.zip")).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for name in ["pkg/readme.txt", "pkg/src/main.rs"] {
+        zw.start_file(name, opts).unwrap();
+        zw.write_all(b"x").unwrap();
+    }
+    zw.finish().unwrap();
+
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+/// Lets any type-ahead burst lapse (Space would extend it).
+fn lapse(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx);
+}
+
+/// Type-ahead selection, then lets the burst lapse.
+fn select(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    lapse(cx, fx);
+    let strokes: Vec<String> = prefix.chars().map(String::from).collect();
+    keys(cx, fx, &strokes.join(" "));
+    lapse(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn preview<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PreviewView) -> R) -> R {
+    fx.ws.read_with(cx, |ws, cx| f(ws.preview().read(cx)))
+}
+
+fn content(cx: &mut TestAppContext, fx: &Fixture) -> PreviewContent {
+    preview(cx, fx, |p| p.content().clone())
+}
+
+fn shown(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> bool {
+    with_window(cx, fx, |w, _| w.try_find(id).is_some())
+}
+
+fn labelled(cx: &mut TestAppContext, fx: &Fixture, label: &str) -> bool {
+    with_window(cx, fx, |w, _| w.try_find_by_label(label).is_some())
+}
+
+fn info(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(String, String)> {
+    preview(cx, fx, |p| p.info())
+        .into_iter()
+        .map(|InfoRow { label, value }| (label.to_string(), value))
+        .collect()
+}
+
+fn selected_name(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    })
+}
+
+fn bounds(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> Bounds<gpui_kit::Pixels> {
+    with_window(cx, fx, |w, _| w.find(id).bounds())
+}
+
+fn show_preview(cx: &mut TestAppContext, fx: &Fixture) {
+    lapse(cx, fx);
+    keys(cx, fx, "space");
+    assert!(shown(cx, fx, "preview-pane"), "Space shows the preview");
+}
+
+// ── Toggle and selection ──────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn space_toggles_the_preview_which_follows_the_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    assert!(!shown(cx, &fx, "preview-pane"), "hidden by default");
+    assert_eq!(
+        content(cx, &fx),
+        PreviewContent::Empty,
+        "a hidden preview reads nothing"
+    );
+    show_preview(cx, &fx);
+    assert_eq!(
+        content(cx, &fx),
+        PreviewContent::Text {
+            text: "hello\nworld".into(),
+            truncated: None
+        }
+    );
+    assert!(labelled(cx, &fx, "notes.txt"), "header shows the name");
+    assert!(labelled(cx, &fx, "Text Document"), "and the type badge");
+    assert!(labelled(cx, &fx, "Size: 11 bytes"));
+    assert!(fx.ws.read_with(cx, |_, cx| AppState::get(cx)
+        .store
+        .settings
+        .show_preview_pane));
+
+    select(cx, &fx, "re");
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Markdown { source, .. } if source == "# Title\n\nBody")
+    );
+    assert!(labelled(cx, &fx, "readme.md"));
+
+    keys(cx, &fx, "ctrl-a");
+    assert_eq!(content(cx, &fx), PreviewContent::Empty, "several selected");
+    assert!(labelled(cx, &fx, "Select a file to preview"));
+    keys(cx, &fx, "escape");
+    assert!(
+        labelled(cx, &fx, "Select a file to preview"),
+        "nothing selected"
+    );
+
+    keys(cx, &fx, "space");
+    assert!(!shown(cx, &fx, "preview-pane"), "Space hides it again");
+}
+
+#[gpui_kit::test]
+fn space_inside_a_type_ahead_extends_the_name_instead(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    lapse(cx, &fx);
+    keys(cx, &fx, "m y space f");
+    assert_eq!(selected_name(cx, &fx), ["my file.txt"]);
+    assert!(!shown(cx, &fx, "preview-pane"), "the space did not toggle");
+}
+
+#[gpui_kit::test]
+fn space_types_into_the_address_bar_then_toggles_back_in_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-l");
+    keys(cx, &fx, "space");
+    assert!(
+        !shown(cx, &fx, "preview-pane"),
+        "Space belongs to the field"
+    );
+    keys(cx, &fx, "escape");
+    show_preview(cx, &fx);
+}
+
+#[gpui_kit::test]
+fn the_palette_toggles_preview_and_preview_info(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(labelled(cx, &fx, "notes.txt"));
+    run(cx, &fx, CommandId::TogglePreviewInfo);
+    assert!(!labelled(cx, &fx, "notes.txt"), "no header");
+    assert!(!labelled(cx, &fx, "Size: 11 bytes"), "no info rows");
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Text { .. }),
+        "content stays"
+    );
+    run(cx, &fx, CommandId::TogglePreviewInfo);
+    assert!(labelled(cx, &fx, "Size: 11 bytes"));
+}
+
+// ── Formats ───────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn images_show_with_their_pixel_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    assert_eq!(
+        content(cx, &fx),
+        PreviewContent::Image {
+            path: s(&fx.root.join("pic1.png")),
+            pixels: Some((1500, 1000))
+        }
+    );
+    assert!(shown(cx, &fx, "preview-image"));
+    assert!(labelled(cx, &fx, "Pixels: 1500 \u{d7} 1000"));
+    assert!(labelled(cx, &fx, "PNG Image"));
+    // The picture's box stays inside the dock in a side and a short,
+    // wide bottom dock alike.
+    for dock in [
+        CommandId::PreviewPanePositionRight,
+        CommandId::PreviewPanePositionBottom,
+    ] {
+        run(cx, &fx, dock);
+        let image = bounds(cx, &fx, "preview-image");
+        let pane = bounds(cx, &fx, "preview-pane");
+        assert!(
+            image.origin.y >= pane.origin.y
+                && image.origin.y + image.size.height <= pane.origin.y + pane.size.height
+                && image.origin.x + image.size.width <= pane.origin.x + pane.size.width
+                && image.size.height > px(0.),
+            "{dock:?}: image {image:?} fits pane {pane:?}"
+        );
+        let aspect = f32::from(image.size.width) / f32::from(image.size.height);
+        assert!(
+            (aspect - 1.5).abs() < 0.02,
+            "{dock:?}: keeps its shape ({aspect})"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn long_code_is_cut_at_200_lines_with_a_note(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "lo");
+    match content(cx, &fx) {
+        PreviewContent::Text { text, .. } => assert_eq!(text.lines().count(), 200),
+        other => panic!("{other:?}"),
+    }
+    assert!(labelled(cx, &fx, "Showing first 200 of 301 lines"));
+    assert!(labelled(cx, &fx, "Rust Source File"));
+}
+
+#[gpui_kit::test]
+fn csv_shows_a_table_and_malformed_csv_stays_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "da");
+    match content(cx, &fx) {
+        PreviewContent::Csv { table } => {
+            assert_eq!(table.header, ["name", "age"]);
+            assert_eq!(table.rows[1], ["Lovelace, A", "37"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(shown(cx, &fx, "preview-csv"));
+    select(cx, &fx, "ba");
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Text { text, .. } if text == "a,b\n1,2,3\n")
+    );
+}
+
+#[gpui_kit::test]
+fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "bl");
+    assert_eq!(content(cx, &fx), PreviewContent::Unsupported);
+    assert!(labelled(cx, &fx, "No preview available"));
+    fs::write(fx.root.join("zz.txt"), [0xffu8, 0xfe]).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zz");
+    assert!(labelled(
+        cx,
+        &fx,
+        "File contains invalid UTF-8 (likely binary)"
+    ));
+}
+
+#[gpui_kit::test]
+fn folders_and_zips_list_children_under_a_collapsed_root(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "do");
+    match content(cx, &fx) {
+        PreviewContent::Folder {
+            children,
+            collapsed_root,
+            ..
+        } => {
+            assert_eq!(collapsed_root.as_deref(), Some("inner"));
+            assert_eq!(
+                children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+                ["a.txt", "b.txt"]
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(labelled(cx, &fx, "inner/ single subfolder"));
+    assert!(labelled(cx, &fx, "File folder"));
+    assert_eq!(
+        info(cx, &fx)
+            .into_iter()
+            .map(|(l, _)| l)
+            .collect::<Vec<_>>(),
+        ["Modified"],
+        "folders have no Size row"
+    );
+    select(cx, &fx, "bu");
+    match content(cx, &fx) {
+        PreviewContent::Folder {
+            children,
+            collapsed_root,
+            ..
+        } => {
+            assert_eq!(collapsed_root.as_deref(), Some("pkg"));
+            assert_eq!(
+                children
+                    .iter()
+                    .map(|c| (c.name.as_str(), c.is_dir))
+                    .collect::<Vec<_>>(),
+                [("src", true), ("readme.txt", false)]
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(labelled(cx, &fx, "pkg/ single top-level folder"));
+    select(cx, &fx, "em");
+    assert!(labelled(cx, &fx, "No preview available"), "an empty folder");
+}
+
+#[gpui_kit::test]
+fn an_edited_file_reloads_after_the_folder_refreshes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "no");
+    fs::write(fx.root.join("notes.txt"), "changed on disk!").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        content(cx, &fx),
+        PreviewContent::Text {
+            text: "changed on disk!".into(),
+            truncated: None
+        }
+    );
+}
+
+// ── Fullscreen ────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    let docked = bounds(cx, &fx, "preview-dock");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let full = bounds(cx, &fx, "preview-pane");
+    assert_eq!(full.size, size(px(1200.), px(800.)), "covers the window");
+    assert_eq!(
+        bounds(cx, &fx, "preview-dock"),
+        docked,
+        "the dock keeps its slot, so the panes keep their size"
+    );
+
+    keys(cx, &fx, "right");
+    assert_eq!(selected_name(cx, &fx), ["pic2.png"]);
+    assert!(labelled(cx, &fx, "Pixels: 4 \u{d7} 5"));
+    keys(cx, &fx, "right");
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["readme.md"],
+        "files only, in order"
+    );
+    keys(cx, &fx, "left");
+    keys(cx, &fx, "left");
+    assert_eq!(selected_name(cx, &fx), ["pic1.png"]);
+
+    keys(cx, &fx, "escape");
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["pic1.png"],
+        "Escape left the selection alone"
+    );
+    keys(cx, &fx, "down");
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["pic2.png"],
+        "keys belong to the file list again"
+    );
+
+    // A second click on the picture reverts, like the WebView.
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+#[gpui_kit::test]
+fn double_clicking_text_goes_fullscreen_and_the_close_button_exits(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "lo");
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    keys(cx, &fx, "down");
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["long.rs"],
+        "Down scrolls text, it does not step"
+    );
+    with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+// ── Dock position and size ────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn dock_commands_move_the_pane_and_show_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    let list_alone = bounds(cx, &fx, "pane-1");
+    run(cx, &fx, CommandId::PreviewPanePositionRight);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let list = bounds(cx, &fx, "pane-1");
+    assert_eq!(dock.size.width, px(280.), "default width");
+    assert!(
+        dock.origin.x >= list.origin.x + list.size.width,
+        "right of the files"
+    );
+    assert!(
+        list.size.width < list_alone.size.width,
+        "the file list (and its tile tracks) narrow to make room"
+    );
+
+    run(cx, &fx, CommandId::CyclePreviewPanePosition);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let list = bounds(cx, &fx, "pane-1");
+    assert_eq!(dock.size.height, px(240.), "default height");
+    assert!(
+        dock.origin.y >= list.origin.y + list.size.height,
+        "below the files"
+    );
+
+    run(cx, &fx, CommandId::CyclePreviewPanePosition);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let list = bounds(cx, &fx, "pane-1");
+    assert!(
+        dock.origin.y + dock.size.height <= list.origin.y,
+        "above the files"
+    );
+
+    // Auto in a 1200×800 (wide) window docks right.
+    run(cx, &fx, CommandId::CyclePreviewPanePosition);
+    let dock = bounds(cx, &fx, "preview-dock");
+    assert_eq!(dock.size.width, px(280.));
+    assert_eq!(
+        fx.ws.read_with(cx, |_, cx| AppState::get(cx)
+            .store
+            .settings
+            .preview_pane_position
+            .clone()),
+        "auto"
+    );
+
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, &fx, "preview-pane"));
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    assert!(
+        shown(cx, &fx, "preview-pane"),
+        "docking reveals a hidden pane"
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let y = dock.origin.y + dock.size.height / 2.;
+    let edge = dock.origin.x + px(1.);
+    with_window(cx, &fx, |w, cx| {
+        w.drag(Point::new(edge, y), Point::new(edge - px(100.), y), cx)
+    });
+    settle(cx, &fx);
+    let width = |cx: &mut TestAppContext| bounds(cx, &fx, "preview-dock").size.width;
+    let stored = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |_, cx| {
+            AppState::get(cx).store.settings.preview_pane_width
+        })
+    };
+    assert!(
+        (f32::from(width(cx)) - 380.).abs() <= 2.,
+        "grew by the drag: {:?}",
+        width(cx)
+    );
+    assert_eq!(stored(cx), f32::from(width(cx)), "persisted on release");
+
+    let dock = bounds(cx, &fx, "preview-dock");
+    let edge = dock.origin.x + px(1.);
+    with_window(cx, &fx, |w, cx| {
+        w.drag(Point::new(edge, y), Point::new(px(10.), y), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(width(cx), px(600.), "capped at the maximum");
+    assert_eq!(stored(cx), 600.);
+
+    let dock = bounds(cx, &fx, "preview-dock");
+    let edge = dock.origin.x + px(1.);
+    with_window(cx, &fx, |w, cx| {
+        w.drag(Point::new(edge, y), Point::new(px(1190.), y), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(width(cx), px(160.), "held at the minimum");
+    assert_eq!(stored(cx), 160.);
+
+    // The bottom dock resizes its height from its top edge.
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let x = dock.origin.x + dock.size.width / 2.;
+    let edge = dock.origin.y + px(1.);
+    with_window(cx, &fx, |w, cx| {
+        w.drag(Point::new(x, edge), Point::new(x, edge - px(60.)), cx)
+    });
+    settle(cx, &fx);
+    let height = bounds(cx, &fx, "preview-dock").size.height;
+    assert!((f32::from(height) - 300.).abs() <= 2., "taller: {height:?}");
+    let stored_height = fx.ws.read_with(cx, |_, cx| {
+        AppState::get(cx).store.settings.preview_pane_height
+    });
+    assert_eq!(stored_height, f32::from(height), "height persisted");
+    assert_eq!(stored(cx), 160., "width untouched by a height drag");
+}
+
+#[gpui_kit::test]
+fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "no");
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    fs::remove_file(fx.root.join("notes.txt")).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!(labelled(cx, &fx, "Select a file to preview"));
+    keys(cx, &fx, "ctrl-a");
+    assert_eq!(
+        selected_name(cx, &fx).len(),
+        11,
+        "the file list has the keys"
+    );
+}
+
+fn image_cached(cx: &mut TestAppContext, path: &Path) -> bool {
+    let source = gpui_kit::ImageSource::from(path.to_path_buf());
+    cx.update(|cx| source.is_asset_cached(cx))
+}
+
+#[gpui_kit::test]
+fn images_leave_the_cache_when_the_preview_moves_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pic = fx.root.join("pic2.png");
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert!(
+        image_cached(cx, &pic),
+        "shown images load through the cache"
+    );
+    select(cx, &fx, "no");
+    assert!(
+        !image_cached(cx, &pic),
+        "a previewed image is not kept decoded"
+    );
+    // An edit on disk shows the new pixels: the old entry is gone, so the
+    // file is read again.
+    select(cx, &fx, "pic2");
+    image::RgbaImage::new(8, 6).save(&pic).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(labelled(cx, &fx, "Pixels: 8 \u{d7} 6"));
+    assert!(image_cached(cx, &pic), "reloaded");
+}

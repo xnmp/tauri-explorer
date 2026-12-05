@@ -15,14 +15,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, spec, CommandId};
+use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::status::{listing_summary, selection_summary};
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
+use crate::model::preview::preview_file_for;
 use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
 use crate::ui::actions::{Run, WORKSPACE};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
+use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
 
@@ -55,10 +58,15 @@ pub struct WorkspaceView {
     picker: Option<(Entity<Picker>, Subscription)>,
     /// Measured breadcrumb strip width (truncation input).
     crumb_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The preview pane; it follows the active pane's selection.
+    preview: Entity<PreviewView>,
+    _preview_sub: Subscription,
 }
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let preview = cx.new(PreviewView::new);
+        let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         let mut view = Self {
             model: Workspace::new(1),
             panes: HashMap::new(),
@@ -72,6 +80,8 @@ impl WorkspaceView {
             filter: None,
             picker: None,
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            preview,
+            _preview_sub: preview_sub,
         };
         let state = view.initial_pane_state(&start, cx);
         view.insert_pane(1, state, window, cx);
@@ -100,7 +110,11 @@ impl WorkspaceView {
             window,
             move |this, _pane, ev: &PaneEvent, window, cx| this.on_pane_event(id, ev, window, cx),
         );
-        cx.observe(&pane, |_, _, cx| cx.notify()).detach();
+        cx.observe(&pane, |this, _, cx| {
+            this.sync_preview(cx);
+            cx.notify();
+        })
+        .detach();
         self.panes.insert(id, pane.clone());
         self._pane_subs.insert(id, sub);
         pane
@@ -124,7 +138,58 @@ impl WorkspaceView {
         &self.model
     }
 
+    pub fn preview(&self) -> &Entity<PreviewView> {
+        &self.preview
+    }
+
+    /// Points the preview at the active pane's selection (nothing while
+    /// the preview is hidden, so a hidden preview never reads files).
+    fn sync_preview(&self, cx: &mut Context<Self>) {
+        let subject = if AppState::get(cx).store.settings.show_preview_pane {
+            let pane = self.active_pane();
+            let state = &pane.read(cx).state;
+            let shown = self.preview.read(cx).subject().cloned();
+            preview_file_for(
+                state.preview_selection(),
+                state.awaiting_first_listing(),
+                state.path(),
+                shown.as_ref(),
+            )
+        } else {
+            None
+        };
+        self.preview.update(cx, |p, cx| p.show(subject, cx));
+    }
+
+    fn on_preview_event(
+        &mut self,
+        _: &Entity<PreviewView>,
+        ev: &PreviewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            PreviewEvent::StepSibling(delta) => {
+                let Some(path) = self.preview.read(cx).subject().map(|s| s.path.clone()) else {
+                    return;
+                };
+                self.active_pane()
+                    .update(cx, |p, cx| p.select_sibling_file(&path, *delta, cx));
+            }
+            PreviewEvent::ExitedFullscreen => self.focus_active(window, cx),
+        }
+    }
+
+    /// Shows the preview (if hidden) docked at `mode`.
+    fn dock_preview(&mut self, mode: impl FnOnce(DockMode) -> DockMode, cx: &mut Context<Self>) {
+        AppState::update_store(cx, |s| {
+            s.settings.show_preview_pane = true;
+            s.settings.preview_pane_position = mode(s.settings.dock_mode()).as_str().into();
+        });
+    }
+
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_preview(cx);
         let pane = self.active_pane();
         let handle = pane.read(cx).focus_handle_ref().clone();
         handle.focus(window, cx);
@@ -147,6 +212,7 @@ impl WorkspaceView {
                 if self.model.active_pane() != id {
                     self.model.focus_pane(id);
                     self.close_filter(cx);
+                    self.sync_preview(cx);
                 }
             }
             PaneEvent::Navigated(path) => {
@@ -327,6 +393,20 @@ impl WorkspaceView {
             ToggleStatusBar => AppState::update_store(cx, |s| {
                 s.settings.show_status_bar = !s.settings.show_status_bar
             }),
+            TogglePreviewPane => {
+                AppState::update_store(cx, |s| {
+                    s.settings.show_preview_pane = !s.settings.show_preview_pane
+                });
+                self.focus_active(window, cx);
+            }
+            TogglePreviewInfo => AppState::update_store(cx, |s| {
+                s.settings.show_preview_info = !s.settings.show_preview_info
+            }),
+            CyclePreviewPanePosition => self.dock_preview(DockMode::cycle, cx),
+            PreviewPanePositionRight => self.dock_preview(|_| DockMode::Right, cx),
+            PreviewPanePositionBottom => self.dock_preview(|_| DockMode::Bottom, cx),
+            PreviewPanePositionTop => self.dock_preview(|_| DockMode::Top, cx),
+            PreviewPanePositionAuto => self.dock_preview(|_| DockMode::Auto, cx),
             ToggleTheme => {
                 AppState::update_store(cx, |s| {
                     s.settings.theme = match s.settings.theme {
@@ -372,6 +452,7 @@ impl WorkspaceView {
                 pane.update(cx, |p, cx| p.run(id, window, cx));
             }
         }
+        self.sync_preview(cx);
         cx.notify();
     }
 
@@ -1043,6 +1124,62 @@ impl WorkspaceView {
     }
 }
 
+impl WorkspaceView {
+    /// The file area with the preview docked at its edge. While the preview
+    /// is fullscreen its slot stays as an empty spacer, so the panes keep
+    /// their size, and the preview itself is returned for the overlay.
+    fn render_preview_dock(
+        &self,
+        files: AnyElement,
+        settings: &crate::model::store::Settings,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<Entity<PreviewView>>) {
+        if !settings.show_preview_pane {
+            return (
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(files)
+                    .into_any_element(),
+                None,
+            );
+        }
+        let position = preview::dock_position(settings, window);
+        let (size, fullscreen) = {
+            let p = self.preview.read(cx);
+            (
+                tk.px(preview::current_dock_size(p, settings, position)),
+                p.is_fullscreen(),
+            )
+        };
+        let slot = div()
+            .id("preview-dock")
+            .test_support()
+            .flex_none()
+            .map(|d| {
+                if position.is_vertical() {
+                    d.h(size).w_full()
+                } else {
+                    d.w(size).h_full()
+                }
+            })
+            .when(!fullscreen, |d| d.child(self.preview.clone()));
+        let row = div().flex().flex_1().min_h_0().min_w_0();
+        let body = match position {
+            DockPosition::Right => row.child(files).child(slot),
+            DockPosition::Bottom => row.flex_col().child(files).child(slot),
+            DockPosition::Top => row.flex_col().child(slot).child(files),
+        };
+        (
+            body.into_any_element(),
+            fullscreen.then(|| self.preview.clone()),
+        )
+    }
+}
+
 impl Focusable for WorkspaceView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1068,6 +1205,14 @@ impl Render for WorkspaceView {
             .then(|| self.render_status(&tk, cx));
         let tabs = self.render_tabs(&tk, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
+        let files = div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .p(tk.px(4.))
+            .child(tree)
+            .into_any_element();
+        let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
         div()
             .id("workspace")
             .key_context(WORKSPACE)
@@ -1093,10 +1238,13 @@ impl Render for WorkspaceView {
                         .flex_1()
                         .min_w_0()
                         .children(nav)
-                        .child(div().flex_1().min_h_0().p(tk.px(4.)).child(tree)),
+                        .child(body),
                 ),
             )
             .children(status)
+            .children(
+                fullscreen.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
             .children(
                 picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )

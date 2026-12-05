@@ -419,6 +419,15 @@ impl PaneView {
         self.reveal_cursor();
     }
 
+    /// Selects the previous/next file from `path` (fullscreen preview
+    /// stepping) and scrolls it into view.
+    pub fn select_sibling_file(&mut self, path: &str, delta: i32, cx: &mut Context<Self>) {
+        if self.state.select_sibling_file(path, delta).is_some() {
+            self.reveal_cursor();
+            cx.notify();
+        }
+    }
+
     pub fn set_show_hidden(&mut self, show: bool, cx: &mut Context<Self>) {
         self.state.set_show_hidden(show);
         cx.notify();
@@ -1610,6 +1619,21 @@ impl Render for PaneView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::background_mouse_down))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
+                // Space continues a type-ahead ("my file") instead of
+                // toggling the preview.
+                if a.0 == CommandId::TogglePreviewPane
+                    && this.state.type_ahead_active(cx.background_executor().now())
+                {
+                    if this
+                        .state
+                        .type_ahead(' ', cx.background_executor().now())
+                        .is_some()
+                    {
+                        this.reveal_cursor();
+                    }
+                    cx.notify();
+                    return;
+                }
                 // File-list keys are handled here; everything else bubbles
                 // to the workspace.
                 if crate::ui::actions::is_file_list_scoped(a.0) {

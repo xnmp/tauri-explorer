@@ -1,0 +1,856 @@
+//! The preview pane (`components/PreviewPane.svelte`): shows the active
+//! pane's single selected file. Content loads on the background executor
+//! through [`PreviewState`]'s tickets, so a slow load for an earlier
+//! selection never replaces the current one. The workspace places the view
+//! in its dock slot, or over the whole window while fullscreen.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::HandleEdge;
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{resize_handle, ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::file_types;
+use crate::domain::format::compact_relative_time;
+use crate::domain::preview::{
+    self, dock_size, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition,
+    FullscreenKey, InfoRow, PreviewKind,
+};
+use crate::domain::wire;
+use crate::model::preview::{
+    self as model, PreviewContent, PreviewLoad, PreviewState, PreviewSubject,
+};
+use crate::model::store::Settings;
+use crate::ui::app_state::AppState;
+use crate::ui::icons::entry_icon;
+use crate::ui::theme::Tokens;
+
+/// Key context while the fullscreen preview has focus.
+pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
+
+/// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
+const FOLDER_ROW: f32 = 24.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PreviewEvent {
+    /// Fullscreen Left/Right: select the previous/next file in the pane.
+    StepSibling(i32),
+    /// Fullscreen ended; focus returns to the file list.
+    ExitedFullscreen,
+}
+
+/// The concrete dock edge for the stored mode and the window's shape.
+pub fn dock_position(settings: &Settings, window: &Window) -> DockPosition {
+    let vp = window.viewport_size();
+    settings
+        .dock_mode()
+        .resolve(f32::from(vp.width), f32::from(vp.height))
+}
+
+/// Drag payload of the dock's resize edge.
+#[derive(Clone)]
+pub struct PreviewResize;
+
+struct EmptyDrag;
+impl Render for EmptyDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// CSV rows for gpui-component's virtualized table.
+pub struct CsvTable {
+    csv: CsvPreview,
+    widths: Vec<f32>,
+}
+
+impl TableDelegate for CsvTable {
+    fn columns_count(&self, _: &App) -> usize {
+        self.csv.header.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.csv.rows.len()
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        Column::new(
+            SharedString::from(format!("c{col_ix}")),
+            self.csv.header[col_ix].clone(),
+        )
+        .width(px(self.widths[col_ix]))
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div().child(self.cell_text(row_ix, col_ix))
+    }
+
+    fn cell_label(&self, row_ix: usize, col_ix: usize, _: &App) -> Option<SharedString> {
+        Some(self.cell_text(row_ix, col_ix).into())
+    }
+}
+
+impl CsvTable {
+    fn cell_text(&self, row_ix: usize, col_ix: usize) -> String {
+        self.csv
+            .rows
+            .get(row_ix)
+            .and_then(|r| r.get(col_ix))
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+pub struct PreviewView {
+    state: PreviewState,
+    load_task: Option<Task<()>>,
+    /// Bumped whenever new content is applied: keys stateful children
+    /// (Markdown views, the CSV table) to the content they show.
+    generation: u64,
+    csv_table: Option<(u64, Entity<TableState<CsvTable>>)>,
+    fullscreen: bool,
+    focus: FocusHandle,
+    text_scroll: ScrollHandle,
+    folder_scroll: UniformListScrollHandle,
+    /// Size while the edge is being dragged; persisted on release.
+    draft: Option<f32>,
+    /// Measured box the picture is fitted into.
+    image_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
+    /// The image file the applied content shows (wire path).
+    shown_image: Option<String>,
+    /// Images to drop from GPUI's caches at the next render: the asset
+    /// cache keys by path, so a kept entry would show an edited image's
+    /// old pixels, and every image ever previewed would stay decoded.
+    evictions: Vec<String>,
+}
+
+impl EventEmitter<PreviewEvent> for PreviewView {}
+
+impl Focusable for PreviewView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl PreviewView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            state: PreviewState::default(),
+            load_task: None,
+            generation: 0,
+            csv_table: None,
+            fullscreen: false,
+            focus: cx.focus_handle(),
+            text_scroll: ScrollHandle::new(),
+            folder_scroll: UniformListScrollHandle::new(),
+            draft: None,
+            image_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
+            shown_image: None,
+            evictions: Vec::new(),
+        }
+    }
+
+    pub fn subject(&self) -> Option<&PreviewSubject> {
+        self.state.subject()
+    }
+
+    pub fn content(&self) -> &PreviewContent {
+        self.state.content()
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    /// The size the dock is being dragged to, if a drag is under way.
+    pub fn draft_size(&self) -> Option<f32> {
+        self.draft
+    }
+
+    /// Name and type badge of the header.
+    pub fn header(&self) -> Option<(String, String)> {
+        self.subject().map(|s| {
+            (
+                wire::display(&s.name),
+                file_types::type_label(&s.name, s.is_dir),
+            )
+        })
+    }
+
+    /// The info rows under the content (Size, Pixels, Modified).
+    pub fn info(&self) -> Vec<InfoRow> {
+        let Some(s) = self.subject() else {
+            return Vec::new();
+        };
+        let pixels = match self.content() {
+            PreviewContent::Image { pixels, .. } => *pixels,
+            _ => None,
+        };
+        let modified = s
+            .mtime_secs
+            .map(|secs| compact_relative_time(AppState::now_ms() - secs * 1000))
+            .unwrap_or_default();
+        info_rows(s.kind(), s.size, pixels, modified)
+    }
+
+    /// Shows `subject` (None for the empty state), loading it if needed.
+    pub fn show(&mut self, subject: Option<PreviewSubject>, cx: &mut Context<Self>) {
+        if subject.is_none() {
+            // The file went away (deleted, deselected): leave fullscreen
+            // and give the keyboard back to the file list.
+            if std::mem::take(&mut self.fullscreen) {
+                cx.emit(PreviewEvent::ExitedFullscreen);
+            }
+            self.evictions.extend(self.shown_image.take());
+        }
+        let changed = self.state.subject() != subject.as_ref();
+        if let Some(load) = self.state.show(subject) {
+            self.start_load(load, cx);
+        }
+        if changed {
+            self.text_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
+        let PreviewLoad { ticket, subject } = load;
+        let job = cx
+            .background_executor()
+            .spawn(async move { model::load(&subject) });
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let content = job.await;
+            this.update(cx, |this, cx| {
+                if this.state.apply(ticket, content) {
+                    this.generation += 1;
+                    this.evictions.extend(this.shown_image.take());
+                    if let PreviewContent::Image { path, .. } = this.state.content() {
+                        this.shown_image = Some(path.clone());
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    pub fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let on = on && self.subject().is_some();
+        if on == self.fullscreen {
+            return;
+        }
+        self.fullscreen = on;
+        self.draft = None;
+        if on {
+            self.focus.focus(window, cx);
+        } else {
+            cx.emit(PreviewEvent::ExitedFullscreen);
+        }
+        cx.notify();
+    }
+
+    fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.fullscreen {
+            return;
+        }
+        let ks = &e.keystroke;
+        if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+            return;
+        }
+        let kind = self
+            .subject()
+            .map_or(PreviewKind::Unsupported, |s| s.kind());
+        match fullscreen_key(&ks.key, kind) {
+            Some(FullscreenKey::Exit) => self.set_fullscreen(false, window, cx),
+            Some(FullscreenKey::Step(delta)) => cx.emit(PreviewEvent::StepSibling(delta)),
+            Some(FullscreenKey::Scroll(dy)) => {
+                let off = self.text_scroll.offset();
+                let max = self.text_scroll.max_offset().y;
+                let y = (off.y - px(dy * Tokens::get(cx).scale)).clamp(-max, px(0.));
+                self.text_scroll.set_offset(point(off.x, y));
+                cx.notify();
+            }
+            None => return,
+        }
+        cx.stop_propagation();
+    }
+
+    // ── Rendering ─────────────────────────────────────────────────────────
+
+    fn render_empty(&self, text: &'static str, tk: &Tokens) -> AnyElement {
+        div()
+            .id("preview-empty")
+            .test_support()
+            .aria_label(text)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(8.))
+            .text_size(tk.px(13.))
+            .text_color(tk.c(|t| t.text_tertiary))
+            .child(
+                Icon::new(IconName::File)
+                    .with_size(tk.px(40.))
+                    .text_color(tk.c(|t| t.text_tertiary.mix_transparent(25.0))),
+            )
+            .child(text)
+            .into_any_element()
+    }
+
+    fn render_header(&self, tk: &Tokens) -> Option<AnyElement> {
+        let (name, badge) = self.header()?;
+        let path: SharedString = self
+            .subject()
+            .map(|s| wire::display(&s.path))
+            .unwrap_or_default()
+            .into();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(8.))
+                .min_w_0()
+                .px(tk.px(16.))
+                .py(tk.px(8.))
+                .child(
+                    div()
+                        .id("preview-filename")
+                        .test_support()
+                        .aria_label(name.clone())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(tk.px(13.))
+                        .tooltip(move |w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                        })
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .id("preview-type")
+                        .test_support()
+                        .aria_label(badge.clone())
+                        .flex_none()
+                        .px(tk.px(6.))
+                        .py(tk.px(1.))
+                        .rounded(px(4.))
+                        .text_size(tk.px(11.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .bg(tk.c(|t| t.hover))
+                        .whitespace_nowrap()
+                        .child(badge),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_info(&self, vertical: bool, tk: &Tokens) -> AnyElement {
+        div()
+            .flex()
+            .when(vertical, |d| d.flex_row().flex_wrap().gap(tk.px(12.)))
+            .when(!vertical, |d| d.flex_col().gap(tk.px(4.)))
+            .px(tk.px(if vertical { 12. } else { 16. }))
+            .py(tk.px(8.))
+            .when(!vertical, |d| {
+                d.border_t_1().border_color(tk.c(|t| t.divider))
+            })
+            .text_size(tk.px(12.))
+            .children(self.info().into_iter().map(|row| {
+                div()
+                    .id(SharedString::from(format!("preview-info-{}", row.label)))
+                    .test_support()
+                    .aria_label(format!("{}: {}", row.label, row.value))
+                    .flex()
+                    .justify_between()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(row.label),
+                    )
+                    .child(div().child(row.value))
+            }))
+            .into_any_element()
+    }
+
+    fn render_text(&self, text: &str, font: f32, tk: &Tokens, cx: &App) -> AnyElement {
+        let line_h = tk.px(font * 1.5);
+        div()
+            .id("preview-text")
+            .test_support()
+            .size_full()
+            .overflow_scroll()
+            .track_scroll(&self.text_scroll)
+            .p(tk.px(12.))
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(tk.px(font))
+            .children(text.split('\n').map(|line| {
+                div()
+                    .h(line_h)
+                    .whitespace_nowrap()
+                    .child(SharedString::from(line.to_string()))
+            }))
+            .into_any_element()
+    }
+
+    fn render_document(&self, view: TextView, font: f32, tk: &Tokens) -> AnyElement {
+        div()
+            .id("preview-document")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.text_scroll)
+            .p(tk.px(12.))
+            .text_size(tk.px(font))
+            .child(view.selectable(true))
+            .into_any_element()
+    }
+
+    fn render_folder(
+        &self,
+        children: &[preview::FolderChild],
+        collapsed_root: Option<&str>,
+        collapsed_note: Option<&str>,
+        show_hidden: bool,
+        tk: &Tokens,
+    ) -> AnyElement {
+        let rows: Vec<(String, bool)> = visible_children(children, show_hidden)
+            .into_iter()
+            .map(|c| (c.name.clone(), c.is_dir))
+            .collect();
+        if rows.is_empty() {
+            return self.render_empty("No preview available", tk);
+        }
+        let tk_rows = *tk;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .py(tk.px(4.))
+            .when_some(collapsed_root, |d, root| {
+                d.child(
+                    div()
+                        .id("preview-collapsed-root")
+                        .test_support()
+                        .aria_label(format!(
+                            "{}/ {}",
+                            wire::display(root),
+                            collapsed_note.unwrap_or_default()
+                        ))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(tk.px(6.))
+                        .mx(tk.px(8.))
+                        .mb(tk.px(6.))
+                        .px(tk.px(8.))
+                        .py(tk.px(5.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(tk.c(|t| t.divider))
+                        .bg(tk.c(|t| t.hover))
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .with_size(tk.px(14.))
+                                .text_color(tk.c(|t| t.accent)),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.text_primary))
+                                .whitespace_nowrap()
+                                .child(format!("{}/", wire::display(root))),
+                        )
+                        .children(collapsed_note.map(|n| n.to_string())),
+                )
+            })
+            .child(
+                uniform_list("preview-folder-rows", rows.len(), move |range, _, _| {
+                    range
+                        .map(|i| {
+                            let (name, is_dir) = &rows[i];
+                            div()
+                                .h(tk_rows.px(FOLDER_ROW))
+                                .flex()
+                                .items_center()
+                                .gap(tk_rows.px(6.))
+                                .px(tk_rows.px(12.))
+                                .text_size(tk_rows.px(12.))
+                                .child(entry_icon(&tk_rows, name, *is_dir, false, false, 16.))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(wire::display(name)),
+                                )
+                        })
+                        .collect()
+                })
+                .flex_1()
+                .track_scroll(&self.folder_scroll),
+            )
+            .into_any_element()
+    }
+
+    fn render_image(
+        &self,
+        path: &str,
+        pixels: Option<(u32, u32)>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The picture gets an explicit size fitted to the measured area:
+        // an auto-sized `img` takes the image's natural size, and GPUI gives
+        // it the image's aspect ratio, which beats a percentage height, so
+        // a wide image overflowed a short bottom dock.
+        let area = self.image_area.get();
+        let area = (f32::from(area.width), f32::from(area.height));
+        let (w, h) = match pixels {
+            Some((pw, ph)) => {
+                // Natural size is in device-independent pixels at 100% zoom.
+                let scale = tk.scale;
+                preview::fit_image((pw as f32 * scale, ph as f32 * scale), area)
+            }
+            None => area,
+        };
+        let measured = self.image_area.clone();
+        let inset = tk.px(8.);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .absolute()
+                    .top(inset)
+                    .left(inset)
+                    .right(inset)
+                    .bottom(inset)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                if measured.replace(bounds.size) != bounds.size {
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(
+                        img(wire::native(path))
+                            .object_fit(ObjectFit::Contain)
+                            .id("preview-image")
+                            .test_support()
+                            .w(px(w))
+                            .h(px(h))
+                            .flex_none()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                                // One click toggles; the second of a double
+                                // click must not undo the first.
+                                if e.click_count() == 1 {
+                                    cx.stop_propagation();
+                                    let on = !this.fullscreen;
+                                    this.set_fullscreen(on, w, cx);
+                                }
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn csv_table(
+        &mut self,
+        table: &CsvPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TableState<CsvTable>> {
+        match &self.csv_table {
+            Some((generation, state)) if *generation == self.generation => state.clone(),
+            _ => {
+                let delegate = CsvTable {
+                    widths: table.column_widths(),
+                    csv: table.clone(),
+                };
+                let state = cx.new(|cx| {
+                    TableState::new(delegate, window, cx)
+                        .row_selectable(false)
+                        .col_movable(false)
+                        .sortable(false)
+                });
+                self.csv_table = Some((self.generation, state.clone()));
+                state
+            }
+        }
+    }
+
+    fn render_body(
+        &mut self,
+        settings: &Settings,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let font = settings.preview_font_size;
+        let kind = self.subject().map(|s| s.kind());
+        let content = self.content().clone();
+        let id = ElementId::from(SharedString::from(format!(
+            "preview-doc-{}",
+            self.generation
+        )));
+        let body = match &content {
+            PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
+            PreviewContent::Loading {
+                held: Some((path, pixels)),
+            } => self.render_image(path, *pixels, tk, cx),
+            PreviewContent::Loading { held: None } => div().flex_1().into_any_element(),
+            PreviewContent::Unsupported => self.render_empty("No preview available", tk),
+            PreviewContent::Error(message) => div()
+                .id("preview-error")
+                .test_support()
+                .aria_label(message.clone())
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(tk.px(16.))
+                .text_size(tk.px(13.))
+                .text_color(tk.c(|t| t.critical))
+                .child(message.clone())
+                .into_any_element(),
+            PreviewContent::Image { path, pixels } => self.render_image(path, *pixels, tk, cx),
+            PreviewContent::Folder {
+                children,
+                collapsed_root,
+                collapsed_note,
+            } => self.render_folder(
+                children,
+                collapsed_root.as_deref(),
+                *collapsed_note,
+                settings.show_hidden,
+                tk,
+            ),
+            PreviewContent::Csv { table } => {
+                let state = self.csv_table(table, window, cx);
+                div()
+                    .id("preview-csv")
+                    .test_support()
+                    .size_full()
+                    .text_size(tk.px(font))
+                    .child(DataTable::new(&state).stripe(true).bordered(false))
+                    .into_any_element()
+            }
+            PreviewContent::Markdown { source, .. } => {
+                self.render_document(TextView::markdown(id, source.clone()), font, tk)
+            }
+            PreviewContent::Html { source } => {
+                self.render_document(TextView::html(id, source.clone()), font, tk)
+            }
+            PreviewContent::Text { text, .. } => self.render_text(text, font, tk, cx),
+        };
+        let truncated = content.truncated().map(|t| t.note());
+        let fullscreen_text = self.fullscreen && kind.is_some_and(|k| k.is_text());
+        div()
+            .id("preview-content")
+            .test_support()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                if e.click_count() == 2 {
+                    let on = !this.fullscreen;
+                    this.set_fullscreen(on, w, cx);
+                }
+            }))
+            .child(div().flex_1().min_h_0().flex().child(body))
+            .when_some(truncated, |d, note| {
+                d.child(
+                    div()
+                        .id("preview-truncated")
+                        .test_support()
+                        .aria_label(note.clone())
+                        .flex_none()
+                        .px(tk.px(12.))
+                        .py(tk.px(6.))
+                        .text_size(tk.px(11.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .border_t_1()
+                        .border_color(tk.c(|t| t.divider))
+                        .child(note),
+                )
+            })
+            .when(fullscreen_text, |d| d.text_size(tk.px(font)))
+            .into_any_element()
+    }
+}
+
+impl Render for PreviewView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.evict_images(window, cx);
+        let tk = Tokens::get(cx);
+        let settings = AppState::get(cx).store.settings.clone();
+        let position = dock_position(&settings, window);
+        let vertical = position.is_vertical() && !self.fullscreen;
+        let show_info = settings.show_preview_info && self.subject().is_some();
+        let header = show_info.then(|| self.render_header(&tk)).flatten();
+        let info = show_info.then(|| self.render_info(vertical, &tk));
+        let body = self.render_body(&settings, &tk, window, cx);
+        let root = div()
+            .id("preview-pane")
+            .test_support()
+            .key_context(PREVIEW_FULLSCREEN)
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(tk.c(|t| t.card.over(t.background)))
+            .on_key_down(cx.listener(Self::key_down));
+        let root = if vertical {
+            // A wide, short dock: name, badge and metadata share one row so
+            // the content keeps the height.
+            root.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .children(header)
+                    .children(info),
+            )
+            .child(body)
+        } else {
+            root.children(header).child(body).children(info)
+        };
+        if self.fullscreen {
+            return root
+                .child(
+                    div()
+                        .id("preview-fullscreen-exit")
+                        .test_support()
+                        .absolute()
+                        .top(tk.px(12.))
+                        .right(tk.px(12.))
+                        .p(tk.px(6.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .bg(tk.c(|t| t.hover))
+                        .tooltip(|w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("Exit full screen (Esc)")
+                                .build(w, cx)
+                        })
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.set_fullscreen(false, w, cx);
+                        }))
+                        .child(Icon::new(IconName::X).with_size(tk.px(14.))),
+                )
+                .into_any_element();
+        }
+        let (axis, edge) = match position {
+            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
+            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
+            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
+        };
+        let scale = tk.scale;
+        root.border_color(tk.c(|t| t.divider))
+            .map(|d| match position {
+                DockPosition::Right => d.border_l_1(),
+                DockPosition::Bottom => d.border_t_1(),
+                DockPosition::Top => d.border_b_1(),
+            })
+            .child(
+                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+                    .inside(edge)
+                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
+            )
+            .on_drag_move::<PreviewResize>(cx.listener(
+                move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
+                    let (anchor, pointer) = match position {
+                        DockPosition::Right => (e.bounds.right(), e.event.position.x),
+                        DockPosition::Bottom => (e.bounds.bottom(), e.event.position.y),
+                        DockPosition::Top => (e.bounds.top(), e.event.position.y),
+                    };
+                    this.draft = Some(preview::dock_size_at(
+                        position,
+                        f32::from(anchor) / scale,
+                        f32::from(pointer) / scale,
+                    ));
+                    cx.notify();
+                },
+            ))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_resize))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_resize))
+            .into_any_element()
+    }
+}
+
+impl PreviewView {
+    /// Drops evicted images from the asset cache and the GPU atlas.
+    fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for path in std::mem::take(&mut self.evictions) {
+            let resource = Resource::from(wire::native(&path));
+            if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
+                cx.drop_image(image, Some(window));
+            }
+            cx.remove_asset::<ImgResourceLoader>(&resource);
+        }
+    }
+
+    /// Persists a dragged size once, on release.
+    fn commit_resize(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(size) = self.draft.take() else {
+            return;
+        };
+        let position = dock_position(&AppState::get(cx).store.settings, window);
+        AppState::update_store(cx, |s| {
+            if position.is_vertical() {
+                s.settings.preview_pane_height = size;
+            } else {
+                s.settings.preview_pane_width = size;
+            }
+        });
+        cx.notify();
+    }
+}
+
+/// The docked size for the current settings and any drag in progress.
+pub fn current_dock_size(
+    preview: &PreviewView,
+    settings: &Settings,
+    position: DockPosition,
+) -> f32 {
+    preview.draft_size().unwrap_or_else(|| {
+        dock_size(
+            position,
+            settings.preview_pane_width,
+            settings.preview_pane_height,
+        )
+    })
+}

@@ -8,14 +8,14 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 22 | 53 | 210 | 35 |
-| Native (`e2e-tauri/specs/`) | 65 | 3 | 19 | 39 | 4 |
+| Browser (`e2e/`) | 320 | 29 | 73 | 183 | 35 |
+| Native (`e2e-tauri/specs/`) | 65 | 3 | 20 | 38 | 4 |
 
 ## Verified outside the spec triage
 
-- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git, content search, Miller columns, preview position, shortcut cheatsheet, report issue, paste image).
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
-- **Headless suite:** 30 `gpui_kit::test` integration tests plus 102 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
+- **Headless suite:** 46 `gpui_kit::test` integration tests (`ui_workspace.rs` 30, `ui_preview.rs` 16) plus 132 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
 - **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
 
 ## Biggest gaps
@@ -24,7 +24,6 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Previews: 35 specs
 - Git graph: 25 specs
 - Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 22 specs
 - Plugins: 16 specs
@@ -35,6 +34,7 @@ Browser specs:
 - Settings UI, keybinding editor, cheatsheet: 9 specs
 - Git status, palette and badges: 8 specs
 - SCM panel: 8 specs
+- Previews (PDF, video, syntax highlighting, math): 8 specs
 - Thumbnails: 7 specs
 - Image editor and clipboard images: 5 specs
 - Themes and layouts: 5 specs
@@ -52,7 +52,7 @@ Native specs:
 - Undo/redo and recovery: 7 specs
 - Multiple windows and window chrome: 6 specs
 - Other (breadcrumb drop, Open with, content search, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 6 specs
-- Previews: 5 specs
+- Previews (PDF, video): 4 specs
 - Terminal: 4 specs
 - Plugins: 3 specs
 - Git graph: 3 specs
@@ -82,7 +82,7 @@ Native specs:
 | `bug-report.spec.ts` | Gap | No bug/crash reporting |
 | `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
 | `clipboard-paste.spec.ts` | Gap | No paste-clipboard-as-text-file |
-| `code-preview-font.spec.ts` | Gap | No previews |
+| `code-preview-font.spec.ts` | Gap | No syntax highlighting (text is monospace at the preview font size) |
 | `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
 | `compress-refresh.spec.ts` | Gap | No compress/extract |
 | `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
@@ -95,7 +95,7 @@ Native specs:
 | `crash-notice.spec.ts` | Gap | No crash notice |
 | `crash-notice-rejection.spec.ts` | Gap | No crash notice |
 | `cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection |
-| `csv-preview.spec.ts` | Gap | No previews |
+| `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text (DataTable, 200-row bound); wide-column horizontal reach unverified |
 | `custom-chord-recording.spec.ts` | Gap | No keybinding settings or chord recording |
 | `default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons |
 | `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
@@ -138,7 +138,7 @@ Native specs:
 | `folder-peek-spring-load.spec.ts` | Gap | Folder Peek not implemented |
 | `folder-peek-tiles.spec.ts` | Gap | Folder Peek not implemented |
 | `folder-peek-toggle.spec.ts` | Gap | Folder Peek not implemented |
-| `folder-preview-virtualization.spec.ts` | Gap | No folder preview |
+| `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
 | `folder-thumbnails.spec.ts` | Gap | No thumbnails |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
 | `git-command-palette.spec.ts` | Gap | No git commands |
@@ -176,13 +176,13 @@ Native specs:
 | `graph-gutter-resize.spec.ts` | Gap | Git graph not implemented |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
-| `html-preview.spec.ts` | Gap | No previews |
+| `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
 | `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
 | `image-crop.spec.ts` | Gap | No image editor |
 | `image-editor.spec.ts` | Gap | No image editor |
 | `image-generation-progress.spec.ts` | Gap | No AI features |
-| `image-preview-fit.spec.ts` | Gap | No previews |
-| `image-preview-fullscreen.spec.ts` | Gap | No previews |
+| `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
+| `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (click enters, arrows step files, click and Escape exit); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
 | `image-resolution.spec.ts` | Gap | No Resolution column |
 | `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
@@ -212,10 +212,10 @@ Native specs:
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Gap | No macOS vibrancy |
 | `macos-window-controls.spec.ts` | Gap | No custom window controls |
-| `markdown-math.spec.ts` | Gap | No previews |
-| `markdown-preview.spec.ts` | Gap | No previews |
-| `markdown-preview-colours.spec.ts` | Gap | No previews |
-| `markdown-preview-navigation.spec.ts` | Gap | No previews |
+| `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
+| `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
+| `markdown-preview-colours.spec.ts` | Partial | TextView uses theme colours; heading/link accent colours unverified |
+| `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
 | `marquee-compositor-only.spec.ts` | Gap | No marquee selection |
 | `marquee-compositor-only-scrollbar.spec.ts` | Gap | No marquee selection |
 | `marquee-preview-settle.spec.ts` | Gap | No marquee selection |
@@ -236,8 +236,8 @@ Native specs:
 | `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
 | `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show shortcuts; no custom-shortcut rebinding |
 | `new-features.spec.ts` | Partial | Status bar, bookmarks, nav buttons covered; no theme picker or nav-button settings |
-| `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete covered; no Space preview toggle or syntax preview |
-| `new-tab-preview.spec.ts` | Gap | No preview pane |
+| `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; no syntax highlighting |
+| `new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified |
 | `new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified |
 | `new-window-address-bar-focus.spec.ts` | Gap | No multiple windows |
 | `non-utf8-names.spec.ts` | Ported | non_utf8_names_keep_their_identity_through_copy_and_delete |
@@ -258,9 +258,9 @@ Native specs:
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | Sidebar not resizable; pane splits resizable |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
-| `pdf-fullscreen-arrows.spec.ts` | Gap | No previews |
-| `pdf-preview.spec.ts` | Gap | No previews |
-| `pdf-preview-narrow-controls.spec.ts` | Gap | No previews |
+| `pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `peek-refinements.spec.ts` | Gap | Folder Peek not implemented |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
 | `plugin-failure-isolation.spec.ts` | Gap | No plugins |
@@ -275,20 +275,20 @@ Native specs:
 | `plugin-system.spec.ts` | Gap | No plugins |
 | `plugins-installed-packages.spec.ts` | Gap | No plugins |
 | `plugins-settings-menu.spec.ts` | Gap | No plugins |
-| `preview-auxiliary-info.spec.ts` | Gap | No previews |
-| `preview-available-height.spec.ts` | Gap | No previews |
-| `preview-command.spec.ts` | Gap | No previews |
-| `preview-containment.spec.ts` | Gap | No previews |
-| `preview-content-regressions.spec.ts` | Gap | No previews |
-| `preview-fullscreen-docks.spec.ts` | Gap | No previews |
-| `preview-image-resolution.spec.ts` | Gap | No previews |
-| `preview-image-revisit.spec.ts` | Gap | No previews |
-| `preview-image-stable-info.spec.ts` | Gap | No previews |
-| `preview-info-vertical-dock.spec.ts` | Gap | No previews |
-| `preview-lifetime.spec.ts` | Gap | No previews |
-| `preview-pane-position.spec.ts` | Gap | No previews |
-| `preview-resize-contract.spec.ts` | Gap | No previews |
-| `preview-selection-stability.spec.ts` | Gap | No previews |
+| `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
+| `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
+| `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; no Miller columns |
+| `preview-containment.spec.ts` | Partial | Image fit and bounded text; no zoom levels, SCM diffs or frontmatter layout |
+| `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
+| `preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested |
+| `preview-image-resolution.spec.ts` | Ported | images_show_with_their_pixel_size (Pixels row from the file header) |
+| `preview-image-revisit.spec.ts` | Partial | A changed file reloads (an_edited_file_reloads_after_the_folder_refreshes); no revisit cache, so a revisit re-reads |
+| `preview-image-stable-info.spec.ts` | Partial | Info sits beside the header in vertical docks; identical image rect and scrollable long info unverified |
+| `preview-info-vertical-dock.spec.ts` | Partial | Info is one row beside the header in Top/Bottom docks; plugin target and too-small-dock cases unported |
+| `preview-lifetime.spec.ts` | Ported | a_stale_load_never_replaces_the_current_selection (unit), images_leave_the_cache_when_the_preview_moves_on; drag listeners are a DOM concern |
+| `preview-pane-position.spec.ts` | Partial | dock_commands_move_the_pane_and_show_it (cycle and direct docks), bottom height drag persists; auto re-dock on window resize untested |
+| `preview-resize-contract.spec.ts` | Partial | Drag commits once on release; keyboard resize, blur/scroll retirement and dock-switch drafts unported |
+| `preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner |
 | `quick-open-large-directory.spec.ts` | Partial | Background walk exists; bounded-latency claim unmeasured |
 | `quick-open-search-debounce.spec.ts` | Partial | Background walk exists; debounce behaviour unverified |
 | `quickopen-debug.spec.ts` | Gap | No Quick Open debug view |
@@ -303,7 +303,7 @@ Native specs:
 | `rename-per-pane.spec.ts` | Partial | f2_renames_selecting_only_the_stem; same-folder-two-pane ownership unverified |
 | `report-fallback-opacity.spec.ts` | Gap | No bug reports |
 | `report-trails.spec.ts` | Gap | No bug reports |
-| `resizable-preview.spec.ts` | Gap | No preview pane |
+| `resizable-preview.spec.ts` | Ported | dragging_the_edge_resizes_within_bounds_and_persists (drag, min 160, max 600, persisted) |
 | `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
 | `row-thumbnails.spec.ts` | Gap | No thumbnails |
 | `scm-diff-view.spec.ts` | Gap | No SCM |
@@ -343,7 +343,7 @@ Native specs:
 | `terminal-resize-contract.spec.ts` | Gap | No terminal |
 | `test-ctrlp.spec.ts` | Ported | quick_open_navigates_to_a_nested_folder |
 | `test-paste-select.spec.ts` | Ported | Pasted items get selected; copy_paste_duplicates_in_place_and_into_folders |
-| `text-preview-fullscreen.spec.ts` | Gap | No previews |
+| `text-preview-fullscreen.spec.ts` | Partial | double_clicking_text_goes_fullscreen_and_the_close_button_exits; Up/Down scroll in fullscreen; no wheel zoom |
 | `theme-accessibility.spec.ts` | Partial | Light/Dark exist; WCAG contrast of the other themes not applicable |
 | `theme-duplicate-id.spec.ts` | Gap | No theme picker |
 | `theme-from-image.spec.ts` | Gap | No theme-from-image |
@@ -359,7 +359,7 @@ Native specs:
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
 | `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |
 | `tiles-perf-logging.spec.ts` | N/A (WebView) | DOM onscroll handler wiring |
-| `tiles-preview-layout.spec.ts` | Gap | No preview pane |
+| `tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified |
 | `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
 | `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
 | `translucency-opacity.spec.ts` | Gap | No translucency settings |
@@ -372,10 +372,10 @@ Native specs:
 | `user-report-small-window.spec.ts` | Gap | No bug reports |
 | `user-report-video.spec.ts` | Gap | No bug reports |
 | `user-theme-stylesheet.spec.ts` | Gap | No user CSS themes |
-| `video-click-fullscreen.spec.ts` | Gap | No previews |
+| `video-click-fullscreen.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-indicators.spec.ts` | Gap | No video markers |
-| `video-preview.spec.ts` | Gap | No previews |
-| `video-preview-resolution.spec.ts` | Gap | No previews |
+| `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `virtualization-windowing.spec.ts` | N/A (WebView) | DOM virtualization contract |
 | `window-keyboard.spec.ts` | Partial | Fixed keybindings; no terminal conflict or chord cancel |
 | `window-material.spec.ts` | Gap | No window material or translucency |
@@ -384,7 +384,7 @@ Native specs:
 | `window-tab-drag-polish.spec.ts` | Gap | No tab drag-reorder |
 | `window-title.spec.ts` | Ported | Title is "{folder} - Tauri Explorer" |
 | `windows-fixes.spec.ts` | Partial | Back/Forward exist; no history popup menu; List sort rule unverified |
-| `zip-preview.spec.ts` | Gap | No previews |
+| `zip-preview.spec.ts` | Ported | folders_and_zips_list_children_under_a_collapsed_root (folder-list format, single-root and chain descent) |
 | `zoom-positioning.spec.ts` | Partial | Zoom exists; overlay positioning under zoom unverified |
 
 ## Native specs (`e2e-tauri/specs/*.ts`)
@@ -432,9 +432,9 @@ Native specs:
 | `open-with.spec.ts` | Gap | No Open with |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
-| `pdf-preview.spec.ts` | Gap | No previews |
+| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
-| `preview-resize.spec.ts` | Gap | No previews |
+| `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
 | `scaled-marquee.spec.ts` | Gap | No marquee selection |
 | `search-watch-isolation.spec.ts` | Partial | Quick Open walk exists; recursive registration isolation n/a |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
@@ -446,9 +446,9 @@ Native specs:
 | `terminal.spec.ts` | Gap | No terminal |
 | `theme-switch.spec.ts` | Partial | Light/Dark toggle; not via palette command verified |
 | `trash-view.spec.ts` | Gap | No trash restore UI |
-| `video-companion-audio.spec.ts` | Gap | No previews |
-| `video-preview-lifecycle.spec.ts` | Gap | No previews |
-| `video-preview.spec.ts` | Gap | No previews |
+| `video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `warm-window-lifetime.spec.ts` | Gap | No warm window pool |
 | `warm-window.spec.ts` | Gap | No warm window pool |
 | `watcher-refresh-coalescing.spec.ts` | Partial | 150 ms debounce exists; slow-listing backoff untested |

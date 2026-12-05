@@ -704,3 +704,10 @@ Planned move journal authority: `src-tauri/src/files/recovery/move_model.rs` own
 - `src/lib/domain/job-reveal.ts` selects an existing folder/view pane, routes reveals through injected workspace effects, shares `workspace.selectFile` selection behavior, uses native path semantics, and aborts superseded requests. Matching errored panes must reload successfully before selection or view mounting.
 - `src/lib/state/job-reveal.ts` lazily loads `src/lib/state/job-reveal-effects.ts`, preserving cancellation during module loading. The effects refresh native `jobs.status` through the read-only `plugin_job_reveal` command (active backend only) before routing; `src/lib/state/file-view-panes.ts` exposes the mounted contribution's pane handle. `ProgressDialog.svelte` and `JobsPanel.svelte` show cost and Show image; `src/lib/state/plugin-jobs.ts` adds cost to completion notifications.
 - Rust `service_state/job.rs`, `job_store.rs`, and `installed_plugins/job_bridge.rs` retain validated optional metadata with terminal cost immutability. `service_state/receipt.rs` validates receipt billing; per-broker initialization features in `installed_plugins/backend.rs` gate delivery through `service_bridge.rs` and completion receipt events.
+
+## Native GPUI shell (#2022, branch `feat/gpui-migration` only)
+
+- Decision and gates: `docs/adr/0032-gpui-native-shell.md`; spec-by-spec parity: `docs/gpui-parity-ledger.md`; run/test/gotchas: `src-tauri/crates/explorer-gpui/README.md`.
+- Pure rules `src-tauri/crates/explorer-gpui/src/domain/{commands,navigation,selection,naming,paths,wire,…}.rs` mirror `src/lib/domain`; command ids and default shortcuts must stay identical to `src/lib/state/commands/*.ts`.
+- State `src-tauri/crates/explorer-gpui/src/model/{pane,workspace,fs_ops,transfer,store,quick_open,watch}.rs` wraps `explorer-core` `PaneModel`; views `src/ui/{workspace,pane,picker,sidebar,dialogs,menus}.rs`; headless suite `tests/ui_workspace.rs`.
+- Paste/Replace safety rules: `docs/lessons/2022-gpui-paste-replace-safety.md`.

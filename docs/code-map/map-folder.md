@@ -1384,3 +1384,40 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `diagnostics.rs` — bounded ordered completion-diagnostics contracts for `diagnostics.rs`.
 - `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).
+
+## src-tauri/crates/explorer-gpui/ — Native GPUI shell (#2022, ADR 0032; branch `feat/gpui-migration` only). Standalone Cargo workspace (Rust 1.100.0), excluded from the `src-tauri` workspace. README: run, seams, gotchas.
+- `src/main.rs` — binary entry: `explorer-gpui [FOLDER]` → `ui::run`.
+- `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
+- `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
+- `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, palette search, `display_shortcut`).
+- `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
+- `src/domain/format.rs` — Windows-style sizes, compact relative times.
+- `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
+- `src/domain/history.rs` — back/forward navigation history.
+- `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
+- `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
+- `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
+- `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
+- `src/domain/status.rs` — status-bar listing/selection summaries.
+- `src/domain/theme.rs` — typed `ThemeTokens` (light/dark), colour maths, WCAG contrast test.
+- `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
+- `src/model/mod.rs` — stateful GPUI-free models.
+- `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
+- `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
+- `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
+- `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
+- `src/model/store.rs` — persisted settings/bookmarks/frecency JSON store (`gpui-state.json`).
+- `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests).
+- `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
+- `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`).
+- `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry, file-list scoping.
+- `src/ui/app_state.rs` — process globals: store, home, internal clipboard, watcher and launcher seams.
+- `src/ui/dialogs.rs` — delete confirmation, paste-conflict dialog, and the serialized async transfer driver.
+- `src/ui/icons.rs` — entry icon glyph/colour.
+- `src/ui/menus.rs` — file-list context menus (`MenuModel`).
+- `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
+- `src/ui/picker.rs` — Quick Open + command palette modal.
+- `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
+- `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme.
+- `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router.
+- `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.

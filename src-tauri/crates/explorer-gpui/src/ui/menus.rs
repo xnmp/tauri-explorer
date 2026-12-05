@@ -70,7 +70,10 @@ impl MenuModel {
             view: pane.state.view,
             show_hidden: pane.state.show_hidden(),
             bookmarked,
-            can_paste: state.clipboard.is_some(),
+            // Another program's files may be on the OS clipboard, which
+            // only a read can tell: Paste is always offered, as in the
+            // WebView, and reports when there is nothing to paste.
+            can_paste: true,
         }
     }
 }

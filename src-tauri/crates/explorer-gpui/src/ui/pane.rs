@@ -17,6 +17,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::OptionalColumn;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
@@ -758,44 +759,194 @@ impl PaneView {
 
     // ── Clipboard & transfers ──────────────────────────────────────────────
 
+    /// Copy or Cut through the OS clipboard (`model::clipboard`), so other
+    /// programs can paste the files; the toast follows the worker's answer.
     fn copy_to_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
-        let paths = self.selected_paths();
+        let paths = self.state.operation_roots();
         if paths.is_empty() {
             return;
         }
         let label = if paths.len() == 1 {
-            paths[0]
-                .file_name()
-                .map(|n| n.display().to_string())
-                .unwrap_or_default()
+            wire::display(paths::basename(&paths[0]))
         } else {
             format!("{} items", paths.len())
         };
-        let text = paths
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let mode = if cut {
-            fs_ops::TransferMode::Move
-        } else {
-            fs_ops::TransferMode::Copy
-        };
-        cx.global_mut::<AppState>().clipboard =
-            Some(crate::ui::app_state::FileClipboard { paths, mode });
-        cx.emit(PaneEvent::Toast(
-            ToastKind::Info,
-            format!("{}: {label}", if cut { "Cut" } else { "Copied" }),
-        ));
+        let op = if cut { ClipOp::Cut } else { ClipOp::Copy };
+        let publish = crate::ui::clipboard::publish(paths, op, cx);
+        cx.spawn(async move |this, cx| {
+            let result = publish.await;
+            this.update(cx, |_, cx| {
+                for notice in clipboard::publish_notices(op, &label, &result) {
+                    cx.emit(PaneEvent::Toast(
+                        match notice {
+                            clipboard::Notice::Info(_) => ToastKind::Info,
+                            clipboard::Notice::Error(_) => ToastKind::Error,
+                        },
+                        match notice {
+                            clipboard::Notice::Info(m) | clipboard::Notice::Error(m) => m,
+                        },
+                    ));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
+    /// Paste (`explorer-clipboard.svelte.ts`): the worker's snapshot picks
+    /// the app's own Copy or Cut, or another program's files (pasted as a
+    /// Copy), or else the clipboard image. A Cut moves only after this
+    /// paste wins its lease, so one Cut is pasted once across all windows
+    /// (#871); a complete move consumes it, an unfinished one returns it.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(clip) = AppState::get(cx).clipboard.clone() else {
+        let dest = self.state.path().to_string();
+        if dest.contains("://") {
             return;
+        }
+        let os = AppState::get(cx).os_clipboard.clone();
+        let read = os.snapshot();
+        let pane = cx.entity().downgrade();
+        let toast = {
+            let pane = pane.clone();
+            move |cx: &mut App, kind: ToastKind, message: String| {
+                pane.update(cx, |_, cx| cx.emit(PaneEvent::Toast(kind, message)))
+                    .ok();
+            }
         };
-        let dest = native(self.state.path());
-        self.transfer(clip.paths, dest, clip.mode, window, cx);
+        window
+            .spawn(cx, async move |cx| {
+                let (snapshot, read_error) = match read.await {
+                    Ok(s) => (Some(s), None),
+                    Err(e) => (None, Some(e)),
+                };
+                if let Some(s) = &snapshot {
+                    cx.update(|_, cx| crate::ui::clipboard::apply(s, cx)).ok();
+                }
+                let source =
+                    clipboard::select_paste_source(snapshot.as_ref(), read_error.is_some());
+                let transfer = |paths: Vec<String>, mode, cx: &mut gpui_kit::AsyncWindowContext| {
+                    let sources = paths.iter().map(|p| native(p)).collect();
+                    let dest = native(&dest);
+                    cx.update(|window, cx| {
+                        crate::ui::dialogs::run_transfer(
+                            pane.clone(),
+                            sources,
+                            mode,
+                            dest,
+                            window,
+                            cx,
+                        )
+                    })
+                    .ok()
+                };
+                match source {
+                    PasteSource::Internal {
+                        paths,
+                        op: ClipOp::Copy,
+                        ..
+                    }
+                    | PasteSource::External { paths } => {
+                        if let Some(task) = transfer(paths, fs_ops::TransferMode::Copy, cx) {
+                            task.await;
+                        }
+                    }
+                    PasteSource::Internal {
+                        paths,
+                        op: ClipOp::Cut,
+                        revision,
+                    } => {
+                        if !os.claim_cut(revision).await.unwrap_or(false) {
+                            if let Ok(task) = cx.update(|_, cx| crate::ui::clipboard::reconcile(cx))
+                            {
+                                task.await;
+                            }
+                            cx.update(|_, cx| {
+                                toast(cx, ToastKind::Info, clipboard::CUT_ALREADY_PASTED.into())
+                            })
+                            .ok();
+                            return;
+                        }
+                        // Items an earlier, partial paste of this Cut already
+                        // moved are no longer at their old path: skip them.
+                        let remaining: Vec<String> = cx
+                            .background_executor()
+                            .spawn(async move {
+                                paths
+                                    .into_iter()
+                                    .filter(|p| std::fs::symlink_metadata(native(p)).is_ok())
+                                    .collect()
+                            })
+                            .await;
+                        let attempted = remaining.len();
+                        let outcome = match transfer(remaining, fs_ops::TransferMode::Move, cx) {
+                            Some(task) => task.await,
+                            None => None,
+                        };
+                        let complete = outcome.is_some_and(|o| {
+                            clipboard::cut_complete(
+                                attempted,
+                                o.moved_sources.len(),
+                                o.errors.len(),
+                                o.cancelled,
+                            )
+                        });
+                        let settled = if complete {
+                            os.compare_and_clear(revision).await
+                        } else {
+                            os.release_cut(revision).await.map(|_| false)
+                        };
+                        if complete || settled.is_err() {
+                            if let Ok(task) = cx.update(|_, cx| crate::ui::clipboard::reconcile(cx))
+                            {
+                                task.await;
+                            }
+                        }
+                    }
+                    PasteSource::None => {
+                        // Fall back to a copied image, saved into the folder.
+                        let has_image = match os.has_image().await {
+                            Ok(has) => has,
+                            Err(e) => {
+                                let message = format!("Could not read clipboard image: {e}");
+                                cx.update(|_, cx| toast(cx, ToastKind::Error, message)).ok();
+                                return;
+                            }
+                        };
+                        if has_image {
+                            let name = wire::display(paths::basename(&dest));
+                            let message = match os.paste_image(dest.clone()).await {
+                                Ok(_) => (
+                                    ToastKind::Success,
+                                    format!("Clipboard image saved to {name}"),
+                                ),
+                                Err(e) => (
+                                    ToastKind::Error,
+                                    format!("Could not paste clipboard image into {name}: {e}"),
+                                ),
+                            };
+                            cx.update(|_, cx| {
+                                AppState::dirs_changed(cx, [dest.clone()]);
+                                pane.update(cx, |p, cx| {
+                                    if p.state.path() == dest {
+                                        p.refresh(cx);
+                                    }
+                                })
+                                .ok();
+                                toast(cx, message.0, message.1);
+                            })
+                            .ok();
+                            return;
+                        }
+                        // Only now is a failed read worth reporting (#401).
+                        let message = match read_error {
+                            Some(e) => format!("Reading the system clipboard failed: {e}"),
+                            None => "Nothing in clipboard".into(),
+                        };
+                        cx.update(|_, cx| toast(cx, ToastKind::Error, message)).ok();
+                    }
+                }
+            })
+            .detach();
     }
 
     /// Copies or moves `sources` into `dest`, asking per conflict.
@@ -810,7 +961,7 @@ impl PaneView {
         // The runner is a spawned task, so its callback into this pane
         // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();
-        crate::ui::dialogs::run_transfer(pane, sources, mode, dest, window, cx);
+        crate::ui::dialogs::run_transfer(pane, sources, mode, dest, window, cx).detach();
     }
 
     /// Called by the transfer runner when it finishes.
@@ -1162,9 +1313,11 @@ impl PaneView {
                         // result then only refreshes, or reports a failure.
                         let current = this.editor_id() == Some(editor);
                         let here = this.state.path() == listed_dir;
-                        if outcome.is_ok() && matches!(edit, InlineEdit::Rename { .. }) {
+                        if let (Ok(new), InlineEdit::Rename { path: old, .. }) = (&outcome, &edit) {
                             // A renamed folder leaves the history (A:034).
                             AppState::request_prune(cx);
+                            // A copied or cut entry follows its new name.
+                            crate::ui::clipboard::rekey(old.clone(), wire::to_wire(new), cx);
                         }
                         match outcome {
                             Ok(path) if current => this.finish_edit(Some(path), window, cx),
@@ -1615,10 +1768,7 @@ impl PaneView {
             },
             hidden: explorer_core::is_hidden_name(row.name_bytes()),
             empty_dir: is_dir && row.is_empty() == Some(true),
-            cut: AppState::get(cx).clipboard.as_ref().is_some_and(|clip| {
-                matches!(clip.mode, fs_ops::TransferMode::Move)
-                    && clip.paths.contains(&native(&row.path_wire()))
-            }),
+            cut: AppState::get(cx).clipboard.is_cut(&row.path_wire()),
             is_dir,
             is_git: row.is_git_repo(),
             is_symlink: row.is_symlink(),

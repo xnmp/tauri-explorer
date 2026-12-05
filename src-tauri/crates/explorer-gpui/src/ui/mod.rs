@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app_state;
 pub mod cheatsheet;
+pub mod clipboard;
 pub mod content_search;
 pub mod dialogs;
 pub mod drives;
@@ -159,7 +160,8 @@ pub fn run(start: Option<String>) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            let state = AppState::new(crate::model::store::Store::default_path());
+            let mut state = AppState::new(crate::model::store::Store::default_path());
+            state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             let start = start.unwrap_or_else(|| state.home.clone());
             crate::model::platform::install();
             init(state, cx);

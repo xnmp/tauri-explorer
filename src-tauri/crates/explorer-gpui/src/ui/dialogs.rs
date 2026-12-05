@@ -10,12 +10,12 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
+use gpui_kit::{div, App, ParentElement as _, Styled as _, Task, WeakEntity, Window};
 
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::paths;
 use crate::model::fs_ops::{self, EntryFacts, PasteItem, Resolution, TransferMode};
-use crate::model::transfer::{Answer, Step, TransferRun};
+use crate::model::transfer::{Answer, Outcome, Step, TransferRun};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::PaneView;
 use crate::ui::pane::{PaneEvent, ToastKind};
@@ -178,88 +178,69 @@ pub fn run_transfer(
     dest: PathBuf,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Task<Option<Outcome>> {
     let turn = AppState::get(cx).transfers.clone();
     let pool = AppState::get(cx).blocking;
-    window
-        .spawn(cx, async move |cx| {
-            let _turn = turn.lock().await;
-            let plan = {
-                let (sources, dest) = (sources.clone(), dest.clone());
-                pool.spawn(cx.background_executor(), move || {
-                    fs_ops::plan_paste(&sources, &dest, mode)
+    window.spawn(cx, async move |cx| {
+        let _turn = turn.lock().await;
+        let plan = {
+            let (sources, dest) = (sources.clone(), dest.clone());
+            pool.spawn(cx.background_executor(), move || {
+                fs_ops::plan_paste(&sources, &dest, mode)
+            })
+            .await
+        };
+        let mut run = match plan {
+            Ok(items) => TransferRun::new(items, mode),
+            Err(e) => {
+                cx.update(|_, cx| {
+                    pane.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, e)))
+                        .ok();
                 })
-                .await
-            };
-            let mut run = match plan {
-                Ok(items) => TransferRun::new(items, mode),
-                Err(e) => {
-                    cx.update(|_, cx| {
-                        pane.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, e)))
-                            .ok();
-                    })
-                    .ok();
-                    return;
+                .ok();
+                return None;
+            }
+        };
+        loop {
+            match run.step() {
+                Step::Done => break,
+                Step::Execute(item, resolution) => {
+                    let job = pool.spawn(cx.background_executor(), move || {
+                        fs_ops::execute(&item, mode, resolution)
+                    });
+                    run.record(job.await);
                 }
-            };
-            loop {
-                match run.step() {
-                    Step::Done => break,
-                    Step::Execute(item, resolution) => {
-                        let job = pool.spawn(cx.background_executor(), move || {
-                            fs_ops::execute(&item, mode, resolution)
-                        });
-                        run.record(job.await);
+                Step::Ask(item, remaining) => {
+                    let facts = {
+                        let (source, target) = (item.source.clone(), item.target.clone());
+                        pool.spawn(cx.background_executor(), move || {
+                            (fs_ops::entry_facts(&source), fs_ops::entry_facts(&target))
+                        })
+                        .await
+                    };
+                    let (tx, rx) = oneshot::channel();
+                    if cx
+                        .update(|window, cx| ask_conflict(&item, facts, remaining, tx, window, cx))
+                        .is_err()
+                    {
+                        // The window closed: nothing can answer.
+                        run.answer(Answer::Cancel);
+                        continue;
                     }
-                    Step::Ask(item, remaining) => {
-                        let facts = {
-                            let (source, target) = (item.source.clone(), item.target.clone());
-                            pool.spawn(cx.background_executor(), move || {
-                                (fs_ops::entry_facts(&source), fs_ops::entry_facts(&target))
-                            })
-                            .await
-                        };
-                        let (tx, rx) = oneshot::channel();
-                        if cx
-                            .update(|window, cx| {
-                                ask_conflict(&item, facts, remaining, tx, window, cx)
-                            })
-                            .is_err()
-                        {
-                            // The window closed: nothing can answer.
-                            run.answer(Answer::Cancel);
-                            continue;
-                        }
-                        run.answer(rx.await.unwrap_or(Answer::Cancel));
-                    }
+                    run.answer(rx.await.unwrap_or(Answer::Cancel));
                 }
             }
-            let outcome = run.finish();
-            // The window may be gone; the clipboard is app-wide.
-            cx.update(|_, cx| trim_cut_clipboard(&outcome.moved_sources, cx))
-                .ok();
-            cx.update(|_, cx| {
-                pane.update(cx, |p, cx| p.finish_transfer(outcome, &dest, mode, cx))
-                    .ok();
+        }
+        let outcome = run.finish();
+        cx.update(|_, cx| {
+            pane.update(cx, |p, cx| {
+                p.finish_transfer(outcome.clone(), &dest, mode, cx)
             })
             .ok();
         })
-        .detach();
-}
-
-/// A Cut clipboard keeps only what is still at its old path, so a second
-/// paste never acts on sources that already moved.
-fn trim_cut_clipboard(moved: &[PathBuf], cx: &mut App) {
-    if moved.is_empty() {
-        return;
-    }
-    let clip = &mut cx.global_mut::<AppState>().clipboard;
-    if let Some(c) = clip.as_mut().filter(|c| c.mode == TransferMode::Move) {
-        c.paths.retain(|p| !moved.contains(p));
-        if c.paths.is_empty() {
-            *clip = None;
-        }
-    }
+        .ok();
+        Some(outcome)
+    })
 }
 
 /// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every

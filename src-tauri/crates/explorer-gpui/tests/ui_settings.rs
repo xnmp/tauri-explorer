@@ -202,7 +202,14 @@ fn select_file(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
 }
 
 fn clipboard(cx: &mut TestAppContext) -> Option<Vec<PathBuf>> {
-    cx.read(|cx| AppState::get(cx).clipboard.clone().map(|c| c.paths))
+    cx.read(|cx| {
+        AppState::get(cx).clipboard.content().map(|c| {
+            c.paths
+                .iter()
+                .map(|p| explorer_gpui::domain::wire::native(p))
+                .collect()
+        })
+    })
 }
 
 /// Rows inside `container` span it, and their control columns line up.

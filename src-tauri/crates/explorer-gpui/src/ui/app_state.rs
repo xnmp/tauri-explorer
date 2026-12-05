@@ -1,5 +1,5 @@
 //! Process-wide state shared by every window: settings, the persisted
-//! store, the home directory and the internal file clipboard.
+//! store, the home directory and the file clipboard.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -11,17 +11,10 @@ use gpui_kit::{App, BackgroundExecutor, Global, Task};
 use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
-use crate::model::fs_ops::TransferMode;
 use crate::model::git_graph_ops::UndoLedger;
 use crate::model::settings_file::{self, Legacy, SettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileClipboard {
-    pub paths: Vec<PathBuf>,
-    pub mode: TransferMode,
-}
 
 pub struct AppState {
     /// Live settings, shared with the WebView through `settings.json`.
@@ -32,7 +25,12 @@ pub struct AppState {
     pub store: Store,
     store_path: Option<PathBuf>,
     pub home: String,
-    pub clipboard: Option<FileClipboard>,
+    /// The file clipboard as last observed (`ui::clipboard` keeps it).
+    pub clipboard: crate::domain::clipboard::Mirror,
+    /// The OS file clipboard. [`AppState::new`] gives an in-process one,
+    /// so tests never touch the user's clipboard; the app installs the
+    /// platform's (`ui::run`).
+    pub os_clipboard: Rc<dyn crate::model::clipboard::OsClipboard>,
     /// Directory change source; tests swap in `ManualWatcher`.
     pub watcher: Rc<dyn DirWatcher>,
     /// Opens a file with its default application; tests record instead.
@@ -148,7 +146,8 @@ impl AppState {
             store,
             store_path,
             home,
-            clipboard: None,
+            clipboard: Default::default(),
+            os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
             watcher: Rc::new(NotifyWatcher),
             launcher: system_launcher(),
             transfers: Rc::new(futures::lock::Mutex::new(())),

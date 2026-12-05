@@ -682,7 +682,7 @@ fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut TestAppContext) {
+fn a_partial_cut_paste_returns_the_cut_and_dismissing_the_prompt_cancels(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
     select(cx, &fx, "n");
@@ -709,12 +709,9 @@ fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut Tes
         "old",
         "the skipped one did not"
     );
-    let clip = cx.read(|cx| AppState::get(cx).clipboard.clone().map(|c| c.paths));
-    assert_eq!(
-        clip,
-        Some(vec![fx.root.join("notes.txt")]),
-        "only the item still at its old path stays cut"
-    );
+    // The Cut was not consumed: its lease returned, so it can be pasted
+    // again, and the item left behind still shows as cut.
+    assert!(is_cut(cx, &fx.root.join("notes.txt")), "returned");
 
     // Paste again: the prompt returns for the remaining item, and Esc
     // cancels it without touching either file or the clipboard.
@@ -731,8 +728,7 @@ fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut Tes
         fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
         "old"
     );
-    let clip = cx.read(|cx| AppState::get(cx).clipboard.clone().map(|c| c.paths));
-    assert_eq!(clip, Some(vec![fx.root.join("notes.txt")]));
+    assert!(is_cut(cx, &fx.root.join("notes.txt")), "still cut");
 
     // And the next paste still asks, so the transfer was not left half-open.
     keys(cx, &fx, "ctrl-v");
@@ -742,7 +738,14 @@ fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut Tes
         fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
         "notes"
     );
-    assert!(cx.read(|cx| AppState::get(cx).clipboard.is_none()));
+    assert!(
+        cx.read(|cx| AppState::get(cx).clipboard.content().is_none()),
+        "a complete move consumes the Cut"
+    );
+}
+
+fn is_cut(cx: &mut TestAppContext, path: &Path) -> bool {
+    cx.read(|cx| AppState::get(cx).clipboard.is_cut(&s(path)))
 }
 
 #[gpui_kit::test]

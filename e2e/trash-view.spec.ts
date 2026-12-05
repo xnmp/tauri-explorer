@@ -171,6 +171,20 @@ test.describe("In-app Trash (#863)", () => {
     await page.locator(".context-menu .menu-item", { hasText: "Open in System File Manager" }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as Control).__mockControl?.invokeCounts?.open_recycle_bin ?? 0)).toBe(1);
   });
+
+  test("address bar shows a trash icon instead of a folder and raw trash:// (#2018)", async ({ page }) => {
+    await page.goto("/?path=/home/user/Documents");
+    await waitForEntries(page);
+    await trash(page, "/home/user/Documents/notes.md");
+    await openTrash(page);
+    const bar = page.locator(".breadcrumbs-container:visible").first();
+    const anchor = bar.locator("button.crumb.root");
+    await expect(anchor).toHaveAttribute("aria-label", "Trash");
+    await expect(bar.locator(".crumb", { hasText: "trash:" })).toHaveCount(0);
+    await expect(bar).not.toContainText("trash:");
+    await bar.screenshot({ path: "screenshots/fix/trash-location-icon/address-bar.png" });
+    await page.screenshot({ path: "screenshots/fix/trash-location-icon/trash-view.png" });
+  });
 });
 
 for (const mode of ["details", "list", "tiles"] as const) {

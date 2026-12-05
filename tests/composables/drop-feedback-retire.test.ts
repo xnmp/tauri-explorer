@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { compileModule } from "svelte/compiler";
+import ts from "typescript";
+import * as client from "svelte/internal/client";
 vi.mock("$lib/state/drag.svelte", () => ({ dragState: { acceptsFileDrag: () => true, acceptsFileDrop: () => true } }));
 import { retireDropFeedback, useBackgroundDropFeedback, useDropTarget } from "$lib/composables/use-drop-target.svelte";
 import type { FileEntry } from "$lib/domain/file";
@@ -51,5 +55,57 @@ describe("drop feedback lifetime", () => {
     expect(background.active).toBe(true);
     background.set(false);
     expect(background.active).toBe(false);
+  });
+
+  it("re-highlights the same folder on subsequent drags in Svelte 5 client reactivity (#2020)", () => {
+    // Compile the production module in client mode: Vitest's SSR transform
+    // drops reactive signal tracking and missed that a non-$state `epoch`
+    // unsubscribes `dropTargets` when `retireDropFeedback()` short-circuits `&&`.
+    const source = readFileSync(new URL("../../src/lib/composables/use-drop-target.svelte.ts", import.meta.url), "utf8");
+    const javascript = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+    }).outputText;
+    const compiled = compileModule(javascript, { generate: "client" }).js.code
+      .replace("import * as $ from 'svelte/internal/client';", "")
+      .replace(/import\s+[^;]+;/g, "")
+      .replaceAll("export ", "");
+    const mod = new Function("$", "isCopyModifier", "dropIntoDirectory", "dragState",
+      `${compiled}\nreturn { retireDropFeedback, useDropTarget };`)(
+      client,
+      (e: { ctrlKey?: boolean }) => !!e.ctrlKey,
+      async () => {},
+      { acceptsFileDrag: () => true, acceptsFileDrop: () => true },
+    ) as { retireDropFeedback: typeof retireDropFeedback; useDropTarget: typeof useDropTarget };
+
+    const targets = mod.useDropTarget({ onRefresh: () => {} });
+    const inbox = folder("/r/Inbox");
+    let highlighted = false;
+    let copyHighlighted = false;
+    const dispose = client.effect_root(() => {
+      client.render_effect(() => {
+        highlighted = targets.isDropTarget(inbox.path);
+        copyHighlighted = targets.isCopyDrop(inbox.path);
+      });
+    });
+    try {
+      client.flush();
+      expect(highlighted).toBe(false);
+
+      // Drag #1 highlights the folder.
+      client.flush(() => targets.handleDragOver(over(false), inbox));
+      expect(highlighted).toBe(true);
+      expect(copyHighlighted).toBe(false);
+
+      // Drop/end retires feedback, advancing feedbackEpoch.
+      client.flush(() => mod.retireDropFeedback());
+      expect(highlighted).toBe(false);
+
+      // Drag #2 in the same directory (same mounted FileItem) must highlight again.
+      client.flush(() => targets.handleDragOver(over(true), inbox));
+      expect(highlighted).toBe(true);
+      expect(copyHighlighted).toBe(true);
+    } finally {
+      dispose();
+    }
   });
 });

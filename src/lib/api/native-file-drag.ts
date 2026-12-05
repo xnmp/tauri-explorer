@@ -6,7 +6,7 @@ import type { DragData } from "$lib/state/drag.svelte";
 export interface FileDragOptions { item: string[]; icon: string }
 
 /** Completion payload the host sends over the drag result channel (`native_file_drag::Completion`). */
-export interface CallbackPayload { result: "Dropped" | "Cancel"; cursorPos: { x: number; y: number } }
+export interface CallbackPayload { result: "Dropped" | "Cancel"; cursorPos: { x: number; y: number }; /** True when GTK's WebKit drag source lacked `text/uri-list` and returned authority to DOM drop (#2020). */ domFallback?: boolean }
 
 /** The host binds the source to native events before either IPC channel runs. */
 export function startFileDrag(options: FileDragOptions, onEvent: (result: CallbackPayload) => void, source: DragData | null): Promise<void> {

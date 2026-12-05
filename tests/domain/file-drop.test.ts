@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domDropPaths, domOwnsFileDrop, internalDragPaths, sameDropPathSet, validatedDropPaths, resolveNativeDragPaths, html5DragUriList, html5DragHtml, html5TransferMatchesGesture } from "$lib/domain/file-drop";
+import { domDropPaths, domOwnsFileDrop, internalDragPaths, sameDropPathSet, validatedDropPaths, resolveNativeDragPaths, html5DragUriList, html5NativeFileDragUri, html5DragHtml, html5TransferMatchesGesture } from "$lib/domain/file-drop";
 
 const data = (path: string, paths?: unknown) => ({ path, name: "a.png", kind: "file", ...(paths === undefined ? {} : { paths }) });
 const transfer = (value: string, path = "/a.png") => ({ getData: (type: string) => type.endsWith("-paths") ? value : path });
@@ -112,4 +112,11 @@ it("ordinary URI paths prove no identity; only the HTML token or Recent's URN do
   expect(html5TransferMatchesGesture(data(html5DragHtml({ sessionId: "other" })), source)).toBe(false);
   expect(html5TransferMatchesGesture(data("", "urn:tauri-explorer:drag:session"), { ...source, nativeCopyPolicy: "link" })).toBe(true);
   expect(html5TransferMatchesGesture(data(""), { ...source, sessionId: undefined })).toBe(false);
+});
+
+it("builds a single valid URN carrier for Linux native file drags (#2020)", () => {
+  const uri = html5NativeFileDragUri({ sessionId: "session-42" });
+  expect(uri).toBe("urn:tauri-explorer:file-drag:session-42");
+  expect(new URL(uri).protocol).toBe("urn:");
+  expect(html5NativeFileDragUri({})).toBe("");
 });

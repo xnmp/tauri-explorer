@@ -4,15 +4,81 @@ use gtk::{glib::SignalHandlerId, prelude::*};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
 };
 
-type Completion = Box<dyn FnOnce(drag::DragResult)>;
+#[derive(Debug)]
+pub(super) enum Outcome {
+    Completed(drag::DragResult),
+    /// WebKitGTK's drag source omitted `text/uri-list` from `context.list_targets()`,
+    /// so Wry cannot receive native `Enter`/`Drop`; return authority to DOM drop (#2020).
+    FallbackToDom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ObserveError {
+    AlreadyEnded,
+    MissingUriList,
+}
+
+impl ObserveError {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::AlreadyEnded => "HTML5 native source already ended",
+            Self::MissingUriList => "WebKitGTK drag source omitted text/uri-list",
+        }
+    }
+}
+
+type Completion = Box<dyn FnOnce(Outcome)>;
 struct Callbacks {
     bind: Option<Box<dyn FnOnce(super::NativeContext)>>,
     complete: Completion,
 }
 const CONTEXT_HISTORY: usize = 8;
+const FILE_DRAG_URI_PREFIX: &str = "urn:tauri-explorer:file-drag:";
 static NEXT_CONTEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+type StagedPaths = VecDeque<(String, Vec<PathBuf>)>;
+
+// Validated paths staged by `adopt_html5_file_drag` before `with_webview` runs
+// on the GTK main thread, so an early `drag-data-get(text/uri-list)` can export
+// verified `file://` URIs without racing Tokio→GTK dispatch (#2020).
+fn staged_store() -> &'static Mutex<StagedPaths> {
+    static STAGED: OnceLock<Mutex<StagedPaths>> = OnceLock::new();
+    STAGED.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+pub(super) fn stage_paths(session: &str, paths: Vec<PathBuf>) {
+    let mut staged = staged_store()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    staged.retain(|(id, _)| id != session);
+    staged.push_back((session.to_owned(), paths));
+    while staged.len() > CONTEXT_HISTORY {
+        staged.pop_front();
+    }
+}
+
+pub(super) fn unstage_paths(session: &str) {
+    let mut staged = staged_store()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    staged.retain(|(id, _)| id != session);
+}
+
+fn staged_paths(session: &str) -> Option<Vec<PathBuf>> {
+    let staged = staged_store()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    staged
+        .iter()
+        .rev()
+        .find(|(id, _)| id == session)
+        .map(|(_, paths)| paths.clone())
+}
+
 struct Context {
     // Keep the source context alive only during its native gesture. Retaining
     // an ended context also retains GTK's cancellation icon, which can remain
@@ -23,20 +89,22 @@ struct Context {
     token: usize,
     window: usize,
     session: Option<String>,
+    /// False only when `context.list_targets()` was non-empty and lacked `text/uri-list`.
+    has_uri_list: bool,
     ended: bool,
 }
 struct Source<T> {
     session: String,
     context: Option<usize>,
     completion: T,
-    paths: Vec<String>,
+    paths: Vec<PathBuf>,
 }
 #[derive(Default)]
 struct Lifecycle<T> {
     source: Option<Source<T>>,
 }
 impl<T> Lifecycle<T> {
-    fn adopt(&mut self, session: &str, paths: Vec<String>, completion: T) -> Option<T> {
+    fn adopt(&mut self, session: &str, paths: Vec<PathBuf>, completion: T) -> Option<T> {
         self.source
             .replace(Source {
                 session: session.into(),
@@ -83,6 +151,32 @@ impl<T> Lifecycle<T> {
             .as_ref()
             .is_some_and(|source| source.session == session && source.context.is_some())
     }
+    fn take_unbound(&mut self) -> Option<(String, T)> {
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|source| source.context.is_none())
+        {
+            self.source
+                .take()
+                .map(|source| (source.session, source.completion))
+        } else {
+            None
+        }
+    }
+}
+
+/// Only treat `text/uri-list` as missing when GTK advertised a non-empty target
+/// list without it (e.g. WebKitGTK stripping `text/uri-list` on web drags, #2020).
+fn targets_support_uri_list<'a>(targets: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut saw_any = false;
+    for target in targets {
+        saw_any = true;
+        if target == "text/uri-list" {
+            return true;
+        }
+    }
+    !saw_any
 }
 struct Tracker {
     view: gtk::glib::WeakRef<webkit2gtk::WebView>,
@@ -112,23 +206,46 @@ pub(super) fn watch(owner: &str, view: &webkit2gtk::WebView) {
             let id = context.as_ptr() as usize;
             let window = source_window(context);
             let token = NEXT_CONTEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            VIEWS.with(|views| {
-                if let Some(tracker) = views.borrow_mut().get_mut(&owner) {
-                    tracker.contexts.retain(|old| old.id != id);
-                    tracker.contexts.push_back(Context {
-                        live_context: Some(context.clone()),
-                        _window: context.source_window(),
-                        id,
-                        token,
-                        window,
-                        session: None,
-                        ended: false,
-                    });
-                    while tracker.contexts.len() > CONTEXT_HISTORY {
-                        tracker.contexts.pop_front();
-                    }
+            // Only mark missing when GTK reported a non-empty source target list
+            // that lacks `text/uri-list` (e.g. WebKitGTK dropping `text/uri-list`
+            // from web-authored drags, #2020).
+            let target_names: Vec<_> = context
+                .list_targets()
+                .into_iter()
+                .map(|atom| atom.name())
+                .collect();
+            let has_uri_list =
+                targets_support_uri_list(target_names.iter().map(|name| name.as_str()));
+            let fallback = VIEWS.with(|views| {
+                let mut views = views.borrow_mut();
+                let tracker = views.get_mut(&owner)?;
+                tracker.contexts.retain(|old| old.id != id);
+                tracker.contexts.push_back(Context {
+                    live_context: Some(context.clone()),
+                    _window: context.source_window(),
+                    id,
+                    token,
+                    window,
+                    session: None,
+                    has_uri_list,
+                    ended: false,
+                });
+                while tracker.contexts.len() > CONTEXT_HISTORY {
+                    tracker.contexts.pop_front();
+                }
+                if !has_uri_list {
+                    tracker.lifecycle.take_unbound()
+                } else {
+                    None
                 }
             });
+            if let Some((session, completion)) = fallback {
+                log::warn!(
+                    "WebKitGTK drag-begin omitted text/uri-list; falling back to DOM drop"
+                );
+                unstage_paths(&session);
+                (completion.complete)(Outcome::FallbackToDom);
+            }
         }));
     }
     {
@@ -178,24 +295,33 @@ pub(super) fn watch(owner: &str, view: &webkit2gtk::WebView) {
 fn end_context(owner: &str, context: usize, result: drag::DragResult) {
     let retired = VIEWS.with(|views| {
         views.borrow_mut().get_mut(owner).map(|tracker| {
+            let mut ended_session = None;
             let retired_context = tracker
                 .contexts
                 .iter_mut()
                 .find(|observed| observed.id == context)
                 .and_then(|observed| {
                     observed.ended = true;
+                    ended_session = observed.session.clone();
                     observed.live_context.take()
                 });
-            (tracker.lifecycle.end_context(context), retired_context)
+            (
+                tracker.lifecycle.end_context(context),
+                retired_context,
+                ended_session,
+            )
         })
     });
-    if let Some((completion, retired_context)) = retired {
+    if let Some((completion, retired_context, ended_session)) = retired {
         // Release native UI resources outside the tracker borrow. Immutable
         // session/token history and the IPC-window pin remain available for
         // delayed source correlation; receiver tokens never reuse addresses.
         drop(retired_context);
+        if let Some(session) = ended_session {
+            unstage_paths(&session);
+        }
         if let Some(completion) = completion {
-            (completion.complete)(result);
+            (completion.complete)(Outcome::Completed(result));
         }
     }
 }
@@ -209,7 +335,8 @@ fn destroy(owner: &str) {
             }
         }
         if let Some(source) = tracker.lifecycle.source.take() {
-            (source.completion.complete)(drag::DragResult::Cancel);
+            unstage_paths(&source.session);
+            (source.completion.complete)(Outcome::Completed(drag::DragResult::Cancel));
         }
     }
 }
@@ -249,6 +376,7 @@ pub(super) fn native_active(owner: &str, session: &str) -> bool {
     })
 }
 pub(super) fn finish(owner: &str, session: &str) {
+    unstage_paths(session);
     let completion = VIEWS.with(|views| {
         views
             .borrow_mut()
@@ -256,17 +384,17 @@ pub(super) fn finish(owner: &str, session: &str) {
             .and_then(|tracker| tracker.lifecycle.end_session(session))
     });
     if let Some(completion) = completion {
-        (completion.complete)(drag::DragResult::Cancel);
+        (completion.complete)(Outcome::Completed(drag::DragResult::Cancel));
     }
 }
 pub(super) fn observe(
     owner: &str,
     session: &str,
-    paths: Vec<String>,
+    paths: Vec<PathBuf>,
     view: &webkit2gtk::WebView,
     bind: impl FnOnce(super::NativeContext) + 'static,
-    complete: impl FnOnce(drag::DragResult) + 'static,
-) -> Result<(), String> {
+    complete: impl FnOnce(Outcome) + 'static,
+) -> Result<(), ObserveError> {
     watch(owner, view);
     let old = VIEWS.with(|views| {
         let mut views = views.borrow_mut();
@@ -277,7 +405,20 @@ pub(super) fn observe(
             .rev()
             .find(|context| context.session.as_deref() == Some(session));
         if known.is_some_and(|context| context.ended) {
-            return Err(String::from("HTML5 native source already ended"));
+            return Err(ObserveError::AlreadyEnded);
+        }
+        let live_missing_uri_list = known.is_none()
+            && tracker
+                .contexts
+                .iter()
+                .rev()
+                .find(|context| !context.ended)
+                .is_some_and(|context| context.session.is_none() && !context.has_uri_list);
+        if known.is_some_and(|context| !context.has_uri_list) || live_missing_uri_list {
+            log::warn!(
+                "WebKitGTK drag source omitted text/uri-list; falling back to DOM drop"
+            );
+            return Err(ObserveError::MissingUriList);
         }
         let context = known.map(|context| (context.id, context.token));
         let old = tracker.lifecycle.adopt(
@@ -298,12 +439,20 @@ pub(super) fn observe(
         Ok((old, bound))
     })?;
     if let Some(old) = old.0 {
-        (old.complete)(drag::DragResult::Cancel);
+        (old.complete)(Outcome::Completed(drag::DragResult::Cancel));
     }
     if let Some((bind, context)) = old.1 {
         bind(context);
     }
     Ok(())
+}
+
+fn valid_session_token(session: &str) -> bool {
+    !session.is_empty()
+        && session.len() <= 128
+        && session
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
 }
 
 fn source_session(html: &[u8]) -> Option<String> {
@@ -312,13 +461,36 @@ fn source_session(html: &[u8]) -> Option<String> {
     let session = tail
         .split(|ch: char| ch == '<' || ch.is_whitespace())
         .next()?;
-    (!session.is_empty()
-        && session.len() <= 128
-        && session
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
-    .then(|| session.to_owned())
+    valid_session_token(session).then(|| session.to_owned())
 }
+
+/// Extract the session ID from our Linux filesystem `text/uri-list` carrier
+/// (`urn:tauri-explorer:file-drag:<session>`, #2020). Rejects multi-URI lists
+/// or malformed payloads so arbitrary text is never mistaken for our carrier.
+fn file_drag_carrier_session(raw: &[u8]) -> Option<String> {
+    let body = raw.split(|&b| b == 0).next()?;
+    let text = std::str::from_utf8(body).ok()?;
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    let session = line.strip_prefix(FILE_DRAG_URI_PREFIX)?;
+    valid_session_token(session).then(|| session.to_owned())
+}
+
+/// Match `_NETSCAPE_URL` (`<uri>\n<title>`) carrying our internal file-drag URN.
+fn netscape_url_carrier_session(raw: &[u8]) -> Option<String> {
+    let body = raw.split(|&b| b == 0).next()?;
+    let text = std::str::from_utf8(body).ok()?;
+    let first = text.lines().next()?.trim();
+    let session = first.strip_prefix(FILE_DRAG_URI_PREFIX)?;
+    valid_session_token(session).then(|| session.to_owned())
+}
+
 /// The HTML flavour exists only to carry the session marker to this process,
 /// yet GTK offers it to every receiver. HTML-first receivers (Obsidian, rich
 /// text editors) would paste the private URN instead of importing the dropped
@@ -329,61 +501,96 @@ fn source_session(html: &[u8]) -> Option<String> {
 fn consume_source_html(html: &[u8]) -> Option<(String, &'static [u8])> {
     source_session(html).map(|session| (session, &b""[..]))
 }
+
+fn bind_context_session(owner: &str, context: usize, session: &str) {
+    let outcome = VIEWS.with(|views| {
+        views.borrow_mut().get_mut(owner).and_then(|tracker| {
+            let observed = tracker
+                .contexts
+                .iter_mut()
+                .find(|observed| observed.id == context)?;
+            observed.session = Some(session.to_owned());
+            let token = observed.token;
+            if observed.ended {
+                return tracker
+                    .lifecycle
+                    .end_session(session)
+                    .map(|completion| (None, Some((completion, Outcome::Completed(drag::DragResult::Cancel)))));
+            }
+            if !observed.has_uri_list {
+                return tracker
+                    .lifecycle
+                    .end_session(session)
+                    .map(|completion| (None, Some((completion, Outcome::FallbackToDom))));
+            }
+            tracker
+                .lifecycle
+                .bind(session, context)
+                .and_then(|callbacks| callbacks.bind.take())
+                .map(|bind| (Some((bind, token)), None))
+        })
+    });
+    if let Some((bind, complete)) = outcome {
+        if let Some((bind, token)) = bind {
+            bind(token);
+        }
+        if let Some((complete, result)) = complete {
+            unstage_paths(session);
+            (complete.complete)(result);
+        }
+    }
+}
+
 fn source_data(owner: &str, context: usize, data: &gtk::SelectionData) {
     let target = data.target().name();
     if target == "text/html" && (1..=64 * 1024).contains(&data.length()) {
         if let Some((session, exported)) = consume_source_html(&data.data()) {
             data.set(&data.target(), 8, exported);
-            let outcome = VIEWS.with(|views| {
-                views.borrow_mut().get_mut(owner).and_then(|tracker| {
-                    let observed = tracker
-                        .contexts
-                        .iter_mut()
-                        .find(|observed| observed.id == context)?;
-                    observed.session = Some(session.clone());
-                    let token = observed.token;
-                    if observed.ended {
-                        return tracker
-                            .lifecycle
-                            .end_session(&session)
-                            .map(|completion| (None, Some(completion)));
-                    }
-                    tracker
-                        .lifecycle
-                        .bind(&session, context)
-                        .and_then(|callbacks| callbacks.bind.take())
-                        .map(|bind| (Some((bind, token)), None))
-                })
-            });
-            if let Some((bind, complete)) = outcome {
-                if let Some((bind, token)) = bind {
-                    bind(token);
-                }
-                if let Some(complete) = complete {
-                    (complete.complete)(drag::DragResult::Cancel);
-                }
-            }
+            bind_context_session(owner, context, &session);
         }
     } else if target == "text/uri-list" {
-        let paths = VIEWS.with(|views| {
-            views.borrow().get(owner).and_then(|tracker| {
-                tracker
-                    .lifecycle
-                    .source
-                    .as_ref()
-                    .filter(|source| {
-                        source.context == Some(context)
-                            && tracker.contexts.iter().any(|observed| {
-                                observed.id == context
-                                    && observed.session.as_deref() == Some(source.session.as_str())
-                            })
-                    })
-                    .map(|source| source.paths.clone())
-            })
+        let carrier = (1..=64 * 1024)
+            .contains(&data.length())
+            .then(|| file_drag_carrier_session(&data.data()))
+            .flatten();
+        if let Some(session) = carrier.as_deref() {
+            bind_context_session(owner, context, session);
+        }
+        let (paths, context_ended) = VIEWS.with(|views| {
+            views
+                .borrow()
+                .get(owner)
+                .map(|tracker| {
+                    let observed = tracker
+                        .contexts
+                        .iter()
+                        .find(|observed| observed.id == context);
+                    let ended = observed.is_some_and(|observed| observed.ended);
+                    let adopted = tracker
+                        .lifecycle
+                        .source
+                        .as_ref()
+                        .filter(|source| {
+                            source.context == Some(context)
+                                && observed.is_some_and(|observed| {
+                                    observed.session.as_deref() == Some(source.session.as_str())
+                                })
+                        })
+                        .map(|source| source.paths.clone());
+                    (adopted, ended)
+                })
+                .unwrap_or((None, false))
+        });
+        let paths = paths.or_else(|| {
+            (!context_ended)
+                .then_some(carrier.as_deref())
+                .flatten()
+                .and_then(staged_paths)
         });
         if let Some(paths) = paths {
-            // WebKit sanitizes a multi-URI DOM string as one URL. The verified
-            // native source exports every original file through GTK instead.
+            // WebKitGTK 2.52 collapsed multi-URI DOM strings into one URL, and
+            // WebKitGTK 2.54.4+ omits `text/uri-list` altogether for `file://`
+            // DOM payloads (#2020). Export every verified file URI through GTK.
             let uris: Vec<String> = paths
                 .iter()
                 .filter_map(|path| {
@@ -394,14 +601,29 @@ fn source_data(owner: &str, context: usize, data: &gtk::SelectionData) {
                 .collect();
             if uris.len() == paths.len() {
                 data.set_uris(&uris.iter().map(String::as_str).collect::<Vec<_>>());
+                return;
             }
         }
+        // Never leak the internal carrier URN to external drop receivers.
+        if carrier.is_some() {
+            data.set(&data.target(), 8, &[]);
+        }
+    } else if target == "_NETSCAPE_URL"
+        && (1..=64 * 1024).contains(&data.length())
+        && netscape_url_carrier_session(&data.data()).is_some()
+    {
+        data.set(&data.target(), 8, &[]);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{consume_source_html, source_session, token_for_window, Lifecycle};
+    use super::{
+        consume_source_html, file_drag_carrier_session, netscape_url_carrier_session,
+        source_session, stage_paths, staged_paths, targets_support_uri_list, token_for_window,
+        unstage_paths, Lifecycle, CONTEXT_HISTORY,
+    };
+    use std::path::PathBuf;
     #[test]
     fn pooled_ipc_window_uses_newest_context_across_all_source_owners() {
         assert_eq!(
@@ -481,5 +703,87 @@ mod tests {
         assert_eq!(lifecycle.bind("late", 20), Some(&mut "complete-late"));
         assert!(lifecycle.native_active("late"));
         assert_eq!(lifecycle.end_session("late"), Some("complete-late"));
+    }
+    #[test]
+    fn file_drag_carrier_accepts_only_single_valid_session_urn() {
+        assert_eq!(
+            file_drag_carrier_session(b"urn:tauri-explorer:file-drag:abc-123\r\n"),
+            Some("abc-123".into())
+        );
+        assert_eq!(
+            file_drag_carrier_session(b"# comment\r\nurn:tauri-explorer:file-drag:abc-123\0trailing"),
+            Some("abc-123".into())
+        );
+        for raw in [
+            b"urn:tauri-explorer:file-drag:".as_slice(),
+            b"urn:tauri-explorer:file-drag:abc/def",
+            b"urn:tauri-explorer:drag:abc-123",
+            b"file:///tmp/a.txt",
+            b"urn:tauri-explorer:file-drag:a\r\nfile:///tmp/a.txt",
+            b"urn:tauri-explorer:file-drag:a\r\nurn:tauri-explorer:file-drag:b",
+            &[0xff],
+        ] {
+            assert_eq!(file_drag_carrier_session(raw), None);
+        }
+        assert_eq!(
+            file_drag_carrier_session(
+                format!("urn:tauri-explorer:file-drag:{}", "x".repeat(129)).as_bytes()
+            ),
+            None
+        );
+    }
+    #[test]
+    fn netscape_url_carrier_matches_internal_urn_only() {
+        assert_eq!(
+            netscape_url_carrier_session(b"urn:tauri-explorer:file-drag:sess-9\nTitle\0"),
+            Some("sess-9".into())
+        );
+        assert_eq!(
+            netscape_url_carrier_session(b"https://example.com\nExample"),
+            None
+        );
+        assert_eq!(
+            netscape_url_carrier_session(b"urn:tauri-explorer:drag:sess-9\nRecent"),
+            None
+        );
+    }
+    #[test]
+    fn targets_support_uri_list_detects_webkitgtk_stripping_without_false_positives() {
+        assert!(targets_support_uri_list([]));
+        assert!(targets_support_uri_list(["text/html", "text/uri-list"]));
+        assert!(!targets_support_uri_list([
+            "text/html",
+            "org.webkitgtk.WebKit.custom-pasteboard-data",
+        ]));
+    }
+    #[test]
+    fn take_unbound_falls_back_only_before_context_binds() {
+        let mut lifecycle = Lifecycle { source: None };
+        lifecycle.adopt("s1", vec![], "fallback-1");
+        assert_eq!(lifecycle.take_unbound(), Some(("s1".into(), "fallback-1")));
+        assert_eq!(lifecycle.take_unbound(), None);
+
+        lifecycle.adopt("s2", vec![], "bound-2");
+        lifecycle.bind("s2", 42);
+        assert_eq!(lifecycle.take_unbound(), None);
+        assert_eq!(lifecycle.end_context(42), Some("bound-2"));
+    }
+    #[test]
+    fn staged_paths_are_bounded_and_cleaned_up() {
+        let prefix = "test-stage-bound-";
+        for idx in 0..(CONTEXT_HISTORY + 3) {
+            stage_paths(
+                &format!("{prefix}{idx}"),
+                vec![PathBuf::from(format!("/tmp/{idx}.txt"))],
+            );
+        }
+        assert_eq!(staged_paths(&format!("{prefix}0")), None);
+        let newest = format!("{prefix}{}", CONTEXT_HISTORY + 2);
+        assert_eq!(
+            staged_paths(&newest),
+            Some(vec![PathBuf::from(format!("/tmp/{}.txt", CONTEXT_HISTORY + 2))])
+        );
+        unstage_paths(&newest);
+        assert_eq!(staged_paths(&newest), None);
     }
 }

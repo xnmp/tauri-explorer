@@ -502,14 +502,10 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let items = match fs_ops::plan_paste(&sources, &dest, mode) {
-            Ok(items) => items,
-            Err(e) => return cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
-        };
         // The runner is a spawned task, so its callback into this pane
         // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();
-        crate::ui::dialogs::run_transfer(pane, items, mode, dest, window, cx);
+        crate::ui::dialogs::run_transfer(pane, sources, mode, dest, window, cx);
     }
 
     /// Called by the transfer runner when it finishes.
@@ -526,20 +522,6 @@ impl PaneView {
             errors,
             ..
         } = outcome;
-        // A cut clipboard keeps only what is still at its old path, so a
-        // second paste never acts on sources that already moved.
-        if !moved_sources.is_empty() {
-            let clip = &mut cx.global_mut::<AppState>().clipboard;
-            if let Some(c) = clip
-                .as_mut()
-                .filter(|c| c.mode == fs_ops::TransferMode::Move)
-            {
-                c.paths.retain(|p| !moved_sources.contains(p));
-                if c.paths.is_empty() {
-                    *clip = None;
-                }
-            }
-        }
         if dest == native(self.state.path()) {
             self.pending_select = created.iter().map(|p| wire::to_wire(p)).collect();
             self.refresh(cx);

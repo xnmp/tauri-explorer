@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::model::fs_ops::TransferMode;
 use explorer_gpui::model::pane::PaneState;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
@@ -512,6 +513,52 @@ fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut Tes
         "notes"
     );
     assert!(cx.read(|cx| AppState::get(cx).clipboard.is_none()));
+}
+
+#[gpui_kit::test]
+fn overlapping_transfers_run_one_at_a_time(cx: &mut TestAppContext) {
+    // Two pastes into one folder, both conflicting on notes.txt. The second
+    // must wait and plan against what the first leaves, so the user's
+    // answers always describe the folder as it is.
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("notes.txt"), "old").unwrap();
+    fs::write(fx.root.join("beta/notes.txt"), "B's only copy").unwrap();
+    let start = |cx: &mut TestAppContext, source: PathBuf, mode| {
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane().clone());
+        let dest = alpha.clone();
+        cx.update_window(fx.handle, |_, w, cx| {
+            pane.update(cx, |p, cx| p.transfer(vec![source], dest, mode, w, cx))
+        })
+        .unwrap();
+    };
+    start(cx, fx.root.join("notes.txt"), TransferMode::Copy);
+    settle(cx, &fx);
+    start(cx, fx.root.join("beta/notes.txt"), TransferMode::Move);
+    settle(cx, &fx);
+    assert_eq!(fs::read_to_string(alpha.join("notes.txt")).unwrap(), "old");
+
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes",
+        "the first paste replaced the old file"
+    );
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "the second paste now asks about the first one's result"
+    );
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("beta/notes.txt")).unwrap(),
+        "B's only copy"
+    );
 }
 
 #[gpui_kit::test]

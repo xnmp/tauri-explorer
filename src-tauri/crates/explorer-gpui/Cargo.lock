@@ -1796,6 +1796,7 @@ dependencies = [
  "explorer-core",
  "futures",
  "gpui-kit",
+ "libc",
  "notify 8.2.2",
  "opener",
  "same-file",

@@ -27,6 +27,8 @@ pub struct AppState {
     pub watcher: Rc<dyn DirWatcher>,
     /// Opens a file with its default application; tests record instead.
     pub launcher: Launcher,
+    /// Held by the running paste/move; the next one waits for it.
+    pub transfers: Rc<futures::lock::Mutex<()>>,
 }
 
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -50,6 +52,7 @@ impl AppState {
             clipboard: None,
             watcher: Rc::new(NotifyWatcher),
             launcher: system_launcher(),
+            transfers: Rc::new(futures::lock::Mutex::new(())),
         }
     }
 

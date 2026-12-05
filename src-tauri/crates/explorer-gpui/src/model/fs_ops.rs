@@ -49,8 +49,58 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether two paths resolve to the same file or folder, following symlinks.
+/// On Unix this stats rather than opens, so a named pipe cannot block it.
+#[cfg(unix)]
+fn same_resolved(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
 fn same_resolved(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
+}
+
+/// Renames `from` to `to`, failing with `AlreadyExists` instead of replacing
+/// an entry at `to`. Linux makes this atomic (`renameat2`); elsewhere, and on
+/// filesystems without `RENAME_NOREPLACE`, it checks first, which leaves a
+/// window of a few instructions against other processes. Transfers inside
+/// the app run one at a time (`ui::dialogs::run_transfer`).
+fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| {
+            CString::new(p.as_os_str().as_bytes())
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))
+        };
+        let (f, t) = (c(from)?, c(to)?);
+        // SAFETY: both pointers are valid NUL-terminated strings for the call.
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                f.as_ptr(),
+                libc::AT_FDCWD,
+                t.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOSYS)) {
+            return Err(e);
+        }
+    }
+    if exists_no_follow(to) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
 }
 
 /// `path` with its parent resolved but its own final component kept, so a
@@ -99,11 +149,24 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "Cannot rename the root".to_string())?;
     let target = parent.join(new_name);
     // On a case-insensitive volume "a.txt" -> "A.txt" names the entry being
-    // renamed; anywhere else an existing target is a different file.
-    if exists_no_follow(&target) && !same_entry(path, &target) {
+    // renamed. Anywhere else an existing target is another entry, even a
+    // hard link to the same file.
+    let case_variant = path.file_name().is_some_and(|old| {
+        let old = wire::name_to_wire(old);
+        old != new_name && old.to_lowercase() == new_name.to_lowercase()
+    });
+    if exists_no_follow(&target) && !(case_variant && same_entry(path, &target)) {
         return Err(already_exists(&target));
     }
-    fs::rename(path, &target).map_err(|e| io_message(&e))?;
+    let renamed = if case_variant {
+        fs::rename(path, &target)
+    } else {
+        rename_noreplace(path, &target)
+    };
+    renamed.map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => already_exists(&target),
+        _ => io_message(&e),
+    })?;
     Ok(target)
 }
 
@@ -202,8 +265,15 @@ pub fn plan_paste(
     Ok(items)
 }
 
-/// Performs one planned item; returns the created path, or `None` when
-/// skipped. The plan may be stale (the dialog was open, the clipboard is old,
+/// A performed item: the created path, and what could not be finished after
+/// the item itself succeeded (an old copy or a moved source left behind).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Executed {
+    pub target: PathBuf,
+    pub warning: Option<String>,
+}
+
+/// Performs one planned item, or returns `None` when it is skipped. The plan may be stale (the dialog was open, the clipboard is old,
 /// another item of the same paste ran first), so everything is checked again
 /// here: a missing source, or a target that is the source or contains it,
 /// is refused before anything is touched; a target that appeared since
@@ -213,14 +283,14 @@ pub fn execute(
     item: &PasteItem,
     mode: TransferMode,
     resolution: Resolution,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<Executed>, String> {
     if item.conflict && resolution == Resolution::Skip {
         return Ok(None);
     }
     let (source, target) = (&item.source, &item.target);
     fs::symlink_metadata(source).map_err(|e| io_message(&e))?;
     if !exists_no_follow(target) {
-        return transfer_new(source, target, mode).map(Some);
+        return transfer_new(source, target, mode);
     }
     if !item.conflict {
         return Err(already_exists(target));
@@ -233,8 +303,11 @@ pub fn execute(
     }
     let target_dir = fs::symlink_metadata(target).is_ok_and(|m| m.is_dir());
     if target_dir {
-        if let (Some(src), Ok(dst)) = (locate(source), fs::canonicalize(target)) {
-            if src.starts_with(&dst) {
+        if let Ok(dst) = fs::canonicalize(target) {
+            // Where the source sits, and (for a symlink) what it points at:
+            // replacing either container would delete what is being pasted.
+            let inside = |p: Option<PathBuf>| p.is_some_and(|p| p.starts_with(&dst));
+            if inside(locate(source)) || inside(fs::canonicalize(source).ok()) {
                 return Err(format!(
                     "Cannot replace a folder that contains the item being pasted: {}",
                     target.display()
@@ -242,13 +315,16 @@ pub fn execute(
             }
         }
     }
-    replace(source, target, mode).map(Some)
+    replace(source, target, mode)
 }
 
-/// Copies or moves into a target that does not exist. A target that appears
-/// between the check and the write is not overwritten, except for a move's
-/// rename, whose window is the few instructions between check and syscall.
-fn transfer_new(source: &Path, target: &Path, mode: TransferMode) -> Result<PathBuf, String> {
+/// Copies or moves into a target that does not exist, never replacing an
+/// entry that appears there meanwhile.
+fn transfer_new(
+    source: &Path,
+    target: &Path,
+    mode: TransferMode,
+) -> Result<Option<Executed>, String> {
     let fresh_copy = |source: &Path| {
         copy_tree(source, target).map_err(|e| {
             if e.kind() == io::ErrorKind::AlreadyExists {
@@ -261,91 +337,122 @@ fn transfer_new(source: &Path, target: &Path, mode: TransferMode) -> Result<Path
             }
         })
     };
+    let mut warning = None;
     match mode {
         TransferMode::Copy => fresh_copy(source)?,
-        TransferMode::Move => {
-            if exists_no_follow(target) {
-                return Err(already_exists(target));
+        TransferMode::Move => match rename_noreplace(source, target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(already_exists(target))
             }
-            match fs::rename(source, target) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                    fresh_copy(source)?;
-                    delete_permanently(std::slice::from_ref(&source.to_path_buf()))?;
-                }
-                Err(e) => return Err(io_message(&e)),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                fresh_copy(source)?;
+                warning = remove_moved_source(source, target);
             }
-        }
+            Err(e) => return Err(io_message(&e)),
+        },
     }
-    Ok(target.to_path_buf())
+    Ok(Some(Executed {
+        target: target.to_path_buf(),
+        warning,
+    }))
+}
+
+/// After a cross-device move has copied `source` to `target`, removes the
+/// source. The move has succeeded either way; a failure is a warning.
+fn remove_moved_source(source: &Path, target: &Path) -> Option<String> {
+    remove_any(source).err().map(|e| {
+        format!(
+            "Moved to {}, but some of the original is left at {}: {}",
+            target.display(),
+            source.display(),
+            io_message(&e)
+        )
+    })
 }
 
 /// Replaces an existing `target`: stage the incoming entry beside it, move
 /// the old one aside, swap the staged one in, then delete the old one. Each
-/// failing step undoes the ones before it.
-fn replace(source: &Path, target: &Path, mode: TransferMode) -> Result<PathBuf, String> {
+/// failing step undoes the ones before it, and says so if undoing fails.
+fn replace(source: &Path, target: &Path, mode: TransferMode) -> Result<Option<Executed>, String> {
     let staged = temp_sibling(target, "incoming");
     let mut moved_by_rename = false;
-    match mode {
-        TransferMode::Copy => copy_tree(source, &staged).map_err(|e| {
+    let copy_staged = || {
+        copy_tree(source, &staged).map_err(|e| {
             let _ = remove_any(&staged);
             io_message(&e)
-        })?,
-        TransferMode::Move => match fs::rename(source, &staged) {
+        })
+    };
+    match mode {
+        TransferMode::Copy => copy_staged()?,
+        TransferMode::Move => match rename_noreplace(source, &staged) {
             Ok(()) => moved_by_rename = true,
-            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_tree(source, &staged)
-                .map_err(|e| {
-                    let _ = remove_any(&staged);
-                    io_message(&e)
-                })?,
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_staged()?,
             Err(e) => return Err(io_message(&e)),
         },
     }
-    let unstage = |staged: &Path| {
-        if moved_by_rename {
-            let _ = fs::rename(staged, source);
+    // Puts the source back (or drops the staged copy) after a failed swap.
+    let unstage = |error: String| -> String {
+        let undo = if moved_by_rename {
+            fs::rename(&staged, source)
         } else {
-            let _ = remove_any(staged);
+            remove_any(&staged)
+        };
+        match undo {
+            Ok(()) => error,
+            Err(e) if moved_by_rename => format!(
+                "{error}; the item being moved is at {} ({})",
+                staged.display(),
+                io_message(&e)
+            ),
+            Err(_) => error,
         }
     };
     let backup = temp_sibling(target, "replaced");
-    if let Err(e) = fs::rename(target, &backup) {
-        unstage(&staged);
-        return Err(io_message(&e));
+    if let Err(e) = rename_noreplace(target, &backup) {
+        return Err(unstage(io_message(&e)));
     }
-    if let Err(e) = fs::rename(&staged, target) {
-        let _ = fs::rename(&backup, target);
-        unstage(&staged);
-        return Err(io_message(&e));
+    if let Err(e) = rename_noreplace(&staged, target) {
+        let mut error = io_message(&e);
+        if let Err(e) = rename_noreplace(&backup, target) {
+            error = format!(
+                "{error}; the original is at {} ({})",
+                backup.display(),
+                io_message(&e)
+            );
+        }
+        return Err(unstage(error));
     }
-    if mode == TransferMode::Move && !moved_by_rename {
-        delete_permanently(std::slice::from_ref(&source.to_path_buf()))?;
-    }
-    remove_any(&backup).map_err(|e| {
-        format!(
+    let mut warnings = Vec::new();
+    if let Err(e) = remove_any(&backup) {
+        warnings.push(format!(
             "Replaced {}, but the old copy is left at {}: {}",
             target.display(),
             backup.display(),
             io_message(&e)
-        )
-    })?;
-    Ok(target.to_path_buf())
+        ));
+    }
+    if mode == TransferMode::Move && !moved_by_rename {
+        warnings.extend(remove_moved_source(source, target));
+    }
+    Ok(Some(Executed {
+        target: target.to_path_buf(),
+        warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
+    }))
 }
 
-/// A hidden, unused sibling name for staging a replace.
+/// A hidden, unused name beside `target` for staging a replace. It does not
+/// embed the target's name, so it stays short for any name.
 fn temp_sibling(target: &Path, role: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = target.parent().unwrap_or(Path::new("."));
     loop {
-        let mut name = std::ffi::OsString::from(".");
-        name.push(target.file_name().unwrap_or_default());
-        name.push(format!(
-            ".{role}-{}-{}",
+        let candidate = parent.join(format!(
+            ".explorer-{role}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let candidate = parent.join(name);
         if !exists_no_follow(&candidate) {
             return candidate;
         }
@@ -383,8 +490,14 @@ pub fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
         }
         fs::set_permissions(target, meta.permissions())?;
         Ok(())
-    } else {
+    } else if meta.is_file() {
         copy_file_new(source, target)
+    } else {
+        // Pipes, sockets and devices: opening one can block forever.
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("Cannot copy a special file: {}", source.display()),
+        ))
     }
 }
 
@@ -671,6 +784,123 @@ mod tests {
             assert_eq!(names(dst.path()), ["sub"]);
         }
         assert!(!new.exists(), "the move removed the source");
+    }
+
+    // ── Second review (verifier) findings ───────────────────────────────
+
+    /// Runs `f` on a thread and fails the test if it does not finish in 3 s.
+    fn within_3s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(3))
+            .expect("operation hung")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_refuses_a_symlink_source_that_points_inside_the_target() {
+        let d = tmp();
+        let y = tmp();
+        let proj = create_dir(d.path(), "proj").unwrap();
+        let inner = create_dir(&proj, "inner").unwrap();
+        fs::write(inner.join("precious"), b"p").unwrap();
+        std::os::unix::fs::symlink(&inner, y.path().join("proj")).unwrap();
+        let source = y.path().join("proj");
+        for mode in [TransferMode::Copy, TransferMode::Move] {
+            let items = plan_paste(std::slice::from_ref(&source), d.path(), mode).unwrap();
+            assert!(items[0].conflict);
+            assert!(execute(&items[0], mode, Resolution::Replace).is_err());
+            assert_eq!(fs::read(inner.join("precious")).unwrap(), b"p");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn named_pipes_are_refused_instead_of_hanging() {
+        let d = tmp();
+        let dst = tmp();
+        let fifo = d.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if !made.is_ok_and(|s| s.success()) {
+            return; // no mkfifo on this host
+        }
+        // A pipe as the source.
+        let items =
+            plan_paste(std::slice::from_ref(&fifo), dst.path(), TransferMode::Copy).unwrap();
+        let item = items[0].clone();
+        assert!(
+            within_3s(move || execute(&item, TransferMode::Copy, Resolution::Replace)).is_err()
+        );
+        assert!(!dst.path().join("pipe").exists());
+        // A pipe as the target being replaced.
+        fs::write(d.path().join("f"), b"x").unwrap();
+        let target_pipe = dst.path().join("f");
+        std::process::Command::new("mkfifo")
+            .arg(&target_pipe)
+            .status()
+            .unwrap();
+        let items = plan_paste(&[d.path().join("f")], dst.path(), TransferMode::Copy).unwrap();
+        let item = items[0].clone();
+        within_3s(move || execute(&item, TransferMode::Copy, Resolution::Replace)).unwrap();
+        assert_eq!(fs::read(dst.path().join("f")).unwrap(), b"x");
+    }
+
+    #[test]
+    fn replace_works_for_names_near_the_length_limit() {
+        let src = tmp();
+        let dst = tmp();
+        let name = format!("{}.txt", "n".repeat(240));
+        fs::write(src.path().join(&name), b"new").unwrap();
+        fs::write(dst.path().join(&name), b"old").unwrap();
+        let items = plan_paste(&[src.path().join(&name)], dst.path(), TransferMode::Copy).unwrap();
+        execute(&items[0], TransferMode::Copy, Resolution::Replace).unwrap();
+        assert_eq!(fs::read(dst.path().join(&name)).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rename_onto_a_hard_link_of_the_same_file_is_refused() {
+        let d = tmp();
+        fs::write(d.path().join("a.txt"), b"x").unwrap();
+        fs::hard_link(d.path().join("a.txt"), d.path().join("b.txt")).unwrap();
+        assert_eq!(
+            rename(&d.path().join("a.txt"), "b.txt").unwrap_err(),
+            already_exists(&d.path().join("b.txt"))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cross_device_move_that_cannot_remove_its_source_still_completes_and_says_so() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dst = tmp();
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dev = |p: &Path| fs::metadata(p).unwrap().dev();
+        if dev(other.path()) == dev(dst.path()) {
+            return; // needs two filesystems
+        }
+        let pkg = create_dir(other.path(), "pkg").unwrap();
+        fs::write(pkg.join("a"), b"a").unwrap();
+        let ro = create_dir(&pkg, "ro").unwrap();
+        fs::write(ro.join("b"), b"b").unwrap();
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::remove_file(ro.join("b")).is_ok() {
+            return; // running as root: permissions do not bite
+        }
+        let old = create_dir(dst.path(), "pkg").unwrap();
+        fs::write(old.join("old"), vec![0u8; 1024]).unwrap();
+        let items = plan_paste(std::slice::from_ref(&pkg), dst.path(), TransferMode::Move).unwrap();
+        let done = execute(&items[0], TransferMode::Move, Resolution::Replace)
+            .expect("the replace itself succeeded")
+            .expect("not skipped");
+        assert!(done.warning.is_some(), "the leftover source is reported");
+        assert_eq!(names(&dst.path().join("pkg")), ["a", "ro"]);
+        assert_eq!(names(dst.path()), ["pkg"], "no hidden leftovers");
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[cfg(unix)]

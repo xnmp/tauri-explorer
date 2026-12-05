@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::model::fs_ops::{PasteItem, Resolution, TransferMode};
+use crate::model::fs_ops::{Executed, PasteItem, Resolution, TransferMode};
 
 /// The user's answer to a conflict prompt. Dismissing the dialog in any way
 /// (Esc, the close button, the backdrop) is `Cancel`.
@@ -99,16 +99,17 @@ impl TransferRun {
     }
 
     /// Records the result of the pending `Execute` and advances.
-    pub fn record(&mut self, result: Result<Option<PathBuf>, String>) {
+    pub fn record(&mut self, result: Result<Option<Executed>, String>) {
         let Some(item) = self.items.get(self.next) else {
             return;
         };
         match result {
-            Ok(Some(created)) => {
+            Ok(Some(done)) => {
                 if self.mode == TransferMode::Move {
                     self.outcome.moved_sources.push(item.source.clone());
                 }
-                self.outcome.created.push(created);
+                self.outcome.created.push(done.target);
+                self.outcome.errors.extend(done.warning);
             }
             Ok(None) => {}
             Err(e) => self.outcome.errors.push(e),
@@ -153,7 +154,10 @@ mod tests {
                 } else if res == Resolution::Skip {
                     Ok(None)
                 } else {
-                    Ok(Some(item.target.clone()))
+                    Ok(Some(Executed {
+                        target: item.target.clone(),
+                        warning: None,
+                    }))
                 }),
             }
         }

@@ -14,7 +14,9 @@ use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
 use crate::domain::paths;
 use crate::model::fs_ops::{self, PasteItem, Resolution, TransferMode};
 use crate::model::transfer::{Answer, Step, TransferRun};
+use crate::ui::app_state::AppState;
 use crate::ui::pane::PaneView;
+use crate::ui::pane::{PaneEvent, ToastKind};
 
 /// Title, body lines and confirm label for the delete dialog.
 pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec<String>, String) {
@@ -105,20 +107,44 @@ pub fn confirm_delete(
     });
 }
 
-/// Runs a planned transfer: each item executes off the UI thread, each
-/// conflict asks Replace / Skip / Replace All / Skip All / Cancel, and the
-/// outcome goes back to the pane. Driven by `model::transfer::TransferRun`.
+/// Runs a transfer: plans it, executes each item off the UI thread, asks
+/// Replace / Skip / Replace All / Skip All / Cancel per conflict, trims a Cut
+/// clipboard to the items still unmoved, and reports back to the pane.
+/// Driven by `model::transfer::TransferRun`.
+///
+/// Transfers run one at a time, across all windows: each waits for the
+/// previous one and plans only when its turn comes, so its conflicts and
+/// Replace answers describe the folder as it is then, not as another
+/// transfer is about to leave it.
 pub fn run_transfer(
     pane: WeakEntity<PaneView>,
-    items: Vec<PasteItem>,
+    sources: Vec<PathBuf>,
     mode: TransferMode,
     dest: PathBuf,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let turn = AppState::get(cx).transfers.clone();
     window
         .spawn(cx, async move |cx| {
-            let mut run = TransferRun::new(items, mode);
+            let _turn = turn.lock().await;
+            let plan = {
+                let (sources, dest) = (sources.clone(), dest.clone());
+                cx.background_executor()
+                    .spawn(async move { fs_ops::plan_paste(&sources, &dest, mode) })
+                    .await
+            };
+            let mut run = match plan {
+                Ok(items) => TransferRun::new(items, mode),
+                Err(e) => {
+                    cx.update(|_, cx| {
+                        pane.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, e)))
+                            .ok();
+                    })
+                    .ok();
+                    return;
+                }
+            };
             loop {
                 match run.step() {
                     Step::Done => break,
@@ -143,6 +169,9 @@ pub fn run_transfer(
                 }
             }
             let outcome = run.finish();
+            // The window may be gone; the clipboard is app-wide.
+            cx.update(|_, cx| trim_cut_clipboard(&outcome.moved_sources, cx))
+                .ok();
             cx.update(|_, cx| {
                 pane.update(cx, |p, cx| p.finish_transfer(outcome, &dest, mode, cx))
                     .ok();
@@ -150,6 +179,21 @@ pub fn run_transfer(
             .ok();
         })
         .detach();
+}
+
+/// A Cut clipboard keeps only what is still at its old path, so a second
+/// paste never acts on sources that already moved.
+fn trim_cut_clipboard(moved: &[PathBuf], cx: &mut App) {
+    if moved.is_empty() {
+        return;
+    }
+    let clip = &mut cx.global_mut::<AppState>().clipboard;
+    if let Some(c) = clip.as_mut().filter(|c| c.mode == TransferMode::Move) {
+        c.paths.retain(|p| !moved.contains(p));
+        if c.paths.is_empty() {
+            *clip = None;
+        }
+    }
 }
 
 /// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every

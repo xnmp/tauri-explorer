@@ -66,7 +66,7 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 97 unit + 29 headless UI tests
+cargo test                                   # 102 unit + 30 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -84,12 +84,26 @@ conflict dialog was open, or the clipboard is old). The checks:
 - Replace copies or moves the new entry into a hidden sibling first, then
   swaps it in. A failure leaves the old entry in place.
 
-Item work runs off the UI thread. Dismissing the conflict dialog in any way
-counts as Cancel, and a Cut clipboard keeps only the items that did not move.
+Transfers run one at a time, across all windows. Each one plans only
+when its turn comes, and its items run off the UI thread. Moves and the
+Replace swap rename with `RENAME_NOREPLACE` on Linux. Elsewhere they
+check first, which leaves a window of a few instructions against other
+processes. Pipes, sockets and devices are refused rather than opened.
+Dismissing the conflict dialog in any way counts as Cancel. A Cut
+clipboard keeps only the items that did not move. A cross-device move that
+cannot remove its source reports this as a warning.
 
-Known limitation: `domain/paths.rs` handles only Unix path spelling (`/`
-separators and a `/` root), so the address bar and Up are not
-Windows-ready.
+Known limitations:
+
+- `domain/paths.rs` handles only Unix path spelling (`/` separators and a
+  `/` root), so the address bar and Up are not Windows-ready.
+- If the app quits during a Replace, hidden `.explorer-incoming-*` or
+  `.explorer-replaced-*` entries can be left in the destination. Nothing
+  recovers them yet.
+- A transfer's result toast goes to the pane that started it. If that pane
+  closes first, errors are not shown. The clipboard is still trimmed.
+- A cross-device move of a folder that contains a mount point copies and
+  then removes the mounted contents.
 
 GPUI facts that cost time:
 

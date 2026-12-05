@@ -32,3 +32,32 @@ The conflict dialog needs this rule too. gpui-component dialogs close on
 Esc, the backdrop or the X button through `on_cancel`, not through the
 footer buttons. Route that path to Cancel, or the transfer silently stops
 and a Cut clipboard is never trimmed.
+
+## Second review: concurrency, pipes and partial moves
+
+Moving item execution off the UI thread made transfers run concurrently.
+An independent verifier then showed one transfer's Replace deleting
+another transfer's freshly moved file. Both transfers reported success.
+
+Rules:
+
+- Run transfers one at a time, app-wide. In `AppState`,
+  `transfers: futures::lock::Mutex` is held for a whole run, including
+  its conflict prompts.
+- Plan a transfer only once its turn comes. A plan made earlier describes
+  a folder that another transfer may be about to change.
+- Rename with "no replace": `renameat2(RENAME_NOREPLACE)` on Linux. Plain
+  `fs::rename` silently replaces its target.
+- Never open what you only need to identify. `same_file::is_same_file`
+  opens both paths, which blocks forever on a FIFO, so on Unix compare with
+  stat (dev and inode). `copy_tree` refuses anything that is not a file, a
+  folder or a symlink.
+- A step that can fail after the user-visible operation succeeded (removing
+  the source of a cross-device move, or deleting the replaced copy) is a
+  warning on a successful item, not an error. An error keeps the item in a
+  Cut clipboard, so a retried paste would Replace the good copy with the
+  half-deleted leftover.
+- Staging names must not embed the user's file name, or long names
+  overflow the 255-byte name limit.
+- Hard links share an inode, so identity alone doesn't make a rename a
+  case change. Also require that the names differ only by case.

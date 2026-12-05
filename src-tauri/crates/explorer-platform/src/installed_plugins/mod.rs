@@ -36,7 +36,10 @@ use std::{
 /// The shell's event channel to its windows. The Tauri app implements it over
 /// its `AppHandle`; brokers, the install queue and job bridges emit through it.
 pub trait PluginHost: Send + Sync {
-    /// Emit `event` with a JSON `payload` to every window.
+    /// Emit `event` with a JSON `payload` to every window. A host must refuse
+    /// an event name its windows cannot receive (Tauri accepts only
+    /// alphanumerics, `-`, `/`, `:` and `_`): a plugin chooses the names of
+    /// its `event` notifications, and the refusal becomes its RPC error.
     fn emit(&self, event: &str, payload: Value) -> Result<(), String>;
     /// Report that a reloadable config file was rewritten
     /// (`config-file-changed`).

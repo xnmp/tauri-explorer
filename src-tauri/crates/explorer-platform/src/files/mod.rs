@@ -3,10 +3,6 @@
 //! admission shares. The Tauri crate re-exports each module at its old
 //! `crate::files::<name>` path; shells call these directly.
 
-// The Unix file-identity and handle-relative directory modules compile and
-// run their unit tests on macOS, but only Linux production paths call some of
-// them until a macOS adapter is connected (#772). Their dead-code allowance is
-// scoped to these modules so macOS still reports dead code elsewhere (#870).
 pub mod admission;
 pub mod batch;
 #[cfg(unix)]
@@ -14,6 +10,10 @@ pub mod contained_removal;
 pub mod drives;
 pub mod entry_version;
 pub mod external_apps;
+// The Unix file-identity and handle-relative directory modules compile and
+// run their unit tests on macOS, but only Linux production paths call some of
+// them until a macOS adapter is connected (#772). Their dead-code allowance is
+// scoped to these modules so macOS still reports dead code elsewhere (#870).
 #[cfg(any(unix, windows, test))]
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code, unused_imports))]
 pub mod file_identity;

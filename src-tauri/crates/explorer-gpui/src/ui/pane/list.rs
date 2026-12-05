@@ -5,6 +5,7 @@
 //! then flows it in full, and Less returns it to the card (#1360, #1365).
 //! Layout, stages and keyboard moves are `domain::list_flow`.
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::peek::{CardGripDrag, CaretGeometry, Grip};
@@ -608,6 +609,34 @@ impl PaneView {
                 )
             })
             .collect::<Vec<_>>();
+        // `.list-card-scroll`'s mask: an edge with content scrolled past it
+        // fades out. GPUI has no alpha mask, so the pane's surface fades in
+        // over the content instead (the surface is opaque).
+        let (fade_top, fade_bottom) = list_flow::card_fades(content, visible, top);
+        let surface = tk.c(|t| t.card.over(t.background));
+        let fade = |edge: &str, bottom: bool| {
+            div()
+                .id(SharedString::from(format!(
+                    "list-card-fade-{edge}-{}",
+                    card.path
+                )))
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(tk.px(list_flow::CARD_FADE))
+                .when(bottom, |d| d.bottom_0())
+                .when(!bottom, |d| d.top_0())
+                .bg(linear_gradient(
+                    if bottom { 180. } else { 0. },
+                    linear_color_stop(surface.opacity(0.), 0.),
+                    linear_color_stop(surface, 1.),
+                ))
+                .test_support()
+        };
+        let fades = [
+            fade_top.then(|| fade("top", false)),
+            fade_bottom.then(|| fade("bottom", true)),
+        ];
         let path = card.path.clone();
         let body = div()
             .id(SharedString::from(format!("list-card-{}", card.path)))
@@ -632,7 +661,8 @@ impl PaneView {
                 }
             }))
             .children(guides)
-            .children(rows);
+            .children(rows)
+            .children(fades.into_iter().flatten());
         // A press in the card between rows is not the list's background.
         let body = self.claim_press(body, cx);
         self.drop_into(body, card.path.clone(), cx)

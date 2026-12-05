@@ -233,6 +233,19 @@ pub enum Resolution {
     Skip,
 }
 
+/// The dragged `sources` a drop on folder `dest` acts on
+/// (`dropIntoDirectory` for folder and Miller-background drops): a folder
+/// cannot go into itself or below itself, so it is left out silently and the
+/// rest of the drop goes ahead. An item already in `dest` stays in:
+/// `plan_paste` copies it beside itself or, for a move, does nothing.
+pub fn drop_sources(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
+    sources
+        .iter()
+        .filter(|source| !dest.starts_with(source))
+        .cloned()
+        .collect()
+}
+
 /// Plans a paste into `dest`. Copying an entry into its own directory takes
 /// a " - Copy" name instead of conflicting; moving into the same directory
 /// is a no-op and is dropped. A folder can never be pasted into itself, even
@@ -568,6 +581,27 @@ fn mode_unsupported(_: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_skip_only_folders_dropped_into_themselves_or_below() {
+        let p = |s: &str| PathBuf::from(s);
+        let sources = [p("/w/a"), p("/w/a/b/f.txt"), p("/w/notes.txt"), p("/w/ab")];
+        // Onto /w/a/b: /w/a would go below itself; /w/a/b/f.txt is already
+        // there (kept: copies duplicate it); /w/ab only shares a prefix.
+        assert_eq!(
+            drop_sources(&sources, Path::new("/w/a/b")),
+            [p("/w/a/b/f.txt"), p("/w/notes.txt"), p("/w/ab")]
+        );
+        assert_eq!(
+            drop_sources(&sources[..1], Path::new("/w/a")),
+            Vec::<PathBuf>::new()
+        );
+        assert_eq!(drop_sources(&[], Path::new("/w")), Vec::<PathBuf>::new());
+        assert_eq!(
+            drop_sources(&sources[2..3], Path::new("/w")),
+            [p("/w/notes.txt")]
+        );
+    }
 
     thread_local! {
         /// Makes every mode change on this thread fail with this errno.

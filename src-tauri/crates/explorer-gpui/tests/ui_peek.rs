@@ -233,6 +233,81 @@ fn a_caret_opens_a_folder_in_place_indented_under_it(cx: &mut TestAppContext) {
     assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&fx.root));
 }
 
+/// Drops onto a folder follow the WebView's `dropIntoDirectory` (folder and
+/// Miller-background kinds): an item dropped into the folder it already
+/// lives in is copied beside itself with the copy modifier and left alone
+/// without it; a folder dropped into itself or its own descendant is skipped
+/// silently while the rest of the drop goes ahead.
+#[gpui_kit::test]
+fn drops_into_an_items_own_folder_or_below_itself_follow_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    let toasts = record_toasts(cx, &fx);
+    let copy_modifier = if cfg!(target_os = "macos") {
+        gpui_kit::Modifiers::alt()
+    } else {
+        gpui_kit::Modifiers::control()
+    };
+    let one = id("entry", &alpha.join("one.txt"));
+    let alpha_row = id("entry", &alpha);
+    // A plain drop of a peeked file on its own folder changes nothing.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.drag_to(one.clone(), alpha_row.clone(), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(alpha.join("one.txt").is_file());
+    assert!(!alpha.join("one - Copy.txt").exists());
+    // With the copy modifier it is duplicated beside itself.
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(copy_modifier);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.drag_to(one.clone(), alpha_row.clone(), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("one - Copy.txt"))
+            .ok()
+            .as_deref(),
+        Some("1"),
+        "a copy-drop into the item's own folder duplicates it"
+    );
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    // alpha and notes.txt dragged onto alpha/inner: alpha cannot go inside
+    // itself and is skipped; notes.txt still moves.
+    click(cx, &fx, id("entry", &alpha));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_with_modifiers(
+            id("entry", &fx.root.join("notes.txt")),
+            gpui_kit::Modifiers::control(),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx).len(), 2, "{:?}", selected(cx, &fx));
+    let inner = id("entry", &alpha.join("inner"));
+    let notes = id("entry", &fx.root.join("notes.txt"));
+    cx.update_window(fx.handle, |_, w, cx| w.drag_to(notes, inner, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        alpha.join("inner/notes.txt").is_file(),
+        "the rest of the drop moves"
+    );
+    assert!(alpha.join("inner/deep.txt").is_file() && alpha.join("one.txt").is_file());
+    assert!(!alpha.join("inner/alpha").exists());
+    assert!(
+        toasts.borrow().iter().all(|(k, _)| *k != ToastKind::Error),
+        "skipped silently: {:?}",
+        toasts.borrow()
+    );
+}
+
 #[gpui_kit::test]
 fn nested_peeks_are_remembered_and_empty_folders_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -395,6 +470,45 @@ fn list_cards_scroll_under_their_folder_and_more_spills_then_less_returns(cx: &m
     assert!(find(cx, &fx, id("list-card", &big)).is_some());
 }
 
+/// A card edge with rows scrolled past it fades out over 28px
+/// (`.list-card-scroll`'s mask, `cardFades`); an edge at the content's end
+/// does not.
+#[gpui_kit::test]
+fn list_card_edges_fade_only_where_rows_are_scrolled_past(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    let card = bounds(cx, &fx, id("list-card", &big));
+    let bottom = bounds(cx, &fx, id("list-card-fade-bottom", &big));
+    assert!(
+        near(bottom.bottom(), card.bottom(), 0.5),
+        "{bottom:?} {card:?}"
+    );
+    assert!(near(bottom.size.height, px(28.), 0.5), "{bottom:?}");
+    assert!(near(bottom.size.width, card.size.width, 0.5), "{bottom:?}");
+    // It covers the last visible row's lower part.
+    let sixth = bounds(cx, &fx, id("entry", &big.join("f05.txt")));
+    assert!(
+        bottom.top() < sixth.bottom() && bottom.top() >= sixth.top(),
+        "{bottom:?} {sixth:?}"
+    );
+    assert!(find(cx, &fx, id("list-card-fade-top", &big)).is_none());
+    // Walking to the last row scrolls the card to its end: the top fades,
+    // the bottom does not.
+    click(cx, &fx, id("entry", &big.join("f00.txt")));
+    keys(cx, &fx, "down down down down down down down down down");
+    assert_eq!(selected(cx, &fx), ["big/f09.txt"]);
+    let top = bounds(cx, &fx, id("list-card-fade-top", &big));
+    assert!(near(top.top(), card.top(), 0.5), "{top:?} {card:?}");
+    assert!(find(cx, &fx, id("list-card-fade-bottom", &big)).is_none());
+    // A card that fits has no fade.
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    assert!(find(cx, &fx, id("list-card", &alpha)).is_some());
+    assert!(find(cx, &fx, id("list-card-fade-bottom", &alpha)).is_none());
+}
+
 #[gpui_kit::test]
 fn list_arrows_walk_into_a_card_and_stop_at_the_column_end(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -453,6 +567,38 @@ fn tiles_show_an_open_folder_in_a_panel_below_its_tile(cx: &mut TestAppContext) 
     assert!(at.starts_with("alpha/"), "{at}");
     // Nested folders do not peek in Tiles.
     assert!(find(cx, &fx, id("caret", &alpha.join("inner"))).is_none());
+}
+
+/// The open folder's tile and its panel read as one tab-and-page contour
+/// (#1241, spec §9.3): the outline runs from the tile's top edge down round
+/// the panel, and goes with the panel.
+#[gpui_kit::test]
+fn an_open_tiles_folder_joins_its_panel_in_one_outline(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    let tile = bounds(cx, &fx, id("entry", &alpha));
+    let panel = bounds(cx, &fx, id("tile-panel", &alpha));
+    let outline = bounds(cx, &fx, id("tile-outline", &alpha));
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 1.0;
+    assert!(near(outline.top(), tile.top()), "{outline:?} {tile:?}");
+    assert!(
+        near(outline.bottom(), panel.bottom()),
+        "{outline:?} {panel:?}"
+    );
+    assert!(
+        near(outline.left(), panel.left()) && near(outline.right(), panel.right()),
+        "{outline:?} {panel:?}"
+    );
+    // The tab is the tile's own column, inside the contour's span.
+    let centre = tile.center().x;
+    assert!(
+        centre > outline.left() && centre < outline.right(),
+        "{tile:?} {outline:?}"
+    );
+    click(cx, &fx, id("caret", &alpha));
+    assert!(find(cx, &fx, id("tile-outline", &alpha)).is_none());
 }
 
 #[gpui_kit::test]

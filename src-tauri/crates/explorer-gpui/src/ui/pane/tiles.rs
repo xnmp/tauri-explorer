@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView};
+use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, SELECTION_BAR};
 use super::{TILE_GAP, TILE_ICON, TILE_MIN_WIDTH, TILE_NAME_BLOCK, TILE_PAD_Y};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
+use crate::domain::tile_outline::{self, Outline, Seg};
 use crate::domain::tile_panels::{
     self, Arrow, BandSide, EntryLocation, PanelSource, TileInput, TileKey, TileModel,
     PANEL_PAD_NEAR, STACKED_LABEL_HEIGHT,
@@ -200,6 +201,11 @@ impl PaneView {
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
         let open = self.state.is_expanded(&texts.path);
+        // An open folder's tile is its panel's tab (spec §9.3).
+        let tab = self
+            .tile_model_sides()
+            .and_then(|sides| sides.get(&texts.path))
+            .copied();
         let label: AnyElement = if editing {
             self.edit_input
                 .as_ref()
@@ -226,7 +232,18 @@ impl PaneView {
                 .items_center()
                 .pt(tk.px(TILE_PAD_Y))
                 .gap(tk.px(4.))
+                // `.tile-item`: the selected edge is an underline, with the
+                // bottom corners nearly square; a tab is square and open on
+                // its panel's side, with no underline there.
+                .border_l(px(0.))
+                .border_b(px(SELECTION_BAR))
                 .rounded(px(8.))
+                .when(selected, |d| d.rounded_b(px(2.)))
+                .map(|d| match tab {
+                    Some(BandSide::Above) => d.rounded_t(px(0.)),
+                    Some(_) => d.rounded_b(px(0.)).border_color(transparent_black()),
+                    None => d,
+                })
                 .relative()
                 .child(div().opacity(texts.ghost().icon_opacity).child(entry_icon(
                     tk,
@@ -382,16 +399,32 @@ impl PaneView {
                 continue;
             }
             let row_y = GRID_TOP + g0 + geometry.row_top;
-            // Tabs first, so tiles and panels paint over them.
+            // Outlines and tabs first, so tiles and panels paint over them.
             for b in &geometry.boxes {
+                if let Some(outline) =
+                    tile_outline::attached_outline(b, &model.metrics, geometry.row_top)
+                {
+                    // Emphasized while its tile or a tile in its panel is
+                    // hovered (#503: immediate).
+                    let hot = self
+                        .peek
+                        .hovered
+                        .as_deref()
+                        .is_some_and(|h| crate::domain::paths::is_within(h, &b.path));
+                    children.push(outline_element(
+                        &b.path,
+                        outline,
+                        b.x0,
+                        b.width,
+                        GRID_TOP + g0,
+                        hot,
+                        tk,
+                    ));
+                    continue;
+                }
+                // A stacked panel's tab (its ribbon is not ported).
                 let (x0, x1) = tile_panels::tab_x(b.col, &model.metrics);
-                let (y0, y1) = match b.side {
-                    BandSide::Above => {
-                        (GRID_TOP + g0 + b.top + b.height - 1.0, row_y + TILE_HEIGHT)
-                    }
-                    BandSide::Below => (row_y, GRID_TOP + g0 + b.top + 1.0),
-                    BandSide::Stacked => (row_y, row_y + TILE_HEIGHT),
-                };
+                let (y0, y1) = (row_y, row_y + TILE_HEIGHT);
                 children.push(
                     div()
                         .absolute()
@@ -515,9 +548,13 @@ impl PaneView {
             .w(tk.px(b.width))
             .h(tk.px(b.height))
             .rounded(px(tile_panels::R_PANEL))
-            .bg(tk.c(|t| t.pressed))
-            .border_1()
-            .border_color(tk.c(|t| t.surface_stroke))
+            // An attached panel's surface is its outline's (painted under
+            // the row); a stacked one draws its own box.
+            .when(!tile_outline::is_outlined(b), |d| {
+                d.bg(tk.c(|t| t.pressed))
+                    .border_1()
+                    .border_color(tk.c(|t| t.surface_stroke))
+            })
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 let scale = Tokens::get(cx).scale;
@@ -632,3 +669,92 @@ impl PaneView {
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::Sizable as _;
+
+/// The tab-and-page outline of an attached panel (#1241, spec §9.3,
+/// `TilePanelOutlines.svelte`): the contour's fill, a hairline, and an
+/// accent that is solid round the tab and fades into the hairline down the
+/// panel. Quiet at 78% unless its folder's tile is hovered. Decorative: it
+/// takes no input. The wrapper spans the contour, for tests.
+fn outline_element(
+    path: &str,
+    outline: Outline,
+    x0: f32,
+    width: f32,
+    group_top: f32,
+    hot: bool,
+    tk: &Tokens,
+) -> AnyElement {
+    let (top, bottom) = (outline.top, outline.bottom);
+    let scale = tk.scale;
+    let fill = tk.c(|t| t.pressed);
+    let hair = tk.c(|t| t.surface_stroke);
+    let accent = tk.c(|t| t.accent);
+    let opacity = if hot { 1.0 } else { 0.78 };
+    div()
+        .id(SharedString::from(format!("tile-outline-{path}")))
+        .test_support()
+        .absolute()
+        .left(tk.px(GRID_X + x0))
+        .top(tk.px(group_top + top))
+        .w(tk.px(width))
+        .h(tk.px(bottom - top))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    // Contour coordinates are group-local; the wrapper sits
+                    // at (x0, top) of them.
+                    let at = |(x, y): (f32, f32)| {
+                        bounds.origin + point(px((x - x0) * scale), px((y - top) * scale))
+                    };
+                    let build = |mut builder: PathBuilder| {
+                        for seg in &outline.path {
+                            match *seg {
+                                Seg::Move(x, y) => builder.move_to(at((x, y))),
+                                Seg::Line(x, y) => builder.line_to(at((x, y))),
+                                Seg::Arc { r, sweep, to } => builder.arc_to(
+                                    point(px(r * scale), px(r * scale)),
+                                    px(0.),
+                                    false,
+                                    sweep,
+                                    at(to),
+                                ),
+                                Seg::Close => builder.close(),
+                            }
+                        }
+                        builder.build().ok()
+                    };
+                    if let Some(p) = build(PathBuilder::fill()) {
+                        window.paint_path(p, fill.opacity(opacity));
+                    }
+                    if let Some(p) = build(PathBuilder::stroke(px(scale))) {
+                        window.paint_path(p, hair.opacity(opacity));
+                    }
+                    // The accent's gradient runs over the stroke's bounds
+                    // (the contour plus half the line): solid up to the
+                    // panel edge the tab leaves, clear `fade` into it.
+                    let half = 0.75;
+                    let span = (bottom - top + 2.0 * half).max(1.0);
+                    let below = outline.accent_clear_at > outline.accent_solid_to;
+                    let from_far = |y: f32| {
+                        if below {
+                            (y - top + half) / span
+                        } else {
+                            (bottom + half - y) / span
+                        }
+                    };
+                    let solid = accent.opacity(opacity);
+                    let gradient = linear_gradient(
+                        if below { 180. } else { 0. },
+                        linear_color_stop(solid, from_far(outline.accent_solid_to)),
+                        linear_color_stop(solid.opacity(0.), from_far(outline.accent_clear_at)),
+                    );
+                    if let Some(p) = build(PathBuilder::stroke(px(1.5 * scale))) {
+                        window.paint_path(p, gradient);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}

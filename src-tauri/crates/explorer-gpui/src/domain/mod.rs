@@ -29,6 +29,7 @@ pub mod status;
 pub mod tab_reorder;
 pub mod tab_strip;
 pub mod theme;
+pub mod tile_outline;
 pub mod tile_panels;
 pub mod titlebar;
 pub mod trash_label;

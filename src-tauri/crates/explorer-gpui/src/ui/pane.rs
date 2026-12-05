@@ -2047,11 +2047,7 @@ impl PaneView {
         })
         .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
             let dest = native(&target);
-            let sources: Vec<PathBuf> =
-                d.0.iter()
-                    .filter(|p| **p != dest && p.parent() != Some(dest.as_path()))
-                    .cloned()
-                    .collect();
+            let sources = fs_ops::drop_sources(&d.0, &dest);
             cx.stop_propagation();
             if !sources.is_empty() {
                 this.transfer(sources, dest, drop_mode(w), w, cx);

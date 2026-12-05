@@ -69,7 +69,7 @@ L:1270-command-palette-late-registrations	lesson	1270: command palette misses co
 L:1275-tiles-motion-test-clock	lesson	Tiles motion sampling must use controlled time	rAF-throttled animation probe flaky	flaky,animation,webkit,height samples	N/A-INFRA	-	-	folder-peek
 L:1281-merge-base-jump-filter-reload-race	lesson	1281: a debounced path-filter reload retired the merge-base jump	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	FEATURE-NOT-PORTED	-	git-graph
 L:1292-spring-peek-hit-test-readiness	lesson	Spring peek state is earlier than hit-test readiness	Synthetic drag test raced opening motion	flaky,spring peek,hit test,list	N/A-INFRA	-	-	folder-peek
-L:1294-tiles-peek-tab-and-tile-size	lesson	#1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	FEATURE-NOT-PORTED	-	folder-peek
+L:1294-tiles-peek-tab-and-tile-size	lesson	#1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1298-caretless-dblclick-toast	lesson	#1298 — caret-less Folder Peek refuses folder double-click	Single predicate for click toggle and refused dblclick	double click,peek flicker,toast	RULE	HONOURED-TESTED	-	folder-peek
 L:1299-preview-source-pixels	lesson	Preview pixel metadata must describe the source (#1299)	Rendition naturalWidth reported instead of source dims	pixels wrong,large image,metadata	RULE	HONOURED-TESTED	-	preview
 L:1304-tiles-tab-solid-selection	lesson	#1304: keep tile text over solid backgrounds	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
@@ -744,7 +744,7 @@ C:7aec0e7fe	commit	fix: remove bounding boxes from List folder peeks (#1311) (#1
 C:5ce57099c	commit	fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313)	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-UNTESTED	-	keybindings
 C:924a928e7	commit	fix: restore tab peeks and reduce repeated double-click advice (#1312)	tab peeks and double-click advice	tab peek,advice	RULE	HONOURED-TESTED	-	folder-peek
 C:186ea0486	commit	fix: solid selected tint on an open Tiles folder so axe can measure it (#1304) (#1305)	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
-C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296)	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	FEATURE-NOT-PORTED	-	folder-peek
+C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296)	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek
 C:8926fb8a6	commit	fix: route post-dragend native drops to their captured target (#1283) (#1287)	post-dragend native drop to captured target	drop,dragend,native,webview	N/A-WEBVIEW	-	-	dnd
 C:afe5cc888	commit	fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286)	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	FEATURE-NOT-PORTED	-	git-graph
 C:af653188c	commit	fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282)	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
@@ -1093,7 +1093,7 @@ C:4a5e80e01	commit	fix(windows): image viewer folder navigation + larger taskbar
 C:b76e26494	commit	fix(windows): suppress console-window flash from spawned CLI processes	process_ext no-window creation flag	console flash, spawn, git, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:11ce212e4	commit	fix(windows): manual hide failed due to mixed path separators	normalize separators when keying manual-hide set	manual hide, separators, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:51b75c1af	commit	fix(windows dnd): separator-agnostic path equality for no-op drops	samePath normalizes separators in drop guards	drag drop, same folder, separators, conflict dialog	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-C:0bd82f8a3	commit	fix(windows dnd): no-op same-folder drops + re-enable cross-window drag	drop onto own folder or itself is no-op	drop, same folder, no-op, conflict dialog	RULE	HONOURED-UNTESTED	-	dnd
+C:0bd82f8a3	commit	fix(windows dnd): no-op same-folder drops + re-enable cross-window drag	drop onto own folder or itself is no-op	drop, same folder, no-op, conflict dialog	RULE	HONOURED-TESTED	-	dnd
 C:db45aab5e	commit	fix(windows): drive in-app DnD via mouse pointer-drag (not HTML5/OLE)	pointer-event drag replaces HTML5 DnD	drag drop, pointer drag, OLE, windows	N/A-WEBVIEW	-	-	dnd
 C:6bc212268	commit	fix(windows): use HTML5 DnD for in-app drag-and-drop	choose HTML5 DnD on Windows	HTML5 DnD, windows, drag	N/A-WEBVIEW	-	-	dnd
 C:03cea04e8	commit	fix(windows): resolve deferred Windows issues + marquee zoom offset	batch of Windows path/clipboard/zoom fixes	windows, UNC, clipboard, marquee, zoom	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths

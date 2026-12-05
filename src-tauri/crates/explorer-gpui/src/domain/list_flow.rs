@@ -17,6 +17,9 @@ pub const PADDING_X: f32 = 8.0;
 pub const PADDING_Y: f32 = 6.0;
 /// A compact card's default rows and the cap on remembered heights.
 pub const CARD_DEFAULT_ROWS: usize = 6;
+/// `LIST_CARD_FADE`: a card edge with content scrolled past it fades out
+/// over this many pixels.
+pub const CARD_FADE: f32 = 28.0;
 pub const CARD_ROWS_CAP: usize = 500;
 /// Slots an open folder needs left in its column to open in place (#1365).
 pub const SPRING_CARD_FIT: usize = 3;

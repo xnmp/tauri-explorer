@@ -24,104 +24,20 @@ use std::sync::Arc;
 
 use tauri::ipc::Channel;
 
+#[allow(unused_imports)]
+use explorer_platform::git_graph_ops::*;
+pub use explorer_platform::git_graph_ops::{GitUndoAction, HeadMoveOperation};
+
 use crate::error::AppError;
-use crate::process_ext::{output_cancellable, NoConsole};
+use crate::process_ext::NoConsole;
 use crate::task_registry::TaskRegistry;
 
 static GIT_NETWORK_OPERATIONS: TaskRegistry = TaskRegistry::new();
-const NETWORK_CANCELLED: &str = "git network operation cancelled";
-const REMOTE_DELETE_CANCELLED: &str =
-    "git network operation cancelled; remote branch may already have been deleted";
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitNetworkPhaseEvent {
     task_id: u64,
     cancellable: bool,
-}
-
-/// A successful graph mutation's immutable inverse + expected post-state.
-///
-/// `git_undo` treats every captured field as a precondition. The frontend
-/// stores these values only for the current session; it never manufactures
-/// them from display state.
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum GitUndoAction {
-    BranchDelete {
-        name: String,
-        target: String,
-    },
-    TagDelete {
-        name: String,
-        target: String,
-    },
-    BranchRename {
-        old_name: String,
-        new_name: String,
-        target: String,
-    },
-    HeadMove {
-        operation: HeadMoveOperation,
-        branch: Option<String>,
-        before_oid: String,
-        after_oid: String,
-    },
-}
-
-#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HeadMoveOperation {
-    Merge,
-    Pull,
-}
-
-/// Reject a ref/name/oid that would be parsed by git as an option (leading
-/// `-`) or is empty. Prevents an argument like `--force` from being smuggled in
-/// as a "branch name". Not a shell-injection guard (we never invoke a shell),
-/// purely git-argument hygiene.
-fn validate_arg(kind: &str, value: &str) -> Result<(), AppError> {
-    let v = value.trim();
-    if v.is_empty() {
-        return Err(AppError::Other(format!("{kind} must not be empty")));
-    }
-    if v.starts_with('-') {
-        return Err(AppError::Other(format!("invalid {kind}: {v}")));
-    }
-    Ok(())
-}
-
-/// Run `git <args>` in `repo_path`, mapping a non-zero exit to the trimmed
-/// stderr (so the frontend can toast git's own message).
-fn run_git(repo_path: &str, args: &[&str]) -> Result<(), AppError> {
-    run_git_with_env(repo_path, args, &[])
-}
-
-/// Like `run_git` but with extra environment variables. Used to set
-/// `GIT_EDITOR=true` for `rebase --continue`, so git never blocks waiting on
-/// an interactive editor in a headless/desktop context.
-fn run_git_with_env(repo_path: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<(), AppError> {
-    let dir = crate::git_common::repo_dir(repo_path)?;
-    if !dir.is_dir() {
-        return Err(AppError::NotFound(repo_path.to_string()));
-    }
-    let mut cmd = Command::new("git");
-    cmd.no_console().args(args).current_dir(dir);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let output = cmd.output().map_err(AppError::from)?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let msg = if stderr.is_empty() {
-        format!("git {} failed", args.first().copied().unwrap_or_default())
-    } else {
-        stderr
-    };
-    Err(AppError::Other(msg))
 }
 
 /// `spawn_blocking` wrapper so a sync `git` invocation never blocks the async
@@ -133,55 +49,6 @@ async fn run_git_async(repo_path: String, args: Vec<String>) -> Result<(), AppEr
     })
     .await
     .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
-}
-
-fn run_git_network_sync(
-    repo_path: &str,
-    args: &[&str],
-    cancelled: &AtomicBool,
-    program: &str,
-) -> Result<(), AppError> {
-    run_git_network_sync_after_output(
-        repo_path,
-        args,
-        cancelled,
-        program,
-        NETWORK_CANCELLED,
-        || {},
-    )
-}
-
-fn run_git_network_sync_after_output<F>(
-    repo_path: &str,
-    args: &[&str],
-    cancelled: &AtomicBool,
-    program: &str,
-    cancel_message: &'static str,
-    after_output: F,
-) -> Result<(), AppError>
-where
-    F: FnOnce(),
-{
-    let dir = crate::git_common::repo_dir(repo_path)?;
-    if !dir.is_dir() {
-        return Err(AppError::NotFound(repo_path.to_string()));
-    }
-    let mut command = Command::new(program);
-    command.no_console().args(args).current_dir(dir);
-    let output = output_cancellable(&mut command, cancelled, cancel_message)?;
-    after_output();
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(AppError::Other(cancel_message.into()));
-    }
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(AppError::Other(if stderr.is_empty() {
-        format!("git {} failed", args.first().copied().unwrap_or_default())
-    } else {
-        stderr
-    }))
 }
 
 async fn run_git_network_task<T, F>(task_id: u64, work: F) -> Result<T, AppError>
@@ -231,73 +98,6 @@ async fn run_git_network(
     .await
 }
 
-/// Match `git fetch --all`'s configured-remote eligibility while allowing the
-/// eligible remotes to be fetched in separate atomic transactions (ADR 0006).
-fn fetch_all_eligible_remotes(repo_path: &str) -> Result<Vec<String>, AppError> {
-    let repo = crate::git_common::open_repo_at(repo_path)?;
-    let remotes = repo.remotes().map_err(crate::git_common::to_app_err)?;
-    let config = repo.config().map_err(crate::git_common::to_app_err)?;
-    let config_bool = |key: &str| match config.get_bool(key) {
-        Ok(value) => Ok(value),
-        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
-        Err(error) => Err(crate::git_common::to_app_err(error)),
-    };
-
-    let mut eligible = Vec::with_capacity(remotes.len());
-    for name in remotes.iter() {
-        let name = name
-            .map_err(crate::git_common::to_app_err)?
-            .ok_or_else(|| AppError::Other("git remote name is not valid UTF-8".into()))?;
-        let skip_fetch_all = config_bool(&format!("remote.{name}.skipFetchAll"))?;
-        let skip_default_update = config_bool(&format!("remote.{name}.skipDefaultUpdate"))?;
-        if !skip_fetch_all && !skip_default_update {
-            eligible.push(name.to_owned());
-        }
-    }
-    Ok(eligible)
-}
-
-fn fetch_all_remotes_sync_with_hook<F>(
-    repo_path: &str,
-    cancelled: &AtomicBool,
-    mut after_remote: F,
-) -> Result<(), AppError>
-where
-    F: FnMut(&str, &AtomicBool),
-{
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(AppError::Other(NETWORK_CANCELLED.into()));
-    }
-
-    let mut failures = Vec::new();
-    for remote in fetch_all_eligible_remotes(repo_path)? {
-        let result = run_git_network_sync(
-            repo_path,
-            &["fetch", "--prune", "--atomic", &remote],
-            cancelled,
-            "git",
-        );
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other(NETWORK_CANCELLED.into()));
-        }
-        match result {
-            Ok(()) => after_remote(&remote, cancelled),
-            Err(error) => failures.push(format!("{remote}: {error}")),
-        }
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other(NETWORK_CANCELLED.into()));
-        }
-    }
-
-    if !failures.is_empty() {
-        return Err(AppError::Other(format!(
-            "git fetch failed for one or more remotes:\n{}",
-            failures.join("\n")
-        )));
-    }
-    Ok(())
-}
-
 async fn run_fetch_all_remotes(repo_path: String, task_id: u64) -> Result<(), AppError> {
     run_git_network_task(task_id, move |cancelled| {
         fetch_all_remotes_sync_with_hook(&repo_path, &cancelled, |_, _| {})
@@ -322,202 +122,6 @@ async fn run_git_env_async(
         let env_refs: Vec<(&str, &str)> =
             envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         run_git_with_env(&repo_path, &refs, &env_refs)
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
-}
-
-fn ref_target(repo_path: &str, ref_name: &str, label: &str) -> Result<String, AppError> {
-    let repo = crate::git_common::open_repo_at(repo_path)?;
-    let reference = repo
-        .find_reference(ref_name)
-        .map_err(|_| AppError::Other(format!("{label} does not exist")))?;
-    let object = reference
-        .peel(git2::ObjectType::Commit)
-        .map_err(crate::git_common::to_app_err)?;
-    Ok(object.id().to_string())
-}
-
-fn raw_ref_target(repo_path: &str, ref_name: &str, label: &str) -> Result<String, AppError> {
-    let repo = crate::git_common::open_repo_at(repo_path)?;
-    let reference = repo
-        .find_reference(ref_name)
-        .map_err(|_| AppError::Other(format!("{label} does not exist")))?;
-    reference
-        .target()
-        .map(|oid| oid.to_string())
-        .ok_or_else(|| AppError::Other(format!("{label} has no direct target")))
-}
-
-fn head_snapshot(repo_path: &str) -> Result<(String, Option<String>), AppError> {
-    let repo = crate::git_common::open_repo_at(repo_path)?;
-    let head = repo.head().map_err(crate::git_common::to_app_err)?;
-    let oid = head
-        .target()
-        .ok_or_else(|| AppError::Other("HEAD has no target commit".into()))?;
-    let branch = if head.is_branch() {
-        head.shorthand().ok().map(str::to_owned)
-    } else {
-        None
-    };
-    Ok((oid.to_string(), branch))
-}
-
-fn working_tree_is_clean(repo_path: &str) -> Result<bool, AppError> {
-    let status = Command::new("git")
-        .no_console()
-        .args(["status", "--porcelain", "--untracked-files=normal"])
-        .current_dir(crate::git_common::repo_dir(repo_path)?)
-        .output()
-        .map_err(AppError::from)?;
-    if !status.status.success() {
-        return Err(AppError::Other("could not inspect working tree".into()));
-    }
-    Ok(status.stdout.is_empty())
-}
-
-fn working_tree_matches_commit(repo_path: &str, oid: &str) -> Result<bool, AppError> {
-    let diff = Command::new("git")
-        .no_console()
-        .args(["diff", "--quiet", oid, "--"])
-        .current_dir(crate::git_common::repo_dir(repo_path)?)
-        .status()
-        .map_err(AppError::from)?;
-    if !matches!(diff.code(), Some(0 | 1)) {
-        return Err(AppError::Other("could not compare working tree".into()));
-    }
-    let untracked = Command::new("git")
-        .no_console()
-        .args(["ls-files", "--others", "--exclude-standard"])
-        .current_dir(crate::git_common::repo_dir(repo_path)?)
-        .output()
-        .map_err(AppError::from)?;
-    if !untracked.status.success() {
-        return Err(AppError::Other(
-            "could not inspect untracked working-tree files".into(),
-        ));
-    }
-    Ok(diff.success() && untracked.stdout.is_empty())
-}
-
-fn update_ref_cas(
-    repo_path: &str,
-    ref_name: &str,
-    new_oid: &str,
-    expected_old_oid: &str,
-) -> Result<(), AppError> {
-    run_git(
-        repo_path,
-        &["update-ref", ref_name, new_oid, expected_old_oid],
-    )
-}
-
-fn undo_head_move(
-    repo_path: &str,
-    branch: Option<&str>,
-    before_oid: &str,
-    after_oid: &str,
-    after_ref_move: impl FnOnce(),
-) -> Result<(), AppError> {
-    let (actual_oid, actual_branch) = head_snapshot(repo_path)?;
-    if actual_oid != after_oid || actual_branch.as_deref() != branch {
-        return Err(AppError::Other(
-            "HEAD moved since the operation; undo is no longer safe".into(),
-        ));
-    }
-    if !working_tree_is_clean(repo_path)? {
-        return Err(AppError::Other(
-            "working tree is not clean; undo was refused".into(),
-        ));
-    }
-
-    // Move the checked-out ref with an expected-old compare-and-swap. A
-    // concurrent commit between the snapshot and this point makes update-ref
-    // fail instead of rewinding that commit.
-    let head_ref = match branch {
-        Some(name) => {
-            validate_arg("branch name", name)?;
-            format!("refs/heads/{name}")
-        }
-        None => "HEAD".to_string(),
-    };
-    update_ref_cas(repo_path, &head_ref, before_oid, after_oid).map_err(|_| {
-        AppError::Other("HEAD moved since the safety check; undo was refused".into())
-    })?;
-    after_ref_move();
-
-    // Catch worktree changes that landed while the ref CAS ran. HEAD now
-    // names `before_oid`, so compare the index/worktree directly with the
-    // captured post-operation tree instead of `git status`. Every exit after
-    // the CAS first tries an expected-old rollback, including inspection
-    // errors, so a failed undo cannot leave HEAD partially rewound.
-    match working_tree_matches_commit(repo_path, after_oid) {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = update_ref_cas(repo_path, &head_ref, after_oid, before_oid);
-            return Err(AppError::Other(
-                "working tree changed during undo; undo was refused".into(),
-            ));
-        }
-        Err(error) => {
-            let rollback = update_ref_cas(repo_path, &head_ref, after_oid, before_oid);
-            return match rollback {
-                Ok(()) => Err(AppError::Other(format!(
-                    "could not verify the working tree; undo was rolled back: {error}"
-                ))),
-                Err(rollback_error) => Err(AppError::Other(format!(
-                    "could not verify the working tree and the ref changed concurrently: {error}; {rollback_error}"
-                ))),
-            };
-        }
-    }
-
-    // Two-tree read-tree is the worktree/index counterpart to the ref CAS: it
-    // transitions only paths matching the old tree and refuses to overwrite
-    // a racing local edit. It does not move HEAD.
-    if let Err(error) = run_git(repo_path, &["read-tree", "-u", "-m", after_oid, before_oid]) {
-        let rollback = update_ref_cas(repo_path, &head_ref, after_oid, before_oid);
-        return match rollback {
-            Ok(()) => Err(AppError::Other(format!(
-                "working tree changed during undo; undo was rolled back: {error}"
-            ))),
-            Err(rollback_error) => Err(AppError::Other(format!(
-                "undo could not update the worktree and the ref changed concurrently: {error}; {rollback_error}"
-            ))),
-        };
-    }
-    let (final_oid, final_branch) = head_snapshot(repo_path)?;
-    if final_oid != before_oid || final_branch.as_deref() != branch {
-        return Err(AppError::Other(
-            "HEAD changed concurrently while finishing undo".into(),
-        ));
-    }
-    Ok(())
-}
-
-async fn run_head_move(
-    repo_path: String,
-    operation: HeadMoveOperation,
-    args: Vec<String>,
-) -> Result<Option<GitUndoAction>, AppError> {
-    tokio::task::spawn_blocking(move || {
-        let (before_oid, branch) = head_snapshot(&repo_path)?;
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_git(&repo_path, &refs)?;
-        let (after_oid, after_branch) = head_snapshot(&repo_path)?;
-        if branch != after_branch {
-            return Err(AppError::Other(
-                "git operation unexpectedly changed the checked-out branch".into(),
-            ));
-        }
-        Ok(
-            (before_oid != after_oid).then_some(GitUndoAction::HeadMove {
-                operation,
-                branch,
-                before_oid,
-                after_oid,
-            }),
-        )
     })
     .await
     .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
@@ -584,8 +188,9 @@ where
 /// Checkout a branch (attached HEAD) or a commit OID (detached HEAD).
 #[tauri::command]
 pub async fn git_checkout(repo_path: String, target: String) -> Result<(), AppError> {
-    validate_arg("target", &target)?;
-    run_git_async(repo_path, vec!["checkout".into(), target]).await
+    tokio::task::spawn_blocking(move || checkout(&repo_path, &target))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Create a branch `name` at `oid`. When `checkout` is true, switch to it.
@@ -596,36 +201,33 @@ pub async fn git_create_branch(
     oid: String,
     checkout: bool,
 ) -> Result<(), AppError> {
-    validate_arg("branch name", &name)?;
-    validate_arg("commit", &oid)?;
-    let args = if checkout {
-        vec!["checkout".into(), "-b".into(), name, oid]
-    } else {
-        vec!["branch".into(), name, oid]
-    };
-    run_git_async(repo_path, args).await
+    tokio::task::spawn_blocking(move || create_branch(&repo_path, &name, &oid, checkout))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Create a lightweight tag `name` at `oid`.
 #[tauri::command]
 pub async fn git_create_tag(repo_path: String, name: String, oid: String) -> Result<(), AppError> {
-    validate_arg("tag name", &name)?;
-    validate_arg("commit", &oid)?;
-    run_git_async(repo_path, vec!["tag".into(), name, oid]).await
+    tokio::task::spawn_blocking(move || create_tag(&repo_path, &name, &oid))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Cherry-pick `oid` onto the current branch.
 #[tauri::command]
 pub async fn git_cherry_pick(repo_path: String, oid: String) -> Result<(), AppError> {
-    validate_arg("commit", &oid)?;
-    run_git_async(repo_path, vec!["cherry-pick".into(), oid]).await
+    tokio::task::spawn_blocking(move || cherry_pick(&repo_path, &oid))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Revert `oid` on the current branch (no editor).
 #[tauri::command]
 pub async fn git_revert(repo_path: String, oid: String) -> Result<(), AppError> {
-    validate_arg("commit", &oid)?;
-    run_git_async(repo_path, vec!["revert".into(), "--no-edit".into(), oid]).await
+    tokio::task::spawn_blocking(move || revert(&repo_path, &oid))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Merge `target` (branch or OID) into the current branch (no editor).
@@ -634,47 +236,42 @@ pub async fn git_merge(
     repo_path: String,
     target: String,
 ) -> Result<Option<GitUndoAction>, AppError> {
-    validate_arg("target", &target)?;
-    run_head_move(
-        repo_path,
-        HeadMoveOperation::Merge,
-        vec!["merge".into(), "--no-edit".into(), target],
-    )
-    .await
+    tokio::task::spawn_blocking(move || merge(&repo_path, &target))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Rebase the current branch onto `oid`.
 #[tauri::command]
 pub async fn git_rebase(repo_path: String, oid: String) -> Result<(), AppError> {
-    validate_arg("commit", &oid)?;
-    run_git_async(repo_path, vec!["rebase".into(), oid]).await
+    tokio::task::spawn_blocking(move || rebase(&repo_path, &oid))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Apply a named stash without dropping it from the stash list.
 #[tauri::command]
 pub async fn git_stash_apply(repo_path: String, stash: String) -> Result<(), AppError> {
-    validate_arg("stash", &stash)?;
-    run_git_async(repo_path, vec!["stash".into(), "apply".into(), stash]).await
+    tokio::task::spawn_blocking(move || stash_apply(&repo_path, &stash))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Apply a named stash and remove it only after a successful apply.
 #[tauri::command]
 pub async fn git_stash_pop(repo_path: String, stash: String) -> Result<(), AppError> {
-    validate_arg("stash", &stash)?;
-    run_git_async(repo_path, vec!["stash".into(), "pop".into(), stash]).await
+    tokio::task::spawn_blocking(move || stash_pop(&repo_path, &stash))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Reset the current branch to `oid`. `mode` is `soft` | `mixed` | `hard`.
 #[tauri::command]
 pub async fn git_reset(repo_path: String, oid: String, mode: String) -> Result<(), AppError> {
-    validate_arg("commit", &oid)?;
-    let flag = match mode.as_str() {
-        "soft" => "--soft",
-        "mixed" => "--mixed",
-        "hard" => "--hard",
-        other => return Err(AppError::Other(format!("invalid reset mode: {other}"))),
-    };
-    run_git_async(repo_path, vec!["reset".into(), flag.into(), oid]).await
+    let mode = ResetMode::parse(&mode)?;
+    tokio::task::spawn_blocking(move || reset(&repo_path, &oid, mode))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 // ----- In-progress operation abort / continue (#294) ----- //
@@ -758,25 +355,9 @@ pub async fn git_branch_behind_upstream(
     repo_path: String,
     name: String,
 ) -> Result<Option<usize>, AppError> {
-    validate_arg("branch name", &name)?;
-    tokio::task::spawn_blocking(move || {
-        let repo = crate::git_common::open_repo_at(&repo_path)?;
-        let branch = repo
-            .find_branch(&name, git2::BranchType::Local)
-            .map_err(crate::git_common::to_app_err)?;
-        let Ok(upstream) = branch.upstream() else {
-            return Ok(None);
-        };
-        let (Some(local), Some(remote)) = (branch.get().target(), upstream.get().target()) else {
-            return Ok(None);
-        };
-        let (_ahead, behind) = repo
-            .graph_ahead_behind(local, remote)
-            .map_err(crate::git_common::to_app_err)?;
-        Ok(Some(behind))
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || branch_behind_upstream(&repo_path, &name))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Delete a local branch (#371). `force` uses `-D` (drops unmerged commits);
@@ -788,39 +369,17 @@ pub async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<GitUndoAction, AppError> {
-    validate_arg("branch name", &name)?;
-    let flag = if force { "-D" } else { "-d" };
-    tokio::task::spawn_blocking(move || {
-        let target = ref_target(
-            &repo_path,
-            &format!("refs/heads/{name}"),
-            &format!("branch '{name}'"),
-        )?;
-        run_git(&repo_path, &["branch", flag, &name])?;
-        Ok(GitUndoAction::BranchDelete { name, target })
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || delete_branch(&repo_path, &name, force))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Delete a local tag and return the exact commit needed to recreate it.
 #[tauri::command]
 pub async fn git_delete_tag(repo_path: String, name: String) -> Result<GitUndoAction, AppError> {
-    validate_arg("tag name", &name)?;
-    tokio::task::spawn_blocking(move || {
-        // Keep the raw tag-object OID rather than peeling to its commit so an
-        // annotated tag is restored byte-for-byte, not downgraded to a
-        // lightweight tag.
-        let target = raw_ref_target(
-            &repo_path,
-            &format!("refs/tags/{name}"),
-            &format!("tag '{name}'"),
-        )?;
-        run_git(&repo_path, &["tag", "-d", &name])?;
-        Ok(GitUndoAction::TagDelete { name, target })
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || delete_tag(&repo_path, &name))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Rename a local branch and capture the ref state required to rename it back.
@@ -830,23 +389,9 @@ pub async fn git_rename_branch(
     old_name: String,
     new_name: String,
 ) -> Result<GitUndoAction, AppError> {
-    validate_arg("old branch name", &old_name)?;
-    validate_arg("new branch name", &new_name)?;
-    tokio::task::spawn_blocking(move || {
-        let target = ref_target(
-            &repo_path,
-            &format!("refs/heads/{old_name}"),
-            &format!("branch '{old_name}'"),
-        )?;
-        run_git(&repo_path, &["branch", "-m", &old_name, &new_name])?;
-        Ok(GitUndoAction::BranchRename {
-            old_name,
-            new_name,
-            target,
-        })
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || rename_branch(&repo_path, &old_name, &new_name))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Re-verify a recorded mutation and apply its inverse as one backend action.
@@ -856,86 +401,9 @@ pub async fn git_rename_branch(
 /// without changing the repository.
 #[tauri::command]
 pub async fn git_undo(repo_path: String, action: GitUndoAction) -> Result<(), AppError> {
-    tokio::task::spawn_blocking(move || match action {
-        GitUndoAction::BranchDelete { name, target } => {
-            validate_arg("branch name", &name)?;
-            validate_arg("commit", &target)?;
-            let repo = crate::git_common::open_repo_at(&repo_path)?;
-            if repo.find_reference(&format!("refs/heads/{name}")).is_ok() {
-                return Err(AppError::Other(format!(
-                    "branch '{name}' already exists; undo is no longer safe"
-                )));
-            }
-            run_git(&repo_path, &["branch", &name, &target])
-        }
-        GitUndoAction::TagDelete { name, target } => {
-            validate_arg("tag name", &name)?;
-            validate_arg("commit", &target)?;
-            let repo = crate::git_common::open_repo_at(&repo_path)?;
-            if repo.find_reference(&format!("refs/tags/{name}")).is_ok() {
-                return Err(AppError::Other(format!(
-                    "tag '{name}' already exists; undo is no longer safe"
-                )));
-            }
-            let ref_name = format!("refs/tags/{name}");
-            run_git(
-                &repo_path,
-                &[
-                    "update-ref",
-                    &ref_name,
-                    &target,
-                    "0000000000000000000000000000000000000000",
-                ],
-            )
-        }
-        GitUndoAction::BranchRename {
-            old_name,
-            new_name,
-            target,
-        } => {
-            validate_arg("old branch name", &old_name)?;
-            validate_arg("new branch name", &new_name)?;
-            validate_arg("commit", &target)?;
-            let repo = crate::git_common::open_repo_at(&repo_path)?;
-            if repo
-                .find_reference(&format!("refs/heads/{old_name}"))
-                .is_ok()
-            {
-                return Err(AppError::Other(format!(
-                    "branch '{old_name}' already exists; undo is no longer safe"
-                )));
-            }
-            let actual = ref_target(
-                &repo_path,
-                &format!("refs/heads/{new_name}"),
-                &format!("branch '{new_name}'"),
-            )?;
-            if actual != target {
-                return Err(AppError::Other(format!(
-                    "branch '{new_name}' moved; undo is no longer safe"
-                )));
-            }
-            run_git(&repo_path, &["branch", "-m", &new_name, &old_name])
-        }
-        GitUndoAction::HeadMove {
-            operation: _,
-            branch,
-            before_oid,
-            after_oid,
-        } => {
-            validate_arg("previous commit", &before_oid)?;
-            validate_arg("current commit", &after_oid)?;
-            undo_head_move(
-                &repo_path,
-                branch.as_deref(),
-                &before_oid,
-                &after_oid,
-                || {},
-            )
-        }
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || undo(&repo_path, action))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Delete a branch on a remote (#371): `git push <remote> --delete <name>`.
@@ -967,27 +435,9 @@ pub async fn git_checkout_tracking(
     remote: String,
     name: String,
 ) -> Result<(), AppError> {
-    validate_arg("remote", &remote)?;
-    validate_arg("branch name", &name)?;
-    tokio::task::spawn_blocking(move || {
-        let local_exists = crate::git_common::open_repo_at(&repo_path)
-            .ok()
-            .and_then(|repo| {
-                repo.find_branch(&name, git2::BranchType::Local)
-                    .ok()
-                    .map(|_| ())
-            })
-            .is_some();
-        if local_exists {
-            // A local branch with that name already exists — just switch to it.
-            run_git(&repo_path, &["checkout", &name])
-        } else {
-            let tracking = format!("{remote}/{name}");
-            run_git(&repo_path, &["checkout", "-b", &name, "--track", &tracking])
-        }
-    })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    tokio::task::spawn_blocking(move || checkout_tracking(&repo_path, &remote, &name))
+        .await
+        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
 }
 
 /// Outcome of a local-branch sync (#432).

@@ -117,7 +117,7 @@ impl Fixture {
 /// Writes an executable fake and waits until it can be exec'd. Another test
 /// thread's `fork` inherits the write descriptor until that child execs, and
 /// exec of a file still open for writing fails with ETXTBSY (see
-/// `files::git_status::tests::write_fake_git`, #764).
+/// `explorer_platform::git_badge_status::tests::write_fake_git`, #764).
 #[cfg(unix)]
 pub(super) fn write_executable(path: &Path, script: &str) {
     use std::os::unix::fs::PermissionsExt;

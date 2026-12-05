@@ -34,6 +34,17 @@ foreground windows take the crash report (`claimLaunchCrash`). In-process tests
 release a marker with `abandon`, not `drop`: a sibling test's fork can share
 the descriptor, and so the lock, until it execs.
 
+## Shared platform crate (`crates/explorer-platform`, #2023)
+
+Tauri-free backend services live in `crates/explorer-platform`, which the
+Tauri crate and the native GPUI shell (#2022) both use. `src/lib.rs`
+re-exports each moved module at its old `crate::<name>` path, so call sites
+stay unchanged. Tauri commands that wrap platform code must remain thin
+`async fn` wrappers. The platform crate may not depend on tauri, wry,
+webkit2gtk, webview2 or GPUI; `node scripts/check-core-purity.mjs` enforces
+this. Its `cfg(test)` fault-injection hooks reach the app's tests through
+the `test-support` feature, which the app enables in dev-dependencies.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

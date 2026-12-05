@@ -48,8 +48,14 @@ pub enum CommandId {
     ToggleDualPane,
     FocusNextPane,
     NewPane,
+    SplitLeft,
     SplitRight,
+    SplitUp,
     SplitDown,
+    FocusPaneLeft,
+    FocusPaneRight,
+    FocusPaneUp,
+    FocusPaneDown,
     ClosePane,
     // General
     NewWindow,
@@ -229,7 +235,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "pane.moveToOther",
         "Move to Other Pane",
         File,
-        Some("ctrl-shift-f6"),
+        Some("f6"),
         []
     ),
     cmd!(
@@ -389,20 +395,68 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(NewPane, "pane.new", "New Pane", View, Some("ctrl-m"), []),
     cmd!(
+        SplitLeft,
+        "pane.splitLeft",
+        "Split Pane Left",
+        View,
+        Some("cmd-alt-l"),
+        ["split", "pane"]
+    ),
+    cmd!(
         SplitRight,
         "pane.splitRight",
         "Split Pane Right",
         View,
-        None,
+        Some("cmd-alt-'"),
         ["split", "pane", "side by side"]
+    ),
+    cmd!(
+        SplitUp,
+        "pane.splitUp",
+        "Split Pane Up",
+        View,
+        Some("cmd-alt-p"),
+        ["split", "pane"]
     ),
     cmd!(
         SplitDown,
         "pane.splitDown",
         "Split Pane Down",
         View,
-        None,
+        Some("cmd-alt-;"),
         ["split", "pane"]
+    ),
+    cmd!(
+        FocusPaneLeft,
+        "pane.focusLeft",
+        "Focus Pane Left",
+        View,
+        Some("alt-l"),
+        []
+    ),
+    cmd!(
+        FocusPaneRight,
+        "pane.focusRight",
+        "Focus Pane Right",
+        View,
+        Some("alt-'"),
+        []
+    ),
+    cmd!(
+        FocusPaneUp,
+        "pane.focusUp",
+        "Focus Pane Up",
+        View,
+        Some("alt-p"),
+        []
+    ),
+    cmd!(
+        FocusPaneDown,
+        "pane.focusDown",
+        "Focus Pane Down",
+        View,
+        Some("alt-;"),
+        []
     ),
     cmd!(ClosePane, "pane.close", "Close Pane", View, None, []),
     cmd!(

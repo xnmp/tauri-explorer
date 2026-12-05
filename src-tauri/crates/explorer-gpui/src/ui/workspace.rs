@@ -53,6 +53,8 @@ pub struct WorkspaceView {
     suggestion: Option<usize>,
     filter: Option<(Entity<InputState>, Subscription)>,
     picker: Option<(Entity<Picker>, Subscription)>,
+    /// Measured breadcrumb strip width (truncation input).
+    crumb_width: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 impl WorkspaceView {
@@ -69,6 +71,7 @@ impl WorkspaceView {
             suggestion: None,
             filter: None,
             picker: None,
+            crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
         };
         let state = view.initial_pane_state(&start, cx);
         view.insert_pane(1, state, window, cx);
@@ -275,8 +278,21 @@ impl WorkspaceView {
                 self.focus_active(window, cx);
             }
             NewPane => self.split(None, window, cx),
+            SplitLeft => self.split(Some(Side::Left), window, cx),
             SplitRight => self.split(Some(Side::Right), window, cx),
+            SplitUp => self.split(Some(Side::Up), window, cx),
             SplitDown => self.split(Some(Side::Down), window, cx),
+            FocusPaneLeft | FocusPaneRight | FocusPaneUp | FocusPaneDown => {
+                let side = match id {
+                    FocusPaneLeft => Side::Left,
+                    FocusPaneRight => Side::Right,
+                    FocusPaneUp => Side::Up,
+                    _ => Side::Down,
+                };
+                if self.model.focus_direction(side) {
+                    self.focus_active(window, cx);
+                }
+            }
             ToggleDualPane => {
                 let removed = self.model.collapse_to_active();
                 if removed.is_empty() {
@@ -401,7 +417,8 @@ impl WorkspaceView {
                     this.end_address_edit(window, cx);
                     this.navigate_active(&target, cx);
                 }
-                InputEvent::Blur => this.end_address_edit(window, cx),
+                // Ignore the blur from switching apps; keep the typed path.
+                InputEvent::Blur if window.is_window_active() => this.end_address_edit(window, cx),
                 _ => {}
             },
         );
@@ -848,9 +865,11 @@ impl WorkspaceView {
             let (anchor, crumbs) = paths::breadcrumbs(&path, Some(&home));
             let widths: Vec<f32> = crumbs
                 .iter()
-                .map(|c| c.label.chars().count() as f32 * 7.5 + 32.0)
+                .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
-            let shown = paths::truncate_crumbs(&widths, 600.0);
+            // Reserve the anchor icon; the rest is the measured strip.
+            let shown = paths::truncate_crumbs(&widths, self.crumb_width.get() - 40.0);
+            let measured = self.crumb_width.clone();
             let hover = tk.c(|t| t.hover);
             let crumb = |id: String,
                          label: String,
@@ -889,6 +908,20 @@ impl WorkspaceView {
                 .text_size(tk.px(13.))
                 .overflow_hidden()
                 .cursor_text()
+                .relative()
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let width = f32::from(bounds.size.width);
+                            if measured.replace(width) != width {
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .on_click(cx.listener(|this, _, w, cx| this.begin_address_edit(w, cx)))
                 .child(
                     div()

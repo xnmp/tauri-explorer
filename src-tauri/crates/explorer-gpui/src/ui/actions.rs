@@ -30,6 +30,8 @@ pub fn is_file_list_scoped(id: CommandId) -> bool {
             | Paste
             | SelectAll
             | ClearSelection
+            | CopyToOtherPane
+            | MoveToOtherPane
     )
 }
 

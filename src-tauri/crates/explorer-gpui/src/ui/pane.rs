@@ -690,7 +690,11 @@ impl PaneView {
             |this, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
                 // Blur commits a changed, non-empty draft; otherwise cancels.
-                InputEvent::Blur => this.commit_edit_on_blur(window, cx),
+                // Switching to another app also blurs (Wayland) — the edit
+                // stays open for when the user comes back.
+                InputEvent::Blur if window.is_window_active() => {
+                    this.commit_edit_on_blur(window, cx)
+                }
                 _ => {}
             },
         );
@@ -1605,21 +1609,9 @@ impl Render for PaneView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::background_mouse_down))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                use CommandId::*;
                 // File-list keys are handled here; everything else bubbles
                 // to the workspace.
-                if matches!(
-                    a.0,
-                    OpenSelected
-                        | Delete
-                        | PermanentDelete
-                        | Rename
-                        | Copy
-                        | Cut
-                        | Paste
-                        | SelectAll
-                        | ClearSelection
-                ) {
+                if crate::ui::actions::is_file_list_scoped(a.0) {
                     this.run(a.0, w, cx);
                 } else {
                     cx.propagate();
@@ -1673,7 +1665,12 @@ impl Render for PaneView {
             })
             .child(
                 canvas(
-                    move |bounds, _, _| viewport.set(bounds.size),
+                    // Layout depends on this size; redraw when it changes.
+                    move |bounds, window, _| {
+                        if viewport.replace(bounds.size) != bounds.size {
+                            window.refresh();
+                        }
+                    },
                     |_, _, _, _| {},
                 )
                 .absolute()

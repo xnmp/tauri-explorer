@@ -529,11 +529,40 @@ fn dual_pane_split_focus_and_transfer(cx: &mut TestAppContext) {
         fx.root.join("alpha/notes.txt").is_file(),
         "copied to the other pane's folder"
     );
+    select(cx, &fx, "z");
+    keys(cx, &fx, "f6");
+    assert!(
+        fx.root.join("alpha/zeta.md").is_file(),
+        "F6 moves to the other pane"
+    );
+    assert!(!fx.root.join("zeta.md").exists());
+    // Directional focus: the second pane sits to the right of the first.
+    keys(cx, &fx, "alt-'");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+    keys(cx, &fx, "alt-l");
+    assert_eq!(path(cx, &fx), s(&fx.root));
     keys(cx, &fx, "ctrl-shift-d");
     let panes = fx
         .ws
         .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
     assert_eq!(panes, 1);
+}
+
+#[gpui_kit::test]
+fn function_keys_do_not_act_on_files_while_typing_in_the_address_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    keys(cx, &fx, "alt-right");
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-l");
+    keys(cx, &fx, "f6");
+    keys(cx, &fx, "delete");
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "list commands stay with the list"
+    );
+    let dialog = with_window(cx, &fx, |w, cx| w.has_active_dialog(cx));
+    assert!(!dialog);
 }
 
 #[gpui_kit::test]
@@ -647,4 +676,20 @@ fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppCo
         "delete removed the original, not a lossy namesake"
     );
     assert!(copy.exists());
+}
+
+#[gpui_kit::test]
+fn inline_edits_survive_the_window_losing_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "draft");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    let still_editing = pane(cx, &fx, |st| st.edit.is_some());
+    assert!(
+        still_editing,
+        "switching to another app keeps the rename open"
+    );
+    assert!(fx.root.join("notes.txt").exists(), "and does not commit it");
 }

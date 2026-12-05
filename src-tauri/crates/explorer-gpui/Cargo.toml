@@ -21,6 +21,9 @@ doctest = false
 
 [dependencies]
 explorer-core = { path = "../explorer-core" }
+# Git status, staging and commit (shared with the Tauri shell, #2022).
+explorer-platform = { path = "../explorer-platform" }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 gpui-kit = "=0.12.0"
 anyhow = "1"
 trash = "5"

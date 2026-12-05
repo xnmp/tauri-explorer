@@ -8,14 +8,14 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 29 | 73 | 183 | 35 |
+| Browser (`e2e/`) | 320 | 30 | 78 | 177 | 35 |
 | Native (`e2e-tauri/specs/`) | 65 | 3 | 20 | 38 | 4 |
 
 ## Verified outside the spec triage
 
-- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git graph, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
-- **Headless suite:** 46 `gpui_kit::test` integration tests (`ui_workspace.rs` 30, `ui_preview.rs` 16) plus 132 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
+- **Headless suite:** 61 `gpui_kit::test` integration tests (`ui_workspace.rs` 30, `ui_preview.rs` 16, `ui_git.rs` 15) plus 152 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
 - **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
 
 ## Biggest gaps
@@ -32,18 +32,18 @@ Browser specs:
 - Extra Details columns: 10 specs
 - AI features: 9 specs
 - Settings UI, keybinding editor, cheatsheet: 9 specs
-- Git status, palette and badges: 8 specs
-- SCM panel: 8 specs
+- Git status, palette and badges: 6 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
 - Thumbnails: 7 specs
 - Image editor and clipboard images: 5 specs
-- Themes and layouts: 5 specs
+- Themes and layouts: 6 specs
 - Undo/redo and recovery: 4 specs
 - Multiple windows and window chrome: 4 specs
 - Marquee selection: 4 specs
 - Miller columns: 4 specs
 - Updater: 3 specs
 - Tab overflow and drag-reorder: 3 specs
+- SCM panel: 3 specs
 - Google Drive: 2 specs
 - Terminal: 2 specs
 
@@ -67,7 +67,7 @@ Native specs:
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
 | `about-command.spec.ts` | Gap | No About dialog or version display |
-| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; SCM panel not implemented |
+| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but there is no Settings toggle for it |
 | `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; no hidden-bar setting or error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
 | `ai-context-menu.spec.ts` | Gap | No AI items in context menu |
@@ -141,7 +141,7 @@ Native specs:
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
 | `folder-thumbnails.spec.ts` | Gap | No thumbnails |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
-| `git-command-palette.spec.ts` | Gap | No git commands |
+| `git-command-palette.spec.ts` | Gap | Palette Git targets (checkout, merge, stash, jump) come from the git graph |
 | `git-graph.spec.ts` | Gap | Git graph not implemented |
 | `git-graph-author-avatars.spec.ts` | Gap | Git graph not implemented |
 | `git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph not implemented |
@@ -167,11 +167,11 @@ Native specs:
 | `git-graph-undo.spec.ts` | Gap | Git graph not implemented |
 | `git-network-cancellation.spec.ts` | Gap | Git graph not implemented |
 | `git-open-issues.spec.ts` | Gap | No git commands |
-| `git-palette-live-targets.spec.ts` | Gap | No git commands |
+| `git-palette-live-targets.spec.ts` | Gap | Palette Git targets come from the git graph |
 | `git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked |
 | `git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge |
-| `git-status.spec.ts` | Gap | No git status indicators |
-| `git-status-chips.spec.ts` | Gap | No git status tints or chips |
+| `git-status.spec.ts` | Partial | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette, but there is no Settings dialog toggle |
+| `git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend |
 | `google-drive-sidebar.spec.ts` | Gap | No Google Drive support |
 | `graph-gutter-resize.spec.ts` | Gap | Git graph not implemented |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
@@ -190,7 +190,7 @@ Native specs:
 | `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `integrated-titlebar.spec.ts` | Gap | No integrated title bar |
 | `interaction-theme-controls.spec.ts` | Gap | No custom theme controls |
-| `island-panel-layout.spec.ts` | Gap | No layout themes or SCM panel |
+| `island-panel-layout.spec.ts` | Gap | No layout themes (island chrome) |
 | `jobs-panel.spec.ts` | Gap | No jobs panel or progress dialog |
 | `keybindings-settings.spec.ts` | Gap | No keybinding settings UI |
 | `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
@@ -306,13 +306,13 @@ Native specs:
 | `resizable-preview.spec.ts` | Ported | dragging_the_edge_resizes_within_bounds_and_persists (drag, min 160, max 600, persisted) |
 | `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
 | `row-thumbnails.spec.ts` | Gap | No thumbnails |
-| `scm-diff-view.spec.ts` | Gap | No SCM |
-| `scm-file-history.spec.ts` | Gap | No SCM |
-| `scm-filter.spec.ts` | Gap | No SCM |
-| `scm-merge-conflict.spec.ts` | Gap | No SCM |
-| `scm-operations.spec.ts` | Gap | No SCM |
-| `scm-panel.spec.ts` | Gap | No SCM |
-| `scm-subfolder.spec.ts` | Gap | No SCM |
+| `scm-diff-view.spec.ts` | Gap | No SCM diff viewer |
+| `scm-file-history.spec.ts` | Gap | No SCM file history (needs the git graph) |
+| `scm-filter.spec.ts` | Gap | No SCM filter |
+| `scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue |
+| `scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging |
+| `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified |
+| `scm-subfolder.spec.ts` | Ported | `the_panel_follows_the_pane_into_a_subfolder` (changes, untracked and staged rows scoped), `scm_rows_are_scoped_to_the_browsed_subfolder` |
 | `selection.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; no marquee drag selection |
 | `separate-shortcut-settings.spec.ts` | Gap | No settings UI or keybinding editor |
 | `settings-search.spec.ts` | Gap | No settings UI |

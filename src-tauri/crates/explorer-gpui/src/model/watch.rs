@@ -20,6 +20,26 @@ pub struct WatchGuard(#[allow(dead_code)] Box<dyn Any>);
 pub trait DirWatcher {
     /// Watches `dir` non-recursively. `None` when the platform refuses.
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)>;
+
+    /// Watches a repository's whole work tree (and its `.git`), as the
+    /// WebView's git watch does (`git_watch/target.rs`): reports every change
+    /// except access and git's own lock-file churn.
+    fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)>;
+}
+
+/// Whether a change to `paths` under the repository at `root` can change
+/// its status (`Target::relevant`): git's `*.lock` and `*~` temporaries
+/// inside `.git` are not; anything else is.
+pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return true;
+    }
+    let git_dir = root.join(".git");
+    paths.iter().any(|path| {
+        let name = path.as_os_str().as_encoded_bytes();
+        let temporary = name.ends_with(b".lock") || name.ends_with(b"~");
+        !(temporary && path.starts_with(&git_dir))
+    })
 }
 
 /// Real watcher: reports every non-access event in the directory.
@@ -39,6 +59,42 @@ impl DirWatcher for NotifyWatcher {
             .watch(dir, notify::RecursiveMode::NonRecursive)
             .ok()?;
         Some((WatchGuard(Box::new(watcher)), rx))
+    }
+
+    /// The recursive registration walks the whole tree, so it runs on its own
+    /// thread; the watch lives until the guard drops.
+    fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
+        use notify::Watcher as _;
+        let (tx, rx) = unbounded::<()>();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let root = root.to_path_buf();
+        std::thread::Builder::new()
+            .name("git-repo-watch".into())
+            .spawn(move || {
+                let filter_root = root.clone();
+                let watcher =
+                    notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                        if let Ok(event) = res {
+                            if !event.kind.is_access()
+                                && repo_change_is_relevant(&filter_root, &event.paths)
+                            {
+                                let _ = tx.unbounded_send(());
+                            }
+                        }
+                    });
+                let Ok(mut watcher) = watcher else { return };
+                if watcher
+                    .watch(&root, notify::RecursiveMode::Recursive)
+                    .is_err()
+                {
+                    return;
+                }
+                // Blocks until the guard (the sender) drops.
+                let _ = stop_rx.recv();
+                drop(watcher);
+            })
+            .ok()?;
+        Some((WatchGuard(Box::new(stop_tx)), rx))
     }
 }
 
@@ -69,11 +125,17 @@ impl DirWatcher for ManualWatcher {
         self.watches.borrow_mut().push((dir.to_path_buf(), tx));
         Some((WatchGuard(Box::new(())), rx))
     }
+
+    /// Announced with `changed(root)`.
+    fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
+        self.watch(root)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DirWatcher, ManualWatcher, NotifyWatcher};
+    use super::{repo_change_is_relevant, DirWatcher, ManualWatcher, NotifyWatcher};
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -100,6 +162,55 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         // The sender lives in the dropped watcher: the stream ends, no event.
         assert!(!matches!(rx.try_recv(), Ok(())));
+    }
+
+    #[test]
+    fn repo_watch_reports_an_edit_in_a_subfolder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("deep/er")).unwrap();
+        let (guard, mut rx) = NotifyWatcher.watch_repo(dir.path()).expect("watch");
+        // Registration runs on its own thread; retry the edit until heard.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut n = 0;
+        loop {
+            std::fs::write(dir.path().join("deep/er/f.txt"), n.to_string()).unwrap();
+            n += 1;
+            std::thread::sleep(Duration::from_millis(50));
+            if let Ok(()) = rx.try_recv() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no event from a nested edit within 5s"
+            );
+        }
+        drop(guard);
+    }
+
+    #[test]
+    fn git_lock_churn_is_not_a_repo_change() {
+        let root = PathBuf::from("/r");
+        let relevant = |p: &str| repo_change_is_relevant(&root, &[PathBuf::from(p)]);
+        assert!(!relevant("/r/.git/index.lock"));
+        assert!(!relevant("/r/.git/refs/heads/main.lock"));
+        assert!(relevant("/r/.git/index"), "the index itself changed");
+        assert!(relevant("/r/.git/HEAD"));
+        assert!(
+            relevant("/r/build.lock"),
+            "a work-tree file named .lock is content"
+        );
+        assert!(relevant("/r/src/a.rs"));
+        assert!(
+            repo_change_is_relevant(&root, &[]),
+            "unknown paths: assume relevant"
+        );
+        assert!(repo_change_is_relevant(
+            &root,
+            &[
+                PathBuf::from("/r/.git/index.lock"),
+                PathBuf::from("/r/.git/index")
+            ]
+        ));
     }
 
     #[test]

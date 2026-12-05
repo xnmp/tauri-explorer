@@ -896,7 +896,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
 - `git_actions.rs` — mutating git actions for commit-graph tab (VSCode parity); returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
 - `git_discard.rs` — `git_discard` core: validates and plans every path, then removes untracked ones (refusing any `.git` or ignored entry, #1615; Unix: through `files/contained_removal.rs`, #1618) before restoring tracked paths from HEAD with an exact-case index, all under `index.lock` (#1617) (unlinking a symlink first, #1604; refusing a non-empty directory in its place, #1606, or a file/symlink in a parent's place).
-- `git_index_reset.rs` — `git_unstage` core: literal-path, exact-case index reset matching `git --literal-pathspecs reset` (only differing entries rewritten, skip-worktree kept, binary-searched index; #1589); `index_differs_from_tree` is discard's staged-change check.
 - `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055).
 - `http_timeouts.rs` — shared bounded `ureq` agent (10 s connect, 30 s overall) for the update manifest and GitHub PR lookups (#1827); the report relay keeps its own deliberate no-timeout policy.
 
@@ -1359,6 +1358,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `diagnostics.rs` — bounded, ordered completion diagnostics, independent of batch failures; lazy formatting stops at the output limit; bounded panic descriptions are shared by worker and replacement execution.
 - `child_env.rs` — records the WebKitGTK renderer vars the app set itself (never user-set ones) and strips them (plus the restart marker) from child environments via `scrub_command`/`scrub_pty`/`scrub_names` at terminal, external-app and Linux trash launch seams (#1079).
 - `git_common.rs` — shared git plumbing (used by git/git_log/git_actions), incl. `literal_repo_path`: the normalised repo-relative path check for SCM mutations, rejecting `.git` aliases everywhere (#1589); and `exact_case_index`, the index opened without `core.ignorecase` so mutations match paths exact-case.
+- `git_badge_status.rs` — file-list Git badge status: `git rev-parse` + `git --no-optional-locks status --porcelain -z -unormal .` (WSL-delegated under `\\wsl.localhost`), rolled up per direct entry by precedence; `get_git_status_sync` is called by the Tauri `files/git_status.rs` commands and the GPUI shell (#2022).
+- `git_scm.rs` — SCM status summary (`collect_status`: staged/changes/untracked/merge rows, intent-to-add, rename policy, Windows empty-diff hiding), `stage_paths` under `index.lock`, and `commit` (conflict and nothing-staged guards, amend); re-exported by `src-tauri/src/git.rs` (#2022).
+- `git_index_reset.rs` — `git_unstage` core: literal-path, exact-case index reset matching `git --literal-pathspecs reset` (only differing entries rewritten, skip-worktree kept, binary-searched index; #1589); `index_differs_from_tree` is discard's staged-change check. Moved from the Tauri crate (#2022).
 - `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
 - `process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
@@ -1393,6 +1395,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
 - `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
+- `src/domain/git.rs` — Git status presentation (letter, tone, dimmed/emphasis) and SCM rules: sections, row/section actions, folder scoping, commit admission, branch/op labels.
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
@@ -1404,12 +1407,13 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
+- `src/model/git.rs` — ticketed `GitBadges` and `ScmState`, repo scope, blocking badge/SCM loaders and stage/unstage/commit over `explorer-platform` (real-repo unit tests).
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
 - `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
 - `src/model/store.rs` — persisted settings/bookmarks/frecency JSON store (`gpui-state.json`).
-- `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests).
+- `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests); `watch_repo` recursive repository watch with `repo_change_is_relevant` (ignores `.git` lock churn).
 - `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
 - `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`).
 - `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry, file-list scoping.
@@ -1418,10 +1422,13 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/icons.rs` — entry icon glyph/colour.
 - `src/ui/menus.rs` — file-list context menus (`MenuModel`).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
+- `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel and the indicators toggle.
 - `src/ui/picker.rs` — Quick Open + command palette modal.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
+- `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
 - `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme.
 - `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.
+- `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.

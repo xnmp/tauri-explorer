@@ -43,7 +43,7 @@ pub mod git_branch_status;
 pub(crate) use explorer_platform::git_common;
 mod git_discard;
 pub(crate) use explorer_platform::git_index_lock;
-mod git_index_reset;
+pub(crate) use explorer_platform::git_index_reset;
 pub mod git_log;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/git_observation_probe.rs"]

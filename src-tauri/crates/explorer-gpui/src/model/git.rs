@@ -1,0 +1,525 @@
+//! Git state behind a pane: the badge statuses of its folder and the Source
+//! Control panel's summary, both loaded off the UI thread and applied through
+//! tickets so a slow result for an earlier folder never overwrites the
+//! current one. The blocking loaders and mutations wrap the shell-agnostic
+//! `explorer_platform` git modules the Tauri shell also uses.
+
+use std::collections::HashMap;
+use std::path::Component;
+use std::sync::atomic::AtomicBool;
+
+use explorer_platform::git_badge_status::get_git_status_sync;
+use explorer_platform::git_common::{open_repo, open_repo_at, workdir_key};
+use explorer_platform::git_scm;
+
+use crate::domain::git::{
+    from_badge, rows_in_dir, CommitRequest, GitFileEntry, GitStatusCode, GitStatusSummary, Section,
+};
+use crate::domain::wire;
+
+/// Latest-wins request numbering: only the most recently issued ticket is
+/// accepted, once.
+#[derive(Debug, Default)]
+pub struct Tickets {
+    next: u64,
+    pending: Option<u64>,
+}
+
+impl Tickets {
+    pub fn issue(&mut self) -> u64 {
+        self.next += 1;
+        self.pending = Some(self.next);
+        self.next
+    }
+
+    pub fn accept(&mut self, ticket: u64) -> bool {
+        if self.pending == Some(ticket) {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+}
+
+/// A folder's repository: its work tree root and the folder's location in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoScope {
+    /// Wire spelling, without a trailing separator (`workdir_key`).
+    pub root: String,
+    /// POSIX, repo-relative; empty at the root.
+    pub relative_dir: String,
+}
+
+/// The repository containing `dir` (wire). The relative directory is
+/// resolved on the filesystem, so a symlinked path into a repo still scopes
+/// correctly (`git_directory_scope`).
+pub fn scope(dir: &str) -> Option<RepoScope> {
+    let native = wire::native(dir);
+    let repo = open_repo(&native).ok()?;
+    let root = workdir_key(&repo)?;
+    let resolved = std::fs::canonicalize(&native).ok()?;
+    let resolved_root = std::fs::canonicalize(repo.workdir()?).ok()?;
+    let relative = resolved.strip_prefix(resolved_root).ok()?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => parts.push(wire::name_to_wire(part)),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(RepoScope {
+        root,
+        relative_dir: parts.join("/"),
+    })
+}
+
+/// A folder's badge statuses, keyed by entry wire name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BadgeSnapshot {
+    /// `Some` when the folder is inside a work tree.
+    pub repo_root: Option<String>,
+    pub statuses: HashMap<String, GitStatusCode>,
+}
+
+/// Blocking: `git status` for the badges of `dir`'s direct entries (folders
+/// roll up their highest-precedence child). `Err` only when cancelled.
+pub fn load_badges(dir: &str, cancelled: &AtomicBool) -> Result<BadgeSnapshot, String> {
+    let response = get_git_status_sync(dir, cancelled).map_err(|e| e.to_string())?;
+    if !response.is_git_repo {
+        return Ok(BadgeSnapshot::default());
+    }
+    Ok(BadgeSnapshot {
+        repo_root: scope(dir).map(|s| s.root),
+        statuses: response
+            .statuses
+            .into_iter()
+            .map(|(name, status)| (name, from_badge(status)))
+            .collect(),
+    })
+}
+
+/// Badge statuses of one pane's folder.
+#[derive(Debug, Default)]
+pub struct GitBadges {
+    dir: String,
+    snapshot: BadgeSnapshot,
+    tickets: Tickets,
+}
+
+impl GitBadges {
+    /// Starts a load for `dir`. Moving to another folder drops the old
+    /// statuses at once, so they never show against the new listing.
+    pub fn request(&mut self, dir: &str) -> u64 {
+        if dir != self.dir {
+            self.dir = dir.to_string();
+            self.snapshot = BadgeSnapshot::default();
+        }
+        self.tickets.issue()
+    }
+
+    /// Applies a finished load; false for a superseded ticket.
+    pub fn apply(&mut self, ticket: u64, snapshot: BadgeSnapshot) -> bool {
+        if !self.tickets.accept(ticket) {
+            return false;
+        }
+        self.snapshot = snapshot;
+        true
+    }
+
+    /// Indicators off: forget everything, and refuse loads in flight.
+    pub fn clear(&mut self) {
+        self.tickets.cancel();
+        self.snapshot = BadgeSnapshot::default();
+    }
+
+    /// The status of `name_wire` in the listing of `listing_dir`. Statuses
+    /// belong to the folder they were loaded for: after a navigation the old
+    /// listing stays on screen until its replacement lands, and must not
+    /// borrow the new folder's statuses by name.
+    pub fn status(&self, listing_dir: &str, name_wire: &str) -> Option<GitStatusCode> {
+        if listing_dir != self.dir {
+            return None;
+        }
+        self.snapshot.statuses.get(name_wire).copied()
+    }
+
+    pub fn repo_root(&self) -> Option<&str> {
+        self.snapshot.repo_root.as_deref()
+    }
+}
+
+/// The SCM panel's data for one folder.
+#[derive(Debug, Clone)]
+pub struct ScmSnapshot {
+    pub summary: GitStatusSummary,
+    /// Where the browsed folder sits in the repo (rows are scoped to it).
+    pub relative_dir: String,
+}
+
+/// Blocking: the repository status for the panel of a pane showing `dir`.
+pub fn load_scm(dir: &str) -> Result<ScmSnapshot, String> {
+    let Some(scope) = scope(dir) else {
+        return Ok(ScmSnapshot {
+            summary: git_scm::map_non_repo(),
+            relative_dir: String::new(),
+        });
+    };
+    let repo = open_repo_at(&scope.root).map_err(|e| e.to_string())?;
+    let summary = git_scm::collect_status(&repo).map_err(|e| e.to_string())?;
+    Ok(ScmSnapshot {
+        summary,
+        relative_dir: scope.relative_dir,
+    })
+}
+
+/// The Source Control panel's state for one pane.
+#[derive(Debug, Default)]
+pub struct ScmState {
+    dir: String,
+    snapshot: Option<ScmSnapshot>,
+    tickets: Tickets,
+    collapsed: Vec<Section>,
+    /// Commit mode: amend the previous commit.
+    pub amend: bool,
+    /// The last commit refusal or failure, shown under the message box.
+    pub commit_error: Option<String>,
+    /// The last load failure (not a "not a repository" answer).
+    pub load_error: Option<String>,
+}
+
+impl ScmState {
+    pub fn request(&mut self, dir: &str) -> u64 {
+        if dir != self.dir {
+            // Another folder can be another repo: never show the old one's
+            // rows meanwhile. Within a repo the scope changes on apply.
+            let same_repo = self
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.summary.repo_root.as_deref())
+                .is_some_and(|root| dir == root || dir.starts_with(&format!("{root}/")));
+            if !same_repo {
+                self.snapshot = None;
+            }
+            self.dir = dir.to_string();
+        }
+        self.tickets.issue()
+    }
+
+    pub fn apply(&mut self, ticket: u64, result: Result<ScmSnapshot, String>) -> bool {
+        if !self.tickets.accept(ticket) {
+            return false;
+        }
+        match result {
+            Ok(snapshot) => {
+                if snapshot.summary.repo_root != self.repo_root().map(str::to_string) {
+                    self.commit_error = None;
+                    self.amend = false;
+                }
+                self.snapshot = Some(snapshot);
+                self.load_error = None;
+            }
+            Err(e) => self.load_error = Some(e),
+        }
+        true
+    }
+
+    pub fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    /// Nothing to show yet: the first summary for this folder is loading.
+    pub fn pending(&self) -> bool {
+        self.snapshot.is_none() && self.load_error.is_none()
+    }
+
+    pub fn summary(&self) -> Option<&GitStatusSummary> {
+        self.snapshot.as_ref().map(|s| &s.summary)
+    }
+
+    pub fn repo_root(&self) -> Option<&str> {
+        self.summary().and_then(|s| s.repo_root.as_deref())
+    }
+
+    /// A section's rows inside the browsed folder.
+    pub fn rows(&self, section: Section) -> Vec<&GitFileEntry> {
+        self.snapshot
+            .as_ref()
+            .map(|s| rows_in_dir(section.rows(&s.summary), &s.relative_dir))
+            .unwrap_or_default()
+    }
+
+    pub fn expanded(&self, section: Section) -> bool {
+        !self.collapsed.contains(&section)
+    }
+
+    pub fn toggle_section(&mut self, section: Section) {
+        if let Some(i) = self.collapsed.iter().position(|s| *s == section) {
+            self.collapsed.remove(i);
+        } else {
+            self.collapsed.push(section);
+        }
+    }
+}
+
+/// Blocking: stage repo-relative `paths` (deleted files leave the index).
+pub fn stage(root: &str, paths: &[String]) -> Result<(), String> {
+    let repo = open_repo_at(root).map_err(|e| e.to_string())?;
+    git_scm::stage_paths(&repo, paths).map_err(|e| e.to_string())
+}
+
+/// Blocking: reset repo-relative `paths` in the index to HEAD.
+pub fn unstage(root: &str, paths: &[String]) -> Result<(), String> {
+    use explorer_platform::git_index_reset::{head_tree, reset_index_paths};
+    let repo = open_repo_at(root).map_err(|e| e.to_string())?;
+    let tree = head_tree(&repo).map_err(|e| e.to_string())?;
+    reset_index_paths(&repo, tree.as_ref(), paths).map_err(|e| e.to_string())
+}
+
+/// Blocking: commit (or amend) the index.
+pub fn commit(root: &str, request: &CommitRequest) -> Result<git_scm::GitCommitResult, String> {
+    let repo = open_repo_at(root).map_err(|e| e.to_string())?;
+    git_scm::commit(&repo, &request.message, request.amend).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// repo/{tracked.txt, sub/inner.txt, clean.txt} committed.
+    fn repo() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        fs::create_dir(root.join("sub")).unwrap();
+        for (p, c) in [
+            ("tracked.txt", "v1\n"),
+            ("sub/inner.txt", "v1\n"),
+            ("clean.txt", "c\n"),
+        ] {
+            fs::write(root.join(p), c).unwrap();
+        }
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "init"]);
+        (dir, root)
+    }
+
+    fn w(p: &Path) -> String {
+        wire::to_wire(p)
+    }
+
+    #[test]
+    fn badges_report_statuses_and_roll_folders_up() {
+        let (_d, root) = repo();
+        fs::write(root.join("tracked.txt"), "v2\n").unwrap();
+        fs::write(root.join("new.txt"), "n\n").unwrap();
+        fs::write(root.join("sub/inner.txt"), "v2\n").unwrap();
+        let snap = load_badges(&w(&root), &AtomicBool::new(false)).unwrap();
+        assert_eq!(snap.repo_root.as_deref(), Some(w(&root).as_str()));
+        assert_eq!(
+            snap.statuses.get("tracked.txt"),
+            Some(&GitStatusCode::Modified)
+        );
+        assert_eq!(
+            snap.statuses.get("new.txt"),
+            Some(&GitStatusCode::Untracked)
+        );
+        assert_eq!(
+            snap.statuses.get("sub"),
+            Some(&GitStatusCode::Modified),
+            "roll-up"
+        );
+        assert_eq!(snap.statuses.get("clean.txt"), None);
+    }
+
+    #[test]
+    fn badges_outside_a_repo_are_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "x").unwrap();
+        let snap = load_badges(&w(dir.path()), &AtomicBool::new(false)).unwrap();
+        assert_eq!(snap, BadgeSnapshot::default());
+    }
+
+    #[test]
+    fn a_cancelled_badge_load_is_an_error_not_a_classification() {
+        let (_d, root) = repo();
+        assert!(load_badges(&w(&root), &AtomicBool::new(true)).is_err());
+    }
+
+    #[test]
+    fn stale_badge_loads_never_land() {
+        let mut badges = GitBadges::default();
+        let first = badges.request("/a");
+        let second = badges.request("/b");
+        let snap = |name: &str| BadgeSnapshot {
+            repo_root: Some("/r".into()),
+            statuses: [(name.to_string(), GitStatusCode::Modified)].into(),
+        };
+        assert!(!badges.apply(first, snap("from-a")), "superseded");
+        assert_eq!(badges.status("/b", "from-a"), None);
+        assert!(badges.apply(second, snap("from-b")));
+        assert_eq!(badges.status("/b", "from-b"), Some(GitStatusCode::Modified));
+        assert!(!badges.apply(second, snap("again")), "applied once");
+        // A new folder drops the old statuses before its own load lands.
+        badges.request("/c");
+        assert_eq!(badges.status("/c", "from-b"), None);
+        let t = badges.request("/c");
+        badges.clear();
+        assert!(
+            !badges.apply(t, snap("late")),
+            "clearing refuses loads in flight"
+        );
+    }
+
+    #[test]
+    fn concurrent_index_writers_all_succeed() {
+        // Two panes (or a panel reopened mid-operation) writing one index at
+        // once: the platform queues in-process writers per repository
+        // (`git_index_lock`), so neither loses to "index is locked".
+        let (_d, root) = repo();
+        let root = w(&root);
+        let names: Vec<String> = (0..6).map(|i| format!("f{i}.txt")).collect();
+        for n in &names {
+            fs::write(wire::native(&root).join(n), n).unwrap();
+        }
+        let failures: Vec<String> = std::thread::scope(|s| {
+            let handles: Vec<_> = names
+                .iter()
+                .map(|n| {
+                    let root = &root;
+                    s.spawn(move || {
+                        let paths = [n.clone()];
+                        (0..15)
+                            .flat_map(|_| [stage(root, &paths), unstage(root, &paths)])
+                            .filter_map(Result::err)
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect()
+        });
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn badges_never_label_the_listing_of_another_folder() {
+        // Navigating /a -> /b: b's git status can land before b's listing,
+        // while a's rows are still the ones on screen.
+        let mut badges = GitBadges::default();
+        let t = badges.request("/b");
+        let snap = BadgeSnapshot {
+            repo_root: Some("/r".into()),
+            statuses: [("src".to_string(), GitStatusCode::Modified)].into(),
+        };
+        assert!(badges.apply(t, snap));
+        assert_eq!(badges.status("/a", "src"), None, "a's own `src`");
+        assert_eq!(badges.status("/b", "src"), Some(GitStatusCode::Modified));
+    }
+
+    #[test]
+    fn scm_rows_are_scoped_to_the_browsed_subfolder() {
+        let (_d, root) = repo();
+        fs::write(root.join("tracked.txt"), "v2\n").unwrap();
+        fs::write(root.join("sub/inner.txt"), "v2\n").unwrap();
+        fs::write(root.join("sub/fresh.txt"), "f\n").unwrap();
+        let mut st = ScmState::default();
+        let t = st.request(&w(&root.join("sub")));
+        assert!(st.pending());
+        assert!(st.apply(t, load_scm(&w(&root.join("sub")))));
+        let paths =
+            |s: Section| -> Vec<String> { st.rows(s).iter().map(|r| r.path.clone()).collect() };
+        assert_eq!(paths(Section::Changes), ["sub/inner.txt"]);
+        assert_eq!(paths(Section::Untracked), ["sub/fresh.txt"]);
+        assert_eq!(
+            st.summary().unwrap().changes.len(),
+            2,
+            "the summary stays repo-wide"
+        );
+        assert_eq!(st.repo_root(), Some(w(&root).as_str()));
+    }
+
+    #[test]
+    fn scm_outside_a_repo_is_not_a_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = load_scm(&w(dir.path())).unwrap();
+        assert!(!snap.summary.is_repo);
+    }
+
+    #[test]
+    fn stage_unstage_and_commit_change_the_real_repository() {
+        let (_d, root) = repo();
+        let r = w(&root);
+        fs::write(root.join("tracked.txt"), "v2\n").unwrap();
+        fs::write(root.join("new.txt"), "n\n").unwrap();
+        stage(&r, &["tracked.txt".into(), "new.txt".into()]).unwrap();
+        assert_eq!(
+            git(&root, &["diff", "--cached", "--name-only"]),
+            "new.txt\ntracked.txt\n"
+        );
+        unstage(&r, &["new.txt".into()]).unwrap();
+        assert_eq!(
+            git(&root, &["diff", "--cached", "--name-only"]),
+            "tracked.txt\n"
+        );
+        let req = CommitRequest {
+            message: "edit tracked".into(),
+            amend: false,
+        };
+        let done = commit(&r, &req).unwrap();
+        assert_eq!(done.summary, "edit tracked");
+        assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "edit tracked\n");
+        assert_eq!(git(&root, &["status", "--porcelain"]), "?? new.txt\n");
+        // A path outside the repository is refused, not resolved.
+        assert!(stage(&r, &["../escape.txt".into()]).is_err());
+    }
+
+    #[test]
+    fn scm_state_keeps_rows_within_a_repo_and_drops_them_across_repos() {
+        let (_d, root) = repo();
+        fs::write(root.join("tracked.txt"), "v2\n").unwrap();
+        let mut st = ScmState::default();
+        let t = st.request(&w(&root));
+        st.apply(t, load_scm(&w(&root)));
+        st.request(&w(&root.join("sub")));
+        assert!(!st.pending(), "same repo: no loading flash");
+        let other = tempfile::tempdir().unwrap();
+        let t = st.request(&w(other.path()));
+        assert!(
+            st.pending(),
+            "another folder outside the repo shows nothing stale"
+        );
+        let stale = st.request(&w(&root));
+        assert!(!st.apply(t, load_scm(&w(other.path()))), "superseded");
+        assert!(st.apply(stale, load_scm(&w(&root))));
+        assert!(st.expanded(Section::Staged));
+        st.toggle_section(Section::Staged);
+        assert!(!st.expanded(Section::Staged));
+    }
+}

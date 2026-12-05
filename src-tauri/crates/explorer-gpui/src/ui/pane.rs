@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::format::{compact_relative_time, format_size};
+use crate::domain::git::Presentation;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::ClickModifiers;
@@ -32,6 +33,9 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::menus::{file_menu, CopyPath, MenuModel, ToggleBookmark};
 use crate::ui::theme::Tokens;
+use gpui_kit::base::TestTextExt as _;
+
+mod git;
 
 /// Details row height (`layout.svelte.ts` default).
 pub const DETAILS_ROW: f32 = 32.0;
@@ -158,6 +162,8 @@ pub struct PaneView {
     pending_select: Vec<String>,
     load_task: Option<Task<()>>,
     _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
+    /// Badges, the repository watch and the SCM panel.
+    git: git::PaneGit,
     pointer_on_row: bool,
     yazi: bool,
 }
@@ -194,6 +200,7 @@ impl PaneView {
             pending_select: Vec::new(),
             load_task: None,
             _watch: None,
+            git: git::PaneGit::default(),
             pointer_on_row: false,
             yazi,
         };
@@ -213,6 +220,9 @@ impl PaneView {
     // ── Loading & watching ─────────────────────────────────────────────────
 
     fn start_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
+        // Badges load alongside the listing (every reload, watcher-driven ones
+        // included, re-reads them).
+        self.refresh_git(cx);
         let LoadRequest { ticket, path } = request;
         let scan_path = path.clone();
         let scan = cx.background_executor().spawn(async move {
@@ -1017,8 +1027,9 @@ impl PaneView {
 
     // ── Rendering ─────────────────────────────────────────────────────────
 
-    fn entry_texts(&self, pos: usize, now_ms: i64) -> Option<RowTexts> {
+    fn entry_texts(&self, pos: usize, now_ms: i64, cx: &App) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
+        let git = self.git_presentation(&row.name_wire(), cx);
         let name = wire::display(&row.name_wire());
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
@@ -1043,6 +1054,7 @@ impl PaneView {
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(wire::display),
             name,
+            git,
         })
     }
 
@@ -1099,19 +1111,17 @@ impl PaneView {
                 return cell.into_any_element();
             }
         }
-        cell = cell.child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .text_color(if secondary {
-                    tk.c(|t| t.text_secondary)
-                } else {
-                    tk.c(|t| t.text_primary)
-                })
-                .child(texts.name.clone()),
-        );
+        cell = cell
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_color(name_color(texts, tk))
+                    .child(texts.name.clone()),
+            )
+            .children(git_chip(texts, tk));
         if texts.is_symlink && !texts.is_dir {
             let tip: SharedString = texts
                 .symlink_target
@@ -1221,7 +1231,7 @@ impl PaneView {
                     return self.render_create_row(&tk, cx);
                 }
                 let pos = if creating { ix - 1 } else { ix };
-                let Some(texts) = self.entry_texts(pos, now_ms) else { return div().into_any_element() };
+                let Some(texts) = self.entry_texts(pos, now_ms, cx) else { return div().into_any_element() };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                 let focused_cursor = cursor.as_deref() == Some(texts.path.as_str()) && self.focus.is_focused(_window);
@@ -1415,7 +1425,7 @@ impl PaneView {
                         .px(tk.px(8.))
                         .pb(tk.px(TILE_GAP))
                         .children((start..end).filter_map(|pos| {
-                            let texts = this.entry_texts(pos, now)?;
+                            let texts = this.entry_texts(pos, now, cx)?;
                             let selected = this.state.selection.is_selected(&texts.path);
                             let secondary = texts.hidden || texts.empty_dir;
                             let editing = matches!(&this.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
@@ -1430,7 +1440,7 @@ impl PaneView {
                                     .line_height(relative(1.4))
                                     .line_clamp(2)
                                     .overflow_hidden()
-                                    .text_color(if secondary { tk.c(|t| t.text_secondary) } else { tk.c(|t| t.text_primary) })
+                                    .text_color(name_color(&texts, &tk))
                                     .child(texts.name.clone())
                                     .into_any_element()
                             };
@@ -1444,8 +1454,10 @@ impl PaneView {
                                     .pt(tk.px(TILE_PAD_Y))
                                     .gap(tk.px(4.))
                                     .rounded(px(8.))
+                                    .relative()
                                     .child(div().opacity(if secondary { 0.55 } else { 1.0 }).child(entry_icon(&tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, TILE_ICON)))
-                                    .child(label),
+                                    .child(label)
+                                    .children(git_chip(&texts, &tk).map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip))),
                             )
                         }))
                         .into_any_element()
@@ -1480,7 +1492,7 @@ impl PaneView {
                     .flex()
                     .flex_col()
                     .children((start..end).filter_map(|pos| {
-                        let texts = self.entry_texts(pos, now)?;
+                        let texts = self.entry_texts(pos, now, cx)?;
                         let selected = self.state.selection.is_selected(&texts.path);
                         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                         Some(
@@ -1592,6 +1604,54 @@ pub struct RowTexts {
     pub is_git: bool,
     pub is_symlink: bool,
     pub symlink_target: Option<String>,
+    /// Git status chip and name tint, when indicators are on.
+    pub git: Option<Presentation>,
+}
+
+/// The entry name's colour: its Git tone (ignored entries dim), else dimmed
+/// for hidden and empty entries.
+fn name_color(texts: &RowTexts, tk: &Tokens) -> Hsla {
+    match texts.git {
+        Some(git) if git.dimmed => tk.c(|t| t.text_secondary),
+        Some(git) => tk.c(|t| t.git_color(git.tone)),
+        None if texts.hidden || texts.empty_dir => tk.c(|t| t.text_secondary),
+        None => tk.c(|t| t.text_primary),
+    }
+}
+
+/// The Git status chip (`GitStatusBadge.svelte`): the letter on a 14% tint
+/// of its tone, outlined for conflicts. Ignored entries have none.
+fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
+    let git = texts.git?;
+    let letter = git.letter?;
+    let tone = tk.t.git_color(git.tone);
+    Some(
+        div()
+            .id(SharedString::from(format!("git-{}", texts.path)))
+            .test_support()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_w(tk.px(16.))
+            .h(tk.px(16.))
+            .px(tk.px(3.))
+            .rounded(px(4.))
+            .bg(crate::ui::theme::hsla(tone.mix_transparent(14.0)))
+            .text_color(crate::ui::theme::hsla(tone))
+            .text_size(tk.px(10.))
+            .font_weight(if git.emphasis {
+                FontWeight::EXTRA_BOLD
+            } else {
+                FontWeight::BOLD
+            })
+            .when(git.emphasis, |d| {
+                d.border_1()
+                    .border_color(crate::ui::theme::hsla(tone.mix_transparent(60.0)))
+            })
+            .child(letter.test_text(letter))
+            .into_any_element(),
+    )
 }
 
 impl Render for PaneView {
@@ -1608,7 +1668,10 @@ impl Render for PaneView {
         };
         let weak = cx.entity().downgrade();
         let _ = window;
-        div()
+        // The SCM panel sits beside the file list, outside its key context:
+        // Enter in the commit box must not open the selected file.
+        let scm = self.scm_panel(cx);
+        let list = div()
             .id(SharedString::from(format!("pane-{}", self.id)))
             .test_support()
             .key_context(FILE_LIST)
@@ -1701,6 +1764,11 @@ impl Render for PaneView {
                 .absolute()
                 .size_full(),
             )
-            .child(body)
+            .child(body);
+        div()
+            .size_full()
+            .flex()
+            .children(scm)
+            .child(div().flex_1().min_w_0().h_full().child(list))
     }
 }

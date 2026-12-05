@@ -402,6 +402,20 @@ impl WorkspaceView {
             TogglePreviewInfo => AppState::update_store(cx, |s| {
                 s.settings.show_preview_info = !s.settings.show_preview_info
             }),
+            ToggleGitStatus => {
+                let show = !AppState::get(cx).store.settings.show_git_status;
+                self.set_git_status(show, window, cx);
+            }
+            ToggleScmPanel => {
+                let opened = self
+                    .active_pane()
+                    .update(cx, |p, cx| p.toggle_scm(window, cx));
+                // The panel depends on the indicators, so opening it turns
+                // them on (`view.toggleScmPanel`).
+                if opened && !AppState::get(cx).store.settings.show_git_status {
+                    self.set_git_status(true, window, cx);
+                }
+            }
             CyclePreviewPanePosition => self.dock_preview(DockMode::cycle, cx),
             PreviewPanePositionRight => self.dock_preview(|_| DockMode::Right, cx),
             PreviewPanePositionBottom => self.dock_preview(|_| DockMode::Bottom, cx),
@@ -454,6 +468,14 @@ impl WorkspaceView {
         }
         self.sync_preview(cx);
         cx.notify();
+    }
+
+    fn set_git_status(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
+        AppState::update_store(cx, |s| s.settings.show_git_status = show);
+        let panes: Vec<_> = self.panes.values().cloned().collect();
+        for pane in panes {
+            pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
+        }
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {

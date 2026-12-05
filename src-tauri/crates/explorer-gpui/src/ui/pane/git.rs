@@ -1,0 +1,188 @@
+//! A pane's Git layer: badge statuses for its folder, the repository watch
+//! that refreshes them (and the SCM panel), and the per-pane SCM panel.
+//! Badge loads run on the background executor and land through
+//! [`GitBadges`]' tickets; a newer load also cancels the older git process.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use gpui_kit::*;
+
+use super::{PaneEvent, PaneView};
+use crate::domain::git::{presentation, GitStatusCode, Presentation};
+use crate::domain::wire::native;
+use crate::model::git::{load_badges, GitBadges};
+use crate::model::watch::WatchGuard;
+use crate::ui::app_state::AppState;
+use crate::ui::scm::{ScmEvent, ScmPanel};
+
+/// Coalesces a burst of repository changes (a checkout, a build) into one
+/// status pass.
+const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+pub(super) struct PaneGit {
+    badges: GitBadges,
+    load: Option<Task<()>>,
+    cancel: Option<Arc<AtomicBool>>,
+    /// The watched repository root and its watch.
+    repo_watch: Option<(String, WatchGuard, Task<()>)>,
+    scm: Option<(Entity<ScmPanel>, Subscription)>,
+    scm_visible: bool,
+}
+
+impl PaneGit {
+    fn cancel_load(&mut self) {
+        if let Some(flag) = self.cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.load = None;
+    }
+}
+
+impl Drop for PaneGit {
+    fn drop(&mut self) {
+        self.cancel_load();
+    }
+}
+
+impl PaneView {
+    fn git_enabled(cx: &App) -> bool {
+        AppState::get(cx).store.settings.show_git_status
+    }
+
+    /// Reloads the badges for the pane's folder (and the SCM panel, when
+    /// shown). With indicators off, drops everything instead.
+    pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if !Self::git_enabled(cx) {
+            self.git.cancel_load();
+            self.git.badges.clear();
+            self.git.repo_watch = None;
+            return;
+        }
+        let dir = self.state.path().to_string();
+        self.git.cancel_load();
+        let ticket = self.git.badges.request(&dir);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.git.cancel = Some(cancelled.clone());
+        let job = cx.background_executor().spawn({
+            let dir = dir.clone();
+            async move { load_badges(&dir, &cancelled) }
+        });
+        self.git.load = Some(cx.spawn(async move |this, cx| {
+            let Ok(snapshot) = job.await else {
+                return; // cancelled by a newer load
+            };
+            this.update(cx, |this, cx| {
+                let root = snapshot.repo_root.clone();
+                if this.git.badges.apply(ticket, snapshot) {
+                    this.git.cancel = None;
+                    this.watch_repo(root, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        if let Some((panel, _)) = &self.git.scm {
+            if self.git.scm_visible {
+                panel.update(cx, |p, cx| p.load(&dir, cx));
+            }
+        }
+    }
+
+    /// Watches the pane's repository so edits anywhere in it (and staging or
+    /// commits from outside) refresh the badges and the SCM panel.
+    fn watch_repo(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        let same = match (&self.git.repo_watch, &root) {
+            (Some((watched, _, _)), Some(root)) => watched == root,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.git.repo_watch = None;
+        let Some(root) = root else {
+            return;
+        };
+        let watcher = AppState::get(cx).watcher.clone();
+        let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                cx.background_executor().timer(REPO_DEBOUNCE).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.refresh_git(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.git.repo_watch = Some((root, guard, task));
+    }
+
+    /// The Git status of the listed entry `name_wire` (`None` when clean,
+    /// outside a repo or with indicators off, or while the listing on screen
+    /// is not the folder the statuses were loaded for).
+    pub fn git_status_of(&self, name_wire: &str) -> Option<GitStatusCode> {
+        let listing = self.state.listing()?;
+        self.git.badges.status(listing.path_wire(), name_wire)
+    }
+
+    pub(super) fn git_presentation(&self, name_wire: &str, cx: &App) -> Option<Presentation> {
+        if !Self::git_enabled(cx) {
+            return None;
+        }
+        presentation(self.git_status_of(name_wire))
+    }
+
+    /// The Git status indicators setting changed.
+    pub fn git_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Self::git_enabled(cx) && self.git.scm_visible && self.git.scm.is_none() {
+            self.open_scm(window, cx);
+        }
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    /// Shows or hides this pane's Source Control panel (`view.toggleScmPanel`
+    /// is per pane, #434). Returns whether it is now shown.
+    pub fn toggle_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.git.scm_visible = !self.git.scm_visible;
+        if self.git.scm_visible {
+            self.open_scm(window, cx);
+        } else {
+            self.git.scm = None;
+        }
+        cx.notify();
+        self.git.scm_visible
+    }
+
+    fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.state.path().to_string();
+        let panel = cx.new(|cx| ScmPanel::new(&dir, window, cx));
+        let sub = cx.subscribe(&panel, |this: &mut Self, _, ev: &ScmEvent, cx| match ev {
+            ScmEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
+            ScmEvent::RepoChanged => this.refresh_badges_only(cx),
+        });
+        self.git.scm = Some((panel, sub));
+    }
+
+    /// After the panel's own mutation: the panel reloads itself, the badges
+    /// follow.
+    fn refresh_badges_only(&mut self, cx: &mut Context<Self>) {
+        let panel = self.git.scm.take();
+        self.refresh_git(cx);
+        self.git.scm = panel;
+    }
+
+    /// The SCM panel, when shown (with indicators on, as in the WebView).
+    pub fn scm_panel(&self, cx: &App) -> Option<Entity<ScmPanel>> {
+        if !(self.git.scm_visible && Self::git_enabled(cx)) {
+            return None;
+        }
+        self.git.scm.as_ref().map(|(p, _)| p.clone())
+    }
+}

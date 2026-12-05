@@ -51,6 +51,8 @@ pub struct Settings {
     pub preview_pane_height: f32,
     /// Base font size for text, code and Markdown previews.
     pub preview_font_size: f32,
+    /// Git status chips and tinted names in the file list (default off).
+    pub show_git_status: bool,
 }
 
 impl Default for Settings {
@@ -75,6 +77,7 @@ impl Default for Settings {
             preview_pane_width: 0.0,
             preview_pane_height: 0.0,
             preview_font_size: 12.0,
+            show_git_status: false,
         }
     }
 }

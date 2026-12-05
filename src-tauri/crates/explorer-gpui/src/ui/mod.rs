@@ -9,6 +9,7 @@ pub mod menus;
 pub mod pane;
 pub mod picker;
 pub mod preview;
+pub mod scm;
 pub mod sidebar;
 pub mod theme;
 pub mod workspace;

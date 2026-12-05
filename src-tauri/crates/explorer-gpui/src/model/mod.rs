@@ -2,6 +2,7 @@
 //! filesystem mutations. Views hold these and render them.
 
 pub mod fs_ops;
+pub mod git;
 pub mod pane;
 pub mod preview;
 pub mod quick_open;

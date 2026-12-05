@@ -89,9 +89,39 @@ pub struct ThemeTokens {
     pub success: Rgba,
     pub caution: Rgba,
     pub folder: Rgba,
+    /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
+    pub git: GitColors,
+}
+
+/// Tinted names and status chips (#1852). Ignored entries use
+/// `text_secondary`; copies share the rename colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GitColors {
+    pub modified: Rgba,
+    pub added: Rgba,
+    pub untracked: Rgba,
+    pub deleted: Rgba,
+    pub conflicted: Rgba,
+    pub renamed: Rgba,
+    pub typechange: Rgba,
 }
 
 impl ThemeTokens {
+    /// The colour of a Git status tone.
+    pub fn git_color(&self, tone: crate::domain::git::Tone) -> Rgba {
+        use crate::domain::git::Tone;
+        match tone {
+            Tone::Modified => self.git.modified,
+            Tone::Added => self.git.added,
+            Tone::Untracked => self.git.untracked,
+            Tone::Deleted => self.git.deleted,
+            Tone::Conflicted => self.git.conflicted,
+            Tone::Renamed | Tone::Copied => self.git.renamed,
+            Tone::TypeChange => self.git.typechange,
+            Tone::Ignored => self.text_secondary,
+        }
+    }
+
     /// Selected row fill: accent at 8%.
     pub fn selection(&self) -> Rgba {
         self.accent.mix_transparent(8.0)
@@ -118,6 +148,15 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x0f7b0f),
     caution: Rgba::hex(0x9d5d00),
     folder: Rgba::hex(0xe8a800),
+    git: GitColors {
+        modified: Rgba::hex(0x985405),
+        added: Rgba::hex(0x13773a),
+        untracked: Rgba::hex(0x13773a),
+        deleted: Rgba::hex(0xb91c1c),
+        conflicted: Rgba::hex(0xb91c1c),
+        renamed: Rgba::hex(0x1d4ed8),
+        typechange: Rgba::hex(0x7e22ce),
+    },
 };
 
 pub const DARK: ThemeTokens = ThemeTokens {
@@ -140,6 +179,15 @@ pub const DARK: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x69db7c),
     caution: Rgba::hex(0xffd43b),
     folder: Rgba::hex(0xffc83d),
+    git: GitColors {
+        modified: Rgba::hex(0xe5b54a),
+        added: Rgba::hex(0x4ade80),
+        untracked: Rgba::hex(0x4ade80),
+        deleted: Rgba::hex(0xf87171),
+        conflicted: Rgba::hex(0xf87171),
+        renamed: Rgba::hex(0x60a5fa),
+        typechange: Rgba::hex(0xc084fc),
+    },
 };
 
 #[cfg(test)]
@@ -177,5 +225,44 @@ mod tests {
                 t.name
             );
         }
+    }
+
+    /// Tinted names stay readable (themes/CLAUDE.md: >= 4.5:1 against the
+    /// list and its selected rows), and every tone is distinct from body text.
+    #[test]
+    fn git_status_colours_are_readable_on_the_list() {
+        use crate::domain::git::Tone;
+        let tones = [
+            Tone::Modified,
+            Tone::Added,
+            Tone::Untracked,
+            Tone::Deleted,
+            Tone::Conflicted,
+            Tone::Renamed,
+            Tone::Copied,
+            Tone::TypeChange,
+        ];
+        for t in [LIGHT, DARK] {
+            for surface in [t.card, t.selection()] {
+                let bg = surface.over(t.background);
+                for tone in tones {
+                    let ratio = t.git_color(tone).contrast(bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{} {tone:?} on {surface:?}: {ratio:.2}",
+                        t.name
+                    );
+                    assert_ne!(t.git_color(tone), t.text_primary);
+                }
+            }
+            assert_eq!(
+                t.git_color(Tone::Ignored),
+                t.text_secondary,
+                "ignored is dimmed"
+            );
+        }
+        // The WebView's resolved values (git-status-chips.spec.ts).
+        assert_eq!(LIGHT.git.modified, Rgba(152, 84, 5, 255));
+        assert_eq!(DARK.git.untracked, Rgba(74, 222, 128, 255));
     }
 }

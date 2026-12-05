@@ -232,7 +232,7 @@ fn plan_reset(
 }
 
 /// The tree of `HEAD`, or `None` on an unborn branch.
-pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, AppError> {
+pub fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, AppError> {
     match repo.head() {
         Ok(head) => head.peel_to_tree().map(Some).map_err(to_app_err),
         Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(None),
@@ -243,7 +243,7 @@ pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, AppError>
 /// Whether the index differs from `tree` at or below `target`: exactly the
 /// paths an unstage of `target` would rewrite (a staged change or a
 /// conflict). Exact-case, like every lookup here.
-pub(crate) fn index_differs_from_tree(
+pub fn index_differs_from_tree(
     repo: &Repository,
     tree: Option<&Tree<'_>>,
     index: &git2::Index,
@@ -255,7 +255,7 @@ pub(crate) fn index_differs_from_tree(
 /// Reset the index entries at or below each literal path in `paths` to their
 /// state in `tree` (`None`: the empty tree of an unborn branch). Every path is
 /// validated first; nothing is written if any is rejected.
-pub(crate) fn reset_index_paths(
+pub fn reset_index_paths(
     repo: &Repository,
     tree: Option<&Tree<'_>>,
     paths: &[String],
@@ -403,14 +403,13 @@ mod tests {
         git(dir, &["ls-files", "-s", "-v", "-z"]).replace('\0', "\n")
     }
 
+    /// What the SCM Unstage command runs (`git::git_unstage` in the Tauri
+    /// crate, the GPUI shell's SCM panel).
     fn unstage(dir: &Path, paths: &[&str]) -> Result<(), crate::error::AppError> {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(crate::git::git_unstage(
-                dir.to_str().unwrap().to_string(),
-                paths.iter().map(|p| p.to_string()).collect(),
-            ))
+        let repo = crate::git_common::open_repo_at(dir.to_str().unwrap())?;
+        let tree = super::head_tree(&repo)?;
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        super::reset_index_paths(&repo, tree.as_ref(), &paths)
     }
 
     /// Build the same scenario twice, unstage `paths` with our command in one

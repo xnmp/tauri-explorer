@@ -43,6 +43,8 @@ pub enum CommandId {
     ToggleStatusBar,
     TogglePreviewPane,
     TogglePreviewInfo,
+    ToggleGitStatus,
+    ToggleScmPanel,
     CyclePreviewPanePosition,
     PreviewPanePositionRight,
     PreviewPanePositionBottom,
@@ -366,6 +368,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Toggle Preview Info",
         View,
         None,
+        []
+    ),
+    cmd!(
+        ToggleGitStatus,
+        "view.toggleGitStatus",
+        "Toggle Git Status Indicators",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleScmPanel,
+        "view.toggleScmPanel",
+        "Toggle Source Control Panel",
+        View,
+        Some("alt-m g"),
         []
     ),
     cmd!(

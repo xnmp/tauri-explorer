@@ -95,6 +95,7 @@ pub enum CommandId {
     PrevTab,
     QuickOpen,
     CommandPalette,
+    OpenContentSearch,
     FilterCurrentDir,
     OpenSettings,
     OpenKeybindings,
@@ -763,6 +764,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         Some("ctrl-shift-p"),
         []
+    ),
+    cmd!(
+        OpenContentSearch,
+        "general.openContentSearch",
+        "Search in Files",
+        General,
+        Some("ctrl-shift-f"),
+        ["grep", "find in files", "search text", "ripgrep"]
     ),
     cmd!(
         FilterCurrentDir,

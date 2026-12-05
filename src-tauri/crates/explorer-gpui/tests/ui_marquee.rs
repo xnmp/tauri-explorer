@@ -58,7 +58,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
-        state.launcher = Arc::new(|_: &Path| Ok(()));
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {

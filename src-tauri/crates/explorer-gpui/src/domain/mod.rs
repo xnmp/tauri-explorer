@@ -3,6 +3,7 @@
 
 pub mod coalesce;
 pub mod commands;
+pub mod content_search;
 pub mod details_columns;
 pub mod file_icons;
 pub mod file_types;
@@ -21,6 +22,7 @@ pub mod naming;
 pub mod navigation;
 pub mod paths;
 pub mod preview;
+pub mod quick_open;
 pub mod refresh;
 pub mod selection;
 pub mod settings;

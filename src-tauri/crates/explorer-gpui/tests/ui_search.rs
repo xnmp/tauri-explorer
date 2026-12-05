@@ -1,0 +1,391 @@
+//! Headless UI tests for Search in Files (Ctrl+Shift+F): the real
+//! workspace over a temp directory, searched by `explorer-platform`'s
+//! ripgrep content search on its own threads (so each test allows parking
+//! and waits in real time). Assertions are on the listed rows, the footer,
+//! what the launcher was asked to open, and the rows' painted bounds.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::content_search::ContentSearchView;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+type Launched = Arc<Mutex<Vec<(PathBuf, Option<u32>)>>>;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    launched: Launched,
+}
+
+/// root/project/{index.ts, main.py, many.txt (7 hits), Upper.txt}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("project")).unwrap();
+    fs::write(
+        root.join("project/index.ts"),
+        "export function greet() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("project/main.py"),
+        "import os\ndef greet():\n    pass\n",
+    )
+    .unwrap();
+    let many: String = (1..=7).map(|i| format!("greet number {i}\n")).collect();
+    fs::write(root.join("project/many.txt"), many).unwrap();
+    fs::write(root.join("project/Upper.txt"), "GREET LOUDLY\n").unwrap();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let launched: Launched = Arc::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        let log = launched.clone();
+        state.launcher = Arc::new(move |p: &Path, line: Option<u32>| {
+            log.lock().unwrap().push((p.to_path_buf(), line));
+            Ok(())
+        });
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        launched,
+    };
+    settle(cx, &fx);
+    // The search runs on the platform's threads and wakes this test.
+    cx.executor().allow_parking();
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn dialog(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<ContentSearchView>> {
+    fx.ws.read_with(cx, |ws, _| ws.content_search())
+}
+
+fn read<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&ContentSearchView) -> R) -> R {
+    let view = dialog(cx, fx).expect("the dialog is open");
+    view.read_with(cx, |v, _| f(v))
+}
+
+fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    read(cx, fx, |v| {
+        (0..v.rows().len()).filter_map(|i| v.row_text(i)).collect()
+    })
+}
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Settles until `done` holds, for up to 10 s of real time.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext, &Fixture) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx, fx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Opens the dialog, types `query` and waits out the pause and the search.
+fn search(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
+    if dialog(cx, fx).is_none() {
+        keys(cx, fx, "ctrl-shift-f");
+    }
+    type_text(cx, fx, query);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    wait_for(cx, fx, "the search", |cx, fx| !read(cx, fx, |v| v.loading));
+}
+
+#[gpui_kit::test]
+fn typing_searches_file_contents_after_the_pause(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-f");
+    assert!(
+        dialog(cx, &fx).is_some(),
+        "Ctrl+Shift+F opens Search in Files"
+    );
+    assert!(texts(cx, &fx).contains(&"Start typing to search in files".to_string()));
+    type_text(cx, &fx, "greet");
+    assert!(
+        rows(cx, &fx).is_empty(),
+        "nothing searches inside the pause"
+    );
+    cx.executor().advance_clock(Duration::from_millis(250));
+    wait_for(cx, &fx, "the search", |cx, fx| !read(cx, fx, |v| v.loading));
+    let rows = rows(cx, &fx);
+    assert!(
+        rows.contains(&"project/index.ts:1: export function greet() {}".into()),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&"project/main.py:2: def greet():".into()),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&"project/Upper.txt:1: GREET LOUDLY".into()),
+        "case-insensitive"
+    );
+    assert_eq!(
+        read(cx, &fx, |v| v.stats()).as_deref(),
+        Some("10 matches in 4 files")
+    );
+    assert!(texts(cx, &fx).contains(&"10 matches in 4 files".to_string()));
+}
+
+/// Rows span the results list and share its left edge (polish rule).
+#[gpui_kit::test]
+fn result_rows_span_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    let (container, rows) = cx
+        .update_window(fx.handle, |_, w, _| {
+            let container = w.find("content-search-results").bounds();
+            let rows: Vec<_> = (0..4usize)
+                .filter_map(|i| w.try_find(("content-search-row", i)).map(|e| e.bounds()))
+                .collect();
+            (container, rows)
+        })
+        .unwrap();
+    assert!(rows.len() >= 3, "rows drawn: {}", rows.len());
+    for row in &rows {
+        // 8px list padding on each side.
+        assert!(
+            (row.size.width - (container.size.width - px(16.))).abs() <= px(1.),
+            "row {row:?} spans {container:?}"
+        );
+        assert_eq!(row.origin.x, rows[0].origin.x, "rows line up");
+    }
+    assert!(
+        rows[0].size.height > rows[1].size.height,
+        "the first row carries its file header"
+    );
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_highlighted_match_at_its_line_and_closes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "def greet");
+    assert_eq!(rows(cx, &fx), ["project/main.py:2: def greet():"]);
+    press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the launch", |_, fx| {
+        !fx.launched.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        *fx.launched.lock().unwrap(),
+        [(fx.root.join("project/main.py"), Some(2))]
+    );
+    assert!(dialog(cx, &fx).is_none(), "the dialog closed");
+}
+
+#[gpui_kit::test]
+fn arrows_move_the_highlight_and_wrap(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "def greet|export");
+    // A literal query: no row matches the pipe pattern.
+    assert!(rows(cx, &fx).is_empty());
+    press(cx, &fx, "alt-r");
+    wait_for(cx, &fx, "the regex search", |cx, fx| {
+        rows(cx, fx).len() == 2
+    });
+    assert_eq!(read(cx, &fx, |v| v.selected()), 0);
+    press(cx, &fx, "down");
+    assert_eq!(read(cx, &fx, |v| v.selected()), 1);
+    press(cx, &fx, "down");
+    assert_eq!(read(cx, &fx, |v| v.selected()), 0, "wraps");
+    press(cx, &fx, "up");
+    assert_eq!(read(cx, &fx, |v| v.selected()), 1);
+}
+
+#[gpui_kit::test]
+fn enter_reruns_a_changed_query_instead_of_opening_a_stale_result(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    assert!(!rows(cx, &fx).is_empty());
+    type_text(cx, &fx, "zzzz-nothing");
+    press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the re-run", |cx, fx| {
+        texts(cx, fx).contains(&"No matches found".to_string())
+    });
+    assert!(fx.launched.lock().unwrap().is_empty(), "nothing opened");
+    assert!(dialog(cx, &fx).is_some(), "the dialog stays");
+}
+
+#[gpui_kit::test]
+fn match_case_narrows_the_results(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "GREET");
+    assert_eq!(
+        read(cx, &fx, |v| v.stats()).as_deref(),
+        Some("10 matches in 4 files")
+    );
+    press(cx, &fx, "alt-c");
+    wait_for(cx, &fx, "the cased search", |cx, fx| {
+        read(cx, fx, |v| !v.loading && v.options.case_sensitive)
+    });
+    assert_eq!(rows(cx, &fx), ["project/Upper.txt:1: GREET LOUDLY"]);
+}
+
+#[gpui_kit::test]
+fn a_busy_file_collapses_behind_a_more_row_that_expands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "number");
+    let listed = rows(cx, &fx);
+    assert_eq!(listed.len(), 6, "{listed:?}");
+    assert_eq!(listed[5], "2 more matches...");
+    for _ in 0..5 {
+        press(cx, &fx, "down");
+    }
+    press(cx, &fx, "enter");
+    let listed = rows(cx, &fx);
+    assert_eq!(listed.len(), 7, "{listed:?}");
+    assert!(listed[6].ends_with("greet number 7"));
+    assert!(
+        fx.launched.lock().unwrap().is_empty(),
+        "expanding opens nothing"
+    );
+}
+
+#[gpui_kit::test]
+fn filenames_only_lists_one_row_per_file(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    press(cx, &fx, "alt-f");
+    let mut listed = rows(cx, &fx);
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            "project/Upper.txt (1)",
+            "project/index.ts (1)",
+            "project/main.py (1)",
+            "project/many.txt (7)"
+        ]
+    );
+    assert_eq!(
+        read(cx, &fx, |v| v.stats()).as_deref(),
+        Some("10 matches in 4 files")
+    );
+    press(cx, &fx, "alt-f");
+    assert_eq!(rows(cx, &fx).len(), 3 + 5 + 1);
+}
+
+#[gpui_kit::test]
+fn the_filter_narrows_received_results(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    search(cx, &fx, "greet");
+    assert!(
+        cx.update_window(fx.handle, |_, w, _| w
+            .try_find("content-search-filter")
+            .is_some())
+            .unwrap(),
+        "the filter field shows once files arrived"
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        let view = fx.ws.read(cx).content_search().unwrap();
+        view.update(cx, |v, cx| v.set_filter("main", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(rows(cx, &fx), ["project/main.py:2: def greet():"]);
+}
+
+#[gpui_kit::test]
+fn an_invalid_regex_reports_its_error(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-f");
+    press(cx, &fx, "alt-r");
+    search(cx, &fx, "(unclosed");
+    let shown = texts(cx, &fx);
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.starts_with("Invalid search pattern")),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(&"No matches found".to_string()));
+}
+
+#[gpui_kit::test]
+fn escape_closes_and_stops_the_search(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-f");
+    type_text(cx, &fx, "greet");
+    press(cx, &fx, "escape");
+    assert!(dialog(cx, &fx).is_none());
+    // The pending pause died with the dialog: nothing runs afterwards.
+    cx.executor().advance_clock(Duration::from_millis(250));
+    settle(cx, &fx);
+    assert!(dialog(cx, &fx).is_none());
+}

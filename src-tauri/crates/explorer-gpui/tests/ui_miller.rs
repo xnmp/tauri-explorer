@@ -67,7 +67,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(watcher.clone());
-        state.launcher = Arc::new(|_: &Path| Ok(()));
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         settings(&mut state.settings);
         ui::init(state, cx);
         cx.set_reduce_motion(true);

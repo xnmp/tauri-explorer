@@ -30,6 +30,7 @@ use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
+use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
@@ -79,6 +80,7 @@ pub enum Overlay {
     Settings(Entity<SettingsView>),
     Keybindings(Entity<KeybindingsView>),
     Cheatsheet(Entity<CheatsheetView>),
+    ContentSearch(Entity<ContentSearchView>),
 }
 
 impl Overlay {
@@ -87,6 +89,7 @@ impl Overlay {
             Overlay::Settings(v) => v.clone().into(),
             Overlay::Keybindings(v) => v.clone().into(),
             Overlay::Cheatsheet(v) => v.clone().into(),
+            Overlay::ContentSearch(v) => v.clone().into(),
         }
     }
 }
@@ -125,6 +128,8 @@ pub struct WorkspaceView {
     _preview_sub: Subscription,
     /// Settings, keybinding editor or shortcut cheatsheet.
     overlay: Option<(Overlay, Subscription)>,
+    /// The Search in Files dialog's second subscription (its matches).
+    content_search_open: Option<Subscription>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
     _settings_subs: [Subscription; 3],
@@ -185,6 +190,7 @@ impl WorkspaceView {
             preview,
             _preview_sub: preview_sub,
             overlay: None,
+            content_search_open: None,
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
@@ -662,6 +668,7 @@ impl WorkspaceView {
             }
             FilterCurrentDir => self.open_filter(window, cx),
             QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
+            OpenContentSearch => self.open_content_search(window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
             BookmarkCurrent | RemoveCurrentBookmark => {
                 let path = self.active_pane().read(cx).state.path().to_string();
@@ -732,10 +739,61 @@ impl WorkspaceView {
             Overlay::Cheatsheet(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
                 on_event(this, ev, w, cx)
             }),
+            Overlay::ContentSearch(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
         };
         self.picker = None;
         self.overlay = Some((overlay, sub));
         cx.notify();
+    }
+
+    /// Search in Files over the active pane's folder. A chosen match opens
+    /// in its default app at its line; when that fails, the pane goes to
+    /// the match's folder instead (`selectResult`).
+    fn open_content_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.active_pane().read(cx).state.path().to_string();
+        let view = cx.new(|cx| ContentSearchView::new(root, window, cx));
+        let close = cx.subscribe_in(&view, window, |this, _, _: &DialogEvent, window, cx| {
+            this.overlay = None;
+            this.focus_active(window, cx);
+            cx.notify();
+        });
+        let open = cx.subscribe_in(&view, window, |this, _, ev: &OpenMatch, window, cx| {
+            this.overlay = None;
+            this.focus_active(window, cx);
+            let launch = AppState::get(cx).launcher.clone();
+            let path = ev.path.clone();
+            let line = u32::try_from(ev.line).ok().filter(|l| *l > 0);
+            let task = AppState::spawn_blocking(cx, {
+                let native = crate::domain::wire::native(&path);
+                move || launch(&native, line)
+            });
+            let pane = this.active_pane().downgrade();
+            cx.spawn(async move |_, cx| {
+                if task.await.is_err() {
+                    if let Some(parent) = crate::domain::paths::parent(&path) {
+                        pane.update(cx, |p, cx| p.navigate(&parent, cx)).ok();
+                    }
+                }
+            })
+            .detach();
+            cx.notify();
+        });
+        self.picker = None;
+        self.overlay = Some((Overlay::ContentSearch(view), close));
+        self.content_search_open = Some(open);
+        cx.notify();
+    }
+
+    /// The open Search in Files dialog, if any.
+    pub fn content_search(&self) -> Option<Entity<ContentSearchView>> {
+        match &self.overlay {
+            Some((Overlay::ContentSearch(v), _)) => Some(v.clone()),
+            _ => None,
+        }
     }
 
     pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -957,6 +1015,14 @@ impl WorkspaceView {
         let available = self.availability(cx);
         let picker = cx.new(|cx| Picker::with_git(kind, cwd, available, targets, window, cx));
         if kind == PickerKind::QuickOpen {
+            let pane = self.active_pane().downgrade();
+            picker.update(cx, |p, _| {
+                p.set_pane(std::rc::Rc::new(move |cx: &App| {
+                    let pane = pane.upgrade()?;
+                    let state = &pane.read(cx).state;
+                    Some((state.path().to_string(), state.own_entries()))
+                }))
+            });
             // Vanished paths leave the history, and the open list follows.
             let prune = AppState::prune_history(cx);
             let weak = picker.downgrade();

@@ -58,7 +58,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         let log = launched.clone();
-        state.launcher = Arc::new(move |p: &Path| {
+        state.launcher = Arc::new(move |p: &Path, _line: Option<u32>| {
             log.lock().unwrap().push(p.to_path_buf());
             Ok(())
         });
@@ -1011,11 +1011,15 @@ fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn quick_open_navigates_to_a_nested_folder(cx: &mut TestAppContext) {
     let fx = fixture(cx);
+    // The shared search walks on its own threads and wakes this test.
+    cx.executor().allow_parking();
     fs::create_dir_all(fx.root.join("alpha/deep/needle")).unwrap();
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "needle");
     cx.executor().advance_clock(Duration::from_millis(200));
-    settle(cx, &fx);
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).contains(&"needle".to_string())
+    });
     press(cx, &fx, "enter");
     assert_eq!(path(cx, &fx), s(&fx.root.join("alpha/deep/needle")));
 }
@@ -1107,15 +1111,90 @@ fn quick_open_matches_history_now_and_walks_after_the_debounce(cx: &mut TestAppC
     );
     press(cx, &fx, "escape");
 
+    // The folder's own entries match at once too (#385).
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "zeta");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["zeta.md"],
+        "the pane's own entry"
+    );
+    press(cx, &fx, "escape");
+
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();
+    fs::write(fx.root.join("alpha/deep/omega-nested.md"), "x").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "omega-nes");
+    std::thread::sleep(Duration::from_millis(300));
+    settle(cx, &fx);
     assert!(
-        !quick_open_labels(cx, &fx).contains(&"zeta.md".to_string()),
-        "no walk while typing"
+        quick_open_labels(cx, &fx).is_empty(),
+        "no walk while typing (fake clock still inside the debounce)"
     );
     cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx) == ["omega-nested.md"]
+    });
+}
+
+fn quick_open_searching(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().is_some_and(|p| p.read(cx).searching)
+    })
+}
+
+/// While the walk runs, the local rows stay listed (the WebView keeps its
+/// rows and shows "N scanned" with a spinner), and new input leaves the
+/// running search: its results never land, the new query's do (#600, #615).
+#[gpui_kit::test]
+fn quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();
+    fs::write(fx.root.join("alpha/deep/zeta-old.txt"), "x").unwrap();
+    fs::write(fx.root.join("alpha/deep/notes-new.txt"), "x").unwrap();
+    let gate = explorer_platform::search::install_stream_gate_for_test(&fx.root);
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "zeta");
+    cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
-    assert_eq!(quick_open_labels(cx, &fx), ["zeta.md"]);
+    gate.started.wait();
+    settle(cx, &fx);
+    assert!(quick_open_searching(cx, &fx), "the walk is held");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["zeta.md"],
+        "the pane's own match stays listed while the walk runs"
+    );
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("quick-open-status").is_some()),
+        "the search status shows"
+    );
+    let rendered = with_window(cx, &fx, |w, _| {
+        (0..4usize)
+            .filter(|i| w.try_find(("picker-item", *i)).is_some())
+            .count()
+    });
+    assert_eq!(rendered, 1, "the row is drawn, not hidden behind a status");
+
+    // New input while the old walk is held.
+    for _ in 0.."zeta".len() {
+        press(cx, &fx, "backspace");
+    }
+    type_text(cx, &fx, "notes-new");
+    gate.release.wait();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the new walk", |cx, fx| {
+        !quick_open_searching(cx, fx)
+    });
+    assert_eq!(quick_open_labels(cx, &fx), ["notes-new.txt"]);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("quick-open-status").is_none()),
+        "the status leaves once the walk is done"
+    );
 }
 
 #[gpui_kit::test]
@@ -1810,14 +1889,16 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
     assert_eq!(highlighted(cx), picked, "the prune on open kept it");
     press(cx, &fx, "escape");
 
+    cx.executor().allow_parking();
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "t");
     keys(cx, &fx, "down");
     let before = quick_open_labels(cx, &fx);
     let picked = highlighted(cx);
     cx.executor().advance_clock(Duration::from_millis(200));
-    settle(cx, &fx);
-    assert_ne!(quick_open_labels(cx, &fx), before, "the walk added results");
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx) != before
+    });
     assert_eq!(highlighted(cx), picked, "the walk landing kept it");
 }
 

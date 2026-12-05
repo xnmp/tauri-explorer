@@ -656,6 +656,24 @@ impl PaneState {
         self.position_of(&path)
     }
 
+    /// The folder's own shown entries (hidden and filter rules applied, no
+    /// peek rows): Quick Open matches them at once (`ownDisplayEntries`).
+    pub fn own_entries(&self) -> Vec<crate::domain::quick_open::PaneEntry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        listing
+            .visible_order()
+            .iter()
+            .filter_map(|&idx| listing.arena().row(idx))
+            .map(|row| crate::domain::quick_open::PaneEntry {
+                name: crate::domain::wire::display(&row.name_wire()),
+                path: row.path_wire(),
+                is_dir: row.is_dir(),
+            })
+            .collect()
+    }
+
     /// Borrowed [`VisibleRows`] adapter for selection operations.
     pub fn rows(&self) -> RowsView<'_> {
         RowsView(self)

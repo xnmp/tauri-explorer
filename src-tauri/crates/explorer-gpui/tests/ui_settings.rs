@@ -77,7 +77,7 @@ fn fixture_prepared(
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
-        state.launcher = Arc::new(|_: &Path| Ok(()));
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {
@@ -178,6 +178,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::Settings(_) => "settings",
             Overlay::Keybindings(_) => "keybindings",
             Overlay::Cheatsheet(_) => "cheatsheet",
+            Overlay::ContentSearch(_) => "content-search",
         })
     })
 }

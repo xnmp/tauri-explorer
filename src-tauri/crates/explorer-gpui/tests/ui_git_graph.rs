@@ -118,7 +118,7 @@ fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf) -> Fixture {
         state.settings.enable_git_graph = true;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
-        state.launcher = Arc::new(|_: &Path| Ok(()));
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {

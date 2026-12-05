@@ -1,6 +1,7 @@
 //! Stateful, GPUI-free application model: panes, window topology and
 //! filesystem mutations. Views hold these and render them.
 
+pub mod content_search;
 pub mod fs_ops;
 pub mod git;
 pub mod git_graph;

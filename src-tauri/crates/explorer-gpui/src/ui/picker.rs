@@ -1,12 +1,13 @@
 //! Quick Open (Ctrl+P) and the command palette (Ctrl+Shift+P): one modal
 //! list with a query input, keyboard selection and a background search.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::rc::Rc;
 
+use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use gpui_kit::*;
 use crate::domain::commands::{self, display_shortcut, spec, Availability, CommandId, Hit};
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
+use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
@@ -43,7 +45,7 @@ pub enum Item {
     Command(CommandId),
     /// Index into the picker's Git targets.
     Git(usize),
-    Path(quick_open::Hit),
+    Path(ranking::Hit),
 }
 
 pub struct Picker {
@@ -52,9 +54,17 @@ pub struct Picker {
     pub input: Entity<InputState>,
     pub items: Vec<Item>,
     pub selected: usize,
+    /// The recursive search is pending (debounce or stream not yet done).
     pub searching: bool,
-    cancel: Arc<AtomicBool>,
+    /// Entries the running search has scanned (`totalScanned`).
+    pub scanned: usize,
+    /// The running search's latest backend snapshot, unranked.
+    raw: Vec<BackendHit>,
+    /// The debounce, then the stream: dropping it leaves the search and
+    /// cancels its backend walk.
     search_task: Option<Task<()>>,
+    /// The active pane, read live.
+    pane: PaneSource,
     scroll: UniformListScrollHandle,
     /// Whether the active pane shows the commit graph (command availability).
     available: Availability,
@@ -63,6 +73,10 @@ pub struct Picker {
 }
 
 impl EventEmitter<PickerEvent> for Picker {}
+
+/// Reads the active pane live: its folder (the walk's root, read when the
+/// debounce fires) and its own top-level entries (`ownDisplayEntries`).
+pub type PaneSource = Rc<dyn Fn(&App) -> Option<(String, Vec<PaneEntry>)>>;
 
 impl Picker {
     pub fn new(kind: PickerKind, cwd: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -110,8 +124,10 @@ impl Picker {
             items: Vec::new(),
             selected: 0,
             searching: false,
-            cancel: Arc::new(AtomicBool::new(false)),
+            scanned: 0,
+            raw: Vec::new(),
             search_task: None,
+            pane: Rc::new(|_| None),
             scroll: UniformListScrollHandle::new(),
             available,
             git_targets,
@@ -149,79 +165,127 @@ impl Picker {
         cx.notify();
     }
 
-    /// Quick Open (#600, A:162): history matches render now; the recursive
-    /// walk from the pane's folder starts after a trailing debounce, and new
-    /// input cancels the running walk at once.
-    fn query_files(&mut self, q: &str, cx: &mut Context<Self>) {
-        self.cancel.store(true, Ordering::Relaxed);
-        self.search_task = None;
-        let state = AppState::get(cx);
+    /// Supplies the active pane: its entries match at once (#385) and its
+    /// folder roots the walk (`searchRoot`).
+    pub fn set_pane(&mut self, pane: PaneSource) {
+        self.pane = pane;
+    }
+
+    /// Recent, frecent and pane-entry matches (`localQuickOpenMatches`).
+    fn local_matches(&self, q: &str, cx: &App) -> Vec<ranking::Hit> {
+        let store = &AppState::get(cx).store;
         let now = AppState::now_ms();
-        let store = &state.store;
-        let score = |p: &str| store.frecency_of(p, now);
+        let recents: Vec<RecentEntry> = store
+            .recent
+            .iter()
+            .map(|e| RecentEntry {
+                path: e.path.clone(),
+                is_dir: e.is_dir,
+            })
+            .collect();
+        let frecency_paths: Vec<String> = store.frecency.iter().map(|e| e.path.clone()).collect();
+        let mut local =
+            ranking::match_history(q, &recents, &frecency_paths, |p| store.frecency_of(p, now));
+        if let Some((_, entries)) = (self.pane)(cx) {
+            local.extend(ranking::match_pane_entries(q, &entries));
+        }
+        local
+    }
+
+    /// Publishes the backend snapshot merged with the local matches, keeping
+    /// the highlight on the same path when it is still listed.
+    fn publish(&mut self, q: &str, cx: &App) {
+        let store = &AppState::get(cx).store;
+        let now = AppState::now_ms();
+        let backend = ranking::rank_backend(&self.raw, q, |p| store.frecency_of(p, now));
+        let highlighted = self.highlighted_path();
+        self.items = ranking::merge(backend, self.local_matches(q, cx), ranking::RESULT_LIMIT)
+            .into_iter()
+            .map(Item::Path)
+            .collect();
+        self.select_path_or_first(highlighted.as_deref());
+    }
+
+    /// Quick Open (#600, #651, A:162): local matches render now; the shared
+    /// recursive search from the pane's folder starts after a trailing
+    /// debounce, and new input leaves the running search at once, cancelling
+    /// its walk. Each snapshot re-ranks with the live frecency; `done` is
+    /// final.
+    fn query_files(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.search_task = None;
+        self.raw.clear();
+        self.scanned = 0;
         if q.trim().is_empty() {
-            // Empty query: the recent list. The Recycle Bin shows only once
-            // files were worked on in it (`recentQuickOpenResults`).
-            let trash = crate::model::trash::LOCATION;
-            self.items = store
+            let store = &AppState::get(cx).store;
+            let now = AppState::now_ms();
+            let recents: Vec<RecentEntry> = store
                 .recent
                 .iter()
-                .filter(|e| e.path != trash || score(&e.path) > 0.0)
-                .take(quick_open::RESULT_LIMIT)
-                .map(|e| {
-                    Item::Path(quick_open::Hit {
-                        name: wire::display(paths::basename(&e.path)),
-                        path: e.path.clone(),
-                        is_dir: e.is_dir,
-                        score: 0.0,
-                    })
+                .map(|e| RecentEntry {
+                    path: e.path.clone(),
+                    is_dir: e.is_dir,
                 })
+                .collect();
+            self.items = ranking::recent_results(&recents, |p| store.frecency_of(p, now))
+                .into_iter()
+                .map(Item::Path)
                 .collect();
             self.searching = false;
             return;
         }
-        let frecency_paths: Vec<String> = store.frecency.iter().map(|e| e.path.clone()).collect();
-        let local = quick_open::match_history(q, &store.recent, &frecency_paths, score);
-        let frecency: Vec<(String, f64)> = frecency_paths
-            .iter()
-            .map(|p| (p.clone(), score(p)))
-            .collect();
-        self.items = quick_open::merge(Vec::new(), local.clone())
+        self.items = ranking::merge(Vec::new(), self.local_matches(q, cx), ranking::RESULT_LIMIT)
             .into_iter()
             .map(Item::Path)
             .collect();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = cancel.clone();
-        let root = wire::native(&self.cwd);
-        let query = q.to_string();
         self.searching = true;
+        let query = q.to_string();
         let executor = cx.background_executor().clone();
         self.search_task = Some(cx.spawn(async move |this, cx| {
-            executor.timer(quick_open::SEARCH_DEBOUNCE).await;
-            let hits = executor
-                .spawn(async move {
-                    quick_open::search(
-                        &root,
-                        &query,
-                        |p| {
-                            frecency
-                                .iter()
-                                .find(|(f, _)| f == p)
-                                .map_or(0.0, |(_, s)| *s)
-                        },
-                        &cancel,
-                    )
-                })
-                .await;
+            executor.timer(ranking::SEARCH_DEBOUNCE).await;
+            // The pause may have changed the stores (the pane finished
+            // loading or moved): re-read them, and the root, now.
+            let Ok(root) = this.update(cx, |this, cx| {
+                if let Some((path, _)) = (this.pane)(cx) {
+                    this.cwd = path;
+                }
+                this.publish(&query, cx);
+                cx.notify();
+                this.cwd.clone()
+            }) else {
+                return;
+            };
+            let mut stream = match quick_open::start(query.clone(), root).await {
+                Ok(stream) => stream,
+                Err(_) => {
+                    // No walk here (a missing folder, the Recycle Bin): the
+                    // local matches stand.
+                    this.update(cx, |this, cx| {
+                        this.searching = false;
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            while let Some(batch) = stream.events.next().await {
+                let done = batch.done;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        this.raw = batch.results;
+                        this.scanned = batch.total_scanned;
+                        this.publish(&query, cx);
+                        if done {
+                            this.searching = false;
+                        }
+                        cx.notify();
+                    })
+                    .is_ok();
+                if done || !alive {
+                    return;
+                }
+            }
+            // The worker ended without a final snapshot.
             this.update(cx, |this, cx| {
-                // The walk lands under the user's arrow keys: keep the
-                // highlight on the same path when it is still listed.
-                let highlighted = this.highlighted_path();
-                this.items = quick_open::merge(hits, local)
-                    .into_iter()
-                    .map(Item::Path)
-                    .collect();
-                this.select_path_or_first(highlighted.as_deref());
                 this.searching = false;
                 cx.notify();
             })
@@ -316,7 +380,7 @@ impl Picker {
     }
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.search_task = None;
         // A query that is a path (`/…`, `~…`) opens that path directly.
         let query = self.input.read(cx).value().trim().to_string();
         if self.kind == PickerKind::QuickOpen && (query.starts_with('/') || query.starts_with('~'))
@@ -351,7 +415,7 @@ impl Picker {
     }
 
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.search_task = None;
         cx.emit(PickerEvent::Dismissed);
     }
 
@@ -443,7 +507,7 @@ impl Picker {
                 .child(label(self.git_targets[*i].label.clone()))
                 .into_any_element(),
             Item::Path(hit) => {
-                let path = wire::display(&quick_open::display_path(&hit.path, &self.cwd));
+                let path = wire::display(&ranking::display_path(&hit.path, &self.cwd));
                 base.when(hit.is_dir, |d| {
                     // `.result-item.is-directory`: a 2px folder-colour edge.
                     d.border_l(px(2.))
@@ -474,8 +538,16 @@ impl Picker {
                                 .child(path),
                         ),
                 )
-                .when(self.showing_recent(cx), |d| {
-                    d.child(pill("recent", selected, tk))
+                .map(|d| {
+                    if self.showing_recent(cx) {
+                        d.child(pill("recent", selected, tk))
+                    } else if hit.is_dir {
+                        // `.result-kind`: folder-tinted.
+                        d.child(tag("folder".into(), true, selected, tk))
+                    } else {
+                        // `.result-score`: the rounded score.
+                        d.child(tag(format!("{}%", hit.score.round()), false, selected, tk))
+                    }
                 })
                 .into_any_element()
             }
@@ -563,6 +635,29 @@ fn shortcut_chips(shown: &str, selected: bool, tk: &Tokens) -> AnyElement {
 }
 
 /// `.result-kind`: an 11px pill on the subtle fill.
+/// `.result-kind` (folder-tinted) or `.result-score` (neutral): 11px text,
+/// 2px/6px padding, 4px radius; translucent white on the selected row.
+fn tag(text: String, folder: bool, selected: bool, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .px(tk.px(6.))
+        .py(tk.px(2.))
+        .rounded(px(4.))
+        .text_size(tk.px(11.))
+        .map(|d| match (selected, folder) {
+            (true, _) => d
+                .bg(white().opacity(0.2))
+                .text_color(tk.c(|t| t.text_on_accent)),
+            (false, true) => d
+                .bg(tk.c(|t| t.folder.mix_transparent(85.0).over(t.background)))
+                .text_color(tk.c(|t| t.folder)),
+            (false, false) => d
+                .bg(tk.c(|t| t.hover.over(t.background)))
+                .text_color(tk.c(|t| t.text_tertiary)),
+        })
+        .child(text)
+}
+
 fn pill(text: &'static str, selected: bool, tk: &Tokens) -> Div {
     div()
         .flex_none()
@@ -586,12 +681,17 @@ impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let commands = self.kind == PickerKind::Commands;
-        let empty_text = match (self.kind, self.searching) {
-            (_, true) => Some("Searching..."),
-            (PickerKind::Commands, false) if self.items.is_empty() => Some("No matching commands"),
-            (PickerKind::QuickOpen, false) if self.items.is_empty() => Some("No files found"),
-            _ => None,
+        let has_query = !self.input.read(cx).value().trim().is_empty();
+        // `.no-results`: Quick Open keeps its rows while the walk runs and
+        // reports "no match" only once it settled.
+        let empty_text = match self.kind {
+            _ if !self.items.is_empty() => None,
+            PickerKind::Commands => Some("No matching commands"),
+            PickerKind::QuickOpen if !has_query => Some("Start typing to search files..."),
+            PickerKind::QuickOpen if self.searching => None,
+            PickerKind::QuickOpen => Some("No matching files found"),
         };
+        let status = (self.kind == PickerKind::QuickOpen && self.searching).then_some(self.scanned);
         let count = self.items.len();
         let recent = self.showing_recent(cx) && count > 0;
         let list_h = (count as f32 * self.row_height()).min(LIST_MAX);
@@ -681,7 +781,35 @@ impl Render for Picker {
                                         .py(px(0.))
                                         .text_size(tk.px(16.)),
                                 ),
-                            ),
+                            )
+                            // `.search-status`: "N scanned" and a spinner
+                            // while the recursive search runs.
+                            .children(status.map(|scanned| {
+                                div()
+                                    .id("quick-open-status")
+                                    .test_support()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(tk.px(8.))
+                                    .when(scanned > 0, |d| {
+                                        let text = format!(
+                                            "{} scanned",
+                                            crate::domain::format::grouped(scanned)
+                                        );
+                                        d.child(
+                                            div()
+                                                .text_size(tk.px(11.))
+                                                .text_color(tk.c(|t| t.text_tertiary))
+                                                .child(text.clone().test_text(text)),
+                                        )
+                                    })
+                                    .child(
+                                        Spinner::new()
+                                            .with_size(tk.px(16.))
+                                            .color(tk.c(|t| t.accent)),
+                                    )
+                            })),
                     )
                     .when(recent, |d| {
                         d.child(
@@ -705,7 +833,7 @@ impl Render for Picker {
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(t)
                     }))
-                    .when(count > 0 && !self.searching, |d| {
+                    .when(count > 0, |d| {
                         d.child(
                             div().w_full().p(tk.px(8.)).child(
                                 uniform_list(

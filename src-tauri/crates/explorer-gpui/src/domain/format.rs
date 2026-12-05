@@ -3,6 +3,19 @@
 
 /// Windows 11 style size: whole numbers without a decimal ("1 KB"), one
 /// decimal otherwise ("1.5 KB"); sizes at or above 1 PB stay in TB.
+/// A count with thousands separators (`toLocaleString` in en-US).
+pub fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn format_size(bytes: u64) -> String {
     if bytes == 0 {
         return "0 bytes".into();
@@ -59,6 +72,18 @@ pub fn compact_relative_time(elapsed_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_group_thousands() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+        assert_eq!(
+            grouped(usize::MAX).matches(',').count(),
+            (usize::MAX.to_string().len() - 1) / 3
+        );
+    }
 
     #[test]
     fn sizes_match_the_webview_formatter() {

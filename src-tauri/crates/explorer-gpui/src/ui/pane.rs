@@ -606,7 +606,7 @@ impl PaneView {
         let launch = AppState::get(cx).launcher.clone();
         let task = AppState::spawn_blocking(cx, {
             let path = path.clone();
-            move || launch(&native(&path))
+            move || launch(&native(&path), None)
         });
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {

@@ -88,18 +88,25 @@ impl BlockingPool {
     }
 }
 
-pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+/// Opens a file with its default application, at a line when one is given
+/// (content search results).
+pub type Launcher = Arc<dyn Fn(&Path, Option<u32>) -> Result<(), String> + Send + Sync>;
 
-/// Opens a file the way the WebView does (`files::external_apps::open_file`):
-/// on Linux the handler comes from the extension through xdg-mime and
-/// gtk-launch (`e2ed5bb44`), not from xdg-open's content sniffing.
+/// Opens a file the way the WebView does (`files::external_apps::open_file`,
+/// or `open_file_at_line` for a content search hit): on Linux the handler
+/// comes from the extension through xdg-mime and gtk-launch (`e2ed5bb44`),
+/// not from xdg-open's content sniffing.
 pub fn system_launcher() -> Launcher {
-    Arc::new(|path: &Path| {
+    use explorer_platform::files::external_apps::{open_file, open_file_at_line};
+    Arc::new(|path: &Path, line: Option<u32>| {
         let wire = crate::domain::wire::to_wire(path);
-        futures::executor::block_on(crate::model::platform::spawn(
-            explorer_platform::files::external_apps::open_file(wire),
-        ))
-        .map_err(|e| e.to_string())
+        let opened = match line {
+            Some(line) => futures::executor::block_on(crate::model::platform::spawn(
+                open_file_at_line(wire, line),
+            )),
+            None => futures::executor::block_on(crate::model::platform::spawn(open_file(wire))),
+        };
+        opened.map_err(|e| e.to_string())
     })
 }
 

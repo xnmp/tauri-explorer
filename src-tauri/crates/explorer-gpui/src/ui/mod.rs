@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app_state;
 pub mod cheatsheet;
+pub mod content_search;
 pub mod dialogs;
 pub mod drives;
 pub mod git_graph;

@@ -51,10 +51,10 @@ is the cost of the WebView itself:
 
 | Gate | Pass condition | Result |
 |---|---|---|
-| B.1 idle memory | GPUI idle PSS ≤ 1/3 of Tauri idle PSS on the same host | see "Measurements" |
-| B.1 software GL | Starts or fails cleanly (no crash loop) without a GPU | see "Measurements" |
+| B.1 idle memory | GPUI idle PSS ≤ 1/3 of Tauri idle PSS on the same host | **Pass, narrowly:** 145–167 MB vs the 528–533 MB baseline (0.27–0.32×) |
+| B.1 software GL | Starts or fails cleanly (no crash loop) without a GPU | **Pass:** renders correctly on lavapipe (software Vulkan), 179–191 MB PSS |
 | B.3 text input | Rename / path input with selection, undo, clipboard, IME through MIT/Apache crates | `gpui-component` `Input` (Apache-2.0) |
-| B.7 headless tests | Behavioural tests run headlessly in CI | `#[gpui::test]` via `gpui-kit/test-support` |
+| B.7 headless tests | Behavioural tests run headlessly in CI | **Pass:** 28 `#[gpui_kit::test]` workspace tests + 83 unit tests, no display needed; watcher and launcher behind seams so the deterministic scheduler never sees OS threads |
 
 Gates B.2 (native drag out/in on four targets), B.4 (screen readers), B.5
 (two upstream rev bumps), B.6 (vibrancy/Mica), B.8 (signed packaging and
@@ -70,7 +70,29 @@ more than that twice in a row reopens this ADR.
 
 ## Measurements
 
-Filled in by the Stage B spike; see `src-tauri/crates/explorer-gpui/README.md`.
+Host: Arch Linux, Hyprland (Wayland), NVIDIA GPU, 2026-12-05. GPUI shell:
+`cargo build --release` of `explorer-gpui` at this ADR's commit, one window
+1920×1080 on a headless Hyprland output (rendered, not visible), Details view
+of a 44-entry folder, sampled after 15 s idle from `/proc/<pid>/smaps_rollup`.
+Settings were isolated with `XDG_CONFIG_HOME`.
+
+| Configuration | PSS | RSS | Threads |
+|---|---|---|---|
+| GPUI, NVIDIA Vulkan (four runs) | 145–167 MB | 334–364 MB | 64 |
+| GPUI, lavapipe software Vulkan (`VK_DRIVER_FILES=…/lvp_icd.json`) | 179–191 MB | 354–366 MB | 109 |
+| Tauri shell, idle baseline (`docs/performance.md`, #1416) | 528–533 MB | — | — |
+| Tauri shell v0.37.3, the maintainer's running session (6 processes, two WebKit renderers; not idle-equivalent) | 755 MB | — | — |
+
+Reading: the shell is a single process. Most of its PSS is the GPU driver and
+font/atlas state, not the file model, so the margin under the 1/3 gate is
+small (0.27–0.32× of the baseline). Profiling the GPU stack is the first
+place to look before adding features. The Tauri reference was not re-measured
+idle on this host because a second instance would join the maintainer's
+running session; re-measure both shells together before the Stage C decision.
+
+Not measured here: startup latency, input latency, large-folder scrolling
+frame times, and memory growth under tab churn. Each needs a harness
+comparable to `bun run perf:sweep` before it can count as evidence.
 
 ## Consequences
 

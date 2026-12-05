@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Global};
 
+use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::fs_ops::TransferMode;
@@ -43,6 +44,8 @@ pub struct AppState {
     /// Test seam: each folder listing returns this much (executor) time
     /// after it read the disk, as a slow mount would. Zero in the app.
     pub listing_latency: std::time::Duration,
+    /// History prunes: one existence probe in flight at a time.
+    prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
 }
 
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
@@ -95,6 +98,7 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             listing_latency: std::time::Duration::ZERO,
+            prune: Coalesce::default(),
         }
     }
 
@@ -177,11 +181,33 @@ impl AppState {
     }
 
     /// Drops recent and frecency entries whose paths no longer exist
-    /// (`pruneNonExistent`, A:034/A:051/A:168). The existence checks run on
-    /// the background executor; a path that cannot be checked (permission,
-    /// I/O error) is kept. Run when Quick Open opens, at startup, when the
-    /// window regains focus and after this shell removes or renames entries.
-    pub fn prune_history(cx: &mut App) -> gpui_kit::Task<()> {
+    /// (`pruneNonExistent`, A:034/A:051/A:168), and resolves to whether
+    /// anything was dropped. The existence checks run on the background
+    /// executor; a path that cannot be checked (permission, I/O error) is
+    /// kept. Run when Quick Open opens, at startup, when the window regains
+    /// focus and after this shell removes or renames entries.
+    ///
+    /// A probe can block for as long as a hung mount does, so at most one
+    /// runs at a time; requests made meanwhile share one follow-up run
+    /// (`domain::coalesce`).
+    pub fn prune_history(cx: &mut App) -> impl std::future::Future<Output = bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        Self::request_prune_with(cx, Some(tx));
+        async move { rx.await.unwrap_or(false) }
+    }
+
+    /// [`AppState::prune_history`] when nobody waits for the outcome.
+    pub fn request_prune(cx: &mut App) {
+        Self::request_prune_with(cx, None);
+    }
+
+    fn request_prune_with(cx: &mut App, waiter: Option<futures::channel::oneshot::Sender<bool>>) {
+        if cx.global_mut::<AppState>().prune.request(waiter) {
+            Self::run_prune(cx);
+        }
+    }
+
+    fn run_prune(cx: &mut App) {
         let paths = AppState::get(cx).store.history_paths();
         let check = cx.background_executor().spawn(async move {
             paths
@@ -191,15 +217,21 @@ impl AppState {
         });
         cx.spawn(async move |cx| {
             let missing = check.await;
-            if missing.is_empty() {
-                return;
-            }
             cx.update(|cx| {
-                AppState::update_store(cx, |s| {
-                    s.prune(&missing);
-                })
+                let mut changed = false;
+                if !missing.is_empty() {
+                    AppState::update_store(cx, |s| changed = s.prune(&missing));
+                }
+                let (served, again) = cx.global_mut::<AppState>().prune.finish();
+                for waiter in served {
+                    waiter.send(changed).ok();
+                }
+                if again {
+                    Self::run_prune(cx);
+                }
             });
         })
+        .detach();
     }
 
     pub fn now_ms() -> i64 {

@@ -213,11 +213,14 @@ impl Picker {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                // The walk lands under the user's arrow keys: keep the
+                // highlight on the same path when it is still listed.
+                let highlighted = this.highlighted_path();
                 this.items = quick_open::merge(hits, local)
                     .into_iter()
                     .map(Item::Path)
                     .collect();
-                this.selected = 0;
+                this.select_path_or_first(highlighted.as_deref());
                 this.searching = false;
                 cx.notify();
             })
@@ -225,10 +228,30 @@ impl Picker {
         }));
     }
 
-    /// Re-runs the current query (the history changed underneath it).
+    /// Re-runs the current query (the history changed underneath it),
+    /// keeping the highlight on the same path when it is still listed.
     pub fn requery(&mut self, cx: &mut Context<Self>) {
+        let highlighted = self.highlighted_path();
         let q = self.input.read(cx).value().to_string();
         self.query(&q, cx);
+        self.select_path_or_first(highlighted.as_deref());
+    }
+
+    fn highlighted_path(&self) -> Option<String> {
+        match self.items.get(self.selected) {
+            Some(Item::Path(hit)) => Some(hit.path.clone()),
+            _ => None,
+        }
+    }
+
+    fn select_path_or_first(&mut self, path: Option<&str>) {
+        self.selected = path
+            .and_then(|p| {
+                self.items
+                    .iter()
+                    .position(|i| matches!(i, Item::Path(hit) if hit.path == p))
+            })
+            .unwrap_or(0);
     }
 
     /// The graph's targets changed while the palette is open (#1236): the

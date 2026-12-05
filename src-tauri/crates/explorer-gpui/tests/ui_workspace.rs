@@ -1707,3 +1707,82 @@ fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &m
         "the pending listing stays closed"
     );
 }
+
+/// Quick Open keeps the highlight on the entry the user moved to: the
+/// history prune that runs on open does not reset it, and neither does the
+/// debounced walk landing with more results.
+#[gpui_kit::test]
+fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/one.txt"), "x").unwrap();
+    fs::write(fx.root.join("beta/two.txt"), "x").unwrap();
+    for (dir, file) in [("a", "o"), ("b", "t")] {
+        select(cx, &fx, dir);
+        keys(cx, &fx, "enter");
+        select(cx, &fx, file);
+        keys(cx, &fx, "enter");
+        run(cx, &fx, CommandId::GoUp);
+    }
+    let highlighted = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.picker().and_then(|p| p.read(cx).selected_label())
+        })
+    };
+    // two.txt vanished: the prune on open drops it from above the
+    // highlighted entry.
+    fs::remove_file(fx.root.join("beta/two.txt")).unwrap();
+    for key in ["ctrl-p", "down", "down"] {
+        unsettled(cx, &fx, |w, cx| w.press(key, cx));
+    }
+    let picked = highlighted(cx);
+    let labels = quick_open_labels(cx, &fx);
+    let gone = labels.iter().position(|l| l == "two.txt");
+    let kept = labels.iter().position(|l| Some(l) == picked.as_ref());
+    assert!(
+        gone < kept,
+        "two.txt is listed above the pick: {labels:?} {picked:?}"
+    );
+    assert!(picked.is_some());
+    settle(cx, &fx);
+    assert!(!quick_open_labels(cx, &fx).contains(&"two.txt".to_string()));
+    assert_eq!(highlighted(cx), picked, "the prune on open kept it");
+    press(cx, &fx, "escape");
+
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "t");
+    keys(cx, &fx, "down");
+    let before = quick_open_labels(cx, &fx);
+    let picked = highlighted(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_ne!(quick_open_labels(cx, &fx), before, "the walk added results");
+    assert_eq!(highlighted(cx), picked, "the walk landing kept it");
+}
+
+/// A drop from another application copies: the platform does not report
+/// the keyboard state of a drag that started elsewhere (on Wayland the
+/// window never sees Ctrl), so a move would be a guess that could lose the
+/// user's original. Stale modifier state does not change this.
+#[gpui_kit::test]
+fn a_drop_from_another_application_copies(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let source = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    fs::write(&source, "ext").unwrap();
+    let pane_bounds = find_bounds(cx, &fx, "pane-1");
+    let position = point(pane_bounds.center().x, pane_bounds.bottom() - px(20.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position,
+        paths: gpui_kit::ExternalPaths([source.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position });
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("ext.txt")).ok().as_deref(),
+        Some("ext"),
+        "dropped in"
+    );
+    assert!(source.is_file(), "the other application's file stays");
+}

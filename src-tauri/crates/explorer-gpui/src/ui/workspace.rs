@@ -16,6 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
@@ -104,8 +105,15 @@ pub struct WorkspaceView {
     address: Option<(Entity<InputState>, Subscription)>,
     suggestions: Vec<String>,
     suggestion: Option<usize>,
-    /// The pending address-bar listing; replacing it drops the older one.
+    /// The debounce before the next address-bar listing; replacing it
+    /// drops the older one.
     suggest_task: Option<Task<()>>,
+    /// Address-bar listings: one `read_dir` in flight (a hung mount must
+    /// not park a pool thread per typing pause), the latest wanted text and
+    /// its generation. Results of an older generation are dropped.
+    suggest_listing: Coalesce<()>,
+    suggest_want: Option<String>,
+    suggest_gen: u64,
     filter: Option<(Entity<InputState>, Subscription)>,
     picker: Option<(Entity<Picker>, Subscription)>,
     /// Measured breadcrumb strip width (truncation input).
@@ -141,11 +149,11 @@ impl WorkspaceView {
             // the history when the user comes back (`visibilitychange`).
             cx.observe_window_activation(window, |_, window, cx| {
                 if window.is_window_active() {
-                    AppState::prune_history(cx).detach();
+                    AppState::request_prune(cx);
                 }
             }),
         ];
-        AppState::prune_history(cx).detach();
+        AppState::request_prune(cx);
         let applied = AppState::get(cx).settings.clone();
         theme::apply_settings(&applied, window, cx);
         let mut view = Self {
@@ -159,6 +167,9 @@ impl WorkspaceView {
             suggestions: Vec::new(),
             suggestion: None,
             suggest_task: None,
+            suggest_listing: Coalesce::default(),
+            suggest_want: None,
+            suggest_gen: 0,
             filter: None,
             picker: None,
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
@@ -728,6 +739,7 @@ impl WorkspaceView {
     fn end_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.address.take().is_some() {
             self.suggest_task = None;
+            self.suggest_gen += 1;
             self.suggestions.clear();
             self.focus_active(window, cx);
             cx.notify();
@@ -736,20 +748,44 @@ impl WorkspaceView {
 
     /// Lists the typed folder's subfolders on the background executor,
     /// after `SUGGEST_DEBOUNCE` when `debounce` (typing; Tab lists at
-    /// once). A newer call drops the older task, so stale results never land
-    /// (A:161).
+    /// once). Only the newest request's result lands (A:161).
     fn update_suggestions(&mut self, text: &str, debounce: bool, cx: &mut Context<Self>) {
-        let home = AppState::get(cx).home.clone();
-        let (dir, prefix) = paths::split_autocomplete_input(text, Some(&home));
+        self.suggest_gen += 1;
+        let text = text.to_string();
         let executor = cx.background_executor().clone();
         self.suggest_task = Some(cx.spawn(async move |this, cx| {
             if debounce {
                 executor.timer(SUGGEST_DEBOUNCE).await;
             }
-            let native_dir = wire::native(&dir);
-            let names = executor
-                .spawn(async move { subfolder_names(&native_dir) })
-                .await;
+            this.update(cx, |this, cx| {
+                this.suggest_want = Some(text);
+                if this.suggest_listing.request(None) {
+                    this.run_suggest_listing(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Runs the wanted listing; one started while another is in flight
+    /// waits for it (`domain::coalesce`).
+    fn run_suggest_listing(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.suggest_want.take() else {
+            // Nothing new was wanted after all; settle the run.
+            if self.suggest_listing.finish().1 {
+                self.run_suggest_listing(cx);
+            }
+            return;
+        };
+        let gen = self.suggest_gen;
+        let home = AppState::get(cx).home.clone();
+        let (dir, prefix) = paths::split_autocomplete_input(&text, Some(&home));
+        let native_dir = wire::native(&dir);
+        let listing = cx
+            .background_executor()
+            .spawn(async move { subfolder_names(&native_dir) });
+        cx.spawn(async move |this, cx| {
+            let names = listing.await;
             let base = if dir.ends_with('/') {
                 dir.clone()
             } else {
@@ -761,14 +797,18 @@ impl WorkspaceView {
                     .map(|n| format!("{base}{n}"))
                     .collect();
             this.update(cx, |this, cx| {
-                if this.address.is_some() {
+                if this.address.is_some() && this.suggest_gen == gen {
                     this.suggestions = suggestions;
                     this.suggestion = None;
                     cx.notify();
                 }
+                if this.suggest_listing.finish().1 {
+                    this.run_suggest_listing(cx);
+                }
             })
             .ok();
-        }));
+        })
+        .detach();
     }
 
     fn address_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -778,6 +818,7 @@ impl WorkspaceView {
                 if n > 0 {
                     // A pending listing must not reopen the dropdown.
                     self.suggest_task = None;
+                    self.suggest_gen += 1;
                     self.suggestions.clear();
                     self.suggestion = None;
                 } else {
@@ -870,8 +911,9 @@ impl WorkspaceView {
             let prune = AppState::prune_history(cx);
             let weak = picker.downgrade();
             cx.spawn(async move |_, cx| {
-                prune.await;
-                weak.update(cx, |picker, cx| picker.requery(cx)).ok();
+                if prune.await {
+                    weak.update(cx, |picker, cx| picker.requery(cx)).ok();
+                }
             })
             .detach();
         }

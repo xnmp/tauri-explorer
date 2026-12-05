@@ -255,8 +255,11 @@ impl EditCommit {
     }
 }
 
-/// A drop moves; the copy modifier held at the drop (Ctrl, Alt on macOS:
-/// `isCopyModifier`) copies, for in-app and external drops alike (A:143).
+/// An in-app drop moves; the copy modifier held at the drop (Ctrl, Alt on
+/// macOS: `isCopyModifier`) copies (A:143). GPUI sets `window.modifiers()`
+/// from the mouse-up that ends the drag, so a modifier released while the
+/// window was unfocused cannot flip it. Drops from other apps always copy
+/// (see the `ExternalPaths` drop).
 fn drop_mode(window: &Window) -> fs_ops::TransferMode {
     let m = window.modifiers();
     let copy = if cfg!(target_os = "macos") {
@@ -744,7 +747,7 @@ impl PaneView {
         }
         if !moved_sources.is_empty() {
             // Moved folders leave the history (A:034).
-            AppState::prune_history(cx).detach();
+            AppState::request_prune(cx);
         }
         if let Some(e) = errors.first() {
             cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
@@ -828,7 +831,7 @@ impl PaneView {
                     )),
                 }
                 // Deleted folders leave the history (A:034).
-                AppState::prune_history(cx).detach();
+                AppState::request_prune(cx);
                 this.refresh(cx);
             })
             .ok();
@@ -1045,7 +1048,7 @@ impl PaneView {
                         let here = this.state.path() == listed_dir;
                         if outcome.is_ok() && matches!(edit, InlineEdit::Rename { .. }) {
                             // A renamed folder leaves the history (A:034).
-                            AppState::prune_history(cx).detach();
+                            AppState::request_prune(cx);
                         }
                         match outcome {
                             Ok(path) if current => this.finish_edit(Some(path), window, cx),
@@ -2215,7 +2218,11 @@ impl Render for PaneView {
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
                 let dest = native(this.state.path());
                 let sources: Vec<PathBuf> = p.paths().to_vec();
-                this.transfer(sources, dest, drop_mode(w), w, cx);
+                // GPUI reports neither the negotiated drop action nor the
+                // keyboard state of a drag that started in another app (on
+                // Wayland the window never sees its Ctrl), so the copy
+                // intent cannot be read. Copy: it never loses the original.
+                this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 let dest = native(this.state.path());

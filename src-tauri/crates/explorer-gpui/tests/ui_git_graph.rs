@@ -461,6 +461,26 @@ fn showing_the_graph_finds_its_repository_off_the_ui_thread(cx: &mut TestAppCont
     assert!(exists(cx, &fx, "git-graph"), "graph shown once found");
 }
 
+/// A second toggle while the first is still finding the repository cancels
+/// it: two presses leave the list showing, as they would with a fast disk.
+#[gpui_kit::test]
+fn toggling_twice_while_the_repository_lookup_runs_leaves_the_list(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    for _ in 0..2 {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+        })
+        .unwrap();
+    }
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"), "the second toggle cancelled");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(
+        exists(cx, &fx, "git-graph"),
+        "a later toggle still shows it"
+    );
+}
+
 /// Navigating while the graph shows retargets it at the new folder's
 /// repository, or closes it back to the listing outside any (`34f6e2730`).
 #[gpui_kit::test]

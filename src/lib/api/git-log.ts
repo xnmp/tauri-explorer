@@ -1,8 +1,9 @@
 /**
  * IPC wrapper for the git history / commit-graph backend (#57).
  *
- * Mirrors the Rust structs in `src-tauri/src/git_log.rs`. Field names match the
- * serde output (snake_case), consistent with the SCM `git_status` backend.
+ * Mirrors the Rust structs in
+ * `src-tauri/crates/explorer-platform/src/git_history.rs`. Field names match
+ * the serde output (snake_case), consistent with the SCM `git_status` backend.
  *
  * Graph topology (lane assignment) is computed on the frontend from each
  * commit's `parents` array — the backend only supplies the edges.

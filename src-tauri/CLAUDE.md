@@ -5,7 +5,7 @@ in `src/`, so rules for some of them live with their feature:
 
 | Module | Rules |
 | --- | --- |
-| `git_*.rs`, `github.rs`, `git_avatar.rs` | `src/lib/components/git-graph/CLAUDE.md` |
+| `git.rs`, `git_*.rs` (here and in the platform crate), `github.rs`, `git_avatar.rs` | `src/lib/components/git-graph/CLAUDE.md` |
 | `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
 | `renderer_owner.rs` | `src-tauri/src/renderer_owner/CLAUDE.md` |
 | `user_report.rs`, `user_report_github.rs` | `website/api/CLAUDE.md` |
@@ -104,6 +104,22 @@ the `installed_plugins::PluginHost` sink the app installs at startup over its
 `AppHandle`. The Linux `*_native_tests.rs` fixtures moved with the runtime and
 initialize it with a recording `test_host::TestHost` instead of a Wry app, so
 `shared-ai-services.yml` runs them with `-p explorer-platform`.
+
+The git graph and SCM services moved to the platform crate under their app
+module names (#2042): `git` (status, diff, stage/unstage, discard, hunk apply,
+commit, `.gitignore`, untracked archive/trash, repo root and directory scope,
+with the WSL `git` delegation and porcelain v2 parser), `git_actions` (graph
+mutations and undo, fetch/pull/remote delete, local-branch sync),
+`git_log` and `git_branch_status`. Each is an async service over the
+synchronous cores (`git_scm`, `git_graph_ops`, `git_history`), owning its
+`TaskRegistry` and running blocking work on the executor; the app's modules of
+the same name keep only the Tauri commands, which forward to the platform
+functions of the same name. `git_pull` takes a phase sink closure instead of an
+IPC `Channel`; the app adapts its channel in `git_actions::phase_sink` and
+tests that adapter. The raw-name status test stays in the app because its
+oracle is the app's directory listing. `github.rs` and `git_avatar.rs` stay in
+the app (#2023 defers them). The Windows contract loop in `e2e-tauri.yml`
+filters `explorer-platform:git::tests::…`.
 
 ## Crate and test layout
 

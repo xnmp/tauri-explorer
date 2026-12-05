@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Governs: `src-tauri/src/github.rs`, `src/lib/state/git-pr-mutations.svelte.ts`, `src/lib/state/git-pr-session.svelte.ts`, `src/lib/api/git-log.ts`, `src-tauri/src/git_actions.rs`, `src/lib/domain/git-network-operation.ts`, `src/lib/state/git-graph-refresh.ts`, `src/lib/components/GitGraphView.svelte`
+Governs: `src-tauri/src/github.rs`, `src/lib/state/git-pr-mutations.svelte.ts`, `src/lib/state/git-pr-session.svelte.ts`, `src/lib/api/git-log.ts`, `src-tauri/src/git_actions.rs`, `src-tauri/crates/explorer-platform/src/git_actions.rs`, `src/lib/domain/git-network-operation.ts`, `src/lib/state/git-graph-refresh.ts`, `src/lib/components/GitGraphView.svelte`
 
 ## Context
 

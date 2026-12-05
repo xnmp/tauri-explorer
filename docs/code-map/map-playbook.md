@@ -81,7 +81,7 @@ Cross-cutting truth: most features flow **component → store (`src/lib/state`) 
 2. `src/lib/state/scm.svelte.ts` (staging/commit state), `git-status.svelte.ts` (per-file status store, badge source), `git-refresh.ts`.
 3. `src/lib/api/git.ts` / `git-log.ts` — invokes.
 4. `src/lib/domain/git-graph.ts`, `scm-tree.ts`, `diff.ts` — pure graph/tree/diff logic.
-5. `src-tauri/src/files/git_status.rs`, `git.rs`, `git_actions.rs`, `git_log.rs`.
+5. `src-tauri/src/files/git_status.rs`, `git.rs`, `git_actions.rs`, `git_log.rs` (Tauri commands); the logic is in `src-tauri/crates/explorer-platform/src/git.rs`, `git_actions.rs`, `git_log.rs`, `git_scm.rs`, `git_history.rs`, `git_graph_ops.rs` (#2042).
 - Gotchas: badge visibility gated by `settings.showGitStatus`. Status event seam: `"git-status-changed"`. Graph rendering logic is in `domain/git-graph.ts`, not the component.
 
 ## 11. Sidebar section change (bookmarks / recent / drives)

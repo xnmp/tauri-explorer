@@ -91,21 +91,7 @@ pub(super) fn reject_dir_into_itself(source: &Path, dest_dir: &Path) -> Result<(
     Ok(())
 }
 
-/// Remove a file, directory tree, or symlink (the link itself, not its target).
-pub(crate) fn remove_entry_at(path: &Path) -> Result<(), AppError> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        fs::remove_dir_all(path)?;
-    } else if meta.file_type().is_symlink() {
-        #[cfg(windows)]
-        fs::remove_file(path).or_else(|_| fs::remove_dir(path))?;
-        #[cfg(not(windows))]
-        fs::remove_file(path)?;
-    } else {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
+pub(crate) use explorer_platform::files::permanent_delete::remove_entry_at;
 
 /// Copy a file or a directory tree from `source` to `target`, streaming file
 /// contents in chunks so a large copy reports byte progress and can be
@@ -1034,25 +1020,9 @@ pub async fn delete_entry_permanent(path: String) -> Result<(), AppError> {
     run_blocking(move || delete_path(&path)).await
 }
 
-pub(crate) fn delete_path(path: &str) -> Result<(), AppError> {
-    delete_native_path(&crate::wire_path::decode(path)?)
-}
-
-pub(crate) fn delete_native_path(file_path: &Path) -> Result<(), AppError> {
-    let success = super::permanent_delete::delete(file_path)?;
-    if let Some(warning) = success.warning {
-        log::warn!("{warning}");
-    }
-    Ok(())
-}
-
-/// Permanent deletion with its completed-with-warning receipt preserved.
+pub(crate) use explorer_platform::files::permanent_delete::delete_path;
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn delete_path_receipt(
-    path: &str,
-) -> Result<super::trash_artifact::TrashSuccess, AppError> {
-    super::permanent_delete::delete(&crate::wire_path::decode(path)?)
-}
+pub(crate) use explorer_platform::files::permanent_delete::delete_path_receipt;
 
 /// Create a symbolic link.
 pub async fn create_symlink(

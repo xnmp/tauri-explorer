@@ -41,7 +41,13 @@ pub mod git_actions;
 mod git_avatar;
 pub mod git_branch_status;
 pub(crate) use explorer_platform::git_common;
-mod git_discard;
+pub(crate) use explorer_platform::git_discard;
+#[cfg(test)]
+#[path = "../test_support/git_discard.rs"]
+mod git_discard_tests;
+// Only the git tests reach the index-lock leftovers oracle now that
+// `git_discard` lives in explorer-platform.
+#[cfg(test)]
 pub(crate) use explorer_platform::git_index_lock;
 pub(crate) use explorer_platform::git_index_reset;
 pub mod git_log;
@@ -229,6 +235,10 @@ pub fn run(launch_dir: Option<String>) {
 /// rather than as time no recorded clock covers.
 pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::time::Instant) {
     let t_start = std::time::Instant::now();
+    // Platform workers share Tauri's global runtime, resolved lazily on their
+    // first job, so this starts no runtime threads before the environment
+    // writes below (explorer_platform::executor).
+    explorer_platform::executor::install(|| tauri::async_runtime::handle().inner().clone());
     let t_start_epoch_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64() * 1000.0)
@@ -403,6 +413,8 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                 .level(log::LevelFilter::Warn) // third-party crates: warn only
                 .level_for("tauri_explorer", app_log_level)
                 .level_for("tauri_explorer_lib", app_log_level)
+                // Services moved into the platform crate log under its target.
+                .level_for("explorer_platform", app_log_level)
                 .rotation_strategy(RotationStrategy::KeepSome(7))
                 .max_file_size(10 * 1024 * 1024) // 10 MB
                 .timezone_strategy(TimezoneStrategy::UseLocal)

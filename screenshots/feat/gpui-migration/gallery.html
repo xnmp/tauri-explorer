@@ -52,7 +52,7 @@
   (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
-    <a href="#details">Details view</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
     <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
     <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
@@ -80,8 +80,28 @@
   <ul class="gaps">
     <li><b class="warn">Done:</b> 38px title bar with an always-visible tab strip and "+"; uppercase 11px/600 headers; Length and Resolution columns with "—"; right-aligned Size; 32px full-width rows with an 8% accent tint and a 3px bar; a narrow pane scrolls sideways instead of clipping; 240px sidebar with BOOKMARKS and RECENT chevron headers, coloured glyphs, Recycle Bin and no Home row; pill address bar with the current crumb in accent.</li>
     <li><b class="warn">Round 2:</b> the WebView's special-folder table (<code>special-folders.ts</code>: 28 kinds) draws the bottom-left badge on assets, docs and src. A tab inside a repository shows the branch glyph and "repo › folder", with the repository name dimmed and ellipsized first ("g… › claude-polish-demo"). Other tabs keep the accent folder, or a special folder's icon.</li>
-    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). Also missing: folder-peek carets (Folder Peek is not ported), tab fillets, and image resolution data.</li>
+    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). Also missing: tab fillets and image resolution data. Folder Peek carets are now ported (see Folder Peek below).</li>
     <li><b class="warn">Typography:</b> Inter at the WebView's sizes and weights, but GPUI cannot track letters, so the 0.04em header tracking is missing.</li>
+  </ul>
+</section>
+
+<section id="peek">
+  <h2>Folder Peek (Details, List, Tiles)</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-details.png" alt="WebView Details with nested peeks"><figcaption><span class="tag webview">WebView</span><span>src and src/components peeked in place</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-details.png" alt="GPUI Details with nested peeks"><figcaption><span class="tag gpui">GPUI</span><span>Same carets, 22px indent per level and guide lines</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-list.png" alt="WebView List with peek cards"><figcaption><span class="tag webview">WebView</span><span>docs card capped with "+3 more" and a grip; src card fits</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-list.png" alt="GPUI List with peek cards"><figcaption><span class="tag gpui">GPUI</span><span>Same card flow, cap, "+3 more" and grip</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-tiles.png" alt="WebView Tiles with a panel"><figcaption><span class="tag webview">WebView</span><span>src opens a panel in the band below its tile</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-tiles.png" alt="GPUI Tiles with a panel"><figcaption><span class="tag gpui">GPUI</span><span>Same band and panel placement; caret badge on folder tiles</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> carets and caret-less toggling, nested peeks with loading/empty/error rows, the List card flow with spill/full stages and the grip, Tiles panels in bands with stacked labels, arrow-key navigation into peeks, restored tabs reopening their peeks, and the setting (off restores the flat listing and row-major List).</li>
+    <li><b class="bad">Remaining:</b> the Tiles outline that joins the open tile to its panel, the List card fade mask on the last visible row, band grips, motion and ribbon outlines, spring-open peeks during drags, and lineage peeks.</li>
   </ul>
 </section>
 

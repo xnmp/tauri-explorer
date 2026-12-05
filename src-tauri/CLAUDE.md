@@ -50,9 +50,12 @@ The Tauri-free core of `files/` lives in `crates/explorer-platform/src/files/`
 restore planning, the batch worker, the recovery models and SQLite journal
 (`schema.sql` unchanged), drives and Linux volume discovery, launchers, plus
 `os_recent` and `git_discard`. `src/files/mod.rs` and `src/files/recovery/mod.rs`
-re-export them at their old `crate::files::` paths. The recovery runtime and
-coordinator, the copy/move sessions and every admission-bound Linux
-trash/restore/delete stay in the app, because the runtime is bound to Tauri
+re-export them at their old `crate::files::` paths. The trash, permanent
+delete, restore and Recycle Bin orchestration is the platform's too, generic
+over `files::admission::Admit` (#2028): the app passes its recovery `Runtime`,
+which admits Linux work through the coordinator, and a shell without the
+coordinator passes `Unadmitted`. The recovery runtime and coordinator and the
+copy/move sessions stay in the app, because the runtime is bound to Tauri
 windows, channels, progress events and settings; extract them only behind a
 settings/subscription seam. Platform blocking work goes through
 `explorer_platform::executor::spawn_blocking`, which always uses one global

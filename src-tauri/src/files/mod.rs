@@ -333,6 +333,10 @@ pub(crate) fn model_file_identity(path: &std::path::Path) -> std::io::Result<Str
     serde_json::to_string(&file_identity::of_file(&file)?).map_err(std::io::Error::other)
 }
 
+#[cfg(test)]
+#[path = "../../test_support/wire_path_listing_test.rs"]
+mod wire_path_listing_test;
+
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../test_support/wire_path_fs_test.rs"]
 mod wire_path_fs_test;

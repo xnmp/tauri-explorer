@@ -14,7 +14,7 @@ it("compiles the production child environment test module without warnings", () 
     writeFileSync(source, `
 extern crate self as portable_pty;
 pub type CommandBuilder = std::process::Command;
-#[path = ${JSON.stringify(resolve("src-tauri/src/child_env.rs"))}]
+#[path = ${JSON.stringify(resolve("src-tauri/crates/explorer-platform/src/child_env.rs"))}]
 mod child_env;
 fn main() {
     #[cfg(target_os = "linux")]

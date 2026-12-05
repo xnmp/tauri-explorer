@@ -53,7 +53,7 @@
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
     <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#columns">Details columns</a><a href="#tabs">Tab strip</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
-    <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
+    <a href="#quickopen">Quick Open</a><a href="#contentsearch">Search in Files</a><a href="#thumbnails">Thumbnails</a><a href="#previewformats">Renditions, frontmatter, zoom</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
     <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
   <div class="note">After the 2026-12-05 polish pass, the GPUI shell matches the WebView's silhouette.
@@ -193,6 +193,56 @@
   <ul class="gaps">
     <li><b class="warn">Done:</b> RECENT label, two-line rows (name over path), a gold left border on folders, a "recent" pill and the footer.</li>
     <li><b class="bad">Remaining:</b> the footer omits Downvote and Debug, because those features are not ported. The GPUI demo profile has one recent folder, so it shows fewer rows.</li>
+  </ul>
+</section>
+
+<section id="contentsearch">
+  <h2>Quick Open with a query, and Search in Files (batch C, 2026-12-06)</h2>
+  <p>Both shells on the same synthetic folder (<code>/tmp/claude-batchc/claude-polish-demo</code>), release
+  binaries, captured on a hidden output. Keys go to the GPUI window through <code>capture_pointer</code>'s
+  <code>key:</code>/<code>type:</code> steps and to the WebView through Hyprland's <code>send_shortcut</code>.</p>
+  <div class="pair">
+    <figure><img src="compare/tauri-quickopen-query.png" alt="WebView Quick Open with a query"><figcaption><span class="tag webview">WebView</span><span>Ctrl+P "todo": the file at 314% (the raw score, as the WebView prints it), then the start folder from the recent list</span></figcaption></figure>
+    <figure><img src="compare/gpui-quickopen-query.png" alt="GPUI Quick Open with a query"><figcaption><span class="tag gpui">GPUI</span><span>Same rows, scores and order from the shared platform search and the ported ranking</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-content-search.png" alt="WebView Search in Files"><figcaption><span class="tag webview">WebView</span><span>Ctrl+Shift+F "todo": three files, monospace match lines, the results area at its 200px minimum</span></figcaption></figure>
+    <figure><img src="compare/gpui-content-search.png" alt="GPUI Search in Files"><figcaption><span class="tag gpui">GPUI</span><span>Same dialog. Files stream in the order ripgrep finishes them in both shells, so the order differs between runs</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> Quick Open on <code>explorer-platform</code>'s streaming search with the WebView's ranking, and the start folder in the recent list (it was missing until this capture). Search in Files with the 200&ndash;500px content-sized results area, whitespace collapsed as <code>white-space: nowrap</code> shows it, the installed monospace family, and the 15% folder tag tint (it rendered solid).</li>
+    <li><b class="bad">Remaining:</b> Quick Open's downvote button and Ctrl+Del / Alt+D footer hints (downvote and the score debug view are not ported).</li>
+  </ul>
+</section>
+
+<section id="thumbnails">
+  <h2>Tile thumbnails</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-thumbnails-tiles.png" alt="WebView Tiles thumbnails"><figcaption><span class="tag webview">WebView</span><span>Tiles: JPEG, PNG and WebP thumbnails, CSV keeps its icon</span></figcaption></figure>
+    <figure><img src="compare/gpui-thumbnails-tiles.png" alt="GPUI Tiles thumbnails"><figcaption><span class="tag gpui">GPUI</span><span>Same thumbnails from the shared thumbnail service and disk cache, with the 8px <code>--radius-sm</code> corners</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> 48px cover-fit thumbnails decoded off the UI thread, keyed by modification time and size so an edited image refreshes; the 8px corner radius (square until this capture).</li>
+    <li><b class="bad">Remaining:</b> long tile names wrap by character ("mandelbrot-4 / 000.jpg") instead of the WebView's hyphen break and two-line ellipsis; no Thumbnail Size setting, folder thumbnails or row thumbnails.</li>
+  </ul>
+</section>
+
+<section id="previewformats">
+  <h2>Preview: large-image rendition, frontmatter, fullscreen zoom</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview-rendition.png" alt="WebView large image preview"><figcaption><span class="tag webview">WebView</span><span>A 4000&times;3000 JPEG: a display-sized rendition, 20px padding, rounded with a card shadow</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview-rendition.png" alt="GPUI large image preview"><figcaption><span class="tag gpui">GPUI</span><span>The same platform rendition; Pixels still describe the original</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview-frontmatter.png" alt="WebView frontmatter"><figcaption><span class="tag webview">WebView</span><span>Frontmatter as a properties panel, lists as chips</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview-frontmatter.png" alt="GPUI frontmatter"><figcaption><span class="tag gpui">GPUI</span><span>Same panel; the body is the Markdown after the header</span></figcaption></figure>
+  </div>
+  <div class="grid">
+    <figure><img src="compare/gpui-fullscreen-zoom.png" alt="GPUI fullscreen zoom"><figcaption><span class="tag gpui">Fullscreen zoom</span><span>Four "+" presses and a drag pan on the original; the zoom readout pill at the bottom. The WebView pair needs a real pointer click, so none was captured</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> renditions for large JPEG/PNG/WebP/BMP (fullscreen draws the original), the docked image's padding, radius and shadow (edge to edge until this capture), frontmatter, zoom and pan with the readout.</li>
+    <li><b class="bad">Remaining:</b> Markdown headings keep the text colour (TextView has no heading hook); no PDF, video, syntax highlighting or math.</li>
   </ul>
 </section>
 

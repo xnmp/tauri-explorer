@@ -3,7 +3,8 @@
 //!
 //!   git_status/collect_status   time: [423.82 µs 424.40 µs 424.97 µs]
 //!
-//! Re-run `cargo bench` after touching `collect_status` (src/git.rs) or its
+//! Re-run `cargo bench` after touching `collect_status`
+//! (`crates/explorer-platform/src/git_scm.rs`) or its
 //! `classify`/`repo_op_state` helpers and compare against this baseline.
 
 use criterion::{criterion_group, criterion_main, Criterion};

@@ -5682,7 +5682,6 @@ dependencies = [
  "percent-encoding",
  "plist",
  "png 0.18.1",
- "portable-pty",
  "proptest",
  "rayon",
  "rusqlite",

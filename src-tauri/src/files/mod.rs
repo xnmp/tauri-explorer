@@ -32,7 +32,8 @@ pub mod external_apps;
 #[cfg_attr(any(target_os = "macos", windows), allow(unused_imports))]
 use explorer_platform::files::file_identity;
 pub mod file_ops;
-#[cfg(target_os = "linux")]
+// The trash orchestration is the platform's (#2028); app tests reach it here.
+#[cfg(all(test, target_os = "linux"))]
 use explorer_platform::files::freedesktop_trash;
 pub mod fs_watcher;
 pub mod git_status;
@@ -65,7 +66,8 @@ pub mod video_info;
 pub mod open_with;
 pub mod pane_sessions;
 pub mod pdf_preview;
-// Unix trash and inventory deletion prepare permanent-delete selections.
+// Permanent-delete batch and wire-path tests reach the platform module here.
+#[cfg(test)]
 #[cfg_attr(windows, allow(unused_imports))]
 use explorer_platform::files::permanent_delete;
 pub(crate) mod publication;
@@ -85,7 +87,8 @@ mod watch_observation;
 // Only the recovery lock/storage adapters, compiled for tests on Windows.
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_io;
-#[cfg(target_os = "windows")]
+// The trash inventory's native Windows tests reach the Recycle Bin adapter here.
+#[cfg(all(windows, test))]
 use explorer_platform::files::windows_restore;
 pub(crate) use explorer_platform::files::worker;
 pub(crate) use explorer_platform::files::worker::{

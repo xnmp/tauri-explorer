@@ -1,16 +1,19 @@
 //! Trash operations publish confirmed outcomes per path, even on partial failure.
 //!
-//! Unadmitted trash and restore effects (ADR 0019). Linux deletion, Redo,
-//! exact-copy Undo and restore admit through the recovery coordinator; those
-//! entry points stay with the coordinator in the Tauri crate (`files::trash`).
+//! Trash and restore effects (ADR 0019). Linux deletion, Redo, exact-copy Undo
+//! and restore run as prepared selections admitted through the caller's
+//! [`Admit`] (the Tauri app's recovery coordinator, or [`Unadmitted`](super::admission::Unadmitted)), #2028.
+use super::admission::{Admit, Settle};
 use super::batch::{self, BatchPlan};
 pub use super::batch::{FileBatchOutcome, FileFailure};
+use super::mutation::PublishedEntry;
 use super::trash_artifact::RestoreRequest;
 #[cfg(target_os = "windows")]
 use super::trash_artifact::TrashSuccess;
 use crate::error::AppError;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use std::path::Path;
+use std::sync::Arc;
 
 /// UNC locations have no Recycle Bin. Other paths use the platform trash API.
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -161,5 +164,186 @@ pub async fn restore_entries(requests: Vec<RestoreRequest>) -> Result<FileBatchO
             super::trash_origins::restore(&record, store)
         })
         .await)
+    }
+}
+
+/// Forward deletion and trash Redo. Linux holds whole-selection admission
+/// until the actual batch worker and its captures finish; renderer retirement
+/// does not abandon native-owned work.
+pub async fn delete<A: Admit>(
+    plan: BatchPlan,
+    admission: &A,
+    permanent: bool,
+) -> Result<FileBatchOutcome, AppError> {
+    #[cfg(target_os = "linux")]
+    {
+        let paths = Arc::new(plan.paths.clone());
+        if permanent {
+            // Claims, physical parents and staging names come from one fenced
+            // observation; execution binds each receipt to its prepared item.
+            return run_prepared(
+                plan,
+                admission,
+                move || {
+                    super::permanent_delete::prepare_selection(Arc::clone(&paths))
+                        .map(|selection| selection.into_admission())
+                },
+                |selection, path, _| selection.execute_next(path),
+            )
+            .await;
+        }
+        run_prepared(
+            plan,
+            admission,
+            move || {
+                super::freedesktop_trash::Context::new()?
+                    .prepare_selection(Arc::clone(&paths))
+                    .map(|selection| selection.into_admission())
+            },
+            |selection, path, _| selection.execute_next(path),
+        )
+        .await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = admission;
+        if permanent {
+            Ok(batch::run_with_receipts(plan, |path, _| {
+                super::permanent_delete::delete_path_receipt(path)
+            })
+            .await)
+        } else {
+            run_batch(plan).await
+        }
+    }
+}
+
+impl Settle for Result<FileBatchOutcome, AppError> {
+    fn refused(error: AppError) -> Self {
+        Err(error)
+    }
+
+    // Only a completed batch holds an admission to retire.
+    fn unretired(&mut self, error: AppError) {
+        if let Ok(result) = self {
+            let cleanup = format!("File operation finished, but ownership cleanup failed: {error}");
+            result.worker_error = Some(match result.worker_error.take() {
+                Some(previous) => format!("{previous}; {cleanup}"),
+                None => cleanup,
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub async fn run_prepared<A: Admit, T: Send + 'static>(
+    plan: BatchPlan,
+    admission: &A,
+    prepare: impl FnMut() -> Result<(T, Vec<super::recovery::resources::Resource>), AppError>
+        + Send
+        + 'static,
+    mut execute: impl FnMut(
+            &mut T,
+            &str,
+            &batch::DirectoryEffects,
+        ) -> Result<super::trash_artifact::TrashSuccess, AppError>
+        + Send
+        + 'static,
+) -> Result<FileBatchOutcome, AppError> {
+    if plan.paths.is_empty() {
+        return Ok(FileBatchOutcome::default());
+    }
+    admission
+        .admit_prepared(prepare, |mut prepared, owner| async move {
+            Ok(
+                batch::run_with_receipts_owned(owner, plan, move |path, effects| {
+                    execute(&mut prepared, path, effects)
+                })
+                .await,
+            )
+        })
+        .await
+}
+
+/// Trash only the exact native object published by an ordinary copy. This
+/// inverse is native-owned: callers provide neither a path-only fallback nor a
+/// replacement identity reconstructed from presentation metadata.
+pub async fn trash_publication<A: Admit>(
+    publication: Arc<PublishedEntry>,
+    admission: &A,
+) -> Result<FileBatchOutcome, AppError> {
+    let paths = Arc::new(vec![
+        crate::wire_path::encode_path(&publication.path).into_owned()
+    ]);
+    let plan = BatchPlan::new(paths.as_ref().clone()).map_err(AppError::InvalidPath)?;
+    #[cfg(target_os = "linux")]
+    {
+        run_prepared(
+            plan,
+            admission,
+            move || {
+                super::freedesktop_trash::Context::new()?
+                    .prepare_publication(Arc::clone(&paths), Arc::clone(&publication))
+                    .map(|selection| selection.into_admission())
+            },
+            |selection, path, _| selection.execute_next(path),
+        )
+        .await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (publication, plan, admission);
+        Err(AppError::Other(
+            "Exact ordinary-copy Undo is unsupported on this platform".into(),
+        ))
+    }
+}
+
+/// Restore only artifacts captured by an accepted native deletion. No inventory
+/// or timestamp lookup participates in an inverse.
+pub async fn restore<A: Admit>(
+    requests: Vec<RestoreRequest>,
+    admission: &A,
+) -> Result<FileBatchOutcome, AppError> {
+    #[cfg(target_os = "linux")]
+    {
+        let plan = restore_plan(&requests)?;
+        run_prepared(
+            plan,
+            admission,
+            move || super::freedesktop_trash::restoration::prepare(&requests),
+            |selection, path, effects| selection.execute_next(path, effects),
+        )
+        .await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = admission;
+        restore_entries(requests).await
+    }
+}
+
+/// Restore listed Trash-view items (#863) without recreating a missing
+/// original folder; otherwise identical to [`restore`].
+pub async fn restore_to_existing_parents<A: Admit>(
+    requests: Vec<RestoreRequest>,
+    admission: &A,
+) -> Result<FileBatchOutcome, AppError> {
+    #[cfg(target_os = "linux")]
+    {
+        let plan = restore_plan(&requests)?;
+        run_prepared(
+            plan,
+            admission,
+            move || super::freedesktop_trash::restoration::prepare_existing_parents(&requests),
+            |selection, path, effects| selection.execute_next(path, effects),
+        )
+        .await
+    }
+    // Neither the Windows Shell move nor the macOS rename creates a parent.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = admission;
+        restore_entries(requests).await
     }
 }

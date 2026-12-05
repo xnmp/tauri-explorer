@@ -1021,8 +1021,6 @@ pub async fn delete_entry_permanent(path: String) -> Result<(), AppError> {
 }
 
 pub(crate) use explorer_platform::files::permanent_delete::delete_path;
-#[cfg(not(target_os = "linux"))]
-pub(crate) use explorer_platform::files::permanent_delete::delete_path_receipt;
 
 /// Create a symbolic link.
 pub async fn create_symlink(

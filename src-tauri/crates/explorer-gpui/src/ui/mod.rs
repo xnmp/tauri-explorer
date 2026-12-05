@@ -16,6 +16,7 @@ pub mod preview;
 pub mod scm;
 pub mod settings;
 pub mod sidebar;
+pub mod tab_search;
 pub mod theme;
 pub mod workspace;
 

@@ -52,7 +52,7 @@
   (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
-    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#columns">Details columns</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#columns">Details columns</a><a href="#tabs">Tab strip</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
     <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
     <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
@@ -139,6 +139,24 @@
   <ul class="gaps">
     <li><b class="warn">Done:</b> the column menu (Date modified, Type, Size, Length, Resolution, Date opened) at the pointer under any zoom; the choice is a setting shared by every pane and old settings files gain the new columns; each column resizes on its own; a sideways scroll survives keyboard moves and Ctrl+End/Home, and a sideways wheel no longer scrolls rows vertically.</li>
     <li><b class="bad">Remaining:</b> Length, Resolution and Date opened values are blank until <code>media_duration</code>, <code>image_resolution</code> and <code>open_history</code> move into <code>explorer-platform</code> (#2023); sorting by Length; OS open times.</li>
+  </ul>
+</section>
+
+<section id="tabs">
+  <h2>Tab strip: overflow, search, drag-reorder</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-tabs-overflow.png" alt="WebView with 18 tabs"><figcaption><span class="tag webview">WebView</span><span>18 tabs: equal inactive tabs, the active one wider (its window controls take the right end)</span></figcaption></figure>
+    <figure><img src="compare/gpui-tabs-overflow.png" alt="GPUI with 18 tabs"><figcaption><span class="tag gpui">GPUI</span><span>Same sizing rule; no window controls under Hyprland's server-side decorations</span></figcaption></figure>
+  </div>
+  <p>Crowded and dragged, played into the GPUI window by <code>capture_pointer</code> (the WebView's tab drag and
+  search button need the real pointer, so they have no pair).</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-tabs-search.png" alt="GPUI tab search"><figcaption><span class="tag gpui">GPUI</span><span>35 tabs: icon-only inactive tabs, the search under its button</span></figcaption></figure>
+    <figure><img src="compare/gpui-tabs-drag.png" alt="GPUI tab drag"><figcaption><span class="tag gpui">GPUI</span><span>Mid-drag: tabs moved aside, the dimmed placeholder at slot 2, the ghost at the pointer</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> Chrome-style sizing (220px cap, 120px active, 32px icon targets, icon-only under 64px), scrolling with arrows and the wheel, the active tab revealed on every change, New tab and tab search always reachable, tab search by title and path, drag-reorder with live displacement, edge scrolling and Escape, the tab menu.</li>
+    <li><b class="bad">Remaining:</b> tab slide and drop-glide motion, the active tab's fillets and the strip's edge fade, title fade (titles clip), dragging a tab out into a new window.</li>
   </ul>
 </section>
 

@@ -172,7 +172,7 @@ L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own m
 L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
 L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
-L:1705-tab-overflow	lesson	#1705 — Crowded window tabs need bounded targets and persistent controls	tab strip hid New tab when crowded	many tabs,new tab hidden,close glyph	RULE	UNCLEAR	-	tabs-panes
+L:1705-tab-overflow	lesson	#1705 — Crowded window tabs need bounded targets and persistent controls	tab strip hid New tab when crowded	many tabs,new tab hidden,close glyph	RULE	HONOURED-TESTED	-	tabs-panes
 L:1709-pane-motion-perf	lesson	1709: animate the visible region, not the file-grid dimensions	CSS clip animation avoided ResizeObserver relayout	split animation,jank,relayout	N/A-WEBVIEW	-	-	tabs-panes
 L:1712-pane-motion-press-fixture	lesson	1712-pane-motion-press-fixture.md	Playwright waited for List viewport before gesture	flaky e2e,resizeobserver,fixture	N/A-INFRA	-	-	other
 L:1718-split-reflow-glide	lesson	1718: reflow a split source on the first frame, glide its entries	CSS hold var and FLIP animation for split reflow	tiles jump,split,flip,overlap	N/A-WEBVIEW	-	-	tabs-panes

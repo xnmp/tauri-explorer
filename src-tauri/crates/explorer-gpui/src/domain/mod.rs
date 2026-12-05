@@ -26,6 +26,8 @@ pub mod selection;
 pub mod settings;
 pub mod special_folders;
 pub mod status;
+pub mod tab_reorder;
+pub mod tab_strip;
 pub mod theme;
 pub mod tile_panels;
 pub mod titlebar;

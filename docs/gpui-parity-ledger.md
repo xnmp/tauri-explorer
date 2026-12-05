@@ -8,7 +8,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 51 | 106 | 125 | 38 |
+| Browser (`e2e/`) | 320 | 53 | 107 | 122 | 38 |
 | Native (`e2e-tauri/specs/`) | 65 | 5 | 21 | 35 | 4 |
 
 ## Verified outside the spec triage
@@ -39,7 +39,6 @@ Browser specs:
 - Undo/redo and recovery: 4 specs
 - Multiple windows and window chrome: 4 specs
 - Updater: 3 specs
-- Tab overflow and drag-reorder: 3 specs
 - SCM panel: 3 specs
 - Google Drive: 2 specs
 - Terminal: 2 specs
@@ -248,7 +247,7 @@ Native specs:
 | `pane-materialization.spec.ts` | N/A (WebView) | DOM initial-paint bounding of 64 panes |
 | `pane-resize-lifetime.spec.ts` | Partial | Resizable splits exist; ratio persistence unverified |
 | `pane-session-lifecycle.spec.ts` | Partial | Persisted store; per-tab restore of split panes unverified |
-| `pane-tabs.spec.ts` | Partial | Tabs, panes, Ctrl+W order covered; no tab renaming or title-bar strip |
+| `pane-tabs.spec.ts` | Partial | Tabs, panes, Ctrl+W order covered; no tab renaming |
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | Sidebar not resizable; pane splits resizable |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
@@ -328,7 +327,7 @@ Native specs:
 | `tab-outline-matrix-default.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
 | `tab-outline-matrix-islands.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
 | `tab-outline-matrix-ledger.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
-| `tab-overflow.spec.ts` | Gap | No tab overflow menu or tab search |
+| `tab-overflow.spec.ts` | Partial | tests/ui_tabs.rs crowded_tabs_shrink_to_icons_and_keep_the_controls_reachable, tab_search_appears_only_once_tabs_crowd, an_overflowing_strip_reveals_the_active_tab_through_every_change, arrows_and_the_wheel_browse_tabs_without_activating_them, tab_search_filters_by_path_and_activates_an_offscreen_tab, tab_search_keys_pointer_dismissal_and_placement, holding_a_dragged_tab_at_an_edge_scrolls_to_distant_tabs; the tab slide-in animation, active-tab fillets and the edge fade are not ported |
 | `tab-state-write-coalescing.spec.ts` | N/A (WebView) | localStorage write coalescing |
 | `tab-switch-retained.spec.ts` | Partial | Tabs switch; scroll offset and row reuse retention unverified |
 | `tab-title-git-root.spec.ts` | Gap | No git repo tab title |
@@ -374,8 +373,8 @@ Native specs:
 | `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; no terminal ownership or terminal-conflict rules |
 | `window-material.spec.ts` | Gap | No window material or translucency |
 | `window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified |
-| `window-tab-drag-lifetime.spec.ts` | Gap | No tab drag-reorder |
-| `window-tab-drag-polish.spec.ts` | Gap | No tab drag-reorder |
+| `window-tab-drag-lifetime.spec.ts` | Ported | tests/ui_tabs.rs a_release_reorders_and_a_still_press_is_a_click, escape_cancels_a_drag_and_the_later_release_does_nothing, a_new_press_replaces_the_drag_and_another_button_cancels, closing_tabs_under_a_drag_ends_it (the strip's unmount: a changed tab count or a hidden row ends the drag) |
+| `window-tab-drag-polish.spec.ts` | Ported | tests/ui_tabs.rs dragging_a_tab_moves_the_others_aside_then_drops_it_there (live displacement, dimmed placeholder, ghost with icon), escape_cancels_a_drag_and_the_later_release_does_nothing, the_tab_menu_closes_others_to_the_right_duplicates_and_reopens, closing_the_active_middle_tab_activates_its_right_neighbour; the drop glide is not animated |
 | `window-title.spec.ts` | Ported | Title is "{folder} - Tauri Explorer" |
 | `windows-fixes.spec.ts` | Partial | Back/Forward exist; no history popup menu; List sort rule unverified |
 | `zip-preview.spec.ts` | Ported | folders_and_zips_list_children_under_a_collapsed_root (folder-list format, single-root and chain descent) |

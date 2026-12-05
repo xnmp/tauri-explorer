@@ -1,0 +1,350 @@
+//! Command registry: the single source for palette rows, default key
+//! bindings and menu shortcut hints. Labels, ids, categories, default chords
+//! and keywords match the WebView shell (`src/lib/commands/*`,
+//! `domain/command-keywords.ts`); scoring is `domain/command-score.ts`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandId {
+    // Navigation
+    GoBack,
+    GoForward,
+    GoUp,
+    GoHome,
+    Refresh,
+    FocusAddressBar,
+    OpenRecycleBin,
+    // File
+    NewFolder,
+    NewFile,
+    Rename,
+    Delete,
+    PermanentDelete,
+    OpenSelected,
+    CopyToOtherPane,
+    MoveToOtherPane,
+    // Edit
+    Copy,
+    Cut,
+    Paste,
+    // Selection
+    SelectAll,
+    ClearSelection,
+    // View
+    ViewDetails,
+    ViewList,
+    ViewTiles,
+    SortByName,
+    SortByModified,
+    SortBySize,
+    SortByType,
+    ToggleHidden,
+    ToggleSidebar,
+    ToggleAddressBar,
+    ToggleStatusBar,
+    ToggleTheme,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleDualPane,
+    FocusNextPane,
+    NewPane,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    // General
+    NewWindow,
+    NewTab,
+    CloseSurface,
+    CloseTab,
+    RestoreClosedTab,
+    NextTab,
+    PrevTab,
+    QuickOpen,
+    CommandPalette,
+    FilterCurrentDir,
+    // Bookmarks
+    BookmarkCurrent,
+    RemoveCurrentBookmark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    Navigation,
+    File,
+    Edit,
+    View,
+    Selection,
+    Bookmarks,
+    General,
+}
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Navigation => "Navigation",
+            Category::File => "File",
+            Category::Edit => "Edit",
+            Category::View => "View",
+            Category::Selection => "Selection",
+            Category::Bookmarks => "Bookmarks",
+            Category::General => "General",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CommandSpec {
+    pub id: CommandId,
+    /// The WebView command id (`file.newFolder`), used for persisted
+    /// frecency and keybinding overrides.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub category: Category,
+    /// Default chord in GPUI keystroke syntax ("ctrl-shift-p"), if any.
+    pub shortcut: Option<&'static str>,
+    pub keywords: &'static [&'static str],
+}
+
+macro_rules! cmd {
+    ($id:ident, $key:literal, $label:literal, $cat:ident, $sc:expr, [$($kw:literal),*]) => {
+        CommandSpec { id: CommandId::$id, key: $key, label: $label, category: Category::$cat, shortcut: $sc, keywords: &[$($kw),*] }
+    };
+}
+
+pub const COMMANDS: &[CommandSpec] = &[
+    cmd!(OpenRecycleBin, "navigation.openRecycleBin", "Open Recycle Bin", Navigation, None, ["trash", "deleted files", "bin"]),
+    cmd!(FocusAddressBar, "navigation.focusAddressBar", "Focus Address Bar", Navigation, Some("ctrl-l"), ["path", "location bar", "url"]),
+    cmd!(GoBack, "navigation.goBack", "Go Back", Navigation, Some("ctrl-alt-left"), []),
+    cmd!(GoForward, "navigation.goForward", "Go Forward", Navigation, Some("ctrl-alt-right"), []),
+    cmd!(GoUp, "navigation.goUp", "Go Up", Navigation, Some("ctrl-alt-up"), ["parent", "up one level"]),
+    cmd!(GoHome, "navigation.goHome", "Go to Home", Navigation, None, ["home directory", "user folder"]),
+    cmd!(Refresh, "navigation.refresh", "Refresh", Navigation, Some("f5"), ["reload", "update"]),
+    cmd!(NewFolder, "file.newFolder", "New Folder", File, Some("ctrl-shift-n"), ["mkdir", "create directory", "make folder", "new directory"]),
+    cmd!(NewFile, "file.newFile", "New File", File, Some("ctrl-alt-n"), ["touch", "create file", "make file"]),
+    cmd!(Rename, "file.rename", "Rename", File, Some("f2"), ["move", "retitle"]),
+    cmd!(Delete, "file.delete", "Delete", File, Some("delete"), ["remove", "trash", "erase"]),
+    cmd!(PermanentDelete, "file.permanentDelete", "Permanently Delete", File, Some("shift-delete"), ["remove", "erase", "destroy"]),
+    cmd!(OpenSelected, "file.openSelected", "Open", File, Some("enter"), []),
+    cmd!(CopyToOtherPane, "pane.copyToOther", "Copy to Other Pane", File, Some("ctrl-shift-f5"), []),
+    cmd!(MoveToOtherPane, "pane.moveToOther", "Move to Other Pane", File, Some("ctrl-shift-f6"), []),
+    cmd!(Copy, "edit.copy", "Copy", Edit, Some("ctrl-c"), ["duplicate"]),
+    cmd!(Cut, "edit.cut", "Cut", Edit, Some("ctrl-x"), []),
+    cmd!(Paste, "edit.paste", "Paste", Edit, Some("ctrl-v"), []),
+    cmd!(SelectAll, "selection.selectAll", "Select All", Selection, Some("ctrl-a"), []),
+    cmd!(ClearSelection, "selection.clearSelection", "Clear Selection", Selection, Some("escape"), []),
+    cmd!(ViewDetails, "view.details", "Details View", View, None, ["table", "columns"]),
+    cmd!(ViewList, "view.list", "List View", View, None, ["compact"]),
+    cmd!(ViewTiles, "view.tiles", "Tiles View", View, None, ["thumbnails", "icons", "grid"]),
+    cmd!(SortByName, "view.sortByName", "Sort by Name", View, None, []),
+    cmd!(SortByModified, "view.sortByModified", "Sort by Date Modified", View, None, []),
+    cmd!(SortBySize, "view.sortBySize", "Sort by Size", View, None, []),
+    cmd!(SortByType, "view.sortByType", "Sort by Type", View, None, []),
+    cmd!(ToggleHidden, "view.toggleHidden", "Toggle Hidden Files", View, Some("ctrl-h"), []),
+    cmd!(ToggleSidebar, "view.toggleSidebar", "Toggle Sidebar", View, Some("alt-m b"), []),
+    cmd!(ToggleAddressBar, "view.toggleAddressBar", "Toggle Address Bar", View, Some("alt-m d"), []),
+    cmd!(ToggleStatusBar, "view.toggleStatusBar", "Toggle Status Bar", View, Some("alt-m u"), []),
+    cmd!(ToggleTheme, "view.toggleTheme", "Toggle Dark/Light Theme", View, None, ["dark mode", "light mode", "appearance", "colors"]),
+    cmd!(ZoomIn, "view.zoomIn", "Zoom In", View, Some("ctrl-="), ["font size", "scale", "bigger", "magnify"]),
+    cmd!(ZoomOut, "view.zoomOut", "Zoom Out", View, Some("ctrl--"), ["font size", "scale", "smaller"]),
+    cmd!(ZoomReset, "view.zoomReset", "Reset Zoom", View, Some("ctrl-0"), ["font size", "scale", "actual size"]),
+    cmd!(ToggleDualPane, "view.toggleDualPane", "Toggle Dual Pane", View, Some("ctrl-shift-d"), ["split", "two panes", "side by side"]),
+    cmd!(FocusNextPane, "view.switchPane", "Focus Next Pane", View, Some("alt-right"), []),
+    cmd!(NewPane, "pane.new", "New Pane", View, Some("ctrl-m"), []),
+    cmd!(SplitRight, "pane.splitRight", "Split Pane Right", View, None, ["split", "pane", "side by side"]),
+    cmd!(SplitDown, "pane.splitDown", "Split Pane Down", View, None, ["split", "pane"]),
+    cmd!(ClosePane, "pane.close", "Close Pane", View, None, []),
+    cmd!(NewWindow, "window.newWindow", "New Window", General, Some("ctrl-n"), ["open window"]),
+    cmd!(NewTab, "tabs.newTab", "New Tab", General, Some("ctrl-t"), ["open tab"]),
+    cmd!(CloseSurface, "surface.close", "Close Surface", General, Some("ctrl-w"), []),
+    cmd!(CloseTab, "tabs.closeTab", "Close Tab", General, Some("ctrl-shift-w"), []),
+    cmd!(RestoreClosedTab, "tabs.restoreClosedTab", "Restore Closed Pane or Tab", General, Some("ctrl-shift-t"), []),
+    cmd!(NextTab, "tabs.nextTab", "Next Tab", General, Some("ctrl-tab"), []),
+    cmd!(PrevTab, "tabs.prevTab", "Previous Tab", General, Some("ctrl-shift-tab"), []),
+    cmd!(QuickOpen, "general.openQuickOpen", "Quick Open", General, Some("ctrl-p"), ["go to file", "find file", "open file", "fuzzy finder"]),
+    cmd!(CommandPalette, "general.openCommandPalette", "Command Palette", General, Some("ctrl-shift-p"), []),
+    cmd!(FilterCurrentDir, "general.filterCurrentDir", "Filter Current Directory", General, Some("ctrl-f"), ["filter", "find in folder"]),
+    cmd!(BookmarkCurrent, "bookmarks.addCurrent", "Bookmark Current Folder", Bookmarks, None, ["favorites", "favourites", "pin", "star"]),
+    cmd!(RemoveCurrentBookmark, "bookmarks.removeCurrent", "Remove Current Bookmark", Bookmarks, None, ["unfavorite", "unpin", "unstar"]),
+];
+
+/// Secondary default chords (`tabs.nextTab` alt Ctrl+PageDown, …).
+pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
+    (CommandId::NextTab, "ctrl-pagedown"),
+    (CommandId::PrevTab, "ctrl-pageup"),
+    (CommandId::ToggleDualPane, "ctrl-\\"),
+];
+
+pub fn spec(id: CommandId) -> &'static CommandSpec {
+    COMMANDS.iter().find(|c| c.id == id).expect("every CommandId has a spec")
+}
+
+/// "ctrl-shift-p" → "Ctrl+Shift+P"; chords join with a space ("Alt+M B").
+pub fn display_shortcut(keystrokes: &str) -> String {
+    keystrokes
+        .split(' ')
+        .map(|stroke| {
+            // A trailing "-" is the minus key itself ("ctrl--").
+            let (mods, key) = match stroke.strip_suffix("--") {
+                Some(m) => (m, "-"),
+                None => stroke.rsplit_once('-').map_or(("", stroke), |(m, k)| (m, k)),
+            };
+            let mut parts: Vec<String> = mods
+                .split('-')
+                .filter(|m| !m.is_empty())
+                .map(|m| match m {
+                    "ctrl" => "Ctrl".to_string(),
+                    "shift" => "Shift".to_string(),
+                    "alt" => "Alt".to_string(),
+                    "cmd" | "super" => "Cmd".to_string(),
+                    other => other.to_string(),
+                })
+                .collect();
+            parts.push(display_key(key));
+            parts.join("+")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn display_key(key: &str) -> String {
+    match key {
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "enter" => "Enter".into(),
+        "escape" => "Escape".into(),
+        "delete" => "Delete".into(),
+        "tab" => "Tab".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        k if k.len() > 1 && k.starts_with('f') && k[1..].chars().all(|c| c.is_ascii_digit()) => k.to_uppercase(),
+        k => k.to_uppercase(),
+    }
+}
+
+fn subsequence_len(query: &str, text: &str) -> usize {
+    let q: Vec<char> = query.chars().collect();
+    let mut qi = 0;
+    for ch in text.chars() {
+        if qi < q.len() && ch == q[qi] {
+            qi += 1;
+        }
+    }
+    qi
+}
+
+/// `scoreCommand`: 0 means filtered out. All inputs must be lowercased.
+pub fn score_command(label: &str, category: &str, shortcut: &str, keywords: &[&str], query: &str, frecency: f64) -> u32 {
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    if tokens.is_empty() {
+        return 0;
+    }
+    let mut score = 0u32;
+    if label.contains(query) {
+        score += 100;
+        if label.starts_with(query) {
+            score += 50;
+        }
+    }
+    if category.contains(query) {
+        score += 30;
+    }
+    if shortcut.contains(query) {
+        score += 40;
+    }
+    if keywords.iter().any(|k| k.contains(query)) {
+        score += 25;
+    }
+    for token in tokens {
+        let len = token.chars().count();
+        if subsequence_len(token, label) == len {
+            score += 5 * len as u32;
+        } else if category.contains(token) || shortcut.contains(token) {
+            score += 10;
+        } else if keywords.contains(&token) {
+            score += 8;
+        } else {
+            return 0;
+        }
+    }
+    score + ((frecency * 10.0).round().clamp(0.0, 30.0) as u32)
+}
+
+/// Palette results for `query`, best first. An empty query lists every
+/// command in registry order (frecency ordering is applied by the caller).
+pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
+    let q = query.trim().to_lowercase();
+    let candidates = COMMANDS.iter().filter(|c| available(c.id));
+    if q.is_empty() {
+        return candidates.map(|c| c.id).collect();
+    }
+    let mut scored: Vec<(u32, usize, CommandId)> = candidates
+        .enumerate()
+        .filter_map(|(order, c)| {
+            let shortcut = c.shortcut.map(display_shortcut).unwrap_or_default().to_lowercase();
+            let s = score_command(&c.label.to_lowercase(), &c.category.label().to_lowercase(), &shortcut, c.keywords, &q, 0.0);
+            (s > 0).then_some((s, order, c.id))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, id)| id).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_id_has_exactly_one_spec_and_unique_keys() {
+        let mut keys: Vec<&str> = COMMANDS.iter().map(|c| c.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), COMMANDS.len());
+        for c in COMMANDS {
+            assert_eq!(spec(c.id).key, c.key);
+        }
+    }
+
+    #[test]
+    fn no_two_commands_share_a_default_chord() {
+        let mut chords: Vec<&str> = COMMANDS.iter().filter_map(|c| c.shortcut).chain(ALT_SHORTCUTS.iter().map(|(_, s)| *s)).collect();
+        let total = chords.len();
+        chords.sort_unstable();
+        chords.dedup();
+        assert_eq!(chords.len(), total);
+    }
+
+    #[test]
+    fn shortcut_display() {
+        assert_eq!(display_shortcut("ctrl-shift-p"), "Ctrl+Shift+P");
+        assert_eq!(display_shortcut("alt-m b"), "Alt+M B");
+        assert_eq!(display_shortcut("ctrl--"), "Ctrl+-");
+        assert_eq!(display_shortcut("f2"), "F2");
+        assert_eq!(display_shortcut("ctrl-alt-left"), "Ctrl+Alt+Left");
+    }
+
+    #[test]
+    fn label_matches_outrank_keyword_matches() {
+        let results = search("trash", |_| true);
+        assert_eq!(results.first(), Some(&CommandId::OpenRecycleBin));
+        assert!(results.contains(&CommandId::Delete), "keyword-only hit still listed");
+        let results = search("new fol", |_| true);
+        assert_eq!(results.first(), Some(&CommandId::NewFolder));
+    }
+
+    #[test]
+    fn unmatched_tokens_filter_out_and_availability_is_respected() {
+        assert!(search("zzzz", |_| true).is_empty());
+        assert!(!search("paste", |id| id != CommandId::Paste).contains(&CommandId::Paste));
+        assert_eq!(search("   ", |_| true).len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn score_matches_the_webview_formula() {
+        // label contains (100) + startsWith (50) + token subsequence 5*4
+        assert_eq!(score_command("copy", "edit", "ctrl+c", &[], "copy", 0.0), 170);
+        assert_eq!(score_command("copy", "edit", "ctrl+c", &[], "copy", 9.0), 200);
+        assert_eq!(score_command("copy", "edit", "ctrl+c", &["duplicate"], "duplicate", 0.0), 25 + 8);
+    }
+}

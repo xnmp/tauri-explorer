@@ -1,8 +1,13 @@
 //! GPUI-free product logic for the native shell. Everything here is unit
 //! tested through its public API; views only translate input into these calls.
 
+pub mod commands;
+pub mod file_types;
 pub mod format;
 pub mod fuzzy;
 pub mod history;
+pub mod naming;
 pub mod navigation;
+pub mod paths;
 pub mod selection;
+pub mod status;

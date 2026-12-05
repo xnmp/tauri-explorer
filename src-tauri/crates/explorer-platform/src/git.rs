@@ -2526,7 +2526,8 @@ mod tests {
 
     /// Manual diagnostic for #424: run WSL status delegation directly against
     /// a live WSL UNC directory and compare with the libgit2 fallback timing.
-    /// `cargo test wsl_diag_scm_status -- --ignored --nocapture` with
+    /// `cargo test -p explorer-platform wsl_diag_scm_status -- --ignored
+    /// --nocapture` with
     /// `WSL_GIT_DIAG_PATH` set to e.g. `\\wsl.localhost\Ubuntu\home\me\repo`.
     #[cfg(windows)]
     #[test]
@@ -2536,7 +2537,7 @@ mod tests {
         let Ok(path) = std::env::var("WSL_GIT_DIAG_PATH") else {
             println!("WSL_GIT_DIAG_PATH not set; skipping. Example:");
             println!(
-                r"  WSL_GIT_DIAG_PATH=\\wsl.localhost\Ubuntu\home\me\repo cargo test wsl_diag_scm_status -- --ignored --nocapture"
+                r"  WSL_GIT_DIAG_PATH=\\wsl.localhost\Ubuntu\home\me\repo cargo test -p explorer-platform wsl_diag_scm_status -- --ignored --nocapture"
             );
             return;
         };

@@ -120,7 +120,7 @@ mod tests {
 
     /// Manual timing probe for page-0 cost on a real repository (#367).
     /// Run with: GIT_LOG_BENCH_REPO=/path/to/big/repo \
-    ///   cargo test --release git_log_page0_timing -- --ignored --nocapture
+    ///   cargo test --release -p explorer-platform git_log_page0_timing -- --ignored --nocapture
     #[test]
     #[ignore]
     fn git_log_page0_timing() {

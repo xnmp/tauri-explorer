@@ -16,8 +16,9 @@ default = ["native-codecs"]
 native-codecs = ["dep:turbojpeg", "dep:explorer-avif"]
 # Exposes the fault-injection and filesystem-oracle hooks that are `cfg(test)`
 # here to the Tauri crate's own tests (a dependency's `cfg(test)` is never set).
-# Dev-dependency only; release builds never enable it.
-test-support = []
+# Dev-dependency only; release builds never enable it. `log/std` backs
+# `init_test_logger`, the WSL diagnostics' stdout sink.
+test-support = ["log/std"]
 # Native E2E hooks (#884), forwarded from the app's `e2e-hooks` feature, which
 # stays the single Rust gate: the clipboard worker can hold a publication on a
 # fixture's hidden sidecar. Release builds never enable it.
@@ -128,6 +129,8 @@ windows-core = "0.62.2"
 windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# `init_test_logger` (the WSL diagnostic tests' stdout sink).
+log = { version = "0.4", features = ["std"] }
 # The macOS wallpaper store transform (wallpaper/macos_store.rs, #1441) is
 # unit-tested on every host; production only links it on macOS.
 plist = "1.8"

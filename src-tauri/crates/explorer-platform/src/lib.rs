@@ -23,13 +23,17 @@ pub mod error;
 pub mod executor;
 pub mod files;
 pub mod gemini;
+pub mod git;
+pub mod git_actions;
 pub mod git_badge_status;
+pub mod git_branch_status;
 pub mod git_common;
 pub mod git_discard;
 pub mod git_graph_ops;
 pub mod git_history;
 pub mod git_index_lock;
 pub mod git_index_reset;
+pub mod git_log;
 pub mod git_scm;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
 // with CMake); `native-codecs` is a default feature so only a host without a
@@ -58,3 +62,26 @@ pub mod wallpaper;
 pub mod windows_console;
 pub mod wire_path;
 pub mod wsl;
+
+/// Minimal stdout logger for `#[ignore]`d diagnostic tests (`git.rs` and the
+/// app's `files/git_status.rs`) run manually against a live WSL distro:
+/// `cargo test` normally has no `log` sink installed, so `gitstat:` lines
+/// would otherwise be silently dropped. The app reaches it through
+/// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn init_test_logger() {
+    struct StdoutLog;
+    impl log::Log for StdoutLog {
+        fn enabled(&self, _metadata: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            println!("[{}] {}", record.level(), record.args());
+        }
+        fn flush(&self) {}
+    }
+    // Multiple diagnostic tests may call this; a second install attempt is
+    // expected to fail and is intentionally ignored.
+    let _ = log::set_boxed_logger(Box::new(StdoutLog));
+    log::set_max_level(log::LevelFilter::Debug);
+}

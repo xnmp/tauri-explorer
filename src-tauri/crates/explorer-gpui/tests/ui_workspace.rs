@@ -1441,3 +1441,22 @@ fn the_title_bar_holds_the_tab_strip_above_the_navigation(cx: &mut TestAppContex
         "the tab is titled with its folder"
     );
 }
+
+/// A path typed into Quick Open is stat'ed off the UI thread (a typed path
+/// can sit on a stalled mount); it still opens once the stat lands (A:098).
+#[gpui_kit::test]
+fn a_path_typed_into_quick_open_is_checked_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let target = fx.root.join("alpha");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, &s(&target));
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root),
+        "the key handler stat'ed the typed path on the UI thread"
+    );
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&target));
+}

@@ -196,25 +196,40 @@ impl PaneView {
 
     /// `git.showGraph` (#272): shows the commit graph of the repository the
     /// pane is browsing in place of its file list, or hides it again.
-    /// Outside a repository it toasts instead. Returns whether it is shown.
-    pub fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Outside a repository it toasts instead. Finding the repository reads
+    /// the disk, so showing waits for that off the UI thread (A:098).
+    pub fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git.graph.take().is_some() {
             self.focus(window, cx);
             cx.notify();
-            return false;
+            return;
         }
-        let Some(repo) = scope(self.state.path()) else {
-            cx.emit(PaneEvent::Toast(
-                ToastKind::Info,
-                "Not inside a git repository".into(),
-            ));
-            return false;
-        };
-        self.show_graph(&repo.root, cx);
-        self.focus(window, cx);
-        cx.emit(PaneEvent::GraphTargetsChanged);
-        cx.notify();
-        true
+        let path = self.state.path().to_string();
+        let lookup = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { scope(&path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let repo = lookup.await;
+            this.update_in(cx, |this, window, cx| {
+                if this.state.path() != path || this.git.graph.is_some() {
+                    return; // navigated or toggled meanwhile
+                }
+                let Some(repo) = repo else {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Info,
+                        "Not inside a git repository".into(),
+                    ));
+                    return;
+                };
+                this.show_graph(&repo.root, cx);
+                this.focus(window, cx);
+                cx.emit(PaneEvent::GraphTargetsChanged);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
@@ -267,15 +282,11 @@ impl PaneView {
             graph.update(cx, |g, cx| g.run_op(GraphOp::Fetch, cx));
             return;
         }
-        let Some(repo) = scope(self.state.path()) else {
-            cx.emit(PaneEvent::Toast(
-                ToastKind::Info,
-                "Not inside a git repository".into(),
-            ));
-            return;
-        };
+        let path = self.state.path().to_string();
         let job = cx.background_executor().spawn(async move {
+            let repo = scope(&path).ok_or_else(|| "Not inside a git repository".to_string())?;
             graph_ops::run(&repo.root, &GraphOp::Fetch, &AtomicBool::new(false))
+                .map_err(|e| e.to_string())
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;

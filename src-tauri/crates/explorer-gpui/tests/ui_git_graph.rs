@@ -436,6 +436,31 @@ fn outside_a_repository_it_toasts_instead(cx: &mut TestAppContext) {
     ));
 }
 
+/// Finding the repository reads the disk (it can sit on a stalled mount),
+/// so the command returns before it and the graph appears once the lookup
+/// lands (A:098).
+#[gpui_kit::test]
+fn showing_the_graph_finds_its_repository_off_the_ui_thread(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    // Dispatch, let its effects flush, then paint without running tasks.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+    })
+    .unwrap();
+    let shown_at_once = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("git-graph").is_some()
+        })
+        .unwrap();
+    assert!(
+        !shown_at_once,
+        "the command handler looked the repository up on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "git-graph"), "graph shown once found");
+}
+
 /// Navigating while the graph shows retargets it at the new folder's
 /// repository, or closes it back to the listing outside any (`34f6e2730`).
 #[gpui_kit::test]

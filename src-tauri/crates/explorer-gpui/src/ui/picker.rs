@@ -298,8 +298,17 @@ impl Picker {
         if self.kind == PickerKind::QuickOpen && (query.starts_with('/') || query.starts_with('~'))
         {
             let path = paths::normalize_input(&query, Some(&AppState::get(cx).home));
-            let is_dir = wire::native(&path).is_dir();
-            cx.emit(PickerEvent::OpenPath { path, is_dir });
+            // Stat off the UI thread: a typed path can sit on a stalled mount.
+            let stat = cx.background_executor().spawn({
+                let native = wire::native(&path);
+                async move { native.is_dir() }
+            });
+            cx.spawn(async move |this, cx| {
+                let is_dir = stat.await;
+                this.update(cx, |_, cx| cx.emit(PickerEvent::OpenPath { path, is_dir }))
+                    .ok();
+            })
+            .detach();
             return;
         }
         match self.items.get(self.selected).cloned() {

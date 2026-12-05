@@ -852,6 +852,36 @@ fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
 }
 
+/// Address-bar suggestions list folders off the UI thread after a 150 ms
+/// trailing debounce (A:161), so typing never waits on `read_dir`, and a
+/// symlinked folder counts as a folder (A:127).
+#[cfg(unix)]
+#[gpui_kit::test]
+fn address_suggestions_are_debounced_and_include_symlinked_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    std::os::unix::fs::symlink(fx.root.join("alpha"), fx.root.join("alias")).unwrap();
+    std::os::unix::fs::symlink(fx.root.join("notes.txt"), fx.root.join("anote")).unwrap();
+    let suggestions = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+    };
+    keys(cx, &fx, "ctrl-l");
+    let typed = format!("{}/a", s(&fx.root));
+    // Select-all then type replaces the path.
+    type_text(cx, &fx, &typed);
+    assert!(
+        suggestions(cx).is_empty(),
+        "no listing until the typing pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        suggestions(cx),
+        [s(&fx.root.join("alias")), s(&fx.root.join("alpha"))],
+        "folders and folder links, never files or file links"
+    );
+}
+
 #[gpui_kit::test]
 fn sidebar_system_folders_and_bookmarks_navigate(cx: &mut TestAppContext) {
     let fx = fixture(cx);

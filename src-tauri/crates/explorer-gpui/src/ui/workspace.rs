@@ -2,6 +2,7 @@
 //! status bar, overlays and the window-level command router.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
@@ -36,6 +37,26 @@ use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
+
+/// Address-bar autocomplete trailing debounce (`BreadcrumbAutocomplete`).
+const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// The subfolder names of `dir`, symlinked folders included (A:127).
+/// Unreadable folders give none. Runs on the background executor.
+fn subfolder_names(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| match e.file_type() {
+            Ok(t) if t.is_symlink() => std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()),
+            Ok(t) => t.is_dir(),
+            Err(_) => false,
+        })
+        .map(|e| wire::name_to_wire(&e.file_name()))
+        .collect()
+}
 
 /// Tab strip actions carrying the tab index.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -80,6 +101,8 @@ pub struct WorkspaceView {
     address: Option<(Entity<InputState>, Subscription)>,
     suggestions: Vec<String>,
     suggestion: Option<usize>,
+    /// The pending address-bar listing; replacing it drops the older one.
+    suggest_task: Option<Task<()>>,
     filter: Option<(Entity<InputState>, Subscription)>,
     picker: Option<(Entity<Picker>, Subscription)>,
     /// Measured breadcrumb strip width (truncation input).
@@ -124,6 +147,7 @@ impl WorkspaceView {
             address: None,
             suggestions: Vec::new(),
             suggestion: None,
+            suggest_task: None,
             filter: None,
             picker: None,
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
@@ -182,6 +206,11 @@ impl WorkspaceView {
     }
 
     /// The open Quick Open / command palette, if any.
+    /// The address bar's folder suggestions, in display order.
+    pub fn address_suggestions(&self) -> &[String] {
+        &self.suggestions
+    }
+
     pub fn picker(&self) -> Option<Entity<Picker>> {
         self.picker.as_ref().map(|(p, _)| p.clone())
     }
@@ -659,7 +688,7 @@ impl WorkspaceView {
             |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    this.update_suggestions(&text, cx);
+                    this.update_suggestions(&text, true, cx);
                 }
                 InputEvent::PressEnter { .. } => {
                     let text = match this.suggestion.and_then(|i| this.suggestions.get(i)) {
@@ -683,38 +712,48 @@ impl WorkspaceView {
 
     fn end_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.address.take().is_some() {
+            self.suggest_task = None;
             self.suggestions.clear();
             self.focus_active(window, cx);
             cx.notify();
         }
     }
 
-    fn update_suggestions(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Lists the typed folder's subfolders on the background executor,
+    /// after `SUGGEST_DEBOUNCE` when `debounce` (typing; Tab lists at
+    /// once). A newer call drops the older task, so stale results never land
+    /// (A:161).
+    fn update_suggestions(&mut self, text: &str, debounce: bool, cx: &mut Context<Self>) {
         let home = AppState::get(cx).home.clone();
         let (dir, prefix) = paths::split_autocomplete_input(text, Some(&home));
-        let names: Vec<String> = std::fs::read_dir(wire::native(&dir))
-            .map(|rd| {
-                rd.flatten()
-                    .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-                    .map(|e| wire::name_to_wire(&e.file_name()))
-                    .collect()
+        let executor = cx.background_executor().clone();
+        self.suggest_task = Some(cx.spawn(async move |this, cx| {
+            if debounce {
+                executor.timer(SUGGEST_DEBOUNCE).await;
+            }
+            let native_dir = wire::native(&dir);
+            let names = executor
+                .spawn(async move { subfolder_names(&native_dir) })
+                .await;
+            let base = if dir.ends_with('/') {
+                dir.clone()
+            } else {
+                format!("{dir}/")
+            };
+            let suggestions: Vec<String> =
+                paths::filter_suggestions(names.iter().map(String::as_str), &prefix)
+                    .into_iter()
+                    .map(|n| format!("{base}{n}"))
+                    .collect();
+            this.update(cx, |this, cx| {
+                if this.address.is_some() {
+                    this.suggestions = suggestions;
+                    this.suggestion = None;
+                    cx.notify();
+                }
             })
-            .unwrap_or_default();
-        self.suggestions = paths::filter_suggestions(names.iter().map(String::as_str), &prefix)
-            .into_iter()
-            .map(|n| {
-                format!(
-                    "{}{n}",
-                    if dir.ends_with('/') {
-                        dir.clone()
-                    } else {
-                        format!("{dir}/")
-                    }
-                )
-            })
-            .collect();
-        self.suggestion = None;
-        cx.notify();
+            .ok();
+        }));
     }
 
     fn address_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,7 +775,7 @@ impl WorkspaceView {
                 if let Some((input, _)) = &self.address {
                     input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
                 }
-                self.update_suggestions(&pick, cx);
+                self.update_suggestions(&pick, false, cx);
             }
             _ => return,
         }

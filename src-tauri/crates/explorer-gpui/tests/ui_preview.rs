@@ -212,10 +212,9 @@ fn space_toggles_the_preview_which_follows_the_selection(cx: &mut TestAppContext
     assert!(labelled(cx, &fx, "notes.txt"), "header shows the name");
     assert!(labelled(cx, &fx, "Text Document"), "and the type badge");
     assert!(labelled(cx, &fx, "Size: 11 bytes"));
-    assert!(fx.ws.read_with(cx, |_, cx| AppState::get(cx)
-        .store
-        .settings
-        .show_preview_pane));
+    assert!(fx
+        .ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.show_preview_pane));
 
     select(cx, &fx, "re");
     assert!(
@@ -555,7 +554,6 @@ fn dock_commands_move_the_pane_and_show_it(cx: &mut TestAppContext) {
     assert_eq!(dock.size.width, px(280.));
     assert_eq!(
         fx.ws.read_with(cx, |_, cx| AppState::get(cx)
-            .store
             .settings
             .preview_pane_position
             .clone()),
@@ -584,9 +582,8 @@ fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext)
     settle(cx, &fx);
     let width = |cx: &mut TestAppContext| bounds(cx, &fx, "preview-dock").size.width;
     let stored = |cx: &mut TestAppContext| {
-        fx.ws.read_with(cx, |_, cx| {
-            AppState::get(cx).store.settings.preview_pane_width
-        })
+        fx.ws
+            .read_with(cx, |_, cx| AppState::get(cx).settings.preview_pane_width)
     };
     assert!(
         (f32::from(width(cx)) - 380.).abs() <= 2.,
@@ -624,9 +621,9 @@ fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext)
     settle(cx, &fx);
     let height = bounds(cx, &fx, "preview-dock").size.height;
     assert!((f32::from(height) - 300.).abs() <= 2., "taller: {height:?}");
-    let stored_height = fx.ws.read_with(cx, |_, cx| {
-        AppState::get(cx).store.settings.preview_pane_height
-    });
+    let stored_height = fx
+        .ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.preview_pane_height);
     assert_eq!(stored_height, f32::from(height), "height persisted");
     assert_eq!(stored(cx), 160., "width untouched by a height drag");
 }

@@ -4,13 +4,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{self, display_shortcut, spec, Availability, CommandId, Hit};
-use crate::domain::keybindings;
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
+use crate::domain::keybindings;
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
@@ -66,6 +67,7 @@ impl Picker {
         let available = Availability {
             graph_active: false,
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
+            address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
         };
         Self::with_git(kind, cwd, available, Vec::new(), window, cx)
     }
@@ -132,12 +134,12 @@ impl Picker {
                     |id| keybindings::effective(overrides, id),
                     &labels,
                 )
-                    .into_iter()
-                    .map(|hit| match hit {
-                        Hit::Command(id) => Item::Command(id),
-                        Hit::Extra(i) => Item::Git(i),
-                    })
-                    .collect();
+                .into_iter()
+                .map(|hit| match hit {
+                    Hit::Command(id) => Item::Command(id),
+                    Hit::Extra(i) => Item::Git(i),
+                })
+                .collect();
             }
             PickerKind::QuickOpen => {
                 self.cancel.store(true, Ordering::Relaxed);
@@ -339,7 +341,10 @@ impl Picker {
                             .rounded(px(4.))
                             .bg(tk.c(|t| t.card_secondary.over(t.background)))
                             .text_size(tk.px(11.))
-                            .child(display_shortcut(&k))
+                            .child({
+                                let shown = display_shortcut(&k);
+                                shown.clone().test_text(shown)
+                            })
                     }))
                     .into_any_element()
             }

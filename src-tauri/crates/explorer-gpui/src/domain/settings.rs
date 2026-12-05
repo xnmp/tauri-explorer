@@ -127,9 +127,7 @@ impl Settings {
     pub fn sanitize(&mut self) {
         self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
-        self.recent_items_count = self
-            .recent_items_count
-            .min(RECENT_ITEMS_RANGE.1 as usize);
+        self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
         self.view_mode = self.view_mode().label().to_lowercase();
         self.preview_pane_position = self.dock_mode().as_str().into();
         for (stored, position) in [
@@ -272,7 +270,11 @@ pub enum Control {
     Toggle,
     /// `(stored value, label)` pairs.
     Select(&'static [(&'static str, &'static str)]),
-    Number { min: i64, max: i64, step: i64 },
+    Number {
+        min: i64,
+        max: i64,
+        step: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,11 +485,16 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        assert_eq!(keys, [SettingKey::ShowHidden]);
-        assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].0, Section::Behavior);
-        // Theme's description must not match "hidden".
-        assert!(!row_matches(row(SettingKey::Theme), "hidden"));
+        // Subsequence matching is the WebView's: "hidden" also reaches rows
+        // like "sHow sIDebar ..."; Theme and Zoom must stay out.
+        assert!(keys.contains(&SettingKey::ShowHidden));
+        assert!(!keys.contains(&SettingKey::Theme) && !keys.contains(&SettingKey::Zoom));
+        assert!(!sections.iter().any(|s| s.0 == Section::NavBar));
+        let exact: Vec<SettingKey> = visible_sections("confirm before deleting")
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
+            .collect();
+        assert_eq!(exact, [SettingKey::ConfirmDelete]);
         // Subsequence ("shwhdn") and multi-token queries.
         assert!(row_matches(row(SettingKey::ShowHidden), "shwhdn"));
         assert!(row_matches(row(SettingKey::GitStatus), "git indicators"));

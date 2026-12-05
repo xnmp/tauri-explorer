@@ -22,6 +22,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
     detached_head_indicator, format_graph_date, group_ref_chips, is_branch_shown, palette_color,
     remote_only_branch_names, toggle_all_branches, toggle_branch_in_filter, LineDirection,
@@ -1182,13 +1183,20 @@ impl GitGraphView {
             }
             Modal::DeleteTag(name) => {
                 let n = name.clone();
+                // The user's binding for undo, which may be rebound or unbound.
+                let undo = match crate::ui::actions::shortcut(cx, CommandId::GitGraphUndo) {
+                    Some(keys) => display_shortcut(&keys),
+                    None => "Git Graph: Undo Last Operation".to_string(),
+                };
                 (
                     format!("Delete tag '{name}'?"),
                     vec![
                         div()
                             .text_size(tk.px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
-                            .child("The tag can be restored with Ctrl+Z while this session remains open.")
+                            .child(format!(
+                                "The tag can be restored with {undo} while this session remains open."
+                            ))
                             .into_any_element(),
                         self.modal_button(
                             ModalButton { id: "graph-delete-tag", title: "Delete", desc: None, danger: true },

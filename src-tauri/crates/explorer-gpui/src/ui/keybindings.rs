@@ -6,8 +6,7 @@
 //! once. Rules are `domain/keybindings.rs`.
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,7 +16,9 @@ use crate::domain::keybindings::{
     Conflict, Overrides, RecordMode, Recording,
 };
 use crate::ui::app_state::AppState;
-use crate::ui::settings::{backdrop, card, header, text_button, DialogEvent};
+use crate::ui::settings::{
+    backdrop, card, close_button, dialog_title, search_field, text_button, DialogEvent, RADIUS_SM,
+};
 use crate::ui::theme::Tokens;
 
 /// A recorded chord that collides with other bindings, awaiting Override.
@@ -38,6 +39,10 @@ pub struct KeybindingsView {
     /// Captures keys while recording or a conflict is shown, ahead of every
     /// key binding (dropping it stops capturing).
     intercept: Option<Subscription>,
+    /// Set while the recorder handles a keystroke. GPUI still delivers an
+    /// intercepted key to key-down listeners, so the dialog's own Escape
+    /// handling and the search field must skip it.
+    consumed: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -49,7 +54,7 @@ impl Focusable for KeybindingsView {
     }
 }
 
-const CONTROLS_WIDTH: f32 = 300.;
+const CONTROLS_WIDTH: f32 = 280.;
 
 fn overrides(cx: &App) -> Overrides {
     AppState::get(cx).store.keybindings.clone()
@@ -81,6 +86,7 @@ impl KeybindingsView {
             recording: None,
             pending: None,
             intercept: None,
+            consumed: false,
             _subs: subs,
         }
     }
@@ -92,12 +98,23 @@ impl KeybindingsView {
         cx.notify();
     }
 
+    /// The search field's text.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
     pub fn is_recording(&self) -> bool {
         self.recording.is_some() || self.pending.is_some()
     }
 
     /// Starts recording a chord for `target`.
-    pub fn record(&mut self, target: CommandId, mode: RecordMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn record(
+        &mut self,
+        target: CommandId,
+        mode: RecordMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.recording = Some(Recording::new(target, mode));
         self.pending = None;
         if self.intercept.is_none() {
@@ -112,7 +129,16 @@ impl KeybindingsView {
                 };
                 cx.stop_propagation();
                 let stroke = ev.keystroke.clone();
-                this.update(cx, |v, cx| v.on_keystroke(&stroke, cx));
+                this.update(cx, |v, cx| {
+                    v.consumed = true;
+                    v.on_keystroke(&stroke, cx);
+                });
+                // The key-down pass runs synchronously within this dispatch;
+                // a key that never reaches it must not eat the next one.
+                let this = this.downgrade();
+                cx.defer(move |cx| {
+                    this.update(cx, |v, _| v.consumed = false).ok();
+                });
             }));
         }
         cx.notify();
@@ -137,7 +163,8 @@ impl KeybindingsView {
             self.cancel(cx);
             return;
         }
-        let Some(stroke) = stroke_string(m.control, m.alt, m.shift, m.platform, &keystroke.key) else {
+        let Some(stroke) = stroke_string(m.control, m.alt, m.shift, m.platform, &keystroke.key)
+        else {
             return;
         };
         // A key after a reported conflict tries again for the same command.
@@ -167,7 +194,13 @@ impl KeybindingsView {
         cx.notify();
     }
 
-    fn apply(&mut self, target: CommandId, keys: &str, displace: &[CommandId], cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        target: CommandId,
+        keys: &str,
+        displace: &[CommandId],
+        cx: &mut Context<Self>,
+    ) {
         let next = assign(&overrides(cx), target, keys, displace);
         AppState::set_keybindings(cx, next);
         self.recording = None;
@@ -192,7 +225,8 @@ impl KeybindingsView {
     }
 
     fn reset(&mut self, id: CommandId, cx: &mut Context<Self>) {
-        AppState::set_keybindings(cx, reset(&overrides(cx), id));
+        let next = reset(&overrides(cx), id);
+        AppState::set_keybindings(cx, next);
         cx.notify();
     }
 
@@ -205,6 +239,11 @@ impl KeybindingsView {
     /// Escape clears the search, then closes; while recording, keys go to
     /// the recorder instead (the interceptor sees them first).
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.consumed) {
+            // Already handled by the recorder: keep it out of the search.
+            cx.stop_propagation();
+            return;
+        }
         if e.keystroke.key != "escape" {
             return;
         }
@@ -216,116 +255,143 @@ impl KeybindingsView {
         }
     }
 
-    fn render_row(&self, id: CommandId, flagged: bool, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        id: CommandId,
+        flagged: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ov = overrides(cx);
         let key = spec(id).key;
         let label = spec(id).label;
         let custom = is_custom(&ov, id);
         let recording = self.recording.as_ref().filter(|r| r.target == id);
         let pending = self.pending.as_ref().filter(|p| p.target == id);
+        let active = recording.is_some() || pending.is_some();
         let accent = tk.c(|t| t.accent);
-        let controls: Vec<AnyElement> = if recording.is_some() || pending.is_some() {
+        let controls: Vec<AnyElement> = if active {
             let status = match (recording, pending) {
                 (Some(r), _) => r.status(),
                 (None, Some(p)) => display_shortcut(&p.keys),
                 _ => String::new(),
             };
-            let mut out = vec![
+            vec![
+                // `.recording-text`
                 div()
                     .id(SharedString::from(format!("kb-status-{key}")))
                     .test_support()
-                    .flex_1()
                     .text_size(tk.px(12.))
                     .text_color(accent)
                     .child(status.clone().test_text(status))
                     .into_any_element(),
-                text_button(SharedString::from(format!("kb-cancel-{key}")), "Cancel", tk)
+                small_button(SharedString::from(format!("kb-cancel-{key}")), "Cancel", tk)
+                    .test_support()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
                     .into_any_element(),
-            ];
-            if let Some(p) = pending {
-                let names: Vec<&str> = p.conflicts.iter().map(|c| spec(c.id).label).collect();
-                let mut unique = names.clone();
-                unique.dedup();
-                let warning = format!("Conflicts with {}", unique.join(", "));
-                let n = p.conflicts.iter().filter(|c| !c.fixed).count();
-                let override_label = if n > 1 {
-                    format!("Override {n} bindings")
-                } else {
-                    "Override".to_string()
-                };
+            ]
+        } else {
+            let mut out = vec![shortcut_button(
+                SharedString::from(format!("kb-shortcut-{key}")),
+                keybindings::effective(&ov, id).as_deref(),
+                tk,
+            )
+            .test_support()
+            .on_click(cx.listener(move |this, _, w, cx| this.record(id, RecordMode::Single, w, cx)))
+            .into_any_element()];
+            out.push(
+                small_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
+                    .test_support()
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            this.record(id, RecordMode::Chord, w, cx)
+                        }),
+                    )
+                    .into_any_element(),
+            );
+            if custom {
+                // `.reset-btn`
+                let hover = tk.c(|t| t.hover.over(t.background));
                 out.push(
                     div()
-                        .id(SharedString::from(format!("kb-conflict-{key}")))
+                        .id(SharedString::from(format!("kb-reset-{key}")))
                         .test_support()
-                        .w_full()
+                        .size(tk.px(24.))
                         .flex()
                         .items_center()
-                        .gap(tk.px(6.))
-                        .text_size(tk.px(11.))
-                        .text_color(tk.c(|t| t.critical))
-                        .child(div().flex_1().child(warning.clone().test_text(warning)))
-                        .child(
-                            text_button(SharedString::from(format!("kb-override-{key}")), override_label, tk)
-                                .on_click(cx.listener(|this, _, _, cx| this.override_conflict(cx))),
-                        )
-                        .into_any_element(),
-                );
-            }
-            out
-        } else {
-            let shown = keybindings::effective(&ov, id)
-                .map(|k| display_shortcut(&k))
-                .unwrap_or_else(|| "Not set".to_string());
-            let mut out = vec![
-                div()
-                    .id(SharedString::from(format!("kb-shortcut-{key}")))
-                    .test_support()
-                    .flex_1()
-                    .px(tk.px(8.))
-                    .py(tk.px(3.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(tk.c(|t| t.control_stroke))
-                    .bg(tk.c(|t| t.card.over(t.background)))
-                    .text_size(tk.px(12.))
-                    .font_family("monospace")
-                    .cursor_pointer()
-                    .hover(|s| s.bg(tk.c(|t| t.hover)))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.record(id, RecordMode::Single, w, cx)
-                    }))
-                    .child(shown.clone().test_text(shown))
-                    .into_any_element(),
-                text_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.record(id, RecordMode::Chord, w, cx)
-                    }))
-                    .into_any_element(),
-            ];
-            if custom {
-                out.push(
-                    text_button(SharedString::from(format!("kb-reset-{key}")), "\u{21ba}", tk)
+                        .justify_center()
+                        .rounded(tk.px(RADIUS_SM))
+                        .text_size(tk.px(14.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover).text_color(accent))
                         .on_click(cx.listener(move |this, _, _, cx| this.reset(id, cx)))
+                        .child("\u{21ba}")
                         .into_any_element(),
                 );
             }
             out
         };
+        let warning = pending.map(|p| {
+            let mut names: Vec<&str> = p.conflicts.iter().map(|c| spec(c.id).label).collect();
+            names.dedup();
+            let text = format!("Conflicts with {}", names.join(", "));
+            let n = p.conflicts.iter().filter(|c| !c.fixed).count();
+            let override_label = if n > 1 {
+                format!("Override {n} bindings")
+            } else {
+                "Override".to_string()
+            };
+            let critical = tk.c(|t| t.critical);
+            // `.conflict-warning` + `.override-btn`
+            div()
+                .id(SharedString::from(format!("kb-conflict-{key}")))
+                .test_support()
+                .w_full()
+                .mt(tk.px(4.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(tk.px(8.))
+                .px(tk.px(8.))
+                .py(tk.px(4.))
+                .rounded(tk.px(RADIUS_SM))
+                .bg(rgba(0xff00001a))
+                .text_size(tk.px(11.))
+                .text_color(critical)
+                .child(div().flex_1().min_w_0().child(text.clone().test_text(text)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("kb-override-{key}")))
+                        .test_support()
+                        .px(tk.px(8.))
+                        .py(tk.px(2.))
+                        .rounded(tk.px(RADIUS_SM))
+                        .bg(critical)
+                        .text_size(tk.px(10.))
+                        .text_color(white())
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.8))
+                        .on_click(cx.listener(|this, _, _, cx| this.override_conflict(cx)))
+                        .child(override_label.clone().test_text(override_label)),
+                )
+        });
+        let hover = tk.c(|t| t.hover.over(t.background));
+        // `.shortcut-row` (`.recording`, `.customized`)
         div()
             .id(SharedString::from(format!("kb-row-{key}")))
             .test_support()
             .w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(tk.px(12.))
-            .px(tk.px(12.))
-            .py(tk.px(5.))
-            .rounded(px(6.))
-            .border_l_2()
-            .border_color(if custom { accent } else { transparent_black() })
-            .when(custom, |d| d.bg(tk.c(|t| t.accent.mix_transparent(8.).over(t.background))))
+            .px(tk.px(8.))
+            .py(tk.px(6.))
+            .rounded(tk.px(RADIUS_SM))
+            .when(active, |d| d.bg(tk.c(|t| t.pressed.over(t.background))))
+            .when(!active, |d| d.hover(move |s| s.bg(hover)))
             .child(
                 div()
                     .flex_1()
@@ -334,14 +400,28 @@ impl KeybindingsView {
                     .items_center()
                     .gap(tk.px(6.))
                     .text_size(tk.px(13.))
-                    .child(label.test_text(label))
+                    .text_color(if custom {
+                        accent
+                    } else {
+                        tk.c(|t| t.text_secondary)
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label.test_text(label)),
+                    )
                     .when(flagged, |d| {
                         d.child(
                             div()
                                 .id(SharedString::from(format!("kb-flag-{key}")))
                                 .test_support()
-                                .px(tk.px(4.))
-                                .rounded(px(4.))
+                                .flex_none()
+                                .px(tk.px(6.))
+                                .rounded(tk.px(4.))
+                                .bg(rgba(0xff00001a))
                                 .text_size(tk.px(10.))
                                 .text_color(tk.c(|t| t.critical))
                                 .child("Conflict".test_text("Conflict")),
@@ -355,13 +435,117 @@ impl KeybindingsView {
                     .w(tk.px(CONTROLS_WIDTH))
                     .flex_none()
                     .flex()
-                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap(tk.px(6.))
                     .children(controls),
             )
+            .children(warning)
             .into_any_element()
     }
+}
+
+/// `.cancel-btn` / `.chord-btn`: compact control-chrome buttons.
+fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<Div> {
+    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+    div()
+        .id(id)
+        .flex_none()
+        .px(tk.px(8.))
+        .py(tk.px(4.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .text_size(tk.px(11.))
+        .text_color(tk.c(|t| t.text_secondary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label.test_text(label))
+}
+
+/// `.shortcut-btn`: each key a `kbd` chip, `+` between keys of a step and
+/// "then" between chord steps; "Not set" when unbound. The full display
+/// string is tagged for tests.
+fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Stateful<Div> {
+    let accent = tk.c(|t| t.accent);
+    let tertiary = tk.c(|t| t.text_tertiary);
+    let shown = keys.map(display_shortcut);
+    let chip = |part: String| {
+        div()
+            .min_w(tk.px(20.))
+            .h(tk.px(20.))
+            .px(tk.px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(tk.px(3.))
+            .border_1()
+            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+            .bg(tk.c(|t| t.background))
+            .text_size(tk.px(11.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(part)
+    };
+    let sep = |text: &'static str| div().text_size(tk.px(10.)).text_color(tertiary).child(text);
+    let mut parts: Vec<AnyElement> = Vec::new();
+    match &shown {
+        Some(display) => {
+            for (step_ix, step) in display.split(' ').enumerate() {
+                if step_ix > 0 {
+                    parts.push(sep("then").into_any_element());
+                }
+                // "Ctrl++" ends in the plus key itself.
+                let keys: Vec<String> = match step.strip_suffix("++") {
+                    Some(mods) => mods
+                        .split('+')
+                        .map(str::to_string)
+                        .chain(["+".to_string()])
+                        .collect(),
+                    None => step.split('+').map(str::to_string).collect(),
+                };
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        parts.push(sep("+").into_any_element());
+                    }
+                    parts.push(chip(k).into_any_element());
+                }
+            }
+        }
+        None => parts.push(
+            div()
+                .text_size(tk.px(11.))
+                .italic()
+                .text_color(tertiary)
+                .child("Not set")
+                .into_any_element(),
+        ),
+    }
+    let label = shown.unwrap_or_else(|| "Not set".to_string());
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(tk.px(2.))
+        .px(tk.px(8.))
+        .py(tk.px(4.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        .bg(tk.c(|t| t.pressed.over(t.background)))
+        .cursor_pointer()
+        .hover(move |s| s.border_color(accent))
+        .children(parts)
+        // Invisible to the eye (same chips), visible to tests.
+        .child(
+            div()
+                .absolute()
+                .size_0()
+                .overflow_hidden()
+                .child(label.clone().test_text(label)),
+        )
 }
 
 impl Render for KeybindingsView {
@@ -375,21 +559,25 @@ impl Render for KeybindingsView {
             .into_iter()
             .map(|(category, ids)| {
                 let title = category.label();
+                let upper = title.to_uppercase();
+                // `.category-group` / `.category-title`
                 div()
                     .id(SharedString::from(format!("kb-group-{title}")))
                     .test_support()
                     .w_full()
                     .flex()
                     .flex_col()
+                    .gap(tk.px(4.))
                     .child(
                         div()
-                            .px(tk.px(12.))
-                            .pt(tk.px(12.))
+                            .mb(tk.px(4.))
                             .pb(tk.px(4.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
                             .text_size(tk.px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child(title.test_text(title)),
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child(upper.test_text(title)),
                     )
                     .children(
                         ids.into_iter()
@@ -398,49 +586,93 @@ impl Render for KeybindingsView {
                     .into_any_element()
             })
             .collect();
-        backdrop("keybindings-backdrop", &tk, cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("keybindings", 760., &tk)
+        backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
+            card("keybindings", 680., &tk)
+            .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))
-                .child(header(
-                    "Keyboard Shortcuts",
-                    "keybindings-close",
-                    &tk,
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap(tk.px(8.))
-                        .child(div().w(tk.px(260.)).child(Input::new(&self.search).small()))
-                        .child(
-                            text_button("kb-reset-all", "Reset All", &tk)
-                                .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
-                        ),
-                    cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
-                ))
+                // `header`: title, hint and close
                 .child(
                     div()
-                        .id("kb-list")
-                        .test_support()
+                        .flex()
+                        .flex_none()
+                        .items_start()
+                        .justify_between()
+                        .gap(tk.px(12.))
+                        .p(tk.px(20.))
+                        .border_b_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(tk.px(6.))
+                                .child(dialog_title("Keyboard Shortcuts", &tk))
+                                .child(
+                                    div()
+                                        .text_size(tk.px(12.))
+                                        .text_color(tk.c(|t| t.text_secondary))
+                                        .child("Choose a binding to change it. Press Escape to cancel recording."),
+                                ),
+                        )
+                        .child(close_button(
+                            "keybindings-close",
+                            &tk,
+                            cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
+                        )
+            .test_support()),
+                )
+                // `.dialog-content` > `.keybindings-settings`
+                .child(
+                    div()
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .px(tk.px(8.))
-                        .pb(tk.px(12.))
-                        .children(body)
-                        .when(empty, |d| {
-                            d.child(
-                                div()
-                                    .id("kb-no-results")
-                                    .test_support()
-                                    .p(tk.px(16.))
-                                    .text_size(tk.px(13.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .child("No shortcuts found".test_text("No shortcuts found")),
-                            )
-                        }),
+                        .gap(tk.px(12.))
+                        .p(tk.px(20.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .child(search_field(&self.search, None, &tk))
+                                .child(
+                                    text_button("kb-reset-all", "Reset All", &tk)
+            .test_support()
+                                        .px(tk.px(12.))
+                                        .py(tk.px(8.))
+                                        .text_size(tk.px(12.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(tk.c(|t| t.text_secondary))
+                                        .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("kb-list")
+                                .test_support()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap(tk.px(16.))
+                                .children(body)
+                                .when(empty, |d| {
+                                    d.child(
+                                        div()
+                                            .id("kb-no-results")
+                                            .test_support()
+                                            .p(tk.px(24.))
+                                            .text_center()
+                                            .text_size(tk.px(13.))
+                                            .text_color(tk.c(|t| t.text_tertiary))
+                                            .child("No shortcuts found".test_text("No shortcuts found")),
+                                    )
+                                }),
+                        ),
                 ),
         )
     }

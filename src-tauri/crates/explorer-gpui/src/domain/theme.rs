@@ -85,6 +85,12 @@ pub struct ThemeTokens {
     pub pressed: Rgba,
     pub divider: Rgba,
     pub control_stroke: Rgba,
+    /// `--control-fill`: inputs, selects, buttons and switches at rest.
+    pub control_fill: Rgba,
+    /// `--control-fill-secondary`: the same controls hovered.
+    pub control_fill_secondary: Rgba,
+    /// `--surface-stroke`: the outline of dialogs and cards.
+    pub surface_stroke: Rgba,
     pub critical: Rgba,
     pub success: Rgba,
     pub caution: Rgba,
@@ -144,6 +150,9 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     pressed: Rgba::with_alpha(0x000000, 0.022),
     divider: Rgba::with_alpha(0x000000, 0.06),
     control_stroke: Rgba::with_alpha(0x000000, 0.05),
+    control_fill: Rgba::with_alpha(0xffffff, 0.7),
+    control_fill_secondary: Rgba::with_alpha(0xf9f9f9, 0.5),
+    surface_stroke: Rgba::with_alpha(0x000000, 0.05),
     critical: Rgba::hex(0xc42b1c),
     success: Rgba::hex(0x0f7b0f),
     caution: Rgba::hex(0x9d5d00),
@@ -175,6 +184,9 @@ pub const DARK: ThemeTokens = ThemeTokens {
     pressed: Rgba::with_alpha(0xffffff, 0.04),
     divider: Rgba::with_alpha(0xffffff, 0.06),
     control_stroke: Rgba::with_alpha(0xffffff, 0.10),
+    control_fill: Rgba::with_alpha(0xffffff, 0.07),
+    control_fill_secondary: Rgba::with_alpha(0xffffff, 0.09),
+    surface_stroke: Rgba::with_alpha(0xffffff, 0.08),
     critical: Rgba::hex(0xff6b6b),
     success: Rgba::hex(0x69db7c),
     caution: Rgba::hex(0xffd43b),
@@ -234,7 +246,10 @@ mod tests {
         assert!(theme_is_dark("dark", false));
         assert!(theme_is_dark("nord", false));
         assert!(!theme_is_dark("solarized-light", true));
-        assert!(!theme_is_dark("no-such-theme", true), "unknown ids fall back to light");
+        assert!(
+            !theme_is_dark("no-such-theme", true),
+            "unknown ids fall back to light"
+        );
         assert!(theme_is_dark("system", true));
         assert!(!theme_is_dark("system", false));
         assert!(tokens(true).dark && !tokens(false).dark);

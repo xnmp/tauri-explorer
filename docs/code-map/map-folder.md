@@ -1393,20 +1393,22 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/main.rs` — binary entry: `explorer-gpui [FOLDER]` → `ui::run`.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
-- `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, palette search, `display_shortcut`).
+- `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
 - `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
 - `src/domain/git.rs` — Git status presentation (letter, tone, dimmed/emphasis) and SCM rules: sections, row/section actions, folder scoping, commit admission, branch/op labels.
 - `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
+- `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
 - `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
+- `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
-- `src/domain/theme.rs` — typed `ThemeTokens` (light/dark), colour maths, WCAG contrast test.
+- `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
@@ -1416,16 +1418,19 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank.
+- `src/model/settings_file.rs` — the shared `settings.json`: lenient per-key load, per-key three-way merge on save (WebView keys and concurrent edits survive), refuses unreadable/huge files, atomic write through symlinks, legacy seed.
 - `src/model/transfer.rs` — paste/drop decision state machine (execute / ask / done; cancel; moved-source accounting for Cut).
-- `src/model/store.rs` — persisted settings/bookmarks/frecency JSON store (`gpui-state.json`).
+- `src/model/store.rs` — persisted bookmarks/frecency/keybinding-override JSON store (`gpui-state.json`); reads legacy `settings` for migration only.
 - `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests); `watch_repo` recursive repository watch with `repo_change_is_relevant` (ignores `.git` lock churn).
 - `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
-- `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`).
-- `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry, file-list scoping.
-- `src/ui/app_state.rs` — process globals: store, home, internal clipboard, watcher and launcher seams.
+- `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`) and the debounced config-dir watch that reloads `settings.json`.
+- `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry plus user overrides (`rebind` regenerates them live), `shortcut` for hints.
+- `src/ui/app_state.rs` — process globals: store, settings and their file (`update_settings`, `reload_settings`, `set_keybindings`), home, internal clipboard, watcher and launcher seams.
+- `src/ui/cheatsheet.rs` — shortcut cheatsheet dialog (Ctrl+/): live bindings by category in balanced columns, link to the editor.
 - `src/ui/dialogs.rs` — delete confirmation, paste-conflict dialog, and the serialized async transfer driver.
 - `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
 - `src/ui/icons.rs` — entry icon glyph/colour.
+- `src/ui/keybindings.rs` — keybinding editor dialog: grouped searchable rows, record via a window-scoped keystroke interceptor (single key or chord), conflict/Override, Reset and Reset All.
 - `src/ui/menus.rs` — file-list context menus (`MenuModel`).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
 - `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel, the indicators toggle, and the per-pane commit graph (`toggle_graph`, `git_fetch`).
@@ -1433,9 +1438,11 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
-- `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme.
-- `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router.
+- `src/ui/settings.rs` — Settings dialog (Ctrl+,) and the WebView-styled modal pieces shared with the editor and cheatsheet (backdrop, card, title, section, row, switch, buttons).
+- `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme; resolves the `theme` setting (incl. system) against window appearance.
+- `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.
 - `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
 - `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.
+- `tests/ui_settings.rs` — headless Settings/keybinding/cheatsheet suite: controls change behaviour and persist across restart, shared `settings.json` merge and live reload, legacy migration, rebinding/chords/conflicts/reset, row bounds.

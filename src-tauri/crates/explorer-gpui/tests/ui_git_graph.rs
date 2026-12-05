@@ -112,6 +112,8 @@ fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf) -> Fixture {
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        // The graph is behind its feature flag (default off, as in the WebView).
+        state.settings.enable_git_graph = true;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path| Ok(()));

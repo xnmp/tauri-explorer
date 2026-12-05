@@ -167,7 +167,6 @@ pub struct PaneView {
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
     pointer_on_row: bool,
-    yazi: bool,
 }
 
 impl EventEmitter<PaneEvent> for PaneView {}
@@ -187,8 +186,6 @@ fn load_error(e: CoreError) -> LoadError {
 
 impl PaneView {
     pub fn new(id: PaneId, state: PaneState, cx: &mut Context<Self>) -> Self {
-        let settings = &AppState::get(cx).settings;
-        let yazi = settings.yazi_navigation;
         let mut view = Self {
             id,
             state,
@@ -204,7 +201,6 @@ impl PaneView {
             _watch: None,
             git: git::PaneGit::default(),
             pointer_on_row: false,
-            yazi,
         };
         let request = view.state.reload();
         view.start_load(request, cx);
@@ -974,7 +970,8 @@ impl PaneView {
                         columns,
                         count,
                         cursor,
-                        yazi: self.yazi,
+                        // Read live, so the Settings toggle applies to open panes.
+                        yazi: AppState::get(cx).settings.yazi_navigation,
                         cursor_is_dir,
                     },
                 )

@@ -82,7 +82,7 @@ fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf, show_git: bool) ->
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path| Ok(()));
-        state.store.settings.show_git_status = show_git;
+        state.settings.show_git_status = show_git;
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {

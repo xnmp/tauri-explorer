@@ -14,10 +14,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{display_shortcut, Availability, CommandId};
-use crate::domain::settings::Settings;
+use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
+use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary};
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -217,7 +217,11 @@ impl WorkspaceView {
             }
         }
         if before.enable_git_graph && !now.enable_git_graph {
-            for pane in panes.iter().filter(|p| p.read(cx).graph().is_some()) {
+            let shown: Vec<&Entity<PaneView>> = panes
+                .iter()
+                .filter(|p| p.read(cx).graph().is_some())
+                .collect();
+            for pane in shown {
                 pane.update(cx, |p, cx| p.toggle_graph(window, cx));
             }
             self.focus_active(window, cx);
@@ -279,8 +283,12 @@ impl WorkspaceView {
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_preview(cx);
         let pane = self.active_pane();
-        // The pane's graph when it shows one: its list is not rendered then.
-        pane.update(cx, |p, cx| p.focus(window, cx));
+        // An open dialog or palette keeps the keyboard: the list behind it
+        // must not take keys (it gets focus back when the dialog closes).
+        if self.overlay.is_none() && self.picker.is_none() {
+            // The pane's graph when it shows one: its list is not rendered then.
+            pane.update(cx, |p, cx| p.focus(window, cx));
+        }
         let path = pane.read(cx).state.path().to_string();
         window.set_window_title(&wire::display(&paths::window_title(
             &path,
@@ -539,7 +547,13 @@ impl WorkspaceView {
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
-            FocusAddressBar => self.begin_address_edit(window, cx),
+            // A hidden address bar has no field to focus; an unrendered
+            // input would swallow every key (`commands::available`).
+            FocusAddressBar => {
+                if available(id, self.availability(cx)) {
+                    self.begin_address_edit(window, cx)
+                }
+            }
             FilterCurrentDir => self.open_filter(window, cx),
             QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
@@ -572,6 +586,7 @@ impl WorkspaceView {
         Availability {
             graph_active: self.active_pane().read(cx).graph().is_some(),
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
+            address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
         }
     }
 
@@ -586,20 +601,27 @@ impl WorkspaceView {
                 Overlay::Cheatsheet(cx.new(|cx| CheatsheetView::new(available, window, cx)))
             }
         };
-        let on_event = |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
-            this.overlay = None;
-            match ev {
-                DialogEvent::Close => this.focus_active(window, cx),
-                DialogEvent::OpenKeybindings => {
-                    this.open_overlay(OverlayKind::Keybindings, window, cx)
+        let on_event =
+            |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
+                this.overlay = None;
+                match ev {
+                    DialogEvent::Close => this.focus_active(window, cx),
+                    DialogEvent::OpenKeybindings => {
+                        this.open_overlay(OverlayKind::Keybindings, window, cx)
+                    }
                 }
-            }
-            cx.notify();
-        };
+                cx.notify();
+            };
         let sub = match &overlay {
-            Overlay::Settings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
-            Overlay::Keybindings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
-            Overlay::Cheatsheet(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| on_event(this, ev, w, cx)),
+            Overlay::Settings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
+                on_event(this, ev, w, cx)
+            }),
+            Overlay::Keybindings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
+                on_event(this, ev, w, cx)
+            }),
+            Overlay::Cheatsheet(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
+                on_event(this, ev, w, cx)
+            }),
         };
         self.picker = None;
         self.overlay = Some((overlay, sub));
@@ -807,6 +829,8 @@ impl WorkspaceView {
             }
             cx.notify();
         });
+        // One modal at a time: the palette replaces an open dialog.
+        self.overlay = None;
         self.picker = Some((picker, sub));
         cx.notify();
     }
@@ -936,7 +960,13 @@ impl WorkspaceView {
                         .items_center()
                         .rounded(px(6.))
                         .hover(move |s| s.bg(hover))
-                        .tooltip(|w, cx| Tooltip::new("New Tab (Ctrl+T)").build(w, cx))
+                        .tooltip(|w, cx| {
+                            let label = match actions::shortcut(cx, CommandId::NewTab) {
+                                Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
+                                None => "New Tab".to_string(),
+                            };
+                            Tooltip::new(label).build(w, cx)
+                        })
                         .on_click(cx.listener(|this, _, w, cx| this.run(CommandId::NewTab, w, cx)))
                         .child(Icon::new(IconName::Plus).with_size(tk.px(14.))),
                 )

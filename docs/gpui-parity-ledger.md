@@ -8,14 +8,14 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 35 | 86 | 163 | 36 |
-| Native (`e2e-tauri/specs/`) | 65 | 3 | 20 | 38 | 4 |
+| Browser (`e2e/`) | 320 | 40 | 91 | 153 | 36 |
+| Native (`e2e-tauri/specs/`) | 65 | 4 | 19 | 38 | 4 |
 
 ## Verified outside the spec triage
 
-- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, Miller columns, shortcut cheatsheet, report issue, paste image).
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, Miller columns, report issue, paste image). The Settings (`general.openSettings`, Ctrl+,), Keyboard Shortcuts (`general.openKeybindings`) and cheatsheet (`help.shortcuts`, Ctrl+/) commands are ported, and user overrides regenerate the GPUI keymap, so every shortcut hint shows the effective binding.
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
-- **Headless suite:** 93 `gpui_kit::test` integration tests (`ui_git_graph.rs` 32, `ui_workspace.rs` 30, `ui_preview.rs` 16, `ui_git.rs` 15) plus 190 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`). The git graph tests drive real temp repositories (git CLI) and assert refs, HEAD and files afterwards.
+- **Headless suite:** 117 `gpui_kit::test` integration tests (`ui_git_graph.rs` 33, `ui_workspace.rs` 30, `ui_settings.rs` 23, `ui_preview.rs` 16, `ui_git.rs` 15) plus 218 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`). The git graph tests drive real temp repositories (git CLI) and assert refs, HEAD and files afterwards.
 - **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
 
 ## Biggest gaps
@@ -31,7 +31,6 @@ Browser specs:
 - Bug/crash reports and diagnostics: 10 specs
 - Extra Details columns: 10 specs
 - AI features: 9 specs
-- Settings UI, keybinding editor, cheatsheet: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
 - Thumbnails: 7 specs
@@ -67,15 +66,15 @@ Native specs:
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
 | `about-command.spec.ts` | Gap | No About dialog or version display |
-| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but there is no Settings toggle for it |
-| `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; no hidden-bar setting or error state |
+| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
+| `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
 | `ai-context-menu.spec.ts` | Gap | No AI items in context menu |
 | `ai-filter.spec.ts` | Gap | No AI filter |
 | `ai-generated-column.spec.ts` | Gap | No AI columns |
 | `ai-organize.spec.ts` | Gap | No AI destination suggestions |
 | `ai-rename.spec.ts` | Gap | No AI rename plugin |
-| `audit-frontend-batch.spec.ts` | Gap | Keybinding hints and git unstage toasts absent |
+| `audit-frontend-batch.spec.ts` | Partial | Context-menu hints come from the live keymap, which rebinding regenerates (unverified by a test); the failed-unstage toast and SCM hover checks are absent |
 | `auto-update.spec.ts` | Gap | No updater |
 | `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
 | `breadcrumb-truncation.spec.ts` | Ported | Truncates to the measured strip width with home anchor (verified in release binary) |
@@ -96,7 +95,7 @@ Native specs:
 | `crash-notice-rejection.spec.ts` | Gap | No crash notice |
 | `cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection |
 | `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text (DataTable, 200-row bound); wide-column horizontal reach unverified |
-| `custom-chord-recording.spec.ts` | Gap | No keybinding settings or chord recording |
+| `custom-chord-recording.spec.ts` | Partial | Two-step chords record with the prefix shown and run after both keys (a_recorded_chord_runs_after_both_keys); explicit unbindings persist as `null`; chord labels reach the palette and cheatsheet; window blur cancels recording (unverified). No export/import, no recorder timeout or outside-click cancel, no terminal |
 | `default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons |
 | `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
 | `delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI |
@@ -155,7 +154,7 @@ Native specs:
 | `git-graph-detached-head.spec.ts` | Ported | a_detached_head_is_flagged; checkout_switches_to_the_rows_branch (badge stands until HEAD is reattached) |
 | `git-graph-detail-layout.spec.ts` | N/A (WebView) | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel |
 | `git-graph-file-path-filter.spec.ts` | Ported | a_file_path_filter_keeps_only_commits_touching_it |
-| `git-graph-flag.spec.ts` | Gap | No settings UI: the experimental shell always offers the graph (deliberate) |
+| `git-graph-flag.spec.ts` | Ported | Off on a fresh profile; the Settings row offers the graph command and persists `enableGitGraph` (the_git_graph_flag_gates_its_command) |
 | `git-graph-header-layout.spec.ts` | Gap | No zoom-aware header, horizontal scroll, column hiding or reference disclosure |
 | `git-graph-hide-remote-only.spec.ts` | Ported | local_only_and_hide_remote_only_drop_remote_lines |
 | `git-graph-long-file-names.spec.ts` | Partial | One file per row; directory-prefix elision rule not ported |
@@ -170,7 +169,7 @@ Native specs:
 | `git-palette-live-targets.spec.ts` | Ported | an_open_palette_updates_its_targets_and_keeps_the_highlight |
 | `git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked |
 | `git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge |
-| `git-status.spec.ts` | Partial | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette, but there is no Settings dialog toggle |
+| `git-status.spec.ts` | Ported | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette or the Settings row, which share one setting |
 | `git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend |
 | `google-drive-sidebar.spec.ts` | Gap | No Google Drive support |
 | `graph-gutter-resize.spec.ts` | Gap | Graph gutter width follows lane count; no manual resize |
@@ -192,7 +191,7 @@ Native specs:
 | `interaction-theme-controls.spec.ts` | Gap | No custom theme controls |
 | `island-panel-layout.spec.ts` | Gap | No layout themes (island chrome) |
 | `jobs-panel.spec.ts` | Gap | No jobs panel or progress dialog |
-| `keybindings-settings.spec.ts` | Gap | No keybinding settings UI |
+| `keybindings-settings.spec.ts` | Ported | Dedicated editor from the palette, grouped commands, search and no-results, click to record, Escape and Cancel end recording, conflicts block until Override, per-row Reset and Reset All, customized rows offer Reset, persistence across restart (`ui_settings.rs`: a_rebound_key_runs_the_command_and_the_old_key_no_longer_does, a_conflict_is_reported_and_override_displaces_the_other_command, escape_cancels_recording_and_reset_restores_defaults, the_editor_search_filters_and_reports_no_results) |
 | `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
 | `keyboard-traversal.spec.ts` | N/A (WebView) | DOM Tab order across regions |
 | `language-models-settings.spec.ts` | Gap | No AI settings |
@@ -227,21 +226,21 @@ Native specs:
 | `modal-focus-trap.spec.ts` | N/A (WebView) | DOM focus trap primitive |
 | `modal-hidden-tab-ownership.spec.ts` | N/A (WebView) | WebView modal-ownership across hidden tabs |
 | `modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable |
-| `modal-navigation.spec.ts` | Gap | No settings dialog navigation |
+| `modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect |
 | `modal-opening.spec.ts` | N/A (WebView) | Composited CSS entrance animations |
 | `multi-item-dnd-undo.spec.ts` | Gap | No undo |
 | `nano-banana.spec.ts` | Gap | No plugins or AI |
 | `native-ai-presentation.spec.ts` | Gap | No AI or jobs |
 | `navigation.spec.ts` | Ported | type_ahead_enter_and_up_round_trip; Back/Forward/Up; F5 Refresh bound (untested) |
 | `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
-| `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show shortcuts; no custom-shortcut rebinding |
-| `new-features.spec.ts` | Partial | Status bar, bookmarks, nav buttons covered; no theme picker or nav-button settings |
+| `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test |
+| `new-features.spec.ts` | Partial | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); themes are light/dark/system only and there is no reset-all-settings |
 | `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; no syntax highlighting |
 | `new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified |
 | `new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified |
 | `new-window-address-bar-focus.spec.ts` | Gap | No multiple windows |
 | `non-utf8-names.spec.ts` | Ported | non_utf8_names_keep_their_identity_through_copy_and_delete |
-| `numeric-settings.spec.ts` | Gap | No settings UI |
+| `numeric-settings.spec.ts` | Partial | Number rows clamp to their bounds (recent_items_stepper_clamps_to_its_bounds) and malformed preview widths normalize (preview_settings_persist_and_malformed_values_are_repaired); no List column-count setting |
 | `open-with.spec.ts` | Gap | No Open with |
 | `overlay-stacking.spec.ts` | N/A (WebView) | DOM layering over title bar |
 | `palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands |
@@ -314,10 +313,10 @@ Native specs:
 | `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified |
 | `scm-subfolder.spec.ts` | Ported | `the_panel_follows_the_pane_into_a_subfolder` (changes, untracked and staged rows scoped), `scm_rows_are_scoped_to_the_browsed_subfolder` |
 | `selection.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; no marquee drag selection |
-| `separate-shortcut-settings.spec.ts` | Gap | No settings UI or keybinding editor |
-| `settings-search.spec.ts` | Gap | No settings UI |
-| `settings-toggle-styling.spec.ts` | Gap | No settings UI |
-| `shortcuts-cheatsheet.spec.ts` | Gap | No shortcuts cheatsheet |
+| `separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified |
+| `settings-search.spec.ts` | Ported | Search keeps only matching rows and hides empty sections; Escape clears, then closes (the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes) |
+| `settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported |
+| `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings, cheatsheet_rows_span_their_group); there is no first-run hint to remove |
 | `show-hidden-context-menu.spec.ts` | Ported | toggle_hidden_shows_dotfiles_in_every_pane; View menu Show hidden files |
 | `sidebar-recent.spec.ts` | Ported | Recent folders by frecency in sidebar |
 | `single-tab-window-controls.spec.ts` | Gap | No custom window controls |
@@ -377,7 +376,7 @@ Native specs:
 | `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `virtualization-windowing.spec.ts` | N/A (WebView) | DOM virtualization contract |
-| `window-keyboard.spec.ts` | Partial | Fixed keybindings; no terminal conflict or chord cancel |
+| `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; no terminal ownership or terminal-conflict rules |
 | `window-material.spec.ts` | Gap | No window material or translucency |
 | `window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified |
 | `window-tab-drag-lifetime.spec.ts` | Gap | No tab drag-reorder |
@@ -444,7 +443,7 @@ Native specs:
 | `terminal-key-ownership.spec.ts` | Gap | No terminal |
 | `terminal-resize.spec.ts` | Gap | No terminal |
 | `terminal.spec.ts` | Gap | No terminal |
-| `theme-switch.spec.ts` | Partial | Light/Dark toggle; not via palette command verified |
+| `theme-switch.spec.ts` | Ported | The first palette toggle flips the theme and the second flips it back (the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings) |
 | `trash-view.spec.ts` | Gap | No trash restore UI |
 | `video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) |

@@ -12,7 +12,7 @@ use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::fs_ops::TransferMode;
 use crate::model::git_graph_ops::UndoLedger;
-use crate::model::settings_file::{self, SettingsFile};
+use crate::model::settings_file::{self, Legacy, SettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
@@ -59,11 +59,15 @@ impl AppState {
         let mut settings_file = None;
         if let Some(store_path) = &store_path {
             let path = store_path.with_file_name(settings_file::FILE_NAME);
-            let (mut file, loaded, seeded) =
+            let (mut file, loaded, legacy) =
                 SettingsFile::load(path, store.legacy_settings.as_ref());
-            // The old settings move to settings.json once; keep them only
-            // while that write fails.
-            let migrated = !seeded || file.save(&loaded).is_ok();
+            // The old settings move to settings.json once; keep them while
+            // that write fails or the file is unusable.
+            let migrated = match legacy {
+                Legacy::Obsolete => true,
+                Legacy::Pending => file.save(&loaded).is_ok(),
+                Legacy::Keep => false,
+            };
             if migrated && store.legacy_settings.take().is_some() {
                 if let Err(e) = store.save(store_path) {
                     eprintln!("explorer-gpui: failed to save state: {e}");
@@ -141,8 +145,10 @@ impl AppState {
         state.settings_file = Some(file);
         if let Some(settings) = adopted {
             state.settings = settings;
-            state.settings_error = None;
         }
+        // Changes a failed save left pending go out now, if the file is
+        // usable again; with none pending this clears the error.
+        state.save_settings();
     }
 
     /// The directory `settings.json` lives in, for the config watch.

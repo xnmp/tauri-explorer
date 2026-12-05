@@ -14,11 +14,13 @@
 //!   meantime, survive untouched.
 //! - **Never clobber what it cannot read.** A file that is not a JSON object,
 //!   or is implausibly large, is left alone and the save fails; the change
-//!   stays in memory and goes out with the next successful save.
+//!   stays in memory and goes out with the next successful save. A reload in
+//!   the meantime keeps it (an empty file counts as `{}`).
 //!
-//! Writes go through a symlinked `settings.json` to its target (dotfile
-//! managers link it), as `config.rs` does, by renaming a temporary file
-//! beside the target.
+//! Writes go through a symlinked `settings.json` to its final target (dotfile
+//! managers link it; a dangling link's target is created), as `config.rs`
+//! does, by renaming an owner-only (0600 on Unix: the file can hold plugin API
+//! keys) temporary file beside the target.
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,10 @@ pub fn read_object(path: &Path) -> Result<Map<String, Value>, ReadError> {
         return Err(ReadError::TooLarge);
     }
     let bytes = std::fs::read(path).map_err(ReadError::Unreadable)?;
+    // The WebView treats an empty file as holding nothing to adopt.
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Map::new());
+    }
     match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(map)) => Ok(map),
         _ => Err(ReadError::NotAnObject),
@@ -87,15 +93,18 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
             merged.insert(key.clone(), previous);
         }
     }
-    let mut settings: Settings =
-        serde_json::from_value(Value::Object(merged)).unwrap_or_default();
+    let mut settings: Settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
     settings.sanitize();
     settings
 }
 
 /// Writes into `target` the parts of `current` that differ from `baseline`,
 /// recursing into objects so a nested change leaves its siblings alone.
-fn merge_changes(target: &mut Map<String, Value>, baseline: &Map<String, Value>, current: &Map<String, Value>) {
+fn merge_changes(
+    target: &mut Map<String, Value>,
+    baseline: &Map<String, Value>,
+    current: &Map<String, Value>,
+) {
     for (key, now) in current {
         let before = baseline.get(key);
         if before == Some(now) {
@@ -112,31 +121,80 @@ fn merge_changes(target: &mut Map<String, Value>, baseline: &Map<String, Value>,
     }
 }
 
-/// The path writes go to: the final target when `path` is a symlink (an
-/// error when that link dangles, so the link is never replaced by a file).
+/// The path writes go to: the end of `path`'s symlink chain, which need not
+/// exist (a dotfile manager's dangling link is populated by the first save),
+/// so the link itself is never replaced by a file (`resolve_write_target` in
+/// `config.rs`).
 fn write_target(path: &Path) -> std::io::Result<PathBuf> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path),
-        _ => Ok(path.to_path_buf()),
+    const MAX_SYMLINKS: usize = 40;
+    let mut target = path.to_path_buf();
+    for _ in 0..=MAX_SYMLINKS {
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let next = std::fs::read_link(&target)?;
+                target = match target.parent() {
+                    Some(dir) if next.is_relative() => dir.join(next),
+                    _ => next,
+                };
+            }
+            Ok(_) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(target),
+            Err(e) => return Err(e),
+        }
     }
+    Err(std::io::Error::other(format!(
+        "symlink chain exceeds {MAX_SYMLINKS} links"
+    )))
 }
 
-/// Atomic write beside the target: temp file, then rename over it.
+/// Atomic write beside the target: an owner-only temp file, then rename
+/// over it. A failure removes the temp file.
 fn write_atomic(path: &Path, map: &Map<String, Value>) -> std::io::Result<()> {
+    use std::io::Write as _;
     let target = write_target(path)?;
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut bytes = serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(std::io::Error::other)?;
+    let mut bytes =
+        serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     let mut tmp_name = std::ffi::OsString::from(".");
     tmp_name.push(target.file_name().unwrap_or_default());
     tmp_name.push(format!(".gpui-tmp-{}", std::process::id()));
     let tmp = target.with_file_name(tmp_name);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, &target).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let written = options.open(&tmp).and_then(|mut file| {
+        // `mode` applies only to a new file; a leftover temp keeps its own.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(&bytes)?;
+        file.flush()
+    });
+    written
+        .and_then(|()| std::fs::rename(&tmp, &target))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+}
+
+/// What to do with the settings an older build kept in `gpui-state.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Legacy {
+    /// `settings.json` is authoritative (or there was nothing to move).
+    Obsolete,
+    /// They seeded a missing `settings.json`; drop them once that is saved.
+    Pending,
+    /// `settings.json` exists but cannot be used: keep them until it can.
+    Keep,
 }
 
 /// The settings file and what this shell last agreed with it on.
@@ -152,8 +210,8 @@ impl SettingsFile {
     /// Loads `path`. When the file is missing, `legacy` (the `settings`
     /// object of this shell's old `gpui-state.json`) seeds it: the result
     /// carries those values and the next [`Self::save`] writes them. Returns
-    /// the settings and whether a seed is waiting to be written.
-    pub fn load(path: PathBuf, legacy: Option<&Value>) -> (Self, Settings, bool) {
+    /// the settings and what to do with `legacy`.
+    pub fn load(path: PathBuf, legacy: Option<&Value>) -> (Self, Settings, Legacy) {
         match read_object(&path) {
             Ok(map) => {
                 let settings = settings_from(&map);
@@ -161,7 +219,7 @@ impl SettingsFile {
                     path,
                     baseline: settings.clone(),
                 };
-                (file, settings, false)
+                (file, settings, Legacy::Obsolete)
             }
             Err(e) => {
                 let seeded = match (&e, legacy) {
@@ -175,8 +233,12 @@ impl SettingsFile {
                     path,
                     baseline: Settings::default(),
                 };
-                let pending = seeded.as_ref().is_some_and(|s| *s != Settings::default());
-                (file, seeded.unwrap_or_default(), pending)
+                let fate = match (&e, &seeded) {
+                    (ReadError::Missing, Some(s)) if *s != Settings::default() => Legacy::Pending,
+                    (ReadError::Missing, _) => Legacy::Obsolete,
+                    _ => Legacy::Keep,
+                };
+                (file, seeded.unwrap_or_default(), fate)
             }
         }
     }
@@ -205,12 +267,21 @@ impl SettingsFile {
 
     /// Re-reads the file after it changed on disk. Returns the settings to
     /// adopt when they differ from `current` (our own writes read back equal
-    /// and return `None`); an unreadable file changes nothing.
+    /// and return `None`); an unreadable file changes nothing. Changes that
+    /// never reached the file (a failed save) are kept over the file's
+    /// values, key by key, and stay pending (see [`Self::pending`]).
     pub fn reload(&mut self, current: &Settings) -> Option<Settings> {
-        let map = read_object(&self.path).ok()?;
-        let settings = settings_from(&map);
-        self.baseline = settings.clone();
-        (settings != *current).then_some(settings)
+        let mut map = read_object(&self.path).ok()?;
+        let on_disk = settings_from(&map);
+        merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
+        let merged = settings_from(&map);
+        self.baseline = on_disk;
+        (merged != *current).then_some(merged)
+    }
+
+    /// Whether `current` holds changes the file does not have yet.
+    pub fn pending(&self, current: &Settings) -> bool {
+        *current != self.baseline
     }
 }
 
@@ -243,8 +314,8 @@ mod tests {
                 "previewFontSize": 14
             }),
         );
-        let (mut file, settings, pending) = SettingsFile::load(path.clone(), None);
-        assert!(!pending);
+        let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
+        assert_eq!(legacy, Legacy::Obsolete);
         assert!(settings.show_hidden, "valid keys load");
         assert_eq!(settings.zoom_level, 100, "a mistyped key keeps its default");
         assert_eq!(settings.theme, "nord");
@@ -257,13 +328,28 @@ mod tests {
         file.save(&next).unwrap();
         let on_disk = read(&path);
         assert_eq!(on_disk["confirmDelete"], json!(false));
-        assert_eq!(on_disk["terminalApp"], json!("kitty"), "foreign keys survive");
+        assert_eq!(
+            on_disk["terminalApp"],
+            json!("kitty"),
+            "foreign keys survive"
+        );
         assert_eq!(on_disk["settingsVersion"], json!(3));
-        assert_eq!(on_disk["zoomLevel"], json!("huge"), "unchanged keys are not rewritten");
+        assert_eq!(
+            on_disk["zoomLevel"],
+            json!("huge"),
+            "unchanged keys are not rewritten"
+        );
         assert_eq!(on_disk["navBarButtons"]["refresh"], json!(true));
         assert_eq!(on_disk["navBarButtons"]["back"], json!(false));
-        assert_eq!(on_disk["navBarButtons"]["extra"], json!(1), "nested siblings survive");
-        assert!(on_disk.get("showSidebar").is_none(), "defaults are not written out");
+        assert_eq!(
+            on_disk["navBarButtons"]["extra"],
+            json!(1),
+            "nested siblings survive"
+        );
+        assert!(
+            on_disk.get("showSidebar").is_none(),
+            "defaults are not written out"
+        );
     }
 
     #[test]
@@ -278,13 +364,21 @@ mod tests {
         next.show_hidden = true;
         file.save(&next).unwrap();
         let on_disk = read(&path);
-        assert_eq!(on_disk["theme"], json!("gruvbox"), "the untouched key keeps the other write");
+        assert_eq!(
+            on_disk["theme"],
+            json!("gruvbox"),
+            "the untouched key keeps the other write"
+        );
         assert_eq!(on_disk["showHidden"], json!(true));
         // The watcher then reloads: the other shell's theme is adopted.
         let adopted = file.reload(&next).expect("external change adopted");
         assert_eq!(adopted.theme, "gruvbox");
         assert!(adopted.show_hidden);
-        assert_eq!(file.reload(&adopted), None, "reading our own state back is not a change");
+        assert_eq!(
+            file.reload(&adopted),
+            None,
+            "reading our own state back is not a change"
+        );
     }
 
     #[test]
@@ -293,18 +387,31 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         for bad in [&b"{not json"[..], b"[1,2]", b"\"text\""] {
             std::fs::write(&path, bad).unwrap();
-            let (mut file, settings, pending) = SettingsFile::load(path.clone(), None);
+            let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
             assert_eq!(settings, Settings::default());
-            assert!(!pending);
+            assert_eq!(legacy, Legacy::Keep, "old settings are not dropped");
             let mut next = settings.clone();
             next.show_hidden = true;
             assert!(file.save(&next).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), bad, "left as the user wrote it");
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                bad,
+                "left as the user wrote it"
+            );
             assert_eq!(file.reload(&next), None);
-            // Once the file is repaired, the pending change goes out.
-            std::fs::write(&path, b"{}").unwrap();
-            file.save(&next).unwrap();
-            assert_eq!(read(&path)["showHidden"], json!(true));
+            // Repaired by hand: the reload adopts the file but keeps the
+            // change it never received, which then goes out.
+            write(&path, json!({"theme": "dark", "terminalApp": "foot"}));
+            let merged = file.reload(&next).expect("the file's theme is adopted");
+            assert!(merged.show_hidden, "the pending change survives the reload");
+            assert_eq!(merged.theme, "dark");
+            assert!(file.pending(&merged));
+            file.save(&merged).unwrap();
+            assert!(!file.pending(&merged));
+            let on_disk = read(&path);
+            assert_eq!(on_disk["showHidden"], json!(true));
+            assert_eq!(on_disk["theme"], json!("dark"));
+            assert_eq!(on_disk["terminalApp"], json!("foot"));
         }
         let huge = vec![b' '; (MAX_BYTES + 1) as usize];
         std::fs::write(&path, &huge).unwrap();
@@ -318,12 +425,55 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_file_is_an_empty_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, b"  \n").unwrap();
+        let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
+        assert_eq!(
+            (settings.clone(), legacy),
+            (Settings::default(), Legacy::Obsolete)
+        );
+        let next = Settings {
+            show_hidden: true,
+            ..settings
+        };
+        file.save(&next).unwrap();
+        assert_eq!(read(&path), json!({"showHidden": true}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saves_leave_the_file_owner_only_and_no_temp_behind() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(&path, json!({"pluginApiKey": "secret"}));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let (mut file, settings, _) = SettingsFile::load(path.clone(), None);
+        let next = Settings {
+            show_hidden: true,
+            ..settings
+        };
+        file.save(&next).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the file can hold API keys");
+        assert_eq!(read(&path)["pluginApiKey"], json!("secret"));
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from(FILE_NAME)]);
+    }
+
+    #[test]
     fn a_missing_file_is_seeded_from_legacy_state_and_created_on_save() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join(FILE_NAME);
         let legacy = json!({"showHidden": true, "theme": "dark", "zoomLevel": 9999});
-        let (mut file, settings, pending) = SettingsFile::load(path.clone(), Some(&legacy));
-        assert!(pending);
+        let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
+        assert_eq!(fate, Legacy::Pending);
         assert!(settings.show_hidden);
         assert_eq!(settings.zoom_level, 200, "legacy values are sanitized");
         file.save(&settings).unwrap();
@@ -332,9 +482,9 @@ mod tests {
         assert_eq!(on_disk["zoomLevel"], json!(200));
         // With no legacy state there is nothing to seed.
         let other = dir.path().join("other.json");
-        let (_, s, pending) = SettingsFile::load(other.clone(), None);
+        let (_, s, fate) = SettingsFile::load(other.clone(), None);
         assert_eq!(s, Settings::default());
-        assert!(!pending && !other.exists());
+        assert!(fate == Legacy::Obsolete && !other.exists());
     }
 
     #[test]
@@ -353,7 +503,10 @@ mod tests {
             json!({"previewPanePosition":"sideways","previewPaneWidth":5000,"previewPaneHeight":0,"previewFontSize":-3}),
         );
         let repaired = SettingsFile::load(path, None).1;
-        assert_eq!(repaired.dock_mode(), crate::domain::preview::DockMode::Right);
+        assert_eq!(
+            repaired.dock_mode(),
+            crate::domain::preview::DockMode::Right
+        );
         assert_eq!(repaired.preview_pane_position, "right");
         assert_eq!(repaired.preview_pane_width, 600.0);
         assert_eq!(repaired.preview_pane_height, 0.0, "zero keeps the default");
@@ -374,15 +527,22 @@ mod tests {
             ..settings
         };
         file.save(&next).unwrap();
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(read(&target)["showHidden"], json!(true));
         assert_eq!(read(&target)["terminalApp"], json!("foot"));
-        // A dangling link is an error, not a replacement.
+        // A dangling link's target is created; the link stays a link.
         std::fs::remove_file(&target).unwrap();
         let mut next2 = next.clone();
         next2.confirm_delete = false;
-        assert!(file.save(&next2).is_err());
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        file.save(&next2).unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(read(&target)["confirmDelete"], json!(false));
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .flatten()

@@ -4,9 +4,10 @@
 //! `domain/settings.rs`; the window applies each change
 //! (`WorkspaceView::settings_changed`).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -25,10 +26,14 @@ pub enum DialogEvent {
     OpenKeybindings,
 }
 
-/// The dimmed full-window layer every dialog sits on; a click on it closes.
+/// `--radius-sm` / `--radius-lg` (`+page.svelte`).
+pub(crate) const RADIUS_SM: f32 = 8.;
+pub(crate) const RADIUS_LG: f32 = 16.;
+
+/// The dimmed full-window layer every dialog sits on (`Modal.svelte`:
+/// `rgba(0,0,0,0.3)`, centred); a click on it closes.
 pub(crate) fn backdrop<V: 'static>(
     id: &'static str,
-    tk: &Tokens,
     cx: &mut Context<V>,
     close: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
@@ -37,9 +42,8 @@ pub(crate) fn backdrop<V: 'static>(
         .size_full()
         .flex()
         .justify_center()
-        .items_start()
-        .pt(tk.px(56.))
-        .bg(black().opacity(0.25))
+        .items_center()
+        .bg(black().opacity(0.3))
         .occlude()
         .on_mouse_down(
             MouseButton::Left,
@@ -47,71 +51,113 @@ pub(crate) fn backdrop<V: 'static>(
         )
 }
 
-/// The dialog card: stops clicks from reaching the backdrop.
+/// The dialog card (`.settings-dialog`, `.keybindings-dialog`,
+/// `.modal-card`): solid background, surface stroke, large radius and the
+/// dialog shadow. Stops clicks from reaching the backdrop.
 pub(crate) fn card(id: &'static str, width: f32, tk: &Tokens) -> Stateful<Div> {
+    let shadow_alpha = if tk.t.dark { 0.6 } else { 0.18 };
     div()
         .id(id)
-        .test_support()
         .w(tk.px(width))
-        .max_w(relative(0.95))
+        .max_w(relative(0.9))
         .max_h(relative(0.85))
         .flex()
         .flex_col()
-        .rounded(px(10.))
-        .bg(tk.c(|t| t.acrylic.over(t.background)))
+        .rounded(tk.px(RADIUS_LG))
+        .bg(tk.c(|t| t.background))
         .border_1()
-        .border_color(tk.c(|t| t.divider))
-        .shadow_xl()
+        .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+        .shadow(vec![
+            BoxShadow {
+                color: black().opacity(shadow_alpha),
+                offset: point(px(0.), tk.px(32.)),
+                blur_radius: tk.px(64.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: black().opacity(shadow_alpha * 0.58),
+                offset: point(px(0.), tk.px(4.)),
+                blur_radius: tk.px(24.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ])
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// A small text button.
-pub(crate) fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>, tk: &Tokens) -> Stateful<Div> {
-    let hover = tk.c(|t| t.hover);
+/// `.settings-button`: control fill, control stroke, small radius, 13px
+/// medium text; hover takes the secondary fill at once.
+pub(crate) fn text_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
     let label: SharedString = label.into();
     div()
         .id(id)
-        .test_support()
         .flex_none()
-        .px(tk.px(10.))
-        .py(tk.px(4.))
-        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(tk.px(12.))
+        .py(tk.px(6.))
+        .rounded(tk.px(RADIUS_SM))
         .border_1()
-        .border_color(tk.c(|t| t.control_stroke))
-        .bg(tk.c(|t| t.card.over(t.background)))
-        .text_size(tk.px(12.))
+        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .text_size(tk.px(13.))
+        .line_height(tk.px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(tk.c(|t| t.text_primary))
+        .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(label.clone().test_text(label))
 }
 
-/// The dialog header: title, optional extra controls, and a close button.
-pub(crate) fn header(
-    title: &'static str,
-    close_id: &'static str,
+/// `.close-btn`: a 32px borderless square with the close glyph.
+pub(crate) fn close_button(
+    id: &'static str,
     tk: &Tokens,
-    extra: impl IntoElement,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hover = tk.c(|t| t.hover.over(t.background));
+    let primary = tk.c(|t| t.text_primary);
     div()
-        .flex()
+        .id(id)
         .flex_none()
+        .size(tk.px(32.))
+        .flex()
         .items_center()
-        .gap(tk.px(8.))
-        .px(tk.px(16.))
-        .py(tk.px(12.))
-        .border_b_1()
-        .border_color(tk.c(|t| t.divider))
-        .child(
-            div()
-                .flex_none()
-                .text_size(tk.px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.test_text(title)),
-        )
-        .child(div().flex_1().min_w_0().child(extra))
-        .child(text_button(close_id, "\u{2715}", tk).on_click(on_close))
+        .justify_center()
+        .rounded(tk.px(RADIUS_SM))
+        .text_color(tk.c(|t| t.text_secondary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(primary))
+        .on_click(on_click)
+        .child(Icon::new(IconName::X).with_size(tk.px(16.)))
+}
+
+/// `.section-title` / `.category-title` style heading text.
+pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .text_size(tk.px(18.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tk.c(|t| t.text_primary))
+        .child(title.test_text(title))
+}
+
+/// An input in the WebView's control chrome (`.settings-search`,
+/// `.search-input`): the component's own field, sized by its wrapper.
+pub(crate) fn search_field(input: &Entity<InputState>, width: Option<f32>, tk: &Tokens) -> Div {
+    div()
+        .when_some(width, |d, w| d.w(tk.px(w)))
+        .when(width.is_none(), |d| d.flex_1().min_w(tk.px(120.)))
+        .child(Input::new(input).small())
 }
 
 pub struct SettingsView {
@@ -130,7 +176,7 @@ impl Focusable for SettingsView {
 }
 
 /// Width of the control column, so every row's control lines up.
-const CONTROL_WIDTH: f32 = 230.;
+const CONTROL_WIDTH: f32 = 240.;
 
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -185,151 +231,160 @@ impl SettingsView {
         let key = row.key;
         let id = row.id();
         let value = AppState::get(cx).settings.get(key);
-        let accent = tk.c(|t| t.accent);
         match (row.control, value) {
-            (Control::Toggle, SettingValue::Bool(on)) => div()
-                .id(SharedString::from(format!("setting-toggle-{id}")))
-                .test_support()
-                .w(tk.px(36.))
-                .h(tk.px(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .p(tk.px(2.))
-                .rounded_full()
-                .cursor_pointer()
-                .bg(if on {
-                    accent
-                } else {
-                    tk.c(|t| t.control_stroke.over(t.background))
-                })
-                .when(on, |d| d.justify_end())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set(key, SettingValue::Bool(!on), cx)
-                }))
-                .child(
-                    div()
-                        .size(tk.px(16.))
-                        .rounded_full()
-                        .bg(tk.c(|t| t.text_on_accent)),
-                )
-                .into_any_element(),
-            (Control::Select(options), SettingValue::Choice(current)) => div()
-                .flex()
-                .flex_none()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(tk.c(|t| t.control_stroke))
-                .overflow_hidden()
-                .children(options.iter().map(|(value, label)| {
-                    let selected = current == *value;
-                    let value = value.to_string();
-                    div()
-                        .id(SharedString::from(format!("setting-opt-{id}-{value}")))
-                        .test_support()
-                        .px(tk.px(8.))
-                        .py(tk.px(3.))
-                        .text_size(tk.px(12.))
-                        .cursor_pointer()
-                        .when(selected, |d| {
-                            d.bg(accent).text_color(tk.c(|t| t.text_on_accent))
-                        })
-                        .when(!selected, |d| d.hover(|s| s.bg(tk.c(|t| t.hover))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set(key, SettingValue::Choice(value.clone()), cx)
-                        }))
-                        .child(label.test_text(*label))
-                }))
-                .into_any_element(),
+            (Control::Toggle, SettingValue::Bool(on)) => {
+                toggle(SharedString::from(format!("setting-toggle-{id}")), on, tk)
+                    .test_support()
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.set(key, SettingValue::Bool(!on), cx)
+                        }),
+                    )
+                    .into_any_element()
+            }
+            (Control::Select(options), SettingValue::Choice(current)) => {
+                // A segmented control in `.settings-select` chrome.
+                let stroke = tk.c(|t| t.control_stroke.over(t.background));
+                let last = options.len().saturating_sub(1);
+                div()
+                    .flex()
+                    .flex_none()
+                    .rounded(tk.px(RADIUS_SM))
+                    .border_1()
+                    .border_color(stroke)
+                    .bg(tk.c(|t| t.control_fill.over(t.background)))
+                    .overflow_hidden()
+                    .children(options.iter().enumerate().map(|(i, (value, label))| {
+                        let selected = current == *value;
+                        let value = value.to_string();
+                        let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+                        div()
+                            .id(SharedString::from(format!("setting-opt-{id}-{value}")))
+                            .test_support()
+                            .px(tk.px(12.))
+                            .py(tk.px(5.))
+                            .text_size(tk.px(13.))
+                            .cursor_pointer()
+                            .when(i < last, |d| d.border_r_1().border_color(stroke))
+                            .when(selected, |d| {
+                                d.bg(tk.c(|t| t.accent))
+                                    .text_color(tk.c(|t| t.text_on_accent))
+                                    .font_weight(FontWeight::MEDIUM)
+                            })
+                            .when(!selected, |d| {
+                                d.text_color(tk.c(|t| t.text_primary))
+                                    .hover(move |s| s.bg(hover))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set(key, SettingValue::Choice(value.clone()), cx)
+                            }))
+                            .child(label.test_text(*label))
+                    }))
+                    .into_any_element()
+            }
             (Control::Number { min, max, step }, SettingValue::Number(n)) => {
+                // `.setting-number` with stepper buttons either side.
                 let shown = format!("{n}");
+                let stepper = |dir: &str,
+                               glyph: IconName,
+                               enabled: bool,
+                               delta: i64,
+                               cx: &mut Context<Self>| {
+                    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+                    div()
+                        .id(SharedString::from(format!("setting-{dir}-{id}")))
+                        .test_support()
+                        .size(tk.px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(tk.px(RADIUS_SM))
+                        .border_1()
+                        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                        .bg(tk.c(|t| t.control_fill.over(t.background)))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                        .when(!enabled, |d| d.opacity(0.4))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set(key, SettingValue::Number(n + delta), cx)
+                        }))
+                        .child(Icon::new(glyph).with_size(tk.px(14.)))
+                };
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(tk.px(4.))
-                    .child(
-                        text_button(SharedString::from(format!("setting-dec-{id}")), "\u{2212}", tk)
-                            .when(n <= min, |d| d.opacity(0.4))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set(key, SettingValue::Number(n - step), cx)
-                            })),
-                    )
+                    .child(stepper("dec", IconName::Minus, n > min, -step, cx))
                     .child(
                         div()
                             .id(SharedString::from(format!("setting-value-{id}")))
                             .test_support()
-                            .w(tk.px(40.))
+                            .w(tk.px(60.))
+                            .py(tk.px(4.))
+                            .px(tk.px(8.))
+                            .rounded(tk.px(RADIUS_SM))
+                            .border_1()
+                            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                            .bg(tk.c(|t| t.control_fill.over(t.background)))
                             .text_center()
                             .text_size(tk.px(13.))
+                            .text_color(tk.c(|t| t.text_primary))
                             .child(shown.clone().test_text(shown)),
                     )
-                    .child(
-                        text_button(SharedString::from(format!("setting-inc-{id}")), "+", tk)
-                            .when(n >= max, |d| d.opacity(0.4))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set(key, SettingValue::Number(n + step), cx)
-                            })),
-                    )
+                    .child(stepper("inc", IconName::Plus, n < max, step, cx))
                     .into_any_element()
             }
             _ => div().into_any_element(),
         }
     }
 
-    fn render_row(&self, row: &SettingRow, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        row: &SettingRow,
+        last: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut description = row.description.to_string();
         // A WebView theme this shell does not offer by name still draws as
         // the light or dark set its scheme matches.
         if row.key == SettingKey::Theme {
             let theme = AppState::get(cx).settings.theme.clone();
             if !THEME_OPTIONS.iter().any(|(v, _)| *v == theme) {
-                let drawn = if theme_is_dark(&theme, false) { "dark" } else { "light" };
-                description = format!("{description} (current: \u{201c}{theme}\u{201d}, drawn {drawn})");
+                let drawn = if theme_is_dark(&theme, false) {
+                    "dark"
+                } else {
+                    "light"
+                };
+                description =
+                    format!("{description} (current: \u{201c}{theme}\u{201d}, drawn {drawn})");
             }
         }
-        div()
-            .id(SharedString::from(format!("setting-{}", row.id())))
-            .test_support()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(tk.px(16.))
-            .px(tk.px(12.))
-            .py(tk.px(8.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(tk.c(|t| t.hover)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(2.))
-                    .child(
-                        div()
-                            .text_size(tk.px(13.))
-                            .child(row.label.test_text(row.label)),
-                    )
-                    .child(
-                        div()
-                            .text_size(tk.px(11.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child(description),
-                    ),
-            )
-            .child(
-                div()
-                    .id(SharedString::from(format!("setting-control-{}", row.id())))
-                    .test_support()
-                    .w(tk.px(CONTROL_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(self.render_control(row, tk, cx)),
-            )
-            .into_any_element()
+        if row.key == SettingKey::PreviewFontSize {
+            let size = AppState::get(cx).settings.preview_font_size;
+            description = format!("{description} ({size}px)");
+        }
+        let id = row.id();
+        setting_row(
+            SharedString::from(format!("setting-{id}")),
+            row.label,
+            description,
+            last,
+            tk,
+        )
+        .test_support()
+        .child(
+            div()
+                .id(SharedString::from(format!("setting-control-{id}")))
+                .test_support()
+                .w(tk.px(CONTROL_WIDTH))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(self.render_control(row, tk, cx)),
+        )
+        .into_any_element()
     }
 
     fn render_section(
@@ -341,49 +396,127 @@ impl SettingsView {
     ) -> AnyElement {
         let title = section.label();
         let body: Vec<AnyElement> = if section == Section::Shortcuts {
-            vec![div()
-                .id("setting-keyboard-shortcuts")
-                .test_support()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(tk.px(12.))
-                .py(tk.px(8.))
-                .child(
-                    div()
-                        .text_size(tk.px(12.))
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .child("Click on a shortcut to change it"),
-                )
-                .child(
-                    text_button("settings-open-keybindings", "Edit Keyboard Shortcuts", tk)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings))),
-                )
-                .into_any_element()]
+            // `.shortcuts-link`
+            vec![
+                text_button("settings-open-keybindings", "Open Keyboard Shortcuts", tk)
+                    .test_support()
+                    .px(tk.px(12.))
+                    .py(tk.px(8.))
+                    .font_weight(FontWeight::NORMAL)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
+                    .into_any_element(),
+            ]
         } else {
-            rows.iter().map(|r| self.render_row(r, tk, cx)).collect()
+            let n = rows.len();
+            rows.iter()
+                .enumerate()
+                .map(|(i, r)| self.render_row(r, i + 1 == n, tk, cx))
+                .collect()
         };
         div()
-            .id(SharedString::from(format!("settings-section-{}", section.id())))
+            .id(SharedString::from(format!(
+                "settings-section-{}",
+                section.id()
+            )))
             .test_support()
             .w_full()
             .flex()
             .flex_col()
-            .gap(tk.px(2.))
-            .child(
-                div()
-                    .px(tk.px(12.))
-                    .pt(tk.px(12.))
-                    .pb(tk.px(4.))
-                    .text_size(tk.px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(title.test_text(title)),
-            )
+            .items_start()
+            .child(section_title(title, tk))
             .children(body)
             .into_any_element()
     }
+}
+
+/// `.section-title`: 14px semibold over a divider.
+pub(crate) fn section_title(title: &'static str, tk: &Tokens) -> Div {
+    div()
+        .w_full()
+        .mb(tk.px(8.))
+        .pb(tk.px(8.))
+        .border_b_1()
+        .border_color(tk.c(|t| t.divider.over(t.background)))
+        .text_size(tk.px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tk.c(|t| t.text_primary))
+        .child(title.test_text(title))
+}
+
+/// `SettingRow.svelte`: label (14px medium) and description (12px tertiary)
+/// on the left, the control (added by the caller) on the right, a divider
+/// under every row but the last.
+pub(crate) fn setting_row(
+    id: SharedString,
+    label: &'static str,
+    description: String,
+    last: bool,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(tk.px(16.))
+        .py(tk.px(12.))
+        .when(!last, |d| {
+            d.border_b_1()
+                .border_color(tk.c(|t| t.divider.over(t.background)))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(tk.px(2.))
+                .child(
+                    div()
+                        .text_size(tk.px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(label.test_text(label)),
+                )
+                .child(
+                    div()
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(description),
+                ),
+        )
+}
+
+/// `SettingToggle.svelte`: a 44×24 switch; off is the secondary control
+/// fill with an 18px secondary-text knob at the left, on is accent with an
+/// on-accent knob at the right.
+pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(tk.px(44.))
+        .h(tk.px(24.))
+        .flex()
+        .items_center()
+        .px(tk.px(2.))
+        .rounded(tk.px(12.))
+        .border_1()
+        .cursor_pointer()
+        .when(on, |d| {
+            d.justify_end()
+                .bg(tk.c(|t| t.accent))
+                .border_color(tk.c(|t| t.accent))
+        })
+        .when(!on, |d| {
+            d.bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
+                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        })
+        .child(div().size(tk.px(18.)).rounded_full().bg(if on {
+            tk.c(|t| t.text_on_accent)
+        } else {
+            tk.c(|t| t.text_secondary)
+        }))
 }
 
 impl Render for SettingsView {
@@ -391,36 +524,65 @@ impl Render for SettingsView {
         let tk = Tokens::get(cx);
         let sections = visible_sections(&self.query);
         let error = AppState::get(cx).settings_error.clone();
+        let n = sections.len();
         let body: Vec<AnyElement> = sections
             .iter()
-            .map(|(section, rows)| self.render_section(*section, rows, &tk, cx))
+            .enumerate()
+            .map(|(i, (section, rows))| {
+                div()
+                    .w_full()
+                    .when(i + 1 < n, |d| d.mb(tk.px(24.)))
+                    .child(self.render_section(*section, rows, &tk, cx))
+                    .into_any_element()
+            })
             .collect();
         let empty = body.is_empty();
-        backdrop("settings-backdrop", &tk, cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("settings", 680., &tk)
+        backdrop("settings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
+            card("settings", 600., &tk)
+                .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))
-                .child(header(
-                    "Settings",
-                    "settings-close",
-                    &tk,
+                // `.dialog-header`
+                .child(
                     div()
                         .flex()
-                        .justify_end()
-                        .child(div().w(tk.px(260.)).child(Input::new(&self.search).small())),
-                    cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
-                ))
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .px(tk.px(20.))
+                        .py(tk.px(16.))
+                        .border_b_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .child(dialog_title("Settings", &tk))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .justify_end()
+                                .mx(tk.px(12.))
+                                .child(search_field(&self.search, Some(200.), &tk)),
+                        )
+                        .child(
+                            close_button(
+                                "settings-close",
+                                &tk,
+                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
+                            )
+                            .test_support(),
+                        ),
+                )
                 .children(error.map(|e| {
                     let text = format!("Settings could not be saved: {e}");
                     div()
                         .id("settings-error")
                         .test_support()
-                        .px(tk.px(16.))
-                        .py(tk.px(6.))
+                        .px(tk.px(20.))
+                        .py(tk.px(8.))
                         .text_size(tk.px(12.))
                         .text_color(tk.c(|t| t.critical))
                         .child(text.clone().test_text(text))
                 }))
+                // `.dialog-content`
                 .child(
                     div()
                         .id("settings-body")
@@ -430,13 +592,11 @@ impl Render for SettingsView {
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .px(tk.px(8.))
-                        .pb(tk.px(12.))
+                        .p(tk.px(20.))
                         .children(body)
                         .when(empty, |d| {
                             d.child(
                                 div()
-                                    .p(tk.px(16.))
                                     .text_size(tk.px(13.))
                                     .text_color(tk.c(|t| t.text_secondary))
                                     .child("No settings match".test_text("No settings match")),

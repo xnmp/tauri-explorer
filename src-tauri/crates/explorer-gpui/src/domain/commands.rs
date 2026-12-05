@@ -750,6 +750,9 @@ pub struct Availability {
     pub graph_active: bool,
     /// The `enableGitGraph` feature flag.
     pub git_graph_enabled: bool,
+    /// The address bar is hidden (`showAddressBar` off), so Ctrl+L has no
+    /// field to focus.
+    pub address_bar_hidden: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -762,6 +765,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         !ctx.graph_active
     } else if id == CommandId::GitShowGraph {
         ctx.git_graph_enabled
+    } else if id == CommandId::FocusAddressBar {
+        !ctx.address_bar_hidden
     } else {
         true
     }
@@ -782,6 +787,7 @@ pub fn display_shortcut(keystrokes: &str) -> String {
             // A trailing "-" is the minus key itself ("ctrl--").
             let (mods, key) = match stroke.strip_suffix("--") {
                 Some(m) => (m, "-"),
+                None if stroke == "-" => ("", "-"),
                 None => stroke
                     .rsplit_once('-')
                     .map_or(("", stroke), |(m, k)| (m, k)),
@@ -887,13 +893,18 @@ pub fn score_command(
 /// empty query lists every command in registry order (frecency ordering is
 /// applied by the caller).
 pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
-    search_all(query, available, |id| spec(id).shortcut.map(str::to_string), &[])
-        .into_iter()
-        .filter_map(|hit| match hit {
-            Hit::Command(id) => Some(id),
-            Hit::Extra(_) => None,
-        })
-        .collect()
+    search_all(
+        query,
+        available,
+        |id| spec(id).shortcut.map(str::to_string),
+        &[],
+    )
+    .into_iter()
+    .filter_map(|hit| match hit {
+        Hit::Command(id) => Some(id),
+        Hit::Extra(_) => None,
+    })
+    .collect()
 }
 
 /// A palette row: a registry command or the `n`th extra (dynamic) entry.
@@ -998,12 +1009,12 @@ mod tests {
     #[test]
     fn graph_commands_are_offered_only_with_the_graph_and_take_over_f5() {
         let plain = Availability {
-            graph_active: false,
             git_graph_enabled: true,
+            ..Availability::default()
         };
         let graph = Availability {
             graph_active: true,
-            git_graph_enabled: true,
+            ..plain
         };
         assert!(!available(CommandId::GitGraphRefresh, plain));
         assert!(available(CommandId::GitGraphRefresh, graph));
@@ -1016,6 +1027,20 @@ mod tests {
         );
         assert_eq!(spec(CommandId::GitGraphRefresh).shortcut, Some("f5"));
         assert_eq!(spec(CommandId::GitShowGraph).shortcut, Some("ctrl-alt-g"));
+    }
+
+    #[test]
+    fn the_address_bar_command_needs_a_visible_address_bar() {
+        assert!(available(
+            CommandId::FocusAddressBar,
+            Availability::default()
+        ));
+        let hidden = Availability {
+            address_bar_hidden: true,
+            ..Availability::default()
+        };
+        assert!(!available(CommandId::FocusAddressBar, hidden));
+        assert!(available(CommandId::QuickOpen, hidden));
     }
 
     #[test]

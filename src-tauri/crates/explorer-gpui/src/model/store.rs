@@ -261,7 +261,8 @@ mod tests {
         let path = dir.path().join("nested/state.json");
         let mut s = Store::default();
         s.add_bookmark("/x");
-        s.keybindings.insert("edit.copy".into(), Some("Ctrl+Shift+C".into()));
+        s.keybindings
+            .insert("edit.copy".into(), Some("Ctrl+Shift+C".into()));
         s.keybindings.insert("edit.paste".into(), None);
         s.save(&path).unwrap();
         let loaded = Store::load(&path);

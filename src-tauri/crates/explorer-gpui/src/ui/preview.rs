@@ -18,11 +18,11 @@ use crate::domain::preview::{
     self, dock_size, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition,
     FullscreenKey, InfoRow, PreviewKind,
 };
+use crate::domain::settings::Settings;
 use crate::domain::wire;
 use crate::model::preview::{
     self as model, PreviewContent, PreviewLoad, PreviewState, PreviewSubject,
 };
-use crate::domain::settings::Settings;
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;

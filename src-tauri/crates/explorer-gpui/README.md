@@ -15,9 +15,21 @@ Toolchain: Rust 1.100.0, pinned by `rust-toolchain.toml`. `gpui-pre` macros
 need it, so rustup installs it on first build. Linux needs Vulkan; a GPU-less
 machine works on lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`).
 
-Settings, bookmarks and recent folders persist to
-`$XDG_CONFIG_HOME/tauri-explorer/gpui-state.json`. This file is separate from
-the Tauri app's storage, so the two shells do not share state.
+Settings live in `$XDG_CONFIG_HOME/tauri-explorer/settings.json`, the file the
+Tauri app uses. Both shells share it on purpose: a setting changed in either
+applies in the other, and an external edit applies live (the config folder is
+watched, debounced 150 ms). Saves write only the keys this shell changed since
+it last read the file (a per-key three-way merge), so the WebView's own keys
+and its concurrent edits survive. A file that is unreadable, not a JSON object
+or over 4 MiB is never overwritten: the dialog shows the error, and the change
+stays pending (a reload keeps it) until the file is usable again. An empty
+file counts as `{}`. Writes go through a symlinked `settings.json`, even a
+dangling one, to its final target, by an owner-only (0600) temp file and
+rename, as the Tauri app writes it.
+Bookmarks, recent folders and keybinding overrides persist to
+`gpui-state.json` beside it. Keybindings stay there because the WebView keeps
+its own in browser storage. Settings that older builds wrote into
+`gpui-state.json` seed `settings.json` once, when that file does not exist yet.
 
 ## What works
 
@@ -35,15 +47,19 @@ In short:
 - **Git status:** "Toggle Git Status Indicators" (off by default, as in the WebView) shows a status letter chip and a tinted name in all three views, with folders rolled up from their contents. Edits anywhere in the repository, and staging or commits from outside, refresh them.
 - **Source Control panel:** Alt+M G or "Toggle Source Control Panel", per pane. It shows the branch, Staged / Changes / Untracked (and Merge) groups scoped to the browsed folder, stage and unstage per file and per group, and commit or amend (Enter commits). A merge or rebase in progress shows a banner, and conflicts block the commit.
 - **Git graph:** Ctrl+Alt+G or "Git: Toggle Commit Graph" shows the history of the browsed repository in place of the pane's file list (per pane; the SCM panel stays beside it). It draws lanes, merge edges, branch/remote/tag/stash/HEAD chips, a detached-HEAD badge and an uncommitted-changes row. Long histories load 300 commits at a time as the list scrolls. Selecting a row (click or arrows, Ctrl+Up/Down along its line) lists its changed files in a bottom panel. The row menu creates, renames and deletes branches and tags, checks out (including a tracking branch for a remote-only ref), cherry-picks, reverts, merges, rebases, resets (soft/mixed/hard, confirmed), applies or pops stashes, and copies the hash or subject. Deletes are confirmed and Ctrl+Z undoes graph operations after re-checking that refs still match. F5 fetches every remote, and the filter bar narrows by branch, local-only, hide remote-only and file path. Repository changes reload the graph, and while it is shown the palette offers live "Git: Checkout Branch …", merge, commit checkout/cherry-pick/rebase/jump and stash targets.
-- **Other:** zoom, light/dark theme, directory watching.
+- **Settings (Ctrl+, or "Settings"):** the WebView's dialog, sections, labels and search. Every row drives behaviour that is already ported: theme (light, dark, system), zoom, sidebar/address bar/status bar visibility, nav-bar buttons (including Refresh), yazi keys, hidden files, delete confirmation, default view, recent-items count, Recycle Bin, preview pane options and font size, Git status indicators and the Git Commit Graph flag (off by default, as in the WebView). Other WebView themes are drawn light or dark by their colour scheme.
+- **Keyboard Shortcuts ("Keyboard Shortcuts" or Settings → Open Keyboard Shortcuts):** every command grouped by category with search. Click a shortcut to record a key, or the chord button for a two-step chord. Escape or Cancel stops recording. A conflicting key is reported, and Override unbinds the other command. Reset restores one command or all of them. Changes apply at once to the keymap, menus, tooltips, palette and cheatsheet, in WebView spelling (`Ctrl+Shift+P`). As in the WebView, a text field keeps plain, Shift- and Alt-only keys (and Ctrl+Alt): bindings that start with one never fire while a field has focus.
+- **Shortcut cheatsheet (Ctrl+/):** the live bindings grouped by category, with a link to the editor.
+- **Other:** zoom, directory watching.
 
 Not ported yet:
 
-- **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), chip-scoped menus, and the `enableGitGraph` setting (the graph is always available here).
-- **SCM:** discard and remove (the WebView's `git_discard` safety lives in the Tauri crate's ~5k-line contained-removal stack, which is not shared yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, row keyboard selection, and a Settings toggle for the indicators.
+- **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), and chip-scoped menus.
+- **SCM:** discard and remove (the WebView's `git_discard` safety lives in the Tauri crate's ~5k-line contained-removal stack, which is not shared yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
 - **Content views:** thumbnails, Folder Peek, Miller columns. The preview pane has no PDF, video or audio viewer, no syntax highlighting, no math rendering and no image zoom or pan.
 - **Selection and history:** marquee selection, undo/redo.
-- **Extensions and integrations:** plugins, AI features, settings UI and keybinding editor, themes beyond light/dark, OS file-clipboard interop.
+- **Extensions and integrations:** plugins, AI features, themes beyond light/dark, OS file-clipboard interop.
+- **Settings and shortcuts:** Settings rows for unported features (terminal, Folder Peek, thumbnails, columns, translucency and so on), keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
 - **Windowing:** multiple windows sharing a session.
 
 Shortcuts are generated from the same command ids and defaults as the WebView
@@ -71,11 +87,11 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 190 unit + 93 headless UI tests
+cargo test                                   # 218 unit + 117 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_git.rs` and `tests/ui_git_graph.rs` open the
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs` and `tests/ui_git_graph.rs` open the
 real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
 it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
 
@@ -114,6 +130,12 @@ Known limitations:
   Closing the Source Control panel during a stage or commit drops that
   operation's error toast. After navigating within a repository, the panel
   shows the previous folder's rows until the new status lands.
+- Keybindings: as in the WebView, resetting a command whose default another
+  command took with Override gives both the key; the editor flags both rows
+  "Conflict" and the later-registered one wins.
+- Settings: the config watch follows the folder, so an edit made through a
+  symlinked `settings.json` to a target elsewhere is not picked up live (it
+  applies on the next start or the next save from this shell).
 - Git graph: a graph operation and F5's fetch cannot be cancelled from the
   UI. Operations run one at a time per graph view (two panes on one
   repository each have their own queue; git's own locks still apply). The
@@ -135,4 +157,10 @@ GPUI facts that cost time:
 - A focus handle that is not rendered swallows keys: when the graph replaces the list, focus must go to the graph's handle (`PaneView::focus`), never the list's.
 - `InputState::set_value` does not emit `InputEvent::Change`; tests that need a change listener type into the focused input instead.
 - Popup-menu labels and toasts are not recorded by `test_support::texts`; tests pick menu items by index (separators count) and subscribe to `PaneEvent::Toast`.
+- A binding predicate's `!Context` checks the whole focus stack, so `Workspace && !Input` keeps a binding out of every gpui-base text field (`Input` is their key context).
+- User keybindings: `KeyBinding::load(keystrokes, action, context_predicate, …)` builds a binding at run time. `cx.clear_key_bindings()` drops every binding, gpui-component's included, so `actions::rebind` keeps the non-`Run` ones (`cx.key_bindings()`) and re-adds them before ours.
+- Recording keys: `cx.intercept_keystrokes` runs before binding dispatch, and `cx.stop_propagation()` there stops the action. GPUI still delivers that key to `on_key_down` listeners, so the dialog marks it consumed and its own Escape handling skips it.
+- Several windows: settings change in one global; each workspace applies the difference in its `cx.observe_global_in::<AppState>` callback. `window.appearance()` with `observe_window_appearance` resolves the "system" theme.
+- `.test_support()` changes the element's type in test builds, so helpers that return `Stateful<Div>` leave it off and callers add it.
+- `window.click(id)` fails on an element scrolled out of view; filter long lists in tests before clicking a row.
 - Keep text inputs outside the `FILE_LIST` key context (the SCM panel is a sibling of the list, not a child), or Enter also fires OpenSelected.

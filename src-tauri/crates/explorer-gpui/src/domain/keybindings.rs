@@ -32,6 +32,37 @@ pub struct Stroke {
     pub key: String,
 }
 
+/// Named keys a binding may use besides single characters and F1–F24
+/// (the names GPUI reports in `Keystroke::key`).
+const NAMED_KEYS: &[&str] = &[
+    "left",
+    "right",
+    "up",
+    "down",
+    "enter",
+    "escape",
+    "delete",
+    "tab",
+    "space",
+    "pageup",
+    "pagedown",
+    "backspace",
+    "home",
+    "end",
+    "insert",
+    "menu",
+];
+
+/// Whether a key can come from a key press, so a binding on it is
+/// reachable (`"Ctrl+Foo"` is not).
+fn known_key(key: &str) -> bool {
+    let function = key
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=24).contains(&n));
+    key.chars().count() == 1 || function || NAMED_KEYS.contains(&key)
+}
+
 const MODIFIER_KEYS: &[&str] = &[
     "shift", "control", "ctrl", "alt", "platform", "cmd", "super", "function", "fn",
 ];
@@ -42,7 +73,7 @@ const MODIFIER_KEYS: &[&str] = &[
 fn split_step(step: &str, sep: char) -> Option<(Vec<&str>, &str)> {
     let doubled: String = [sep, sep].iter().collect();
     let (mods, key) = if step.len() == sep.len_utf8() && step.starts_with(sep) {
-        ("", &step[..])
+        ("", step)
     } else if let Some(mods) = step.strip_suffix(doubled.as_str()) {
         (mods, &step[step.len() - sep.len_utf8()..])
     } else {
@@ -93,7 +124,7 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
         }
         lower
     };
-    if key.trim().is_empty() || MODIFIER_KEYS.contains(&key.as_str()) {
+    if key.trim().is_empty() || MODIFIER_KEYS.contains(&key.as_str()) || !known_key(&key) {
         return None;
     }
     s.key = key;
@@ -139,13 +170,7 @@ pub fn from_webview(shortcut: &str) -> Option<String> {
         .into_iter()
         .map(|step| split_step(step, '+').and_then(|(m, k)| stroke_from(&m, k, true)))
         .collect();
-    Some(
-        strokes?
-            .iter()
-            .map(gpui_step)
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    Some(strokes?.iter().map(gpui_step).collect::<Vec<_>>().join(" "))
 }
 
 /// GPUI spelling → the WebView's persisted spelling ("Ctrl+Shift+C").
@@ -163,6 +188,17 @@ pub fn stroke_string(ctrl: bool, alt: bool, shift: bool, cmd: bool, key: &str) -
         cmd,
         key: stroke.key,
     }))
+}
+
+/// Whether `keys` (GPUI spelling) starts with a press a text field keeps
+/// for typing (`isWindowShortcutInField` in `domain/window-keys.ts`): no
+/// Ctrl or Cmd, or Ctrl+Alt without Cmd (AltGr on Windows). Such bindings
+/// must not fire while a text field has focus.
+pub fn types_in_fields(keys: &str) -> bool {
+    parse(keys).is_some_and(|steps| {
+        let s = &steps[0];
+        !(s.ctrl || s.cmd) || (s.ctrl && s.alt && !s.cmd)
+    })
 }
 
 fn same_class(a: CommandId, b: CommandId) -> bool {
@@ -423,18 +459,32 @@ mod tests {
                 assert!(parse(keys).is_some(), "{keys}");
             }
         }
-        assert_eq!(from_webview("Ctrl+Shift+C").as_deref(), Some("ctrl-shift-c"));
+        assert_eq!(
+            from_webview("Ctrl+Shift+C").as_deref(),
+            Some("ctrl-shift-c")
+        );
         assert_eq!(from_webview("Alt+M B").as_deref(), Some("alt-m b"));
         assert_eq!(from_webview("Ctrl+-").as_deref(), Some("ctrl--"));
         assert_eq!(from_webview("Ctrl++").as_deref(), Some("ctrl-+"));
-        assert_eq!(from_webview("Ctrl+Alt+ArrowLeft").as_deref(), Some("ctrl-alt-left"));
+        assert_eq!(
+            from_webview("Ctrl+Alt+ArrowLeft").as_deref(),
+            Some("ctrl-alt-left")
+        );
         assert_eq!(from_webview("Meta+Esc").as_deref(), Some("cmd-escape"));
         assert_eq!(from_webview("Cmd+Alt+L").as_deref(), Some("alt-cmd-l"));
     }
 
     #[test]
     fn malformed_shortcuts_are_rejected() {
-        for bad in ["", "   ", "Ctrl+", "Hyper+K", "Ctrl+Shift", "A B C", "Shift"] {
+        for bad in [
+            "",
+            "   ",
+            "Ctrl+",
+            "Hyper+K",
+            "Ctrl+Shift",
+            "A B C",
+            "Shift",
+        ] {
             assert_eq!(from_webview(bad), None, "{bad:?}");
         }
         for bad in ["", "ctrl-", "hyper-k", "a b c", "shift"] {
@@ -466,7 +516,10 @@ mod tests {
         let o = Overrides::new();
         assert_eq!(
             conflicts(&o, Copy, "ctrl-v"),
-            [Conflict { id: Paste, fixed: false }]
+            [Conflict {
+                id: Paste,
+                fixed: false
+            }]
         );
         assert!(conflicts(&o, Copy, "ctrl-shift-c").is_empty());
         // A single key shadows chords that start with it, and vice versa.
@@ -483,7 +536,10 @@ mod tests {
         assert!(conflicts(&o, Copy, "ctrl-c").is_empty());
         assert_eq!(
             conflicts(&o, Copy, "ctrl-\\"),
-            [Conflict { id: ToggleDualPane, fixed: true }]
+            [Conflict {
+                id: ToggleDualPane,
+                fixed: true
+            }]
         );
     }
 
@@ -512,7 +568,10 @@ mod tests {
         let o = ov(&[("edit.copy", Some("Ctrl+V"))]);
         let c = conflicted(&o);
         assert!(c.contains(&Copy) && c.contains(&Paste));
-        assert!(conflicted(&Overrides::new()).is_empty(), "defaults are clean");
+        assert!(
+            conflicted(&Overrides::new()).is_empty(),
+            "defaults are clean"
+        );
     }
 
     #[test]
@@ -521,7 +580,10 @@ mod tests {
         assert_eq!(r.status(), "Press keys...");
         assert_eq!(
             r.capture("ctrl-k".into()),
-            Captured::Complete { target: Copy, keys: "ctrl-k".into() }
+            Captured::Complete {
+                target: Copy,
+                keys: "ctrl-k".into()
+            }
         );
         let r = Recording::new(Copy, RecordMode::Chord);
         let Captured::Pending(r) = r.capture("alt-k".into()) else {
@@ -530,10 +592,19 @@ mod tests {
         assert_eq!(r.status(), "Alt+K \u{2014} Press second key\u{2026}");
         assert_eq!(
             r.capture("j".into()),
-            Captured::Complete { target: Copy, keys: "alt-k j".into() }
+            Captured::Complete {
+                target: Copy,
+                keys: "alt-k j".into()
+            }
         );
-        assert_eq!(stroke_string(true, false, true, false, "c").as_deref(), Some("ctrl-shift-c"));
-        assert_eq!(stroke_string(false, false, false, false, "C").as_deref(), Some("shift-c"));
+        assert_eq!(
+            stroke_string(true, false, true, false, "c").as_deref(),
+            Some("ctrl-shift-c")
+        );
+        assert_eq!(
+            stroke_string(false, false, false, false, "C").as_deref(),
+            Some("shift-c")
+        );
         assert_eq!(stroke_string(true, false, false, false, "control"), None);
         assert_eq!(stroke_string(false, false, true, false, "shift"), None);
     }
@@ -547,18 +618,32 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(labels, sorted, "groups sorted by label");
         let edit = sheet.iter().find(|g| g.label == "Edit").unwrap();
-        assert!(edit.entries.contains(&("Copy".into(), "Ctrl+Shift+C".into())));
+        assert!(edit
+            .entries
+            .contains(&("Copy".into(), "Ctrl+Shift+C".into())));
         let general = sheet.iter().find(|g| g.label == "General").unwrap();
-        assert!(general.entries.contains(&("Settings".into(), "Ctrl+,".into())));
+        assert!(general
+            .entries
+            .contains(&("Settings".into(), "Ctrl+,".into())));
         let view = sheet.iter().find(|g| g.label == "View").unwrap();
-        assert!(view.entries.contains(&("Toggle Dual Pane".into(), "Ctrl+\\".into())));
-        assert!(view.entries.contains(&("Toggle Dual Pane".into(), "Ctrl+Shift+D".into())));
+        assert!(view
+            .entries
+            .contains(&("Toggle Dual Pane".into(), "Ctrl+\\".into())));
+        assert!(view
+            .entries
+            .contains(&("Toggle Dual Pane".into(), "Ctrl+Shift+D".into())));
         assert!(
-            !sheet.iter().flat_map(|g| &g.entries).any(|e| e.1 == "Ctrl+PageDown"),
+            !sheet
+                .iter()
+                .flat_map(|g| &g.entries)
+                .any(|e| e.1 == "Ctrl+PageDown"),
             "unlisted fixed chords stay out"
         );
         assert!(
-            !sheet.iter().flat_map(|g| &g.entries).any(|e| e.0.starts_with("Git Graph:")),
+            !sheet
+                .iter()
+                .flat_map(|g| &g.entries)
+                .any(|e| e.0.starts_with("Git Graph:")),
             "unavailable commands stay out"
         );
         let mut entries = edit.entries.clone();
@@ -571,11 +656,73 @@ mod tests {
         let o = Overrides::new();
         let all: usize = editor_groups(&o, "").iter().map(|g| g.1.len()).sum();
         assert_eq!(all, COMMANDS.len());
-        let copy: Vec<CommandId> = editor_groups(&o, "copy").into_iter().flat_map(|g| g.1).collect();
+        let copy: Vec<CommandId> = editor_groups(&o, "copy")
+            .into_iter()
+            .flat_map(|g| g.1)
+            .collect();
         assert!(copy.contains(&Copy) && copy.contains(&CopyToOtherPane));
         assert!(copy.len() < all);
-        let by_key: Vec<CommandId> = editor_groups(&o, "ctrl+shift+p").into_iter().flat_map(|g| g.1).collect();
+        let by_key: Vec<CommandId> = editor_groups(&o, "ctrl+shift+p")
+            .into_iter()
+            .flat_map(|g| g.1)
+            .collect();
         assert_eq!(by_key, [CommandPalette]);
         assert!(editor_groups(&o, "xyznonexistent123").is_empty());
+    }
+
+    #[test]
+    fn the_minus_key_round_trips_alone_and_as_a_chord_step() {
+        for keys in ["-", "alt-k -", "ctrl--"] {
+            let webview = to_webview(keys);
+            assert!(!webview.trim().is_empty(), "{keys:?} has a label");
+            assert_eq!(from_webview(&webview).as_deref(), Some(keys), "{webview:?}");
+        }
+        assert_eq!(to_webview("alt-k -"), "Alt+K -");
+    }
+
+    #[test]
+    fn unknown_key_names_never_replace_a_default() {
+        assert_eq!(from_webview("Ctrl+Foo"), None);
+        assert_eq!(from_webview("Ctrl+F13").as_deref(), Some("ctrl-f13"));
+        assert_eq!(from_webview("Ctrl+F25"), None);
+        let ov: Overrides = [("edit.copy".to_string(), Some("Ctrl+Foo".to_string()))].into();
+        assert_eq!(effective(&ov, CommandId::Copy).as_deref(), Some("ctrl-c"));
+        assert_eq!(
+            stroke_string(false, false, false, false, "audiovolumeup"),
+            None
+        );
+        for c in COMMANDS {
+            if let Some(keys) = c.shortcut {
+                assert!(
+                    parse(keys).is_some(),
+                    "default {keys:?} of {:?} parses",
+                    c.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plain_shift_and_alt_keys_belong_to_text_fields() {
+        for keys in [
+            "h",
+            "shift-h",
+            "alt-k h",
+            "f5",
+            "delete",
+            "space",
+            "ctrl-alt-q",
+        ] {
+            assert!(types_in_fields(keys), "{keys}");
+        }
+        for keys in [
+            "ctrl-h",
+            "ctrl-shift-p",
+            "cmd-k",
+            "ctrl-alt-cmd-q",
+            "ctrl-k h",
+        ] {
+            assert!(!types_in_fields(keys), "{keys}");
+        }
     }
 }

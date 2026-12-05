@@ -66,10 +66,24 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
     keybindings::bindings(overrides)
         .into_iter()
         .filter_map(|(id, keys)| {
-            let predicate = KeyBindingContextPredicate::parse(context(id)).ok()?;
-            KeyBinding::load(&keys, Box::new(Run(id)), Some(Rc::new(predicate)), false, None, cx)
-                .inspect_err(|e| eprintln!("explorer-gpui: ignoring binding {keys:?}: {e}"))
-                .ok()
+            // Text fields keep plain, Shift- and Alt-only keys (`Input` is
+            // gpui-base's text field context); `!` checks the whole stack.
+            let scope = if keybindings::types_in_fields(&keys) {
+                format!("{} && !Input", context(id))
+            } else {
+                context(id).to_string()
+            };
+            let predicate = KeyBindingContextPredicate::parse(&scope).ok()?;
+            KeyBinding::load(
+                &keys,
+                Box::new(Run(id)),
+                Some(Rc::new(predicate)),
+                false,
+                None,
+                cx,
+            )
+            .inspect_err(|e| eprintln!("explorer-gpui: ignoring binding {keys:?}: {e}"))
+            .ok()
         })
         .collect()
 }

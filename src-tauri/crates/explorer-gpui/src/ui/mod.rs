@@ -33,6 +33,35 @@ pub fn init(store: AppState, cx: &mut App) {
     cx.set_global(store);
     theme::apply(dark, zoom, cx);
     actions::bind(cx);
+    watch_settings(cx);
+}
+
+/// Config autoreload (ADR 0004, `config_watch.rs` in the WebView):
+/// `settings.json` edited by hand or by the WebView shell is adopted live.
+/// Watches its directory, so a symlinked file's target elsewhere is not
+/// watched (the WebView's watcher follows links; this one does not).
+fn watch_settings(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(dir) = AppState::get(cx).settings_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let watcher = AppState::get(cx).watcher.clone();
+    let Some((guard, mut rx)) = watcher.watch(&dir) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let _guard = guard;
+        while rx.next().await.is_some() {
+            // Coalesce a burst (write + rename) into one read.
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            while rx.try_recv().is_ok() {}
+            cx.update(AppState::reload_settings);
+        }
+    })
+    .detach();
 }
 
 pub fn window_options(cx: &App) -> WindowOptions {

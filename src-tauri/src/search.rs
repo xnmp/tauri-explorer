@@ -90,7 +90,9 @@ mod issue_651_streaming_integration_tests;
 #[path = "../test_support/issue_1404_walk_pool_test.rs"]
 mod issue_1404_walk_pool_tests;
 
-#[cfg(test)]
+// Only the Linux raw-name test stays app-side (it reads the app listing);
+// the portable tests moved to explorer-platform (#2027).
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs;

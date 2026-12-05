@@ -35,7 +35,9 @@ pub async fn cancel_content_search(search_id: u64) -> Result<(), AppError> {
     platform::cancel_content_search(search_id).await
 }
 
-#[cfg(test)]
+// Only the Linux raw-name test stays app-side (it reads the app listing);
+// the portable tests moved to explorer-platform (#2027).
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::platform;
 

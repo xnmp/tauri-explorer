@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPUI shell — visual gallery (#2022)</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e8ee;
+    --muted: #9aa3b2; --accent: #6aa7ff; --warn: #f0b45a; --bad: #ff7a7a; --ok: #6fd39a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 32px 40px 8px; max-width: 1600px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { margin: 48px 0 6px; font-size: 18px; font-weight: 600; }
+  p.lead { color: var(--muted); margin: 0; max-width: 900px; }
+  main { padding: 0 40px 80px; max-width: 1600px; margin: 0 auto; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
+  nav a { color: var(--muted); text-decoration: none; border: 1px solid var(--line);
+          padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+  nav a:hover { color: var(--text); border-color: var(--accent); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  @media (max-width: 1100px) { .pair { grid-template-columns: 1fr; } }
+  figure { margin: 0; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; overflow: hidden; }
+  figure img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  figcaption { padding: 8px 12px; font-size: 12px; color: var(--muted);
+               display: flex; justify-content: space-between; gap: 12px; }
+  .tag { font-weight: 600; color: var(--text); }
+  .tag.webview { color: var(--accent); }
+  .tag.gpui { color: var(--ok); }
+  ul.gaps { margin: 10px 0 0; padding-left: 18px; color: var(--muted); }
+  ul.gaps li { margin: 3px 0; }
+  ul.gaps b.bad { color: var(--bad); font-weight: 600; }
+  ul.gaps b.warn { color: var(--warn); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+          gap: 16px; margin-top: 12px; }
+  .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: none;
+              align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
+  .lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; }
+  .lightbox.open { display: flex; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 12px; background: #1d1a12;
+          color: #e9d8b4; border-radius: 4px; margin-top: 16px; max-width: 1000px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GPUI shell — visual gallery</h1>
+  <p class="lead">Branch <code>feat/gpui-migration</code> (#2022). Left: the shipping WebView app
+  (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
+  same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
+  <nav>
+    <a href="#details">Details view</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#features">GPUI features</a>
+  </nav>
+  <div class="note">Verdict: behaviour is catching up, but visual polish is <b>not</b> at parity yet.
+  The gaps noted under each pair are the punch list for the polish pass.</div>
+</header>
+<main>
+
+<section id="details">
+  <h2>Details view</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-details.png" alt="WebView Details view"><figcaption><span class="tag webview">WebView</span><span>Translucent window, tab strip, uppercase headers</span></figcaption></figure>
+    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Opaque, no tab strip for a single tab</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="bad">Missing:</b> translucent/blurred window material, custom title bar with tab strip and window controls.</li>
+    <li><b class="warn">Typography:</b> WebView column headers are small caps with tracking; GPUI uses sentence case.</li>
+    <li><b class="warn">Icons:</b> WebView has distinct CSV/JSON/Markdown glyphs and folder overlays; GPUI icons are generic.</li>
+    <li><b class="warn">Columns:</b> no Length / Resolution columns; Size column clips at the window edge in narrow windows.</li>
+    <li><b class="warn">Sidebar:</b> collapsible section headers (BOOKMARKS, RECENT) and the Recycle Bin row differ.</li>
+    <li><b class="warn">Address bar:</b> WebView draws a pill field; GPUI's breadcrumbs sit on the bar background.</li>
+  </ul>
+</section>
+
+<section id="preview">
+  <h2>Preview pane</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview.png" alt="WebView preview"><figcaption><span class="tag webview">WebView</span><span>Shows a startup notice from the killed capture run</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview.png" alt="GPUI preview"><figcaption><span class="tag gpui">GPUI</span><span>Markdown rendered in the right dock</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Header:</b> WebView shows a filled type badge under the name; GPUI puts a plain chip beside it.</li>
+    <li><b class="warn">Selection:</b> the GPUI selected-row tint stops at the last column instead of spanning the list.</li>
+  </ul>
+</section>
+
+<section id="palette">
+  <h2>Command palette</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-palette.png" alt="WebView palette"><figcaption><span class="tag webview">WebView</span><span>Category column, key chips, footer hints</span></figcaption></figure>
+    <figure><img src="compare/gpui-palette.png" alt="GPUI palette"><figcaption><span class="tag gpui">GPUI</span><span>Inline label · category · shortcut</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="bad">Layout:</b> category and shortcut trail the label instead of sitting in aligned columns; shortcuts are not right-aligned.</li>
+    <li><b class="bad">Selection:</b> the highlight hugs the text instead of spanning the row (same bug class as the git graph rows, fixed there).</li>
+    <li><b class="warn">Chrome:</b> no "&gt;" prompt, no per-key chips, no Navigate / Execute / Close footer, lighter modal styling.</li>
+  </ul>
+</section>
+
+<section id="quickopen">
+  <h2>Quick Open</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-quickopen.png" alt="WebView Quick Open"><figcaption><span class="tag webview">WebView</span><span>Ctrl+P, empty query</span></figcaption></figure>
+    <figure><img src="compare/gpui-quickopen.png" alt="GPUI Quick Open"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+P, empty query</span></figcaption></figure>
+  </div>
+</section>
+
+<section id="menu">
+  <h2>Context menu (Shift+F10)</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-contextmenu.png" alt="WebView context menu"><figcaption><span class="tag webview">WebView</span><span></span></figcaption></figure>
+    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span></span></figcaption></figure>
+  </div>
+</section>
+
+<section id="features">
+  <h2>GPUI features (no WebView pair)</h2>
+  <div class="grid">
+    <figure><img src="gpui-git-graph.png" alt="Git graph"><figcaption><span class="tag gpui">Git graph</span><span>Lanes, ref chips, commit details</span></figcaption></figure>
+    <figure><img src="gpui-git-scm-panel.png" alt="SCM panel"><figcaption><span class="tag gpui">Source control</span><span>Groups, badges, folder roll-up</span></figcaption></figure>
+    <figure><img src="gpui-preview-bottom-image.png" alt="Image preview"><figcaption><span class="tag gpui">Image preview</span><span>Bottom dock, fitted</span></figcaption></figure>
+    <figure><img src="gpui-preview-right-csv.png" alt="CSV preview"><figcaption><span class="tag gpui">CSV preview</span><span>Table</span></figcaption></figure>
+    <figure><img src="gpui-preview-right-markdown.png" alt="Markdown preview"><figcaption><span class="tag gpui">Markdown preview</span><span>Dark theme</span></figcaption></figure>
+    <figure><img src="gpui-tabs-dual-pane.png" alt="Tabs and dual pane"><figcaption><span class="tag gpui">Tabs + dual pane</span><span></span></figcaption></figure>
+    <figure><img src="gpui-inline-rename.png" alt="Inline rename"><figcaption><span class="tag gpui">Inline rename</span><span></span></figcaption></figure>
+    <figure><img src="gpui-context-menu.png" alt="Context menu"><figcaption><span class="tag gpui">Context menu</span><span>Live shortcut hints</span></figcaption></figure>
+  </div>
+</section>
+</main>
+<div class="lightbox" id="lb"><img alt=""></div>
+<script>
+  const lb = document.getElementById('lb'), lbImg = lb.querySelector('img');
+  document.querySelectorAll('figure img').forEach(img => img.addEventListener('click', () => {
+    lbImg.src = img.src; lbImg.alt = img.alt; lb.classList.add('open');
+  }));
+  lb.addEventListener('click', () => lb.classList.remove('open'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+</script>
+</body>
+</html>

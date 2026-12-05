@@ -1,0 +1,35 @@
+[package]
+name = "explorer-gpui"
+version = "0.1.0"
+description = "Native GPUI shell for tauri-explorer, reading explorer-core in-process"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Standalone workspace: GPUI's dependency graph and upstream rev churn must not
+# perturb the shipping Tauri workspace's lockfile or its --workspace CI jobs.
+[workspace]
+
+[[bin]]
+name = "explorer-gpui"
+path = "src/main.rs"
+
+[lib]
+name = "explorer_gpui"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+explorer-core = { path = "../explorer-core" }
+gpui-kit = "=0.12.0"
+anyhow = "1"
+
+[dev-dependencies]
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

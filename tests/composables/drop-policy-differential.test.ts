@@ -741,6 +741,12 @@ describe.each(dropPlatforms)("differential drop outcomes: %s", platform => {
     const uri = dt.getData("text/uri-list");
     if (c.source === "recent") {
       expect(uri).not.toContain("file:"); expect(io.start).not.toHaveBeenCalled();
+    } else if (platform === "linux" && c.transport !== "dom-only") {
+      // WebKitGTK 2.54.4+ omits `text/uri-list` from GTK drag-begin when web JS
+      // passes `file://` URIs; Linux Tauri publishes a single valid URN carrier
+      // that Rust's GTK `drag-data-get` swaps for verified `file://` URIs (#2020).
+      expect(uri).toBe(`urn:tauri-explorer:file-drag:${modules.drag.dragState.current.sessionId}`);
+      expect(new URL(uri).protocol).toBe("urn:");
     } else {
       expect(uri).toBe("file://" + sourcePath);
       // WebKit's sanitizer parses the entire value as one URL. A session

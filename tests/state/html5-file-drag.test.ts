@@ -61,8 +61,21 @@ describe("shared HTML5 filesystem source protocol", () => {
     const source = createHtml5FileDrag(); source.start({ dataTransfer: payload } as DragEvent, { path: "/my folder", name: "my folder", kind: "directory" });
     expect(payload.getData("application/x-explorer-path")).toBe("/my folder");
     expect(payload.getData("application/x-explorer-kind")).toBe("directory");
-    expect(payload.getData("text/uri-list")).toBe("file:///my%20folder");
+    expect(payload.getData("text/uri-list")).toBe(`urn:tauri-explorer:file-drag:${dragState.current?.sessionId}`);
     expect(native.mock.calls[0][0].item).toEqual(["/my folder"]);
+  });
+
+  it("returns drop authority to DOM when Linux native handoff signals domFallback after acknowledge (#2020)", async () => {
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI_INTERNALS__: {} }));
+    const source = createHtml5FileDrag();
+    source.start({ dataTransfer: transfer() } as DragEvent, data);
+    const sessionId = dragState.current!.sessionId!;
+    await vi.waitFor(() => expect(dragState.nativeOwns(sessionId)).toBe(true));
+    native.mock.calls[0][1]?.({ result: "Cancelled", domFallback: true });
+    expect(dragState.nativeOwns(sessionId)).toBe(false);
+    expect(dragState.current?.transport).toBeUndefined();
+    expect(dragState.survivingHtml5Source()?.sessionId).toBe(sessionId);
+    source.end();
   });
 
   it("keeps a newer gesture intact when an old browser source ends", () => {

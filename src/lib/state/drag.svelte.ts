@@ -312,6 +312,8 @@ export const dragState = {
       },
       failed: () => {
         nativeLeases.delete(id);
+        if (nativeOwnedSession === id) nativeOwnedSession = undefined;
+        updateHtml5Gesture(id, { nativeAccepted: false });
         saveNativeDecision({ sessionId: id, accepted: false,
           html5StartedAt: data.html5StartedAt, uncertainty: data.html5Uncertainty, ordinal: data.gestureSequence, html5EndedAt: readHtml5Gestures().find(item => item.data.sessionId === id)?.endedAt });
         updateTransport(data, undefined);

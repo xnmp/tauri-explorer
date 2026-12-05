@@ -16,7 +16,7 @@ fn image_resolution_reads_source_headers_and_refreshes_replaced_files() {
             DynamicImage::new_rgb8(width, height)
                 .save_with_format(&path, format)
                 .unwrap();
-            let actual = tauri::async_runtime::block_on(get_image_resolution(
+            let actual = crate::executor::block_on(get_image_resolution(
                 path.to_string_lossy().into_owned(),
             ));
             assert_eq!(
@@ -42,9 +42,7 @@ fn image_resolution_unavailable_inputs_do_not_break_listing_consumers() {
         dir.path().join("missing.jpg"),
     ] {
         assert_eq!(
-            tauri::async_runtime::block_on(get_image_resolution(
-                path.to_string_lossy().into_owned()
-            )),
+            crate::executor::block_on(get_image_resolution(path.to_string_lossy().into_owned())),
             None
         );
     }

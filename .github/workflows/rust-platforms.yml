@@ -115,7 +115,7 @@ jobs:
           try {
             & fsutil.exe 8dot3name set 0
             if ($LASTEXITCODE -ne 0) { throw "Could not enable NTFS 8.3 creation" }
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml --lib ntfs_short_name_alias_keeps_physical_identity -- --ignored --nocapture 2>&1
+            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib ntfs_short_name_alias_keeps_physical_identity -- --ignored --nocapture 2>&1
             $testExit = $LASTEXITCODE
             $result | Out-Host
             if ($testExit -ne 0) { throw "NTFS 8.3 physical identity test failed" }
@@ -155,7 +155,7 @@ jobs:
             $volume = Get-Volume -DriveLetter $letter -ErrorAction Stop
             if ($volume.FileSystem -ne 'FAT32') { throw "Test volume uses $($volume.FileSystem), not FAT32" }
             $env:TAURI_FAT32_ROOT = "${letter}:\"
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml --lib fat32_volume_enumerates_without_reversible_file_ids -- --ignored --nocapture 2>&1
+            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib fat32_volume_enumerates_without_reversible_file_ids -- --ignored --nocapture 2>&1
             $testExit = $LASTEXITCODE
             $result | Out-Host
             if ($testExit -ne 0) { throw "FAT32 directory enumeration test failed" }

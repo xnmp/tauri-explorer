@@ -30,10 +30,37 @@ getrandom = "0.4"
 hex = "0.4"
 dunce = "1"
 portable-pty = "0.9"
+base64 = "0.23"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "7"
+rayon = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }
+# Platform trash: macOS Trash, Windows Recycle Bin (files::trash, trash_inventory).
+trash = "5"
+# Default-application launching (files::external_apps).
+opener = "0.8"
+# recently-used.xbel URI decoding (os_recent).
+percent-encoding = "2.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
+# UDisks2 / GVfs discovery and mounting (files::linux_volumes, ADR 0025).
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+# "Open with" application discovery (files::open_with).
+gio = "0.22"
+# GDesktopAppInfo moved out of gio in gtk-rs 0.22.
+gio-unix = "0.22"
+# recently-used.xbel (os_recent).
+quick-xml = "0.42"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+# Handle-relative native directory and file-identity access, and the Shell
+# Recycle Bin COM sink (files/).
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "time"] }
 proptest = "1.11"
 tempfile = "3"

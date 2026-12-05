@@ -279,7 +279,7 @@ function lintRustFile(fileRel, source) {
     if (resultErrorType(retType) === "String") {
       warnings.push({
         file: fileRel, line: j + 1, rule: "rust-command-error-type",
-        msg: `command ${name} returns Result<_, String> — return Result<_, AppError> (see src-tauri/src/error.rs)`,
+        msg: `command ${name} returns Result<_, String> — return Result<_, AppError> (see src-tauri/crates/explorer-platform/src/error.rs)`,
       });
     } else if (retType === "bool" && !isProbeName(name) && !RUST_BOOL_ALLOW.has(name)) {
       warnings.push({

@@ -2,6 +2,8 @@
 //! uniquely named disposable file and owns the listing registry alone.
 use super::*;
 use std::fs;
+#[cfg(target_os = "windows")]
+use std::path::Path;
 
 #[cfg(target_os = "windows")]
 #[test]

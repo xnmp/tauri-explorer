@@ -1,10 +1,10 @@
 //! Pure retention policy (ADR 0023). No filesystem or coordinator ownership.
-use super::*;
 use crate::files::recovery::checkpoint::{
     Checkpoint, Decision, Phase, RetirementState, Sides, State, Step,
 };
 use crate::files::recovery::coordinator::test_fixture::fixture;
 use crate::files::recovery::model::{OperationSpec, ReplacementSpec, StagedPayload};
+use crate::files::recovery::retention::*;
 
 fn spec() -> ReplacementSpec {
     let (_directory, _coordinator, reservation, spec) = fixture();

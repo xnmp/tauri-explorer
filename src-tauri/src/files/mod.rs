@@ -99,6 +99,7 @@ pub(crate) use explorer_platform::files::{is_network_share, run_blocking};
 pub(crate) use explorer_platform::files::metadata_to_entry_with_git_repo_probe;
 pub use explorer_platform::files::{FileEntry, FileKind};
 use serde::Serialize;
+#[cfg(target_os = "linux")]
 use std::path::Path;
 
 /// The mount table, for finding the mount that holds a path by pathname

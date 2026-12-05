@@ -6,7 +6,7 @@ in `src/`, so rules for some of them live with their feature:
 | Module | Rules |
 | --- | --- |
 | `git_*.rs`, `github.rs`, `git_avatar.rs` | `src/lib/components/git-graph/CLAUDE.md` |
-| `search_cache.rs`, `search.rs`, `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
+| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
 | `renderer_owner.rs` | `src-tauri/src/renderer_owner/CLAUDE.md` |
 | `user_report.rs`, `user_report_github.rs` | `website/api/CLAUDE.md` |
 | `main.rs` (`processEntryMs`), startup logging | `e2e-tauri/CLAUDE.md` § Native qualification |
@@ -65,6 +65,31 @@ cleanup on drop. Event emission crosses the boundary as closures or sinks
 (`linux_volumes::init_monitor`). Tests that need the app's recovery runtime
 stay in `src-tauri/test_support/` and import the platform paths explicitly;
 runtime-free tests move with their module.
+
+Search, content search, thumbnails, crop encoding, the clipboard and the
+wallpaper backends live in the platform crate too (#2027). The app's
+`search.rs`, `content_search.rs`, `thumbnails.rs`, `clipboard/mod.rs` and
+`wallpaper.rs` keep only the Tauri commands, which forward to platform
+functions of the same name; `image_crop` is re-exported at `crate::image_crop`.
+Events cross the boundary as a sink or closure: Quick Open publishes through
+`search::SearchResultsSink`, content search and clipboard publication take an
+`emit`/`notify` closure. Quick Open caches a root's listing only while the
+shell's recursive watch covers it; the app passes `files::fs_watcher` as
+`search::SearchCacheCoverage`, and the streaming, #651 and #1404 tests that
+need that real watcher stay in `src-tauri/test_support/`. The preview
+renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`), ZIP
+compress/extract (`archive.rs`: admission, file history and the Tauri progress
+tracker) and report-attachment routing (`clipboard/report.rs`, built from
+`user_report`) stay in the app; only the archive listing moved. `thumbnails`
+and `image_crop` sit behind the default `native-codecs` feature, because
+libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
+of `-p explorer-platform` from a host without a target C toolchain
+(`cargo xwin check`, macOS `CC=true cargo check`) pass `--no-default-features`.
+The app always enables the feature, so checking the app crate still needs the
+target's C toolchain. Test fixtures under `src-tauri/` that platform tests read
+are mapped to the platform crate by `scripts/rust-affected.mjs` through the
+string literal naming them. The platform's `e2e-hooks`
+feature is only enabled through the app's `e2e-hooks`.
 
 ## Crate and test layout
 

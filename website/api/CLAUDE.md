@@ -3,7 +3,8 @@
 The relay is deployed independently of the app; deploy it alongside app changes that depend on it.
 The attachment rules below span the app too: `UserReportDialog.svelte`,
 `state/user-report-draft.svelte.ts`, `src-tauri/src/user_report*.rs` and
-`src-tauri/src/clipboard/content.rs`.
+`src-tauri/src/clipboard/report.rs` (clipboard reads:
+`src-tauri/crates/explorer-platform/src/clipboard/content.rs`).
 
 ## Attachments (ADR 0029)
 
@@ -15,7 +16,7 @@ Video reports support MP4/WebM/MOV within the existing 2 MiB/file cap. Clipboard
 attachments use the ordered file snapshot and require one copied video file;
 retain image-data fallback for non-video paths and failed file-list discovery,
 preserving image validation/read errors. Clipboard routing and availability
-share `clipboard/content.rs`; test mixed image/file clipboard owners. Check container
+share `clipboard/report.rs`; test mixed image/file clipboard owners. Check container
 signatures in frontend draft admission, native submission and the relay, and
 deploy the relay alongside the app. ADR 0029 governs copied-file authority,
 bounded reads, signature limits, public disclosure and upload cleanup/uncertainty.

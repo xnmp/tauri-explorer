@@ -100,7 +100,7 @@ pub(super) trait ClipboardBackend {
 
 /// Stateless text and image reads, used outside the file-clipboard worker so
 /// terminal paste and screenshots never queue behind a slow file-list write.
-pub(super) trait ClipboardReader {
+pub trait ClipboardReader {
     fn read_text(&self) -> Result<String, AppError>;
 
     fn has_image(&self) -> bool;

@@ -1,10 +1,11 @@
 //! A busy rayon pool must not turn a Quick Open walk into a complete, empty
 //! result (#1404, `docs/lessons/1404-quick-open-threadpool-busy.md`).
 
-use super::{
+use super::WatchedSearchRoots;
+use explorer_platform::search::{
     fuzzy_search_sync, lock_test_cache_commands, override_walk_parallelism_for_test,
-    start_streaming_search_with_sink, stream_walk_count_for_test, walk_count_for_test,
-    SearchResultsEvent, SearchResultsSink, SEARCH_ENTRY_CACHE,
+    start_streaming_search, stream_walk_count_for_test, walk_count_for_test, SearchResultsEvent,
+    SearchResultsSink, SEARCH_ENTRY_CACHE,
 };
 use jwalk::Parallelism;
 use std::fs;
@@ -36,8 +37,9 @@ impl Searches {
     }
 
     fn start(&self, root: &Path, query: &str) -> u64 {
-        tauri::async_runtime::block_on(start_streaming_search_with_sink(
+        tauri::async_runtime::block_on(start_streaming_search(
             ChannelSink(self.sink.clone()),
+            &WatchedSearchRoots,
             query.to_string(),
             root.to_string_lossy().into_owned(),
             20,
@@ -219,6 +221,7 @@ fn a_failed_listing_walk_is_never_cached() {
             root.path().to_string_lossy().into_owned(),
             20,
             None,
+            &WatchedSearchRoots,
         )
         .expect("non-streaming Quick Open search")
         .results

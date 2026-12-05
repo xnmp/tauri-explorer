@@ -7,10 +7,10 @@ use std::io::{Cursor, Write};
 
 mod gif_crop;
 mod icon_crop;
-pub(crate) use icon_crop::preview as icon_preview;
+pub use icon_crop::preview as icon_preview;
 mod png_crop;
 mod svg_crop;
-pub(crate) use svg_crop::SvgViewport;
+pub use svg_crop::SvgViewport;
 mod webp_crop;
 
 pub(crate) const MAX_BYTES: usize = 200 * 1024 * 1024;
@@ -48,7 +48,7 @@ impl Write for Encoded {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CropRect {
+pub struct CropRect {
     pub left: u32,
     pub top: u32,
     pub right: u32,
@@ -56,7 +56,7 @@ pub(crate) struct CropRect {
 }
 
 impl CropRect {
-    pub(crate) fn validate(self, width: u32, height: u32) -> Result<Self, AppError> {
+    pub fn validate(self, width: u32, height: u32) -> Result<Self, AppError> {
         if self.left >= self.right
             || self.top >= self.bottom
             || self.right > width
@@ -82,7 +82,7 @@ pub(super) fn failure(message: impl std::fmt::Display) -> AppError {
     AppError::Other(format!("Cannot crop image: {message}"))
 }
 
-pub(super) fn dimensions(width: u32, height: u32) -> Result<(), AppError> {
+pub fn dimensions(width: u32, height: u32) -> Result<(), AppError> {
     if width == 0
         || height == 0
         || width > 16_384
@@ -201,12 +201,12 @@ fn still(bytes: &[u8], format: ImageFormat, crop: CropRect) -> Result<Vec<u8>, A
     Ok(output.into_bytes())
 }
 
-#[cfg(test)]
-pub(crate) fn encode(bytes: &[u8], crop: CropRect) -> Result<Vec<u8>, AppError> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn encode(bytes: &[u8], crop: CropRect) -> Result<Vec<u8>, AppError> {
     encode_with_viewport(bytes, crop, None)
 }
 
-pub(crate) fn encode_with_viewport(
+pub fn encode_with_viewport(
     bytes: &[u8],
     crop: CropRect,
     viewport: Option<SvgViewport>,
@@ -265,7 +265,7 @@ pub(crate) fn encode_with_viewport(
 /// PNG for display; the original sequence remains the save source. Other
 /// normalized previews retain animation and color metadata;
 /// source bytes and their revision remain separate in the capture owner.
-pub(crate) fn canonical_preview(bytes: &[u8]) -> Result<Option<Vec<u8>>, AppError> {
+pub fn canonical_preview(bytes: &[u8]) -> Result<Option<Vec<u8>>, AppError> {
     if explorer_avif::is_avif(bytes) {
         return avif_preview(bytes).map(Some);
     }
@@ -304,7 +304,7 @@ pub(crate) fn canonical_preview(bytes: &[u8]) -> Result<Option<Vec<u8>>, AppErro
 
 /// Browser-compatible normalized first frame. Display conversion is separate
 /// from save encoding: crops retain every AVIF frame, depth and source metadata.
-pub(crate) fn avif_preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
+pub fn avif_preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     let frame = explorer_avif::decode_frame(bytes, 0).map_err(failure)?;
     let metadata = frame.metadata;
     dimensions(metadata.width, metadata.height)?;
@@ -378,7 +378,7 @@ pub(crate) fn avif_preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     Ok(output.into_bytes())
 }
 
-pub(crate) fn format_name(bytes: &[u8]) -> Result<&'static str, AppError> {
+pub fn format_name(bytes: &[u8]) -> Result<&'static str, AppError> {
     if svg_crop::candidate(bytes) {
         return Ok("SVG");
     }

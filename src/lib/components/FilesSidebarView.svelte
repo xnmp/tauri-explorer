@@ -746,9 +746,22 @@
     outline-offset: -2px;
   }
 
+  /* The hint overlays the header's right edge: in flow it was taller than the
+     label line, so showing it grew the header and shifted every bookmark row
+     under the pointer mid-drag (#2019). */
+  .quick-access > .section-header {
+    position: relative;
+  }
+
   .drop-hint {
-    margin-left: auto;
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    white-space: nowrap;
     font-size: 11px;
+    line-height: 1.4;
     font-weight: 500;
     color: var(--accent-text, var(--accent));
     background: color-mix(in srgb, var(--accent) 15%, transparent);

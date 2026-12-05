@@ -8,7 +8,9 @@ use crate::files::{
         Context,
     },
     recovery::Runtime,
+    trash_artifact::TrashArtifact,
 };
+use std::path::Path;
 use std::{
     fs,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},

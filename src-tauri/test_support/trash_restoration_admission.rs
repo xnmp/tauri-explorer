@@ -1,10 +1,23 @@
-use super::*;
+//! Freedesktop restoration admitted through the app's recovery runtime: exact
+//! claims, conflicts with concurrent work, and receipts across a batch. The
+//! restoration engine is the platform crate's
+//! (`explorer_platform::files::freedesktop_trash::restoration`).
+use crate::error::AppError;
 use crate::files::{
-    freedesktop_trash::Context,
-    recovery::{ResourceRequest, Runtime},
-    trash_mounts::MountSnapshot,
+    batch::DirectoryEffects,
+    freedesktop_trash::{restoration::*, Context},
+    recovery::{
+        resources::{Access, Scope},
+        ResourceRequest, Runtime,
+    },
+    trash_artifact::{RestoreRequest, TrashArtifact},
 };
-use std::{fs, os::unix::fs::symlink};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -14,10 +27,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let context = Context {
-            mounts: MountSnapshot::read().unwrap(),
-            data_home: root.path().join("data"),
-        };
+        let context = Context::for_data_home(root.path().join("data")).unwrap();
         let storage = root.path().join("recovery");
         Self {
             root,
@@ -301,88 +311,34 @@ fn a_failed_leaf_keeps_created_parents_available_to_later_items() {
     admission.finish().unwrap();
 }
 
+/// A trash deletion is admitted through the recovery coordinator, which
+/// refuses it while a managed copy still owns the source.
 #[test]
-fn partial_parent_creation_failure_preserves_refresh_effects_and_original_payload() {
-    use crate::files::batch::{self, BatchPlan};
-    let mut f = Fixture::new();
-    let request = f.trash("parent/blocked/deep/item");
-    fs::remove_dir_all(f.root.path().join("parent")).unwrap();
-    let prepared = Prepared::new(request.clone(), true).unwrap();
-    let mut parents = Some(prepared.parents);
-    let outcome = tauri::async_runtime::block_on(batch::run_with_effects(
-        BatchPlan::new(vec![request.path.clone()]).unwrap(),
-        move |_, effects| {
-            parents
-                .take()
-                .unwrap()
-                .open_with(&mut HashMap::new(), effects, |directory, name| {
-                    if name == OsStr::new("blocked") {
-                        return Err(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            "injected mkdir failure",
-                        ));
-                    }
-                    directory.create_directory_with_mode(name, 0o777)
-                })
-                .map(|_| ())
-        },
-    ));
-    assert!(f.root.path().join("parent").is_dir());
-    assert!(!f.root.path().join("parent/blocked").exists());
-    assert_eq!(outcome.failed.len(), 1);
-    assert!(outcome.failed[0].error.contains("injected mkdir failure"));
-    assert!(outcome.succeeded.is_empty());
-    for relative in ["", "parent", "parent/blocked"] {
-        let expected = f.root.path().join(relative);
-        assert!(
-            outcome
-                .refresh_dirs
-                .iter()
-                .any(|path| Path::new(path) == expected),
-            "missing refresh for {expected:?}: {:?}",
-            outcome.refresh_dirs
-        );
-    }
-    assert!(artifact_paths(&request).0.exists());
-}
-
-#[test]
-fn an_alias_retargeted_between_resolution_and_claim_capture_cannot_restore() {
-    let mut f = Fixture::new();
-    let mut request = f.trash("physical/item");
-    let alias = f.root.path().join("alias");
-    symlink(f.root.path().join("physical"), &alias).unwrap();
-    request.path = alias.join("item").to_str().unwrap().into();
-    let foreign = f.root.path().join("foreign");
-    fs::create_dir(&foreign).unwrap();
-    let (mut plan, claims) = prepare_with(std::slice::from_ref(&request), || {
-        fs::remove_file(&alias).unwrap();
-        symlink(&foreign, &alias).unwrap();
-    })
-    .unwrap();
-    assert!(claims
-        .iter()
-        .any(|claim| claim.path.0 == fs::canonicalize(&foreign).unwrap().join("item")));
-    let result = plan.execute_next(&request.path, &DirectoryEffects::default());
-    assert!(result.is_err(), "{result:?}");
-    assert!(!f.root.path().join("physical/item").exists());
-    assert!(!foreign.join("item").exists());
-    assert!(artifact_paths(&request).0.exists());
-}
-
-#[test]
-fn trash_view_preparation_refuses_a_missing_parent_instead_of_creating_it() {
-    let mut f = Fixture::new();
-    let request = f.trash("gone/item");
-    let target = PathBuf::from(&request.path);
-    let parent = target.parent().unwrap().to_owned();
-    fs::remove_dir(&parent).unwrap();
-    let (payload, _) = artifact_paths(&request);
-    let (mut plan, _claims) = prepare_existing_parents(std::slice::from_ref(&request)).unwrap();
-    let error = plan
-        .execute_next(&request.path, &DirectoryEffects::default())
-        .unwrap_err();
-    assert!(error.to_string().contains("no longer exists"), "{error}");
-    assert!(!parent.exists(), "the missing folder is not recreated");
-    assert!(payload.exists());
+fn deletion_is_refused_while_a_managed_copy_owns_its_source() {
+    let fixture = Fixture::new();
+    let source = fixture.root.path().join("source");
+    fs::create_dir(&source).unwrap();
+    let file = source.join("held.txt");
+    fs::write(&file, b"must remain while a copy reads it").unwrap();
+    let held = fixture.claim(&file, Access::Read, Scope::Subtree).unwrap();
+    let key = file.to_string_lossy().into_owned();
+    let Fixture {
+        root: _root,
+        context,
+        runtime,
+    } = fixture;
+    let result = tauri::async_runtime::block_on(runtime.admit_prepared(move || {
+        context
+            .prepare_selection(Arc::new(vec![key.clone()]))
+            .map(|selection| selection.into_admission())
+    }));
+    assert!(
+        result.is_err(),
+        "deletion must reject a source still owned by a copy"
+    );
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        b"must remain while a copy reads it"
+    );
+    held.finish().unwrap();
 }

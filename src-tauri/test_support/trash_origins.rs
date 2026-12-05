@@ -1,9 +1,10 @@
 //! Tauri Explorer's own deletion records (#863): the macOS Trash view lists
 //! and restores through them. These run the portable logic on any Unix with
 //! a fixture trash folder standing in for `~/.Trash`.
-use super::*;
 use crate::files::trash_inventory::recorded_inventory;
+use crate::files::trash_origins::*;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 struct Fixture {
     scratch: tempfile::TempDir,

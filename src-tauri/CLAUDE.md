@@ -34,6 +34,35 @@ foreground windows take the crash report (`claimLaunchCrash`). In-process tests
 release a marker with `abandon`, not `drop`: a sibling test's fork can share
 the descriptor, and so the lock, until it execs.
 
+## Shared platform crate (`crates/explorer-platform`, #2023)
+
+Tauri-free backend services live in `crates/explorer-platform`, which the
+Tauri crate and the native GPUI shell (#2022) both use. `src/lib.rs`
+re-exports each moved module at its old `crate::<name>` path, so call sites
+stay unchanged. Tauri commands that wrap platform code must remain thin
+`async fn` wrappers. The platform crate may not depend on tauri, wry,
+webkit2gtk, webview2 or GPUI; `node scripts/check-core-purity.mjs` enforces
+this. Its `cfg(test)` fault-injection hooks reach the app's tests through
+the `test-support` feature, which the app enables in dev-dependencies.
+
+The Tauri-free core of `files/` lives in `crates/explorer-platform/src/files/`
+(#2024): identity-checked removal, trash/Recycle Bin dispatch, listing and
+restore planning, the batch worker, the recovery models and SQLite journal
+(`schema.sql` unchanged), drives and Linux volume discovery, launchers, plus
+`os_recent` and `git_discard`. `src/files/mod.rs` and `src/files/recovery/mod.rs`
+re-export them at their old `crate::files::` paths. The recovery runtime and
+coordinator, the copy/move sessions and every admission-bound Linux
+trash/restore/delete stay in the app, because the runtime is bound to Tauri
+windows, channels, progress events and settings; extract them only behind a
+settings/subscription seam. Platform blocking work goes through
+`explorer_platform::executor::spawn_blocking`, which always uses one global
+runtime (Tauri's, installed at startup; an owned one otherwise) and never the
+caller's: a test's current-thread runtime would otherwise wait for detached
+cleanup on drop. Event emission crosses the boundary as closures or sinks
+(`linux_volumes::init_monitor`). Tests that need the app's recovery runtime
+stay in `src-tauri/test_support/` and import the platform paths explicitly;
+runtime-free tests move with their module.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.
@@ -80,7 +109,7 @@ shell from exiting. Include output larger than the PTY buffer to catch this.
 For cwd/lifecycle tests, observe initial shell output before writing input;
 startup typeahead has separate regression coverage.
 
-## Git discard tests (`git_discard.rs`)
+## Git discard tests (`crates/explorer-platform/src/git_discard.rs`, tests in `test_support/git_discard.rs`)
 
 External-filter discard tests must check index/worktree cleanliness with native
 Git. libgit2 does not run external clean filters, so its status can report a

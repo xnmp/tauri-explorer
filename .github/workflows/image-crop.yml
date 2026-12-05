@@ -61,7 +61,8 @@ jobs:
         run: |
           mkdir -p qualification-results/image-crop
           rustc -Vv > qualification-results/image-crop/rustc.txt
-          cargo test --manifest-path src-tauri/Cargo.toml image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/tests.log
+          # Crop encoding is the platform crate's (#2027); saves stay in the app.
+          cargo test --manifest-path src-tauri/Cargo.toml -p tauri-explorer -p explorer-platform image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/tests.log
       - name: Verify opt-in durable replacement and retained history
         if: runner.os == 'Linux'
         shell: bash

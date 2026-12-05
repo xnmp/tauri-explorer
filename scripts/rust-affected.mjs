@@ -439,6 +439,19 @@ export function commentOnlyEdit(baseText, headText) {
 }
 
 /**
+ * The sources whose string literals name a changed file. Only literals ending
+ * in the name count, so comments mentioning CLAUDE.md or a doc are not inputs.
+ * @param {string} file
+ * @param {RustSource[]} sources
+ */
+function namingSources(file, sources) {
+  const name = baseName(file);
+  return sources
+    .filter((s) => s.content.includes(`"${name}"`) || s.content.includes(`/${name}"`))
+    .map((s) => s.rel);
+}
+
+/**
  * @param {string[]} changed
  * @param {RustSource[]} sources
  * @param {{ maxFiles: number, metadata: () => any, root?: string, versionOnly?: boolean, read?: BlobReader }} options
@@ -469,15 +482,15 @@ export function selectRust(changed, sources, { maxFiles, metadata, root = ROOT, 
     if (f.startsWith(`${CRATE_ROOT}/`)) {
       if (read && f.endsWith(".rs") && provenCommentOnly(f, sources, read)) commentOnly.push(f);
       else touching.push(f);
+      // A data file under the app crate's directory (a test fixture, an
+      // icon) can be read by another crate's tests through a relative
+      // path: the platform crate's crop and thumbnail tests read
+      // src-tauri/test_support/fixtures/ and src-tauri/tests/fixtures/ (#2027).
+      if (!f.endsWith(".rs")) touching.push(...namingSources(f, sources));
       continue;
     }
     if (/\.rs$|(^|\/)Cargo\.(toml|lock)$/.test(f)) { reasons.push(`Rust file outside ${CRATE_ROOT}/: ${f}`); continue; }
-    // Only string literals ending in the name, so comments mentioning
-    // CLAUDE.md or a doc do not count as inputs.
-    const name = baseName(f);
-    for (const s of sources) {
-      if (s.content.includes(`"${name}"`) || s.content.includes(`/${name}"`)) touching.push(s.rel);
-    }
+    touching.push(...namingSources(f, sources));
   }
   if (reasons.length > 0) return allOf(reasons);
   if (touching.length === 0) {

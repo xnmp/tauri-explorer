@@ -35,8 +35,10 @@ export function useBackgroundDropFeedback() {
 export function useDropTarget(deps: DropTargetDeps) {
   let dropTargets = $state<Record<string, boolean>>({});
   let copyDropTargets = $state<Record<string, boolean>>({});
-  /** The gesture the recorded feedback belongs to. */
-  let epoch = feedbackEpoch;
+  /** The gesture the recorded feedback belongs to. Reactive so `isDropTarget`
+   * re-subscribes to `dropTargets` on the next drag after `retireDropFeedback()`
+   * short-circuits `epoch === feedbackEpoch && ...` (#2020). */
+  let epoch = $state(feedbackEpoch);
 
   function handleDragOver(event: DragEvent, entry: FileEntry): void {
     if (entry.kind !== "directory") return;

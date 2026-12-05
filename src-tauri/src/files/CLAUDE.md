@@ -1,7 +1,12 @@
 # Files backend rules
 
-`system::open_recycle_bin` (`src-tauri/src/system.rs`) and `search_cache.rs` sit
-outside this directory but their rules are here. `image_resolution.rs` (#994):
+Many modules named here now live in `src-tauri/crates/explorer-platform/src/files/`
+(#2024) and are re-exported at their old `crate::files::` paths; the rules
+apply to them there. `files/X.rs` below means whichever crate holds `X.rs`.
+
+`system::open_recycle_bin` (`src-tauri/src/system.rs`), `search_cache.rs` and
+`search.rs` (Quick Open, both in `src-tauri/crates/explorer-platform/src/`
+since #2025/#2027) sit outside this directory but their rules are here. `image_resolution.rs` (#994):
 see `src/lib/components/CLAUDE.md` § Details image metadata.
 
 ## Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014)

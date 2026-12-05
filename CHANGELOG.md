@@ -2,6 +2,23 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.4 — 2026-12-05
+
+### Fixed
+
+- Dragging files out of the app works again on Linux with WebKitGTK 2.54.4
+  and later, and folders keep highlighting as drop targets on repeated drags
+  in the same folder (#2020).
+- The Trash shows a trash icon in the address bar instead of a folder icon
+  followed by `trash://`, and clicking the icon opens the Trash (#2018).
+- The "Drop to pin" badge no longer shifts the Bookmarks list while you drag
+  over it (#2019).
+
+### Changed
+
+- Backend file services moved into a shared, Tauri-free crate, with no change
+  in behaviour (#2023, #2024, #2029).
+
 ## v0.37.3 — 2026-12-04
 
 ### Fixed

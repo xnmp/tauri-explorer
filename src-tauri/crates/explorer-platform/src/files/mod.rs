@@ -1,0 +1,239 @@
+//! Tauri-free filesystem services (#2024, ADR 0032): identity-checked native
+//! directory access and permanent removal, and the recovery model that their
+//! admission shares. The Tauri crate re-exports each module at its old
+//! `crate::files::<name>` path; shells call these directly.
+
+pub mod admission;
+pub mod batch;
+#[cfg(unix)]
+pub mod contained_removal;
+pub mod drives;
+pub mod entry_version;
+pub mod external_apps;
+// The Unix file-identity and handle-relative directory modules compile and
+// run their unit tests on macOS, but only Linux production paths call some of
+// them until a macOS adapter is connected (#772). Their dead-code allowance is
+// scoped to these modules so macOS still reports dead code elsewhere (#870).
+#[cfg(any(unix, windows, test))]
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code, unused_imports))]
+pub mod file_identity;
+#[cfg(target_os = "linux")]
+pub mod freedesktop_trash;
+#[cfg(target_os = "linux")]
+pub mod linux_gvfs_watch;
+#[cfg(target_os = "linux")]
+pub mod linux_mount_watch;
+#[cfg(target_os = "linux")]
+pub mod linux_volume_monitor;
+#[cfg(target_os = "linux")]
+pub mod linux_volumes;
+#[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
+#[path = "../../test_support/mount_namespace.rs"]
+pub mod mount_namespace;
+pub mod mutation;
+#[cfg(any(unix, windows, test))]
+// Recovery-only operations are currently exercised by tests on these platforms;
+// native media also uses their handle-relative read/identity subset (#970).
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code, unused_imports))]
+pub mod native_directory;
+pub mod object_id;
+pub mod open_with;
+pub mod permanent_delete;
+// Selections are admitted on Linux; other Unix platforms prepare one native
+// permanent deletion through the same observation and budget.
+#[cfg(unix)]
+pub mod prepared_selection;
+#[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+pub mod recovery;
+#[cfg(any(target_os = "windows", test))]
+pub mod restore_outcome;
+pub mod trash;
+pub mod trash_artifact;
+pub mod trash_inventory;
+#[cfg(target_os = "linux")]
+pub mod trash_mounts;
+// Records origins of items the app trashes; production use is macOS only.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod trash_origins;
+#[cfg(any(target_os = "windows", test))]
+pub mod trash_outcome;
+#[cfg(unix)]
+pub mod tree_removal;
+#[cfg(windows)]
+pub mod windows_io;
+#[cfg(target_os = "windows")]
+pub mod windows_paths;
+#[cfg(target_os = "windows")]
+pub mod windows_restore;
+pub mod worker;
+
+/// Native path prefixes distinguish remote shares from extended local paths.
+/// On Unix, even a double leading slash has no Windows prefix.
+pub fn is_network_share(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+}
+
+/// Run a blocking closure on the async runtime's blocking thread pool so
+/// heavy filesystem work doesn't stall the main async executor.
+pub async fn run_blocking<T, F>(f: F) -> Result<T, crate::error::AppError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, crate::error::AppError> + Send + 'static,
+{
+    worker::run_blocking_owned((), f).await
+}
+
+use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+/// File system entry representation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+    pub modified: String, // ISO 8601
+    #[serde(default)]
+    pub is_symlink: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symlink_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_empty: Option<bool>,
+    /// True when this directory entry is a valid git repo root. Always
+    /// `false` for non-directory entries. `#[serde(default)]` keeps older
+    /// callers/fixtures that omit the field compatible.
+    #[serde(default)]
+    pub is_git_repo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileKind {
+    File,
+    Directory,
+}
+
+/// Convert metadata to FileEntry, detecting symlinks.
+///
+/// Uses `symlink_metadata` (lstat) to check for symlinks, then follows with
+/// `fs::metadata` (stat) only for actual symlinks to get the resolved target info.
+/// This avoids redundant syscalls for the common case (non-symlink entries).
+pub fn metadata_to_entry(path: &Path, sym_meta: &fs::Metadata) -> FileEntry {
+    metadata_to_entry_with_git_repo_probe(path, sym_meta, true)
+}
+
+/// Convert metadata to a file entry, optionally skipping the per-directory
+/// `.git` probe used only for folder-icon decoration.
+pub fn metadata_to_entry_with_git_repo_probe(
+    path: &Path,
+    sym_meta: &fs::Metadata,
+    probe_git_repo: bool,
+) -> FileEntry {
+    let name = path
+        .file_name()
+        .map(|n| crate::wire_path::encode(n).into_owned())
+        .unwrap_or_default();
+
+    let is_symlink = sym_meta.file_type().is_symlink();
+
+    // For symlinks, follow to get resolved kind/size/modified.
+    // For non-symlinks, sym_meta already has the correct values.
+    let resolved = if is_symlink {
+        fs::metadata(path).ok()
+    } else {
+        None
+    };
+    let effective = resolved.as_ref().unwrap_or(sym_meta);
+
+    let kind = if effective.is_dir() {
+        FileKind::Directory
+    } else if is_symlink && fs::read_dir(path).is_ok() {
+        // Windows can't follow WSL/Linux symlinks (LX_SYMLINK reparse tags) via
+        // stat, so `fs::metadata` above reports the link itself, not its target.
+        // Enumerating the path makes the provider resolve the link: if it lists,
+        // the target is a directory. (Cheap — only for symlinks that didn't
+        // already resolve to a dir; a non-dir read_dir fails fast.)
+        FileKind::Directory
+    } else {
+        FileKind::File
+    };
+
+    // First check for a `.git` entry so plain folders avoid opening libgit2.
+    // Git then validates that entry; a stray or malformed marker must not
+    // decorate a normal folder as a repository. Listings on slow mounts skip
+    // this optional decoration probe to avoid a network round-trip per child.
+    let is_git_repo = probe_git_repo
+        && matches!(kind, FileKind::Directory)
+        && path.join(".git").exists()
+        && git2::Repository::open(path).is_ok();
+
+    let size = if effective.is_dir() {
+        0
+    } else {
+        effective.len()
+    };
+
+    let modified = effective
+        .modified()
+        .ok()
+        .map(|t| {
+            DateTime::<Local>::from(t)
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default();
+
+    let symlink_target = if is_symlink {
+        fs::read_link(path)
+            .ok()
+            .map(|t| crate::wire_path::encode_path(&t).into_owned())
+    } else {
+        None
+    };
+
+    FileEntry {
+        name,
+        path: crate::wire_path::encode_path(path).into_owned(),
+        kind,
+        size,
+        modified,
+        is_symlink,
+        symlink_target,
+        is_empty: None,
+        is_git_repo,
+    }
+}
+
+/// Convert metadata to FileEntry including the `is_empty` probe. Used only by
+/// single-entry call sites (create/rename/copy results) where the extra
+/// `read_dir` is trivial and the caller wants the flag resolved immediately.
+/// Directory *listings* deliberately skip this — they leave `is_empty` as `None`
+/// and let the frontend resolve emptiness lazily via `is_directory_empty` (#129),
+/// so a 10k-directory scan doesn't pay 10k `read_dir`s up front.
+pub fn metadata_to_entry_probed(path: &Path, sym_meta: &fs::Metadata) -> FileEntry {
+    let mut entry = metadata_to_entry(path, sym_meta);
+    fill_is_empty(std::slice::from_mut(&mut entry));
+    entry
+}
+
+/// Backfill `is_empty` for directory entries in parallel (one `read_dir` per
+/// subdirectory). Only [`metadata_to_entry_probed`] uses this now; listings
+/// resolve emptiness lazily on the frontend instead (#129).
+pub fn fill_is_empty(entries: &mut [FileEntry]) {
+    use rayon::prelude::*;
+    entries
+        .par_iter_mut()
+        .filter(|e| matches!(e.kind, FileKind::Directory) && e.is_empty.is_none())
+        .for_each(|e| {
+            e.is_empty = Some(
+                crate::wire_path::decode(&e.path)
+                    .is_ok_and(|path| fs::read_dir(path).is_ok_and(|mut d| d.next().is_none())),
+            );
+        });
+}

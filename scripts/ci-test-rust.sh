@@ -11,11 +11,15 @@ if [ "${RUST_SUITE:?}" = default ]; then
   node scripts/check-core-purity.mjs
   cargo clippy --manifest-path "$manifest" -p explorer-core --all-targets -- -D warnings
   cargo test --manifest-path "$manifest" -p explorer-core
+  # The Tauri-free platform crate owns Linux-only tests (trash, mounts,
+  # recovery journal) that the root package's --all-targets never compiles.
+  cargo clippy --manifest-path "$manifest" -p explorer-platform --all-targets -- -D warnings
 fi
 cargo clippy --manifest-path "$manifest" --all-targets --features "${RUST_CLIPPY_FEATURES:?}" -- -D warnings
 case "$RUST_SELECTION" in
   ALL)
-    cargo test --manifest-path "$manifest" --features "${RUST_TEST_FEATURES:?}" ;;
+    # The root package alone would skip explorer-platform's tests (#2024).
+    cargo test --manifest-path "$manifest" --features "${RUST_TEST_FEATURES:?}" -p tauri-explorer -p explorer-platform ;;
   *)
     packages=()
     for p in $RUST_SELECTION; do packages+=(-p "$p"); done

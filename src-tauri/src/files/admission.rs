@@ -60,14 +60,41 @@ pub(crate) trait Plan: Sized {
     fn resolve(self, admitted: impl Iterator<Item = std::path::PathBuf>) -> Result<Self, AppError>;
 }
 
-// Unadmitted hosts never refuse or retire.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) trait Settle {
-    /// Admission or binding failed before any worker started.
-    fn refused(error: AppError) -> Self;
-    /// The work returned, but its ownership record remains. This is only a
-    /// diagnostic: an error would invite replaying a completed effect.
-    fn unretired(&mut self, error: AppError);
+/// What an admitted operation returns on refusal or unretired ownership; the
+/// platform orchestration (`files::trash`, `files::trash_inventory`) shares it.
+pub(crate) use explorer_platform::files::admission::Settle;
+
+/// The platform's trash, restore and Recycle Bin orchestration admits through
+/// this runtime (#2028): Linux through the recovery coordinator, other hosts
+/// unadmitted, exactly as before the orchestration moved.
+impl explorer_platform::files::admission::Admit for Runtime {
+    type Owner = Owner;
+
+    #[cfg(unix)]
+    async fn admit_prepared<T, O, P, E, F>(&self, prepare: P, execute: E) -> O
+    where
+        T: Send + 'static,
+        O: Settle + Send,
+        P: FnMut() -> Result<(T, Vec<super::recovery::resources::Resource>), AppError>
+            + Send
+            + 'static,
+        E: FnOnce(T, Self::Owner) -> F + Send,
+        F: Future<Output = O> + Send,
+    {
+        #[cfg(target_os = "linux")]
+        {
+            admitted_prepared(self, prepare, execute).await
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            explorer_platform::files::admission::Admit::admit_prepared(
+                &explorer_platform::files::admission::Unadmitted,
+                prepare,
+                execute,
+            )
+            .await
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

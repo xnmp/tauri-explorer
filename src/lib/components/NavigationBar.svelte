@@ -13,6 +13,8 @@
   import { truncateBreadcrumbs } from "$lib/domain/breadcrumb-truncation";
   import { isWslDistroRoot, isWslHome } from "$lib/domain/wsl";
   import { directoryKey, isDriveRoot } from "$lib/domain/path";
+  import { trashBreadcrumbAnchor } from "$lib/domain/virtual-path";
+  import { trashName } from "$lib/domain/trash-label";
   import { drivesStore } from "$lib/state/drives.svelte";
   import { getCommandShortcut } from "$lib/state/commands.svelte";
   import BreadcrumbAutocomplete from "./BreadcrumbAutocomplete.svelte";
@@ -106,8 +108,11 @@
     return (fromPath ?? fromDetail ?? "").toUpperCase();
   });
 
-  type AnchorKind = "home" | "wsl-home" | "wsl-root" | "googledrive" | "removable" | "root";
+  type AnchorKind = "home" | "wsl-home" | "wsl-root" | "googledrive" | "removable" | "trash" | "root";
   const anchor = $derived.by<{ kind: AnchorKind; path: string; slice: number }>(() => {
+    // The Trash root collapses into a trash icon instead of folder + "trash://" (#2018).
+    const trash = trashBreadcrumbAnchor(explorer.breadcrumbs);
+    if (trash) return { kind: "trash", ...trash };
     if (wslHomeIndex >= 0)
       return { kind: "wsl-home", path: explorer.breadcrumbs[wslHomeIndex].path, slice: wslHomeIndex + 1 };
     if (wslDistroRoot) return { kind: "wsl-root", path: wslDistroRoot, slice: 1 };
@@ -353,7 +358,7 @@
       <button
         class="crumb root"
         onclick={(e) => { e.stopPropagation(); explorer.navigateTo(anchor.path, { autoEnterSingleSubdir: false }); }}
-        aria-label={anchor.kind === "wsl-home" ? "WSL home folder" : anchor.kind === "wsl-root" ? "WSL distribution root" : anchor.kind === "home" ? "Home folder" : anchor.kind === "googledrive" ? "Google Drive" : anchor.kind === "removable" ? `Removable drive ${driveAnchorLetter}` : "Root"}
+        aria-label={anchor.kind === "wsl-home" ? "WSL home folder" : anchor.kind === "wsl-root" ? "WSL distribution root" : anchor.kind === "home" ? "Home folder" : anchor.kind === "googledrive" ? "Google Drive" : anchor.kind === "removable" ? `Removable drive ${driveAnchorLetter}` : anchor.kind === "trash" ? trashName() : "Root"}
       >
         {#if anchor.kind === "home"}
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -401,6 +406,12 @@
               <path d="m18 12 1-1 1 1-1 1Z" />
             </svg>
           </span>
+        {:else if anchor.kind === "trash"}
+          <!-- Same bin as the sidebar's Recycle Bin entry (#2018). -->
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3.5 4.5H12.5L11.7 14H4.3L3.5 4.5ZM6 2H10L10.75 3.5H5.25L6 2ZM2.5 3.5H13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M6.5 7V11.5M9.5 7V11.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+          </svg>
         {:else}
           <!-- Root folder icon -->
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">

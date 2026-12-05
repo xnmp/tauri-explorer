@@ -46,8 +46,9 @@ export async function startExternalDrag(paths: string[], iconPath?: string): Pro
     // marks drop/cancel; treating command completion as drag completion would
     // retire the source before any receiver sees it.
     await new Promise<void>((resolve, reject) => {
-      void startFileDrag({ item, icon: iconPath || TRANSPARENT_PNG }, () => {
-        lease.complete();
+      void startFileDrag({ item, icon: iconPath || TRANSPARENT_PNG }, (payload) => {
+        if (payload?.domFallback) lease.failed();
+        else lease.complete();
         resolve();
       }, gesture).then(lease.acknowledge, reject);
     });

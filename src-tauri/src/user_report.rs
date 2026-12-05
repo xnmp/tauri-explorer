@@ -1,5 +1,9 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+// Magic-byte sniffing is shared with the platform clipboard readers.
+#[cfg(test)]
+use explorer_platform::media_magic::report_image_media_type;
+use explorer_platform::media_magic::valid_media_magic;
 const DEFAULT_REPORT_URL: &str = "https://tauri-explorer.vercel.app/api/report";
 const MAX_ATTACHMENTS: usize = 3;
 const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
@@ -58,43 +62,6 @@ impl SubmitReportError {
             message: message.into(),
         }
     }
-}
-
-fn valid_media_magic(media_type: &str, bytes: &[u8]) -> bool {
-    match media_type {
-        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
-        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
-        "video/mp4" | "video/quicktime" => {
-            if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
-                return false;
-            }
-            let size = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
-            if size < 16 || size > bytes.len() {
-                return false;
-            }
-            let brand = &bytes[8..12];
-            if media_type == "video/quicktime" {
-                brand == b"qt  "
-            } else {
-                [
-                    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"iso8", b"iso9",
-                    b"avc1", b"mp41", b"mp42", b"M4V ", b"MSNV", b"dash",
-                ]
-                .iter()
-                .any(|candidate| brand == *candidate)
-            }
-        }
-        _ => false,
-    }
-}
-
-#[cfg(any(test, all(not(windows), not(target_os = "macos"))))]
-pub(crate) fn report_image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    ["image/png", "image/jpeg", "image/gif"]
-        .into_iter()
-        .find(|media_type| valid_media_magic(media_type, bytes))
 }
 
 pub(crate) fn validate_attachments(

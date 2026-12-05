@@ -6,7 +6,7 @@ in `src/`, so rules for some of them live with their feature:
 | Module | Rules |
 | --- | --- |
 | `git_*.rs`, `github.rs`, `git_avatar.rs` | `src/lib/components/git-graph/CLAUDE.md` |
-| `search_cache.rs`, `search.rs`, `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
+| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
 | `renderer_owner.rs` | `src-tauri/src/renderer_owner/CLAUDE.md` |
 | `user_report.rs`, `user_report_github.rs` | `website/api/CLAUDE.md` |
 | `main.rs` (`processEntryMs`), startup logging | `e2e-tauri/CLAUDE.md` § Native qualification |
@@ -33,6 +33,63 @@ Liveness is the OS file lock, never a PID; markers also record the installation
 foreground windows take the crash report (`claimLaunchCrash`). In-process tests
 release a marker with `abandon`, not `drop`: a sibling test's fork can share
 the descriptor, and so the lock, until it execs.
+
+## Shared platform crate (`crates/explorer-platform`, #2023)
+
+Tauri-free backend services live in `crates/explorer-platform`, which the
+Tauri crate and the native GPUI shell (#2022) both use. `src/lib.rs`
+re-exports each moved module at its old `crate::<name>` path, so call sites
+stay unchanged. Tauri commands that wrap platform code must remain thin
+`async fn` wrappers. The platform crate may not depend on tauri, wry,
+webkit2gtk, webview2 or GPUI; `node scripts/check-core-purity.mjs` enforces
+this. Its `cfg(test)` fault-injection hooks reach the app's tests through
+the `test-support` feature, which the app enables in dev-dependencies.
+
+The Tauri-free core of `files/` lives in `crates/explorer-platform/src/files/`
+(#2024): identity-checked removal, trash/Recycle Bin dispatch, listing and
+restore planning, the batch worker, the recovery models and SQLite journal
+(`schema.sql` unchanged), drives and Linux volume discovery, launchers, plus
+`os_recent` and `git_discard`. `src/files/mod.rs` and `src/files/recovery/mod.rs`
+re-export them at their old `crate::files::` paths. The trash, permanent
+delete, restore and Recycle Bin orchestration is the platform's too, generic
+over `files::admission::Admit` (#2028): the app passes its recovery `Runtime`,
+which admits Linux work through the coordinator, and a shell without the
+coordinator passes `Unadmitted`. The recovery runtime and coordinator and the
+copy/move sessions stay in the app, because the runtime is bound to Tauri
+windows, channels, progress events and settings; extract them only behind a
+settings/subscription seam. Platform blocking work goes through
+`explorer_platform::executor::spawn_blocking`, which always uses one global
+runtime (Tauri's, installed at startup; an owned one otherwise) and never the
+caller's: a test's current-thread runtime would otherwise wait for detached
+cleanup on drop. Event emission crosses the boundary as closures or sinks
+(`linux_volumes::init_monitor`). Tests that need the app's recovery runtime
+stay in `src-tauri/test_support/` and import the platform paths explicitly;
+runtime-free tests move with their module.
+
+Search, content search, thumbnails, crop encoding, the clipboard and the
+wallpaper backends live in the platform crate too (#2027). The app's
+`search.rs`, `content_search.rs`, `thumbnails.rs`, `clipboard/mod.rs` and
+`wallpaper.rs` keep only the Tauri commands, which forward to platform
+functions of the same name; `image_crop` is re-exported at `crate::image_crop`.
+Events cross the boundary as a sink or closure: Quick Open publishes through
+`search::SearchResultsSink`, content search and clipboard publication take an
+`emit`/`notify` closure. Quick Open caches a root's listing only while the
+shell's recursive watch covers it; the app passes `files::fs_watcher` as
+`search::SearchCacheCoverage`, and the streaming, #651 and #1404 tests that
+need that real watcher stay in `src-tauri/test_support/`. The preview
+renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`), ZIP
+compress/extract (`archive.rs`: admission, file history and the Tauri progress
+tracker) and report-attachment routing (`clipboard/report.rs`, built from
+`user_report`) stay in the app; only the archive listing moved. `thumbnails`
+and `image_crop` sit behind the default `native-codecs` feature, because
+libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
+of `-p explorer-platform` from a host without a target C toolchain
+(`cargo xwin check`, macOS `CC=true cargo check`) pass `--no-default-features`.
+The app always enables the feature, so checking the app crate still needs the
+target's C toolchain. Test fixtures under `src-tauri/` that platform tests read
+are mapped to the platform crate by `scripts/rust-affected.mjs` through the
+string literal naming them. The platform's `e2e-hooks`
+feature is only enabled through the app's `e2e-hooks`.
 
 ## Crate and test layout
 
@@ -80,7 +137,7 @@ shell from exiting. Include output larger than the PTY buffer to catch this.
 For cwd/lifecycle tests, observe initial shell output before writing input;
 startup typeahead has separate regression coverage.
 
-## Git discard tests (`git_discard.rs`)
+## Git discard tests (`crates/explorer-platform/src/git_discard.rs`, tests in `test_support/git_discard.rs`)
 
 External-filter discard tests must check index/worktree cleanliness with native
 Git. libgit2 does not run external clean filters, so its status can report a

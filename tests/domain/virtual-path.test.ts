@@ -9,6 +9,7 @@ import {
   parseVirtualPath,
   virtualScheme,
   virtualBreadcrumbs,
+  trashBreadcrumbAnchor,
 } from "$lib/domain/virtual-path";
 import { toNativeSeparators } from "$lib/domain/path";
 
@@ -112,5 +113,26 @@ describe("isTrashPath case handling (#1823)", () => {
     expect(isTrashPath("TRASH://x/y")).toBe(true);
     expect(isTrashPath("/home/trash://x")).toBe(false);
     expect(isTrashPath("")).toBe(false);
+  });
+});
+
+describe("trashBreadcrumbAnchor (#2018)", () => {
+  it("collapses the trash:// root crumb into the trash anchor", () => {
+    // The address bar showed a root-folder icon followed by a raw "trash://"
+    // crumb; the anchor must absorb that crumb so only the trash icon remains.
+    expect(trashBreadcrumbAnchor(virtualBreadcrumbs("trash://")!)).toEqual({ path: "trash://", slice: 1 });
+  });
+
+  it("keeps crumbs below the Trash root and normalises the root spelling", () => {
+    const crumbs = virtualBreadcrumbs("TRASH://abc")!;
+    const anchor = trashBreadcrumbAnchor(crumbs)!;
+    expect(anchor.path).toBe("trash://");
+    expect(crumbs.slice(anchor.slice).map((c) => c.name)).toEqual(["abc"]);
+  });
+
+  it("is null outside the Trash", () => {
+    expect(trashBreadcrumbAnchor(virtualBreadcrumbs("demo://a")!)).toBeNull();
+    expect(trashBreadcrumbAnchor([{ path: "/" }, { path: "/home" }])).toBeNull();
+    expect(trashBreadcrumbAnchor([])).toBeNull();
   });
 });

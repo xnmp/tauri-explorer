@@ -1,9 +1,10 @@
-use super::{
-    fuzzy_search_sync, lock_test_cache_commands, walk_count_for_test, walk_streaming_entries,
-    Walked,
-};
+use super::WatchedSearchRoots;
 use crate::files::fs_watcher::{
     invalidate_directory_caches_for_change, mark_directory_watched_for_test,
+};
+use explorer_platform::search::{
+    fuzzy_search_sync, lock_test_cache_commands, walk_count_for_test, walk_streaming_entries,
+    Walked,
 };
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ fn result_names(query: &str, root: &std::path::Path) -> Vec<String> {
         root.to_string_lossy().into_owned(),
         20,
         None,
+        &WatchedSearchRoots,
     )
     .expect("Quick Open query")
     .results

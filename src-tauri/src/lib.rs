@@ -413,6 +413,8 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                 .level(log::LevelFilter::Warn) // third-party crates: warn only
                 .level_for("tauri_explorer", app_log_level)
                 .level_for("tauri_explorer_lib", app_log_level)
+                // Services moved into the platform crate log under its target.
+                .level_for("explorer_platform", app_log_level)
                 .rotation_strategy(RotationStrategy::KeepSome(7))
                 .max_file_size(10 * 1024 * 1024) // 10 MB
                 .timezone_strategy(TimezoneStrategy::UseLocal)

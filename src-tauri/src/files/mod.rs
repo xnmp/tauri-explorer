@@ -82,7 +82,8 @@ use explorer_platform::files::trash_mounts;
 #[cfg(all(test, unix))]
 use explorer_platform::files::trash_origins;
 mod watch_observation;
-#[cfg(windows)]
+// Only the recovery lock/storage adapters, compiled for tests on Windows.
+#[cfg(all(windows, test))]
 use explorer_platform::files::windows_io;
 #[cfg(target_os = "windows")]
 use explorer_platform::files::windows_restore;

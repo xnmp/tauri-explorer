@@ -25,7 +25,7 @@
 use crate::{error::AppError, files::trash_artifact::TrashSuccess};
 use std::path::Path;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use unix::prepare_selection;
 #[cfg(unix)]
 pub use unix::{prepare_exact_selection, PreparedSelection as ExactSelection};

@@ -163,7 +163,7 @@ fn platform_inventory() -> Inventory {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_inventory() -> Inventory {
+pub fn windows_inventory() -> Inventory {
     use std::os::windows::ffi::OsStrExt;
     let mut inventory = Inventory::default();
     let items = match trash::os_limited::list() {
@@ -316,7 +316,7 @@ fn windows_original_name(
 /// macOS keeps original locations private to Finder; items Tauri Explorer
 /// trashed itself restore through its own deletion record (#863).
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn macos_inventory() -> Inventory {
+pub fn macos_inventory() -> Inventory {
     let Some(root) = dirs::home_dir().map(|home| home.join(".Trash")) else {
         let mut inventory = Inventory::default();
         inventory.issues.push(TrashIssue {

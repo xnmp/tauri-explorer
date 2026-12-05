@@ -1394,6 +1394,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
+- `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
 - `src/domain/format.rs` — Windows-style sizes, compact relative times.
 - `src/domain/fuzzy.rs` — fuzzy/path scoring and ranking for Quick Open.
@@ -1409,6 +1410,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
+- `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours.
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
@@ -1429,7 +1431,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/cheatsheet.rs` — shortcut cheatsheet dialog (Ctrl+/): live bindings by category in balanced columns, link to the editor.
 - `src/ui/dialogs.rs` — delete confirmation, paste-conflict dialog, and the serialized async transfer driver.
 - `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
-- `src/ui/icons.rs` — entry icon glyph/colour.
+- `src/ui/icons.rs` — multi-colour SVG rasterisation (`Artwork` → `RenderImage` via `ImageSource::Custom`, cached per artwork and device px in the `IconCache` global), entry icons, sidebar/window-control glyphs.
 - `src/ui/keybindings.rs` — keybinding editor dialog: grouped searchable rows, record via a window-scoped keystroke interceptor (single key or chord), conflict/Override, Reset and Reset All.
 - `src/ui/menus.rs` — file-list context menus (`MenuModel`).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
@@ -1439,9 +1441,10 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives, recent).
 - `src/ui/settings.rs` — Settings dialog (Ctrl+,) and the WebView-styled modal pieces shared with the editor and cheatsheet (backdrop, card, title, section, row, switch, buttons).
-- `src/ui/theme.rs` — maps `ThemeTokens` + zoom onto gpui-component's theme; resolves the `theme` setting (incl. system) against window appearance.
-- `src/ui/workspace.rs` — window root: tab strip, split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
-- `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs.
+- `src/ui/theme.rs` — embeds and loads the Inter faces (`assets/fonts`, OFL), maps `ThemeTokens` + zoom onto gpui-component's theme (font, window radius/border, modal backdrop, title bar); resolves the `theme` setting (incl. system) against window appearance.
+- `src/ui/workspace.rs` — window root: custom title bar (gpui-component `TitleBar`, tab strip, window controls), split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
+- `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs, including visual-polish bounds (Details rows/columns, sideways scroll, palette geometry, sidebar rows and collapse, title bar).
+- `assets/fonts/` — Inter Regular/Medium/SemiBold/Bold static faces and the OFL licence, embedded by `ui/theme.rs`.
 - `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
 - `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.

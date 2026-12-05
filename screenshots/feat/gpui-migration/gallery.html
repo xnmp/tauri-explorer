@@ -53,10 +53,16 @@
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
     <a href="#details">Details view</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
-    <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#features">GPUI features</a>
+    <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
+    <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
-  <div class="note">Verdict: behaviour is catching up, but visual polish is <b>not</b> at parity yet.
-  The gaps noted under each pair are the punch list for the polish pass.</div>
+  <div class="note">After the 2026-12-05 polish pass, the GPUI shell matches the WebView's silhouette.
+  It has a 38px title bar with a tab strip, the Inter typeface, Material two-tone icons, full-width
+  Details selection with uppercase headers and six columns, the WebView's palette and Quick Open
+  layout, a pill address bar and the sidebar sections. The <b>Remaining</b> items under each pair are
+  the open gaps; <code>docs/gpui-polish-spec.md</code> § Punch list has the status of each item.
+  The WebView window is translucent over the wallpaper, while GPUI's is opaque, because there is no
+  blur on Linux.</div>
 </header>
 <main>
 
@@ -64,15 +70,12 @@
   <h2>Details view</h2>
   <div class="pair">
     <figure><img src="compare/tauri-details.png" alt="WebView Details view"><figcaption><span class="tag webview">WebView</span><span>Translucent window, tab strip, uppercase headers</span></figcaption></figure>
-    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Opaque, no tab strip for a single tab</span></figcaption></figure>
+    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Title bar with tab strip, Inter, Material icons, full-row selection</span></figcaption></figure>
   </div>
   <ul class="gaps">
-    <li><b class="bad">Missing:</b> translucent/blurred window material, custom title bar with tab strip and window controls.</li>
-    <li><b class="warn">Typography:</b> WebView column headers are small caps with tracking; GPUI uses sentence case.</li>
-    <li><b class="warn">Icons:</b> WebView has distinct CSV/JSON/Markdown glyphs and folder overlays; GPUI icons are generic.</li>
-    <li><b class="warn">Columns:</b> no Length / Resolution columns; Size column clips at the window edge in narrow windows.</li>
-    <li><b class="warn">Sidebar:</b> collapsible section headers (BOOKMARKS, RECENT) and the Recycle Bin row differ.</li>
-    <li><b class="warn">Address bar:</b> WebView draws a pill field; GPUI's breadcrumbs sit on the bar background.</li>
+    <li><b class="warn">Done:</b> 38px title bar with an always-visible tab strip and "+"; uppercase 11px/600 headers; Length and Resolution columns with "—"; right-aligned Size; 32px full-width rows with an 8% accent tint and a 3px bar; a narrow pane scrolls sideways instead of clipping; 240px sidebar with BOOKMARKS and RECENT chevron headers, coloured glyphs, Recycle Bin and no Home row; pill address bar with the current crumb in accent.</li>
+    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). No folder-peek carets, no special-folder badges on the gold folders, no tab fillets, and a folder icon on the tab instead of the git-branch glyph.</li>
+    <li><b class="warn">Typography:</b> Inter at the WebView's sizes and weights, but GPUI cannot track letters, so the 0.04em header tracking is missing.</li>
   </ul>
 </section>
 
@@ -80,11 +83,11 @@
   <h2>Preview pane</h2>
   <div class="pair">
     <figure><img src="compare/tauri-preview.png" alt="WebView preview"><figcaption><span class="tag webview">WebView</span><span>Shows a startup notice from the killed capture run</span></figcaption></figure>
-    <figure><img src="compare/gpui-preview.png" alt="GPUI preview"><figcaption><span class="tag gpui">GPUI</span><span>Markdown rendered in the right dock</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview.png" alt="GPUI preview"><figcaption><span class="tag gpui">GPUI</span><span>Name over an uppercase accent pill, then a divider</span></figcaption></figure>
   </div>
   <ul class="gaps">
-    <li><b class="warn">Header:</b> WebView shows a filled type badge under the name; GPUI puts a plain chip beside it.</li>
-    <li><b class="warn">Selection:</b> the GPUI selected-row tint stops at the last column instead of spanning the list.</li>
+    <li><b class="warn">Done:</b> the header stacks the name over the uppercase type pill; the selected row spans the list.</li>
+    <li><b class="bad">Remaining:</b> Markdown headings keep the text colour rather than <code>--accent-light</code> with an underline. gpui-component's TextView has no hook for heading colour.</li>
   </ul>
 </section>
 
@@ -92,12 +95,11 @@
   <h2>Command palette</h2>
   <div class="pair">
     <figure><img src="compare/tauri-palette.png" alt="WebView palette"><figcaption><span class="tag webview">WebView</span><span>Category column, key chips, footer hints</span></figcaption></figure>
-    <figure><img src="compare/gpui-palette.png" alt="GPUI palette"><figcaption><span class="tag gpui">GPUI</span><span>Inline label · category · shortcut</span></figcaption></figure>
+    <figure><img src="compare/gpui-palette.png" alt="GPUI palette"><figcaption><span class="tag gpui">GPUI</span><span>Same layout: ">" prompt, category column, chips, footer</span></figcaption></figure>
   </div>
   <ul class="gaps">
-    <li><b class="bad">Layout:</b> category and shortcut trail the label instead of sitting in aligned columns; shortcuts are not right-aligned.</li>
-    <li><b class="bad">Selection:</b> the highlight hugs the text instead of spanning the row (same bug class as the git graph rows, fixed there).</li>
-    <li><b class="warn">Chrome:</b> no "&gt;" prompt, no per-key chips, no Navigate / Execute / Close footer, lighter modal styling.</li>
+    <li><b class="warn">Done:</b> 600px box with a 16px radius and a 0.4 backdrop at 15vh; borderless input with ">"; uppercase category column; right-aligned key chips with "+"; an accent-filled selected row spanning the list; the Navigate / Execute / Close footer; 400px list cap.</li>
+    <li><b class="bad">Remaining:</b> no letter-spacing on the category column, and the WebView's backdrop blur is not reproduced.</li>
   </ul>
 </section>
 
@@ -105,16 +107,46 @@
   <h2>Quick Open</h2>
   <div class="pair">
     <figure><img src="compare/tauri-quickopen.png" alt="WebView Quick Open"><figcaption><span class="tag webview">WebView</span><span>Ctrl+P, empty query</span></figcaption></figure>
-    <figure><img src="compare/gpui-quickopen.png" alt="GPUI Quick Open"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+P, empty query</span></figcaption></figure>
+    <figure><img src="compare/gpui-quickopen.png" alt="GPUI Quick Open"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+P, empty query: RECENT rows</span></figcaption></figure>
   </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> RECENT label, two-line rows (name over path), a gold left border on folders, a "recent" pill and the footer.</li>
+    <li><b class="bad">Remaining:</b> the footer omits Downvote and Debug, because those features are not ported. The GPUI demo profile has one recent folder, so it shows fewer rows.</li>
+  </ul>
 </section>
 
 <section id="menu">
   <h2>Context menu (Shift+F10)</h2>
   <div class="pair">
-    <figure><img src="compare/tauri-contextmenu.png" alt="WebView context menu"><figcaption><span class="tag webview">WebView</span><span></span></figcaption></figure>
-    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span></span></figcaption></figure>
+    <figure><img src="compare/tauri-contextmenu.png" alt="WebView context menu"><figcaption><span class="tag webview">WebView</span><span>The capture shows no menu; spec § 10 has the CSS values</span></figcaption></figure>
+    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span>220px minimum width, plain-text hints</span></figcaption></figure>
   </div>
+  <ul class="gaps">
+    <li><b class="bad">Remaining:</b> gpui-component's PopupMenu fixes rows at about 28px (the WebView uses 38px) and uses the 8px theme radius (16px). Delete is not drawn in the danger colour. A menu opened from the keyboard anchors at the pane's bottom-left instead of the selected row.</li>
+  </ul>
+</section>
+
+<section id="settings">
+  <h2>Settings</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-settings.png" alt="WebView settings"><figcaption><span class="tag webview">WebView</span><span>Opens on the AI section</span></figcaption></figure>
+    <figure><img src="compare/gpui-settings.png" alt="GPUI settings"><figcaption><span class="tag gpui">GPUI</span><span>Opens on Appearance, so the panes differ by section</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> modal backdrop (black at 0.3, or 0.5 in dark), semibold Inter section headers.</li>
+    <li><b class="bad">Remaining:</b> the two shots open on different sections, so compare chrome rather than content. No backdrop blur.</li>
+  </ul>
+</section>
+
+<section id="cheatsheet">
+  <h2>Shortcut cheatsheet</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-cheatsheet.png" alt="WebView shortcut cheatsheet"><figcaption><span class="tag webview">WebView</span><span>Ctrl+/</span></figcaption></figure>
+    <figure><img src="compare/gpui-cheatsheet.png" alt="GPUI shortcut cheatsheet"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+/, on the shared modal backdrop</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="bad">Remaining:</b> the layout differs. GPUI uses a fixed two-column, 860px sheet, and the WebView's grouping and width are not matched yet. This pass did not restyle the cheatsheet.</li>
+  </ul>
 </section>
 
 <section id="features">

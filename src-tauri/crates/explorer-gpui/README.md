@@ -50,6 +50,7 @@ In short:
 - **Settings (Ctrl+, or "Settings"):** the WebView's dialog, sections, labels and search. Every row drives behaviour that is already ported: theme (light, dark, system), zoom, sidebar/address bar/status bar visibility, nav-bar buttons (including Refresh), yazi keys, hidden files, delete confirmation, default view, recent-items count, Recycle Bin, preview pane options and font size, Git status indicators and the Git Commit Graph flag (off by default, as in the WebView). Other WebView themes are drawn light or dark by their colour scheme.
 - **Keyboard Shortcuts ("Keyboard Shortcuts" or Settings → Open Keyboard Shortcuts):** every command grouped by category with search. Click a shortcut to record a key, or the chord button for a two-step chord. Escape or Cancel stops recording. A conflicting key is reported, and Override unbinds the other command. Reset restores one command or all of them. Changes apply at once to the keymap, menus, tooltips, palette and cheatsheet, in WebView spelling (`Ctrl+Shift+P`). As in the WebView, a text field keeps plain, Shift- and Alt-only keys (and Ctrl+Alt): bindings that start with one never fire while a field has focus.
 - **Shortcut cheatsheet (Ctrl+/):** the live bindings grouped by category, with a link to the editor.
+- **Look:** the WebView's visual language (`docs/gpui-polish-spec.md`, gallery in `screenshots/feat/gpui-migration/gallery.html`). Inter is embedded. Linux and Windows get a custom 38px title bar holding the tab strip and window controls, with client-side decorations and a 10px window radius; macOS keeps its native title bar. File icons are the WebView's Material two-tone SVGs, rasterised once per size and scale. Details has uppercase headers, six columns and full-row selection. The palette, Quick Open, sidebar, address pill, status bar and preview header follow the WebView, and every dialog sits on a modal backdrop.
 - **Other:** zoom, directory watching.
 
 Not ported yet:
@@ -87,7 +88,7 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 218 unit + 117 headless UI tests
+cargo test                                   # 229 unit + 122 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -164,3 +165,11 @@ GPUI facts that cost time:
 - `.test_support()` changes the element's type in test builds, so helpers that return `Stateful<Div>` leave it off and callers add it.
 - `window.click(id)` fails on an element scrolled out of view; filter long lists in tests before clicking a row.
 - Keep text inputs outside the `FILE_LIST` key context (the SCM panel is a sibling of the list, not a child), or Enter also fires OpenSelected.
+- `svg()` paints a one-colour alpha mask. Multi-colour icons go through `cx.svg_renderer().render_parsed(..)` into a `RenderImage`, drawn with `img(ImageSource::Custom(..))`, which is told the window's scale factor. Cache by artwork and device pixels (`ui/icons.rs`). usvg cannot read CSS `var()`, so the Material SVGs are rewritten to their fallbacks first.
+- GPUI clips to rectangles: a rounded parent does not round its children. The workspace root takes `window_corner_radii`, and the picker footer takes `rounded_b`.
+- An `overflow_x_scroll` container turns vertical wheel events sideways unless it also has `.restrict_scroll_to_axis()`. Details needs that, or the wheel scrolls the grid instead of the rows.
+- gpui-component's `TitleBar` hides its window controls unless `window.window_decorations()` is `Client`. Hyprland and other tiling compositors grant server-side decorations, so the controls do not appear there. Tabs inside the bar call `window.prevent_default()` on mouse down, so the press does not start a window move, and `cx.stop_propagation()` on click, so a double click does not maximise.
+- Style an `Input` through refinement: `.appearance(false)` drops the border and fill, `.text_size(..)` sizes the text, and `.px(0).py(0)` removes the padding.
+- `PopupMenu` fixes item height near 28px and uses `theme.radius`. `TextView` has no hook for heading colour. Dialogs draw their backdrop from `theme.overlay`.
+- GPUI has no letter-spacing.
+- Element ids built from tuples (`("picker-item", ix)`) are `NamedInteger`s, so `find_all("picker-item")` does not match them; probe `try_find((name, i))` instead.

@@ -21,7 +21,7 @@ describe("plugin Svelte ABI", () => {
   });
 
   it("matches the native package validator", () => {
-    const rust = read("src-tauri/src/installed_plugins/package.rs");
+    const rust = read("src-tauri/crates/explorer-platform/src/installed_plugins/package.rs");
     const match = rust.match(/const SVELTE_VERSION: &str = "([^"]+)";/);
     expect(match?.[1]).toBe(pin);
   });

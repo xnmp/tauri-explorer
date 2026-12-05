@@ -50,6 +50,13 @@ pub enum CommandId {
     CollapseAllPeeks,
     ToggleFolderPeek,
     ToggleFolderPeekCarets,
+    // Miller columns (#229)
+    ToggleMillerColumns,
+    MillerLayers0,
+    MillerLayers1,
+    MillerLayers2,
+    MillerLayers3,
+    ToggleMillerHideEmpty,
     // Git graph
     GitShowGraph,
     GitFetch,
@@ -426,6 +433,46 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ToggleMillerColumns,
+        "view.toggleMillerColumns",
+        "Toggle Miller Columns",
+        View,
+        Some("alt-m e"),
+        []
+    ),
+    cmd!(
+        MillerLayers0,
+        "view.millerLayers0",
+        "Miller Columns: Off",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers1,
+        "view.millerLayers1",
+        "Miller Columns: 1 Layer",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers2,
+        "view.millerLayers2",
+        "Miller Columns: 2 Layers",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers3,
+        "view.millerLayers3",
+        "Miller Columns: 3 Layers",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ToggleScmPanel,
         "view.toggleScmPanel",
         "Toggle Source Control Panel",
@@ -528,6 +575,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         ["dark mode", "light mode", "appearance", "colors"]
+    ),
+    // Generated settings toggles follow the hand-written view commands
+    // (`generateToggleCommands`), so a tie in the palette goes to those.
+    cmd!(
+        ToggleMillerHideEmpty,
+        "view.toggleMillerHideEmpty",
+        "Miller Columns: Toggle Hide Empty Folders",
+        View,
+        None,
+        []
     ),
     cmd!(
         ZoomIn,
@@ -1022,6 +1079,13 @@ pub fn search_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generated_setting_toggle_loses_palette_ties_to_hand_written_commands() {
+        // "toggle theme" is a subsequence of "Miller Columns: Toggle Hide
+        // Empty Folders" too; the WebView lists generated toggles last.
+        assert_eq!(search("toggle theme", |_| true)[0], CommandId::ToggleTheme);
+    }
 
     #[test]
     fn every_id_has_exactly_one_spec_and_unique_keys() {

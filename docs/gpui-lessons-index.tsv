@@ -159,7 +159,7 @@ L:1619-native-wsl-status-parity	lesson	Native and WSL status rows disagreed with
 L:1625-rust-fixture-platform-portability	lesson	#1625 — Rust git fixtures must not depend on the host filesystem or git config	case-distinct fixtures and autocrlf broke macOS/Windows CI	ignorecase,autocrlf,fixture,macos ci	N/A-INFRA	-	-	other
 L:1626-pr-cli-fixture-text-busy	lesson	PR CLI fixtures must not execute freshly written files	ETXTBSY executing just-written script fixture	ETXTBSY,flaky ci,fake gh	N/A-INFRA	-	-	other
 L:1637-filtered-discard-status-oracle	lesson	Filtered discard needs a filter-aware status oracle	libgit2 status test oracle ignored clean filter	ci failure,filter,status oracle	N/A-INFRA	-	-	other
-L:1642-miller-stale-listing	lesson	Miller columns: a slow listing overwrote a newer one	last-finished read published; needed request slot	stale column,slow listing,overwrite	RULE	FEATURE-NOT-PORTED	-	miller-columns
+L:1642-miller-stale-listing	lesson	Miller columns: a slow listing overwrote a newer one	last-finished read published; needed request slot	stale column,slow listing,overwrite	RULE	HONOURED-TESTED	-	miller-columns
 L:1647-apt-mirror-fallback	lesson	#1647 — hosted runners' Ubuntu mirror outage	apt mirror fallback in CI scripts	apt,mirror,ci timeout	N/A-INFRA	-	-	other
 L:1651-terminal-theme-and-island	lesson	#1651 — Terminal didn't match the theme, and wasn't an island	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	FEATURE-NOT-PORTED	-	terminal
 L:1656-external-drop-html-marker	lesson	#1656: external apps pasted the drag session URN	WebKitGTK offers text/html marker to external drop targets	drag to obsidian,urn pasted,text/html	N/A-WEBVIEW	-	-	dnd
@@ -169,7 +169,7 @@ L:1660-udisks-auth-message	lesson	#1660 — "can't mount external hdd": UDisks `
 L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils	apt package rename and pipefail SIGPIPE in CI script	webkit driver,apt,runner image	N/A-INFRA	-	-	other
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
 L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
-L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	FEATURE-NOT-PORTED	-	miller-columns
+L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
 L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 L:1705-tab-overflow	lesson	#1705 — Crowded window tabs need bounded targets and persistent controls	tab strip hid New tab when crowded	many tabs,new tab hidden,close glyph	RULE	UNCLEAR	-	tabs-panes
@@ -224,7 +224,7 @@ L:1955-dev-ci-red-direct-push	lesson	#1955: dev red after commits pushed straigh
 L:1956-delete-dialog-per-pane	lesson	#1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts	window-wide flag opened dialog in every mounted pane	delete,no dialog,shortcuts dead,hidden tab	RULE	HONOURED-UNTESTED	-	file-ops
 L:1959-modal-hidden-tab-ownership	lesson	#1959 — A window Modal inside a hidden tab owned input and locked every shortcut	hidden-tab dialog counted as open modal	modal,hidden tab,shortcuts dead,Ctrl+T	RULE	HONOURED-UNTESTED	-	keyboard-focus
 L:1960-rename-per-pane	lesson	#1960 — Inline rename was window-global and matched by path in every pane	rename session keyed by path across all panes	rename,dual pane,focus stolen,vanishes	RULE	HONOURED-UNTESTED	-	file-ops
-L:1964-new-pane-miller-columns	lesson	#1964 — New tabs and panes lost Miller columns	new pane must inherit source pane's per-pane view choice	new tab,miller,inherit,lost layers	RULE	FEATURE-NOT-PORTED	-	miller-columns
+L:1964-new-pane-miller-columns	lesson	#1964 — New tabs and panes lost Miller columns	new pane must inherit source pane's per-pane view choice	new tab,miller,inherit,lost layers	RULE	HONOURED-TESTED	-	miller-columns
 L:1965-reload-app-command	lesson	#1965 — Reload App palette command	reload URL drops warm and launch one-shots	reload,palette,warm window,launch	N/A-WEBVIEW	-	-	startup-session
 L:1972-github-latest-on-alpha	lesson	#1972 — GitHub "Latest" stuck on the v1.28.2 bridge	release channel manifest bridging	latest release,updater,bridge,manifest	N/A-INFRA	-	-	updater
 L:1974-ci-selection-inert-changes	lesson	#1974 — CI ran everything for inert changes	CI selector path rules	CI,selection,inert,docs	N/A-INFRA	-	-	other
@@ -265,7 +265,7 @@ L:592-fullscreen-preview-vertical-docks	lesson	Fullscreen preview in vertical do
 L:593-thumbnail-scroll-jank	lesson	#593 — Scrolling in a directory full of image thumbnails is laggy	sync decode and spinner animation per tile	thumbnails,scroll,jank,lag	RULE	FEATURE-NOT-PORTED	-	thumbnails
 L:595-remove-recent-logs-from-user-reports	lesson	#595 — "Recent logs" made every in-app report worse	submit-time log tail unrelated to bug	report,logs,noise	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:596-in-flight-report-toast	lesson	#596 — an optimistic close needs an in-flight signal	modal closed before async result no feedback	submit,toast,feedback,slow relay	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
-L:598-miller-columns-local-mutations	lesson	Miller columns and local file mutations	ancestor cache stale after off-pane mutation	miller,stale column,context menu	RULE	FEATURE-NOT-PORTED	-	miller-columns
+L:598-miller-columns-local-mutations	lesson	Miller columns and local file mutations	ancestor cache stale after off-pane mutation	miller,stale column,context menu	RULE	HONOURED-TESTED	-	miller-columns
 L:599-config-autoreload	lesson	#599 — config autoreload, and the two ways it can eat your settings	own write vs external edit loop/revert	settings,autoreload,revert,loop	RULE	HONOURED-TESTED	-	settings
 L:600-quick-open-search-debounce	lesson	Quick Open recursive-search debounce	recursive walk per keystroke	quick open,typing lag,cpu,walk	RULE	HONOURED-TESTED	-	quick-open
 L:601-polished-repository-git-badge	lesson	Repository Git badge polish	SVG badge theme vars and zoom capture	git badge,svg,theme	N/A-WEBVIEW	-	-	git-status
@@ -431,7 +431,7 @@ A:020	archive	feat/git-scm-own-panel (#96): SCM as independent panel instead of 
 A:021	archive	fix/zoom-drag-drop-marquee-broken (#88): Zoom breaks drag-drop hit detection, column resize, and marquee	CSS zoom coordinate spaces differ in WebKitGTK	zoom,drag drop,marquee,hit test	N/A-WEBVIEW	-	-	themes-zoom
 A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh	Diff view must not flash Loading on refresh	diff,blinking,loading,refresh	RULE	FEATURE-NOT-PORTED	-	scm
 A:023	archive	fix/git-badges-not-updating (#93): Git status badges stale after file changes	Git badges must refresh on watcher events, bypass cache	badges,stale,git status,watcher	RULE	HONOURED-TESTED	-	git-status
-A:024	archive	fix/miller-column-drop-empty-space (#84): Drop onto empty space in miller columns	Drop onto empty space of Miller column	miller,drop,empty space,dragleave	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:024	archive	fix/miller-column-drop-empty-space (#84): Drop onto empty space in miller columns	Drop onto empty space of Miller column	miller,drop,empty space,dragleave	RULE	HONOURED-TESTED	-	miller-columns
 A:025	archive	fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload	Suppress watcher refresh after local mutation (thumbnail flash)	thumbnails,reload,flash,delete,rename	RULE	FEATURE-NOT-PORTED	-	thumbnails
 A:026	archive	fix/miller-column-contiguous-title (#89): Miller column header styling	Miller column header styling	miller,header,border,styling	N/A-WEBVIEW	-	-	miller-columns
 A:027	archive	fix/git-scm-files-reflect-cwd (#95): Filter SCM to current directory	SCM filtered to current directory; commit counts repo-wide	scm,filter,cwd,commit count	RULE	HONOURED-TESTED	-	scm
@@ -460,10 +460,10 @@ A:049	archive	feat/manual-hide-via-right-click-context-menu: Per-folder hide lis
 A:050	archive	feat/command-palette-sort-modifiers: piggyback existing toggle semantics	Sort commands reuse toggle-direction semantics	sort,palette,type,direction	RULE	HONOURED-UNTESTED	-	palette-commands
 A:051	archive	fix/recent-folders-list-shows-non-existent-paths: Lazy prune in the consumer	Prune recents in consumer on mount/visibility	recent,nonexistent,sidebar,prune	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
-A:053	archive	feat/hide-empty-folders-in-miller-view: emptiness probe must respect the visibility rule	Empty-folder probe respects hidden visibility rule	miller,empty folders,hidden,dotfiles	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:053	archive	feat/hide-empty-folders-in-miller-view: emptiness probe must respect the visibility rule	Empty-folder probe respects hidden visibility rule	miller,empty folders,hidden,dotfiles	RULE	HONOURED-TESTED	-	miller-columns
 A:054	archive	fix/rename-input-font-size-larger-than-file-row-font: `font: inherit` does not protect against later overrides	Rename input font size pinned to label	rename,font size,mismatch	N/A-WEBVIEW	-	-	file-list-views
 A:055	archive	fix/multifile-progress-dialog-persists-after-cancel: Cancellation must dismiss UI separately from worker abort	Cancel dismisses UI separately from worker abort	progress dialog,cancel,persists,jobs	RULE	FEATURE-NOT-PORTED	-	file-ops
-A:056	archive	fix/miller-folders-external-refresh: Cache invalidation needs registered watcher	Miller ancestors must register watchers	miller,external refresh,watch_directory	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:056	archive	fix/miller-folders-external-refresh: Cache invalidation needs registered watcher	Miller ancestors must register watchers	miller,external refresh,watch_directory	RULE	HONOURED-TESTED	-	miller-columns
 A:057	archive	fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Scope role-based queries when multiple widgets 	Playwright locator scoping under parallelism	e2e flake,strict mode,role tab	N/A-INFRA	-	-	other
 A:058	archive	fix/marquee-zoom-hit-test: CSS zoom breaks coordinate math when mixing viewport and container-relative spaces	marquee coords must divide by zoom after subtracting rect	marquee,zoom,offset,selection	RULE	HONOURED-TESTED	-	marquee
 A:059	archive	perf/marquee-selection-remaining-lag: Eliminate remaining marquee selection lag sources	double rAF, rect cache, Svelte Set proxy	marquee,lag,drag select	N/A-WEBVIEW	-	-	marquee
@@ -493,7 +493,7 @@ A:082	archive	fix/preview-line-limit: Preview Line Limit and Large File Performa
 A:083	archive	fix/folder-preview-hidden: Folder Preview Respects Hidden Files	filter folder preview by showHidden	folder preview,hidden files	DUP	-	-	preview
 A:084	archive	fix/arrow-select-first: Arrow Key Selects First Item	no-selection check before step calc	arrow,no selection,first item	DUP	-	-	keyboard-focus
 A:085	archive	fix/tab-open-flash: Tab Open Flash and Close Animation	CSS animation replay on rerender	tab,animation,flash	N/A-WEBVIEW	-	-	tabs-panes
-A:086	archive	feat/miller-arrow-nav: Miller View Arrow Key Navigation	left/right navigate dirs when miller visible	miller,arrow,left right	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:086	archive	feat/miller-arrow-nav: Miller View Arrow Key Navigation	left/right navigate dirs when miller visible	miller,arrow,left right	RULE	HONOURED-UNTESTED	-	miller-columns
 A:087	archive	feat/tab-open-animation: Tab Opening Animation	CSS max-width keyframes	tab,animation	N/A-WEBVIEW	-	-	tabs-panes
 A:088	archive	fix/new-folder-empty-dir: New Folder in Empty Directory	inline create row must render when listing empty	new folder,empty folder,no input	RULE	HONOURED-UNTESTED	-	file-ops
 A:089	archive	fix/tiles-delete-lag: Tiles View Delete Lag and Thumbnail Flicker	progressive render limit reset; dialog animation ms	tiles,delete,flicker	N/A-WEBVIEW	-	-	file-list-views
@@ -501,10 +501,10 @@ A:090	archive	feat/text-file-preview: Text File Preview for Shell Scripts and Do
 A:091	archive	fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead	type-ahead must skip while chord pending	chord,type-ahead,suffix key	RULE	HONOURED-UNTESTED	-	keyboard-focus
 A:092	archive	fix/light-theme-preview: Preview Pane Light Theme Support	highlight.js global CSS vs scheme	light theme,code unreadable	N/A-WEBVIEW	-	-	preview
 A:093	archive	fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode	Set as Wallpaper uses fill	wallpaper,hyprpaper,crop	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-A:094	archive	feat/miller-drag-drop: Miller Columns Drop Targets	drop move default, Ctrl copy, shared handler	drop,miller,copy move	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:094	archive	feat/miller-drag-drop: Miller Columns Drop Targets	drop move default, Ctrl copy, shared handler	drop,miller,copy move	RULE	HONOURED-TESTED	-	miller-columns
 A:095	archive	fix/scan-metadata-syscalls: Minimize Metadata Syscalls	symlink_metadata primary, 1 syscall per entry	slow listing,syscalls,symlink	SHARED-BACKEND	SHARED	-	listing-backend
 A:096	archive	fix/miller-double-filter: Don't Filter at Cache Level	cache raw, filter in reactive layer	miller,cache,filter	N/A-WEBVIEW	-	-	miller-columns
-A:097	archive	fix/miller-stale-folders: Miller Columns Cache Invalidation	ancestor columns must refresh on fs events	miller,stale,columns	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:097	archive	fix/miller-stale-folders: Miller Columns Cache Invalidation	ancestor columns must refresh on fs events	miller,stale,columns	RULE	HONOURED-TESTED	-	miller-columns
 A:098	archive	fix/remaining-sync-commands: Audit All Commands After Async Conversion	create/rename must not block UI thread	freeze,network fs,rename,create folder	RULE	HONOURED-TESTED	-	file-ops
 A:099	archive	fix/streaming-dir-listing: Parallel Directory Scanning with jwalk	parallel stat across thread pool for large dirs	large directory,slow scan,100k files	SHARED-BACKEND	SHARED	-	listing-backend
 A:100	archive	fix/explorer-facade-god-object: Explorer Facade Cleanup	remove dead delegates from store facade	facade,dead code	N/A-INFRA	-	-	other
@@ -519,7 +519,7 @@ A:108	archive	fix/recent-frecency-sort: Recent Folders Sorting	sort by frecency 
 A:109	archive	fix/drag-to-bookmarks: Drag to Bookmarks Race Condition	element dragend clears state before document listener	drag bookmark,race,dragend	N/A-WEBVIEW	-	-	dnd
 A:110	archive	fix/quickopen-debug-fuzzy: Fuzzy Scoring for Frecency Results	frecency entries scored with same fuzzy scorer	quick open,ranking,recent folders	RULE	HONOURED-TESTED	-	quick-open
 A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug score display derivation; debug as setting	score breakdown,debug	N/A-WEBVIEW	-	-	quick-open
-A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	FEATURE-NOT-PORTED	-	miller-columns
+A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
 A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	FEATURE-NOT-PORTED	-	undo-redo
 A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
 A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -683,7 +683,7 @@ C:b2cbba118	commit	fix: ignore ResizeObserver loop notices in crash handlers (#1
 C:2af32d350	commit	fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721)	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
 C:d9bb4389d	commit	fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707)	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 C:353e9c75d	commit	fix: keep pane reveals responsive in large folders (#1711)	pane reveal animation perf on large folders	pane,animation,jank,large folder	N/A-WEBVIEW	-	-	tabs-panes
-C:b4409c7a5	commit	fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700)	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:b4409c7a5	commit	fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700)	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
 C:f93864f1b	commit	fix: build AppImage eligibility test paths from an absolute root (#1697) (#1698)	AppImage eligibility test paths absolute	ci,flake,build,test	N/A-INFRA	-	-	updater
 C:552bb5a22	commit	fix: keep function names in release panic backtraces (#1682) (#1692)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
 C:58b108705	commit	fix: withhold the drag session marker from external drop receivers (#1656) (#1673)	WebKitGTK offers text/html marker to external drop targets	drag to obsidian,urn pasted,text/html	N/A-WEBVIEW	-	-	dnd
@@ -868,7 +868,7 @@ C:9e2b5747d	commit	fix: correct macOS context-menu placement under zoom (#627)	C
 C:7abe389c5	commit	fix: adapt watcher refresh cadence to slow listings (#620)	backoff when listing is slow; drop stale refresh	watcher,slow,refresh,starvation,network	RULE	HONOURED-TESTED	-	watcher-refresh
 C:9e27bbef3	commit	fix: reload symlinked config targets (#626)	watch canonical target of symlinked config	symlink,dotfiles,config,autoreload	RULE	HONOURED-TESTED	-	settings
 C:1e78ac387	commit	fix: group AI context-menu actions (#625)	menu grouping of plugin items	ai,context menu,submenu	RULE	FEATURE-NOT-PORTED	-	ai
-C:90ce2bb8c	commit	fix: refresh Miller columns after folder mutations (#623)	mutation events update column views	miller,delete,move,stale	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:90ce2bb8c	commit	fix: refresh Miller columns after folder mutations (#623)	mutation events update column views	miller,delete,move,stale	RULE	HONOURED-TESTED	-	miller-columns
 C:f39b21d6f	commit	fix: focus address bar in new windows (#622)	focus handoff in warm window	new window,address bar,focus	RULE	FEATURE-NOT-PORTED	-	multi-window
 C:3a907337a	commit	fix: consolidate Windows installation (#581)	installer script and workflow	windows,installer,install	N/A-INFRA	-	-	other
 C:fed0ebea0	commit	fix: await pane loads during manager teardown (#614)	async teardown race in tab store	dispose,teardown,tab,race	N/A-WEBVIEW	-	-	tabs-panes
@@ -1018,7 +1018,7 @@ C:75216e104	commit	fix: shortcut cheatsheet badges use theme tokens instead of u
 C:046526fcf	commit	fix: keep stretched lane changes vertical, cross at the destination row (#232)	lane claiming prefers current lane	graph,lane,diagonal,edge	RULE	HONOURED-TESTED	-	git-graph
 C:376db103f	commit	fix: git graph edges stay parallel and cross at the destination (#232)	claimPoint preferred lane	graph,edge,parallel,drift	RULE	HONOURED-TESTED	-	git-graph
 C:b514d3089	commit	fix: website download links, larger preview, guided feature tour (#230)	website	website,download	N/A-INFRA	-	-	other
-C:e916e7e64	commit	fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229)	pane/tab chrome and workspace picker	titlebar tabs,workspace,miller,pane	RULE	FEATURE-NOT-PORTED	-	tabs-panes
+C:e916e7e64	commit	fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229)	pane/tab chrome and workspace picker	titlebar tabs,workspace,miller,pane	RULE	HONOURED-TESTED	-	tabs-panes
 C:7c908162e	commit	fix: git graph VSCode layout, engine-correct zoom menus, diff highlighting, SCM placement (#227)	CSS zoom and layout	graph,layout,zoom,menu	N/A-WEBVIEW	-	-	git-graph
 C:ae0bf3c5b	commit	fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221)	inline diffs and fuzzy scoring	graph,diff,commit details	RULE	FEATURE-NOT-PORTED	-	git-graph
 C:316e8d8b8	commit	fix: mobile preview overlay covered all but one explorer row (#218)	website CSS	website,mobile	N/A-INFRA	-	-	other
@@ -1168,7 +1168,7 @@ C:c45ffa6ec	commit	fix: restore drag-and-drop from Miller columns and Recent int
 C:bfa4553b4	commit	fix: drag-and-drop highlight overflow and Miller column drop targets	CSS highlight overflow	visual,styling,layout	N/A-WEBVIEW	-	-	dnd
 C:ef3577970	commit	fix: eliminate white flash on new window by persisting background color	WebView white flash before CSS loads	flash,startup,white	N/A-WEBVIEW	-	-	themes-zoom
 C:14c3e2162	commit	fix: restore macOS support for set as desktop background	wallpaper command for macOS	missing,feature	RULE	FEATURE-NOT-PORTED	-	other
-C:179d2441f	commit	fix: miller column rename, hide, and empty cache invalidation	Miller column cache	missing,feature	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:179d2441f	commit	fix: miller column rename, hide, and empty cache invalidation	Miller column cache	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:9c86bdd7c	commit	fix e2e tests always creating screenshots	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	settings
 C:043d84ac6	commit	fix: add mock handlers for 8 unmocked Tauri commands	mock-invoke gaps	visual,coordinates,webview	N/A-WEBVIEW	-	-	other
 C:a0a9d181c	commit	fix: align GitStatusCode frontend type with backend enum	IPC type mismatch	visual,coordinates,webview	N/A-WEBVIEW	-	-	git-status
@@ -1178,7 +1178,7 @@ C:6a23ab416	commit	fix: miller column context menu, delete dialog key leak, and 
 C:31857f9e0	commit	fix: restore app icons lost during macos-vibrancy merge	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	macos
 C:6a8e848d6	commit	fix: platform-aware zoom handling for marquee selection on macOS	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	marquee
 C:2390084e4	commit	fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux	thumbnail reload after local mutation	thumbnails,reload,watcher	RULE	FEATURE-NOT-PORTED	-	thumbnails
-C:742a6969e	commit	fix: enable drag-and-drop into Miller column entries and backgrounds	Miller drop targets	missing,feature	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:742a6969e	commit	fix: enable drag-and-drop into Miller column entries and backgrounds	Miller drop targets	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:5cd790f38	commit	fix: show browser default drag ghost on Linux instead of blank canvas	WebKitGTK drag image	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
 C:e8d90c617	commit	fix: correct zoom coordinate spaces for marquee and drag-drop hit detection	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	themes-zoom
 C:1d76df8bd	commit	fix: prevent stale watcher refresh from overwriting SCM state on navigation	latest-wins ticket for SCM load	scm,stale,navigation,race	RULE	HONOURED-UNTESTED	-	scm
@@ -1189,9 +1189,9 @@ C:bda54677b	commit	fix: sidebar UX polish — toggle, remove activity bar, fix x
 C:bf810b19f	commit	fix: adjust coordinates for CSS zoom in drag-drop, hit detection, and column resize (#88)	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	themes-zoom
 C:4f366b2ad	commit	fix: prevent diff view blinking on refresh (#98)	SCM diff view	diff,blink,refresh	RULE	FEATURE-NOT-PORTED	-	scm
 C:c4f120ea6	commit	fix: refresh git status badges on file changes (#93)	repo watcher refreshes badges	git,badges,refresh,watcher	RULE	HONOURED-TESTED	-	git-status
-C:ece9df02e	commit	fix: allow dropping files onto empty space in miller columns (#84)	Miller drop empty space	missing,feature	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:ece9df02e	commit	fix: allow dropping files onto empty space in miller columns (#84)	Miller drop empty space	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:91d49e193	commit	fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90)	thumbnail mutation cooldown	thumbnails,reload,watcher	RULE	FEATURE-NOT-PORTED	-	thumbnails
-C:64ea91b0a	commit	fix: make miller column headers contiguous with folder entries (#89)	Miller headers	missing,feature	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:64ea91b0a	commit	fix: make miller column headers contiguous with folder entries (#89)	Miller headers	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:67f1ceaf2	commit	fix: filter SCM sidebar files to current directory	SCM rows scoped to browsed folder	scm,cwd,filter,scope	RULE	HONOURED-TESTED	-	scm
 C:aa21ed24b	commit	fix: eliminate SCM row layout shift on hover	CSS hover layout shift	visual,coordinates,webview	N/A-WEBVIEW	-	-	scm
 C:a51964d28	commit	fix: add stopPropagation to SCM commit Enter handler	Enter in commit box commits only	scm,enter,commit,propagation	RULE	HONOURED-UNTESTED	-	scm
@@ -1209,7 +1209,7 @@ C:503ba7e55	commit	fix: drag-and-drop into bookmarks from Miller columns, Recent
 C:1a6f7ee27	commit	fix: match rename input font-size to file row label	CSS font-size	visual,coordinates,webview	N/A-WEBVIEW	-	-	file-ops
 C:a191fe490	commit	fix: drag and drop into bookmarks from all sources on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
 C:1dafd3dd6	commit	fix: dismiss progress dialog on cancel	cancel closes progress UI	cancel,progress,dialog,persist	RULE	FEATURE-NOT-PORTED	-	file-ops
-C:3583d8ced	commit	fix: register miller column paths with fs watcher	Miller column watch	missing,feature	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:3583d8ced	commit	fix: register miller column paths with fs watcher	Miller column watch	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:2d7792165	commit	fix: add post-build icon stamp to prevent macOS white plate background	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	macos
 C:cb6d36d0a	commit	fix detail view drag and drop overflow#2	CSS highlight overflow	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
 C:c24e0e25a	commit	fixed detailview drag and drop highlight border overflow	CSS highlight overflow	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
@@ -1259,7 +1259,7 @@ C:1c7d65005	commit	fix: ArrowLeft goes up even in empty folders (miller+details)
 C:04b784b31	commit	fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename)	delayed rename on click of selected name	slow click,rename,selected name	RULE	HONOURED-UNTESTED	-	selection
 C:d51932385	commit	fix: folder preview reactively filters hidden files (#fix/preview-hidden-reactive)	preview children follow showHidden	preview,hidden files,folder	RULE	HONOURED-TESTED	-	preview
 C:330279241	commit	fix: eliminate tab content flash by seeding explorer entries (#fix/tab-flash-content)	new explorer mounts empty before load	tab flash,empty content,new tab	N/A-WEBVIEW	-	-	tabs-panes
-C:6e7012013	commit	fix: arrow select-first works with miller view (#fix/arrow-select-first-v2)	miller+details arrow key branch	arrow,select first,miller	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:6e7012013	commit	fix: arrow select-first works with miller view (#fix/arrow-select-first-v2)	miller+details arrow key branch	arrow,select first,miller	RULE	HONOURED-UNTESTED	-	miller-columns
 C:550d44706	commit	fix: eliminate tab content flash by seeding new explorer with entries	duplicate of 330279241	tab flash	N/A-WEBVIEW	-	-	tabs-panes
 C:04af5c23a	commit	fix: remove slow-click-to-rename behavior	duplicate of 04b784b31	slow click,rename	DUP	-	-	selection
 C:fcb04e08a	commit	fix: folder preview reactively filters hidden files	duplicate of d51932385	preview,hidden	DUP	-	-	preview
@@ -1287,11 +1287,11 @@ C:43bdba745	commit	fix: deduplicate Nano Banana output filename (#feat/nano-bana
 C:65a9aa3c1	commit	fix: deduplicate output filename when file already exists	duplicate of 43bdba745	output filename,exists	DUP	-	-	ai
 C:5be3712e8	commit	fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode)	hyprpaper config value	wallpaper,hyprpaper,fit mode	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 C:3eaa6904a	commit	fix: use fill instead of cover for hyprpaper wallpaper fit_mode	duplicate of 5be3712e8	wallpaper,hyprpaper	DUP	-	-	linux-desktop-integration
-C:d84a93897	commit	fix: remove redundant directory filter from Miller cache (#fix/miller-double-filter)	double filter in miller	miller,filter,folders	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:d84a93897	commit	fix: remove redundant directory filter from Miller cache (#fix/miller-double-filter)	double filter in miller	miller,filter,folders	RULE	HONOURED-TESTED	-	miller-columns
 C:54f2a1163	commit	fix: remove redundant directory filter from Miller cache	duplicate of d84a93897	miller,filter	DUP	-	-	miller-columns
 C:bf6f667d0	commit	fix: convert create_directory and rename_entry to async (#fix/remaining-sync-commands)	sync Tauri commands block main thread	rename,create folder,freeze,blocking	RULE	HONOURED-TESTED	-	file-ops
 C:f0e25c577	commit	fix: convert create_directory and rename_entry to async	duplicate of bf6f667d0	rename,create,blocking	DUP	-	-	file-ops
-C:341b3320a	commit	fix: invalidate Miller columns cache on filesystem changes (#fix/miller-stale-folders)	stale miller cache	miller,stale,delete,watcher	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:341b3320a	commit	fix: invalidate Miller columns cache on filesystem changes (#fix/miller-stale-folders)	stale miller cache	miller,stale,delete,watcher	RULE	HONOURED-TESTED	-	miller-columns
 C:4e1f2f79d	commit	fix: invalidate Miller columns cache on filesystem changes	duplicate of 341b3320a	miller,stale	DUP	-	-	miller-columns
 C:644c8390e	commit	fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands)	sync Tauri commands block main thread	freeze,blocking,delete,copy	RULE	HONOURED-UNTESTED	-	file-ops
 C:7259874c7	commit	fix: convert blocking Rust commands to async to prevent UI freezes	duplicate of 644c8390e	freeze,blocking	DUP	-	-	file-ops
@@ -1322,8 +1322,8 @@ C:e4bd5fddc	commit	fix: update e2e tests for Quick Access → Bookmarks rename	e
 C:f12b38e34	commit	fix: show base fuzzy score in QuickOpen debug breakdown	debug overlay	quick open,debug,score	DUP	-	-	quick-open
 C:3b5f07426	commit	fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings)	settings toggle showing scores	quick open,debug,score breakdown	RULE	FEATURE-NOT-PORTED	-	quick-open
 C:4d72bc51a	commit	fix: QuickOpen debug as settings toggle with full score breakdown	duplicate of 3b5f07426	quick open,debug	DUP	-	-	quick-open
-C:da029d102	commit	fix: miller columns reactively respect showHidden setting	miller hidden filter	miller,hidden,setting	RULE	FEATURE-NOT-PORTED	-	miller-columns
-C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)	miller filter	miller,directories only	RULE	FEATURE-NOT-PORTED	-	miller-columns
+C:da029d102	commit	fix: miller columns reactively respect showHidden setting	miller hidden filter	miller,hidden,setting	RULE	HONOURED-TESTED	-	miller-columns
+C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)	miller filter	miller,directories only	RULE	HONOURED-TESTED	-	miller-columns
 C:3e9b587f8	commit	fix: show only directories in miller columns, not files	duplicate of 7d1d8a288	miller,directories	DUP	-	-	miller-columns
 C:a16e8b127	commit	fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag)	undo of copy/paste and batch ops	undo,paste,multi-file,drag	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:b84b78d62	commit	fix: add undo for copy-paste and batch undo for multi-file ops	duplicate of a16e8b127	undo,paste,batch	DUP	-	-	undo-redo
@@ -1560,7 +1560,7 @@ R:state-04	rule	State-layer rules: - `drive-opening.ts` (Linux volumes, ADR 0025
 R:state-05	rule	State-layer rules: - `startup-timing.ts`, `window-session.ts` startup marks → `e2e-tauri/CLAUDE.md` § Native q	pointer	pointer	N/A-INFRA	-	-	startup-session
 R:state-06	rule	State-layer rules: - `terminal-key-handler.ts` → `src/lib/domain/CLAUDE.md` (terminal key ownership)	pointer	pointer	N/A-INFRA	-	-	terminal
 R:state-07	rule	Watchers and listings: - Watcher callbacks are delayed work: capture the explorer path when queuing a refresh 	capture path when queuing; keep backend observation time	stale watcher,wrong directory,extra refresh	RULE	HONOURED-UNTESTED	-	watcher-refresh
-R:state-08	rule	Watchers and listings: - Miller columns cache ancestor listings independently of the active pane. Publish the 	publish parent dir after local mutations	miller,column refresh,stale parent	RULE	FEATURE-NOT-PORTED	-	miller-columns
+R:state-08	rule	Watchers and listings: - Miller columns cache ancestor listings independently of the active pane. Publish the 	publish parent dir after local mutations	miller,column refresh,stale parent	RULE	HONOURED-TESTED	-	miller-columns
 R:state-09	rule	Watchers and listings: - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the bu	opaque entry IDs, broadcastFileChange, no watcher	trash view,restore,recycle bin	RULE	FEATURE-NOT-PORTED	-	trash
 R:state-10	rule	Quick Open (#600, #651, #1007): Quick Open keeps local active-pane/recent/frecency matches immediate and caps 	bounded rendered list, cancel superseded walk	quick open,typing lag,cancel,stale	RULE	HONOURED-TESTED	-	quick-open
 R:state-11	rule	Windows: titles, launch and startup: - Native window titles have two phases: every creation path (Rust main, f	title before visibility, reactive sync	window title,path,tab switch	RULE	HONOURED-UNTESTED	-	window-chrome

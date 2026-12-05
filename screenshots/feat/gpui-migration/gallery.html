@@ -52,7 +52,7 @@
   (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
-    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
     <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
     <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
@@ -102,6 +102,30 @@
   <ul class="gaps">
     <li><b class="warn">Done:</b> carets and caret-less toggling, nested peeks with loading/empty/error rows, the List card flow with spill/full stages and the grip, Tiles panels in bands with stacked labels, arrow-key navigation into peeks, restored tabs reopening their peeks, and the setting (off restores the flat listing and row-major List).</li>
     <li><b class="bad">Remaining:</b> the Tiles outline that joins the open tile to its panel, the List card fade mask on the last visible row, band grips, motion and ribbon outlines, spring-open peeks during drags, and lineage peeks.</li>
+  </ul>
+</section>
+
+<section id="marquee">
+  <h2>Marquee selection (Details, List, Tiles)</h2>
+  <p>Mid-drag, played into the GPUI window by the <code>capture_pointer</code> example (GPUI's own input
+  dispatch, so the user's cursor never moves). The WebView has no equivalent driver short of moving the real
+  pointer, so these have no WebView pair; the WebView contract is <code>marquee-selection-acceptance.spec.ts</code>.</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-marquee-details.png" alt="GPUI Details marquee"><figcaption><span class="tag gpui">Details</span><span>Band clamped below the header; peeked rows count</span></figcaption></figure>
+    <figure><img src="compare/gpui-marquee-list.png" alt="GPUI List marquee"><figcaption><span class="tag gpui">List</span><span>Rows inside the src card; clipped card rows cannot be hit</span></figcaption></figure>
+    <figure><img src="compare/gpui-marquee-tiles.png" alt="GPUI Tiles marquee"><figcaption><span class="tag gpui">Tiles</span><span>Tiles inside the open assets panel</span></figcaption></figure>
+  </div>
+</section>
+
+<section id="miller">
+  <h2>Miller columns</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-miller.png" alt="WebView Miller columns"><figcaption><span class="tag webview">WebView</span><span>Two layers: projects and explorer, the path highlighted</span></figcaption></figure>
+    <figure><img src="compare/gpui-miller.png" alt="GPUI Miller columns"><figcaption><span class="tag gpui">GPUI</span><span>Same 200px panel, equal columns, 27px row pitch, accent row and chevron</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> per-pane layer count (Alt+M E, Off/1/2/3) over the Settings default, inherited by splits and new tabs; folders only, hidden ones with hidden files on; hide empty folders except the one on the path; click navigates; drag out and drop in (entries and column backgrounds, Ctrl copies); watched columns, immediate re-reads after this app's own changes; the resizable 120-600px width.</li>
+    <li><b class="bad">Remaining:</b> the context menu on column entries (so <code>miller-columns-mutations</code> is only partly covered), and island hoisting (no island layout in this shell).</li>
   </ul>
 </section>
 

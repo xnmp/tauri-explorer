@@ -465,8 +465,15 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A new tab takes the Miller choice of the pane it opened from; a
+        // pane following Settings passes that on by having none (#1964).
+        let miller = self
+            .panes
+            .get(&self.model.active_pane())
+            .and_then(|p| p.read(cx).state.miller);
         let id = self.alloc_pane();
         let mut state = self.initial_pane_state(path, cx);
+        state.miller = miller;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -587,6 +594,9 @@ impl WorkspaceView {
                 AppState::update_settings(cx, |s| s.show_git_status = !s.show_git_status)
             }
             ToggleFolderPeek => AppState::update_settings(cx, |s| s.folder_peek = !s.folder_peek),
+            ToggleMillerHideEmpty => {
+                AppState::update_settings(cx, |s| s.miller_hide_empty = !s.miller_hide_empty)
+            }
             ToggleFolderPeekCarets => {
                 AppState::update_settings(cx, |s| s.folder_peek_carets = !s.folder_peek_carets)
             }

@@ -15,6 +15,7 @@ pub mod keybindings;
 pub mod list_flow;
 pub mod marquee;
 pub mod menu;
+pub mod miller;
 pub mod naming;
 pub mod navigation;
 pub mod paths;

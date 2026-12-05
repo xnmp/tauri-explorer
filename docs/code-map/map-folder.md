@@ -1426,6 +1426,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
 - `src/domain/marquee.rs` — marquee selection geometry: `Marquee` drag (press inside the list below the Details header, clamp, buttonless move abandons), the band, strict-overlap `covered` hit test of painted entries clipped to their scrollers, `take_hits` change detection.
+- `src/domain/miller.rs` — Miller columns: layer bounds, the pane's effective count and toggle, `columns` (nearest ancestors outermost first, never the root), `visible` (hidden and hide-empty filters, the path's folder always shown), panel width bounds.
 - `src/domain/menu.rs` — context-menu model (`MenuEntry`/`MenuItem` generic over the command: hints, danger, checks, disabled), separator tidying, wrapping keyboard steps over actionable rows.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
@@ -1451,6 +1452,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/launch.rs` — start folder from the command line via the shared `src-tauri/src/launch_args.rs` parser (included with `#[path]` in `model/mod.rs`; flags anywhere, first positional wins).
 - `src/model/pane.rs` — `PaneState` over `explorer-core` `PaneModel`: ticketed loads, sort/filter/hidden, selection, inline-edit state, type-ahead.
 - `src/model/peek.rs` — `PeekSession` (expanded set, ticketed per-folder listings with delayed Loading, stale revalidation, eviction, filter-keeps scan, List/Tiles memory) and `build_tree`, the pane's projected peek `Tree`.
+- `src/model/miller.rs` — `MillerListings`: ticketed per-column folder reads (newest wins, #1642), bounded cache of hidden columns, watcher dirty marks, local-change re-reads (#598), emptiness answers per hidden setting with stale-answer drops.
 - `src/model/preview.rs` — `PreviewState` (ticketed loads, held image, same-version skip), `preview_file_for` (#1729 hold), blocking `load` for text/markdown/CSV/image header/folder/ZIP.
 - `src/model/quick_open.rs` — cancellable breadth-first Quick Open walker with deferred dirs and frecency rerank; `match_history` (recents then frecency, shown before the debounced walk) and `merge`.
 - `src/model/settings_file.rs` — the shared `settings.json`: lenient per-key load, per-key three-way merge on save (WebView keys and concurrent edits survive), refuses unreadable/huge files, atomic write through symlinks, legacy seed.
@@ -1474,6 +1476,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane/list.rs` — List view: classic row-major grid (Folder Peek off) or the column flow with peek cards, "+N more"/Less, card grip and wheel, keyboard and reveal.
 - `src/ui/pane/marquee.rs` — marquee in the pane: records each entry's painted bounds and content mask, starts on a background press, window-level move/release/press listeners, re-hit after every frame (scroll), selection gesture for the preview, the band.
 - `src/ui/pane/peek.rs` — Folder Peek in the pane: capability sync, peek scans/watches/filter scans, toggles, two-step Escape, caret-less notice, carets, Open action, guides, Details status rows.
+- `src/ui/pane/miller.rs` — Miller columns in the pane: the panel left of the list, column reads/probes off the UI thread, a watch per shown column, `AppState::dir_changes` re-reads, click to navigate, entry drags, entry and column-background drops, the right-edge resize.
 - `src/ui/pane/tiles.rs` — Tiles view: plain grid, or panels laid out by `domain::tile_panels` with tabs, stacked labels, panel scrolling, spatial keys and reveal.
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
@@ -1489,5 +1492,6 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
 - `tests/ui_peek.rs` — headless Folder Peek suite: carets and nesting, status rows, two-step Escape, Ctrl+A/type-ahead at root, caret-less mode, setting toggle, restored tabs, List cards/spill/Less and keys, classic List, Tiles panels and keys, split panes.
+- `tests/ui_miller.rs` — headless Miller suite: toggle and layout bounds, hidden folders, click navigation, per-pane choice and inheritance, watcher freshness, drops into entries and column backgrounds with immediate re-reads, hide empty, resize.
 - `tests/ui_marquee.rs` — headless marquee suite: acceptance in Details/List/Tiles at 100%/150%, fast release, Ctrl add with anchor kept, preview settle, missed/outside release, blur and right-press cancel, header and status rows, peek rows, card clipping, panels, scroll under a still band.
 - `tests/ui_settings.rs` — headless Settings/keybinding/cheatsheet suite: controls change behaviour and persist across restart, shared `settings.json` merge and live reload, legacy migration, rebinding/chords/conflicts/reset, row bounds.

@@ -11,6 +11,7 @@ pub mod launch;
 /// identically. Retire-when: it moves into `explorer-platform` (#2023).
 #[path = "../../../../src/launch_args.rs"]
 pub mod launch_args;
+pub mod miller;
 pub mod pane;
 pub mod peek;
 pub mod platform;

@@ -51,6 +51,11 @@ pub struct AppState {
     /// Bumped whenever this process changes the trash (delete, restore,
     /// purge); panes showing the Recycle Bin list it again.
     pub trash_revision: u64,
+    /// Folders whose contents this process just changed (transfers,
+    /// deletes, renames, creates), each with a sequence number, newest
+    /// last. Views that list folders outside their pane (Miller columns)
+    /// re-read them at once instead of waiting for a watcher (#598).
+    pub dir_changes: Vec<(u64, String)>,
     /// The platform's drive list (`ui::drives` keeps it current).
     pub drives: Vec<explorer_platform::files::drives::Drive>,
     /// The caret-less double-click notice's window-wide rate limit (#1307).
@@ -145,6 +150,7 @@ impl AppState {
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
             trash_revision: 0,
+            dir_changes: Vec::new(),
             drives: Vec::new(),
             peek_notice: Default::default(),
         }
@@ -153,6 +159,25 @@ impl AppState {
     /// Something in this process changed the trash.
     pub fn trash_changed(cx: &mut App) {
         cx.global_mut::<AppState>().trash_revision += 1;
+    }
+
+    /// This process changed the contents of `dirs` (wire paths).
+    pub fn dirs_changed(cx: &mut App, dirs: impl IntoIterator<Item = String>) {
+        /// Enough for every view to catch up between two notifications.
+        const KEPT: usize = 256;
+        let state = cx.global_mut::<AppState>();
+        let mut seq = state.dir_changes.last().map_or(0, |(s, _)| *s);
+        for dir in dirs {
+            seq += 1;
+            state.dir_changes.push((seq, dir));
+        }
+        let excess = state.dir_changes.len().saturating_sub(KEPT);
+        state.dir_changes.drain(..excess);
+    }
+
+    /// The newest [`AppState::dir_changes`] sequence number.
+    pub fn dir_change_seq(cx: &App) -> u64 {
+        Self::get(cx).dir_changes.last().map_or(0, |(s, _)| *s)
     }
 
     /// Runs blocking filesystem work off the UI thread, on the pool

@@ -118,6 +118,9 @@ pub struct PaneState {
     /// While a marquee drags, the selection content loaders (the preview)
     /// keep seeing: the one from before the drag (#1169).
     settled: Option<PaneSelection>,
+    /// This pane's Miller layer count, or `None` while it follows Settings
+    /// (`millerLayersOverride`, #229, #1964).
+    pub miller: Option<u8>,
 }
 
 impl PaneState {
@@ -143,6 +146,7 @@ impl PaneState {
             tree: None,
             peek_now: Instant::now(),
             settled: None,
+            miller: None,
         }
     }
 
@@ -152,6 +156,7 @@ impl PaneState {
         pane.show_hidden = source.show_hidden;
         pane.view = source.view;
         pane.sort_by_dir = source.sort_by_dir.clone();
+        pane.miller = source.miller;
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
                 Arc::clone(listing.arena()),

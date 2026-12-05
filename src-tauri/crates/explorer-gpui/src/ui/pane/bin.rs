@@ -101,6 +101,11 @@ impl PaneView {
             self.reveal_cursor();
             cx.notify();
         }
+        if AppState::dir_change_seq(cx) != self.miller_changes_seen() {
+            self.apply_dir_changes(cx);
+        }
+        // Settings (layers, hidden files, hide empty) change the columns.
+        self.sync_miller(cx);
         let revision = AppState::get(cx).trash_revision;
         if revision != self.bin_revision {
             self.bin_revision = revision;

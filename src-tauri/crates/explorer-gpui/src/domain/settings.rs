@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 
@@ -76,6 +77,15 @@ pub struct Settings {
     pub preview_font_size: f32,
     /// Git status chips and tinted names in the file list (default off).
     pub show_git_status: bool,
+    /// Ancestor columns for panes without their own choice (0-3, #229).
+    pub miller_layers: u8,
+    /// The count "Toggle Miller Columns" turns on (1-3).
+    pub miller_layers_preferred: u8,
+    /// Miller columns leave out folders with no visible entries.
+    pub miller_hide_empty: bool,
+    /// This shell only: the Miller panel's width (the WebView keeps it in
+    /// local storage).
+    pub miller_width: f32,
     /// Feature flag: the commit graph and its palette command (default off,
     /// #1675).
     pub enable_git_graph: bool,
@@ -109,6 +119,10 @@ impl Default for Settings {
             preview_pane_height: 0.0,
             preview_font_size: 12.0,
             show_git_status: false,
+            miller_layers: 0,
+            miller_layers_preferred: 2,
+            miller_hide_empty: false,
+            miller_width: crate::domain::miller::WIDTH_DEFAULT,
             enable_git_graph: false,
         }
     }
@@ -142,6 +156,9 @@ impl Settings {
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
         self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
         self.list_view_columns = self.list_view_columns.min(6);
+        self.miller_layers = miller::clamp_layers(self.miller_layers as i64);
+        self.miller_layers_preferred = self.miller_layers_preferred.clamp(1, miller::MAX_LAYERS);
+        self.miller_width = miller::clamp_width(self.miller_width);
         self.list_column_max_width = if self.list_column_max_width.is_finite() {
             self.list_column_max_width.clamp(100.0, 600.0)
         } else {
@@ -167,6 +184,15 @@ impl Settings {
         }
     }
 
+    /// `setMillerLayers` on Settings: a count above 0 also becomes the one
+    /// "Toggle Miller Columns" restores.
+    pub fn set_miller_layers(&mut self, n: i64) {
+        self.miller_layers = miller::clamp_layers(n);
+        if self.miller_layers > 0 {
+            self.miller_layers_preferred = self.miller_layers;
+        }
+    }
+
     pub fn dock_mode(&self) -> DockMode {
         DockMode::parse(&self.preview_pane_position)
     }
@@ -186,6 +212,7 @@ impl Settings {
             NavUp => Bool(self.nav_bar_buttons.up),
             NavRefresh => Bool(self.nav_bar_buttons.refresh),
             ShowHidden => Bool(self.show_hidden),
+            MillerHideEmpty => Bool(self.miller_hide_empty),
             YaziNavigation => Bool(self.yazi_navigation),
             FolderPeek => Bool(self.folder_peek),
             FolderPeekCarets => Bool(self.folder_peek_carets),
@@ -218,6 +245,7 @@ impl Settings {
                     NavUp => &mut next.nav_bar_buttons.up,
                     NavRefresh => &mut next.nav_bar_buttons.refresh,
                     ShowHidden => &mut next.show_hidden,
+                    MillerHideEmpty => &mut next.miller_hide_empty,
                     YaziNavigation => &mut next.yazi_navigation,
                     FolderPeek => &mut next.folder_peek,
                     FolderPeekCarets => &mut next.folder_peek_carets,
@@ -269,6 +297,7 @@ pub enum SettingKey {
     NavUp,
     NavRefresh,
     ShowHidden,
+    MillerHideEmpty,
     YaziNavigation,
     FolderPeek,
     FolderPeekCarets,
@@ -367,6 +396,7 @@ impl SettingRow {
             NavUp => "nav-up",
             NavRefresh => "nav-refresh",
             ShowHidden => "show-hidden",
+            MillerHideEmpty => "miller-hide-empty",
             YaziNavigation => "yazi-navigation",
             FolderPeek => "folder-peek",
             FolderPeekCarets => "folder-peek-carets",
@@ -416,6 +446,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(NavUp, NavBar, "Up", "Show the go-up-one-level button", [], TOGGLE),
     row!(NavRefresh, NavBar, "Refresh", "Show the refresh/reload button", [], TOGGLE),
     row!(ShowHidden, Behavior, "Show Hidden Files", "Show files and folders starting with a dot (Ctrl+H)", [], TOGGLE),
+    row!(MillerHideEmpty, Behavior, "Hide Empty Folders in Miller View", "Don't show folders that have no visible entries in miller columns", [], TOGGLE),
     row!(YaziNavigation, Behavior, "Yazi-style Navigation", "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)", [], TOGGLE),
     row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
     row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
@@ -600,5 +631,26 @@ mod tests {
         let mut z = Settings::default();
         z.zoom_by(-100);
         assert_eq!(z.zoom_level, 50);
+    }
+
+    #[test]
+    fn miller_layers_are_bounded_and_a_count_becomes_the_toggle_preference() {
+        let mut s = Settings {
+            miller_layers: 9,
+            miller_layers_preferred: 0,
+            miller_width: 2000.0,
+            ..Settings::default()
+        };
+        s.sanitize();
+        assert_eq!(
+            (s.miller_layers, s.miller_layers_preferred, s.miller_width),
+            (3, 1, 600.0)
+        );
+        s.set_miller_layers(2);
+        assert_eq!((s.miller_layers, s.miller_layers_preferred), (2, 2));
+        s.set_miller_layers(0);
+        assert_eq!((s.miller_layers, s.miller_layers_preferred), (0, 2));
+        let hide = s.with(SettingKey::MillerHideEmpty, SettingValue::Bool(true));
+        assert!(hide.miller_hide_empty);
     }
 }

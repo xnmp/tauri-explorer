@@ -43,6 +43,7 @@ mod bin;
 mod git;
 mod list;
 mod marquee;
+mod miller;
 mod peek;
 mod tiles;
 
@@ -247,6 +248,8 @@ pub struct PaneView {
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
     peek: peek::PanePeek,
+    /// Miller columns: ancestor listings, their watches and the width drag.
+    miller: miller::PaneMiller,
     _app_state: Subscription,
 }
 
@@ -330,6 +333,7 @@ impl PaneView {
             bin: RecycleBin::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
+            miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         view.state.set_capability(view.wanted_capability(cx));
@@ -649,6 +653,9 @@ impl PaneView {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
             }
+            ToggleMillerColumns | MillerLayers0 | MillerLayers1 | MillerLayers2 | MillerLayers3 => {
+                self.run_miller(id, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -789,6 +796,14 @@ impl PaneView {
             errors,
             ..
         } = outcome;
+        let parents = moved_sources
+            .iter()
+            .filter_map(|p| p.parent())
+            .map(wire::to_wire);
+        let changed: Vec<String> = std::iter::once(wire::to_wire(dest))
+            .chain(parents)
+            .collect();
+        AppState::dirs_changed(cx, changed);
         if dest == native(self.state.path()) {
             self.pending_select = created.iter().map(|p| wire::to_wire(p)).collect();
             self.refresh(cx);
@@ -883,6 +898,12 @@ impl PaneView {
                 // Deleted folders leave the history (A:034).
                 AppState::request_prune(cx);
                 AppState::trash_changed(cx);
+                AppState::dirs_changed(
+                    cx,
+                    entries
+                        .iter()
+                        .filter_map(|(p, _)| crate::domain::paths::parent(p)),
+                );
                 this.refresh(cx);
                 let refused: Vec<(String, bool)> = entries
                     .into_iter()
@@ -1150,6 +1171,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(path) = created {
             let path = wire::to_wire(&path);
+            AppState::dirs_changed(cx, crate::domain::paths::parent(&path));
             self.state.selection.select_only(path.clone());
             self.pending_select = vec![path];
             self.refresh(cx);
@@ -2593,9 +2615,12 @@ impl Render for PaneView {
                 .into_any_element(),
             None => list.into_any_element(),
         };
+        // Miller columns, then the SCM panel, then the list (#227).
+        let miller = self.render_miller(&tk, cx);
         div()
             .size_full()
             .flex()
+            .children(miller)
             .children(scm)
             .child(div().flex_1().min_w_0().h_full().child(main))
     }

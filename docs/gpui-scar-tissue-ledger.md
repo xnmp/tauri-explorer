@@ -34,13 +34,13 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 38 | 42 | 0 | 127 | 16 |
-| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 44 | 37 | 1 | 41 | 4 |
-| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 95 | 85 | 0 | 209 | 6 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 7 | 10 | 0 | 37 | 0 |
-| **Total** | 1699 | 449 | 369 | 57 | 25 | 184 | 174 | 1 | 414 | 26 |
+| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 42 | 42 | 0 | 123 | 16 |
+| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 50 | 38 | 1 | 34 | 4 |
+| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 107 | 86 | 0 | 196 | 6 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 8 | 10 | 0 | 36 | 0 |
+| **Total** | 1699 | 449 | 369 | 57 | 25 | 207 | 176 | 1 | 389 | 26 |
 
-Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. The marquee port honoured all 13 marquee RULE rows (10 tested). 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
+Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. The marquee port honoured all 13 marquee RULE rows (10 tested). The Miller columns port honoured 25 Miller rows (23 tested); the Bookmarks drop and the Miller context menu remain not ported. 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
 
 
 ## Must fix (VIOLATED)
@@ -832,7 +832,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1625-rust-fixture-platform-portability](lessons/1625-rust-fixture-platform-portability.md) | #1625 — Rust git fixtures must not depend on the host filesystem or git config | N/A-INFRA | - | Test fixture portability in Tauri-crate/platform tests. |
 | [L:1626-pr-cli-fixture-text-busy](lessons/1626-pr-cli-fixture-text-busy.md) | PR CLI fixtures must not execute freshly written files | N/A-INFRA | - | Test fixture for PR actions in Tauri crate. |
 | [L:1637-filtered-discard-status-oracle](lessons/1637-filtered-discard-status-oracle.md) | Filtered discard needs a filter-aware status oracle | N/A-INFRA | - | Test oracle for Tauri discard tests; discard not ported. |
-| [L:1642-miller-stale-listing](lessons/1642-miller-stale-listing.md) | Miller columns: a slow listing overwrote a newer one | RULE | FEATURE-NOT-PORTED | Miller columns not in GPUI. |
+| [L:1642-miller-stale-listing](lessons/1642-miller-stale-listing.md) | Miller columns: a slow listing overwrote a newer one | RULE | HONOURED-TESTED | Each column read carries a ticket and only the newest settles (model/miller.rs `MillerListings::apply`); model::miller a_slow_listing_cannot_overwrite_the_newer_one (revert-checked). |
 | [L:1647-apt-mirror-fallback](lessons/1647-apt-mirror-fallback.md) | #1647 — hosted runners' Ubuntu mirror outage | N/A-INFRA | - | CI apt.sh. |
 | [L:1651-terminal-theme-and-island](lessons/1651-terminal-theme-and-island.md) | #1651 — Terminal didn't match the theme, and wasn't an island | RULE | FEATURE-NOT-PORTED | Terminal not in GPUI. |
 | [L:1656-external-drop-html-marker](lessons/1656-external-drop-html-marker.md) | #1656: external apps pasted the drag session URN | N/A-WEBVIEW | - | HTML5 drag-source marker flavour is a WebKitGTK/DOM mechanism. |
@@ -842,7 +842,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1666-ubuntu-2604-runner-image](lessons/1666-ubuntu-2604-runner-image.md) | Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils | N/A-INFRA | - | CI image/script. |
 | [L:1682-release-backtrace-symbols](lessons/1682-release-backtrace-symbols.md) | Release panic backtraces need the symbol table (#1682) | N/A-INFRA | - | Release profile and packaging strip settings for the Tauri app. |
 | [L:1691-appimage-launch-cwd](lessons/1691-appimage-launch-cwd.md) | #1691 — AppImage launches opened their own mount | RULE | FEATURE-NOT-PORTED | GPUI has no launcher-cwd handling (grep current_dir only in git subprocesses) nor AppImage packaging. |
-| [L:1699-miller-islands-split-panes](lessons/1699-miller-islands-split-panes.md) | #1699 — Miller columns jumped between pane and left island in split panes | RULE | FEATURE-NOT-PORTED | Miller columns not in GPUI. |
+| [L:1699-miller-islands-split-panes](lessons/1699-miller-islands-split-panes.md) | #1699 — Miller columns jumped between pane and left island in split panes | RULE | HONOURED-TESTED | No island layout: every pane draws its own columns inline, whatever pane has focus. tests/ui_miller.rs the_choice_is_per_pane_and_new_panes_inherit_it checks the unfocused pane keeps its columns. |
 | [L:1703-pane-continuity](lessons/1703-pane-continuity.md) | palette command after split runs on new active pane. | RULE | UNCLEAR | Resolve with GPUI test: split, open ctrl-shift-p, run view command, check which pane changed (ui_workspace.rs:625 does not). |
 | [L:1704-native-drop-position-scale](lessons/1704-native-drop-position-scale.md) | #1704: native drag targets resolved at cursor ÷ scale on HiDPI displays | RULE | FEATURE-NOT-PORTED | GPUI has only in-app drag and drop; no OS file drag/drop. |
 | [L:1705-tab-overflow](lessons/1705-tab-overflow.md) | New tab and active tab stay reachable with many tabs. | RULE | UNCLEAR | Resolve by reading ui/workspace.rs tab strip layout for shrink/scroll and a many-tab test. |
@@ -897,7 +897,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1956-delete-dialog-per-pane](lessons/1956-delete-dialog-per-pane.md) | confirm belongs to the invoking pane, never a hidden one. | RULE | HONOURED-UNTESTED | pane.rs:583-585 confirm_delete called from the acting pane only; panes of hidden tabs get no key events. |
 | [L:1959-modal-hidden-tab-ownership](lessons/1959-modal-hidden-tab-ownership.md) | modal in non-visible tab must not own input. | RULE | HONOURED-UNTESTED | GPUI dialogs open from the active pane (pane.rs:584); git-graph PR dialog not ported. Async-opened dialog after tab switch untested. |
 | [L:1960-rename-per-pane](lessons/1960-rename-per-pane.md) | rename state is per pane. | RULE | HONOURED-UNTESTED | pane.rs:163 edit_input is a field of each pane; begin_rename pane.rs:645 touches only that pane. |
-| [L:1964-new-pane-miller-columns](lessons/1964-new-pane-miller-columns.md) | new panes inherit source presentation choice. | RULE | FEATURE-NOT-PORTED | No Miller columns in GPUI (README:44). |
+| [L:1964-new-pane-miller-columns](lessons/1964-new-pane-miller-columns.md) | new panes inherit source presentation choice. | RULE | HONOURED-TESTED | `PaneState::split_from` and new tabs copy the pane's Miller choice (None follows Settings). tests/ui_miller.rs the_choice_is_per_pane_and_new_panes_inherit_it (revert-checked). |
 | [L:1965-reload-app-command](lessons/1965-reload-app-command.md) | #1965 — Reload App palette command | N/A-WEBVIEW | - | Document reload of the WebView; no native equivalent. |
 | [L:1972-github-latest-on-alpha](lessons/1972-github-latest-on-alpha.md) | #1972 — GitHub "Latest" stuck on the v1.28.2 bridge | N/A-INFRA | - | Release pipeline. |
 | [L:1974-ci-selection-inert-changes](lessons/1974-ci-selection-inert-changes.md) | #1974 — CI ran everything for inert changes | N/A-INFRA | - | CI selection. |
@@ -938,7 +938,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:593-thumbnail-scroll-jank](lessons/593-thumbnail-scroll-jank.md) | thumbnail scroll must stay smooth (async decode). | RULE | FEATURE-NOT-PORTED | GPUI has no thumbnails (README). |
 | [L:595-remove-recent-logs-from-user-reports](lessons/595-remove-recent-logs-from-user-reports.md) | don't attach unanchored log tails to reports. | RULE | FEATURE-NOT-PORTED | GPUI has no report feature. |
 | [L:596-in-flight-report-toast](lessons/596-in-flight-report-toast.md) | optimistic close needs in-flight indicator. | RULE | FEATURE-NOT-PORTED | GPUI has no report dialog. |
-| [L:598-miller-columns-local-mutations](lessons/598-miller-columns-local-mutations.md) | publish affected parent after mutation. | RULE | FEATURE-NOT-PORTED | GPUI has no Miller columns. |
+| [L:598-miller-columns-local-mutations](lessons/598-miller-columns-local-mutations.md) | publish affected parent after mutation. | RULE | HONOURED-TESTED | Transfers, deletes, renames and creates publish the changed folders (`AppState::dirs_changed`); every pane re-reads shown columns at once. tests/ui_miller.rs drops_move_into_entries_and_column_folders (revert-checked). Mutations from a Miller context menu do not exist: that menu is not ported. |
 | [L:599-config-autoreload](lessons/599-config-autoreload.md) | adopt external settings edits, no write loop or revert. | RULE | HONOURED-TESTED | Own writes read back equal (settings_file.rs:reload). ui_settings.rs:404 an_external_edit_to_settings_json_applies_live |
 | [L:600-quick-open-search-debounce](lessons/600-quick-open-search-debounce.md) | trailing debounce on recursive search, cancel on new input. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::quick_open_matches_history_now_and_walks_after_the_debounce`; each fails with the fix reverted. Review follow-up `634a45828`: the walk landing and the prune on open keep the highlight on its path (`tests/ui_workspace.rs::quick_open_keeps_the_highlight_when_results_land`). |
 | [L:601-polished-repository-git-badge](lessons/601-polished-repository-git-badge.md) | Repository Git badge polish | N/A-WEBVIEW | - | SVG/CSS variable and screenshot-scale notes. |
@@ -1109,7 +1109,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:021 | fix/zoom-drag-drop-marquee-broken (#88): Zoom breaks drag-drop hit detection, column resize, and marquee | N/A-WEBVIEW | - | WebKitGTK CSS zoom coordinate mismatch |
 | A:022 | keep old diff until new arrives. | RULE | FEATURE-NOT-PORTED | SCM diffs not ported. |
 | A:023 | badges refetch on fs change. | RULE | HONOURED-TESTED | tests/ui_git.rs:253 a_change_anywhere_in_the_repo_refreshes_the_badges; model/watch.rs:168. |
-| A:024 | column background is a drop target. | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| A:024 | column background is a drop target. | RULE | HONOURED-TESTED | A column's background drops into its folder (ui/pane/miller.rs). tests/ui_miller.rs drops_move_into_entries_and_column_folders (revert-checked). |
 | A:025 | cooldown for watcher refresh after local mutation. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
 | A:026 | fix/miller-column-contiguous-title (#89): Miller column header styling | N/A-WEBVIEW | - | CSS styling |
 | A:027 | SCM rows scope to browsed folder. | RULE | HONOURED-TESTED | tests/ui_git.rs:435 the_panel_follows_the_pane_into_a_subfolder; domain/git.rs:370. |
@@ -1138,10 +1138,10 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:050 | repeat sort flips direction. | RULE | HONOURED-UNTESTED | domain/commands.rs:328 view.sortByType; model/pane.rs:594 header_clicks_toggle_and_persist_per_directory. |
 | A:051 | sidebar recents must drop missing paths. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
 | A:052 | drive list updates on eject/insert. | RULE | HONOURED-UNTESTED | Fixed (#2022, 2026-12-06): ui/drives.rs keeps `AppState::drives` from `files::drives::list` off the UI thread; on Linux the platform volume monitor wakes it (30 s fallback poll), elsewhere 1.5 s polling as the WebView. Not covered by a shell test. |
-| A:053 | emptiness uses same hidden rule as display. | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| A:053 | emptiness uses same hidden rule as display. | RULE | HONOURED-TESTED | Emptiness probes use the file list's hidden rule (`filter_indices(show_hidden)`) and are cached per hidden setting. tests/ui_miller.rs hide_empty_leaves_out_empty_folders_but_never_the_path (revert-checked); model::miller emptiness_is_per_hidden_setting_and_late_answers_are_dropped. |
 | A:054 | fix/rename-input-font-size-larger-than-file-row-font: `font: inherit` does not protect against later overrides | N/A-WEBVIEW | - | CSS font override |
 | A:055 | removing UI row != worker cancel. | RULE | FEATURE-NOT-PORTED | No progress dialog/jobs panel in GPUI; transfer.rs:214 cancel only via conflict prompt. |
-| A:056 | any view showing a dir must register a watch. | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| A:056 | any view showing a dir must register a watch. | RULE | HONOURED-TESTED | Shown columns register watches, hidden ones drop them (ui/pane/miller.rs `update_miller_watches`). tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (revert-checked). |
 | A:057 | fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Scope role-based queries when multiple widgets share the same ARIA role | N/A-INFRA | - | Playwright locator/test-harness plumbing only. |
 | A:058 | marquee rect correct at non-default zoom. | RULE | HONOURED-TESTED | No zoom conversion: band and hit rects are window pixels as painted. tests/ui_marquee.rs acceptance runs at 150% (details_reverse_marquee_at_150_percent, list/tiles at 150%). |
 | A:059 | perf/marquee-selection-remaining-lag: Eliminate remaining marquee selection lag sources | N/A-WEBVIEW | - | rAF pipeline, getBoundingClientRect, Svelte reactive Set; marquee also not ported. |
@@ -1171,7 +1171,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:083 | fix/folder-preview-hidden: Folder Preview Respects Hidden Files | DUP | - | Same lesson as A:078; domain/preview.rs:427 visible_children. |
 | A:084 | fix/arrow-select-first: Arrow Key Selects First Item | DUP | - | Same lesson as A:076; navigation.rs:283 test. |
 | A:085 | fix/tab-open-flash: Tab Open Flash and Close Animation | N/A-WEBVIEW | - | CSS keyframe replay/setTimeout close animation. |
-| A:086 | Left/Right navigate in Miller. | RULE | FEATURE-NOT-PORTED | Miller columns not ported (README). |
+| A:086 | Left/Right navigate in Miller. | RULE | HONOURED-UNTESTED | The current WebView has no Miller arrow keys (no keyboard consumer of millerLayers); Left/Right keep their file-list meaning in both shells. |
 | A:087 | feat/tab-open-animation: Tab Opening Animation | N/A-WEBVIEW | - | Pure CSS animation. |
 | A:088 | create row shows in empty dir. | RULE | HONOURED-UNTESTED | pane.rs:1588 empty state skipped when state.edit is Some; test at ui_workspace.rs:375 uses non-empty fixture. |
 | A:089 | fix/tiles-delete-lag: Tiles View Delete Lag and Thumbnail Flicker | N/A-WEBVIEW | - | Svelte progressive-render effect and CSS animation timing. |
@@ -1179,10 +1179,10 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:091 | chord suffix not treated as type-ahead. | RULE | HONOURED-UNTESTED | GPUI keymap consumes matched multi-key sequences before pane key handler (pane.rs:932 type_ahead); ui_settings.rs:637 chord test does not assert no selection change. |
 | A:092 | fix/light-theme-preview: Preview Pane Light Theme Support | N/A-WEBVIEW | - | highlight.js global CSS import; GPUI has no syntax highlighting; text colours from tokens. |
 | A:093 | set-as-wallpaper fills monitor. | RULE | FEATURE-NOT-PORTED | No wallpaper action in GPUI. |
-| A:094 | drop=move, Ctrl=copy with conflict handling. | RULE | FEATURE-NOT-PORTED | Miller not ported; main-list drop exists at pane.rs:1199. |
+| A:094 | drop=move, Ctrl=copy with conflict handling. | RULE | HONOURED-TESTED | Column entries and backgrounds use the shared `drop_into` (move, copy modifier copies, conflict dialog). tests/ui_miller.rs drops_move_into_entries_and_column_folders; the modifier is tested in ui_workspace dragging_onto_a_folder_moves_and_the_copy_modifier_copies. |
 | A:095 | fix/scan-metadata-syscalls: Minimize Metadata Syscalls | SHARED-BACKEND | SHARED | explorer-core vfs.rs:604 read_dir + symlink_metadata; GPUI lists via PaneModel/OsVfs (pane.rs:234). |
 | A:096 | fix/miller-double-filter: Don't Filter at Cache Level | N/A-WEBVIEW | - | Svelte cache/derived layering in MillerColumns; feature not ported. |
-| A:097 | ancestor column refresh on fs change. | RULE | FEATURE-NOT-PORTED | Miller not ported. |
+| A:097 | ancestor column refresh on fs change. | RULE | HONOURED-TESTED | A watcher event re-reads the column after 150 ms. tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (revert-checked). |
 | A:098 | fix/remaining-sync-commands: Audit All Commands After Async Conversion | RULE | HONOURED-TESTED | Fixed in `9a87a7155` (2026-12-06). Guarded by `tests/ui_workspace.rs::rename_and_create_run_off_the_ui_thread`, `tests/ui_git_graph.rs::showing_the_graph_finds_its_repository_off_the_ui_thread`, `tests/ui_workspace.rs::a_path_typed_into_quick_open_is_checked_off_the_ui_thread`; each fails with the fix reverted. Also `377cc7430` (graph, fetch and Quick Open path lookups). The sidebar still stats the trash folder and reads the drive roots per render (A:052, deferred). Review follow-up `9f83913fa`: a result applies only to the editor that started it (`tests/ui_workspace.rs::a_late_create_result_leaves_the_next_editor_alone`); `5f2c22d34`: a second graph toggle cancels a pending lookup (`tests/ui_git_graph.rs::toggling_twice_while_the_repository_lookup_runs_leaves_the_list`). Blocking probes still share GPUI's fixed background pool (see the 2026-12-06 review note in the lesson). |
 | A:099 | fix/streaming-dir-listing: Parallel Directory Scanning with jwalk | SHARED-BACKEND | SHARED | explorer-core vfs.rs parallel scan (module doc line 5); GPUI scans on background_executor via PaneModel (pane.rs:234). |
 | A:100 | fix/explorer-facade-god-object: Explorer Facade Cleanup | N/A-INFRA | - | Frontend refactor hygiene only. |
@@ -1197,7 +1197,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:109 | fix/drag-to-bookmarks: Drag to Bookmarks Race Condition | N/A-WEBVIEW | - | HTML5 dragend event ordering; GPUI drag uses typed payloads (and no sidebar drop yet, see A:067). |
 | A:110 | frecency results ranked via same fuzzy scorer. | RULE | HONOURED-TESTED | model/quick_open.rs:58 fuzzy_score; :274 exact_names_and_frecency_rank_first. |
 | A:111 | fix/quickopen-debug-settings: QuickOpen Score Breakdown | N/A-WEBVIEW | - | Debug UI breakdown arithmetic tied to rankWithFrecency frontend; no native debug view. |
-| A:112 | Miller is a panel showing directories only. | RULE | FEATURE-NOT-PORTED | Not ported. |
+| A:112 | Miller is a panel showing directories only. | RULE | HONOURED-TESTED | A panel left of the list in every view, folders only. tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list. |
 | A:113 | paste and multi-item ops undo as one step. | RULE | FEATURE-NOT-PORTED | No undo/redo of file ops in GPUI (README Not ported). |
 | A:114 | feat/git-indicator-polish: Polished Git Indicators | N/A-WEBVIEW | - | Pure visual styling of badge component. |
 | A:115 | breadcrumb drops always move. | RULE | FEATURE-NOT-PORTED | GPUI has no breadcrumb drop targets (ledger breadcrumb-drop.spec Gap). |
@@ -1366,7 +1366,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `2af32d350` | fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721) | RULE | FEATURE-NOT-PORTED | Same fix as L:1691-appimage-launch-cwd. |
 | `d9bb4389d` | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) | RULE | FEATURE-NOT-PORTED | Same fix as L:1704-native-drop-position-scale. |
 | `353e9c75d` | fix: keep pane reveals responsive in large folders (#1711) | N/A-WEBVIEW | - | CSS/DOM pane motion perf |
-| `b4409c7a5` | fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700) | RULE | FEATURE-NOT-PORTED | Same fix as L:1699-miller-islands-split-panes. |
+| `b4409c7a5` | fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700) | RULE | HONOURED-TESTED | Same rule as L:1699-miller-islands-split-panes. |
 | `f93864f1b` | fix: build AppImage eligibility test paths from an absolute root (#1697) (#1698) | N/A-INFRA | - | AppImage eligibility test paths absolute |
 | `552bb5a22` | fix: keep function names in release panic backtraces (#1682) (#1692) | N/A-INFRA | - | Same fix as L:1682-release-backtrace-symbols. |
 | `58b108705` | fix: withhold the drag session marker from external drop receivers (#1656) (#1673) | N/A-WEBVIEW | - | Same fix as L:1656-external-drop-html-marker. |
@@ -1551,7 +1551,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `7abe389c5` | slow listings back off, one pending. | RULE | HONOURED-TESTED | Fixed in `08681afca` (2026-12-06). Guarded by `tests/ui_workspace.rs::a_busy_folder_is_rescanned_at_most_every_two_seconds`, `domain::refresh::tests::events_during_a_rescan_leave_one_pending_refresh`, `domain::refresh::tests::slow_listings_back_off_and_a_healthy_one_restores_the_cadence`; each fails with the fix reverted. Per pane, not global per directory; the first event of a burst fixes the debounce deadline (see the module doc). Review follow-up `ad3dd4c1e`: the pending rescan after an in-flight one is guarded by `tests/ui_workspace.rs::a_change_during_a_slow_rescan_is_picked_up_after_it` (listings take fake time through `AppState::listing_latency`); a listing under 100 ms never backs off (`domain::refresh::tests::a_fast_listing_never_counts_as_slow`). |
 | `9e27bbef3` | config reload follows symlink targets. | RULE | HONOURED-TESTED | Fixed in `25b49008c` (2026-12-06). Guarded by `tests/ui_settings.rs::a_symlinked_settings_json_reloads_when_its_target_changes`, `model::settings_file::watch_dir_tests::a_link_chain_adds_each_target_folder_once`; each fails with the fix reverted. |
 | `1e78ac387` | fix: group AI context-menu actions (#625) | RULE | FEATURE-NOT-PORTED | AI plugins not in GPUI |
-| `90ce2bb8c` | fix: refresh Miller columns after folder mutations (#623) | RULE | FEATURE-NOT-PORTED | Miller columns not ported |
+| `90ce2bb8c` | fix: refresh Miller columns after folder mutations (#623) | RULE | HONOURED-TESTED | Same rule as L:598-miller-columns-local-mutations (drops_move_into_entries_and_column_folders). |
 | `f39b21d6f` | fix: focus address bar in new windows (#622) | RULE | FEATURE-NOT-PORTED | Multi-window not ported |
 | `3a907337a` | fix: consolidate Windows installation (#581) | N/A-INFRA | - | Packaging/installer scripts |
 | `fed0ebea0` | fix: await pane loads during manager teardown (#614) | N/A-WEBVIEW | - | Svelte tab-manager disposal ordering; GPUI drops entities with tasks |
@@ -1701,7 +1701,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `046526fcf` | long edge keeps lane, crosses at destination. | RULE | HONOURED-TESTED | domain/git_graph.rs:993 a_long_edge_keeps_its_lane_and_crosses_only_at_its_destination |
 | `376db103f` | fix: git graph edges stay parallel and cross at the destination (#232) | RULE | HONOURED-TESTED | DUP of 046526fcf. domain/git_graph.rs:993 a_long_edge_keeps_its_lane_and_crosses_only_at_its_destination |
 | `b514d3089` | fix: website download links, larger preview, guided feature tour (#230) | N/A-INFRA | - | Website. |
-| `e916e7e64` | fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229) | RULE | FEATURE-NOT-PORTED | Workspace picker, titlebar tab strip and per-pane Miller not in GPUI (README). |
+| `e916e7e64` | fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229) | RULE | HONOURED-TESTED | Per-pane Miller: tests/ui_miller.rs the_choice_is_per_pane_and_new_panes_inherit_it. The titlebar tabs and surface hotkeys are covered elsewhere; the workspace picker is not ported. |
 | `7c908162e` | fix: git graph VSCode layout, engine-correct zoom menus, diff highlighting, SCM placement (#227) | N/A-WEBVIEW | - | Engine zoom/layout; syntax highlighting not in GPUI. |
 | `ae0bf3c5b` | fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221) | RULE | FEATURE-NOT-PORTED | Inline per-file diffs not ported (README). Ctrl+Alt+G tested ui_git_graph.rs:415. |
 | `316e8d8b8` | fix: mobile preview overlay covered all but one explorer row (#218) | N/A-INFRA | - | Website. |
@@ -1763,7 +1763,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `a284dfade` | fix(windows): ffmpeg discovery (winget glob + FFmpeg-path setting) + folder thumbnail tab visible | RULE | FEATURE-NOT-PORTED | Thumbnails/ffmpeg not in GPUI. |
 | `4d8236623` | fix(windows): folder thumbnail uses theme folder colour + fullscreen image centred | N/A-WEBVIEW | - | CSS visual styling. |
 | `dac13840a` | fix(windows): round-2 feedback — folder icon, fullscreen symmetry, ffmpeg detection, pointer-based tab drag | N/A-WEBVIEW | - | Mostly CSS/pointer-drag workaround for HTML5 DnD on WebView2. |
-| `8f9e017a0` | fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, GDrive label, cross-window tabs | RULE | FEATURE-NOT-PORTED | Windows batch across terminal/thumbs/Miller/GDrive, none in GPUI. |
+| `8f9e017a0` | fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, GDrive label, cross-window tabs | RULE | FEATURE-NOT-PORTED | Its Miller hidden-folder part is honoured (tests/ui_miller.rs hidden_folders_follow_the_hidden_setting); terminal, audio thumbnails and the GDrive label are not in GPUI. |
 | `7e8f89040` | Windows system folders hidden unless show-hidden. | RULE | FEATURE-NOT-PORTED | explorer-core dir_arena.rs:826 hides only dotfiles and ~$; Windows not a GPUI target yet. |
 | `e58646211` | Esc in filter bar closes it and restores list. | RULE | HONOURED-TESTED | tests/ui_workspace.rs:704 filter_bar_narrows_and_escape_restores |
 | `a7d99389d` | fix(windows): use theme card colour for backdrop islands (not flat black) | N/A-WEBVIEW | - | CSS surface colours over native backdrop. |
@@ -1847,11 +1847,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `6bd3301f5` | fix: drag ghost shows icon + name using data-drag-icon/data-drag-name | N/A-WEBVIEW | - | DOM drag ghost cloning |
 | `c41a541e1` | fix: unify drag ghost into shared createDragGhost, clone source element | N/A-WEBVIEW | - | DOM drag ghost cloning |
 | `9191e3fe2` | fix: pointer-drag ghost clones source element and centers on cursor | N/A-WEBVIEW | - | DOM drag ghost cloning |
-| `c45ffa6ec` | fix: restore drag-and-drop from Miller columns and Recent into Bookmarks on macOS | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: dnd |
+| `c45ffa6ec` | fix: restore drag-and-drop from Miller columns and Recent into Bookmarks on macOS | RULE | FEATURE-NOT-PORTED | Miller entries are drag sources now (EntryDrag), but the sidebar takes no drops, so dropping into Bookmarks is not ported. |
 | `bfa4553b4` | fix: drag-and-drop highlight overflow and Miller column drop targets | N/A-WEBVIEW | - | CSS/Svelte layout of WebView chrome |
 | `ef3577970` | fix: eliminate white flash on new window by persisting background color | N/A-WEBVIEW | - | WebView white flash before CSS loads |
 | `14c3e2162` | fix: restore macOS support for set as desktop background | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: other |
-| `179d2441f` | fix: miller column rename, hide, and empty cache invalidation | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: miller-columns |
+| `179d2441f` | fix: miller column rename, hide, and empty cache invalidation | RULE | HONOURED-TESTED | Emptiness answers are dropped for a changed folder, its parent and children (model::miller emptiness_is_per_hidden_setting_and_late_answers_are_dropped). Rename and hide from a Miller menu do not exist: that menu is not ported. |
 | `9c86bdd7c` | fix e2e tests always creating screenshots | N/A-INFRA | - | No product behaviour |
 | `043d84ac6` | fix: add mock handlers for 8 unmocked Tauri commands | N/A-WEBVIEW | - | mock-invoke gaps |
 | `a0a9d181c` | fix: align GitStatusCode frontend type with backend enum | N/A-WEBVIEW | - | IPC type mismatch |
@@ -1861,7 +1861,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `31857f9e0` | fix: restore app icons lost during macos-vibrancy merge | N/A-INFRA | - | No product behaviour |
 | `6a8e848d6` | fix: platform-aware zoom handling for marquee selection on macOS | N/A-WEBVIEW | - | CSS zoom coordinate math |
 | `2390084e4` | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: thumbnails |
-| `742a6969e` | fix: enable drag-and-drop into Miller column entries and backgrounds | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: miller-columns |
+| `742a6969e` | fix: enable drag-and-drop into Miller column entries and backgrounds | RULE | HONOURED-TESTED | Same as A:094 (drops_move_into_entries_and_column_folders). |
 | `5cd790f38` | fix: show browser default drag ghost on Linux instead of blank canvas | N/A-WEBVIEW | - | WebKitGTK drag image |
 | `e8d90c617` | fix: correct zoom coordinate spaces for marquee and drag-drop hit detection | N/A-WEBVIEW | - | CSS zoom coordinate math |
 | `1d76df8bd` | stale SCM load must not land. | RULE | HONOURED-UNTESTED | model/git.rs:214 ScmState::apply drops superseded ticket via Tickets::accept; test only covers badges (git.rs:374) |
@@ -1872,9 +1872,9 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `bf810b19f` | fix: adjust coordinates for CSS zoom in drag-drop, hit detection, and column resize (#88) | N/A-WEBVIEW | - | CSS zoom coordinate math |
 | `4f366b2ad` | fix: prevent diff view blinking on refresh (#98) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: scm |
 | `c4f120ea6` | badges refresh on repo edits. | RULE | HONOURED-TESTED | tests/ui_git.rs:253 a_change_anywhere_in_the_repo_refreshes_the_badges |
-| `ece9df02e` | fix: allow dropping files onto empty space in miller columns (#84) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: miller-columns |
+| `ece9df02e` | fix: allow dropping files onto empty space in miller columns (#84) | RULE | HONOURED-TESTED | Same as A:024 (drops_move_into_entries_and_column_folders). |
 | `91d49e193` | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: thumbnails |
-| `64ea91b0a` | fix: make miller column headers contiguous with folder entries (#89) | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: miller-columns |
+| `64ea91b0a` | fix: make miller column headers contiguous with folder entries (#89) | RULE | HONOURED-TESTED | tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list asserts the header sits on the first entry. |
 | `67f1ceaf2` | SCM rows scoped to cwd. | RULE | HONOURED-TESTED | model/git.rs:447 scm_rows_are_scoped_to_the_browsed_subfolder |
 | `aa21ed24b` | fix: eliminate SCM row layout shift on hover | N/A-WEBVIEW | - | CSS hover layout shift |
 | `a51964d28` | Enter in message box must not leak (README: inputs outside FILE_LIST context). | RULE | HONOURED-UNTESTED | ui/scm.rs:59 PressEnter handler; no dedicated test seen |
@@ -1888,11 +1888,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `c87163757` | edited file reloads preview. | RULE | HONOURED-TESTED | tests/ui_preview.rs:423 an_edited_file_reloads_after_the_folder_refreshes; model/preview.rs:185 invalidate |
 | `d628da500` | Recent hides non-existent paths. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
 | `a44bdfc30` | removable drives update on mount/eject. | RULE | HONOURED-UNTESTED | Fixed (#2022, 2026-12-06): Linux volume monitor wakes the drive list (ui/drives.rs); not covered by a shell test. |
-| `503ba7e55` | fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: dnd |
+| `503ba7e55` | fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms | RULE | FEATURE-NOT-PORTED | Miller entries are drag sources now (EntryDrag), but the sidebar takes no drops, so dropping into Bookmarks is not ported. |
 | `1a6f7ee27` | fix: match rename input font-size to file row label | N/A-WEBVIEW | - | CSS font-size |
 | `a191fe490` | fix: drag and drop into bookmarks from all sources on all platforms | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: dnd |
 | `1dafd3dd6` | fix: dismiss progress dialog on cancel | RULE | FEATURE-NOT-PORTED | Feature absent: GPUI has no progress dialog (cancel exists in model/transfer.rs:214 test, no UI) |
-| `3583d8ced` | fix: register miller column paths with fs watcher | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI: miller-columns |
+| `3583d8ced` | fix: register miller column paths with fs watcher | RULE | HONOURED-TESTED | Same as A:056 (a_watched_column_rereads_after_an_outside_change). |
 | `2d7792165` | fix: add post-build icon stamp to prevent macOS white plate background | N/A-INFRA | - | No product behaviour |
 | `cb6d36d0a` | fix detail view drag and drop overflow#2 | N/A-WEBVIEW | - | CSS highlight overflow |
 | `c24e0e25a` | fixed detailview drag and drop highlight border overflow | N/A-WEBVIEW | - | CSS highlight overflow |
@@ -1942,7 +1942,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `04b784b31` | rename only via F2/menu, no click-to-rename. | RULE | HONOURED-UNTESTED | pane.rs:398 Rename command; click handling pane.rs:855 only double-click opens. |
 | `d51932385` | folder preview honours hidden setting. | RULE | HONOURED-TESTED | src/domain/preview.rs:802 hidden_children_follow_the_setting; ui/preview.rs:430 visible_children. |
 | `330279241` | fix: eliminate tab content flash by seeding explorer entries (#fix/tab-flash-content) | N/A-WEBVIEW | - | Svelte store remount flash; GPUI panes persist as entities. |
-| `6e7012013` | fix: arrow select-first works with miller view (#fix/arrow-select-first-v2) | RULE | FEATURE-NOT-PORTED | Miller columns not in GPUI. |
+| `6e7012013` | fix: arrow select-first works with miller view (#fix/arrow-select-first-v2) | RULE | HONOURED-UNTESTED | Miller columns sit outside the file list's key context, so arrow keys behave the same with them on. |
 | `550d44706` | fix: eliminate tab content flash by seeding new explorer with entries | N/A-WEBVIEW | - | Same as C:330279241. |
 | `04af5c23a` | fix: remove slow-click-to-rename behavior | DUP | - | Same as C:04b784b31. |
 | `fcb04e08a` | fix: folder preview reactively filters hidden files | DUP | - | Same as C:d51932385. |
@@ -1970,11 +1970,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `65a9aa3c1` | fix: deduplicate output filename when file already exists | DUP | - | Same as C:43bdba745. |
 | `5be3712e8` | fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode) | RULE | FEATURE-NOT-PORTED | No set-wallpaper action in GPUI (grep none). |
 | `3eaa6904a` | fix: use fill instead of cover for hyprpaper wallpaper fit_mode | DUP | - | Same as C:5be3712e8. |
-| `d84a93897` | fix: remove redundant directory filter from Miller cache (#fix/miller-double-filter) | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| `d84a93897` | fix: remove redundant directory filter from Miller cache (#fix/miller-double-filter) | RULE | HONOURED-TESTED | The cache keeps every folder and the view filters hidden/empty ones, so toggling hidden files needs no re-read. tests/ui_miller.rs hidden_folders_follow_the_hidden_setting. |
 | `54f2a1163` | fix: remove redundant directory filter from Miller cache | DUP | - | Same as C:d84a93897. |
 | `bf6f667d0` | fs calls must not run on UI thread. | RULE | HONOURED-TESTED | Fixed in `9a87a7155` (2026-12-06). Guarded by `tests/ui_workspace.rs::rename_and_create_run_off_the_ui_thread`, `tests/ui_git_graph.rs::showing_the_graph_finds_its_repository_off_the_ui_thread`, `tests/ui_workspace.rs::a_path_typed_into_quick_open_is_checked_off_the_ui_thread`; each fails with the fix reverted. Also `377cc7430` (graph, fetch and Quick Open path lookups). The sidebar still stats the trash folder and reads the drive roots per render (A:052, deferred). Review follow-up `9f83913fa`: a result applies only to the editor that started it (`tests/ui_workspace.rs::a_late_create_result_leaves_the_next_editor_alone`); `5f2c22d34`: a second graph toggle cancels a pending lookup (`tests/ui_git_graph.rs::toggling_twice_while_the_repository_lookup_runs_leaves_the_list`). Blocking probes still share GPUI's fixed background pool (see the 2026-12-06 review note in the lesson). |
 | `f0e25c577` | fix: convert create_directory and rename_entry to async | DUP | - | Same as C:bf6f667d0. |
-| `341b3320a` | fix: invalidate Miller columns cache on filesystem changes (#fix/miller-stale-folders) | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| `341b3320a` | fix: invalidate Miller columns cache on filesystem changes (#fix/miller-stale-folders) | RULE | HONOURED-TESTED | Same as A:097 (a_watched_column_rereads_after_an_outside_change). |
 | `4e1f2f79d` | fix: invalidate Miller columns cache on filesystem changes | DUP | - | Same as C:341b3320a. |
 | `644c8390e` | heavy fs ops off UI thread. | RULE | HONOURED-UNTESTED | pane.rs:609 trash/delete via background_executor spawn; transfers run off-thread (README). Exception: rename/create (see C:bf6f667d0). |
 | `7259874c7` | fix: convert blocking Rust commands to async to prevent UI freezes | DUP | - | Same as C:644c8390e. |
@@ -2005,8 +2005,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `f12b38e34` | fix: show base fuzzy score in QuickOpen debug breakdown | DUP | - | Part of C:3b5f07426. |
 | `3b5f07426` | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) | RULE | FEATURE-NOT-PORTED | Diagnostic score breakdown not in GPUI picker (grep none). |
 | `4d72bc51a` | fix: QuickOpen debug as settings toggle with full score breakdown | DUP | - | Same as C:3b5f07426. |
-| `da029d102` | fix: miller columns reactively respect showHidden setting | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
-| `7d1d8a288` | fix: miller columns show only directories (#feat/miller-view) | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
+| `da029d102` | fix: miller columns reactively respect showHidden setting | RULE | HONOURED-TESTED | tests/ui_miller.rs hidden_folders_follow_the_hidden_setting. |
+| `7d1d8a288` | fix: miller columns show only directories (#feat/miller-view) | RULE | HONOURED-TESTED | Same as A:112 (toggling_shows_the_ancestor_columns_left_of_the_list). |
 | `3e9b587f8` | fix: show only directories in miller columns, not files | DUP | - | Same as C:7d1d8a288. |
 | `a16e8b127` | fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag) | RULE | FEATURE-NOT-PORTED | README: undo/redo of file ops not ported (only git graph undo). |
 | `b84b78d62` | fix: add undo for copy-paste and batch undo for multi-file ops | DUP | - | Same as C:a16e8b127. |
@@ -2248,7 +2248,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:state-05 (`src/lib/state/CLAUDE.md`) | State-layer rules: - `startup-timing.ts`, `window-session.ts` startup marks → `e2e-tauri/CLAUDE.md` § Native qualification | N/A-INFRA | - | Pointer |
 | R:state-06 (`src/lib/state/CLAUDE.md`) | State-layer rules: - `terminal-key-handler.ts` → `src/lib/domain/CLAUDE.md` (terminal key ownership) | N/A-INFRA | - | Pointer |
 | R:state-07 (`src/lib/state/CLAUDE.md`) | stale watcher event must not refresh new dir. | RULE | HONOURED-UNTESTED | ui/pane.rs:269 watch task dropped via _watch=None; refresh() uses tickets from state.reload; no navigate-race test |
-| R:state-08 (`src/lib/state/CLAUDE.md`) | Miller source column refreshes after mutation. | RULE | FEATURE-NOT-PORTED | Miller columns not ported |
+| R:state-08 (`src/lib/state/CLAUDE.md`) | Miller source column refreshes after mutation. | RULE | HONOURED-TESTED | Same rule as L:598-miller-columns-local-mutations (drops_move_into_entries_and_column_folders, revert-checked). |
 | R:state-09 (`src/lib/state/CLAUDE.md`) | restore by opaque IDs, trash change republished. | RULE | FEATURE-NOT-PORTED | Trash view not ported (brief) |
 | R:state-10 (`src/lib/state/CLAUDE.md`) | cap 20 rows, cancel superseded walk. | RULE | HONOURED-TESTED | model/quick_open.rs:17 RESULT_LIMIT, :188 truncate; test :290 cancelled_and_empty_queries_return_nothing; no debounce in picker.rs (cancel flag only) |
 | R:state-11 (`src/lib/state/CLAUDE.md`) | title follows active path from creation. | RULE | HONOURED-UNTESTED | ui/workspace.rs:133 focus_active at construction sets title; :314 on Navigated; only pure format tested (domain/paths.rs:308 window_titles) |

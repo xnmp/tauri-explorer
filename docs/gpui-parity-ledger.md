@@ -8,12 +8,12 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 46 | 99 | 137 | 38 |
-| Native (`e2e-tauri/specs/`) | 65 | 4 | 21 | 36 | 4 |
+| Browser (`e2e/`) | 320 | 49 | 100 | 133 | 38 |
+| Native (`e2e-tauri/specs/`) | 65 | 5 | 21 | 35 | 4 |
 
 ## Verified outside the spec triage
 
-- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, Miller columns, report issue, paste image). The Settings (`general.openSettings`, Ctrl+,), Keyboard Shortcuts (`general.openKeybindings`) and cheatsheet (`help.shortcuts`, Ctrl+/) commands are ported, and user overrides regenerate the GPUI keymap, so every shortcut hint shows the effective binding.
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, report issue, paste image); the Miller column commands (`view.toggleMillerColumns` Alt+M E, `view.millerLayers0`-`3`, `view.toggleMillerHideEmpty`) are ported. The Settings (`general.openSettings`, Ctrl+,), Keyboard Shortcuts (`general.openKeybindings`) and cheatsheet (`help.shortcuts`, Ctrl+/) commands are ported, and user overrides regenerate the GPUI keymap, so every shortcut hint shows the effective binding.
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
 - **Headless suite:** 117 `gpui_kit::test` integration tests (`ui_git_graph.rs` 33, `ui_workspace.rs` 30, `ui_settings.rs` 23, `ui_preview.rs` 16, `ui_git.rs` 15) plus 218 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`). The git graph tests drive real temp repositories (git CLI) and assert refs, HEAD and files afterwards.
 - **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
@@ -38,7 +38,6 @@ Browser specs:
 - Themes and layouts: 6 specs
 - Undo/redo and recovery: 4 specs
 - Multiple windows and window chrome: 4 specs
-- Miller columns: 4 specs
 - Updater: 3 specs
 - Tab overflow and drag-reorder: 3 specs
 - SCM panel: 3 specs
@@ -56,7 +55,6 @@ Native specs:
 - Git graph: 3 specs
 - Image editor and clipboard images: 2 specs
 - Git status, palette and badges: 1 spec
-- Miller columns: 1 spec
 
 ## Browser specs (`e2e/*.spec.ts`)
 
@@ -216,10 +214,10 @@ Native specs:
 | `marquee-compositor-only-scrollbar.spec.ts` | N/A (WebView) | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list |
 | `marquee-preview-settle.spec.ts` | Ported | `tests/ui_marquee.rs` `the_preview_waits_for_the_drag_to_settle` (live selection, preview keeps its pre-drag subject until release); rows take no hover highlight during the drag (untested) |
 | `marquee-selection-acceptance.spec.ts` | Ported | `tests/ui_marquee.rs`: forward and reverse drags in Details, List and Tiles at 100%/150% select exactly the entries the band overlaps, and a release with no move since the press commits at the release point |
-| `miller-columns.spec.ts` | Gap | No Miller columns |
-| `miller-columns-mutations.spec.ts` | Gap | No Miller columns |
-| `miller-resize.spec.ts` | Gap | No Miller columns |
-| `miller-to-bookmarks.spec.ts` | Gap | No Miller columns |
+| `miller-columns.spec.ts` | Ported | tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list (appear, hidden at 0, header contiguous with entries, bounds), drops_move_into_entries_and_column_folders (background drop) |
+| `miller-columns-mutations.spec.ts` | Partial | A moved sibling leaves its source column at once (tests/ui_miller.rs drops_move_into_entries_and_column_folders, via drag). Column entries have no context menu, so Delete/Cut from one is not ported |
+| `miller-resize.spec.ts` | Ported | tests/ui_miller.rs dragging_the_edge_resizes_within_bounds_and_persists |
+| `miller-to-bookmarks.spec.ts` | Ported | Column entries are drag sources (tests/ui_miller.rs drops_move_into_entries_and_column_folders drags one); the sidebar itself takes no drops (see file-drag) |
 | `modal-focus-trap.spec.ts` | N/A (WebView) | DOM focus trap primitive |
 | `modal-hidden-tab-ownership.spec.ts` | N/A (WebView) | WebView modal-ownership across hidden tabs |
 | `modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable |
@@ -273,7 +271,7 @@ Native specs:
 | `plugins-settings-menu.spec.ts` | Gap | No plugins |
 | `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
 | `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
-| `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; no Miller columns |
+| `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |
 | `preview-containment.spec.ts` | Partial | Image fit and bounded text; no zoom levels, SCM diffs or frontmatter layout |
 | `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
 | `preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested |
@@ -401,7 +399,7 @@ Native specs:
 | `empty-folder-move.spec.ts` | Partial | Empty-folder dimming exists; move cue refresh unverified |
 | `external-job-timeout.spec.ts` | Gap | No plugins or external jobs |
 | `file-batch-outcome.spec.ts` | Gap | No undo/redo |
-| `file-drag.spec.ts` | Partial | Drag to folders/panes; no peek or Miller targets, no cancel-retry coverage |
+| `file-drag.spec.ts` | Partial | Drag to folders/panes and Miller entries/columns; no peek drop targets in the spec sense, no cancel-retry coverage |
 | `file-forward-history.spec.ts` | Gap | No undo/redo history |
 | `file-history-lifetime.spec.ts` | Gap | No undo/redo history |
 | `file-list-focus.spec.ts` | Partial | Keyboard navigation and F2 exist; DOM Tab focus model not applicable |
@@ -422,7 +420,7 @@ Native specs:
 | `linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered |
 | `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |
 | `local-mutation-lifetime.spec.ts` | Partial | Create/watch exist; navigation-lifetime of mutation unverified |
-| `miller-column-freshness.spec.ts` | Gap | No Miller columns |
+| `miller-column-freshness.spec.ts` | Ported | tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (ManualWatcher; the real watcher has its own test in model/watch.rs) |
 | `move-retirement.spec.ts` | Gap | No move recovery or Discard |
 | `new-window-address-selection.spec.ts` | Gap | No multiple windows |
 | `open-with.spec.ts` | Gap | No Open with |

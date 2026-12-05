@@ -16,6 +16,7 @@ use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
@@ -1521,4 +1522,117 @@ fn cut_entries_are_ghosted_and_copies_are_not(cx: &mut TestAppContext) {
     );
     keys(cx, &fx, "ctrl-c");
     assert!(!ghost(cx, &notes).quiet_name, "a copy is not ghosted");
+}
+
+/// Runs `f` and paints, without running tasks: work handed to the
+/// background executor is still pending afterwards.
+fn unsettled(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+}
+
+type Toasts = Rc<std::cell::RefCell<Vec<(ToastKind, String)>>>;
+
+/// Records the toasts the active pane raises from now on.
+fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
+    let toasts: Toasts = Rc::default();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(&pane, move |_, ev: &PaneEvent, _| {
+            if let PaneEvent::Toast(kind, msg) = ev {
+                sink.borrow_mut().push((*kind, msg.clone()));
+            }
+        })
+        .detach()
+    });
+    toasts
+}
+
+/// A create still running when the user cancels and opens another editor
+/// lands without touching that editor: its draft survives, and its own
+/// Enter commits while the first create is still on the disk.
+#[gpui_kit::test]
+fn a_late_create_result_leaves_the_next_editor_alone(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "first");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    unsettled(cx, &fx, |w, cx| w.press("ctrl-shift-n", cx));
+    unsettled(cx, &fx, |w, cx| w.input("second", cx));
+    assert!(
+        !fx.root.join("first").exists(),
+        "the first create is pending"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("first").is_dir(), "the first create landed");
+    assert!(
+        pane(cx, &fx, |st| st.edit.is_some()),
+        "the second editor is still open"
+    );
+    press(cx, &fx, "enter");
+    assert!(
+        fx.root.join("second").is_dir(),
+        "and kept its draft \"second\""
+    );
+    assert_eq!(selected(cx, &fx), ["second"]);
+
+    // Enter in a new editor while an earlier commit runs commits it too.
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "third");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    unsettled(cx, &fx, |w, cx| w.press("ctrl-shift-n", cx));
+    unsettled(cx, &fx, |w, cx| w.input("fourth", cx));
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("third").is_dir() && fx.root.join("fourth").is_dir());
+    assert!(pane(cx, &fx, |st| st.edit.is_none()), "both editors closed");
+    assert_eq!(selected(cx, &fx), ["fourth"]);
+}
+
+/// The open folder vanishing while an inline rename is open moves the pane
+/// to the nearest ancestor and gives the keyboard back to the list; a
+/// rename that fails after its editor closed still reports why.
+#[gpui_kit::test]
+fn a_folder_vanishing_under_an_inline_edit_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let deep = fx.root.join("alpha/deep");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("x.txt"), "x").unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&deep));
+    press(cx, &fx, "enter");
+    select(cx, &fx, "x");
+    keys(cx, &fx, "f2");
+    assert!(pane(cx, &fx, |st| st.edit.is_some()));
+    fs::remove_dir_all(fx.root.join("alpha")).unwrap();
+    fx.watcher.changed(&deep);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    select(cx, &fx, "z");
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "type-ahead still works");
+
+    let toasts = record_toasts(cx, &fx);
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    fs::remove_file(fx.root.join("zeta.md")).unwrap();
+    settle(cx, &fx);
+    assert!(
+        toasts
+            .borrow()
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.starts_with("Rename failed")),
+        "the failure is reported: {:?}",
+        toasts.borrow()
+    );
 }

@@ -213,8 +213,9 @@ pub struct PaneView {
     cadence: (String, Cadence),
     /// The scheduled watcher rescan.
     refresh_timer: Option<Task<()>>,
-    /// The rename or create running off the UI thread.
-    commit_task: Option<Task<()>>,
+    /// The editor whose rename or create is running off the UI thread
+    /// (each editor is its own `InputState` entity).
+    committing: Option<EntityId>,
     _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
@@ -294,7 +295,7 @@ impl PaneView {
             load_task: None,
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
-            commit_task: None,
+            committing: None,
             _watch: None,
             git: git::PaneGit::default(),
             pointer_on_row: false,
@@ -915,6 +916,28 @@ impl PaneView {
         self.edit_input = None;
     }
 
+    /// Identifies the open editor: a commit result applies only to the
+    /// editor that started it, never to one opened since.
+    fn editor_id(&self) -> Option<EntityId> {
+        self.edit_input.as_ref().map(|(input, _)| input.entity_id())
+    }
+
+    /// The model can end an edit on its own (a vanished folder moves the
+    /// pane away). Drop the editor with it, and give the keyboard back to
+    /// the list if the editor had it: an unrendered focus handle swallows
+    /// keys.
+    fn drop_orphaned_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.edit.is_some() {
+            return;
+        }
+        let Some((input, _)) = self.edit_input.take() else {
+            return;
+        };
+        if input.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            self.focus(window, cx);
+        }
+    }
+
     pub fn cancel_edit_and_refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_edit();
         self.focus.focus(window, cx);
@@ -966,9 +989,13 @@ impl PaneView {
     /// Validates the draft here and runs the rename or create on the
     /// background executor: even a one-entry `rename(2)` can block for
     /// seconds on a stalled network mount (A:098). The editor stays open
-    /// until the result lands; a second Enter meanwhile is ignored.
+    /// until the result lands; a second Enter in the same editor meanwhile
+    /// is ignored. A new editor opened meanwhile commits independently.
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.commit_task.is_some() {
+        let Some(editor) = self.editor_id() else {
+            return;
+        };
+        if self.committing == Some(editor) {
             return;
         }
         let Some(edit) = self.state.edit.clone() else {
@@ -999,13 +1026,17 @@ impl PaneView {
             Ok(Some(op)) => {
                 let task = cx.background_executor().spawn(async move { op.run() });
                 let listed_dir = self.state.path().to_string();
-                self.commit_task = Some(cx.spawn_in(window, async move |this, cx| {
+                self.committing = Some(editor);
+                cx.spawn_in(window, async move |this, cx| {
                     let outcome = task.await;
                     this.update_in(cx, |this, window, cx| {
-                        this.commit_task = None;
-                        // Navigation or Escape may have closed this edit while
-                        // the disk worked; the result then only refreshes.
-                        let current = this.state.edit.as_ref() == Some(&edit);
+                        if this.committing == Some(editor) {
+                            this.committing = None;
+                        }
+                        // Navigation or Escape may have closed this editor
+                        // while the disk worked, or another may be open: the
+                        // result then only refreshes, or reports a failure.
+                        let current = this.editor_id() == Some(editor);
                         let here = this.state.path() == listed_dir;
                         if outcome.is_ok() && matches!(edit, InlineEdit::Rename { .. }) {
                             // A renamed folder leaves the history (A:034).
@@ -1014,12 +1045,23 @@ impl PaneView {
                         match outcome {
                             Ok(path) if current => this.finish_edit(Some(path), window, cx),
                             Ok(_) if here => this.refresh(cx),
+                            Ok(_) => {}
                             Err(message) if current => this.fail_edit(message, window, cx),
-                            _ => {}
+                            Err(message) => {
+                                let verb = match edit {
+                                    InlineEdit::Rename { .. } => "Rename",
+                                    InlineEdit::Create { .. } => "Create",
+                                };
+                                cx.emit(PaneEvent::Toast(
+                                    ToastKind::Error,
+                                    format!("{verb} failed: {message}"),
+                                ));
+                            }
                         }
                     })
                     .ok();
-                }));
+                })
+                .detach();
             }
             Ok(None) => self.finish_edit(None, window, cx),
             Err(message) => self.fail_edit(message, window, cx),
@@ -2099,6 +2141,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.restore_graph_focus(window, cx);
+        self.drop_orphaned_editor(window, cx);
         let tk = Tokens::get(cx);
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();

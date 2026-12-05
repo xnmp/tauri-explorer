@@ -240,9 +240,7 @@ pub(super) fn watch(owner: &str, view: &webkit2gtk::WebView) {
                 }
             });
             if let Some((session, completion)) = fallback {
-                log::warn!(
-                    "WebKitGTK drag-begin omitted text/uri-list; falling back to DOM drop"
-                );
+                log::warn!("WebKitGTK drag-begin omitted text/uri-list; falling back to DOM drop");
                 unstage_paths(&session);
                 (completion.complete)(Outcome::FallbackToDom);
             }
@@ -415,9 +413,7 @@ pub(super) fn observe(
                 .find(|context| !context.ended)
                 .is_some_and(|context| context.session.is_none() && !context.has_uri_list);
         if known.is_some_and(|context| !context.has_uri_list) || live_missing_uri_list {
-            log::warn!(
-                "WebKitGTK drag source omitted text/uri-list; falling back to DOM drop"
-            );
+            log::warn!("WebKitGTK drag source omitted text/uri-list; falling back to DOM drop");
             return Err(ObserveError::MissingUriList);
         }
         let context = known.map(|context| (context.id, context.token));
@@ -512,10 +508,12 @@ fn bind_context_session(owner: &str, context: usize, session: &str) {
             observed.session = Some(session.to_owned());
             let token = observed.token;
             if observed.ended {
-                return tracker
-                    .lifecycle
-                    .end_session(session)
-                    .map(|completion| (None, Some((completion, Outcome::Completed(drag::DragResult::Cancel)))));
+                return tracker.lifecycle.end_session(session).map(|completion| {
+                    (
+                        None,
+                        Some((completion, Outcome::Completed(drag::DragResult::Cancel))),
+                    )
+                });
             }
             if !observed.has_uri_list {
                 return tracker
@@ -711,7 +709,9 @@ mod tests {
             Some("abc-123".into())
         );
         assert_eq!(
-            file_drag_carrier_session(b"# comment\r\nurn:tauri-explorer:file-drag:abc-123\0trailing"),
+            file_drag_carrier_session(
+                b"# comment\r\nurn:tauri-explorer:file-drag:abc-123\0trailing"
+            ),
             Some("abc-123".into())
         );
         for raw in [
@@ -781,7 +781,10 @@ mod tests {
         let newest = format!("{prefix}{}", CONTEXT_HISTORY + 2);
         assert_eq!(
             staged_paths(&newest),
-            Some(vec![PathBuf::from(format!("/tmp/{}.txt", CONTEXT_HISTORY + 2))])
+            Some(vec![PathBuf::from(format!(
+                "/tmp/{}.txt",
+                CONTEXT_HISTORY + 2
+            ))])
         );
         unstage_paths(&newest);
         assert_eq!(staged_paths(&newest), None);

@@ -84,6 +84,17 @@ export function domOwnsFileDrop(nativeOwned: boolean): boolean {
 export const isPrivateDragSource = (source: { path: string; nativeCopyPolicy?: string }) =>
   source.nativeCopyPolicy === "link" || isTrashPath(source.path);
 
+/** Non-file carrier URI for Linux native HTML5 filesystem drags (#2020).
+ * WebKitGTK 2.54.4+ drops `text/uri-list` from `gtk_drag_begin_with_coordinates`
+ * when JS sets `file://` URLs (CVE-2025-13947 hardening), but still advertises
+ * non-file URIs; `linux_html5.rs` swaps this carrier for verified `file://`
+ * URIs in its AFTER `drag-data-get` handler and strips it if unadopted. */
+export const NATIVE_FILE_DRAG_URI_PREFIX = "urn:tauri-explorer:file-drag:";
+
+export function html5NativeFileDragUri(source: { sessionId?: string }): string {
+  return source.sessionId ? `${NATIVE_FILE_DRAG_URI_PREFIX}${source.sessionId}` : "";
+}
+
 /** Filesystem export must remain a plain URI list: WebKit sanitizes it as a
  * single URL before native export. Private sources carry only a non-filesystem URN. */
 export function html5DragUriList(source: { sessionId?: string; path: string; paths?: string[]; nativeCopyPolicy?: string }): string {

@@ -322,18 +322,29 @@ jobs:
         timeout-minutes: 20
         shell: bash
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --lib -- --list > "$RUNNER_TEMP/windows-rust-contracts.list"
+          # The batch worker, Windows restore paths and trash outcomes live in
+          # the Tauri-free platform crate (#2024); the rest stay in the app.
           contract_status=0
-          for filter in files::batch:: files::windows_paths:: files::restore_outcome files::trash_outcome files::trash_inventory:: git::tests::trash_untracked git::tests::directory_scope files::watch_observation:: git_watch::tests::native_observer; do
+          for package in tauri-explorer explorer-platform; do
+            cargo test --manifest-path src-tauri/Cargo.toml -p "$package" --lib -- --list > "$RUNNER_TEMP/windows-rust-contracts-$package.list"
+          done
+          for entry in \
+            explorer-platform:files::batch:: explorer-platform:files::windows_paths:: \
+            explorer-platform:files::restore_outcome explorer-platform:files::trash_outcome \
+            tauri-explorer:files::trash_inventory:: tauri-explorer:git::tests::trash_untracked \
+            tauri-explorer:git::tests::directory_scope tauri-explorer:files::watch_observation:: \
+            tauri-explorer:git_watch::tests::native_observer; do
+            package=${entry%%:*}
+            filter=${entry#*:}
             # Cargo succeeds with zero matching tests. Fail explicitly when a
             # source/module move leaves one of these acceptance filters stale.
-            if ! awk -v filter="$filter" 'index($0, filter) && /: test$/ { found = 1 } END { exit !found }' "$RUNNER_TEMP/windows-rust-contracts.list"; then
-              echo "::error::No Rust contracts match $filter"
+            if ! awk -v filter="$filter" 'index($0, filter) && /: test$/ { found = 1 } END { exit !found }' "$RUNNER_TEMP/windows-rust-contracts-$package.list"; then
+              echo "::error::No Rust contracts in $package match $filter"
               contract_status=1
               continue
             fi
             # Preserve failure while collecting all independent contract families.
-            cargo test --manifest-path src-tauri/Cargo.toml --lib "$filter" -- --test-threads=1 || contract_status=1
+            cargo test --manifest-path src-tauri/Cargo.toml -p "$package" --lib "$filter" -- --test-threads=1 || contract_status=1
           done
           exit "$contract_status"
 
@@ -342,7 +353,11 @@ jobs:
         if: ${{ needs.changes.outputs.code == 'true' && (!cancelled() && runner.os == 'Windows' && steps.build-tauri-binary.outcome == 'success') }}
         # Cold: ~8 min (#1447).
         timeout-minutes: 20
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features e2e-hooks,e2e-webview2-attach -- -D warnings
+        # The platform crate holds Windows-only code (restore paths, trash
+        # outcomes, the batch worker) that the root package no longer lints.
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features e2e-hooks,e2e-webview2-attach -- -D warnings
+          cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-platform --all-targets -- -D warnings
 
       - name: Run smoke suite (Linux, isolated display and window manager)
         if: ${{ needs.changes.outputs.code == 'true' && (runner.os == 'Linux') }}

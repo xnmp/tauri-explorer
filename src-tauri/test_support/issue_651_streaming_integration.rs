@@ -1,11 +1,12 @@
-use super::{
-    cancel_search, install_stream_gate_for_test, lock_test_cache_commands,
-    start_streaming_search_with_sink, stream_trace, stream_walk_count_for_test, SearchResultsEvent,
-    SearchResultsSink, SEARCH_ENTRY_CACHE,
-};
+use super::WatchedSearchRoots;
 use crate::files::fs_watcher::{
     acquire_directory, arm_search_watch_for_test, init_watcher, native_search_change_for_test,
     release_directory, retire_owners,
+};
+use explorer_platform::search::{
+    cancel_search, install_stream_gate_for_test, lock_test_cache_commands, start_streaming_search,
+    stream_trace, stream_walk_count_for_test, SearchResultsEvent, SearchResultsSink,
+    SEARCH_ENTRY_CACHE,
 };
 use std::collections::VecDeque;
 use std::fs;
@@ -47,8 +48,9 @@ impl Searches {
     }
 
     fn start(&self, root: &Path, query: &str) -> u64 {
-        tauri::async_runtime::block_on(start_streaming_search_with_sink(
+        tauri::async_runtime::block_on(start_streaming_search(
             RecordingSink(self.sink.clone()),
+            &WatchedSearchRoots,
             query.to_string(),
             root.to_string_lossy().into_owned(),
             20,
@@ -518,9 +520,9 @@ fn app_sink_publishes_the_search_results_event_payload() {
         let _ = sender.send(event.payload().to_string());
     });
 
-    app.handle().publish(SearchResultsEvent {
+    super::SearchResultsEvents(app.handle().clone()).publish(SearchResultsEvent {
         search_id: 7,
-        results: vec![super::SearchResult {
+        results: vec![explorer_platform::search::SearchResult {
             name: "needle.txt".into(),
             path: "/root/nested/needle.txt".into(),
             relative_path: "nested/needle.txt".into(),

@@ -307,6 +307,7 @@ describe("Rust test step", () => {
     "node scripts/check-core-purity.mjs",
     "cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-core --all-targets -- -D warnings",
     "cargo test --manifest-path src-tauri/Cargo.toml -p explorer-core",
+    "cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-platform --all-targets -- -D warnings",
     "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features avif -- -D warnings",
   ];
 
@@ -325,7 +326,7 @@ describe("Rust test step", () => {
     expect(log).toContain("Rust tests: full suite (workspace-wide Cargo change: src-tauri/Cargo.lock)");
     expect(calls()).toEqual([cached]);
     runScript("scripts/ci-test-rust.sh", { ...suite, RUST_SELECTION: "ALL" });
-    expect(calls()).toEqual([cached, ...lint, "cargo test --manifest-path src-tauri/Cargo.toml --features avif"]);
+    expect(calls()).toEqual([cached, ...lint, "cargo test --manifest-path src-tauri/Cargo.toml --features avif -p tauri-explorer -p explorer-platform"]);
   });
 
   it("tests only the selected packages", () => {
@@ -342,7 +343,7 @@ describe("Rust test step", () => {
     });
     expect(calls()).toEqual([
       "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features avif,e2e-hooks -- -D warnings",
-      "cargo test --manifest-path src-tauri/Cargo.toml --features avif",
+      "cargo test --manifest-path src-tauri/Cargo.toml --features avif -p tauri-explorer -p explorer-platform",
     ]);
   });
 

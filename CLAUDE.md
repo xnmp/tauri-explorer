@@ -71,9 +71,9 @@ Feature rules live in `CLAUDE.md` files next to the code they govern; Claude Cod
 | `src-tauri/CLAUDE.md` | Rust test layout and portability, config watch, PTY and discard tests, index of flat-module rules |
 | `src-tauri/src/files/CLAUDE.md` | Quick Open search cache and recursive watches, trash/Recycle Bin, Linux volumes |
 | `src-tauri/src/renderer_owner/CLAUDE.md` | Web-process loss recovery |
-| `src-tauri/src/clipboard/CLAUDE.md` | File clipboard worker, clipboard routing |
+| `src-tauri/crates/explorer-platform/src/clipboard/CLAUDE.md` | File clipboard worker, clipboard routing |
 | `src-tauri/src/native_file_drag/CLAUDE.md` | GNOME Wayland drag intent |
-| `src-tauri/src/wallpaper/CLAUDE.md` | Wallpaper platform checks |
+| `src-tauri/crates/explorer-platform/src/wallpaper/CLAUDE.md` | Wallpaper platform checks |
 | `e2e/CLAUDE.md` | Browser Playwright test rules |
 | `e2e-tauri/CLAUDE.md` | Native qualification, WebDriver diagnostics, native probes |
 | `tests/CLAUDE.md` | Vitest suite configuration and teardown |

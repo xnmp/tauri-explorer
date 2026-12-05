@@ -3,6 +3,7 @@
 //! so a stale load can never replace a newer selection's content, and the
 //! blocking loader the view runs on the background executor.
 
+use std::future::Future;
 use std::io::Read as _;
 use std::path::Path;
 
@@ -43,10 +44,14 @@ pub enum PreviewContent {
     /// No viewer for this kind in the native shell.
     Unsupported,
     Error(String),
-    /// `path` is the wire path; `pixels` its header dimensions.
+    /// `path` is the wire path; `pixels` its header dimensions (the
+    /// source's, even when a rendition is drawn). `rendition` is a cached
+    /// display-sized copy for the docked pane (#1054); fullscreen and a
+    /// failed or skipped rendition draw the original.
     Image {
         path: String,
         pixels: Option<(u32, u32)>,
+        rendition: Option<String>,
     },
     /// A folder's or ZIP's children. `collapsed_root` is the single-folder
     /// chain the preview descended ("a/b").
@@ -163,8 +168,12 @@ impl PreviewState {
             return None;
         }
         let held = match &self.content {
-            PreviewContent::Image { path, pixels } if next.kind() == PreviewKind::Image => {
-                Some((path.clone(), *pixels))
+            PreviewContent::Image {
+                path,
+                pixels,
+                rendition,
+            } if next.kind() == PreviewKind::Image => {
+                Some((rendition.clone().unwrap_or_else(|| path.clone()), *pixels))
             }
             PreviewContent::Loading { held } if next.kind() == PreviewKind::Image => held.clone(),
             _ => None,
@@ -210,6 +219,7 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
             Ok(pixels) => PreviewContent::Image {
                 path: subject.path.clone(),
                 pixels,
+                rendition: None,
             },
             Err(()) => PreviewContent::Error("Cannot preview image".into()),
         },
@@ -218,6 +228,23 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
             Err(message) => PreviewContent::Error(message),
         },
         _ => PreviewContent::Unsupported,
+    }
+}
+
+/// The display-sized rendition of image `path` for a surface needing
+/// `max_edge` device pixels, from `explorer-platform`'s shared rendition
+/// cache (`get_preview_image`, the WebView's). `None` means draw the
+/// original: the image is small, animated or unsupported, or the rendition
+/// failed (`preview-image.ts` falls through to the original the same way).
+/// Runs on the platform runtime; await it from any executor.
+pub fn rendition(path: String, max_edge: u32) -> impl Future<Output = Option<String>> {
+    use explorer_platform::thumbnails::preview_rendition::{get_preview_image, PreviewImageSource};
+    let job = crate::model::platform::spawn(get_preview_image(path, max_edge));
+    async move {
+        match job.await {
+            Ok(PreviewImageSource::Rendition { path }) => Some(path),
+            _ => None,
+        }
     }
 }
 
@@ -460,18 +487,19 @@ mod tests {
             PreviewContent::Image {
                 path: "/d/a.png".into(),
                 pixels: Some((2, 2)),
+                rendition: Some("/cache/a.preview.jpg".into()),
             },
         );
         st.show(Some(fake("b.png")));
         assert_eq!(
             st.content(),
             &PreviewContent::Loading {
-                held: Some(("/d/a.png".into(), Some((2, 2))))
+                held: Some(("/cache/a.preview.jpg".into(), Some((2, 2))))
             }
         );
         st.show(Some(fake("c.png")));
         assert!(
-            matches!(st.content(), PreviewContent::Loading { held: Some((p, _)) } if p == "/d/a.png"),
+            matches!(st.content(), PreviewContent::Loading { held: Some((p, _)) } if p == "/cache/a.preview.jpg"),
             "still the last shown image"
         );
         st.show(Some(fake("c.txt")));
@@ -643,7 +671,8 @@ mod tests {
             load(&subject(&png, false)),
             PreviewContent::Image {
                 path: wire::to_wire(&png),
-                pixels: Some((3, 2))
+                pixels: Some((3, 2)),
+                rendition: None,
             }
         );
         let svg = dir.path().join("a.svg");

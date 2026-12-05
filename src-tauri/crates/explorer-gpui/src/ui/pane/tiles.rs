@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, SELECTION_BAR};
+use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts, SELECTION_BAR};
 use super::{TILE_GAP, TILE_ICON, TILE_MIN_WIDTH, TILE_NAME_BLOCK, TILE_PAD_Y};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
+use crate::domain::thumbnails;
 use crate::domain::tile_outline::{self, Outline, Seg};
 use crate::domain::tile_panels::{
     self, Arrow, BandSide, EntryLocation, PanelSource, TileInput, TileKey, TileModel,
@@ -245,20 +246,67 @@ impl PaneView {
                     None => d,
                 })
                 .relative()
-                .child(div().opacity(texts.ghost().icon_opacity).child(entry_icon(
-                    tk,
-                    &texts.name,
-                    texts.is_dir,
-                    texts.is_git,
-                    texts.is_symlink,
-                    TILE_ICON,
-                )))
+                .child(
+                    div().opacity(texts.ghost().icon_opacity).child(
+                        match self.tile_thumbnail(pos, &texts, tk, cx) {
+                            Some(thumb) => thumb,
+                            None => entry_icon(
+                                tk,
+                                &texts.name,
+                                texts.is_dir,
+                                texts.is_git,
+                                texts.is_symlink,
+                                TILE_ICON,
+                            )
+                            .into_any_element(),
+                        },
+                    ),
+                )
                 .child(label)
                 .children(
                     git_chip(&texts, tk)
                         .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip)),
                 )
                 .children(self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// An image tile's thumbnail (`ThumbnailImage.svelte`): the backend's
+    /// thumbnail cropped to the icon square (`object-fit: cover`) with the
+    /// small radius on the subtle fill. `None` draws the file icon: not an
+    /// image, still loading, or no thumbnail could be made.
+    fn tile_thumbnail(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if texts.is_dir || !thumbnails::is_thumbnailable(&texts.name) {
+            return None;
+        }
+        let row = self.state.row(pos)?;
+        let key = thumbnails::ThumbKey {
+            path: texts.path.clone(),
+            version: (row.mtime_secs(), row.size()),
+            size: thumbnails::SMALL,
+        };
+        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
+        Some(
+            div()
+                .id(("tile-thumb", pos))
+                .test_support()
+                .size(tk.px(TILE_ICON))
+                .flex_none()
+                .rounded(tk.px(4.))
+                .overflow_hidden()
+                .bg(tk.c(|t| t.hover.over(t.card)))
+                .child(
+                    img(ImageSource::Render(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
                 .into_any_element(),
         )
     }

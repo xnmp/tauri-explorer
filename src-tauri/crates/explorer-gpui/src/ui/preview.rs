@@ -124,8 +124,11 @@ pub struct PreviewView {
     draft: Option<f32>,
     /// Measured box the picture is fitted into.
     image_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
-    /// The image file the applied content shows (wire path).
-    shown_image: Option<String>,
+    /// Device pixels per logical pixel where the picture was last drawn.
+    image_scale: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The image files the applied content may draw (wire paths): the
+    /// original and its rendition.
+    shown_image: Vec<String>,
     /// Images to drop from GPUI's caches at the next render: the asset
     /// cache keys by path, so a kept entry would show an edited image's
     /// old pixels, and every image ever previewed would stay decoded.
@@ -153,7 +156,8 @@ impl PreviewView {
             folder_scroll: UniformListScrollHandle::new(),
             draft: None,
             image_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
-            shown_image: None,
+            image_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
+            shown_image: Vec::new(),
             evictions: Vec::new(),
         }
     }
@@ -164,6 +168,29 @@ impl PreviewView {
 
     pub fn content(&self) -> &PreviewContent {
         self.state.content()
+    }
+
+    /// The image file the pane draws (wire path): the docked pane draws the
+    /// rendition when there is one; fullscreen needs the detail a rendition
+    /// lacks, so it draws the original (`needsFullResolution`).
+    pub fn image_source(&self) -> Option<&str> {
+        match self.content() {
+            PreviewContent::Image {
+                path, rendition, ..
+            } => Some(match rendition {
+                Some(rendition) if !self.fullscreen => rendition,
+                _ => path,
+            }),
+            PreviewContent::Loading {
+                held: Some((path, _)),
+            } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// A load (or its rendition) is still running.
+    pub fn is_loading(&self) -> bool {
+        self.state.is_loading()
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -209,7 +236,7 @@ impl PreviewView {
             if std::mem::take(&mut self.fullscreen) {
                 cx.emit(PreviewEvent::ExitedFullscreen);
             }
-            self.evictions.extend(self.shown_image.take());
+            self.evictions.append(&mut self.shown_image);
         }
         let changed = self.state.subject() != subject.as_ref();
         if let Some(load) = self.state.show(subject) {
@@ -226,14 +253,37 @@ impl PreviewView {
         let job = cx
             .background_executor()
             .spawn(async move { model::load(&subject) });
+        // The rendition edge for the surface the picture was last fitted
+        // into (the default bucket before any was laid out).
+        let area = self.image_area.get();
+        let max_edge = preview::rendition_max_edge(
+            f32::from(area.width),
+            f32::from(area.height),
+            self.image_scale.get(),
+        );
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let content = job.await;
+            let mut content = job.await;
+            if let PreviewContent::Image {
+                path,
+                pixels,
+                rendition,
+            } = &mut content
+            {
+                if preview::wants_rendition(path, *pixels, max_edge) {
+                    *rendition = model::rendition(path.clone(), max_edge).await;
+                }
+            }
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
-                    this.evictions.extend(this.shown_image.take());
-                    if let PreviewContent::Image { path, .. } = this.state.content() {
-                        this.shown_image = Some(path.clone());
+                    this.evictions.append(&mut this.shown_image);
+                    if let PreviewContent::Image {
+                        path, rendition, ..
+                    } = this.state.content()
+                    {
+                        this.shown_image = std::iter::once(path.clone())
+                            .chain(rendition.clone())
+                            .collect();
                     }
                     cx.notify();
                 }
@@ -550,6 +600,7 @@ impl PreviewView {
             None => area,
         };
         let measured = self.image_area.clone();
+        let measured_scale = self.image_scale.clone();
         let inset = tk.px(8.);
         div()
             .relative()
@@ -569,6 +620,7 @@ impl PreviewView {
                     .child(
                         canvas(
                             move |bounds, window, _| {
+                                measured_scale.set(window.scale_factor());
                                 if measured.replace(bounds.size) != bounds.size {
                                     window.refresh();
                                 }
@@ -660,7 +712,10 @@ impl PreviewView {
                 .text_color(tk.c(|t| t.critical))
                 .child(message.clone())
                 .into_any_element(),
-            PreviewContent::Image { path, pixels } => self.render_image(path, *pixels, tk, cx),
+            PreviewContent::Image { pixels, .. } => {
+                let source = self.image_source().unwrap_or_default().to_string();
+                self.render_image(&source, *pixels, tk, cx)
+            }
             PreviewContent::Folder {
                 children,
                 collapsed_root,

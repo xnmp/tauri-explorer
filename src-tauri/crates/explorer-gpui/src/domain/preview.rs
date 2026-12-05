@@ -218,6 +218,60 @@ pub fn fit_image(image: (f32, f32), area: (f32, f32)) -> (f32, f32) {
     (iw * scale, ih * scale)
 }
 
+// ── Image renditions (#1054, `domain/preview-rendition.ts`) ─────────────────
+
+/// Rendition edges the pane requests, smallest first (the backend clamps to
+/// 256–4096). Quantised so resizing the pane does not keep making new ones.
+pub const RENDITION_EDGE_BUCKETS: [u32; 3] = [1024, 2048, 3072];
+/// Used before the surface has been laid out (or reports nonsense).
+pub const DEFAULT_RENDITION_EDGE: u32 = 2048;
+
+/// The longest rendition edge, in device pixels, worth requesting for a
+/// `width`×`height` surface (logical pixels) at `scale` device pixels per
+/// logical pixel: the smallest bucket covering its longest edge, capped at
+/// the largest bucket (`renditionMaxEdge`).
+pub fn rendition_max_edge(width: f32, height: f32, scale: f32) -> u32 {
+    let positive = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let needed = positive(width).max(positive(height)) * scale;
+    if needed <= 0.0 {
+        return DEFAULT_RENDITION_EDGE;
+    }
+    let largest = RENDITION_EDGE_BUCKETS[RENDITION_EDGE_BUCKETS.len() - 1];
+    RENDITION_EDGE_BUCKETS
+        .into_iter()
+        .find(|&edge| edge as f32 >= needed)
+        .unwrap_or(largest)
+}
+
+/// Whether the backend can ever make a rendition of `path` (its
+/// `RENDITION_EXTENSIONS`; `mayHaveRendition`). GIF, SVG, AVIF and the rest
+/// are always their own original, and virtual paths have no file.
+pub fn may_have_rendition(path: &str) -> bool {
+    if path.contains("://") {
+        return false;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => matches!(
+            name[dot + 1..].to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "bmp"
+        ),
+        _ => false,
+    }
+}
+
+/// Whether asking for a rendition can pay off: a supported format whose
+/// header (when known) is larger than `max_edge`. A smaller image is its own
+/// original, so the request is skipped rather than queued behind a decode.
+pub fn wants_rendition(path: &str, pixels: Option<(u32, u32)>, max_edge: u32) -> bool {
+    may_have_rendition(path) && pixels.is_none_or(|(w, h)| w.max(h) > max_edge)
+}
+
 // ── Text bounds ───────────────────────────────────────────────────────────
 
 /// Bytes the preview reads from a text file (512 KB).
@@ -599,6 +653,56 @@ pub fn sibling_file_index(is_dir: &[bool], from: usize, delta: i32) -> Option<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendition_edges_take_the_smallest_covering_bucket() {
+        assert_eq!(rendition_max_edge(400.0, 300.0, 1.0), 1024);
+        assert_eq!(rendition_max_edge(400.0, 600.0, 2.0), 2048, "device pixels");
+        assert_eq!(rendition_max_edge(1024.0, 10.0, 1.0), 1024, "an exact fit");
+        assert_eq!(rendition_max_edge(2000.0, 10.0, 2.0), 3072, "capped");
+        assert_eq!(rendition_max_edge(0.0, 0.0, 1.0), DEFAULT_RENDITION_EDGE);
+        assert_eq!(
+            rendition_max_edge(f32::NAN, -5.0, 1.0),
+            DEFAULT_RENDITION_EDGE
+        );
+        assert_eq!(
+            rendition_max_edge(500.0, 0.0, f32::NAN),
+            1024,
+            "bad scale is 1"
+        );
+        assert_eq!(rendition_max_edge(f32::MAX, 1.0, 4.0), 3072, "overflow");
+    }
+
+    #[test]
+    fn only_large_raster_files_ask_for_a_rendition() {
+        for path in [
+            "/a/b.jpg",
+            "/a/B.JPEG",
+            "C:\\x\\y.png",
+            "/a.webp",
+            "/p/q.bmp",
+        ] {
+            assert!(may_have_rendition(path), "{path}");
+        }
+        for path in [
+            "/a/b.gif",
+            "/a/b.svg",
+            "/a/b.avif",
+            "/a/.png",
+            "/a/png",
+            "trash://x.png",
+            "",
+        ] {
+            assert!(!may_have_rendition(path), "{path}");
+        }
+        assert!(wants_rendition("/a.png", Some((4000, 10)), 2048));
+        assert!(
+            !wants_rendition("/a.png", Some((2048, 2048)), 2048),
+            "fits already"
+        );
+        assert!(wants_rendition("/a.png", None, 2048), "unknown size: ask");
+        assert!(!wants_rendition("/a.gif", Some((9000, 9000)), 1024));
+    }
 
     #[test]
     fn classification_follows_the_webview_precedence() {

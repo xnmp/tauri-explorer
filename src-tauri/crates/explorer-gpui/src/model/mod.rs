@@ -20,7 +20,25 @@ pub mod preview;
 pub mod quick_open;
 pub mod settings_file;
 pub mod store;
+pub mod thumbnails;
 pub mod transfer;
 pub mod trash;
 pub mod watch;
 pub mod workspace;
+
+/// A private `XDG_CACHE_HOME` for every lib test that reaches the shared
+/// thumbnail and rendition caches, so tests never write to the user's.
+#[cfg(test)]
+pub(crate) mod test_cache {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    pub fn private_cache_home() -> &'static PathBuf {
+        static HOME: OnceLock<PathBuf> = OnceLock::new();
+        HOME.get_or_init(|| {
+            let dir = tempfile::tempdir().expect("temp cache").keep();
+            std::env::set_var("XDG_CACHE_HOME", &dir);
+            dir
+        })
+    }
+}

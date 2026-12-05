@@ -19,6 +19,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod tab_search;
 pub mod theme;
+pub mod thumbnails;
 pub mod workspace;
 
 use gpui_kit::*;

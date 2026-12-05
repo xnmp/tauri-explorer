@@ -40,6 +40,9 @@ fn s(p: &Path) -> String {
 /// root/{docs/inner/{a.txt,b.txt}, empty/, bad.csv, blob.bin, bundle.zip,
 /// data.csv, long.rs, my file.txt, notes.txt, pic1.png, pic2.png, readme.md}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    private_cache();
+    // Image renditions are made on the platform runtime, in real time.
+    cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("docs/inner")).unwrap();
@@ -106,12 +109,36 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     fx
 }
 
+/// The shared rendition service writes its cache under `XDG_CACHE_HOME`:
+/// a private directory, so tests never touch the user's cache.
+fn private_cache() {
+    // Under the target directory (`CARGO_TARGET_TMPDIR`), so runs do not
+    // leave directories in /tmp; keys carry each fixture's own temp path.
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        std::env::set_var(
+            "XDG_CACHE_HOME",
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("xdg-cache"),
+        );
+    });
+}
+
+/// Runs the scheduler and draws, then waits (in real time, up to 10 s) for
+/// a preview load to finish: an image's rendition is made off GPUI's
+/// scheduler.
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
+    for _ in 0..1000 {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+                .unwrap();
+        }
+        if !preview(cx, fx, |p| p.is_loading()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
+    panic!("the preview never finished loading");
 }
 
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
@@ -288,7 +315,10 @@ fn images_show_with_their_pixel_size(cx: &mut TestAppContext) {
         content(cx, &fx),
         PreviewContent::Image {
             path: s(&fx.root.join("pic1.png")),
-            pixels: Some((1500, 1000))
+            pixels: Some((1500, 1000)),
+            // The first image is fitted to the default 2048 edge, which
+            // 1500 pixels fit: it is its own original.
+            rendition: None,
         }
     );
     assert!(shown(cx, &fx, "preview-image"));
@@ -316,6 +346,72 @@ fn images_show_with_their_pixel_size(cx: &mut TestAppContext) {
             "{dock:?}: keeps its shape ({aspect})"
         );
     }
+}
+
+/// A large image shows a display-sized rendition from the shared rendition
+/// cache in the docked pane (#1054), with the source's own pixel size in the
+/// info rows; fullscreen draws the original.
+#[gpui_kit::test]
+fn a_large_image_previews_a_rendition_and_fullscreen_the_original(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    // Lay the picture out once, so the next load is sized to the dock.
+    select(cx, &fx, "pic2");
+    let wide = fx.root.join("wide.png");
+    image::RgbImage::from_pixel(3000, 1500, image::Rgb([30, 120, 200]))
+        .save(&wide)
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "w");
+    let original = s(&wide);
+    let PreviewContent::Image {
+        path,
+        pixels,
+        rendition: Some(rendition),
+    } = content(cx, &fx)
+    else {
+        panic!("a rendition: {:?}", content(cx, &fx));
+    };
+    assert_eq!(
+        (path.as_str(), pixels),
+        (original.as_str(), Some((3000, 1500)))
+    );
+    let made = image::image_dimensions(explorer_gpui::domain::wire::native(&rendition)).unwrap();
+    // Fitted to the bucket covering the dock's longest edge in device
+    // pixels, below the source's size, keeping its shape.
+    assert!(
+        made.0 < 3000
+            && explorer_gpui::domain::preview::RENDITION_EDGE_BUCKETS.contains(&made.0)
+            && made.0 == made.1 * 2,
+        "{made:?}"
+    );
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        Some(rendition.clone())
+    );
+    assert!(
+        labelled(cx, &fx, "Pixels: 3000 \u{d7} 1500"),
+        "the source's size"
+    );
+    let image = bounds(cx, &fx, "preview-image");
+    let aspect = f32::from(image.size.width) / f32::from(image.size.height);
+    assert!((aspect - 2.0).abs() < 0.02, "keeps its shape ({aspect})");
+
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        Some(original),
+        "fullscreen draws the original"
+    );
+    keys(cx, &fx, "escape");
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        Some(rendition)
+    );
 }
 
 #[gpui_kit::test]

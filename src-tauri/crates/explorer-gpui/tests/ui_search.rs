@@ -212,7 +212,7 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
     let (container, rows) = cx
         .update_window(fx.handle, |_, w, _| {
             let container = w.find("content-search-results").bounds();
-            let rows: Vec<_> = (0..4usize)
+            let rows: Vec<_> = (0..8usize)
                 .filter_map(|i| w.try_find(("content-search-row", i)).map(|e| e.bounds()))
                 .collect();
             (container, rows)
@@ -227,8 +227,23 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
         );
         assert_eq!(row.origin.x, rows[0].origin.x, "rows line up");
     }
+    // Files stream in any order; the first row of a file carries its
+    // header, so it is taller than a further match of the same file.
+    let continuation = read(cx, &fx, |v| {
+        v.rows().iter().position(|r| {
+            matches!(
+                r,
+                explorer_gpui::domain::content_search::Row::Match {
+                    first_in_file: false,
+                    ..
+                }
+            )
+        })
+    })
+    .expect("many.txt has further matches");
+    assert!(continuation < rows.len(), "drawn: {continuation}");
     assert!(
-        rows[0].size.height > rows[1].size.height,
+        rows[0].size.height > rows[continuation].size.height,
         "the first row carries its file header"
     );
 }

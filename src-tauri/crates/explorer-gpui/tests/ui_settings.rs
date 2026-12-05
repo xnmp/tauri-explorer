@@ -47,6 +47,15 @@ fn store_path(config: &Path) -> PathBuf {
 /// root/{alpha/, notes.txt, .hidden}; config/ holds gpui-state.json and
 /// settings.json (optionally pre-written).
 fn fixture_with(cx: &mut TestAppContext, settings_json: Option<&str>) -> Fixture {
+    fixture_prepared(cx, settings_json, |_| {})
+}
+
+/// As [`fixture_with`], with `prepare(base)` run before the app starts.
+fn fixture_prepared(
+    cx: &mut TestAppContext,
+    settings_json: Option<&str>,
+    prepare: impl FnOnce(&Path),
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
@@ -58,6 +67,7 @@ fn fixture_with(cx: &mut TestAppContext, settings_json: Option<&str>) -> Fixture
     if let Some(json) = settings_json {
         fs::write(config.join("settings.json"), json).unwrap();
     }
+    prepare(&base);
     let start = s(&root);
     let watcher = ManualWatcher::default();
     let store = store_path(&config);
@@ -250,6 +260,25 @@ fn ctrl_comma_opens_settings_and_show_hidden_changes_the_listing_and_persists(
     click(cx, &fx, "setting-toggle-show-hidden");
     assert!(!names(cx, &fx).contains(&".hidden".to_string()));
     assert!(!reloaded(&fx).settings.show_hidden);
+}
+
+/// Ctrl+F inside Settings focuses its own search, never the file-list
+/// filter behind the dialog (`1e4fe6791`).
+#[gpui_kit::test]
+fn ctrl_f_in_settings_focuses_its_search(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "hidden");
+    let query = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(explorer_gpui::ui::workspace::Overlay::Settings(v)) => v.read(cx).query().to_string(),
+        _ => String::new(),
+    });
+    assert_eq!(query, "hidden", "the typing went to the settings search");
+    let filter_open = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.filter_open);
+    assert!(!filter_open, "the file-list filter stayed closed");
 }
 
 #[gpui_kit::test]
@@ -488,6 +517,67 @@ fn the_webview_settings_file_is_shared_and_its_other_keys_survive(cx: &mut TestA
         "WebView keys survive"
     );
     assert_eq!(file["settingsVersion"], Value::from(3));
+}
+
+/// A `settings.json` symlinked into a dotfile repository reloads when the
+/// target is edited, and a retargeted link moves the watch to the new
+/// target's folder (L:604, R:tauri-14, `9e27bbef3`, `67ee4a970`).
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_symlinked_settings_json_reloads_when_its_target_changes(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(cx, None, |base| {
+        for d in ["dotfiles", "dotfiles2"] {
+            fs::create_dir(base.join(d)).unwrap();
+        }
+        fs::write(base.join("dotfiles/settings.json"), "{}").unwrap();
+        fs::write(
+            base.join("dotfiles2/settings.json"),
+            r#"{"showHidden": true, "showStatusBar": false}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            "../dotfiles/settings.json",
+            base.join("config/settings.json"),
+        )
+        .unwrap();
+    });
+    let base = fx.config.parent().unwrap().to_path_buf();
+    assert!(!names(cx, &fx).contains(&".hidden".to_string()));
+    fs::write(
+        base.join("dotfiles/settings.json"),
+        r#"{"showHidden": true}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        fx.watcher.changed(&base.join("dotfiles")),
+        1,
+        "the link's target folder is watched"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&".hidden".to_string()), "adopted");
+
+    // Retarget the link: the config folder sees it, and the watch follows.
+    fs::remove_file(fx.config.join("settings.json")).unwrap();
+    std::os::unix::fs::symlink(
+        "../dotfiles2/settings.json",
+        fx.config.join("settings.json"),
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.config);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!cx.read(|cx| AppState::get(cx).settings.show_status_bar));
+    assert_eq!(
+        fx.watcher.changed(&base.join("dotfiles")),
+        0,
+        "old target dropped"
+    );
+    assert_eq!(
+        fx.watcher.changed(&base.join("dotfiles2")),
+        1,
+        "new target watched"
+    );
 }
 
 #[gpui_kit::test]

@@ -18,7 +18,8 @@ machine works on lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 Settings live in `$XDG_CONFIG_HOME/tauri-explorer/settings.json`, the file the
 Tauri app uses. Both shells share it on purpose: a setting changed in either
 applies in the other, and an external edit applies live (the config folder is
-watched, debounced 150 ms). Saves write only the keys this shell changed since
+watched, and when `settings.json` is a symlink so is the folder of each link
+target; debounced 150 ms). Saves write only the keys this shell changed since
 it last read the file (a per-key three-way merge), so the WebView's own keys
 and its concurrent edits survive. A file that is unreadable, not a JSON object
 or over 4 MiB is never overwritten: the dialog shows the error, and the change
@@ -134,9 +135,6 @@ Known limitations:
 - Keybindings: as in the WebView, resetting a command whose default another
   command took with Override gives both the key; the editor flags both rows
   "Conflict" and the later-registered one wins.
-- Settings: the config watch follows the folder, so an edit made through a
-  symlinked `settings.json` to a target elsewhere is not picked up live (it
-  applies on the next start or the next save from this shell).
 - Git graph: a graph operation and F5's fetch cannot be cancelled from the
   UI. Operations run one at a time per graph view (two panes on one
   repository each have their own queue; git's own locks still apply). The

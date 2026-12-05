@@ -39,21 +39,55 @@ pub fn init(store: AppState, cx: &mut App) {
 
 /// Config autoreload (ADR 0004, `config_watch.rs` in the WebView):
 /// `settings.json` edited by hand or by the WebView shell is adopted live.
-/// Watches its directory, so a symlinked file's target elsewhere is not
-/// watched (the WebView's watcher follows links; this one does not).
+/// Watches the settings folder and, when `settings.json` is a symlink, the
+/// folder of each link target (#604): a dotfile manager edits the target.
+/// Each change re-resolves the chain, so a retargeted link moves the watch.
 fn watch_settings(cx: &mut App) {
     use futures::StreamExt as _;
-    let Some(dir) = AppState::get(cx).settings_dir() else {
+    let Some(path) = AppState::get(cx).settings_path() else {
         return;
     };
-    let _ = std::fs::create_dir_all(&dir);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     let watcher = AppState::get(cx).watcher.clone();
-    let Some((guard, mut rx)) = watcher.watch(&dir) else {
-        return;
-    };
     cx.spawn(async move |cx| {
-        let _guard = guard;
-        while rx.next().await.is_some() {
+        type Watched = (
+            std::path::PathBuf,
+            crate::model::watch::WatchGuard,
+            gpui_kit::Task<()>,
+        );
+        let mut watched: Vec<Watched> = Vec::new();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        loop {
+            let resolve = path.clone();
+            let dirs = cx
+                .background_executor()
+                .spawn(async move { crate::model::settings_file::watch_dirs(&resolve) })
+                .await;
+            watched.retain(|(dir, _, _)| dirs.contains(dir));
+            for dir in dirs {
+                if watched.iter().any(|(d, _, _)| *d == dir) {
+                    continue;
+                }
+                let Some((guard, mut changes)) = watcher.watch(&dir) else {
+                    continue;
+                };
+                let tx = tx.clone();
+                // Each folder's events feed the one loop; dropping the entry
+                // stops its forwarder and closes its stream.
+                let forward = cx.spawn(async move |_| {
+                    while changes.next().await.is_some() {
+                        if tx.unbounded_send(()).is_err() {
+                            break;
+                        }
+                    }
+                });
+                watched.push((dir, guard, forward));
+            }
+            if rx.next().await.is_none() {
+                break;
+            }
             // Coalesce a burst (write + rename) into one read.
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(150))

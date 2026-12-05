@@ -11,10 +11,12 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::commands::CommandId;
 use crate::domain::settings::{
     visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, THEME_OPTIONS,
 };
 use crate::domain::theme::theme_is_dark;
+use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
@@ -212,6 +214,27 @@ impl SettingsView {
     fn set(&mut self, key: SettingKey, value: SettingValue, cx: &mut Context<Self>) {
         AppState::update_settings(cx, |s| *s = s.with(key, value));
         cx.notify();
+    }
+
+    /// Focuses the filter with its text selected, as the WebView's Ctrl+F
+    /// does inside the dialog (`1e4fe6791`).
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.search.read(cx).value().len();
+        self.search.update(cx, |st, cx| {
+            st.focus(window, cx);
+            st.set_selected_range(0..len, cx);
+        });
+    }
+
+    /// The Filter command (Ctrl+F by default) finds within Settings: it
+    /// must not reach the file list behind the dialog. Key bindings
+    /// dispatch before key listeners, so this is where Ctrl+F lands.
+    fn on_run(&mut self, run: &Run, window: &mut Window, cx: &mut Context<Self>) {
+        if run.0 == CommandId::FilterCurrentDir {
+            self.focus_search(window, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     /// Escape clears the filter first, then closes (`SettingsDialog.svelte`).
@@ -542,6 +565,7 @@ impl Render for SettingsView {
                 .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))
+                .on_action(cx.listener(Self::on_run))
                 // `.dialog-header`
                 .child(
                     div()

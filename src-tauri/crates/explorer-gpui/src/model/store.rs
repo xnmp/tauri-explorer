@@ -140,6 +140,13 @@ impl Store {
         before != self.bookmarks.len()
     }
 
+    /// Hides a system folder row by its label; persisted with the store.
+    pub fn hide_system_folder(&mut self, label: &str) {
+        if !self.hidden_system_folders.iter().any(|h| h == label) {
+            self.hidden_system_folders.push(label.to_string());
+        }
+    }
+
     /// Visible system rows as `(label, path, colour)` under `home`.
     pub fn system_folders(&self, home: &str) -> Vec<(&'static str, String, &'static str)> {
         SYSTEM_FOLDERS

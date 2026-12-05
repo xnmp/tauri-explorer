@@ -22,4 +22,5 @@ pub mod special_folders;
 pub mod status;
 pub mod theme;
 pub mod titlebar;
+pub mod trash_label;
 pub mod wire;

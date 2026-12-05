@@ -25,7 +25,7 @@ use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcom
 use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
 use crate::domain::wire::{self, native};
-use crate::domain::{file_types, paths};
+use crate::domain::{file_types, paths, trash_label};
 use crate::model::fs_ops;
 use crate::model::pane::{vanished_fallback, InlineEdit, LoadError, LoadRequest, PaneState};
 use crate::model::transfer::Outcome;
@@ -806,9 +806,10 @@ impl PaneView {
                 match result {
                     Ok(()) => {
                         let verb = if permanent {
-                            "Deleted"
+                            "Deleted".to_string()
                         } else {
-                            "Moved to trash"
+                            // "Recycle Bin" on Windows (#1919).
+                            trash_label::platform_trash_text("Moved to trash")
                         };
                         cx.emit(PaneEvent::Toast(
                             ToastKind::Success,
@@ -1307,6 +1308,13 @@ impl PaneView {
 
     // ── Rendering ─────────────────────────────────────────────────────────
 
+    /// How the row for `path` is ghosted as painted (every view draws its
+    /// icon and name from this).
+    pub fn ghost(&self, path: &str, cx: &App) -> Option<Ghost> {
+        let pos = (0..self.state.len()).find(|&i| self.state.path_at(i) == path)?;
+        Some(self.entry_texts(pos, 0, cx)?.ghost())
+    }
+
     fn entry_texts(&self, pos: usize, now_ms: i64, cx: &App) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
         let git = self.git_presentation(&row.name_wire(), cx);
@@ -1329,6 +1337,10 @@ impl PaneView {
             },
             hidden: explorer_core::is_hidden_name(row.name_bytes()),
             empty_dir: is_dir && row.is_empty() == Some(true),
+            cut: AppState::get(cx).clipboard.as_ref().is_some_and(|clip| {
+                matches!(clip.mode, fs_ops::TransferMode::Move)
+                    && clip.paths.contains(&native(&row.path_wire()))
+            }),
             is_dir,
             is_git: row.is_git_repo(),
             is_symlink: row.is_symlink(),
@@ -1346,7 +1358,6 @@ impl PaneView {
         icon: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let secondary = texts.hidden || texts.empty_dir;
         let mut cell = div()
             .flex()
             .items_center()
@@ -1361,7 +1372,7 @@ impl PaneView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(if secondary { 0.55 } else { 1.0 })
+                    .opacity(texts.ghost().icon_opacity)
                     .child(entry_icon(
                         tk,
                         &texts.name,
@@ -1788,7 +1799,6 @@ impl PaneView {
                         .children((start..end).filter_map(|pos| {
                             let texts = this.entry_texts(pos, now, cx)?;
                             let selected = this.state.selection.is_selected(&texts.path);
-                            let secondary = texts.hidden || texts.empty_dir;
                             let editing = matches!(&this.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                             let label: AnyElement = if editing {
                                 this.edit_input.as_ref().map(|(i, _)| this.editor(i, cx)).unwrap_or_else(|| div().into_any_element())
@@ -1816,7 +1826,7 @@ impl PaneView {
                                     .gap(tk.px(4.))
                                     .rounded(px(8.))
                                     .relative()
-                                    .child(div().opacity(if secondary { 0.55 } else { 1.0 }).child(entry_icon(&tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, TILE_ICON)))
+                                    .child(div().opacity(texts.ghost().icon_opacity).child(entry_icon(&tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, TILE_ICON)))
                                     .child(label)
                                     .children(git_chip(&texts, &tk).map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip))),
                             )
@@ -2005,6 +2015,8 @@ pub struct RowTexts {
     pub size: String,
     pub hidden: bool,
     pub empty_dir: bool,
+    /// Cut to the clipboard (pending a move).
+    pub cut: bool,
     pub is_dir: bool,
     pub is_git: bool,
     pub is_symlink: bool,
@@ -2013,13 +2025,38 @@ pub struct RowTexts {
     pub git: Option<Presentation>,
 }
 
+/// How a ghosted entry (hidden, empty folder, cut) is drawn in every view
+/// (`FileItem.svelte`, `92c38331d`, #785): its icon fades and its name
+/// quiets to the secondary text colour; the row itself keeps full contrast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ghost {
+    pub icon_opacity: f32,
+    pub quiet_name: bool,
+}
+
+impl RowTexts {
+    pub fn ghost(&self) -> Ghost {
+        let icon_opacity = if self.cut {
+            0.5
+        } else if self.hidden || self.empty_dir {
+            0.55
+        } else {
+            1.0
+        };
+        Ghost {
+            icon_opacity,
+            quiet_name: self.cut || self.hidden || self.empty_dir,
+        }
+    }
+}
+
 /// The entry name's colour: its Git tone (ignored entries dim), else dimmed
 /// for hidden and empty entries.
 fn name_color(texts: &RowTexts, tk: &Tokens) -> Hsla {
     match texts.git {
         Some(git) if git.dimmed => tk.c(|t| t.text_secondary),
         Some(git) => tk.c(|t| t.git_color(git.tone)),
-        None if texts.hidden || texts.empty_dir => tk.c(|t| t.text_secondary),
+        None if texts.ghost().quiet_name => tk.c(|t| t.text_secondary),
         None => tk.c(|t| t.text_primary),
     }
 }

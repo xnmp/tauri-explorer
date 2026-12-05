@@ -20,6 +20,10 @@ use crate::ui::workspace::{NavigateTo, WorkspaceView};
 pub enum SidebarAction {
     RemoveBookmark(String),
     DismissRecent(String),
+    /// Hide a system folder row (Downloads, Music…); persisted (`e43a66cee`).
+    HideSystemFolder(String),
+    /// The Bookmarks header menu's "Restore default folders".
+    RestoreSystemFolders,
 }
 
 /// One rendered row, built from the store and the filesystem.
@@ -103,7 +107,7 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
             },
             path,
             color: Rgba::parse(color),
-            removable: None,
+            removable: Some(SidebarAction::HideSystemFolder(label.into())),
         })
         .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
@@ -174,6 +178,12 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
             s.remove_bookmark(p);
         }),
         SidebarAction::DismissRecent(p) => AppState::update_store(cx, |s| s.dismiss_recent(p)),
+        SidebarAction::HideSystemFolder(label) => {
+            AppState::update_store(cx, |s| s.hide_system_folder(label))
+        }
+        SidebarAction::RestoreSystemFolders => {
+            AppState::update_store(cx, |s| s.hidden_system_folders.clear())
+        }
     }
 }
 
@@ -185,6 +195,7 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
     let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
     let tertiary = tk.c(|t| t.text_tertiary);
     let count = sections.len();
+    let any_hidden = !state.store.hidden_system_folders.is_empty();
     // `.sidebar`: the pane surface (the default layout shares it), a 1px
     // divider on the right edge.
     div()
@@ -227,8 +238,8 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                         .flex_col()
                         // `.section-header`: 11px semibold uppercase
                         // tertiary with a chevron that turns when open.
-                        .child(
-                            div()
+                        .child({
+                            let header = div()
                                 .id(SharedString::from(format!("side-header-{title}")))
                                 .test_support()
                                 .flex()
@@ -259,8 +270,23 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                                 .child({
                                     let upper = title.to_uppercase();
                                     upper.clone().test_text(upper)
-                                }),
-                        )
+                                });
+                            if title == "Bookmarks" {
+                                // Without this, hiding a system folder would
+                                // be irreversible.
+                                header
+                                    .context_menu(move |menu: PopupMenu, _, _| {
+                                        menu.menu_with_disabled(
+                                            "Restore default folders",
+                                            Box::new(SidebarAction::RestoreSystemFolders),
+                                            !any_hidden,
+                                        )
+                                    })
+                                    .into_any_element()
+                            } else {
+                                header.into_any_element()
+                            }
+                        })
                         .when(expanded, |d| {
                             d.child(
                                 div()
@@ -330,6 +356,8 @@ fn render_row(
             let label = match &action {
                 SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
                 SidebarAction::DismissRecent(_) => "Remove from Recent",
+                SidebarAction::HideSystemFolder(_) => "Remove from Bookmarks",
+                SidebarAction::RestoreSystemFolders => "Restore default folders",
             };
             row_el
                 .context_menu(move |menu: PopupMenu, _, _| {

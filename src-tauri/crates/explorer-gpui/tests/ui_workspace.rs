@@ -1460,3 +1460,65 @@ fn a_path_typed_into_quick_open_is_checked_off_the_ui_thread(cx: &mut TestAppCon
     settle(cx, &fx);
     assert_eq!(path(cx, &fx), s(&target));
 }
+
+/// A system folder row (Downloads, Music…) can be removed from Bookmarks,
+/// the choice persists in the store, and the Bookmarks header's menu
+/// restores the defaults (`e43a66cee`, A:104).
+#[gpui_kit::test]
+fn system_folders_can_be_removed_from_bookmarks_and_restored(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first_row =
+        |cx: &mut TestAppContext| texts_in(cx, &fx, "side-Bookmarks-0").into_iter().next();
+    assert_eq!(first_row(cx).as_deref(), Some("Downloads"));
+    with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        first_row(cx).as_deref(),
+        Some("Documents"),
+        "Downloads left the sidebar"
+    );
+    let hidden = cx.update(|cx| AppState::get(cx).store.hidden_system_folders.clone());
+    assert_eq!(hidden, ["Downloads"], "and stays hidden across restarts");
+
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        first_row(cx).as_deref(),
+        Some("Downloads"),
+        "Restore default folders brings it back"
+    );
+}
+
+/// Cut entries are ghosted like hidden ones while they wait for a paste: the
+/// icon fades and the name quiets (`92c38331d`, every view paints from the
+/// same row ghost). A copy is not ghosted.
+#[gpui_kit::test]
+fn cut_entries_are_ghosted_and_copies_are_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = s(&fx.root.join("notes.txt"));
+    let ghost = |cx: &mut TestAppContext, p: &str| {
+        let p = p.to_string();
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).ghost(&p, cx))
+            .expect("row listed")
+    };
+    assert_eq!(ghost(cx, &notes).icon_opacity, 1.0);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    let cut = ghost(cx, &notes);
+    assert!(
+        cut.icon_opacity < 1.0 && cut.quiet_name,
+        "cut entry ghosted: {cut:?}"
+    );
+    assert_eq!(
+        ghost(cx, &s(&fx.root.join("zeta.md"))).icon_opacity,
+        1.0,
+        "only the cut entry"
+    );
+    keys(cx, &fx, "ctrl-c");
+    assert!(!ghost(cx, &notes).quiet_name, "a copy is not ghosted");
+}

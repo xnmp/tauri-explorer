@@ -86,10 +86,7 @@ fn native_disable_retires_the_backend_and_releases_accepted_claims() {
         profile.starts_with("/tmp/te-lifecycle-native."),
         "Never use the user profile"
     );
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = crate::installed_plugins::test_host::TestHost::new();
     super::super::initialize(app.handle().clone()).unwrap();
     let root = root().unwrap();
     fs::create_dir_all(&root).unwrap();
@@ -156,7 +153,7 @@ fn native_disable_retires_the_backend_and_releases_accepted_claims() {
     drop(app);
 }
 
-pub(in crate::installed_plugins) fn native_app() -> tauri::App {
+pub(in crate::installed_plugins) fn native_app() -> crate::installed_plugins::test_host::TestHost {
     assert_eq!(
         std::env::var("TE_LIFECYCLE_NATIVE_FIXTURE").as_deref(),
         Ok("1")
@@ -166,10 +163,7 @@ pub(in crate::installed_plugins) fn native_app() -> tauri::App {
         profile.starts_with("/tmp/te-lifecycle-native."),
         "Never use the user profile"
     );
-    tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap()
+    crate::installed_plugins::test_host::TestHost::new()
 }
 
 #[test]

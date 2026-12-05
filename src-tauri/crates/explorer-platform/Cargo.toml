@@ -43,7 +43,7 @@ base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 rayon = "1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "process"] }
 # Platform trash: macOS Trash, Windows Recycle Bin (files::trash, trash_inventory).
 trash = "5"
 # Default-application launching (files::external_apps).
@@ -73,6 +73,10 @@ quick-xml = "0.42"
 clipboard-rs = "0.3.5"
 # ZIP preview listing (archive).
 zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd", "lzma"] }
+# AI text service (ai/): HTTP providers, endpoint validation, OS credentials.
+reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "json", "stream"] }
+url = "2"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
@@ -84,6 +88,8 @@ gio = "0.22"
 gio-unix = "0.22"
 # X11 clipboard selection owner identity (clipboard/linux/x11.rs).
 x11rb = "0.14"
+# Bounded Secret Service prompts for AI credentials (ai/credentials.rs).
+dbus-secret-service = { version = "4.1", default-features = false, features = ["crypto-rust"] }
 
 # The Wayland Cut owner: a data-control clipboard source that also offers a
 # private per-write token, so Cut ownership is proven by identity, not by
@@ -111,6 +117,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 dispatch2 = "0.3"
 # The private Sonoma+ wallpaper store (wallpaper/macos_store.rs, #1441).
 plist = "1.8"
+# Keychain access for AI credentials (ai/credentials.rs).
+security-framework = "2.11"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }

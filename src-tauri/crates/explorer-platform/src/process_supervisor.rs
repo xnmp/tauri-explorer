@@ -25,7 +25,7 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
 /// Call before Tauri/logging initialization. Only an exact private mode is handled.
 /// Invalid marker/descriptor/handshake exits without launching any CLI or logging.
-pub(crate) fn early_mode() -> Option<i32> {
+pub fn early_mode() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new(MARKER)) {
         return None;
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn stopped_reader_drains_a_completed_png_already_queued_in_its_pipe() {
-        let png = include_bytes!("../../static/favicon.png");
+        let png = include_bytes!("../../../../static/favicon.png");
         let (output, mut writer) = UnixStream::pair().unwrap();
         writer.write_all(png).unwrap();
         drop(writer);

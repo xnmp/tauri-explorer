@@ -53,6 +53,16 @@ where
     handle().spawn_blocking(work)
 }
 
+/// Run `future` on the same runtime (Tauri's, once installed), as
+/// `tauri::async_runtime::spawn` did for work that moved here (#2036).
+pub fn spawn<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    handle().spawn(future)
+}
+
 /// Drive `future` to completion from synchronous test code on the platform
 /// runtime (never from inside another runtime's worker).
 #[cfg(any(test, feature = "test-support"))]

@@ -185,7 +185,7 @@ Evidence: `evidence/shared-ai-native/editor-entry-run.json`.
 
 ## Not closed natively
 
-Killing the real Trace package while the provider runs is not driven here. The host-side contract for that case (a consumer SIGKILLed while the provider runs, in both gate orders) is covered by the stand-in fixture `src-tauri/src/installed_plugins/service_native_kill_tests.rs`, which uses real processes and the production brokers.
+Killing the real Trace package while the provider runs is not driven here. The host-side contract for that case (a consumer SIGKILLed while the provider runs, in both gate orders) is covered by the stand-in fixture `src-tauri/crates/explorer-platform/src/installed_plugins/service_native_kill_tests.rs`, which uses real processes and the production brokers.
 
 ## Notes
 

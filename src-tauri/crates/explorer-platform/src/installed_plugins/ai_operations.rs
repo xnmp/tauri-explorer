@@ -87,7 +87,7 @@ pub(super) fn snapshot() -> Result<Value, AppError> {
     let store = service_host::store()?;
     let packages = installed()?;
     let rows = operation_rows(store, |generation| compatible(&packages, generation))?;
-    let migration=crate::ai::image_migration::status(&crate::config::config_dir()?).unwrap_or_else(|_|json!({"state":"pending","error":"Image migration storage requires repair; original settings are retained"}));
+    let migration=crate::ai::image_migration::status(&crate::config_paths::config_dir()?).unwrap_or_else(|_|json!({"state":"pending","error":"Image migration storage requires repair; original settings are retained"}));
     Ok(json!({"version":1,"operations":rows,"migration":migration}))
 }
 /// True only while a live job is still driving the operation: the job exists,

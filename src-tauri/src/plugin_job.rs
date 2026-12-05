@@ -8,11 +8,9 @@
 use crate::error::AppError;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
-static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
+pub use explorer_platform::plugin_job::{next_job_id, JobControl};
 
 /// Generous upper bound for a single plugin job; external tools/APIs can be
 /// slow but must never run forever.
@@ -41,75 +39,6 @@ fn job_timeout_with_override(override_ms: Option<&str>) -> std::time::Duration {
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
         .map_or(JOB_TIMEOUT, std::time::Duration::from_millis)
-}
-
-#[derive(Clone)]
-pub struct JobControl {
-    state: Arc<Mutex<JobState>>,
-}
-
-enum JobState {
-    Active,
-    Cancelled,
-    Committed,
-}
-
-impl JobControl {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(JobState::Active)),
-        }
-    }
-
-    pub fn cancel(&self) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*state, JobState::Active) {
-            *state = JobState::Cancelled;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(crate) fn has_published(&self) -> bool {
-        matches!(
-            *self.state.lock().unwrap_or_else(|e| e.into_inner()),
-            JobState::Committed
-        )
-    }
-
-    pub fn check(&self) -> Result<(), AppError> {
-        if matches!(
-            *self.state.lock().unwrap_or_else(|e| e.into_inner()),
-            JobState::Cancelled
-        ) {
-            Err(AppError::Other("Plugin job cancelled".into()))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Publication and cancellation share one decision point. Once a file is
-    /// published, timeout cancellation cannot describe it as an unpublished job.
-    pub(crate) fn publish<T>(
-        &self,
-        publish: impl FnOnce() -> Result<T, AppError>,
-    ) -> Result<T, AppError> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*state, JobState::Cancelled) {
-            return Err(AppError::Other("Plugin job cancelled".into()));
-        }
-        let result = publish();
-        if result.is_ok() {
-            *state = JobState::Committed;
-        }
-        result
-    }
-}
-
-/// Allocate a process-unique job id.
-pub fn next_job_id() -> u64 {
-    NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A bare filename that cannot escape its directory.
@@ -294,6 +223,7 @@ fn emit_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[cfg(feature = "e2e-hooks")]
     #[test]
@@ -394,13 +324,6 @@ mod tests {
         assert!(!is_valid_output_filename("a\\b.png"));
         assert!(!is_valid_output_filename("."));
         assert!(!is_valid_output_filename(".."));
-    }
-
-    #[test]
-    fn job_ids_are_unique_and_increasing() {
-        let a = next_job_id();
-        let b = next_job_id();
-        assert!(b > a);
     }
 
     #[test]

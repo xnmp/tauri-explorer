@@ -151,7 +151,7 @@ impl TextBridge {
             !active()
         });
         let id = id.to_owned();
-        tauri::async_runtime::spawn(async move {
+        crate::executor::spawn(async move {
             let permit = permit;
             // A broker may die or become inactive between reader admission and
             // execution. The same predicate is retained by the native worker.

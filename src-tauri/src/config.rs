@@ -13,24 +13,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tokio::sync::Mutex as AsyncMutex;
 
+pub(crate) use explorer_platform::config_paths::{config_dir, resolve_write_target};
+
 /// Serializes concurrent config writes so they can't interleave.
 static WRITE_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 fn write_lock() -> &'static AsyncMutex<()> {
     WRITE_LOCK.get_or_init(|| AsyncMutex::new(()))
-}
-
-/// Get the app config directory, creating it if needed.
-pub(crate) fn config_dir() -> Result<PathBuf, AppError> {
-    let base = dirs::config_dir()
-        .ok_or_else(|| AppError::Other("Could not determine config directory".into()))?;
-    let dir = base.join("tauri-explorer");
-    if !dir.exists() {
-        fs::create_dir_all(&dir)
-            .map_err(|e| AppError::Other(format!("Failed to create config dir: {}", e)))?;
-    }
-    Ok(dir)
 }
 
 /// Read `settings.json` as opaque JSON, without creating or repairing
@@ -86,40 +76,6 @@ fn resolve_config_path(filename: &str) -> Result<PathBuf, AppError> {
         )));
     }
     Ok(path)
-}
-
-/// Follow a config-file symlink chain without requiring the final target to
-/// exist. `canonicalize` cannot resolve a dangling final link, which is a
-/// valid dotfile-manager setup that a first app save should populate.
-pub(crate) fn resolve_write_target(path: &Path) -> std::io::Result<PathBuf> {
-    const MAX_SYMLINKS: usize = 40;
-    let mut target = path.to_path_buf();
-    let mut followed = 0;
-
-    loop {
-        match fs::symlink_metadata(&target) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                if followed == MAX_SYMLINKS {
-                    return Err(std::io::Error::other(format!(
-                        "Config symlink chain exceeds {MAX_SYMLINKS} links"
-                    )));
-                }
-                let next = fs::read_link(&target)?;
-                followed += 1;
-                target = if next.is_absolute() {
-                    next
-                } else {
-                    target
-                        .parent()
-                        .ok_or_else(|| std::io::Error::other("Symlink has no parent directory"))?
-                        .join(next)
-                };
-            }
-            Ok(_) => return Ok(target),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(target),
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 /// Write `data` atomically through any config-file symlink: resolve the final

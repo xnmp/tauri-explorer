@@ -858,14 +858,13 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `warm_pool.rs` — native warm registry with label-scoped spawn reservations, bounded claims and committed activation.
 - `tab_transfer.rs` — atomic single-mutex cross-window tab transfer registry (`Pending -> Adopted` vs `Pending -> Cancelled`, TTL pruning) eliminating the timeout duplicate-tab race (#2007).
 - `files/pane_sessions.rs` — Tauri IPC adapter for per-pane `explorer_core::PaneModel` sessions, sub-8 KiB `Channel` delta pushes, raw `TEL1` range pulls, and anti-race open/rescan sequencing (#2007).
-- `gemini.rs` — shared helpers for shelling out to `gemini` CLI.
-- `ai_organize.rs` — AI destination suggestions via Gemini (#158).
-- `ai_rename.rs` — AI rename suggestions via Gemini (#145).
+- `ai_organize.rs` — `ai_suggest_destination` Tauri command over `src-tauri/crates/explorer-platform/src/ai_organize.rs` (#158, #2036).
+- `ai_rename.rs` — `ai_suggest_filenames` Tauri command over `src-tauri/crates/explorer-platform/src/ai_rename.rs` (#145, #2036).
 - `nano_banana.rs` — Nano Banana image editing via Gemini.
 - `src-tauri/src/image_operation.rs` — immutable provider input snapshots, mandatory traced image publication and worker terminal settlement shared by OpenAI, Gemini and fal upscaling.
 - `fal.rs` — fal.ai REST helpers: API-key resolution, CDN upload, queue submit/poll, result download. Shared by upscale + nano-banana.
 - `upscale.rs` — `start_upscale_job` command: uploads the image, runs the SeedVR2 queue job via `fal.rs`, writes the result.
-- `plugin_job.rs` — shared plugin-job scaffolding: job-id alloc, output-path validation, timeout wrapper, complete/error events.
+- `plugin_job.rs` — shared plugin-job scaffolding: output-path validation, staging, timeout wrapper, complete/error events; `JobControl` and job-id allocation are re-exported from `src-tauri/crates/explorer-platform/src/plugin_job.rs` (#2036).
 - `git.rs` — SCM panel git backend: status/stage/commit/diff (#53). Status/diff delegate to native `wsl.exe git` (porcelain=v2 parser) for `\\wsl.localhost\…` repos, falling back to libgit2 (#398).
 - `git_log.rs` — git history / commit-graph Tauri commands (#57); the log/refs/branch-author/commit-file logic lives in `explorer-platform/src/git_history.rs` and is re-exported here.
 - `git_branch_status.rs` — `git_branch_statuses`: trunk-aware merged / squash-merged (patch-id) / stale classification with bounded searches (#1081).
@@ -1167,19 +1166,20 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `e2e-tauri/specs/video-preview-lifecycle.spec.ts` — actual List/Tiles decoded selection, warm-window activation and playing-owner destruction with capability/file-handle retirement.
 
 - `src/lib/domain/image-generation-settings.ts` — provider-compatible image dimensions from resolution and source/explicit aspect ratio.
-- `src-tauri/src/installed_plugins/queue.rs` — bounded startup requests staged by the Arch installer; uses the transactional package installer and quarantines failed requests to prevent stale downgrades.
-- `src-tauri/src/installed_plugins/ownership.rs` — Linux profile lifetime lease acquired before recovery and released after brokers, the queue worker and lifecycle mutations settle. Refusals name the live holder from its owner record.
-- `src-tauri/src/installed_plugins/owner_record.rs` — best-effort owner record (PID, executable, acquisition time, Linux start ticks) written into the profile lease after locking and liveness-checked by a refused process (#1433).
+- `src-tauri/crates/explorer-platform/src/installed_plugins/queue.rs` — bounded startup requests staged by the Arch installer; uses the transactional package installer and quarantines failed requests to prevent stale downgrades.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/ownership.rs` — Linux profile lifetime lease acquired before recovery and released after brokers, the queue worker and lifecycle mutations settle. Refusals name the live holder from its owner record.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/owner_record.rs` — best-effort owner record (PID, executable, acquisition time, Linux start ticks) written into the profile lease after locking and liveness-checked by a refused process (#1433).
 - `src-tauri/src/window_launch.rs`, `src/lib/state/native-launch.ts` — profile-scoped Linux secondary-process routing; preserves early requests and uses the existing frontend window launcher, or `windowTabsManager.createTab` for `--new-tab` launches. Targets the focused, else most recently focused (`FocusHistory`), visible Explorer window (#1478).
 
 ## Installed plugin packages
 
-- `src-tauri/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports whether the package was installed or queued for the next startup.
-- `src-tauri/src/installed_plugins/mod.rs` — package commands and lifecycle admission barrier shared by every window.
-- `src-tauri/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
-- `src-tauri/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
-- `src-tauri/src/installed_plugins/lifecycle.rs` — declared state snapshots, preflight/commit/rollback journal and interrupted upgrade recovery.
-- `src-tauri/src/installed_plugins/provenance.rs` — optional recording facade and host-retained publisher leases for core edits/rename.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/cli.rs` — parses `--install-plugin` before GUI startup and reports whether the package was installed or queued for the next startup.
+- `src-tauri/src/installed_plugins/mod.rs` — package Tauri commands over `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs`; implements `PluginHost` over the `AppHandle` and emits `plugins:changed` (#2036).
+- `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs` — lifecycle admission barrier shared by every window, profile ownership bootstrap, startup install queue and notices, the `PluginHost` event-sink trait and the async package entry points the shell wraps (#2036).
+- `src-tauri/crates/explorer-platform/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/lifecycle.rs` — declared state snapshots, preflight/commit/rollback journal and interrupted upgrade recovery.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/provenance.rs` — optional recording facade and host-retained publisher leases for core edits/rename.
 - `src-tauri/src/file_picker.rs` — owned native open/save picker requests; replies are scoped to their creating window.
 - `src/lib/plugins/installed.ts` — load/remove installed contributions and synchronize package changes between windows.
 - `src/test-support/PendingLineageFixture.svelte` — mock provider’s Save and Delete controls for Folder Peek browser tests.
@@ -1209,37 +1209,38 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib/domain/ai-filter.ts` — AI filter (#1506): bounded compact listing prompt (2000 entries / 60 KiB), reply validation against sent names, request state machine and status text.
 - `src/lib/state/ai-filter.svelte.ts` — AI filter request owner per explorer (lazy with FilterBar): availability gate, staleness by request ID + captured path + installed predicate, cancellation.
 - `src/lib/components/FilterBar.svelte` — lazy Ctrl+F filter box (moved out of NavigationBar); Alt+Enter AI filter, AI chip, hint and status line.
-- `src-tauri/src/ai/mod.rs` — native short-text service admission, owned cancellation/deadlines, settings commands and safe committed revision notifications.
-- `src-tauri/src/ai/domain.rs` — native profile/request contracts, URL/default validation, non-secret context identity and safe errors.
-- `src-tauri/src/ai/storage.rs` — cross-process locking, synced config replacement/CAS and resumable copy-if-unset legacy preferences.
-- `src-tauri/src/ai/credentials.rs` — owner-scoped OS secrets and injectable test store; no secret reads in public settings output.
-- `src-tauri/src/ai/adapters.rs` — bounded cancellable text HTTP and dispatch to the CLI adapter.
-- `src-tauri/src/ai/cli.rs` — Codex/Claude Code CLI text adapter: isolation argv, allowlisted environment, managed-policy refusal, cached help probe, owned run and final-text parsing ([isolation notes](../shared-ai-cli-text-isolation.md)); folder-agent argv (Claude `Read,Glob,Grep` under `--restricted`, Codex permission profile) and `run_agent` (#1884).
-- `src-tauri/src/ai/cli_tests.rs` — fake-CLI isolation, refusal, typed-failure and process-tree reaping tests.
-- `src-tauri/src/ai/agent_folder.rs` — folder-agent working directory (#1884): `FolderPolicy`, a pure table-tested rule set applied to the canonical path (refuses root, home and its ancestors, dot-folders in home, OS system trees, trash, UNC shares) plus `resolve`.
-- `src-tauri/src/ai/agent_tests.rs` — folder-agent folder policy table, argv/tool confinement, Codex runtime grant, `--max-turns` detection, output checks, HTTP-only refusal, separate agent quota, abort churn, hung folder resolution, configuration-change cancellation, two-slot queue, deadline and process-tree cancellation tests; opt-in real-CLI confinement probe (`AGENT_REAL_CLI`, `AGENT_REAL_CLI_PATH`).
-- `src-tauri/src/ai/tests.rs` — native local HTTP/fake CLI, cancellation, capacity, credential uncertainty, cross-process CAS and migration outcome tests.
-- `src-tauri/src/installed_plugins/text_service.rs` — active-only native reverse-text bridge with trusted incarnation identity and reserved cancellation capacity.
-- `src-tauri/src/installed_plugins/process_run.rs` — `host.process.run` validation, admission, owned execution with bounded stdin, and typed pre-spawn refusal codes.
+- `src-tauri/src/ai/mod.rs` — AI text/agent/connection Tauri commands: window callers, window-closed owner checks and the `ai:text-configuration-changed` emit (#2036).
+- `src-tauri/crates/explorer-platform/src/ai/mod.rs` — native short-text service admission, owned cancellation/deadlines, settings entry points and safe committed revision notifications (an `emit` closure carries them to the shell, #2036).
+- `src-tauri/crates/explorer-platform/src/ai/domain.rs` — native profile/request contracts, URL/default validation, non-secret context identity and safe errors.
+- `src-tauri/crates/explorer-platform/src/ai/storage.rs` — cross-process locking, synced config replacement/CAS and resumable copy-if-unset legacy preferences.
+- `src-tauri/crates/explorer-platform/src/ai/credentials.rs` — owner-scoped OS secrets and injectable test store; no secret reads in public settings output.
+- `src-tauri/crates/explorer-platform/src/ai/adapters.rs` — bounded cancellable text HTTP and dispatch to the CLI adapter.
+- `src-tauri/crates/explorer-platform/src/ai/cli.rs` — Codex/Claude Code CLI text adapter: isolation argv, allowlisted environment, managed-policy refusal, cached help probe, owned run and final-text parsing ([isolation notes](../shared-ai-cli-text-isolation.md)); folder-agent argv (Claude `Read,Glob,Grep` under `--restricted`, Codex permission profile) and `run_agent` (#1884).
+- `src-tauri/crates/explorer-platform/src/ai/cli_tests.rs` — fake-CLI isolation, refusal, typed-failure and process-tree reaping tests.
+- `src-tauri/crates/explorer-platform/src/ai/agent_folder.rs` — folder-agent working directory (#1884): `FolderPolicy`, a pure table-tested rule set applied to the canonical path (refuses root, home and its ancestors, dot-folders in home, OS system trees, trash, UNC shares) plus `resolve`.
+- `src-tauri/crates/explorer-platform/src/ai/agent_tests.rs` — folder-agent folder policy table, argv/tool confinement, Codex runtime grant, `--max-turns` detection, output checks, HTTP-only refusal, separate agent quota, abort churn, hung folder resolution, configuration-change cancellation, two-slot queue, deadline and process-tree cancellation tests; opt-in real-CLI confinement probe (`AGENT_REAL_CLI`, `AGENT_REAL_CLI_PATH`).
+- `src-tauri/crates/explorer-platform/src/ai/tests.rs` — native local HTTP/fake CLI, cancellation, capacity, credential uncertainty, cross-process CAS and migration outcome tests.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/text_service.rs` — active-only native reverse-text bridge with trusted incarnation identity and reserved cancellation capacity.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/process_run.rs` — `host.process.run` validation, admission, owned execution with bounded stdin, and typed pre-spawn refusal codes.
 
 ### Shared AI services implementation checkpoint
 
-- `src-tauri/src/ai/image_migration.rs` — native receipt-gated legacy image connection cutover, write fencing and rollback import epochs.
-- `src-tauri/src/installed_plugins/ai_operations.rs` — automatic original-output recovery, idle settlement and compatible retained-operation controls.
-- `src-tauri/src/installed_plugins/diagnostics.rs` — bounded broker stderr storage and safe error classification.
-- `src-tauri/src/installed_plugins/job_bridge.rs` — qualified native job registration, receipt observation, replacement-authority adoption, controls and origin snapshots.
-- `src-tauri/src/installed_plugins/service_bridge.rs` — declared reverse-service routing, artifact callbacks and original-operation recovery.
-- `src-tauri/src/installed_plugins/service_bridge_tests.rs` — private ledger and fake-transport fixtures for the real image service business boundary.
-- `src-tauri/src/installed_plugins/service_graph.rs` — pure declared service dependency, enablement and pre-admission replacement compatibility validation.
-- `src-tauri/src/installed_plugins/service_graph_tests.rs` — service graph version, identity, optional dependency and cycle contracts.
-- `src-tauri/src/installed_plugins/service_host.rs` — host lifetime service store and legacy recovery compatibility.
+- `src-tauri/crates/explorer-platform/src/ai/image_migration.rs` — native receipt-gated legacy image connection cutover, write fencing and rollback import epochs.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/ai_operations.rs` — automatic original-output recovery, idle settlement and compatible retained-operation controls.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/diagnostics.rs` — bounded broker stderr storage and safe error classification.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/job_bridge.rs` — qualified native job registration, receipt observation, replacement-authority adoption, controls and origin snapshots.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_bridge.rs` — declared reverse-service routing, artifact callbacks and original-operation recovery.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_bridge_tests.rs` — private ledger and fake-transport fixtures for the real image service business boundary.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_graph.rs` — pure declared service dependency, enablement and pre-admission replacement compatibility validation.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_graph_tests.rs` — service graph version, identity, optional dependency and cycle contracts.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_host.rs` — host lifetime service store and legacy recovery compatibility.
 - `src-tauri/src/native_file_drag/linux_html5.rs` — adopts WebKitGTK’s original HTML5 drag with shared, exact-source native signal and renderer retirement handling; never starts a competing GTK drag.
 - `src-tauri/src/native_file_drag/wayland_intent.rs` — GNOME Wayland per-gesture source keyboard channel; freezes the first post-grab focus modifier snapshot independently of GTK cache and OS actions.
 - `src-tauri/test_support/wayland_drag_intent_test.rs` — in-process Wayland compositor tests for late Ctrl, post-drop key changes, foreign connection/queue isolation and snapshot lifetime.
 - `src-tauri/src/native_file_drag.rs` — async OS drag start (rejects shortcut sources before export), synchronous platform-completion retirement, sequence-bearing provenance and per-window receiver snapshots emitted before frontend channel reordering.
 - `src-tauri/test_support/native_file_drag.rs` — native session ordering, completion-backlog interleavings, gesture-sequence admission, complete-set verification, successor retirement and later external same-path contracts.
-- `src-tauri/src/process_supervisor.rs` — Unix parent-death process group anchor and bounded owned CLI output.
-- `src-tauri/src/recovery_actor.rs` — fixed-worker generation recovery ownership, queue limits and original deadlines.
+- `src-tauri/crates/explorer-platform/src/process_supervisor.rs` — Unix parent-death process group anchor and bounded owned CLI output.
+- `src-tauri/crates/explorer-platform/src/recovery_actor.rs` — fixed-worker generation recovery ownership, queue limits and original deadlines.
 - `src/lib/api/mock-ai-presentation.ts` — mock command parity for native jobs and automatic AI settlement.
 - `src/lib/api/native-plugin-jobs.ts` — native job snapshots, events and immutable-key controls.
 - `src/lib/domain/ai-operations.ts` — native AI operation fixture metadata validation and action capabilities.
@@ -1248,14 +1249,14 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/test-support/modal/DirtyCloseDialog.svelte` — browser fixture for dirty nested modal ownership.
 - `src/test-support/modal/PaneTestDialog.svelte` — contributed pane-dialog acceptance fixture with persistent draft, guarded close and local submit behavior.
 
-- `src-tauri/src/installed_plugins/backend_native_tests.rs` — isolated actual Wry/production-broker fixture for held private validation, reverse quarantine, independent controls, rollback, retirement and publisher-aware shutdown.
-- `src-tauri/src/installed_plugins/backend_native_recovery_tests.rs` — actual Wry fixture seeding startup claims: readiness held until recovery, shutdown waits for in-flight recovery IO, no paid start.
-- `src-tauri/src/installed_plugins/mutation_matrix_tests.rs` — provider/consumer × lifecycle action × every phase/job state invariants, crash recovery, late workers and incompatible required dependencies.
-- `src-tauri/src/installed_plugins/ai_operations_model_tests.rs` — shrinking Proptest reference machine over real pre-admission, admission, artifact, job, recovery and lifecycle transitions; phased persistence, admission-free spools and independent work/delivery/byte/quota oracles.
-- `src-tauri/src/installed_plugins/mutation_native_tests.rs` — actual Wry fixture: explicit removal cancels active work and releases custody without an AI veto.
-- `src-tauri/src/installed_plugins/service_native_tests.rs` — actual Wry fixture: per-consumer status timeouts, transport-loss recovery, reverse RPC correlation and routing without Trace.
-- `src-tauri/src/installed_plugins/service_native_kill_tests.rs` — actual Wry fixture: consumer SIGKILLed while the provider runs; both cancel/success gate orders settle once, without failure, replayed start or a retained artifact lease.
-- `src-tauri/src/installed_plugins/startup_native_tests.rs` — actual Wry fixtures: unreadable AI storage keeps legacy backends and retries; startup recovery errors degrade instead of failing setup; a process without the profile never recovers live claims.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_tests.rs` — isolated production-broker fixture (platform test host) for held private validation, reverse quarantine, independent controls, rollback, retirement and publisher-aware shutdown.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_recovery_tests.rs` — production-broker fixture (platform test host) seeding startup claims: readiness held until recovery, shutdown waits for in-flight recovery IO, no paid start.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/mutation_matrix_tests.rs` — provider/consumer × lifecycle action × every phase/job state invariants, crash recovery, late workers and incompatible required dependencies.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/ai_operations_model_tests.rs` — shrinking Proptest reference machine over real pre-admission, admission, artifact, job, recovery and lifecycle transitions; phased persistence, admission-free spools and independent work/delivery/byte/quota oracles.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/mutation_native_tests.rs` — production-broker fixture (platform test host): explicit removal cancels active work and releases custody without an AI veto.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_native_tests.rs` — production-broker fixture (platform test host): per-consumer status timeouts, transport-loss recovery, reverse RPC correlation and routing without Trace.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/service_native_kill_tests.rs` — production-broker fixture (platform test host): consumer SIGKILLed while the provider runs; both cancel/success gate orders settle once, without failure, replayed start or a retained artifact lease.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/startup_native_tests.rs` — production-broker fixtures (platform test host): unreadable AI storage keeps legacy backends and retries; startup recovery errors degrade instead of failing setup; a process without the profile never recovers live claims.
 
 - `src/lib/domain/pane-dialog-keys.ts` — editable pane-dialog command input policy from registry declarations, independent of destination modality.
 
@@ -1401,6 +1402,17 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/clipboard/linux/x11.rs` — X11 file-list backend: `clipboard-rs` multi-target owner with the private Cut token, `x11rb` selection owner; ignored real-Xvfb coordinator test.
 - `src-tauri/crates/explorer-platform/src/clipboard/macos.rs` — macOS backend/reader: lossless Foundation file-URL encoding and ordered `NSPasteboard` item writes with a first-item private token and `changeCount` Cut ownership (#877), `clipboard-rs` file reads, `pbpaste`, `osascript`, and the AppleScript PNG parser; ignored real-pasteboard test run by rust-platforms CI.
 - `src-tauri/crates/explorer-platform/src/clipboard/windows.rs` — Windows backend: native Win32 `CF_HDROP` file-list reads/writes (no process start on the ordered Copy/Cut/Paste path, #912) with `GetClipboardSequenceNumber` and private-token-format read-back for Cut ownership (#877); PowerShell `System.Windows.Forms.Clipboard` text/image reader; ignored real-clipboard test run by rust-platforms CI.
+
+### src-tauri/crates/explorer-platform/src/ — AI text service and installed-plugin runtime (#2036; the app keeps their Tauri commands).
+
+- `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145).
+- `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158).
+- `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
+- `src-tauri/crates/explorer-platform/src/plugin_job.rs` — `JobControl` (one cancel/publish decision point) and process-unique plugin job ids.
+- `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`.
+- `src-tauri/crates/explorer-platform/src/portal_mode.rs` — `is_portal_mode`: whether this process is the Linux file-chooser portal backend, which never owns the plugin profile.
+- `src-tauri/crates/explorer-platform/src/windows_console.rs` — `attach_parent_console` for the `--diagnostics` and `--install-plugin` command-line modes (Windows).
+- `src-tauri/crates/explorer-platform/src/installed_plugins/test_host.rs` — the synchronous recording `PluginHost` the Linux native fixtures initialize the plugin host with.
 
 ## src-tauri/crates/explorer-platform/test_support/ — unit-test bodies included by `#[path]` from the platform crate
 - `diagnostics.rs` — bounded ordered completion-diagnostics contracts for `diagnostics.rs`.

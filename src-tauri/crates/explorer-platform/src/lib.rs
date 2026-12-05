@@ -9,15 +9,20 @@
 // (clippy.toml, #1592) is enforced on production code by the non-test build.
 #![cfg_attr(any(test, feature = "test-support"), allow(clippy::disallowed_methods))]
 
+pub mod ai;
+pub mod ai_organize;
+pub mod ai_rename;
 pub mod archive;
 pub mod child_env;
 pub mod clipboard;
+pub mod config_paths;
 pub mod content_search;
 pub mod diagnostics;
 pub mod durable_dir;
 pub mod error;
 pub mod executor;
 pub mod files;
+pub mod gemini;
 pub mod git_badge_status;
 pub mod git_common;
 pub mod git_discard;
@@ -31,11 +36,17 @@ pub mod git_scm;
 // C toolchain for the target (cross-checks) leaves them out.
 #[cfg(feature = "native-codecs")]
 pub mod image_crop;
+pub mod installed_plugins;
 pub mod media_magic;
 pub mod native_deadline;
 pub mod os_recent;
 pub mod platform;
+pub mod plugin_job;
+pub mod portal_mode;
 pub mod process_ext;
+#[cfg(unix)]
+pub mod process_supervisor;
+pub(crate) mod recovery_actor;
 pub mod search;
 pub mod search_cache;
 pub mod service_state;
@@ -43,5 +54,7 @@ pub mod task_registry;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
 pub mod wallpaper;
+#[cfg(windows)]
+pub mod windows_console;
 pub mod wire_path;
 pub mod wsl;

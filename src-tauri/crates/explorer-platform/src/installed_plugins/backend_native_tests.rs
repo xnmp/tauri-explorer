@@ -1,4 +1,5 @@
-//! Actual Wry handle and production broker IO, isolated in a dedicated process.
+//! Production broker IO behind the shell event sink (`test_host`), isolated in
+//! a dedicated process.
 //! Run only with private XDG roots + Xvfb and TE_LIFECYCLE_NATIVE_FIXTURE=1.
 use super::*;
 use sha2::{Digest, Sha256};
@@ -92,11 +93,7 @@ fn native_private_preflight_retirement_and_shutdown() {
         profile.starts_with("/tmp/te-lifecycle-native."),
         "Never use the user profile"
     );
-    let app = tauri::Builder::<tauri::Wry>::default()
-        .any_thread()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
-    use tauri::Listener;
+    let app = crate::installed_plugins::test_host::TestHost::new();
     let candidate_events = Arc::new(AtomicUsize::new(0));
     let observed_events = candidate_events.clone();
     app.listen("preflight-must-stay-private", move |_| {

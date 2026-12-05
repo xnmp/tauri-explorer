@@ -155,13 +155,6 @@ pub struct SizeEstimate {
     pub total_bytes: u64,
 }
 
-/// Test accounting uses the native object identity so hard links count once.
-#[cfg(test)]
-pub(crate) fn model_file_identity(path: &std::path::Path) -> std::io::Result<String> {
-    let file = std::fs::File::open(path)?;
-    serde_json::to_string(&file_identity::of_file(&file)?).map_err(std::io::Error::other)
-}
-
 #[cfg(test)]
 #[path = "../../test_support/wire_path_listing_test.rs"]
 mod wire_path_listing_test;

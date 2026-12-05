@@ -1,6 +1,8 @@
 //! Optional recording service. The host owns publisher leases; the package owns history.
 use super::{backend, package, root};
-use crate::{error::AppError, image_crop};
+use crate::error::AppError;
+#[cfg(feature = "native-codecs")]
+use crate::image_crop;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -50,31 +52,34 @@ impl Drop for Lease {
     }
 }
 #[derive(Clone, Default)]
-pub(crate) struct TraceRunHandle(Option<Arc<Lease>>);
+pub struct TraceRunHandle(Option<Arc<Lease>>);
 impl TraceRunHandle {
-    pub(crate) fn recording(&self) -> bool {
+    pub fn recording(&self) -> bool {
         self.0.is_some()
     }
 }
-pub(crate) struct CropMetadata {
+/// Crop recording needs the crop geometry types, which sit behind the
+/// platform's `native-codecs` feature with the crop encoders.
+#[cfg(feature = "native-codecs")]
+pub struct CropMetadata {
     pub source_path: String,
     pub source_digest: String,
     pub rect: image_crop::CropRect,
     pub viewport: image_crop::SvgViewport,
 }
 #[derive(Serialize)]
-pub(crate) struct OperationInput {
+pub struct OperationInput {
     pub path: String,
     pub digest: String,
 }
 #[derive(Serialize)]
-pub(crate) struct OperationStart {
+pub struct OperationStart {
     pub operation: String,
     pub parameters: Value,
     pub inputs: Vec<OperationInput>,
 }
 
-pub(crate) fn begin_operation(start: OperationStart) -> Result<TraceRunHandle, AppError> {
+pub fn begin_operation(start: OperationStart) -> Result<TraceRunHandle, AppError> {
     let _guard = super::read_lifecycle()?;
     let Some(provider) = package::list(&root()?)?
         .into_iter()
@@ -112,7 +117,8 @@ fn call(run: &TraceRunHandle, method: &str, mut params: Value) -> Result<(), App
     params["run"] = json!({"id":lease.id});
     backend::call(&lease.package, method, params).map(|_| ())
 }
-pub(crate) fn begin_crop(metadata: &CropMetadata) -> Result<TraceRunHandle, AppError> {
+#[cfg(feature = "native-codecs")]
+pub fn begin_crop(metadata: &CropMetadata) -> Result<TraceRunHandle, AppError> {
     begin_operation(OperationStart {
         operation: "image.crop".into(),
         parameters: json!({"rect":metadata.rect,"viewport":metadata.viewport}),
@@ -122,7 +128,7 @@ pub(crate) fn begin_crop(metadata: &CropMetadata) -> Result<TraceRunHandle, AppE
         }],
     })
 }
-pub(crate) fn prepare_operation_output(
+pub fn prepare_operation_output(
     run: &TraceRunHandle,
     target: &Path,
     digest: &str,
@@ -137,9 +143,9 @@ pub(crate) fn prepare_operation_output(
         json!({"target":target,"digest":digest,"staged":staged.ok_or_else(||AppError::Other("Recording requires publication evidence".into()))?}),
     )
 }
-pub(crate) use prepare_operation_output as prepare_crop_output;
+pub use prepare_operation_output as prepare_crop_output;
 #[cfg(target_os = "linux")]
-pub(crate) fn prepare_linked_output(
+pub fn prepare_linked_output(
     run: &TraceRunHandle,
     target: &Path,
     digest: &str,
@@ -151,36 +157,30 @@ pub(crate) fn prepare_linked_output(
         json!({"target":target,"digest":digest,"publisher":publisher}),
     )
 }
-pub(crate) fn complete_operation(run: &TraceRunHandle, path: &str) -> Result<(), AppError> {
+pub fn complete_operation(run: &TraceRunHandle, path: &str) -> Result<(), AppError> {
     call(run, "provenance.complete", json!({"path":path}))
 }
-pub(crate) use complete_operation as complete_crop;
-pub(crate) fn fail_operation(run: &TraceRunHandle, reason: &str) -> Result<(), AppError> {
+pub use complete_operation as complete_crop;
+pub fn fail_operation(run: &TraceRunHandle, reason: &str) -> Result<(), AppError> {
     call(run, "provenance.fail", json!({"reason":reason}))
 }
-pub(crate) fn fail_crop(run: &TraceRunHandle) -> Result<(), AppError> {
+pub fn fail_crop(run: &TraceRunHandle) -> Result<(), AppError> {
     fail_operation(run, "crop_failed")
 }
-pub(crate) fn cancel_operation(run: &TraceRunHandle) -> Result<(), AppError> {
+pub fn cancel_operation(run: &TraceRunHandle) -> Result<(), AppError> {
     call(run, "provenance.cancel", json!({}))
 }
-pub(crate) fn mark_operation_uncertain(run: &TraceRunHandle, reason: &str) -> Result<(), AppError> {
+pub fn mark_operation_uncertain(run: &TraceRunHandle, reason: &str) -> Result<(), AppError> {
     call(run, "provenance.uncertain", json!({"reason":reason}))
 }
-pub(crate) fn mark_crop_uncertain(run: &TraceRunHandle) -> Result<(), AppError> {
+pub fn mark_crop_uncertain(run: &TraceRunHandle) -> Result<(), AppError> {
     mark_operation_uncertain(run, "crop_completion_pending")
 }
-pub(crate) fn record_operation_details(
-    run: &TraceRunHandle,
-    details: &Value,
-) -> Result<(), AppError> {
+pub fn record_operation_details(run: &TraceRunHandle, details: &Value) -> Result<(), AppError> {
     call(run, "provenance.details", json!({"details":details}))
 }
-pub(crate) async fn relocate_after_rename(
-    source: PathBuf,
-    target: PathBuf,
-) -> Result<(), AppError> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn relocate_after_rename(source: PathBuf, target: PathBuf) -> Result<(), AppError> {
+    crate::executor::spawn_blocking(move || {
         let _guard = super::read_lifecycle()?;
         let Some(provider) = package::list(&root()?)?
             .into_iter()

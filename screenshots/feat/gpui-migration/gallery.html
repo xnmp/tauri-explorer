@@ -52,7 +52,7 @@
   (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
   same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
   <nav>
-    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#columns">Details columns</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
     <a href="#quickopen">Quick Open</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
     <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
   </nav>
@@ -126,6 +126,19 @@
   <ul class="gaps">
     <li><b class="warn">Done:</b> per-pane layer count (Alt+M E, Off/1/2/3) over the Settings default, inherited by splits and new tabs; folders only, hidden ones with hidden files on; hide empty folders except the one on the path; click navigates; drag out and drop in (entries and column backgrounds, Ctrl copies); watched columns, immediate re-reads after this app's own changes; the resizable 120-600px width.</li>
     <li><b class="bad">Remaining:</b> the context menu on column entries (so <code>miller-columns-mutations</code> is only partly covered), and island hoisting (no island layout in this shell).</li>
+  </ul>
+</section>
+
+<section id="columns">
+  <h2>Details columns</h2>
+  <p>Right-click on the header, played into the GPUI window by <code>capture_pointer</code> (no WebView pair: driving the
+  WebView's context menu would move the user's pointer). The WebView contract is <code>details-column-menu-zoom.spec.ts</code>.</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-details-column-menu.png" alt="GPUI Details column menu"><figcaption><span class="tag gpui">GPUI</span><span>Column menu at the pointer, kept onscreen; Date opened switched on</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> the column menu (Date modified, Type, Size, Length, Resolution, Date opened) at the pointer under any zoom; the choice is a setting shared by every pane and old settings files gain the new columns; each column resizes on its own; a sideways scroll survives keyboard moves and Ctrl+End/Home, and a sideways wheel no longer scrolls rows vertically.</li>
+    <li><b class="bad">Remaining:</b> Length, Resolution and Date opened values are blank until <code>media_duration</code>, <code>image_resolution</code> and <code>open_history</code> move into <code>explorer-platform</code> (#2023); sorting by Length; OS open times.</li>
   </ul>
 </section>
 

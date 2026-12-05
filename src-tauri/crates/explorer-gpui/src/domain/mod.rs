@@ -3,6 +3,7 @@
 
 pub mod coalesce;
 pub mod commands;
+pub mod details_columns;
 pub mod file_icons;
 pub mod file_types;
 pub mod folder_peek;

@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
+use crate::domain::details_columns::OptionalColumn;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
@@ -40,6 +41,7 @@ use crate::ui::theme::Tokens;
 use gpui_kit::base::TestTextExt as _;
 
 mod bin;
+mod columns;
 mod git;
 mod list;
 mod marquee;
@@ -87,9 +89,10 @@ pub enum Column {
     Size,
     Length,
     Resolution,
+    Opened,
 }
 
-pub const COLUMN_COUNT: usize = 6;
+pub const COLUMN_COUNT: usize = 7;
 
 impl Column {
     pub const ALL: [Column; COLUMN_COUNT] = [
@@ -99,6 +102,7 @@ impl Column {
         Column::Size,
         Column::Length,
         Column::Resolution,
+        Column::Opened,
     ];
 
     pub fn label(self) -> &'static str {
@@ -109,6 +113,7 @@ impl Column {
             Column::Size => "Size",
             Column::Length => "Length",
             Column::Resolution => "Resolution",
+            Column::Opened => "Date opened",
         }
     }
 
@@ -119,7 +124,8 @@ impl Column {
             Column::Size => Some(SortField::Size),
             // The Type header is not a sort button in the WebView shell;
             // Length and Resolution sort only with their media metadata.
-            Column::Type | Column::Length | Column::Resolution => None,
+            // Date opened sorts with the open history, not ported yet.
+            Column::Type | Column::Length | Column::Resolution | Column::Opened => None,
         }
     }
 
@@ -136,7 +142,21 @@ impl Column {
             Column::Size => 100.0,
             Column::Length => 90.0,
             Column::Resolution => 160.0,
+            Column::Opened => 180.0,
         }
+    }
+
+    /// The column's toggle in the header menu; Name has none.
+    pub fn optional(self) -> Option<OptionalColumn> {
+        Some(match self {
+            Column::Name => return None,
+            Column::Date => OptionalColumn::Date,
+            Column::Type => OptionalColumn::Type,
+            Column::Size => OptionalColumn::Size,
+            Column::Length => OptionalColumn::Length,
+            Column::Resolution => OptionalColumn::Resolution,
+            Column::Opened => OptionalColumn::Opened,
+        })
     }
 
     fn min_width(self) -> f32 {
@@ -234,6 +254,8 @@ pub struct PaneView {
     press_claimed: bool,
     /// Marquee selection: the drag and the painted entries it hit-tests.
     marquee: marquee::PaneMarquee,
+    /// The Details column menu, open at this window point.
+    column_menu: Option<Point<Pixels>>,
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
@@ -276,6 +298,14 @@ impl EditCommit {
             EditCommit::CreateFile(dir, name) => fs_ops::create_file(&dir, &name),
         }
     }
+}
+
+/// `restrict_scroll_to_axis` for a `uniform_list`, which GPUI implements
+/// for it but only exposes on stateful divs: the list scrolls only for the
+/// axis of the gesture.
+fn axis_locked(mut list: UniformList) -> UniformList {
+    list.style().restrict_scroll_to_axis = Some(true);
+    list
 }
 
 /// An in-app drop moves; the copy modifier held at the drop (Ctrl, Alt on
@@ -326,6 +356,7 @@ impl PaneView {
             git: git::PaneGit::default(),
             press_claimed: false,
             marquee: marquee::PaneMarquee::default(),
+            column_menu: None,
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -1909,6 +1940,7 @@ impl PaneView {
         let now_ms = AppState::now_ms();
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
         let widths = self.column_widths;
+        let shown = self.shown_columns(cx);
         let cursor = self.state.selection.cursor().map(str::to_string);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
@@ -1991,11 +2023,10 @@ impl PaneView {
                             .text_size(tk.px(14.))
                             .child(name),
                     );
-                Column::ALL
+                shown
                     .iter()
-                    .enumerate()
                     .skip(1)
-                    .fold(row, |row, (i, &col)| {
+                    .fold(row, |row, &(i, col)| {
                         row.child(detail_cell(col, &texts, widths[i], &tk))
                     })
                     .into_any_element()
@@ -2087,13 +2118,25 @@ impl PaneView {
             .bg(tk.c(|t| t.background))
             .border_b_1()
             .border_color(tk.c(|t| t.divider.over(t.background)))
-            .children(Column::ALL.iter().enumerate().map(|(i, &col)| {
+            // A right-click anywhere on the header opens the column menu,
+            // not the folder's menu.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(w, cx);
+                    cx.emit(PaneEvent::Activated);
+                    this.open_column_menu(e.position, cx);
+                }),
+            )
+            .children(self.shown_columns(cx).into_iter().map(|(i, col)| {
                 let active = col.sort_field() == Some(sort.field);
                 let primary = tk.c(|t| t.text_primary);
                 let hover = tk.c(|t| t.hover.over(t.background));
                 let label = col.label().to_uppercase();
                 let button = div()
                     .id(SharedString::from(format!("col-{}", col.label())))
+                    .test_support()
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -2152,6 +2195,7 @@ impl PaneView {
                     .child(
                         div()
                             .id(SharedString::from(format!("resize-{i}")))
+                            .test_support()
                             .absolute()
                             .right(px(-4.))
                             .top_0()
@@ -2178,8 +2222,24 @@ impl PaneView {
 
     /// The grid's full width in design pixels: every column plus the row
     /// insets and selection border.
-    fn details_width(&self) -> f32 {
-        self.column_widths.iter().sum::<f32>() + 2.0 * DETAILS_INSET + SELECTION_BAR
+    fn details_width(&self, cx: &App) -> f32 {
+        self.shown_columns(cx)
+            .iter()
+            .map(|&(i, _)| self.column_widths[i])
+            .sum::<f32>()
+            + 2.0 * DETAILS_INSET
+            + SELECTION_BAR
+    }
+
+    /// The Details columns the settings show, with their index in
+    /// [`Column::ALL`]; Name always first.
+    fn shown_columns(&self, cx: &App) -> Vec<(usize, Column)> {
+        let visibility = AppState::get(cx).settings.column_visibility;
+        Column::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(_, c)| c.optional().is_none_or(|o| visibility.shows(o)))
+            .collect()
     }
 
     fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -2203,16 +2263,19 @@ impl PaneView {
                     .flex_col()
                     .h_full()
                     .w_full()
-                    .min_w(tk.px(self.details_width()))
+                    .min_w(tk.px(self.details_width(cx)))
                     .child(self.render_header(tk, cx))
                     .child(
-                        uniform_list(
+                        // A sideways wheel or swipe belongs to the grid's
+                        // horizontal scroller; unrestricted, GPUI turns it
+                        // into a vertical scroll of the rows.
+                        axis_locked(uniform_list(
                             "details-rows",
                             count,
                             cx.processor(|this, range, window, cx| {
                                 this.render_details_rows(range, window, cx)
                             }),
-                        )
+                        ))
                         .track_scroll(&self.rows_scroll)
                         .w_full()
                         .flex_1()
@@ -2307,7 +2370,8 @@ fn detail_cell(col: Column, texts: &RowTexts, width: f32, tk: &Tokens) -> AnyEle
         Column::Type => (texts.kind.clone(), false),
         Column::Size => (texts.size.clone(), texts.is_dir),
         Column::Resolution => (EMPTY_CELL.to_string(), false),
-        Column::Name | Column::Length => (String::new(), false),
+        // Date opened is blank for a file never opened (`.opened-cell`).
+        Column::Name | Column::Length | Column::Opened => (String::new(), false),
     };
     let cell = div()
         .w(tk.px(width))
@@ -2576,6 +2640,7 @@ impl Render for PaneView {
                 });
                 cx.notify();
             }))
+            .children(self.render_column_menu(&tk, cx))
             .children(self.file_menu.as_ref().map(|(menu, at, _)| {
                 deferred(
                     anchored()

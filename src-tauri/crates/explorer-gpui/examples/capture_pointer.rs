@@ -5,7 +5,8 @@
 //!
 //! `CAPTURE_POINTER="wait:1500;down:400,600;drag:700,300;wait:500"` with
 //! steps `wait:MS`, `move:X,Y` (no button), `down:X,Y[,ctrl]`, `drag:X,Y`
-//! (left held, in 8 steps from the last point), `up:X,Y`, in logical pixels.
+//! (left held, in 8 steps from the last point), `up:X,Y`, `rclick:X,Y` (a
+//! right press and release), in logical pixels.
 //! The script ends with the button still held unless it says `up`, so the
 //! screenshot shows the gesture in flight.
 //!
@@ -23,6 +24,7 @@ enum Step {
     Down(f32, f32, bool),
     Drag(f32, f32),
     Up(f32, f32),
+    RightClick(f32, f32),
 }
 
 fn parse(script: &str) -> Vec<Step> {
@@ -38,6 +40,7 @@ fn parse(script: &str) -> Vec<Step> {
                 "down" => xy().map(|(x, y)| Step::Down(x, y, n.get(2) == Some(&"ctrl")))?,
                 "drag" => xy().map(|(x, y)| Step::Drag(x, y))?,
                 "up" => xy().map(|(x, y)| Step::Up(x, y))?,
+                "rclick" => xy().map(|(x, y)| Step::RightClick(x, y))?,
                 _ => return None,
             })
         })
@@ -112,6 +115,26 @@ fn main() {
                                     .to_platform_input()
                                 })
                                 .collect()
+                        }
+                        Step::RightClick(x, y) => {
+                            at = point(px(x), px(y));
+                            vec![
+                                MouseDownEvent {
+                                    button: MouseButton::Right,
+                                    position: at,
+                                    modifiers: Modifiers::default(),
+                                    click_count: 1,
+                                    first_mouse: false,
+                                }
+                                .to_platform_input(),
+                                MouseUpEvent {
+                                    button: MouseButton::Right,
+                                    position: at,
+                                    modifiers: Modifiers::default(),
+                                    click_count: 1,
+                                }
+                                .to_platform_input(),
+                            ]
                         }
                         Step::Up(x, y) => {
                             at = point(px(x), px(y));

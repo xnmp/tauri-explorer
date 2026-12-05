@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::details_columns::ColumnVisibility;
 use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
@@ -77,6 +78,8 @@ pub struct Settings {
     pub preview_font_size: f32,
     /// Git status chips and tinted names in the file list (default off).
     pub show_git_status: bool,
+    /// Which optional Details columns show.
+    pub column_visibility: ColumnVisibility,
     /// Ancestor columns for panes without their own choice (0-3, #229).
     pub miller_layers: u8,
     /// The count "Toggle Miller Columns" turns on (1-3).
@@ -119,6 +122,7 @@ impl Default for Settings {
             preview_pane_height: 0.0,
             preview_font_size: 12.0,
             show_git_status: false,
+            column_visibility: ColumnVisibility::default(),
             miller_layers: 0,
             miller_layers_preferred: 2,
             miller_hide_empty: false,

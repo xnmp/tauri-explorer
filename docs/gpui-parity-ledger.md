@@ -8,7 +8,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 49 | 100 | 133 | 38 |
+| Browser (`e2e/`) | 320 | 51 | 106 | 125 | 38 |
 | Native (`e2e-tauri/specs/`) | 65 | 5 | 21 | 35 | 4 |
 
 ## Verified outside the spec triage
@@ -29,7 +29,7 @@ Browser specs:
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 10 specs
-- Extra Details columns: 10 specs
+- Extra Details columns: 2 specs (Date opened OS sources, sort by Length; values are blocked on extracting `media_duration`, `image_resolution` and `open_history` from the Tauri crate into `explorer-platform` (#2023); five more are Partial for the same reason)
 - AI features: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
@@ -94,17 +94,17 @@ Native specs:
 | `default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons |
 | `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
 | `delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI |
-| `details-column-menu-zoom.spec.ts` | Gap | No optional-column popup menu |
-| `details-column-separators.spec.ts` | Partial | Details headers with resizable columns; separator styling unverified |
-| `details-length-column.spec.ts` | Gap | No Length column |
-| `details-opened-column.spec.ts` | Gap | No Date opened column |
-| `details-opened-os-sources.spec.ts` | Gap | No Date opened column |
+| `details-column-menu-zoom.spec.ts` | Ported | the_column_menu_opens_at_the_pointer_at_any_zoom (at 80/100/130% zoom), the_menu_stays_onscreen_and_toggles_each_column |
+| `details-column-separators.spec.ts` | Partial | Details headers with resizable columns, including Length/Resolution/Date opened; separator styling unverified |
+| `details-length-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles, length_resizes_through_its_own_separator (column, menu toggle, persisted visibility, own resize); durations blank: media_duration is still Tauri-only (#2023) |
+| `details-opened-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles (hidden by default, toggled from the menu); values blank: open_history is still Tauri-only (#2023) |
+| `details-opened-os-sources.spec.ts` | Gap | Date opened column exists but has no values; `os_recent` is in explorer-platform but needs open_history to merge with (#2023) |
 | `details-resize-contract.spec.ts` | Partial | Column resize exists; blur/queued-sample drag contract unverified |
-| `details-resolution-focus.spec.ts` | Gap | No Resolution column |
-| `details-resolution-ring.spec.ts` | Gap | No Resolution column |
-| `details-resolution-scroll.spec.ts` | Gap | No Resolution column |
-| `details-resolution-virtual-scroll.spec.ts` | Gap | No Resolution column |
-| `details-sort-by-length.spec.ts` | Gap | No Length column |
+| `details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; the `1920 × 1080 px` cell text is blank: image_resolution is still Tauri-only (#2023) |
+| `details-resolution-ring.spec.ts` | Ported | focusing_a_wide_grid_keeps_the_name_and_ring_in_view (focus ring and name inside the pane after a sideways scroll) |
+| `details-resolution-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (horizontal offset kept across moves; a sideways wheel no longer scrolls rows vertically); resolution text blocked on #2023 |
+| `details-resolution-virtual-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (Ctrl+End/Ctrl+Home across a 300-row virtual list keep the offset); resolution text blocked on #2023 |
+| `details-sort-by-length.spec.ts` | Gap | Length column has no values to sort by (media_duration, #2023) |
 | `details-virtualization.spec.ts` | N/A (WebView) | DOM row windowing contract |
 | `directory-snapshot-navigation.spec.ts` | Ported | lists_folders_first_and_hides_dotfiles; navigation tests |
 | `dual-pane.spec.ts` | Ported | dual_pane_split_focus_and_transfer; Ctrl+Shift+D, F6 move, Ctrl+Shift+F5 copy |
@@ -178,7 +178,7 @@ Native specs:
 | `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
 | `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (click enters, arrows step files, click and Escape exit); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
-| `image-resolution.spec.ts` | Gap | No Resolution column |
+| `image-resolution.spec.ts` | Partial | Resolution column, menu toggle and persisted visibility (length_resolution_and_date_opened_follow_their_toggles); dimensions blank: image_resolution is still Tauri-only (#2023) |
 | `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
 | `inline-new-file.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |

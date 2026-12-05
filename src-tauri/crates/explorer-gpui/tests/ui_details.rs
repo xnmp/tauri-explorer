@@ -1,0 +1,460 @@
+//! Headless UI tests for the Details columns (`details-column-menu-zoom`,
+//! `details-length-column`, `details-opened-column`, `image-resolution`'s
+//! column toggle, `details-resolution-{focus,ring,scroll,virtual-scroll}`):
+//! the header's column menu, which columns and cells show, and a wide
+//! grid's horizontal position while the keyboard moves through it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use explorer_gpui::domain::details_columns::ColumnVisibility;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{docs/, clip.mp4, notes.txt, photo.png, z000..z299.txt}
+fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("docs")).unwrap();
+    for f in ["clip.mp4", "notes.txt", "photo.png"] {
+        fs::write(root.join(f), "x").unwrap();
+    }
+    for i in 0..300 {
+        fs::write(root.join(format!("z{i:03}.txt")), "").unwrap();
+    }
+    let start = s(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path| Ok(()));
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, move |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn id(text: impl Into<String>) -> SharedString {
+    SharedString::from(text.into())
+}
+
+fn entry(fx: &Fixture, name: &str) -> SharedString {
+    id(format!("entry-{}", s(&fx.root.join(name))))
+}
+
+fn header(cx: &mut TestAppContext, fx: &Fixture, label: &str) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("col-{label}")))
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, button: MouseButton) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            MouseDownEvent {
+                button,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            MouseUpEvent {
+                button,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+}
+
+/// Right-clicks the Details header `x` pixels from its left edge (or 24 px
+/// from its right edge) and returns the press point.
+fn open_menu(cx: &mut TestAppContext, fx: &Fixture, at_edge: bool) -> Point<Pixels> {
+    let h = find(cx, fx, "details-header").expect("Details header");
+    let list = list_bounds(cx, fx);
+    let x = if at_edge {
+        list.right().min(h.right()) - px(24.)
+    } else {
+        h.left() + px(120.)
+    };
+    let at = point(x, h.center().y);
+    press(cx, fx, at, MouseButton::Right);
+    assert!(
+        find(cx, fx, "column-menu").is_some(),
+        "the column menu opened"
+    );
+    assert!(
+        find(cx, fx, "popup-menu").is_none(),
+        "not the folder's menu"
+    );
+    at
+}
+
+fn list_bounds(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let id_ = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
+    find(cx, fx, id(format!("pane-{id_}"))).expect("the list")
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, bounds: Bounds<Pixels>) -> Vec<String> {
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| {
+                t.visible() && !t.text().is_empty() && bounds.contains(&t.bounds().center())
+            })
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
+fn visibility(cx: &mut TestAppContext, fx: &Fixture) -> ColumnVisibility {
+    fx.ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.column_visibility)
+}
+
+/// The column popup opens at the pointer at 80%, 130% and 100% zoom, in
+/// place of the folder menu (`details-column-menu-zoom.spec`).
+#[gpui_kit::test]
+fn the_column_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
+    for zoom in [80, 130, 100] {
+        let fx = fixture(cx, |s| s.zoom_level = zoom);
+        let at = open_menu(cx, &fx, false);
+        let menu = find(cx, &fx, "column-menu").unwrap();
+        assert!(
+            near(menu.left(), at.x, 2.) && near(menu.top(), at.y, 2.),
+            "{zoom}%: menu at {:?}, press at {at:?}",
+            menu.origin
+        );
+        // Items span the menu.
+        let item = find(cx, &fx, "column-menu-Size").unwrap();
+        assert!(near(
+            item.size.width,
+            menu.size.width - px(2.) - px(8.) * zoom as f32 / 100.,
+            2.
+        ));
+    }
+}
+
+/// Near the window's edge the menu stays on screen; each item hides and
+/// restores its column's header and every cell; a press outside closes it.
+#[gpui_kit::test]
+fn the_menu_stays_onscreen_and_toggles_each_column(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.zoom_level = 130);
+    open_menu(cx, &fx, true);
+    let menu = find(cx, &fx, "column-menu").unwrap();
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    assert!(
+        menu.left() >= px(0.)
+            && menu.top() >= px(0.)
+            && menu.right() <= window.width
+            && menu.bottom() <= window.height,
+        "inside the window: {menu:?} in {window:?}"
+    );
+    // At 100% every cell of the notes.txt row is in view.
+    press(cx, &fx, point(px(600.), px(700.)), MouseButton::Left);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100));
+    settle(cx, &fx);
+    let notes = entry(&fx, "notes.txt");
+    // The text a column draws in the notes.txt row.
+    let cell_text = |cx: &mut TestAppContext, label: &str| -> Option<Vec<String>> {
+        let column = header(cx, &fx, label)?;
+        let row = find(cx, &fx, notes.clone()).unwrap();
+        let cell = Bounds::from_corners(
+            point(column.left(), row.top()),
+            point(column.right(), row.bottom()),
+        );
+        Some(texts_in(cx, &fx, cell))
+    };
+    for label in ["Date modified", "Type", "Size"] {
+        let shown = cell_text(cx, label).unwrap_or_else(|| panic!("{label} shown"));
+        assert_eq!(shown.len(), 1, "{label}: one cell text {shown:?}");
+        let row_texts = |cx: &mut TestAppContext| {
+            let row = find(cx, &fx, notes.clone()).unwrap();
+            texts_in(cx, &fx, row)
+        };
+        if find(cx, &fx, "column-menu").is_none() {
+            open_menu(cx, &fx, true);
+        }
+        with_window(cx, &fx, |w, cx| {
+            w.click(id(format!("column-menu-{label}")), cx)
+        });
+        settle(cx, &fx);
+        assert!(
+            find(cx, &fx, "column-menu").is_none(),
+            "an item closes the menu"
+        );
+        assert!(header(cx, &fx, label).is_none(), "{label} hidden");
+        assert!(!row_texts(cx).contains(&shown[0]), "{label} cells gone");
+        open_menu(cx, &fx, true);
+        with_window(cx, &fx, |w, cx| {
+            w.click(id(format!("column-menu-{label}")), cx)
+        });
+        settle(cx, &fx);
+        assert_eq!(cell_text(cx, label), Some(shown), "{label} restored");
+    }
+    assert_eq!(visibility(cx, &fx), ColumnVisibility::default());
+    open_menu(cx, &fx, false);
+    press(cx, &fx, point(px(600.), px(700.)), MouseButton::Left);
+    assert!(
+        find(cx, &fx, "column-menu").is_none(),
+        "a press outside closes it"
+    );
+}
+
+/// Length shows by default, also for settings saved before it existed,
+/// and keeps blank cells for folders and documents; Date opened is hidden
+/// by default and offered in the menu; Resolution toggles and persists
+/// (`details-length-column`, `details-opened-column`, `image-resolution`).
+#[gpui_kit::test]
+fn length_resolution_and_date_opened_follow_their_toggles(cx: &mut TestAppContext) {
+    let old: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(r#"{"columnVisibility": {"date": true, "type": true, "size": true}}"#)
+            .unwrap();
+    let restored = explorer_gpui::model::settings_file::settings_from(&old);
+    let fx = fixture(cx, move |s| *s = restored);
+    let length = header(cx, &fx, "Length").expect("Length shows for old settings");
+    assert!(header(cx, &fx, "Resolution").is_some());
+    assert!(
+        header(cx, &fx, "Date opened").is_none(),
+        "hidden by default"
+    );
+    for name in ["docs", "notes.txt"] {
+        let row = find(cx, &fx, entry(&fx, name)).unwrap();
+        let cell = Bounds::from_corners(
+            point(length.left(), row.top()),
+            point(length.right(), row.bottom()),
+        );
+        assert!(texts_in(cx, &fx, cell).is_empty(), "{name}: blank Length");
+    }
+
+    open_menu(cx, &fx, false);
+    let menu = find(cx, &fx, "column-menu").unwrap();
+    let offered = texts_in(cx, &fx, menu);
+    for label in [
+        "Date modified",
+        "Type",
+        "Size",
+        "Length",
+        "Resolution",
+        "Date opened",
+    ] {
+        assert!(
+            offered.contains(&label.to_string()),
+            "{label} offered: {offered:?}"
+        );
+    }
+    with_window(cx, &fx, |w, cx| w.click(id("column-menu-Date opened"), cx));
+    settle(cx, &fx);
+    assert!(header(cx, &fx, "Date opened").is_some());
+    assert!(visibility(cx, &fx).opened);
+    open_menu(cx, &fx, false);
+    with_window(cx, &fx, |w, cx| w.click(id("column-menu-Resolution"), cx));
+    settle(cx, &fx);
+    assert!(header(cx, &fx, "Resolution").is_none());
+    assert!(!visibility(cx, &fx).resolution, "saved in the settings");
+    assert!(
+        header(cx, &fx, "Length").is_some(),
+        "hiding Resolution leaves Length"
+    );
+}
+
+/// Each column resizes through its own separator; the others keep their
+/// width (`details-length-column` "resizes through its own separator").
+#[gpui_kit::test]
+fn length_resizes_through_its_own_separator(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let size_before = header(cx, &fx, "Size").unwrap().size.width;
+    let resolution_before = header(cx, &fx, "Resolution").unwrap().size.width;
+    let handle = find(cx, &fx, "resize-4").expect("Length's separator");
+    let length_cell = find(cx, &fx, "col-cell-4").unwrap();
+    let at = handle.center();
+    with_window(cx, &fx, |w, cx| w.drag(at, point(at.x + px(60.), at.y), cx));
+    settle(cx, &fx);
+    let after = find(cx, &fx, "col-cell-4").unwrap();
+    assert!(
+        near(after.size.width, length_cell.size.width + px(60.), 2.),
+        "{length_cell:?} -> {after:?}"
+    );
+    assert_eq!(header(cx, &fx, "Size").unwrap().size.width, size_before);
+    assert_eq!(
+        header(cx, &fx, "Resolution").unwrap().size.width,
+        resolution_before,
+        "Resolution keeps its own width"
+    );
+}
+
+/// The Details grid's horizontal offset: how far it is scrolled right.
+fn h_offset(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    let scroller = find(cx, fx, "details-scroll").unwrap();
+    let grid = find(cx, fx, "details-grid").unwrap();
+    f32::from(scroller.left() - grid.left())
+}
+
+fn scroll_right(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    with_window(cx, fx, |w, cx| {
+        w.scroll(
+            "details-scroll",
+            ScrollDelta::Pixels(point(px(-5000.), px(0.))),
+            cx,
+        )
+    });
+    settle(cx, fx);
+    h_offset(cx, fx)
+}
+
+fn cursor(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selection
+            .cursor()
+            .map(str::to_string)
+    })
+}
+
+/// Scrolled to its last columns, a wide grid stays there while a click
+/// and the arrow keys move through the rows, and through Ctrl+End /
+/// Ctrl+Home jumps across the virtual list
+/// (`details-resolution-scroll`, `details-resolution-virtual-scroll`).
+#[gpui_kit::test]
+fn keyboard_moves_keep_the_grid_scrolled_sideways(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.zoom_level = 130);
+    // Rows keep their height when the grid scrolls sideways.
+    let first = find(cx, &fx, entry(&fx, "docs")).unwrap();
+    let offset = scroll_right(cx, &fx);
+    assert!(offset > 0.0, "the grid is wider than the pane");
+    let resolution = header(cx, &fx, "Resolution").unwrap();
+    let list = list_bounds(cx, &fx);
+    assert!(
+        resolution.right() <= list.right() + px(1.),
+        "Resolution in view"
+    );
+
+    press(
+        cx,
+        &fx,
+        point(resolution.center().x, first.center().y),
+        MouseButton::Left,
+    );
+    assert_eq!(
+        cursor(cx, &fx),
+        Some(s(&fx.root.join("docs"))),
+        "the sideways scroll left the rows where they were"
+    );
+    assert_eq!(h_offset(cx, &fx), offset, "a click keeps the offset");
+    keys(cx, &fx, "down");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("clip.mp4"))));
+    assert_eq!(h_offset(cx, &fx), offset, "an arrow keeps it");
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("z299.txt"))));
+    let last = find(cx, &fx, entry(&fx, "z299.txt")).expect("revealed");
+    assert!(last.bottom() <= list.bottom() + px(1.));
+    assert_eq!(h_offset(cx, &fx), offset, "a jump to the end keeps it");
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("docs"))));
+    assert_eq!(h_offset(cx, &fx), offset, "and back to the top");
+}
+
+/// Focusing a wide grid from elsewhere does not scroll it sideways: the
+/// focused row's icon, name and leading focus ring stay inside the pane
+/// (`details-resolution-focus`, `details-resolution-ring`).
+#[gpui_kit::test]
+fn focusing_a_wide_grid_keeps_the_name_and_ring_in_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.zoom_level = 150);
+    keys(cx, &fx, "down");
+    assert_eq!(h_offset(cx, &fx), 0.0);
+    // Focus leaves for the address bar and comes back.
+    keys(cx, &fx, "ctrl-l");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "down");
+    assert_eq!(h_offset(cx, &fx), 0.0, "the grid did not scroll sideways");
+    let list = list_bounds(cx, &fx);
+    let c = cursor(cx, &fx).expect("a cursor row");
+    let row = find(cx, &fx, id(format!("entry-{c}"))).unwrap();
+    assert!(
+        row.left() >= list.left() - px(0.5),
+        "the row, its ring, icon and name start inside the pane: {row:?} {list:?}"
+    );
+}

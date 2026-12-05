@@ -304,7 +304,7 @@ describe("selectRust with the comment-only proof", () => {
 describe("rust-affected against the repository", () => {
   it("finds the include_bytes! inputs outside src-tauri", () => {
     const real = loadRustSources(process.cwd());
-    expect(real.some((s) => s.rel === "src-tauri/src/process_ext.rs" && s.content.includes('/favicon.png"'))).toBe(true);
+    expect(real.some((s) => s.rel === "src-tauri/crates/explorer-platform/src/process_ext.rs" && s.content.includes('/favicon.png"'))).toBe(true);
     expect(real.some((s) => s.rel.startsWith("src-tauri/target/"))).toBe(false);
   });
 

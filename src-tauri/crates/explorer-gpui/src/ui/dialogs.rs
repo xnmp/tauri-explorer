@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::WindowExt as _;
@@ -12,6 +13,7 @@ use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
 
 use crate::domain::paths;
 use crate::model::fs_ops::{self, PasteItem, Resolution, TransferMode};
+use crate::model::transfer::{Answer, Step, TransferRun};
 use crate::ui::pane::PaneView;
 
 /// Title, body lines and confirm label for the delete dialog.
@@ -103,8 +105,9 @@ pub fn confirm_delete(
     });
 }
 
-/// Runs a planned transfer, prompting per conflict (Replace / Skip /
-/// Replace All / Skip All / Cancel), then reports back to the pane.
+/// Runs a planned transfer: each item executes off the UI thread, each
+/// conflict asks Replace / Skip / Replace All / Skip All / Cancel, and the
+/// outcome goes back to the pane. Driven by `model::transfer::TransferRun`.
 pub fn run_transfer(
     pane: WeakEntity<PaneView>,
     items: Vec<PasteItem>,
@@ -113,158 +116,110 @@ pub fn run_transfer(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let run = Rc::new(RefCell::new(TransferRun {
-        items,
-        next: 0,
-        sticky: None,
-        created: Vec::new(),
-        errors: Vec::new(),
-    }));
-    step(pane, run, mode, dest, window, cx);
-}
-
-struct TransferRun {
-    items: Vec<PasteItem>,
-    next: usize,
-    sticky: Option<Resolution>,
-    created: Vec<PathBuf>,
-    errors: Vec<String>,
-}
-
-fn step(
-    pane: WeakEntity<PaneView>,
-    run: Rc<RefCell<TransferRun>>,
-    mode: TransferMode,
-    dest: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    loop {
-        let item = {
-            let r = run.borrow();
-            match r.items.get(r.next) {
-                Some(item) => item.clone(),
-                None => break,
+    window
+        .spawn(cx, async move |cx| {
+            let mut run = TransferRun::new(items, mode);
+            loop {
+                match run.step() {
+                    Step::Done => break,
+                    Step::Execute(item, resolution) => {
+                        let job = cx
+                            .background_executor()
+                            .spawn(async move { fs_ops::execute(&item, mode, resolution) });
+                        run.record(job.await);
+                    }
+                    Step::Ask(item, remaining) => {
+                        let (tx, rx) = oneshot::channel();
+                        if cx
+                            .update(|window, cx| ask_conflict(&item, remaining, tx, window, cx))
+                            .is_err()
+                        {
+                            // The window closed: nothing can answer.
+                            run.answer(Answer::Cancel);
+                            continue;
+                        }
+                        run.answer(rx.await.unwrap_or(Answer::Cancel));
+                    }
+                }
             }
-        };
-        let sticky = run.borrow().sticky;
-        if item.conflict && sticky.is_none() {
-            let remaining = run.borrow().items[run.borrow().next..]
-                .iter()
-                .filter(|i| i.conflict)
-                .count();
-            return ask_conflict(pane, run, mode, dest, item, remaining, window, cx);
-        }
-        let resolution = if item.conflict {
-            sticky.unwrap_or(Resolution::Skip)
-        } else {
-            Resolution::Replace
-        };
-        let mut r = run.borrow_mut();
-        match fs_ops::execute(&item, mode, resolution) {
-            Ok(Some(p)) => r.created.push(p),
-            Ok(None) => {}
-            Err(e) => r.errors.push(e),
-        }
-        r.next += 1;
-    }
-    let (created, errors) = {
-        let mut r = run.borrow_mut();
-        (
-            std::mem::take(&mut r.created),
-            std::mem::take(&mut r.errors),
-        )
-    };
-    pane.update(cx, |p, cx| {
-        p.finish_transfer(created, &dest, mode, errors, cx)
-    })
-    .ok();
+            let outcome = run.finish();
+            cx.update(|_, cx| {
+                pane.update(cx, |p, cx| p.finish_transfer(outcome, &dest, mode, cx))
+                    .ok();
+            })
+            .ok();
+        })
+        .detach();
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every
+/// way of dismissing the dialog without a button answers `Cancel`.
 fn ask_conflict(
-    pane: WeakEntity<PaneView>,
-    run: Rc<RefCell<TransferRun>>,
-    mode: TransferMode,
-    dest: PathBuf,
-    item: PasteItem,
+    item: &PasteItem,
     remaining: usize,
+    tx: oneshot::Sender<Answer>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let name = item
         .target
         .file_name()
-        .map(|n| n.display().to_string())
+        .map(|n| crate::domain::wire::display(&crate::domain::wire::name_to_wire(n)))
         .unwrap_or_default();
+    let tx = Rc::new(RefCell::new(Some(tx)));
+    let send = {
+        let tx = tx.clone();
+        move |answer: Answer| {
+            if let Some(tx) = tx.borrow_mut().take() {
+                let _ = tx.send(answer);
+            }
+        }
+    };
     window.open_dialog(cx, move |dialog, _, _| {
-        let choose = {
-            let (pane, run, dest) = (pane.clone(), run.clone(), dest.clone());
-            move |resolution: Option<Resolution>, all: bool| {
-                let (pane, run, dest) = (pane.clone(), run.clone(), dest.clone());
-                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                    window.close_dialog(cx);
-                    match resolution {
-                        None => {
-                            // Cancel: stop here, report what already happened.
-                            let len = run.borrow().items.len();
-                            run.borrow_mut().next = len;
-                        }
-                        Some(res) => {
-                            let item = {
-                                let r = run.borrow();
-                                r.items[r.next].clone()
-                            };
-                            {
-                                let mut r = run.borrow_mut();
-                                match fs_ops::execute(&item, mode, res) {
-                                    Ok(Some(p)) => r.created.push(p),
-                                    Ok(None) => {}
-                                    Err(e) => r.errors.push(e),
-                                }
-                                r.next += 1;
-                                if all {
-                                    r.sticky = Some(res);
-                                }
-                            }
-                        }
-                    }
-                    step(pane.clone(), run.clone(), mode, dest.clone(), window, cx);
-                }
+        let button = |answer: Answer| {
+            let send = send.clone();
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                send(answer);
+                window.close_dialog(cx);
             }
         };
         let more = remaining > 1;
+        let dismiss = send.clone();
         dialog
             .title("File already exists")
             .w(gpui_kit::px(440.))
             .child(div().child(format!("{name} already exists in this folder.")))
+            .on_cancel(move |_, _, _| {
+                dismiss(Answer::Cancel);
+                true
+            })
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("conflict-replace")
                             .label("Replace")
-                            .on_click(choose(Some(Resolution::Replace), false)),
+                            .on_click(button(Answer::Once(Resolution::Replace))),
                     )
                     .child(
                         Button::new("conflict-skip")
                             .label("Skip")
-                            .on_click(choose(Some(Resolution::Skip), false)),
+                            .on_click(button(Answer::Once(Resolution::Skip))),
                     )
                     .children(more.then(|| {
                         Button::new("conflict-replace-all")
                             .label(format!("Replace All ({remaining})"))
-                            .on_click(choose(Some(Resolution::Replace), true))
+                            .on_click(button(Answer::All(Resolution::Replace)))
                     }))
                     .children(more.then(|| {
                         Button::new("conflict-skip-all")
                             .label(format!("Skip All ({remaining})"))
-                            .on_click(choose(Some(Resolution::Skip), true))
+                            .on_click(button(Answer::All(Resolution::Skip)))
                     }))
                     .child(
                         Button::new("conflict-cancel")
                             .label("Cancel")
                             .primary()
-                            .on_click(choose(None, false)),
+                            .on_click(button(Answer::Cancel)),
                     ),
             )
     });

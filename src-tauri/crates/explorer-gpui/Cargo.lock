@@ -1798,6 +1798,7 @@ dependencies = [
  "gpui-kit",
  "notify 8.2.2",
  "opener",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

@@ -451,6 +451,70 @@ fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
+    select(cx, &fx, "n");
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(
+            entry_id(&fx.root.join("zeta.md")),
+            gpui_kit::Modifiers::control(),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-x");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("alpha/zeta.md").exists(),
+        "the clear item moved"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old",
+        "the skipped one did not"
+    );
+    let clip = cx.read(|cx| AppState::get(cx).clipboard.clone().map(|c| c.paths));
+    assert_eq!(
+        clip,
+        Some(vec![fx.root.join("notes.txt")]),
+        "only the item still at its old path stays cut"
+    );
+
+    // Paste again: the prompt returns for the remaining item, and Esc
+    // cancels it without touching either file or the clipboard.
+    keys(cx, &fx, "ctrl-v");
+    assert!(with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    keys(cx, &fx, "escape");
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old"
+    );
+    let clip = cx.read(|cx| AppState::get(cx).clipboard.clone().map(|c| c.paths));
+    assert_eq!(clip, Some(vec![fx.root.join("notes.txt")]));
+
+    // And the next paste still asks, so the transfer was not left half-open.
+    keys(cx, &fx, "ctrl-v");
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(cx.read(|cx| AppState::get(cx).clipboard.is_none()));
+}
+
+#[gpui_kit::test]
 fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let id = entry_id(&fx.root.join("notes.txt"));

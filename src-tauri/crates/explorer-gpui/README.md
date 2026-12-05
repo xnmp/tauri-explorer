@@ -66,13 +66,30 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 83 unit + 28 headless UI tests
+cargo test                                   # 97 unit + 29 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
 The UI tests in `tests/ui_workspace.rs` open the real workspace over temp
 directories and drive it with simulated keys and clicks. They assert results
 on disk and in the listing. No display is needed.
+
+Paste and drop safety (`model/fs_ops.rs`, `model/transfer.rs`): each item
+is checked again when it runs, because the plan can be stale by then (the
+conflict dialog was open, or the clipboard is old). The checks:
+
+- A missing source, a target that is the source, or a target folder that
+  contains the source is refused.
+- A target that appeared after planning is never overwritten.
+- Replace copies or moves the new entry into a hidden sibling first, then
+  swaps it in. A failure leaves the old entry in place.
+
+Item work runs off the UI thread. Dismissing the conflict dialog in any way
+counts as Cancel, and a Cut clipboard keeps only the items that did not move.
+
+Known limitation: `domain/paths.rs` handles only Unix path spelling (`/`
+separators and a `/` root), so the address bar and Up are not
+Windows-ready.
 
 GPUI facts that cost time:
 

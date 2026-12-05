@@ -25,6 +25,7 @@ use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::fs_ops;
 use crate::model::pane::{InlineEdit, LoadError, LoadRequest, PaneState};
+use crate::model::transfer::Outcome;
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
@@ -505,34 +506,44 @@ impl PaneView {
             Ok(items) => items,
             Err(e) => return cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
         };
-        // The runner calls back into this pane (finish_transfer), so it must
-        // start after the current update of this entity has returned.
+        // The runner is a spawned task, so its callback into this pane
+        // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();
-        window.defer(cx, move |window, cx| {
-            crate::ui::dialogs::run_transfer(pane, items, mode, dest, window, cx)
-        });
+        crate::ui::dialogs::run_transfer(pane, items, mode, dest, window, cx);
     }
 
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        created: Vec<PathBuf>,
+        outcome: Outcome,
         dest: &Path,
         mode: fs_ops::TransferMode,
-        errors: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        if mode == fs_ops::TransferMode::Move && errors.is_empty() {
+        let Outcome {
+            created,
+            moved_sources,
+            errors,
+            ..
+        } = outcome;
+        // A cut clipboard keeps only what is still at its old path, so a
+        // second paste never acts on sources that already moved.
+        if !moved_sources.is_empty() {
             let clip = &mut cx.global_mut::<AppState>().clipboard;
-            if clip
-                .as_ref()
-                .is_some_and(|c| c.mode == fs_ops::TransferMode::Move)
+            if let Some(c) = clip
+                .as_mut()
+                .filter(|c| c.mode == fs_ops::TransferMode::Move)
             {
-                *clip = None;
+                c.paths.retain(|p| !moved_sources.contains(p));
+                if c.paths.is_empty() {
+                    *clip = None;
+                }
             }
         }
         if dest == native(self.state.path()) {
             self.pending_select = created.iter().map(|p| wire::to_wire(p)).collect();
+            self.refresh(cx);
+        } else if !moved_sources.is_empty() {
             self.refresh(cx);
         }
         if let Some(e) = errors.first() {
@@ -803,9 +814,13 @@ impl PaneView {
 
     // ── Pointer ───────────────────────────────────────────────────────────
 
+    /// `path` is the row the pointer was over when the frame was painted.
+    /// Resolving it now, rather than trusting the painted index, keeps a
+    /// click on the entry the user saw even if a refresh has since
+    /// reordered or removed rows.
     fn row_mouse_down(
         &mut self,
-        pos: usize,
+        path: &str,
         e: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -813,9 +828,12 @@ impl PaneView {
         self.pointer_on_row = true;
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
+        let Some(pos) = self.state.position_of(path) else {
+            return cx.notify();
+        };
+        let path = path.to_string();
         let rows = self.state.rows();
         let mut sel = self.state.selection.clone();
-        let path = self.state.path_at(pos);
         match e.button {
             MouseButton::Right => {
                 if !sel.is_selected(&path) {
@@ -1142,19 +1160,20 @@ impl PaneView {
             format!("{} items", drag_paths.len())
         };
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
+        let (left, right) = (path.clone(), path.clone());
         let mut el = div()
             .id(SharedString::from(format!("entry-{path}")))
             .test_support()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                    this.row_mouse_down(pos, e, w, cx)
+                    this.row_mouse_down(&left, e, w, cx)
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                    this.row_mouse_down(pos, e, w, cx)
+                    this.row_mouse_down(&right, e, w, cx)
                 }),
             )
             .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| {

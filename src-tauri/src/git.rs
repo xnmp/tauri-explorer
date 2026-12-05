@@ -32,11 +32,11 @@ pub use explorer_platform::git_scm::{
     collect_status, GitCommitResult, GitDirectoryScope, GitFileEntry, GitStatusCode,
     GitStatusSummary,
 };
+#[cfg(test)]
+use explorer_platform::git_scm::{collect_status_inner, stage_paths_with};
 use explorer_platform::git_scm::{
     hides_empty_diffs, map_non_repo, stage_paths as stage_paths_inner,
 };
-#[cfg(test)]
-use explorer_platform::git_scm::{collect_status_inner, stage_paths_with};
 
 static GIT_TASKS: TaskRegistry = TaskRegistry::new();
 

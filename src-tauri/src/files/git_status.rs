@@ -38,10 +38,10 @@ pub async fn cancel_get_git_status(task_id: u64) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+    use std::sync::atomic::AtomicBool;
     use tempfile::TempDir;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -106,7 +106,6 @@ mod tests {
             .values()
             .all(|status| matches!(status, GitFileStatus::Untracked)));
     }
-
 
     /// Manual diagnostic for #424: run the badge-status path directly against
     /// a live WSL UNC directory and print timings/`gitstat:` log lines.

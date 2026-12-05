@@ -581,9 +581,7 @@ pub fn stage_paths_with(
 pub fn commit(repo: &Repository, message: &str, amend: bool) -> Result<GitCommitResult, AppError> {
     let sig = match repo.signature() {
         Ok(s) => s,
-        Err(_) => {
-            Signature::now("tauri-explorer", "noreply@example.com").map_err(to_app_err)?
-        }
+        Err(_) => Signature::now("tauri-explorer", "noreply@example.com").map_err(to_app_err)?,
     };
 
     let mut index = repo.index().map_err(to_app_err)?;

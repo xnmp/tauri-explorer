@@ -338,8 +338,16 @@ impl PaneView {
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
             let root = crate::model::git::scope(&scan_path).map(|s| s.root);
+            // A `.git` marker counts only when libgit2 opens it (L:609), as
+            // the Tauri listing validates it (`dir_listing.rs`).
+            let options = ScanOptions {
+                git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
+                    git2::Repository::open(p).is_ok()
+                })),
+                ..ScanOptions::default()
+            };
             let listing = OsVfs
-                .scan_dir(&scan_path, &ScanOptions::default())
+                .scan_dir(&scan_path, &options)
                 .map(|(arena, _)| arena)
                 .map_err(load_error);
             // A refresh or history step to a folder that is gone moves to
@@ -365,6 +373,7 @@ impl PaneView {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    this.follow_graph(root.as_deref(), cx);
                     this.repo_root = root.map(|r| (path.clone(), r));
                     if !this.pending_select.is_empty() {
                         let wanted = std::mem::take(&mut this.pending_select);
@@ -2036,6 +2045,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
 
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.restore_graph_focus(window, cx);
         let tk = Tokens::get(cx);
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();

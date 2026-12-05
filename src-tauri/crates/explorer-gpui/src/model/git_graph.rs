@@ -66,8 +66,10 @@ pub struct ChangedFile {
 pub struct Snapshot {
     pub page: Page,
     pub refs: Refs,
-    /// The working tree's changed files (staged, changes, untracked, merge).
-    pub working: Vec<ChangedFile>,
+    /// The working tree's changed files (staged, changes, untracked,
+    /// merge); `None` until the status scan, which runs after the history
+    /// has painted (A:013).
+    pub working: Option<Vec<ChangedFile>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,7 +166,10 @@ fn log_options(filter: &GraphFilter, refs: &Refs) -> GitLogOptions {
     }
 }
 
-fn working_files(root: &str) -> Vec<ChangedFile> {
+/// Blocking: the working tree's changed files, a full status scan. It costs
+/// seconds on a big repository where the revwalk costs milliseconds, so the
+/// graph paints [`load_history`] first and adds these after (A:013).
+pub fn load_working(root: &str) -> Vec<ChangedFile> {
     let Ok(repo) = open_repo_at(root) else {
         return Vec::new();
     };
@@ -184,9 +189,9 @@ fn working_files(root: &str) -> Vec<ChangedFile> {
         .collect()
 }
 
-/// Blocking: refs, the first `limit` commits under `filter`, and the working
-/// tree's changes.
-pub fn load_snapshot(
+/// Blocking: refs and the first `limit` commits under `filter`, without the
+/// working tree (see [`load_working`]).
+pub fn load_history(
     root: &str,
     filter: &GraphFilter,
     limit: usize,
@@ -201,8 +206,20 @@ pub fn load_snapshot(
     Ok(Snapshot {
         page,
         refs,
-        working: working_files(root),
+        working: None,
     })
+}
+
+/// Blocking: [`load_history`] and [`load_working`] together.
+pub fn load_snapshot(
+    root: &str,
+    filter: &GraphFilter,
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> Result<Snapshot, String> {
+    let mut snapshot = load_history(root, filter, limit, cancelled)?;
+    snapshot.working = Some(load_working(root));
+    Ok(snapshot)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +310,8 @@ pub struct GraphState {
     selected: Option<String>,
     detail: Option<Detail>,
     now_ms: i64,
+    /// The reload whose history is on screen; its status scan may land.
+    applied_reload: Option<u64>,
 }
 
 impl GraphState {
@@ -313,6 +332,7 @@ impl GraphState {
             selected: None,
             detail: None,
             now_ms: 0,
+            applied_reload: None,
         }
     }
 
@@ -348,9 +368,15 @@ impl GraphState {
         self.more_tickets.cancel();
         self.loading_more = false;
         match result {
-            Ok(snapshot) => {
+            Ok(mut snapshot) => {
+                // History without its status scan keeps the last scan's
+                // row until the new one lands, so the row does not flicker.
+                if snapshot.working.is_none() {
+                    snapshot.working = self.snapshot.take().and_then(|s| s.working);
+                }
                 self.snapshot = Some(snapshot);
                 self.load_error = None;
+                self.applied_reload = Some(ticket);
             }
             Err(e) => {
                 self.snapshot = None;
@@ -369,6 +395,30 @@ impl GraphState {
             self.selected = None;
             self.detail = None;
             self.detail_tickets.cancel();
+        }
+        true
+    }
+
+    /// The status scan of reload `ticket` finished: the uncommitted row
+    /// appears or updates, and an open "*" detail shows the new files.
+    /// False for a scan of a superseded reload.
+    pub fn apply_working(&mut self, ticket: u64, files: Vec<ChangedFile>) -> bool {
+        if self.applied_reload != Some(ticket) || self.reloading {
+            return false;
+        }
+        let Some(snapshot) = &mut self.snapshot else {
+            return false;
+        };
+        snapshot.working = Some(files);
+        self.rebuild();
+        if self.selected.as_deref() == Some(UNCOMMITTED_OID) {
+            if self.position_of(UNCOMMITTED_OID).is_some() {
+                self.detail = None;
+                self.select(UNCOMMITTED_OID);
+            } else {
+                self.selected = None;
+                self.detail = None;
+            }
         }
         true
     }
@@ -432,7 +482,7 @@ impl GraphState {
         };
         self.rows = with_uncommitted_row(
             &s.page.commits,
-            s.working.len(),
+            s.working.as_ref().map_or(0, Vec::len),
             s.refs.head.as_deref(),
             &self.filter.file_path,
             self.now_ms,
@@ -519,7 +569,7 @@ impl GraphState {
                 files: Some(Ok(self
                     .snapshot
                     .as_ref()
-                    .map(|s| s.working.clone())
+                    .and_then(|s| s.working.clone())
                     .unwrap_or_default())),
             });
             return None;
@@ -679,6 +729,40 @@ mod tests {
     fn row_of(g: &GraphState, summary: &str) -> (usize, String) {
         let row = g.rows().iter().position(|r| r.summary == summary).unwrap();
         (row, g.rows()[row].oid.clone())
+    }
+
+    /// History paints before the status scan (A:013): a history-only
+    /// reload shows the commits at once, keeps the last scan's uncommitted
+    /// row meanwhile, and the scan of a superseded reload is dropped.
+    #[test]
+    fn history_paints_before_the_working_tree_scan() {
+        let (_d, root) = repo();
+        fs::write(Path::new(&root).join("a.txt"), "dirty").unwrap();
+        let history = load_history(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel());
+        assert_eq!(
+            history.as_ref().unwrap().working,
+            None,
+            "no status scan in the history load"
+        );
+        let mut g = GraphState::new(&root);
+        let (t1, _) = g.request_reload();
+        assert!(g.apply_reload(t1, history, 0));
+        assert_eq!(g.rows().len(), 4, "commits paint without the scan");
+        assert!(g.position_of(UNCOMMITTED_OID).is_none());
+        assert!(g.apply_working(t1, load_working(&root)));
+        assert_eq!(g.position_of(UNCOMMITTED_OID), Some(0));
+
+        let (t2, _) = g.request_reload();
+        assert!(!g.apply_working(t1, Vec::new()), "superseded scan dropped");
+        let again = load_history(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel());
+        assert!(g.apply_reload(t2, again, 0));
+        assert_eq!(
+            g.position_of(UNCOMMITTED_OID),
+            Some(0),
+            "the last scan's row stays until the new scan lands"
+        );
+        assert!(g.apply_working(t2, Vec::new()));
+        assert!(g.position_of(UNCOMMITTED_OID).is_none(), "clean now");
     }
 
     #[test]

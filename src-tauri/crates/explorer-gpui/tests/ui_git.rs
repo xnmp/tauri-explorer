@@ -187,6 +187,36 @@ fn scm_row(section: &str, path: &str) -> String {
 
 // ── Badges ──────────────────────────────────────────────────────────────────
 
+/// A folder counts as a repository (and gets the repo icon) only when git
+/// opens it, not because it holds a stale `.git` file or an empty `.git`
+/// folder (L:609, `ef02d3e2e`).
+#[gpui_kit::test]
+fn only_folders_git_opens_get_the_repository_icon(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    for d in ["real", "stale", "hollow/.git"] {
+        fs::create_dir_all(base.join(d)).unwrap();
+    }
+    git(&base.join("real"), &["init", "-q"]);
+    fs::write(base.join("stale/.git"), "gitdir: /nonexistent/worktree\n").unwrap();
+    let fx = open(cx, dir, base.clone(), false);
+    let repo_flags: Vec<(String, bool)> = fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (0..st.len())
+            .filter_map(|i| st.row(i))
+            .map(|r| (r.name_wire().into_owned(), r.is_git_repo()))
+            .collect()
+    });
+    assert_eq!(
+        repo_flags,
+        [
+            ("hollow".to_string(), false),
+            ("real".to_string(), true),
+            ("stale".to_string(), false)
+        ]
+    );
+}
+
 #[gpui_kit::test]
 fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppContext) {
     let fx = fixture(cx);

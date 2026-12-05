@@ -436,6 +436,45 @@ fn outside_a_repository_it_toasts_instead(cx: &mut TestAppContext) {
     ));
 }
 
+/// Navigating while the graph shows retargets it at the new folder's
+/// repository, or closes it back to the listing outside any (`34f6e2730`).
+#[gpui_kit::test]
+fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    let (_other_dir, other, _) = repo();
+    let navigate = |cx: &mut TestAppContext, to: &Path| {
+        let to = s(to);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&to, cx));
+        settle(cx, &fx);
+    };
+    navigate(cx, &other);
+    assert_eq!(
+        graph(cx, &fx).read_with(cx, |g, _| g.root().to_string()),
+        s(&other),
+        "the graph follows into the other repository"
+    );
+    let plain = tempfile::tempdir().unwrap();
+    fs::write(plain.path().join("loose.txt"), "x").unwrap();
+    navigate(cx, &fs::canonicalize(plain.path()).unwrap());
+    assert!(
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).graph().is_none()),
+        "outside a repository the graph closes"
+    );
+    assert_eq!(listed(cx, &fx), ["loose.txt"]);
+    keys(cx, &fx, "down");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, cx| ws
+            .active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .len()),
+        1,
+        "the list has the keyboard after the graph closed"
+    );
+}
+
 #[gpui_kit::test]
 fn the_graph_is_per_pane(cx: &mut TestAppContext) {
     let (fx, _) = fixture(cx);
@@ -488,6 +527,39 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
     );
     click(cx, &fx, &row("*"));
     assert_eq!(texts_in(cx, &fx, "graph-detail"), ["M a.txt"]);
+}
+
+/// A long changed-file path stays on one line: the folder part truncates
+/// first and the file name stays whole inside the panel (`85312a65a`).
+#[gpui_kit::test]
+fn a_long_changed_file_path_truncates_on_one_line_keeping_its_name(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(4);
+    fs::create_dir_all(root.join(&folder)).unwrap();
+    let name = "AnExtremelyLongGeneratedComponentFileName.svelte";
+    let path = format!("{folder}{name}");
+    let oid = commit(&root, &path, "x\n", "long path", T0 + 300);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&oid));
+    let bounds = |cx: &mut TestAppContext, id: String| {
+        let id = ElementId::from(SharedString::from(id));
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+            .expect("rendered")
+    };
+    let panel = bounds(cx, "graph-detail".into());
+    let row_box = bounds(cx, format!("graph-file-{path}"));
+    let shown_name = bounds(cx, format!("graph-file-name-{path}"));
+    assert!(row_box.size.height <= px(21.), "one line: {row_box:?}");
+    assert!(
+        shown_name.right() <= panel.right() && shown_name.left() >= panel.left(),
+        "the name stays inside the panel: {shown_name:?} in {panel:?}"
+    );
+    assert!(
+        shown_name.size.width > px(200.),
+        "the whole name shows: {shown_name:?}"
+    );
 }
 
 // ── Selection and details ───────────────────────────────────────────────────

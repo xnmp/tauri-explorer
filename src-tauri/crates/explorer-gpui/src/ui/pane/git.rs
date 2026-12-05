@@ -36,6 +36,9 @@ pub(super) struct PaneGit {
     scm_visible: bool,
     /// The commit graph shown in place of the file list.
     graph: Option<(Entity<GitGraphView>, Subscription)>,
+    /// The graph was replaced or closed without a window at hand: the next
+    /// render gives focus back if it went with the old graph.
+    refocus: bool,
 }
 
 impl PaneGit {
@@ -207,17 +210,49 @@ impl PaneView {
             ));
             return false;
         };
-        let graph = cx.new(|cx| GitGraphView::new(&repo.root, cx));
+        self.show_graph(&repo.root, cx);
+        self.focus(window, cx);
+        cx.emit(PaneEvent::GraphTargetsChanged);
+        cx.notify();
+        true
+    }
+
+    fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
+        let graph = cx.new(|cx| GitGraphView::new(root, cx));
         let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
             GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
             GraphEvent::RepoChanged => this.refresh_git(cx),
             GraphEvent::TargetsChanged => cx.emit(PaneEvent::GraphTargetsChanged),
         });
         self.git.graph = Some((graph, sub));
-        self.focus(window, cx);
+    }
+
+    /// The listed folder's repository is `root` (`None`: outside any). An
+    /// open graph of another repository follows it there, or closes back to
+    /// the listing (`34f6e2730`).
+    pub(super) fn follow_graph(&mut self, root: Option<&str>, cx: &mut Context<Self>) {
+        let Some(shown) = self.graph().map(|g| g.read(cx).root().to_string()) else {
+            return;
+        };
+        if root == Some(shown.as_str()) {
+            return;
+        }
+        match root {
+            Some(root) => self.show_graph(root, cx),
+            None => self.git.graph = None,
+        }
+        self.git.refocus = true;
         cx.emit(PaneEvent::GraphTargetsChanged);
         cx.notify();
-        true
+    }
+
+    /// After [`Self::follow_graph`]: focus that went with the old graph's
+    /// handle comes back to the pane (a focus handle that is not rendered
+    /// swallows keys).
+    pub(super) fn restore_graph_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.git.refocus) && window.focused(cx).is_none() {
+            self.focus(window, cx);
+        }
     }
 
     /// The commit graph, when the pane shows it.

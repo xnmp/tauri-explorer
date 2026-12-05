@@ -116,6 +116,8 @@ pub struct GitGraphView {
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     load_task: Option<Task<()>>,
+    /// The status scan behind the uncommitted row.
+    working_task: Option<Task<()>>,
     cancel: Option<Arc<AtomicBool>>,
     more_task: Option<Task<()>>,
     detail_task: Option<Task<()>>,
@@ -148,6 +150,7 @@ impl GitGraphView {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             load_task: None,
+            working_task: None,
             cancel: None,
             more_task: None,
             detail_task: None,
@@ -220,12 +223,13 @@ impl GitGraphView {
         self.cancel = Some(cancelled.clone());
         let job = cx
             .background_executor()
-            .spawn(async move { model::load_snapshot(&root, &filter, limit, &cancelled) });
+            .spawn(async move { model::load_history(&root, &filter, limit, &cancelled) });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             this.update(cx, |this, cx| {
                 if this.graph.apply_reload(ticket, result, AppState::now_ms()) {
                     this.cancel = None;
+                    this.load_working(ticket, cx);
                     if let Some((t, oid)) = this.graph.reload_detail() {
                         this.load_detail(t, oid, cx);
                     }
@@ -236,6 +240,25 @@ impl GitGraphView {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// The status scan for the uncommitted row, after the history painted
+    /// (A:013). A newer reload drops it.
+    fn load_working(&mut self, ticket: u64, cx: &mut Context<Self>) {
+        let root = self.graph.root().to_string();
+        let job = cx
+            .background_executor()
+            .spawn(async move { model::load_working(&root) });
+        self.working_task = Some(cx.spawn(async move |this, cx| {
+            let files = job.await;
+            this.update(cx, |this, cx| {
+                if this.graph.apply_working(ticket, files) {
+                    cx.emit(GraphEvent::TargetsChanged);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -939,14 +962,20 @@ impl GitGraphView {
                 .flex_col()
                 .children(files.iter().map(|f| {
                     let text = format!("{} {}", f.status, wire::display(&f.path));
+                    // One line (#500): the folder part truncates first, and
+                    // the name keeps its width until it alone overflows
+                    // (`flex-shrink: 0; max-width: 100%`).
+                    let (dir, name) = split_path(&f.path);
                     div()
                         .id(SharedString::from(format!("graph-file-{}", f.path)))
                         .test_support()
                         .flex()
                         .gap(tk.px(8.))
                         .h(tk.px(20.))
+                        .min_w_0()
                         .child(
                             div()
+                                .flex_none()
                                 .w(tk.px(14.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(tk.c(|t| t.accent))
@@ -954,8 +983,33 @@ impl GitGraphView {
                         )
                         .child(
                             div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
                                 .font_family("monospace")
-                                .child(wire::display(&f.path).test_text(text)),
+                                .child(
+                                    div()
+                                        .flex_shrink(1.)
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(wire::display(dir)),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "graph-file-name-{}",
+                                            f.path
+                                        )))
+                                        .test_support()
+                                        .flex_none()
+                                        .max_w_full()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(wire::display(name).test_text(text)),
+                                ),
                         )
                 }))
                 .into_any_element(),
@@ -1622,5 +1676,14 @@ impl Render for GitGraphView {
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .children(self.render_detail(&tk))
             .children(self.render_modal(&tk, cx))
+    }
+}
+
+/// A repo-relative path as its folder part (with the trailing `/`) and its
+/// name: `dir + name == path`, as `splitPathForDisplay` keeps it.
+fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(i) => path.split_at(i + 1),
+        None => ("", path),
     }
 }

@@ -125,6 +125,12 @@ pub fn publish_notices(op: Op, label: &str, result: &Result<Snapshot, String>) -
 /// Shown when another window or pane holds or already consumed the Cut.
 pub const CUT_ALREADY_PASTED: &str = "Those cut items were already pasted elsewhere.";
 
+/// Shown when the worker could not say whether this paste won the Cut: the
+/// paste stops, and the Cut stays for another try.
+pub fn claim_failed(error: &str) -> String {
+    format!("Paste failed: {error}")
+}
+
 /// A Cut paste consumed the clipboard only if every source it tried reached
 /// the destination: a skipped, failed or cancelled item returns the Cut, so
 /// it can be pasted again (`session-operations.ts` `complete`).
@@ -186,12 +192,6 @@ impl Mirror {
             None => self.content = None,
         }
         true
-    }
-
-    /// Forgets the content at once (Clear); the worker confirms later.
-    pub fn clear_now(&mut self) -> u64 {
-        self.content = None;
-        self.revision
     }
 
     pub fn revision(&self) -> u64 {

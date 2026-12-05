@@ -4,8 +4,8 @@
 //! only the views that asked are notified. Evicted bitmaps leave every
 //! window's sprite atlas.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::{App, EntityId, Global, RenderImage};
 
@@ -14,8 +14,7 @@ use crate::model::thumbnails::Bitmap;
 
 #[derive(Default)]
 pub struct Thumbnails {
-    cache: ThumbCache<Arc<RenderImage>>,
-    waiters: HashMap<ThumbKey, HashSet<EntityId>>,
+    cache: ThumbCache<Arc<RenderImage>, EntityId>,
 }
 
 impl Global for Thumbnails {}
@@ -24,14 +23,9 @@ impl Global for Thumbnails {}
 /// which case `viewer` is notified when it lands.
 pub fn request(key: &ThumbKey, viewer: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
     let thumbs = cx.default_global::<Thumbnails>();
-    if let Some(image) = thumbs.cache.request(key) {
+    if let Some(image) = thumbs.cache.request(key, viewer, Instant::now()) {
         return Some(image);
     }
-    thumbs
-        .waiters
-        .entry(key.clone())
-        .or_default()
-        .insert(viewer);
     pump(cx);
     None
 }
@@ -62,10 +56,11 @@ fn pump(cx: &mut App) {
         cx.spawn(async move |cx| {
             let image = load.await.and_then(render_image);
             cx.update(|cx| {
-                let thumbs = cx.default_global::<Thumbnails>();
-                let evicted = thumbs.cache.finish(key.clone(), image);
-                let waiters = thumbs.waiters.remove(&key).unwrap_or_default();
-                for image in evicted {
+                let finished =
+                    cx.default_global::<Thumbnails>()
+                        .cache
+                        .finish(key, image, Instant::now());
+                for image in finished.evicted {
                     for window in cx.windows() {
                         let image = image.clone();
                         window
@@ -75,7 +70,7 @@ fn pump(cx: &mut App) {
                             .ok();
                     }
                 }
-                for viewer in waiters {
+                for viewer in finished.waiters {
                     cx.notify(viewer);
                 }
                 pump(cx);

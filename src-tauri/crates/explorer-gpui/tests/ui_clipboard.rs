@@ -228,6 +228,30 @@ fn a_cut_another_paste_holds_is_not_moved_twice(cx: &mut TestAppContext) {
     );
 }
 
+/// A worker error while claiming the Cut is reported as the error it is,
+/// not as "already pasted"; nothing moves and the Cut stays pasteable.
+#[gpui_kit::test]
+fn a_failed_claim_is_reported_and_the_cut_stays(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    fx.clipboard.fail_claims(Some("clipboard worker stopped"));
+    open(cx, &fx, "a");
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("notes.txt").exists(), "not moved");
+    assert_eq!(
+        toasts(&fx).last(),
+        Some(&(
+            ToastKind::Error,
+            "Paste failed: clipboard worker stopped".to_string()
+        ))
+    );
+    fx.clipboard.fail_claims(None);
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("alpha/notes.txt").exists(), "pasted on retry");
+    assert!(!fx.root.join("notes.txt").exists());
+}
+
 /// Another program replacing the clipboard after a Cut wins: Paste copies
 /// its files, and the cut items stay put and stop showing as cut.
 #[gpui_kit::test]

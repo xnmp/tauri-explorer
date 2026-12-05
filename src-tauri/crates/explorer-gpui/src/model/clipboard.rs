@@ -148,6 +148,7 @@ struct MemoryState {
     leased: Option<u64>,
     unreadable: bool,
     refuse_cut: Option<String>,
+    claim_error: Option<String>,
     image: Option<Vec<u8>>,
 }
 
@@ -196,6 +197,11 @@ impl Memory {
         self.with(|s| s.refuse_cut = reason.map(str::to_string));
     }
 
+    /// Claiming a Cut fails (the worker is gone).
+    pub fn fail_claims(&self, error: Option<&str>) {
+        self.with(|s| s.claim_error = error.map(str::to_string));
+    }
+
     /// Another program copied a PNG image.
     pub fn set_image(&self, png: Option<Vec<u8>>) {
         self.with(|s| s.image = png);
@@ -239,14 +245,17 @@ impl OsClipboard for Memory {
     }
 
     fn claim_cut(&self, revision: u64) -> ClipFuture<bool> {
-        ready(Ok(self.with(|s| {
+        ready(self.with(|s| {
+            if let Some(error) = &s.claim_error {
+                return Err(error.clone());
+            }
             let is_cut = matches!(s.selection, Some((_, Op::Cut)));
             if !is_cut || s.revision != revision || s.leased == Some(revision) {
-                return false;
+                return Ok(false);
             }
             s.leased = Some(revision);
-            true
-        })))
+            Ok(true)
+        }))
     }
 
     fn release_cut(&self, revision: u64) -> ClipFuture<bool> {

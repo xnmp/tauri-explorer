@@ -414,6 +414,65 @@ fn a_large_image_previews_a_rendition_and_fullscreen_the_original(cx: &mut TestA
     );
 }
 
+/// Fullscreen draws originals, so stepping through large images there
+/// fetches no rendition (`needsFullResolution`); leaving fullscreen fetches
+/// the docked picture's rendition then.
+#[gpui_kit::test]
+fn fullscreen_steps_fetch_no_rendition_until_the_dock_needs_one(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    // Wider than the largest bucket (3072), so even the fullscreen surface
+    // would ask for a rendition.
+    for name in ["wide-a.png", "wide-b.png"] {
+        image::RgbImage::from_pixel(6400, 3200, image::Rgb([30, 120, 200]))
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "wide-a");
+    assert!(
+        matches!(
+            content(cx, &fx),
+            PreviewContent::Image {
+                rendition: Some(_),
+                ..
+            }
+        ),
+        "docked: a rendition"
+    );
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "right");
+    settle(cx, &fx);
+    let PreviewContent::Image {
+        path, rendition, ..
+    } = content(cx, &fx)
+    else {
+        panic!("{:?}", content(cx, &fx));
+    };
+    assert_eq!(path, s(&fx.root.join("wide-b.png")));
+    assert_eq!(rendition, None, "fullscreen fetched no rendition");
+
+    keys(cx, &fx, "escape");
+    settle(cx, &fx);
+    let PreviewContent::Image {
+        path,
+        rendition: Some(rendition),
+        ..
+    } = content(cx, &fx)
+    else {
+        panic!("docked again: {:?}", content(cx, &fx));
+    };
+    assert_eq!(path, s(&fx.root.join("wide-b.png")));
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        Some(rendition)
+    );
+}
+
 /// Markdown frontmatter shows as a properties panel above the body (ADR
 /// 0007): keys beside their values, lists as items, rows spanning the
 /// panel with their key columns lined up. The header is not rendered as

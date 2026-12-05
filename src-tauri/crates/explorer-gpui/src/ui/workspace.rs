@@ -217,9 +217,6 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PaneView> {
-        // A pane's first folder is a visit too: the WebView's `navigateTo`
-        // records the startup load and every new tab's.
-        record_visit(state.path(), cx);
         let pane = cx.new(|cx| PaneView::new(id, state, cx));
         let sub = cx.subscribe_in(
             &pane,
@@ -387,8 +384,10 @@ impl WorkspaceView {
                     self.sync_preview(cx);
                 }
             }
+            // A pane's first folder is a visit too: the WebView's
+            // `navigateTo` records the startup load and every new tab's.
+            PaneEvent::Visited(path) => record_visit(path, cx),
             PaneEvent::Navigated(path) => {
-                record_visit(path, cx);
                 let in_bin = crate::model::trash::is_location(path);
                 if self.model.active_pane() == id {
                     let title = if in_bin {

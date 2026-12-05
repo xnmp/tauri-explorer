@@ -1162,6 +1162,39 @@ fn quick_open_offers_the_folder_the_window_opened_on(cx: &mut TestAppContext) {
     );
 }
 
+/// A folder becomes a recent visit only once it loads, under the path it
+/// was listed at (`navigateTo` records the resolved path on success): a
+/// typed path that fails to open is not offered again.
+#[gpui_kit::test]
+fn only_folders_that_load_are_recorded_as_visits(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let recents = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            AppState::get(cx)
+                .store
+                .recent
+                .iter()
+                .map(|e| e.path.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let missing = s(&fx.root.join("no-such-folder"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&missing, cx))
+    });
+    settle(cx, &fx);
+    assert!(pane(cx, &fx, |st| st.error().is_some()), "the load failed");
+    assert!(!recents(cx).contains(&missing), "{:?}", recents(cx));
+
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&alpha, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(recents(cx).first(), Some(&alpha));
+}
+
 fn quick_open_searching(cx: &mut TestAppContext, fx: &Fixture) -> bool {
     fx.ws.read_with(cx, |ws, cx| {
         ws.picker().is_some_and(|p| p.read(cx).searching)

@@ -178,8 +178,12 @@ pub const SELECTION_BAR: f32 = 3.0;
 pub enum PaneEvent {
     /// The pane took focus (click, keyboard).
     Activated,
-    /// Location changed; the workspace records frecency and updates titles.
+    /// Location changed; the workspace updates titles.
     Navigated(String),
+    /// A folder (wire path, as listed) loaded into the pane: the workspace
+    /// records it as a recent visit, as the WebView's `navigateTo` does once
+    /// its navigation succeeds. A failed load records nothing.
+    Visited(String),
     /// A user-visible outcome for the toast layer.
     Toast(ToastKind, String),
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
@@ -483,6 +487,11 @@ impl PaneView {
                     if entered {
                         this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
                         this.watch(&path, cx);
+                        if let Some(listed) =
+                            this.state.listing().map(|l| l.path_wire().to_string())
+                        {
+                            cx.emit(PaneEvent::Visited(listed));
+                        }
                     }
                     cx.notify();
                 }
@@ -855,28 +864,35 @@ impl PaneView {
                         op: ClipOp::Cut,
                         revision,
                     } => {
-                        if !os.claim_cut(revision).await.unwrap_or(false) {
+                        let claimed = os.claim_cut(revision).await;
+                        if claimed != Ok(true) {
                             if let Ok(task) = cx.update(|_, cx| crate::ui::clipboard::reconcile(cx))
                             {
                                 task.await;
                             }
-                            cx.update(|_, cx| {
-                                toast(cx, ToastKind::Info, clipboard::CUT_ALREADY_PASTED.into())
-                            })
-                            .ok();
+                            // A worker error is not "someone else pasted it".
+                            let (kind, message) = match claimed {
+                                Err(e) => (ToastKind::Error, clipboard::claim_failed(&e)),
+                                _ => (ToastKind::Info, clipboard::CUT_ALREADY_PASTED.into()),
+                            };
+                            cx.update(|_, cx| toast(cx, kind, message)).ok();
                             return;
                         }
                         // Items an earlier, partial paste of this Cut already
                         // moved are no longer at their old path: skip them.
-                        let remaining: Vec<String> = cx
-                            .background_executor()
-                            .spawn(async move {
+                        // On the blocking pool: a hung mount must not hold
+                        // one of GPUI's fixed threads.
+                        let Ok(check) = cx.update(|_, cx| {
+                            AppState::spawn_blocking(cx, move || {
                                 paths
                                     .into_iter()
                                     .filter(|p| std::fs::symlink_metadata(native(p)).is_ok())
-                                    .collect()
+                                    .collect::<Vec<String>>()
                             })
-                            .await;
+                        }) else {
+                            return;
+                        };
+                        let remaining = check.await;
                         let attempted = remaining.len();
                         let outcome = match transfer(remaining, fs_ops::TransferMode::Move, cx) {
                             Some(task) => task.await,

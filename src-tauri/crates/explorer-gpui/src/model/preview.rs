@@ -198,6 +198,21 @@ impl PreviewState {
         self.shown = None;
     }
 
+    /// Adds a rendition fetched after the load (fullscreen skipped it, then
+    /// left). Only while that image is still shown without one and no newer
+    /// load is pending; returns whether it was added.
+    pub fn add_rendition(&mut self, image: &str, made: String) -> bool {
+        match &mut self.content {
+            PreviewContent::Image {
+                path, rendition, ..
+            } if self.pending.is_none() && path == image && rendition.is_none() => {
+                *rendition = Some(made);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Applies a finished load. Returns false (and changes nothing) for a
     /// load superseded by a later [`show`](Self::show).
     pub fn apply(&mut self, ticket: u64, content: PreviewContent) -> bool {
@@ -467,6 +482,34 @@ mod tests {
         );
         assert_eq!(st.show(None), None);
         assert_eq!(st.content(), &PreviewContent::Empty);
+    }
+
+    #[test]
+    fn a_late_rendition_lands_only_on_its_image_without_one() {
+        let mut st = PreviewState::default();
+        let load = st.show(Some(fake("a.jpg"))).unwrap();
+        let img = |p: &str| PreviewContent::Image {
+            path: p.into(),
+            pixels: Some((9000, 9000)),
+            rendition: None,
+        };
+        assert!(st.apply(load.ticket, img("/d/a.jpg")));
+        assert!(
+            !st.add_rendition("/d/b.jpg", "/c/b".into()),
+            "another image"
+        );
+        assert!(st.add_rendition("/d/a.jpg", "/c/a".into()));
+        assert!(
+            !st.add_rendition("/d/a.jpg", "/c/a2".into()),
+            "already has one"
+        );
+        let next = st.show(Some(fake("b.jpg"))).unwrap();
+        assert!(
+            !st.add_rendition("/d/a.jpg", "/c/a".into()),
+            "a newer load is pending"
+        );
+        assert!(st.apply(next.ticket, img("/d/b.jpg")));
+        assert!(!st.add_rendition("/d/a.jpg", "/c/a".into()), "moved on");
     }
 
     #[test]

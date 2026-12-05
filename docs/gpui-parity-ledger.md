@@ -347,7 +347,7 @@ Native specs:
 | `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
 | `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
 | `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
-| `thumbnail-loads.spec.ts` | Partial | A queued key is requested once (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
+| `thumbnail-loads.spec.ts` | Partial | A queued key is requested once, waiters leave with keys that fail or drop out of the queue, and on-screen bitmaps are never evicted past capacity (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
 | `thumbnail-size.spec.ts` | Gap | Tiles thumbnails are fixed at 48px; no Thumbnail Size setting |
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
 | `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |

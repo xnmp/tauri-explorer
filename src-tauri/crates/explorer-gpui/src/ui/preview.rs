@@ -115,6 +115,11 @@ impl CsvTable {
 pub struct PreviewView {
     state: PreviewState,
     load_task: Option<Task<()>>,
+    /// A rendition fetched after the load: fullscreen skipped it, then left.
+    rendition_task: Option<Task<()>>,
+    /// The fullscreen picture area at exit: once the dock has measured a
+    /// different one, a skipped rendition is fetched for it.
+    rendition_after: Option<Size<Pixels>>,
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
@@ -160,6 +165,8 @@ impl PreviewView {
         Self {
             state: PreviewState::default(),
             load_task: None,
+            rendition_task: None,
+            rendition_after: None,
             generation: 0,
             csv_table: None,
             fullscreen: false,
@@ -206,7 +213,7 @@ impl PreviewView {
 
     /// A load (or its rendition) is still running.
     pub fn is_loading(&self) -> bool {
-        self.state.is_loading()
+        self.state.is_loading() || self.rendition_task.is_some()
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -281,6 +288,11 @@ impl PreviewView {
             f32::from(area.height),
             self.image_scale.get(),
         );
+        // Fullscreen draws the original (`needsFullResolution`): a rendition
+        // would only delay it. Leaving fullscreen fetches one.
+        let fullscreen = self.fullscreen;
+        self.rendition_task = None;
+        self.rendition_after = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut content = job.await;
             if let PreviewContent::Image {
@@ -289,7 +301,7 @@ impl PreviewView {
                 rendition,
             } = &mut content
             {
-                if preview::wants_rendition(path, *pixels, max_edge) {
+                if !fullscreen && preview::wants_rendition(path, *pixels, max_edge) {
                     *rendition = model::rendition(path.clone(), max_edge).await;
                 }
             }
@@ -325,8 +337,55 @@ impl PreviewView {
             self.focus.focus(window, cx);
         } else {
             cx.emit(PreviewEvent::ExitedFullscreen);
+            // Fetched once the dock has measured its picture area (render).
+            self.rendition_after = Some(self.image_area.get());
         }
         cx.notify();
+    }
+
+    /// Fetches the docked picture's rendition when its load ran fullscreen
+    /// and so skipped one. It lands only on that image, still shown.
+    fn fetch_missing_rendition(&mut self, cx: &mut Context<Self>) {
+        if self.fullscreen || self.state.is_loading() {
+            return;
+        }
+        match self.rendition_after {
+            Some(at_exit) if at_exit != self.image_area.get() => self.rendition_after = None,
+            _ => return,
+        }
+        let PreviewContent::Image {
+            path,
+            pixels,
+            rendition: None,
+        } = self.state.content()
+        else {
+            return;
+        };
+        let area = self.image_area.get();
+        let max_edge = preview::rendition_max_edge(
+            f32::from(area.width),
+            f32::from(area.height),
+            self.image_scale.get(),
+        );
+        if !preview::wants_rendition(path, *pixels, max_edge) {
+            return;
+        }
+        let path = path.clone();
+        let fetch = model::rendition(path.clone(), max_edge);
+        self.rendition_task = Some(cx.spawn(async move |this, cx| {
+            let made = fetch.await;
+            this.update(cx, |this, cx| {
+                this.rendition_task = None;
+                if let Some(made) = made {
+                    if this.state.add_rendition(&path, made.clone()) {
+                        this.shown_image.push(made);
+                        this.generation += 1;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1028,6 +1087,7 @@ impl PreviewView {
 
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fetch_missing_rendition(cx);
         self.evict_images(window, cx);
         let tk = Tokens::get(cx);
         let settings = AppState::get(cx).settings.clone();

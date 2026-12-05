@@ -15,7 +15,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 - **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, git, content search, Miller columns, preview position, shortcut cheatsheet, report issue, paste image).
 - **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
-- **Headless suite:** 28 `gpui_kit::test` integration tests plus 83 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
+- **Headless suite:** 30 `gpui_kit::test` integration tests plus 102 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`).
+- **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
 
 ## Biggest gaps
 

@@ -1,6 +1,7 @@
 //! The shortcut cheatsheet (`ShortcutCheatsheet.svelte`, Ctrl+/ or
 //! "Keyboard Shortcut Reference"): the live bindings, user overrides
-//! included, grouped by category in balanced columns. Grouping is
+//! included, grouped by category. The column flow is ported, but the
+//! WebView's 480px modal card leaves room for one column. Grouping is
 //! `domain::keybindings::cheatsheet`.
 
 use gpui_kit::base::TestTextExt as _;
@@ -14,6 +15,8 @@ use crate::ui::theme::Tokens;
 
 /// `column-width: 250px`.
 const COLUMN_WIDTH: f32 = 250.;
+/// `.modal-card { max-width: 480px }`.
+const MODAL_MAX_WIDTH: f32 = 480.;
 
 pub struct CheatsheetView {
     focus: FocusHandle,
@@ -129,8 +132,12 @@ fn balance(groups: &[CheatGroup], columns: usize) -> Vec<Vec<usize>> {
 impl Render for CheatsheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        // `width: min(860px, 100vw - 48px)`, 24px side padding, 28px gaps.
-        let width = (f32::from(window.viewport_size().width) / tk.scale - 48.).min(860.);
+        // `width: min(860px, 100vw - 48px)`, but the shared `.modal-card`
+        // caps it at 480px (`modal.css`), so the WebView draws one 250px-
+        // wide column flow in a 480px card. 24px side padding, 28px gaps.
+        let width = (f32::from(window.viewport_size().width) / tk.scale - 48.)
+            .min(860.)
+            .min(MODAL_MAX_WIDTH);
         let inner = width - 48.;
         let columns = (((inner + 28.) / (COLUMN_WIDTH + 28.)).floor() as usize).max(1);
         let stacks = balance(&self.groups, columns);
@@ -140,6 +147,8 @@ impl Render for CheatsheetView {
         })
         .child(
             card("cheatsheet", width, &tk)
+                // `max-height: 80vh`
+                .max_h(relative(0.8))
                 .test_support()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))

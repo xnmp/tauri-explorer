@@ -9,8 +9,9 @@ use std::time::Duration;
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -31,7 +32,7 @@ use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
-use crate::ui::menus::{file_menu, CopyPath, MenuModel, ToggleBookmark};
+use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark};
 use crate::ui::theme::Tokens;
 use gpui_kit::base::TestTextExt as _;
 
@@ -198,6 +199,14 @@ pub struct PaneView {
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
     pointer_on_row: bool,
+    /// The open file menu and where it is anchored.
+    file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
+    /// The keyboard cursor's row as last painted, for Shift+F10.
+    cursor_row: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The list's bounds as last painted.
+    list_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The repository root of the listed folder, keyed by that folder.
+    repo_root: Option<(String, String)>,
 }
 
 impl EventEmitter<PaneEvent> for PaneView {}
@@ -233,10 +242,22 @@ impl PaneView {
             _watch: None,
             git: git::PaneGit::default(),
             pointer_on_row: false,
+            file_menu: None,
+            cursor_row: Rc::default(),
+            list_bounds: Rc::default(),
+            repo_root: None,
         };
         let request = view.state.reload();
         view.start_load(request, cx);
         view
+    }
+
+    /// The repository containing the listed folder, once resolved for it.
+    pub fn repo_root(&self) -> Option<&str> {
+        self.repo_root
+            .as_ref()
+            .filter(|(dir, _)| Some(dir.as_str()) == self.state.listing().map(|l| l.path_wire()))
+            .map(|(_, root)| root.as_str())
     }
 
     pub fn focus_handle_ref(&self) -> &FocusHandle {
@@ -260,17 +281,23 @@ impl PaneView {
         let LoadRequest { ticket, path } = request;
         let scan_path = path.clone();
         let scan = cx.background_executor().spawn(async move {
-            OsVfs
+            // The tab labels a folder inside a repository by its root
+            // (`repoRootCache`); each load re-resolves it, so a watcher
+            // reload after `git init` or a removed `.git` updates the tab.
+            let root = crate::model::git::scope(&scan_path).map(|s| s.root);
+            let listing = OsVfs
                 .scan_dir(&scan_path, &ScanOptions::default())
                 .map(|(arena, _)| arena)
-                .map_err(load_error)
+                .map_err(load_error);
+            (listing, root)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = scan.await;
+            let (result, root) = scan.await;
             this.update(cx, |this, cx| {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    this.repo_root = root.map(|r| (path.clone(), r));
                     if !this.pending_select.is_empty() {
                         let wanted = std::mem::take(&mut this.pending_select);
                         let listed: Vec<String> = wanted
@@ -896,6 +923,45 @@ impl PaneView {
         cx.notify();
     }
 
+    /// Opens the file menu for the current selection at `at` (window
+    /// coordinates). From the keyboard the first item is lit.
+    fn open_file_menu(
+        &mut self,
+        at: Point<Pixels>,
+        from_keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
+        let target = self.focus.clone();
+        let menu = cx.new(|cx| FileMenu::new(entries, target, from_keyboard, cx));
+        let sub = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.file_menu = None;
+            cx.notify();
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.file_menu = Some((menu, at, sub));
+        cx.notify();
+    }
+
+    /// Shift+F10: the menu opens under the cursor row, as a browser opens
+    /// it at the focused row; with that row out of view, at the list's
+    /// top-left.
+    fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tk = Tokens::get(cx);
+        let at = match self.cursor_row.get() {
+            Some(row) => point(row.left() + tk.px(DETAILS_INSET), row.bottom()),
+            None => {
+                let list = self.list_bounds.get();
+                point(
+                    list.left() + tk.px(DETAILS_INSET),
+                    list.top() + tk.px(DETAILS_INSET),
+                )
+            }
+        };
+        self.open_file_menu(at, true, window, cx);
+    }
+
     fn background_mouse_down(
         &mut self,
         _e: &MouseDownEvent,
@@ -1255,6 +1321,10 @@ impl PaneView {
                 .rounded(px(8.))
                 .hover(move |s| s.bg(hover))
         };
+        if self.state.selection.cursor() == Some(path.as_str()) {
+            let slot = self.cursor_row.clone();
+            el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
+        }
         el
     }
 
@@ -1814,6 +1884,10 @@ impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let viewport = self.viewport.clone();
+        let list_bounds = self.list_bounds.clone();
+        // Rows record the cursor's bounds as they paint; a cursor scrolled
+        // out of view leaves none.
+        self.cursor_row.set(None);
         let body = match self.render_placeholder(&tk, cx) {
             Some(p) => p,
             None => match self.state.view {
@@ -1822,7 +1896,6 @@ impl Render for PaneView {
                 ViewMode::Tiles => self.render_tiles(&tk, cx),
             },
         };
-        let weak = cx.entity().downgrade();
         let _ = window;
         // The SCM panel sits beside the file list, outside its key context:
         // Enter in the commit box must not open the selected file.
@@ -1837,6 +1910,16 @@ impl Render for PaneView {
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::background_mouse_down))
+            // After the row (or background) has settled the selection.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.open_file_menu(e.position, false, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ShowContextMenu, w, cx| {
+                this.open_file_menu_from_keyboard(w, cx)
+            }))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
                 // Space continues a type-ahead ("my file") instead of
                 // toggling the preview.
@@ -1900,17 +1983,20 @@ impl Render for PaneView {
                 });
                 cx.notify();
             }))
-            .context_menu(move |menu: PopupMenu, window, cx| match weak.upgrade() {
-                Some(pane) => {
-                    let model = MenuModel::of(pane.read(cx), cx);
-                    file_menu(model, menu, window, cx)
-                }
-                None => menu,
-            })
+            .children(self.file_menu.as_ref().map(|(menu, at, _)| {
+                deferred(
+                    anchored()
+                        .position(*at)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.clone()),
+                )
+                .with_priority(1)
+            }))
             .child(
                 canvas(
                     // Layout depends on this size; redraw when it changes.
                     move |bounds, window, _| {
+                        list_bounds.set(bounds);
                         if viewport.replace(bounds.size) != bounds.size {
                             window.refresh();
                         }

@@ -33,6 +33,18 @@ impl Rgba {
         )
     }
 
+    /// `color-mix(in srgb, self p%, other)` for opaque colours.
+    pub fn mix(self, other: Rgba, percent: f32) -> Rgba {
+        let w = (percent / 100.0).clamp(0.0, 1.0);
+        let ch = |a: u8, b: u8| (a as f32 * w + b as f32 * (1.0 - w)).round() as u8;
+        Rgba(
+            ch(self.0, other.0),
+            ch(self.1, other.1),
+            ch(self.2, other.2),
+            ch(self.3, other.3),
+        )
+    }
+
     /// Composites `self` over an opaque `base`.
     pub fn over(self, base: Rgba) -> Rgba {
         let a = self.3 as f32 / 255.0;

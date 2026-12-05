@@ -854,23 +854,43 @@ impl WorkspaceView {
         if !titlebar::show_tab_strip(self.model.tabs().len(), draws_controls) {
             return None;
         }
-        let tab_paths: Vec<String> = self
+        let (tab_paths, roots): (Vec<String>, Vec<Option<String>>) = self
             .model
             .tabs()
             .iter()
-            .map(|t| {
-                self.panes
-                    .get(&t.active)
-                    .map(|p| p.read(cx).state.path().to_string())
-                    .unwrap_or_default()
+            .map(|t| match self.panes.get(&t.active) {
+                Some(p) => {
+                    let pane = p.read(cx);
+                    (
+                        pane.state.path().to_string(),
+                        pane.repo_root().map(str::to_string),
+                    )
+                }
+                None => (String::new(), None),
+            })
+            .unzip();
+        // Tabs inside a repository show its root and the folder (#471);
+        // the rest disambiguate against each other (`tab-display`).
+        let plain: Vec<String> = tab_paths
+            .iter()
+            .zip(&roots)
+            .filter(|(_, r)| r.is_none())
+            .map(|(p, _)| p.clone())
+            .collect();
+        let mut plain_titles = paths::disambiguate_titles(&plain).into_iter();
+        let labels: Vec<TabLabel> = tab_paths
+            .iter()
+            .zip(&roots)
+            .map(|(p, root)| match root {
+                Some(root) => TabLabel::Git(titlebar::git_tab_label(p, root)),
+                None => TabLabel::Plain {
+                    title: wire::display(&plain_titles.next().unwrap_or_default()),
+                    folder: paths::basename(p).to_string(),
+                },
             })
             .collect();
-        let titles: Vec<String> = paths::disambiguate_titles(&tab_paths)
-            .iter()
-            .map(|t| wire::display(t))
-            .collect();
         let active = self.model.active_index();
-        let count = titles.len();
+        let count = labels.len();
         let pane_fill = tk.c(|t| t.card.over(t.background));
         let strip = tk.c(|t| t.tab_strip_shade());
         let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
@@ -885,7 +905,7 @@ impl WorkspaceView {
             .items_end()
             .pl(tk.px(12.))
             .gap(px(1.))
-            .children(titles.into_iter().enumerate().map(|(i, title)| {
+            .children(labels.into_iter().enumerate().map(|(i, label)| {
                 let selected = i == active;
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab (`default.css`).
@@ -935,27 +955,12 @@ impl WorkspaceView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
                     )
-                    .child(div().opacity(if selected { 1.0 } else { 0.85 }).child(
-                        icons::artwork_image(
-                            icons::Artwork::Folder {
-                                large: false,
-                                fill: icons::rgb_hex(tk.t.accent),
-                                decoration: crate::domain::file_icons::FolderDecoration::None,
-                                knockout: icons::rgb_hex(tk.t.background),
-                            },
-                            f32::from(tk.px(16.)),
-                        ),
-                    ))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(tk.px(150.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(title.clone().test_text(title)),
+                            .opacity(if selected { 1.0 } else { 0.85 })
+                            .child(tab_icon(&label, tk)),
                     )
+                    .child(tab_title(label, tk))
                     .child(
                         div()
                             .id(("tab-close", i))
@@ -1546,6 +1551,75 @@ impl WorkspaceView {
 impl Focusable for WorkspaceView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// A tab's label: inside a repository, its root and the folder; otherwise
+/// the (disambiguated) folder name.
+enum TabLabel {
+    Git(titlebar::GitTabLabel),
+    Plain { title: String, folder: String },
+}
+
+/// `TabIcon.svelte`: the branch glyph inside a repository, a special
+/// folder's pack icon (#1499), else the accent folder.
+fn tab_icon(label: &TabLabel, tk: &Tokens) -> AnyElement {
+    let size = f32::from(tk.px(16.));
+    match label {
+        TabLabel::Git(_) => {
+            icons::artwork_image(icons::glyph("git-branch", tk.t.accent), size).into_any_element()
+        }
+        TabLabel::Plain { folder, .. }
+            if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
+        {
+            icons::entry_icon(tk, folder, true, false, false, 16.).into_any_element()
+        }
+        TabLabel::Plain { .. } => {
+            icons::artwork_image(icons::glyph("tab-folder", tk.t.accent), size).into_any_element()
+        }
+    }
+}
+
+/// `.tab-title`: the repository name (dimmed, first to ellipsize), "›",
+/// then the folder; or the plain title.
+fn tab_title(label: TabLabel, tk: &Tokens) -> Div {
+    let title = div()
+        .flex_1()
+        .min_w_0()
+        .max_w(tk.px(150.))
+        .flex()
+        .items_baseline()
+        .gap(tk.px(3.))
+        .overflow_hidden()
+        .whitespace_nowrap();
+    match label {
+        TabLabel::Plain { title: text, .. } => title.child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text.clone().test_text(text)),
+        ),
+        TabLabel::Git(git) => title
+            .when_some(git.repo, |d, repo| {
+                d.child(
+                    div()
+                        .flex_shrink(999.)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .opacity(0.6)
+                        .child(repo.clone().test_text(repo)),
+                )
+                .child(div().flex_none().opacity(0.5).child("\u{203a}"))
+            })
+            .child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(git.name.clone().test_text(git.name)),
+            ),
     }
 }
 

@@ -276,7 +276,15 @@ pub fn hex(rgb: (u8, u8, u8)) -> String {
 /// (`FolderDecoration.svelte`); a repository folder carries the branch
 /// glyph knocked out in `knockout` (the window background), with nodes at
 /// `REPOSITORY_GLYPH_NODES` and the emblem geometry of `repositoryEmblem`.
-pub fn folder_svg(large: bool, fill: &str, decoration: FolderDecoration, knockout: &str) -> String {
+/// `badge` is a special-folder badge fragment
+/// ([`crate::domain::special_folders::badge_svg`]), drawn over the body.
+pub fn folder_svg(
+    large: bool,
+    fill: &str,
+    decoration: FolderDecoration,
+    knockout: &str,
+    badge: Option<&str>,
+) -> String {
     let mut svg = String::new();
     if large {
         svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">"#);
@@ -286,6 +294,9 @@ pub fn folder_svg(large: bool, fill: &str, decoration: FolderDecoration, knockou
         svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none">"#);
         svg.push_str(&format!(r#"<path d="M2.5 7.5C2.5 6.94772 2.94772 6.5 3.5 6.5H14.5C15.0523 6.5 15.5 6.94772 15.5 7.5V12.5C15.5 13.6046 14.6046 14.5 13.5 14.5H4.5C3.39543 14.5 2.5 13.6046 2.5 12.5V7.5Z" fill="{fill}"/>"#));
         svg.push_str(&format!(r#"<path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 4.29289C8.30886 4.10536 8.56321 4 8.82843 4H13C13.8284 4 14.5 4.67157 14.5 5.5V6.5H2V5.5Z" fill="{fill}" opacity="0.6"/>"#));
+    }
+    if let Some(badge) = badge {
+        svg.push_str(badge);
     }
     match decoration {
         FolderDecoration::None => {}
@@ -393,7 +404,7 @@ mod tests {
                 FolderDecoration::Linked,
                 FolderDecoration::Repository,
             ] {
-                let svg = folder_svg(large, "#e8a800", deco, "#f5f5f7");
+                let svg = folder_svg(large, "#e8a800", deco, "#f5f5f7", None);
                 let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
                 assert_eq!(tree.size().width(), if large { 48.0 } else { 18.0 });
             }

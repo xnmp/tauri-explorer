@@ -941,12 +941,16 @@ fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
             gb.size.width
         );
     }
+    // The WebView's `.modal-card` caps the sheet at 480px, which leaves one
+    // 250px column: groups stack in a single scrolling column.
+    let card = bounds(cx, &fx, "cheatsheet").expect("card");
+    assert!((card.size.width - px(480.)).abs() < px(1.), "{card:?}");
     let columns: Vec<Bounds<Pixels>> = (0..4)
         .filter_map(|i| bounds(cx, &fx, &format!("cheat-column-{i}")))
         .collect();
-    assert!(columns.len() >= 2, "a wide window shows several columns");
+    assert_eq!(columns.len(), 1, "one column");
     assert!(
-        columns.windows(2).all(|w| w[0].right() <= w[1].origin.x),
-        "columns sit side by side"
+        (columns[0].size.width - (card.size.width - px(50.))).abs() < px(1.),
+        "the column spans the card inside 24px padding and the 1px stroke: {columns:?}"
     );
 }

@@ -586,6 +586,91 @@ fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    let row = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
+    keys(cx, &fx, "shift-f10");
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    assert!(
+        near(menu.top(), row.bottom(), 1.0)
+            && menu.left() > row.left()
+            && menu.left() < row.right(),
+        "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
+    );
+    // The first item is lit: Down skips the separator after Open, so three
+    // steps reach Copy Path.
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    press(cx, &fx, "enter");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_none()),
+        "running an item closes the menu"
+    );
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        text.as_deref(),
+        Some(s(&fx.root.join("notes.txt")).as_str())
+    );
+    // Escape closes without running anything and hands keys back to the list.
+    keys(cx, &fx, "shift-f10");
+    press(cx, &fx, "escape");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("popup-menu")
+        .is_none()));
+    keys(cx, &fx, "up");
+    assert_eq!(
+        selected(cx, &fx),
+        ["beta"],
+        "the list has the keyboard again"
+    );
+}
+
+#[gpui_kit::test]
+fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    let row = find_bounds(cx, &fx, id.clone());
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    assert!(menu.size.width >= px(220.), "220px minimum: {menu:?}");
+    assert!(
+        near(menu.left(), row.center().x, 1.0) && near(menu.top(), row.center().y, 1.0),
+        "a pointer menu opens at the pointer: {menu:?}, row {row:?}"
+    );
+    let items: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        [0usize, 2, 3, 4, 6, 7]
+            .into_iter()
+            .map(|i| w.within("popup-menu").find(i).bounds())
+            .collect()
+    });
+    for item in &items {
+        assert!(
+            near(item.size.height, px(37.5), 1.0),
+            "9px padding around 13px/1.5 text: {item:?}"
+        );
+        assert!(
+            near(item.left(), menu.left() + px(7.), 0.5)
+                && near(item.right(), menu.right() - px(7.), 0.5),
+            "items span the menu inside its 6px padding and 1px stroke: {item:?} in {menu:?}"
+        );
+    }
+    let texts = texts_in(cx, &fx, "popup-menu");
+    for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Delete")] {
+        let at = texts.iter().position(|t| t == label).expect(label);
+        assert_eq!(
+            texts.get(at + 1).map(String::as_str),
+            Some(hint),
+            "{texts:?}"
+        );
+    }
+}
+
 // ── Workspace: tabs, panes, overlays ──────────────────────────────────────
 
 fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {

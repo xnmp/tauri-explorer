@@ -538,3 +538,32 @@ fn a_merge_conflict_shows_the_banner_and_blocks_the_commit(cx: &mut TestAppConte
     assert!(!exists(cx, &fx, &scm_row("merge", "clean.txt")));
     assert!(exists(cx, &fx, &scm_row("staged", "clean.txt")));
 }
+
+#[gpui_kit::test]
+fn a_tab_inside_a_repository_shows_the_repo_then_the_folder(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return; // a lone tab is in the native title bar there
+    }
+    let fx = fixture(cx);
+    let repo = explorer_gpui::domain::paths::basename(&s(&fx.root)).to_string();
+    assert_eq!(
+        texts_in(cx, &fx, "tab-strip"),
+        std::slice::from_ref(&repo),
+        "at the root the tab shows the repository's name"
+    );
+    let sub = fx.root.join("sub");
+    navigate(cx, &fx, &sub);
+    assert_eq!(
+        texts_in(cx, &fx, "tab-strip"),
+        [repo, "sub".to_string()],
+        "inside it, the repository then the folder"
+    );
+    let plain = tempfile::tempdir().unwrap();
+    let plain_root = fs::canonicalize(plain.path()).unwrap();
+    navigate(cx, &fx, &plain_root);
+    assert_eq!(
+        texts_in(cx, &fx, "tab-strip"),
+        [explorer_gpui::domain::paths::basename(&s(&plain_root)).to_string()],
+        "outside a repository, the plain folder name"
+    );
+}

@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use crate::domain::file_icons::{self, FolderDecoration};
+use crate::domain::special_folders::{self, SpecialFolderKind};
 use crate::domain::theme::Rgba;
 use crate::ui::theme::Tokens;
 
@@ -37,6 +38,8 @@ pub enum Artwork {
         fill: String,
         decoration: FolderDecoration,
         knockout: String,
+        /// A special-folder badge kind and its ink (`#rrggbb`).
+        badge: Option<(SpecialFolderKind, String)>,
     },
 }
 
@@ -59,11 +62,22 @@ impl Artwork {
             FolderDecoration::Repository => tokens.t.accent,
             _ => tokens.t.folder,
         };
+        // A link or repository keeps its emblem instead of a badge
+        // (`resolveSpecialFolderVariant`). The ink is the kind's hue pulled
+        // 30% toward the text colour, so it reads on light and dark.
+        let badge = match decoration {
+            FolderDecoration::None => special_folders::special_folder_kind(name).map(|kind| {
+                let text = tokens.t.text_primary.over(tokens.t.background);
+                (kind, rgb_hex(Rgba::hex(kind.hue()).mix(text, 70.0)))
+            }),
+            _ => None,
+        };
         Artwork::Folder {
             large: size > 24.0,
             fill: rgb_hex(fill),
             decoration,
             knockout: rgb_hex(tokens.t.background),
+            badge,
         }
     }
 
@@ -76,7 +90,8 @@ impl Artwork {
                 fill,
                 decoration,
                 knockout,
-            } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}"),
+                badge,
+            } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}:{badge:?}"),
         }
     }
 
@@ -91,7 +106,19 @@ impl Artwork {
                 fill,
                 decoration,
                 knockout,
-            } => Some(file_icons::folder_svg(*large, fill, *decoration, knockout)),
+                badge,
+            } => {
+                let badge = badge
+                    .as_ref()
+                    .map(|(kind, ink)| special_folders::badge_svg(*kind, *large, ink, knockout));
+                Some(file_icons::folder_svg(
+                    *large,
+                    fill,
+                    *decoration,
+                    knockout,
+                    badge.as_deref(),
+                ))
+            }
         }
     }
 }
@@ -142,6 +169,17 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         }
         "chevron-down" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4L6 7L9 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
+        // `TabIcon.svelte`: the branch glyph and the plain tab folder.
+        "git-branch" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="4" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M4 5.1V10.9M11.5 5.1V6.5C11.5 8.2 10 9 8 9H6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>"#
+        }
+        "tab-folder" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 3.5C2 2.67 2.67 2 3.5 2H6.17L8 3.83H12.5C13.33 3.83 14 4.5 14 5.33V12.5C14 13.33 13.33 14 12.5 14H3.5C2.67 14 2 13.33 2 12.5V3.5Z" fill="currentColor"/></svg>"#
+        }
+        // The context menu's check mark (`ContextMenu.svelte`).
+        "check" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
         "win-minimize" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M0 5H10" stroke="currentColor" stroke-width="1"/></svg>"#

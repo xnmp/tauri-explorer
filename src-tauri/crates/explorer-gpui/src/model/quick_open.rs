@@ -13,8 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::domain::fuzzy::{filename_match_score, fuzzy_score, fuzzy_score_path};
 use crate::domain::wire;
+use crate::model::store::RecentEntry;
 
 pub const RESULT_LIMIT: usize = 20;
+/// Trailing debounce before the recursive walk (`QUICK_OPEN_SEARCH_DEBOUNCE_MS`,
+/// #600). Local history matches render on every keystroke.
+pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
 const HARD_SKIP_DIRS: &[&str] = &[
     ".git",
     ".svn",
@@ -208,6 +212,45 @@ pub fn score_known(query: &str, path: &str, is_dir: bool, frecency: f64) -> Opti
     })
 }
 
+/// Matches the history against `query` (`matchHistoryEntries`): recent
+/// files and folders first, then frecency folders, each path once even when
+/// its recent entry missed. `frecency(path)` gives the live score. These
+/// paths can lie anywhere, not only under the walked folder (A:162).
+pub fn match_history(
+    query: &str,
+    recents: &[RecentEntry],
+    frecency_paths: &[String],
+    frecency: impl Fn(&str) -> f64,
+) -> Vec<Hit> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let lower = query.to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    let candidates = recents
+        .iter()
+        .map(|e| (e.path.as_str(), e.is_dir))
+        .chain(frecency_paths.iter().map(|p| (p.as_str(), true)));
+    candidates
+        .filter(|(path, _)| seen.insert(*path))
+        .filter_map(|(path, is_dir)| score_known(&lower, path, is_dir, frecency(path)))
+        .collect()
+}
+
+/// Walk hits first, then the extras they do not already hold, best first by
+/// effective score and capped at [`RESULT_LIMIT`] (`mergeResultsByScore`).
+pub fn merge(primary: Vec<Hit>, extras: Vec<Hit>) -> Vec<Hit> {
+    let mut seen: std::collections::HashSet<String> =
+        primary.iter().map(|h| h.path.clone()).collect();
+    let mut all = primary;
+    all.extend(extras.into_iter().filter(|h| seen.insert(h.path.clone())));
+    let effective = |h: &Hit| if h.is_dir { h.score * 1.25 } else { h.score };
+    all.sort_by(|a, b| effective(b).total_cmp(&effective(a)));
+    all.truncate(RESULT_LIMIT);
+    all
+}
+
 /// Row subtitle: just the name for direct children of `cwd`, else the full path.
 pub fn display_path(full: &str, cwd: &str) -> String {
     let prefix = format!("{}/", cwd.trim_end_matches('/'));
@@ -298,6 +341,61 @@ mod tests {
             &AtomicBool::new(false)
         )
         .is_empty());
+    }
+
+    fn recent(path: &str, is_dir: bool) -> RecentEntry {
+        RecentEntry {
+            path: path.into(),
+            is_dir,
+        }
+    }
+
+    #[test]
+    fn history_matches_reach_outside_the_walked_folder() {
+        let recents = [
+            recent("/home/u/Pictures/Wallpaper", true),
+            recent("/srv/notes.txt", false),
+        ];
+        let frecency = [
+            "/home/u/Pictures/Wallpaper".to_string(),
+            "/opt/wally".to_string(),
+        ];
+        let hits = match_history("wall", &recents, &frecency, |_| 0.0);
+        let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/home/u/Pictures/Wallpaper", "/opt/wally"],
+            "each path once, files that miss left out"
+        );
+        assert!(match_history("  ", &recents, &frecency, |_| 0.0).is_empty());
+    }
+
+    #[test]
+    fn frecency_lifts_a_history_match() {
+        let frecency = ["/a/project-x".to_string(), "/b/project-y".to_string()];
+        let hits = match_history("project", &[], &frecency, |p| {
+            if p == "/b/project-y" {
+                2.0
+            } else {
+                0.0
+            }
+        });
+        let merged = merge(Vec::new(), hits);
+        assert_eq!(merged[0].path, "/b/project-y");
+    }
+
+    #[test]
+    fn merge_keeps_the_walk_hit_and_caps_the_list() {
+        let hit = |path: &str, score: f64| Hit {
+            path: path.into(),
+            name: path.into(),
+            is_dir: false,
+            score,
+        };
+        let merged = merge(vec![hit("/x", 10.0)], vec![hit("/x", 99.0), hit("/y", 5.0)]);
+        assert_eq!(merged, [hit("/x", 10.0), hit("/y", 5.0)]);
+        let many = (0..50).map(|i| hit(&format!("/{i}"), i as f64)).collect();
+        assert_eq!(merge(many, Vec::new()).len(), RESULT_LIMIT);
     }
 
     #[test]

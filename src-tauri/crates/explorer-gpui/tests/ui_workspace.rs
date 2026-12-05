@@ -829,8 +829,108 @@ fn quick_open_navigates_to_a_nested_folder(cx: &mut TestAppContext) {
     fs::create_dir_all(fx.root.join("alpha/deep/needle")).unwrap();
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "needle");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
     press(cx, &fx, "enter");
     assert_eq!(path(cx, &fx), s(&fx.root.join("alpha/deep/needle")));
+}
+
+fn quick_open_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    })
+}
+
+fn sidebar_recent(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        ui::sidebar::sections(AppState::get(cx), Vec::new(), AppState::now_ms())
+            .into_iter()
+            .filter(|s| s.title == "Recent")
+            .flat_map(|s| s.rows.into_iter().map(|r| r.label))
+            .collect()
+    })
+}
+
+/// The sidebar's Recent ranks folders where files were opened, not every
+/// folder browsed through (`4bf441b63`), and a folder that vanished leaves
+/// Recent and Quick Open's recent list (A:034, A:051, A:168).
+#[gpui_kit::test]
+fn recent_follows_file_opens_and_drops_vanished_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/doc.txt"), "x").unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(
+        sidebar_recent(cx),
+        Vec::<String>::new(),
+        "browsing ranks nothing"
+    );
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    select(cx, &fx, "d");
+    keys(cx, &fx, "enter");
+    assert_eq!(*fx.launched.lock().unwrap(), [fx.root.join("beta/doc.txt")]);
+    assert_eq!(
+        sidebar_recent(cx),
+        ["beta"],
+        "opening a file ranks its folder"
+    );
+    run(cx, &fx, CommandId::GoUp);
+    keys(cx, &fx, "ctrl-p");
+    assert!(quick_open_labels(cx, &fx).contains(&"beta".to_string()));
+    press(cx, &fx, "escape");
+
+    fs::remove_dir_all(fx.root.join("beta")).unwrap();
+    keys(cx, &fx, "ctrl-p");
+    let labels = quick_open_labels(cx, &fx);
+    assert!(
+        !labels.iter().any(|l| l == "beta" || l == "doc.txt"),
+        "vanished paths leave Quick Open: {labels:?}"
+    );
+    assert!(labels.contains(&"alpha".to_string()), "{labels:?}");
+    assert_eq!(sidebar_recent(cx), Vec::<String>::new(), "and Recent");
+}
+
+/// A typed query matches recent and frecent paths outside the pane's
+/// folder at once (A:162, `45a050a3e`); the recursive walk waits for the
+/// 150 ms trailing debounce (#600).
+#[gpui_kit::test]
+fn quick_open_matches_history_now_and_walks_after_the_debounce(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let wallpaper = fs::canonicalize(elsewhere.path())
+        .unwrap()
+        .join("Wallpaper");
+    fs::create_dir(&wallpaper).unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&wallpaper));
+    press(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "wallp");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["Wallpaper"],
+        "found outside the walked folder, before any walk"
+    );
+    press(cx, &fx, "escape");
+
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "zeta");
+    assert!(
+        !quick_open_labels(cx, &fx).contains(&"zeta.md".to_string()),
+        "no walk while typing"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(quick_open_labels(cx, &fx), ["zeta.md"]);
 }
 
 #[gpui_kit::test]
@@ -1193,7 +1293,10 @@ fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
             && near(first.right(), sidebar.right() - px(5.), 0.5),
         "rows span the sidebar: {first:?} in {sidebar:?}"
     );
-    // Visiting a folder lists it under Recent.
+    // Opening a file lists its folder under Recent.
+    fs::write(fx.root.join("alpha/a.txt"), "x").unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
     select(cx, &fx, "a");
     keys(cx, &fx, "enter");
     let labels = texts_in(cx, &fx, "sidebar");

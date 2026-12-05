@@ -143,67 +143,92 @@ impl Picker {
                 })
                 .collect();
             }
-            PickerKind::QuickOpen => {
-                self.cancel.store(true, Ordering::Relaxed);
-                let state = AppState::get(cx);
-                let now = AppState::now_ms();
-                if q.trim().is_empty() {
-                    // Empty query: recent folders by frecency.
-                    self.items = state
-                        .store
-                        .recent_folders(&state.home, now, state.settings.recent_items_count)
-                        .into_iter()
-                        .take(quick_open::RESULT_LIMIT)
-                        .map(|p| {
-                            Item::Path(quick_open::Hit {
-                                name: wire::display(paths::basename(&p)),
-                                path: p,
-                                is_dir: true,
-                                score: 0.0,
-                            })
-                        })
-                        .collect();
-                    self.searching = false;
-                    self.search_task = None;
-                } else {
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    self.cancel = cancel.clone();
-                    let frecency: Vec<(String, f64)> = state
-                        .store
-                        .frecency
-                        .iter()
-                        .map(|e| (e.path.clone(), state.store.frecency_of(&e.path, now)))
-                        .collect();
-                    let root = wire::native(&self.cwd);
-                    let query = q.to_string();
-                    self.searching = true;
-                    let bg = cx.background_executor().spawn(async move {
-                        quick_open::search(
-                            &root,
-                            &query,
-                            |p| {
-                                frecency
-                                    .iter()
-                                    .find(|(f, _)| f == p)
-                                    .map_or(0.0, |(_, s)| *s)
-                            },
-                            &cancel,
-                        )
-                    });
-                    self.search_task = Some(cx.spawn(async move |this, cx| {
-                        let hits = bg.await;
-                        this.update(cx, |this, cx| {
-                            this.items = hits.into_iter().map(Item::Path).collect();
-                            this.selected = 0;
-                            this.searching = false;
-                            cx.notify();
-                        })
-                        .ok();
-                    }));
-                }
-            }
+            PickerKind::QuickOpen => self.query_files(q, cx),
         }
         cx.notify();
+    }
+
+    /// Quick Open (#600, A:162): history matches render now; the recursive
+    /// walk from the pane's folder starts after a trailing debounce, and new
+    /// input cancels the running walk at once.
+    fn query_files(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.search_task = None;
+        let state = AppState::get(cx);
+        let now = AppState::now_ms();
+        let store = &state.store;
+        let score = |p: &str| store.frecency_of(p, now);
+        if q.trim().is_empty() {
+            // Empty query: the recent list. The trash folder shows only
+            // once files were worked on in it (`recentQuickOpenResults`).
+            let trash = crate::ui::sidebar::trash_path(&state.home);
+            self.items = store
+                .recent
+                .iter()
+                .filter(|e| e.path != trash || score(&e.path) > 0.0)
+                .take(quick_open::RESULT_LIMIT)
+                .map(|e| {
+                    Item::Path(quick_open::Hit {
+                        name: wire::display(paths::basename(&e.path)),
+                        path: e.path.clone(),
+                        is_dir: e.is_dir,
+                        score: 0.0,
+                    })
+                })
+                .collect();
+            self.searching = false;
+            return;
+        }
+        let frecency_paths: Vec<String> = store.frecency.iter().map(|e| e.path.clone()).collect();
+        let local = quick_open::match_history(q, &store.recent, &frecency_paths, score);
+        let frecency: Vec<(String, f64)> = frecency_paths
+            .iter()
+            .map(|p| (p.clone(), score(p)))
+            .collect();
+        self.items = quick_open::merge(Vec::new(), local.clone())
+            .into_iter()
+            .map(Item::Path)
+            .collect();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        let root = wire::native(&self.cwd);
+        let query = q.to_string();
+        self.searching = true;
+        let executor = cx.background_executor().clone();
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            executor.timer(quick_open::SEARCH_DEBOUNCE).await;
+            let hits = executor
+                .spawn(async move {
+                    quick_open::search(
+                        &root,
+                        &query,
+                        |p| {
+                            frecency
+                                .iter()
+                                .find(|(f, _)| f == p)
+                                .map_or(0.0, |(_, s)| *s)
+                        },
+                        &cancel,
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.items = quick_open::merge(hits, local)
+                    .into_iter()
+                    .map(Item::Path)
+                    .collect();
+                this.selected = 0;
+                this.searching = false;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Re-runs the current query (the history changed underneath it).
+    pub fn requery(&mut self, cx: &mut Context<Self>) {
+        let q = self.input.read(cx).value().to_string();
+        self.query(&q, cx);
     }
 
     /// The graph's targets changed while the palette is open (#1236): the

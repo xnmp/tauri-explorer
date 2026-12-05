@@ -167,6 +167,32 @@ impl AppState {
         crate::ui::actions::rebind(cx);
     }
 
+    /// Drops recent and frecency entries whose paths no longer exist
+    /// (`pruneNonExistent`, A:034/A:051/A:168). The existence checks run on
+    /// the background executor; a path that cannot be checked (permission,
+    /// I/O error) is kept. Run when Quick Open opens, at startup, when the
+    /// window regains focus and after this shell removes or renames entries.
+    pub fn prune_history(cx: &mut App) -> gpui_kit::Task<()> {
+        let paths = AppState::get(cx).store.history_paths();
+        let check = cx.background_executor().spawn(async move {
+            paths
+                .into_iter()
+                .filter(|p| matches!(crate::domain::wire::native(p).try_exists(), Ok(false)))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |cx| {
+            let missing = check.await;
+            if missing.is_empty() {
+                return;
+            }
+            cx.update(|cx| {
+                AppState::update_store(cx, |s| {
+                    s.prune(&missing);
+                })
+            });
+        })
+    }
+
     pub fn now_ms() -> i64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

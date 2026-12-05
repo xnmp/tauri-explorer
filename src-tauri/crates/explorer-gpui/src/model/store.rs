@@ -16,6 +16,8 @@ use crate::domain::paths;
 
 pub const MAX_FRECENCY_ENTRIES: usize = 200;
 pub const MAX_ACCESSES_PER_ENTRY: usize = 10;
+/// `recent-files.svelte.ts` `MAX_ENTRIES`.
+pub const MAX_RECENT_ENTRIES: usize = 50;
 const MS_PER_HOUR: f64 = 3_600_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +37,15 @@ pub fn frecency_score(accesses: &[i64], now_ms: i64) -> f64 {
         .sum()
 }
 
+/// One opened file or visited folder (`recentFilesStore`): what Quick Open
+/// lists for an empty query and matches a typed one against.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntry {
+    pub path: String,
+    pub is_dir: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Store {
@@ -46,6 +57,8 @@ pub struct Store {
     /// System bookmark rows the user removed ("Downloads", …).
     pub hidden_system_folders: Vec<String>,
     pub frecency: Vec<FrecencyEntry>,
+    /// Opened files and visited folders, newest first.
+    pub recent: Vec<RecentEntry>,
     /// Keybinding overrides in the WebView's `explorer-keybindings` shape:
     /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
     #[serde(deserialize_with = "lenient_overrides")]
@@ -92,6 +105,7 @@ impl Store {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         store.frecency.truncate(MAX_FRECENCY_ENTRIES);
+        store.recent.truncate(MAX_RECENT_ENTRIES);
         store
     }
 
@@ -162,6 +176,49 @@ impl Store {
         }
     }
 
+    /// A file was opened (or otherwise worked on): its folder gains
+    /// frecency (`recordFileAction`). Plain navigation records nothing here,
+    /// so browsing through folders does not rank them (`4bf441b63`).
+    pub fn record_file_action(&mut self, file: &str, now_ms: i64) {
+        if let Some(dir) = paths::parent(file) {
+            self.record_access(&dir, now_ms);
+        }
+    }
+
+    /// Puts `path` at the front of the recent list (`recentFilesStore.add`).
+    pub fn add_recent(&mut self, path: &str, is_dir: bool) {
+        self.recent.retain(|e| e.path != path);
+        self.recent.insert(
+            0,
+            RecentEntry {
+                path: path.to_string(),
+                is_dir,
+            },
+        );
+        self.recent.truncate(MAX_RECENT_ENTRIES);
+    }
+
+    /// Every path the history remembers, for an existence check off the UI
+    /// thread before [`Store::prune`].
+    pub fn history_paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.frecency.iter().map(|e| e.path.clone()).collect();
+        out.extend(self.recent.iter().map(|e| e.path.clone()));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Drops history entries found missing (`pruneNonExistent`). Returns
+    /// whether anything went. An entry recorded again since the check
+    /// survives only if its path is not in `missing`, which is what the
+    /// WebView does too: the check is advisory and repeats.
+    pub fn prune(&mut self, missing: &[String]) -> bool {
+        let before = self.frecency.len() + self.recent.len();
+        self.frecency.retain(|e| !missing.contains(&e.path));
+        self.recent.retain(|e| !missing.contains(&e.path));
+        before != self.frecency.len() + self.recent.len()
+    }
+
     pub fn frecency_of(&self, path: &str, now_ms: i64) -> f64 {
         self.frecency
             .iter()
@@ -176,8 +233,15 @@ impl Store {
     }
 
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
-    /// rows, home, filesystem roots and dismissed entries.
-    pub fn recent_folders(&self, home: &str, now_ms: i64, recent_count: usize) -> Vec<String> {
+    /// rows, home, filesystem roots, the trash folder (#1893) and dismissed
+    /// entries (`isRecentLocationListed`).
+    pub fn recent_folders(
+        &self,
+        home: &str,
+        trash: Option<&str>,
+        now_ms: i64,
+        recent_count: usize,
+    ) -> Vec<String> {
         let system: Vec<String> = SYSTEM_FOLDERS
             .iter()
             .map(|(l, _)| paths::join(home, l))
@@ -187,6 +251,7 @@ impl Store {
             .iter()
             .filter(|e| !e.dismissed)
             .filter(|e| e.path != home && paths::parent(&e.path).is_some())
+            .filter(|e| trash.is_none_or(|t| !paths::is_within(&e.path, t)))
             .filter(|e| !self.is_bookmarked(&e.path) && !system.contains(&e.path))
             .map(|e| (frecency_score(&e.accesses, now_ms), e.path.as_str()))
             .collect();
@@ -232,13 +297,62 @@ mod tests {
         s.record_access("/home/u/b", 0);
         s.add_bookmark("/home/u/c");
         s.dismiss_recent("/home/u/a");
-        assert_eq!(s.recent_folders("/home/u", HOUR, 6), ["/home/u/b"]);
+        assert_eq!(s.recent_folders("/home/u", None, HOUR, 6), ["/home/u/b"]);
         s.record_access("/home/u/a", HOUR);
         assert_eq!(
-            s.recent_folders("/home/u", HOUR, 6),
+            s.recent_folders("/home/u", None, HOUR, 6),
             ["/home/u/a", "/home/u/b"],
             "re-access un-dismisses and outranks"
         );
+    }
+
+    #[test]
+    fn a_file_action_ranks_its_folder() {
+        let mut s = Store::default();
+        s.record_file_action("/home/u/work/notes.txt", 0);
+        assert_eq!(s.recent_folders("/home/u", None, 0, 6), ["/home/u/work"]);
+    }
+
+    #[test]
+    fn the_trash_folder_never_lists_as_recent() {
+        let mut s = Store::default();
+        s.record_access("/home/u/.local/share/Trash/files", 0);
+        s.record_access("/home/u/.local/share/Trash/files/old", 0);
+        s.record_access("/home/u/work", 0);
+        let trash = Some("/home/u/.local/share/Trash/files");
+        assert_eq!(s.recent_folders("/home/u", trash, 0, 6), ["/home/u/work"]);
+    }
+
+    #[test]
+    fn recents_are_newest_first_deduplicated_and_capped() {
+        let mut s = Store::default();
+        s.add_recent("/a", true);
+        s.add_recent("/b.txt", false);
+        s.add_recent("/a", true);
+        let paths: Vec<&str> = s.recent.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["/a", "/b.txt"]);
+        for i in 0..(MAX_RECENT_ENTRIES + 5) {
+            s.add_recent(&format!("/d{i}"), true);
+        }
+        assert_eq!(s.recent.len(), MAX_RECENT_ENTRIES);
+    }
+
+    #[test]
+    fn prune_drops_missing_paths_from_both_histories() {
+        let mut s = Store::default();
+        s.record_access("/gone", 0);
+        s.record_access("/kept", 0);
+        s.add_recent("/gone", true);
+        s.add_recent("/kept/file.txt", false);
+        assert_eq!(
+            s.history_paths(),
+            ["/gone", "/kept", "/kept/file.txt"],
+            "each path once"
+        );
+        assert!(s.prune(&["/gone".to_string()]));
+        assert_eq!(s.recent_folders("/home/u", None, 0, 6), ["/kept"]);
+        assert_eq!(s.recent.len(), 1);
+        assert!(!s.prune(&["/gone".to_string()]), "nothing left to drop");
     }
 
     #[test]

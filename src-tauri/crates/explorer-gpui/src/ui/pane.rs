@@ -415,7 +415,10 @@ impl PaneView {
 
     pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         let now = AppState::now_ms();
-        AppState::update_store(cx, |s| s.record_access(&path, now));
+        AppState::update_store(cx, |s| {
+            s.record_file_action(&path, now);
+            s.add_recent(&path, false);
+        });
         let launch = AppState::get(cx).launcher.clone();
         let task = cx.background_executor().spawn({
             let path = path.clone();
@@ -628,6 +631,10 @@ impl PaneView {
         } else if !moved_sources.is_empty() {
             self.refresh(cx);
         }
+        if !moved_sources.is_empty() {
+            // Moved folders leave the history (A:034).
+            AppState::prune_history(cx).detach();
+        }
         if let Some(e) = errors.first() {
             cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
         } else if !created.is_empty() {
@@ -708,6 +715,8 @@ impl PaneView {
                         format!("Delete failed: {e}"),
                     )),
                 }
+                // Deleted folders leave the history (A:034).
+                AppState::prune_history(cx).detach();
                 this.refresh(cx);
             })
             .ok();
@@ -892,6 +901,10 @@ impl PaneView {
                         // the disk worked; the result then only refreshes.
                         let current = this.state.edit.as_ref() == Some(&edit);
                         let here = this.state.path() == listed_dir;
+                        if outcome.is_ok() && matches!(edit, InlineEdit::Rename { .. }) {
+                            // A renamed folder leaves the history (A:034).
+                            AppState::prune_history(cx).detach();
+                        }
                         match outcome {
                             Ok(path) if current => this.finish_edit(Some(path), window, cx),
                             Ok(_) if here => this.refresh(cx),

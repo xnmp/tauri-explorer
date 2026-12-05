@@ -40,13 +40,18 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// The XDG trash `files` directory, when it exists.
-pub fn trash_dir(home: &str) -> Option<String> {
+/// Where the XDG trash `files` directory lives (it may not exist).
+pub fn trash_path(home: &str) -> String {
     let data = std::env::var("XDG_DATA_HOME")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("{home}/.local/share"));
-    let dir = format!("{data}/Trash/files");
+    format!("{data}/Trash/files")
+}
+
+/// The XDG trash `files` directory, when it exists.
+pub fn trash_dir(home: &str) -> Option<String> {
+    let dir = trash_path(home);
     wire::native(&dir).is_dir().then_some(dir)
 }
 
@@ -139,7 +144,12 @@ pub fn sections(state: &AppState, drives: Vec<(String, String)>, now_ms: i64) ->
         });
     }
     let recent: Vec<Row> = store
-        .recent_folders(home, now_ms, state.settings.recent_items_count)
+        .recent_folders(
+            home,
+            Some(&trash_path(home)),
+            now_ms,
+            state.settings.recent_items_count,
+        )
         .into_iter()
         .map(|p| Row {
             label: wire::display(paths::basename(&p)),

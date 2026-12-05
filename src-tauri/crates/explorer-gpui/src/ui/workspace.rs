@@ -114,7 +114,7 @@ pub struct WorkspaceView {
     overlay: Option<(Overlay, Subscription)>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
-    _settings_subs: [Subscription; 2],
+    _settings_subs: [Subscription; 3],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
 }
@@ -134,7 +134,15 @@ impl WorkspaceView {
                 theme::apply_settings(&settings, window, cx);
                 window.refresh();
             }),
+            // Paths deleted while the window was in the background leave
+            // the history when the user comes back (`visibilitychange`).
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    AppState::prune_history(cx).detach();
+                }
+            }),
         ];
+        AppState::prune_history(cx).detach();
         let applied = AppState::get(cx).settings.clone();
         theme::apply_settings(&applied, window, cx);
         let mut view = Self {
@@ -347,8 +355,9 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::Navigated(path) => {
-                let now = AppState::now_ms();
-                AppState::update_store(cx, |s| s.record_access(path, now));
+                // Quick Open's recent list; the sidebar's Recent ranks only
+                // folders where files were opened (`4bf441b63`).
+                AppState::update_store(cx, |s| s.add_recent(path, true));
                 if self.model.active_pane() == id {
                     window.set_window_title(&wire::display(&paths::window_title(
                         path,
@@ -847,6 +856,16 @@ impl WorkspaceView {
         let (_, targets) = self.git_palette(cx);
         let available = self.availability(cx);
         let picker = cx.new(|cx| Picker::with_git(kind, cwd, available, targets, window, cx));
+        if kind == PickerKind::QuickOpen {
+            // Vanished paths leave the history, and the open list follows.
+            let prune = AppState::prune_history(cx);
+            let weak = picker.downgrade();
+            cx.spawn(async move |_, cx| {
+                prune.await;
+                weak.update(cx, |picker, cx| picker.requery(cx)).ok();
+            })
+            .detach();
+        }
         let sub = cx.subscribe_in(&picker, window, |this, _, ev: &PickerEvent, window, cx| {
             this.picker = None;
             match ev {

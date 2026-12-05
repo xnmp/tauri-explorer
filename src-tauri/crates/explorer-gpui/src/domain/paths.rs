@@ -32,6 +32,15 @@ pub fn parent(path: &str) -> Option<String> {
     }
 }
 
+/// Whether `path` is `dir` or lies inside it (whole segments only).
+pub fn is_within(path: &str, dir: &str) -> bool {
+    let dir = dir.trim_end_matches('/');
+    path == dir
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
         format!("{dir}{name}")

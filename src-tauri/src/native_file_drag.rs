@@ -887,6 +887,8 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 pub struct Completion {
     result: drag::DragResult,
     cursor_pos: drag::CursorPosition,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dom_fallback: bool,
 }
 
 // Keep platform completion ordering importable for deterministic event-loop
@@ -977,109 +979,144 @@ async fn adopt_html5_file_drag(
     let webview = app
         .get_webview_window(window.label())
         .ok_or("Source webview unavailable")?;
+    {
+        let sessions = app.state::<Sessions>();
+        let registry = sessions
+            .registry
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !registry.can_adopt_html5(&source) {
+            return Err("HTML5 source already ended".into());
+        }
+    }
+    // Stage validated paths before dispatching to the GTK main thread so an
+    // early `drag-data-get(text/uri-list)` can export real `file://` URIs
+    // without racing `with_webview` (#2020).
+    let staged_session = source.session_id.clone();
+    linux_html5::stage_paths(&staged_session, item.clone());
     let token = app
         .state::<Sessions>()
         .sequence
         .fetch_add(1, Ordering::Relaxed);
     let (send, receive) = tokio::sync::oneshot::channel();
-    webview
-        .with_webview(move |native| {
-            let result = (|| -> Result<(), String> {
-                let sessions = app.state::<Sessions>();
-                {
-                    let mut registry = sessions
-                        .registry
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner());
-                    if !registry.can_adopt_html5(&source) {
-                        return Err("HTML5 source already ended".into());
-                    }
-                    registry.begin_prepared(
-                        token,
-                        window.label().into(),
-                        Some(source.clone()),
-                        &item,
-                        false,
-                    );
+    if let Err(error) = webview.with_webview(move |native| {
+        let result = (|| -> Result<(), String> {
+            let sessions = app.state::<Sessions>();
+            {
+                let mut registry = sessions
+                    .registry
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if !registry.can_adopt_html5(&source) {
+                    linux_html5::unstage_paths(&source.session_id);
+                    return Err("HTML5 source already ended".into());
                 }
-                if source.needs_copy_intent() {
-                    let monitor = window
-                        .gtk_window()
-                        .map_err(|error| error.to_string())
-                        .and_then(|window| wayland_intent::begin(&window, &source.session_id));
-                    if let Err(error) = monitor {
-                        // Keep ownership and fail closed at Drop; rejection would
-                        // route this source through an unverified modifier fallback.
-                        wayland_intent::unavailable(&source.session_id, error);
-                    }
-                }
-                let session = source.session_id.clone();
-                let owner = window.label().to_owned();
-                let completion_app = app.clone();
-                let bind_app = app.clone();
-                let completion_session = source.session_id.clone();
-                let paths = source
-                    .paths
-                    .clone()
-                    .unwrap_or_else(|| vec![source.path.clone()]);
-                let observed = linux_html5::observe(
-                    &owner,
-                    &session,
-                    paths,
-                    &native.inner(),
-                    move |context| {
-                        bind_app
-                            .state::<Sessions>()
-                            .registry
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .bind_html5_context(token, context);
-                    },
-                    move |result| {
-                        wayland_intent::finish(&completion_session);
-                        let retire_app = completion_app.clone();
-                        let notify_app = completion_app.clone();
-                        complete_native_drag(
-                            move || {
-                                retire_app
-                                    .state::<Sessions>()
-                                    .registry
-                                    .lock()
-                                    .unwrap_or_else(|poison| poison.into_inner())
-                                    .complete(token);
-                            },
-                            move || {
-                                let _ = on_event.send(Completion {
-                                    result,
-                                    cursor_pos: drag::CursorPosition { x: 0, y: 0 },
-                                });
-                            },
-                            move |notification| {
-                                let queued = std::thread::spawn(move || {
-                                    notify_app.run_on_main_thread(notification)
-                                })
-                                .join();
-                                if !matches!(queued, Ok(Ok(()))) {
-                                    log::warn!("Could not queue HTML5 drag completion");
-                                }
-                            },
-                        );
-                    },
+                registry.begin_prepared(
+                    token,
+                    window.label().into(),
+                    Some(source.clone()),
+                    &item,
+                    false,
                 );
-                if let Err(error) = observed {
-                    wayland_intent::finish(&source.session_id);
-                    sessions
+            }
+            if source.needs_copy_intent() {
+                let monitor = window
+                    .gtk_window()
+                    .map_err(|error| error.to_string())
+                    .and_then(|window| wayland_intent::begin(&window, &source.session_id));
+                if let Err(error) = monitor {
+                    // Keep ownership and fail closed at Drop; rejection would
+                    // route this source through an unverified modifier fallback.
+                    wayland_intent::unavailable(&source.session_id, error);
+                }
+            }
+            let session = source.session_id.clone();
+            let owner = window.label().to_owned();
+            let completion_app = app.clone();
+            let bind_app = app.clone();
+            let completion_session = source.session_id.clone();
+            let observed = linux_html5::observe(
+                &owner,
+                &session,
+                item,
+                &native.inner(),
+                move |context| {
+                    bind_app
+                        .state::<Sessions>()
                         .registry
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner())
-                        .end_html5(&owner, &source, false);
-                    return Err(error);
+                        .bind_html5_context(token, context);
+                },
+                move |outcome| {
+                    wayland_intent::finish(&completion_session);
+                    let retire_app = completion_app.clone();
+                    let notify_app = completion_app.clone();
+                    let (result, dom_fallback) = match outcome {
+                        linux_html5::Outcome::Completed(result) => (result, false),
+                        linux_html5::Outcome::FallbackToDom => {
+                            log::warn!(
+                                "WebKitGTK drag source omitted text/uri-list; falling back to DOM drop"
+                            );
+                            (drag::DragResult::Cancel, true)
+                        }
+                    };
+                    complete_native_drag(
+                        move || {
+                            let sessions = retire_app.state::<Sessions>();
+                            let mut registry = sessions
+                                .registry
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if dom_fallback {
+                                registry.failed_start(token);
+                            } else {
+                                registry.complete(token);
+                            }
+                        },
+                        move || {
+                            let _ = on_event.send(Completion {
+                                result,
+                                cursor_pos: drag::CursorPosition { x: 0, y: 0 },
+                                dom_fallback,
+                            });
+                        },
+                        move |notification| {
+                            let queued = std::thread::spawn(move || {
+                                notify_app.run_on_main_thread(notification)
+                            })
+                            .join();
+                            if !matches!(queued, Ok(Ok(()))) {
+                                log::warn!("Could not queue HTML5 drag completion");
+                            }
+                        },
+                    );
+                },
+            );
+            if let Err(error) = observed {
+                linux_html5::unstage_paths(&source.session_id);
+                wayland_intent::finish(&source.session_id);
+                let mut registry = sessions
+                    .registry
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                match error {
+                    linux_html5::ObserveError::AlreadyEnded => {
+                        registry.end_html5(&owner, &source, false);
+                    }
+                    linux_html5::ObserveError::MissingUriList => {
+                        registry.failed_start(token);
+                    }
                 }
-                Ok(())
-            })();
-            let _ = send.send(result);
-        })
-        .map_err(|error| AppError::Other(error.to_string()))?;
+                return Err(error.message().into());
+            }
+            Ok(())
+        })();
+        let _ = send.send(result);
+    }) {
+        linux_html5::unstage_paths(&staged_session);
+        return Err(AppError::Other(error.to_string()));
+    }
     receive
         .await
         .map_err(|error| AppError::Other(error.to_string()))?
@@ -1189,7 +1226,11 @@ pub async fn start_file_drag(
                                     .complete(token);
                             },
                             move || {
-                                let _ = on_event.send(Completion { result, cursor_pos });
+                                let _ = on_event.send(Completion {
+                                    result,
+                                    cursor_pos,
+                                    dom_fallback: false,
+                                });
                             },
                             move |notification| {
                                 // Main→main dispatch runs inline. Queue just

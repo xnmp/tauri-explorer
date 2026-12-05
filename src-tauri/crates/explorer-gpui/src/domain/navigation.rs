@@ -148,6 +148,60 @@ pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Optio
     Some(FocusMove { index, change })
 }
 
+/// Folder Peek List (column flow, `list-column-flow.ts`): entries fill each
+/// column top to bottom. Up/Down move within the column without spilling,
+/// Left/Right move to the same row of the neighbouring column (clamped to the
+/// last entry), plain Home/End go to the first/last entry, Page keys move by
+/// `page_columns` whole columns.
+pub fn resolve_column_flow_move(
+    key: NavKey,
+    mods: NavModifiers,
+    count: usize,
+    rows_per_column: usize,
+    page_columns: usize,
+    cursor: Option<usize>,
+) -> Option<FocusMove> {
+    if mods.alt || count == 0 || cursor.is_some_and(|c| c >= count) {
+        return None;
+    }
+    let rows = rows_per_column.max(1);
+    let index = match (key, cursor) {
+        (NavKey::Home, _) => 0,
+        (NavKey::End, _) => count - 1,
+        (_, None) => 0,
+        (NavKey::Up, Some(c)) => {
+            if c % rows == 0 {
+                return None;
+            }
+            c - 1
+        }
+        (NavKey::Down, Some(c)) => {
+            if c % rows == rows - 1 || c + 1 >= count {
+                return None;
+            }
+            c + 1
+        }
+        (NavKey::Left, Some(c)) => c.checked_sub(rows)?,
+        (NavKey::Right, Some(c)) => {
+            if c / rows == (count - 1) / rows {
+                return None;
+            }
+            (c + rows).min(count - 1)
+        }
+        (NavKey::PageUp, Some(c)) => c.saturating_sub(rows * page_columns.max(1)),
+        (NavKey::PageDown, Some(c)) => (c + rows * page_columns.max(1)).min(count - 1),
+    };
+    let arrow = matches!(key, NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right);
+    let change = if mods.shift {
+        SelectionChange::Extend
+    } else if mods.ctrl && arrow {
+        SelectionChange::Preserve
+    } else {
+        SelectionChange::Replace
+    };
+    Some(FocusMove { index, change })
+}
+
 fn edge(key: NavKey, count: usize) -> usize {
     if key == NavKey::Home {
         0
@@ -222,6 +276,24 @@ mod tests {
         let tiles = NavLayout { view: ViewMode::Tiles, columns: 4, ..l };
         assert!(matches!(resolve_nav(NavKey::Left, NONE, tiles), Some(NavOutcome::Focus(_))));
         assert_eq!(resolve_nav(NavKey::Left, NONE, layout(ViewMode::Details, 1, 0, None)).is_none(), true);
+    }
+
+    #[test]
+    fn column_flow_moves_within_and_across_columns() {
+        let f = |k, c| resolve_column_flow_move(k, NONE, 10, 4, 1, c).map(|m| m.index);
+        // columns: [0..4] [4..8] [8..10]
+        assert_eq!(f(NavKey::Down, Some(2)), Some(3));
+        assert_eq!(f(NavKey::Down, Some(3)), None, "no spill into the next column");
+        assert_eq!(f(NavKey::Up, Some(4)), None);
+        assert_eq!(f(NavKey::Right, Some(1)), Some(5));
+        assert_eq!(f(NavKey::Right, Some(7)), Some(9), "clamped to the last entry");
+        assert_eq!(f(NavKey::Right, Some(9)), None);
+        assert_eq!(f(NavKey::Left, Some(2)), None);
+        assert_eq!(f(NavKey::Home, Some(6)), Some(0));
+        assert_eq!(f(NavKey::End, None), Some(9));
+        assert_eq!(f(NavKey::PageDown, Some(0)), Some(4));
+        assert_eq!(f(NavKey::Down, Some(9)), None);
+        assert_eq!(resolve_column_flow_move(NavKey::Down, NONE, 0, 4, 1, None), None);
     }
 
     #[test]

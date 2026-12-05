@@ -1,0 +1,1300 @@
+//! One explorer pane: loads and watches its directory off the UI thread and
+//! renders the Details, List and Tiles views over [`PaneState`].
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
+use futures::StreamExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::commands::CommandId;
+use crate::domain::format::{compact_relative_time, format_size};
+use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
+use crate::domain::naming::{self, RenameCheck};
+use crate::domain::selection::ClickModifiers;
+use crate::domain::{file_types, paths};
+use crate::model::fs_ops;
+use crate::model::pane::{InlineEdit, LoadError, LoadRequest, PaneState};
+use crate::model::workspace::PaneId;
+use crate::ui::actions::{Run, FILE_LIST};
+use crate::ui::app_state::AppState;
+use crate::ui::icons::entry_icon;
+use crate::ui::menus::{file_menu, CopyPath, MenuModel, ToggleBookmark};
+use crate::ui::theme::Tokens;
+
+/// Details row height (`layout.svelte.ts` default).
+pub const DETAILS_ROW: f32 = 32.0;
+/// List column-flow slot (`list-column-flow.ts`).
+pub const LIST_SLOT: f32 = 30.0;
+pub const LIST_COLUMN: f32 = 260.0;
+pub const LIST_GAP: f32 = 16.0;
+/// Tiles "small" (`tile-layout.ts`).
+pub const TILE_ICON: f32 = 48.0;
+pub const TILE_MIN_WIDTH: f32 = 84.0;
+pub const TILE_GAP: f32 = 2.0;
+pub const TILE_NAME_BLOCK: f32 = 37.0;
+pub const TILE_PAD_Y: f32 = 6.0;
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// Details columns (`detail-columns.ts`); Length/Resolution are a ledger gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Date,
+    Type,
+    Size,
+}
+
+impl Column {
+    pub const ALL: [Column; 4] = [Column::Name, Column::Date, Column::Type, Column::Size];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Column::Name => "Name",
+            Column::Date => "Date modified",
+            Column::Type => "Type",
+            Column::Size => "Size",
+        }
+    }
+
+    pub fn sort_field(self) -> Option<SortField> {
+        match self {
+            Column::Name => Some(SortField::Name),
+            Column::Date => Some(SortField::Modified),
+            Column::Size => Some(SortField::Size),
+            // The Type header is not a sort button in the WebView shell.
+            Column::Type => None,
+        }
+    }
+
+    fn default_width(self) -> f32 {
+        match self {
+            Column::Name => 300.0,
+            Column::Date => 180.0,
+            Column::Type => 140.0,
+            Column::Size => 100.0,
+        }
+    }
+
+    fn min_width(self) -> f32 {
+        match self {
+            Column::Name => 150.0,
+            _ => 80.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PaneEvent {
+    /// The pane took focus (click, keyboard).
+    Activated,
+    /// Location changed; the workspace records frecency and updates titles.
+    Navigated(String),
+    /// A user-visible outcome for the toast layer.
+    Toast(ToastKind, String),
+    /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
+    TransferToOther(Vec<PathBuf>, fs_ops::TransferMode),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// Payload while dragging a Details column edge.
+#[derive(Clone)]
+pub struct ColumnResize(pub usize);
+
+struct EmptyDrag;
+impl Render for EmptyDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// In-app drag of entries (moves into folders/panes; promoted to an OS file
+/// drag when the pointer leaves the window).
+#[derive(Clone, Debug)]
+pub struct EntryDrag(pub Vec<PathBuf>);
+
+struct DragGhost(String);
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .bg(tk.c(|t| t.accent))
+            .text_color(tk.c(|t| t.text_on_accent))
+            .text_size(tk.px(12.))
+            .child(self.0.clone())
+    }
+}
+
+pub struct PaneView {
+    pub id: PaneId,
+    pub state: PaneState,
+    focus: FocusHandle,
+    rows_scroll: UniformListScrollHandle,
+    flow_scroll: ScrollHandle,
+    viewport: Rc<Cell<Size<Pixels>>>,
+    column_widths: [f32; 4],
+    resize_origin: Option<(usize, f32, f32)>,
+    edit_input: Option<(Entity<InputState>, Subscription)>,
+    pending_select: Vec<String>,
+    load_task: Option<Task<()>>,
+    _watch: Option<(notify::RecommendedWatcher, Task<()>)>,
+    pointer_on_row: bool,
+    yazi: bool,
+}
+
+impl EventEmitter<PaneEvent> for PaneView {}
+
+impl Focusable for PaneView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+fn load_error(e: CoreError) -> LoadError {
+    match e {
+        CoreError::NotFound(_) => LoadError::NotFound,
+        other => LoadError::Other(other.to_string()),
+    }
+}
+
+impl PaneView {
+    pub fn new(id: PaneId, state: PaneState, cx: &mut Context<Self>) -> Self {
+        let settings = &AppState::get(cx).store.settings;
+        let yazi = settings.yazi_navigation;
+        let mut view = Self {
+            id,
+            state,
+            focus: cx.focus_handle(),
+            rows_scroll: UniformListScrollHandle::new(),
+            flow_scroll: ScrollHandle::new(),
+            viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
+            column_widths: Column::ALL.map(Column::default_width),
+            resize_origin: None,
+            edit_input: None,
+            pending_select: Vec::new(),
+            load_task: None,
+            _watch: None,
+            pointer_on_row: false,
+            yazi,
+        };
+        let request = view.state.reload();
+        view.start_load(request, cx);
+        view
+    }
+
+    pub fn focus_handle_ref(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+    }
+
+    // ── Loading & watching ─────────────────────────────────────────────────
+
+    fn start_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
+        let LoadRequest { ticket, path } = request;
+        let scan_path = path.clone();
+        let scan = cx.background_executor().spawn(async move {
+            OsVfs.scan_dir(&scan_path, &ScanOptions::default()).map(|(arena, _)| arena).map_err(load_error)
+        });
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = scan.await;
+            this.update(cx, |this, cx| {
+                let entered = this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
+                if this.state.apply_load(ticket, result) {
+                    if !this.pending_select.is_empty() {
+                        let wanted = std::mem::take(&mut this.pending_select);
+                        let listed: Vec<String> = wanted.into_iter().filter(|p| this.state.position_of(p).is_some()).collect();
+                        if !listed.is_empty() {
+                            this.state.selection.select_paths(listed);
+                            this.reveal_cursor();
+                        }
+                    }
+                    if entered {
+                        this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        this.watch(&path, cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn watch(&mut self, path: &str, cx: &mut Context<Self>) {
+        use notify::Watcher as _;
+        self._watch = None;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if res.is_ok_and(|e| !e.kind.is_access()) {
+                let _ = tx.unbounded_send(());
+            }
+        }) else {
+            return;
+        };
+        if watcher.watch(Path::new(path), notify::RecursiveMode::NonRecursive).is_err() {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                // Coalesce a burst of events into one rescan.
+                cx.background_executor().timer(WATCH_DEBOUNCE).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self._watch = Some((watcher, task));
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let request = self.state.reload();
+        self.start_load(request, cx);
+    }
+
+    pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.cancel_edit();
+        let request = self.state.navigate(path);
+        cx.emit(PaneEvent::Navigated(path.to_string()));
+        self.start_load(request, cx);
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.cancel_edit();
+        if let Some(r) = self.state.back() {
+            cx.emit(PaneEvent::Navigated(r.path.clone()));
+            self.start_load(r, cx);
+        }
+    }
+
+    pub fn forward(&mut self, cx: &mut Context<Self>) {
+        self.cancel_edit();
+        if let Some(r) = self.state.forward() {
+            cx.emit(PaneEvent::Navigated(r.path.clone()));
+            self.start_load(r, cx);
+        }
+    }
+
+    pub fn up(&mut self, cx: &mut Context<Self>) {
+        let from = self.state.path().to_string();
+        self.cancel_edit();
+        if let Some(r) = self.state.up() {
+            // Going up selects the folder we came from.
+            self.pending_select = vec![from];
+            cx.emit(PaneEvent::Navigated(r.path.clone()));
+            self.start_load(r, cx);
+        }
+    }
+
+    // ── Opening ───────────────────────────────────────────────────────────
+
+    fn open_position(&mut self, pos: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.state.row(pos) else { return };
+        let (path, is_dir) = (row.path_wire(), row.is_dir());
+        if is_dir {
+            self.navigate(&path, cx);
+        } else {
+            self.open_file(path, cx);
+        }
+    }
+
+    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let now = AppState::now_ms();
+        AppState::update_store(cx, |s| s.record_access(&path, now));
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { opener::open(&path).map_err(|e| e.to_string()) }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                this.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, format!("Failed to open: {e}")))).ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let first = self.state.selection.ordered(&self.state.rows()).into_iter().next();
+        if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
+            self.open_position(pos, cx);
+        }
+    }
+
+    // ── Commands routed from the workspace ────────────────────────────────
+
+    pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        use CommandId::*;
+        match id {
+            GoBack => self.back(cx),
+            GoForward => self.forward(cx),
+            GoUp => self.up(cx),
+            Refresh => self.refresh(cx),
+            OpenSelected => self.open_selected(cx),
+            SelectAll => {
+                let rows = self.state.rows();
+                let mut sel = self.state.selection.clone();
+                sel.select_all(&rows);
+                self.state.selection = sel;
+            }
+            ClearSelection => {
+                if self.state.filter_open {
+                    self.state.close_filter();
+                } else {
+                    self.state.selection.clear();
+                }
+            }
+            Rename => self.begin_rename(window, cx),
+            NewFolder => self.begin_create(true, window, cx),
+            NewFile => self.begin_create(false, window, cx),
+            Copy | Cut => self.copy_to_clipboard(id == Cut, cx),
+            Paste => self.paste(window, cx),
+            Delete => self.request_delete(false, window, cx),
+            PermanentDelete => self.request_delete(true, window, cx),
+            CopyToOtherPane | MoveToOtherPane => {
+                let paths = self.selected_paths();
+                if !paths.is_empty() {
+                    let mode = if id == CopyToOtherPane { fs_ops::TransferMode::Copy } else { fs_ops::TransferMode::Move };
+                    cx.emit(PaneEvent::TransferToOther(paths, mode));
+                }
+            }
+            ViewDetails => self.set_view(ViewMode::Details, cx),
+            ViewList => self.set_view(ViewMode::List, cx),
+            ViewTiles => self.set_view(ViewMode::Tiles, cx),
+            SortByName => self.state.click_sort(SortField::Name),
+            SortByModified => self.state.click_sort(SortField::Modified),
+            SortBySize => self.state.click_sort(SortField::Size),
+            SortByType => self.state.click_sort(SortField::Type),
+            GoHome => {
+                let home = AppState::get(cx).home.clone();
+                self.navigate(&home, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+        self.state.view = view;
+        AppState::update_store(cx, |s| s.settings.set_view_mode(view));
+        self.reveal_cursor();
+    }
+
+    pub fn set_show_hidden(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.state.set_show_hidden(show);
+        cx.notify();
+    }
+
+    pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
+        self.state.set_filter(filter);
+        self.reveal_cursor();
+        cx.notify();
+    }
+
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        self.state.selection.ordered(&self.state.rows()).into_iter().map(PathBuf::from).collect()
+    }
+
+    fn reveal_cursor(&mut self) {
+        if let Some(c) = self.state.cursor() {
+            match self.state.view {
+                ViewMode::Details => self.rows_scroll.scroll_to_item(c, ScrollStrategy::Nearest),
+                ViewMode::Tiles => self.rows_scroll.scroll_to_item(c / self.tile_columns().max(1), ScrollStrategy::Nearest),
+                ViewMode::List => self.reveal_flow_column(c),
+            }
+        }
+    }
+
+    // ── Clipboard & transfers ──────────────────────────────────────────────
+
+    fn copy_to_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let label = if paths.len() == 1 {
+            paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        } else {
+            format!("{} items", paths.len())
+        };
+        let text = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let mode = if cut { fs_ops::TransferMode::Move } else { fs_ops::TransferMode::Copy };
+        cx.global_mut::<AppState>().clipboard = Some(crate::ui::app_state::FileClipboard { paths, mode });
+        cx.emit(PaneEvent::Toast(ToastKind::Info, format!("{}: {label}", if cut { "Cut" } else { "Copied" })));
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clip) = AppState::get(cx).clipboard.clone() else { return };
+        let dest = PathBuf::from(self.state.path());
+        self.transfer(clip.paths, dest, clip.mode, window, cx);
+    }
+
+    /// Copies or moves `sources` into `dest`, asking per conflict.
+    pub fn transfer(&mut self, sources: Vec<PathBuf>, dest: PathBuf, mode: fs_ops::TransferMode, window: &mut Window, cx: &mut Context<Self>) {
+        let items = match fs_ops::plan_paste(&sources, &dest, mode) {
+            Ok(items) => items,
+            Err(e) => return cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
+        };
+        crate::ui::dialogs::run_transfer(cx.entity().downgrade(), items, mode, dest, window, cx);
+    }
+
+    /// Called by the transfer runner when it finishes.
+    pub fn finish_transfer(&mut self, created: Vec<PathBuf>, dest: &Path, mode: fs_ops::TransferMode, errors: Vec<String>, cx: &mut Context<Self>) {
+        if mode == fs_ops::TransferMode::Move && errors.is_empty() {
+            let clip = &mut cx.global_mut::<AppState>().clipboard;
+            if clip.as_ref().is_some_and(|c| c.mode == fs_ops::TransferMode::Move) {
+                *clip = None;
+            }
+        }
+        if dest == Path::new(self.state.path()) {
+            self.pending_select = created.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            self.refresh(cx);
+        }
+        if let Some(e) = errors.first() {
+            cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
+        } else if !created.is_empty() {
+            let verb = if mode == fs_ops::TransferMode::Copy { "Copied" } else { "Moved" };
+            let n = created.len();
+            let dest_name = paths::basename(&dest.to_string_lossy()).to_string();
+            cx.emit(PaneEvent::Toast(ToastKind::Info, format!("{verb} {n} item{} to {dest_name}", if n == 1 { "" } else { "s" })));
+        }
+    }
+
+    fn request_delete(&mut self, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.state.selected_entries();
+        if entries.is_empty() {
+            return;
+        }
+        let confirm = permanent || AppState::get(cx).store.settings.confirm_delete;
+        if confirm {
+            crate::ui::dialogs::confirm_delete(cx.entity().downgrade(), entries, permanent, window, cx);
+        } else {
+            self.delete(entries, permanent, cx);
+        }
+    }
+
+    pub fn delete(&mut self, entries: Vec<(String, bool)>, permanent: bool, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = entries.iter().map(|(p, _)| PathBuf::from(p)).collect();
+        let label = if entries.len() == 1 {
+            paths::basename(&entries[0].0).to_string()
+        } else {
+            format!("{} items", entries.len())
+        };
+        let job = cx.background_executor().spawn(async move {
+            if permanent { fs_ops::delete_permanently(&paths) } else { fs_ops::trash(&paths) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        let verb = if permanent { "Deleted" } else { "Moved to trash" };
+                        cx.emit(PaneEvent::Toast(ToastKind::Success, format!("{verb}: {label}")));
+                    }
+                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, format!("Delete failed: {e}"))),
+                }
+                this.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ── Inline rename / create ────────────────────────────────────────────
+
+    fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.state.selection.ordered(&self.state.rows()).into_iter().next();
+        let Some(path) = first else { return };
+        let Some(row) = self.state.position_of(&path).and_then(|p| self.state.row(p)) else { return };
+        let (name, is_dir) = (row.name_wire().into_owned(), row.is_dir());
+        let range = naming::rename_selection(&name, is_dir);
+        self.state.edit = Some(InlineEdit::Rename { path, original: name.clone(), is_dir, error: None });
+        self.open_editor(name, range, window, cx);
+        self.reveal_cursor();
+    }
+
+    fn begin_create(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let base = if is_dir { "New folder" } else { "New File" };
+        let state = &self.state;
+        let taken = |candidate: &str| {
+            (0..state.len()).any(|i| state.row(i).is_some_and(|r| r.is_dir() == is_dir && r.name_wire().eq_ignore_ascii_case(candidate)))
+        };
+        let name = naming::next_new_name(base, taken);
+        let len = name.len();
+        self.state.edit = Some(InlineEdit::Create { is_dir, error: None });
+        self.open_editor(name, 0..len, window, cx);
+        self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    fn open_editor(&mut self, value: String, select: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        input.update(cx, |st, cx| {
+            st.focus(window, cx);
+            st.set_selected_range(select, cx);
+        });
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
+            // Blur commits a changed, non-empty draft; otherwise cancels.
+            InputEvent::Blur => this.commit_edit_on_blur(window, cx),
+            _ => {}
+        });
+        self.edit_input = Some((input, sub));
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self) {
+        self.state.edit = None;
+        self.edit_input = None;
+    }
+
+    pub fn cancel_edit_and_refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_edit();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn draft(&self, cx: &App) -> String {
+        self.edit_input.as_ref().map(|(i, _)| i.read(cx).value().to_string()).unwrap_or_default()
+    }
+
+    fn commit_edit_on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.draft(cx);
+        let changed = match &self.state.edit {
+            Some(InlineEdit::Rename { original, .. }) => draft.trim() != original && !draft.trim().is_empty(),
+            Some(InlineEdit::Create { .. }) => !draft.trim().is_empty(),
+            None => return,
+        };
+        if changed {
+            self.commit_edit(window, cx);
+        } else {
+            self.cancel_edit();
+            cx.notify();
+        }
+    }
+
+    fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.draft(cx);
+        let dir = PathBuf::from(self.state.path());
+        let outcome = match self.state.edit.clone() {
+            None => return,
+            Some(InlineEdit::Rename { path, original, .. }) => match naming::check_rename(&original, &draft) {
+                RenameCheck::Unchanged => Ok(None),
+                RenameCheck::Invalid(msg) => Err(msg),
+                RenameCheck::Commit(name) => fs_ops::rename(Path::new(&path), &name).map(Some),
+            },
+            Some(InlineEdit::Create { is_dir, .. }) => {
+                let name = draft.trim();
+                if name.is_empty() {
+                    Ok(None)
+                } else if is_dir {
+                    fs_ops::create_dir(&dir, name).map(Some)
+                } else {
+                    fs_ops::create_file(&dir, name).map(Some)
+                }
+            }
+        };
+        match outcome {
+            Ok(created) => {
+                self.cancel_edit();
+                if let Some(path) = created {
+                    let path = path.to_string_lossy().into_owned();
+                    self.state.selection.select_only(path.clone());
+                    self.pending_select = vec![path];
+                    self.refresh(cx);
+                }
+                self.focus.focus(window, cx);
+            }
+            Err(message) => {
+                if let Some(edit) = &mut self.state.edit {
+                    edit.set_error(Some(message));
+                }
+                if let Some((input, _)) = &self.edit_input {
+                    input.update(cx, |st, cx| st.focus(window, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    // ── Pointer ───────────────────────────────────────────────────────────
+
+    fn row_mouse_down(&mut self, pos: usize, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer_on_row = true;
+        self.focus.focus(window, cx);
+        cx.emit(PaneEvent::Activated);
+        let rows = self.state.rows();
+        let mut sel = self.state.selection.clone();
+        let path = self.state.path_at(pos);
+        match e.button {
+            MouseButton::Right => {
+                if !sel.is_selected(&path) {
+                    sel.select_only(path);
+                }
+            }
+            _ => {
+                let mods = ClickModifiers { toggle: e.modifiers.control || e.modifiers.platform, range: e.modifiers.shift };
+                if e.click_count >= 2 && !mods.toggle && !mods.range {
+                    self.state.selection = sel;
+                    self.open_position(pos, cx);
+                    cx.notify();
+                    return;
+                }
+                // Pressing an already-selected entry keeps the selection so it can be dragged.
+                if !(sel.is_selected(&path) && !mods.toggle && !mods.range && sel.count() > 1) {
+                    sel.click(&rows, pos, mods);
+                }
+            }
+        }
+        self.state.selection = sel;
+        cx.notify();
+    }
+
+    fn background_mouse_down(&mut self, _e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let on_row = std::mem::take(&mut self.pointer_on_row);
+        self.focus.focus(window, cx);
+        cx.emit(PaneEvent::Activated);
+        if !on_row {
+            self.state.selection.clear();
+            cx.notify();
+        }
+    }
+
+    // ── Keyboard ──────────────────────────────────────────────────────────
+
+    fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &e.keystroke;
+        let mods = NavModifiers { ctrl: ks.modifiers.control || ks.modifiers.platform, shift: ks.modifiers.shift, alt: ks.modifiers.alt };
+        let key = match ks.key.as_str() {
+            "up" => Some(NavKey::Up),
+            "down" => Some(NavKey::Down),
+            "left" => Some(NavKey::Left),
+            "right" => Some(NavKey::Right),
+            "home" => Some(NavKey::Home),
+            "end" => Some(NavKey::End),
+            "pageup" => Some(NavKey::PageUp),
+            "pagedown" => Some(NavKey::PageDown),
+            _ => None,
+        };
+        if let Some(key) = key {
+            if self.handle_nav(key, mods, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if mods.ctrl || mods.alt {
+            return;
+        }
+        if ks.key == "space" && mods.ctrl {
+            return;
+        }
+        if let Some(ch) = ks.key_char.as_deref().and_then(|s| {
+            let mut it = s.chars();
+            match (it.next(), it.next()) {
+                (Some(c), None) if !c.is_control() => Some(c),
+                _ => None,
+            }
+        }) {
+            if self.state.type_ahead(ch, Instant::now()).is_some() {
+                self.reveal_cursor();
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }
+        let _ = window;
+    }
+
+    fn handle_nav(&mut self, key: NavKey, mods: NavModifiers, cx: &mut Context<Self>) -> bool {
+        let count = self.state.len();
+        let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty() {
+            self.state.cursor()
+        } else {
+            None
+        };
+        let outcome = match self.state.view {
+            ViewMode::List => {
+                let rows = self.flow_rows();
+                let page = (self.viewport.get().width.to_f64() as f32 / Tokens::get(cx).px(LIST_COLUMN + LIST_GAP).to_f64() as f32).floor().max(1.0) as usize;
+                navigation::resolve_column_flow_move(key, mods, count, rows, page, cursor).map(NavOutcome::Focus)
+            }
+            view => {
+                let columns = if view == ViewMode::Tiles { self.tile_columns() } else { 1 };
+                let cursor_is_dir = cursor.and_then(|c| self.state.row(c)).is_some_and(|r| r.is_dir());
+                navigation::resolve_nav(key, mods, NavLayout { view, columns, count, cursor, yazi: self.yazi, cursor_is_dir })
+            }
+        };
+        match outcome {
+            None => false,
+            Some(NavOutcome::Parent) => {
+                self.up(cx);
+                true
+            }
+            Some(NavOutcome::Open(pos)) => {
+                self.open_position(pos, cx);
+                true
+            }
+            Some(NavOutcome::Focus(m)) => {
+                let rows = self.state.rows();
+                let mut sel = self.state.selection.clone();
+                sel.move_to(&rows, m.index, m.change);
+                self.state.selection = sel;
+                self.reveal_cursor();
+                cx.notify();
+                true
+            }
+        }
+    }
+
+    // ── Layout metrics ────────────────────────────────────────────────────
+
+    fn tile_columns(&self) -> usize {
+        let scale = 1.0;
+        let width = self.viewport.get().width.to_f64() as f32 / scale;
+        (((width - 16.0 + TILE_GAP) / (TILE_MIN_WIDTH + TILE_GAP)).floor() as usize).max(1)
+    }
+
+    fn flow_rows(&self) -> usize {
+        let height = self.viewport.get().height.to_f64() as f32 - 12.0;
+        ((height / LIST_SLOT).floor() as usize).max(4)
+    }
+
+    fn reveal_flow_column(&mut self, pos: usize) {
+        let col = pos / self.flow_rows();
+        let x = col as f32 * (LIST_COLUMN + LIST_GAP);
+        let width = self.viewport.get().width.to_f64() as f32;
+        let current = -(self.flow_scroll.offset().x.to_f64() as f32);
+        let target = if x < current {
+            x
+        } else if x + LIST_COLUMN > current + width {
+            x + LIST_COLUMN - width + LIST_GAP
+        } else {
+            return;
+        };
+        self.flow_scroll.set_offset(point(px(-target.max(0.0)), px(0.)));
+    }
+
+    // ── Rendering ─────────────────────────────────────────────────────────
+
+    fn entry_texts(&self, pos: usize, now_ms: i64) -> Option<RowTexts> {
+        let row = self.state.row(pos)?;
+        let name = row.name_wire().into_owned();
+        let is_dir = row.is_dir();
+        let modified = row.mtime_secs();
+        Some(RowTexts {
+            path: row.path_wire(),
+            date: modified.map(|s| compact_relative_time(now_ms - s * 1000)).unwrap_or_default(),
+            date_title: modified.map(explorer_core::format_local_iso).unwrap_or_default(),
+            kind: file_types::type_label(&name, is_dir),
+            size: if is_dir { "\u{2014}".into() } else { format_size(row.size()) },
+            hidden: explorer_core::is_hidden_name(row.name_bytes()),
+            empty_dir: is_dir && row.is_empty() == Some(true),
+            is_dir,
+            is_git: row.is_git_repo(),
+            is_symlink: row.is_symlink(),
+            symlink_target: row.symlink_target().map(str::to_string),
+            name,
+        })
+    }
+
+    fn name_cell(&self, texts: &RowTexts, editing: bool, tk: &Tokens, icon: f32) -> AnyElement {
+        let secondary = texts.hidden || texts.empty_dir;
+        let mut cell = div()
+            .flex()
+            .items_center()
+            .gap(tk.px(10.))
+            .min_w_0()
+            .overflow_hidden()
+            .child(div().flex_none().opacity(if secondary { 0.55 } else { 1.0 }).child(entry_icon(tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, icon)));
+        if editing {
+            if let Some((input, _)) = &self.edit_input {
+                let error = self.state.edit.as_ref().and_then(|e| e.error()).map(str::to_string);
+                cell = cell.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Input::new(input).small().cleanable(false))
+                        .children(error.map(|e| div().text_size(tk.px(11.)).text_color(tk.c(|t| t.critical)).child(e))),
+                );
+                return cell.into_any_element();
+            }
+        }
+        cell = cell.child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_color(if secondary { tk.c(|t| t.text_secondary) } else { tk.c(|t| t.text_primary) })
+                .child(texts.name.clone()),
+        );
+        if texts.is_symlink && !texts.is_dir {
+            let tip: SharedString = texts.symlink_target.as_ref().map_or("Symbolic link".into(), |t| format!("Link to {t}").into());
+            cell = cell.child(
+                div()
+                    .id(SharedString::from(format!("link-{}", texts.path)))
+                    .flex_none()
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .child(Icon::new(IconName::Link).with_size(tk.px(10.)).text_color(tk.c(|t| t.text_secondary))),
+            );
+        }
+        cell.into_any_element()
+    }
+
+    fn row_shell(&self, pos: usize, selected: bool, tk: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
+        let path = self.state.path_at(pos);
+        let drag_paths = if selected { self.selected_paths() } else { vec![PathBuf::from(&path)] };
+        let ghost = if drag_paths.len() == 1 { paths::basename(&path).to_string() } else { format!("{} items", drag_paths.len()) };
+        let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
+        let mut el = div()
+            .id(SharedString::from(format!("entry-{path}")))
+            .debug_selector(move || format!("entry:{path}"))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, w, cx| this.row_mouse_down(pos, e, w, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, w, cx| this.row_mouse_down(pos, e, w, cx)))
+            .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| cx.new(|_| DragGhost(ghost.clone())))
+            .external_drag_payload::<EntryDrag>(|d, _, _| {
+                let files = d.0.iter().map(|p| (p.clone(), p.is_dir()));
+                Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
+            });
+        if is_dir {
+            let target = self.state.path_at(pos);
+            el = el
+                .drag_over::<EntryDrag>(|s, _, _, cx| s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0))))
+                .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
+                    let dest = PathBuf::from(&target);
+                    let sources: Vec<PathBuf> = d.0.iter().filter(|p| **p != dest).cloned().collect();
+                    if !sources.is_empty() {
+                        this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
+                    }
+                }));
+        }
+        let hover = tk.c(|t| t.hover);
+        let pressed = tk.c(|t| t.pressed);
+        el = if selected {
+            el.bg(tk.c(|t| t.selection())).border_l(px(3.)).border_color(tk.c(|t| t.accent)).hover(move |s| s.bg(pressed))
+        } else {
+            el.border_l(px(3.)).border_color(transparent_black()).hover(move |s| s.bg(hover))
+        };
+        el
+    }
+
+    fn render_details_rows(&mut self, range: std::ops::Range<usize>, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let tk = Tokens::get(cx);
+        let now_ms = AppState::now_ms();
+        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let widths = self.column_widths;
+        let cursor = self.state.selection.cursor().map(str::to_string);
+        range
+            .map(|ix| {
+                if creating && ix == 0 {
+                    return self.render_create_row(&tk, cx);
+                }
+                let pos = if creating { ix - 1 } else { ix };
+                let Some(texts) = self.entry_texts(pos, now_ms) else { return div().into_any_element() };
+                let selected = self.state.selection.is_selected(&texts.path);
+                let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+                let focused_cursor = cursor.as_deref() == Some(texts.path.as_str()) && self.focus.is_focused(_window);
+                let date_title: SharedString = texts.date_title.clone().into();
+                self.row_shell(pos, selected, &tk, cx)
+                    .h(tk.px(DETAILS_ROW))
+                    .flex()
+                    .items_center()
+                    .pl(tk.px(13.))
+                    .pr(tk.px(16.))
+                    .rounded_r(px(8.))
+                    .when(focused_cursor && !selected, |s| s.border_1().border_color(tk.c(|t| t.accent.mix_transparent(50.0))))
+                    .text_size(tk.px(13.))
+                    .child(div().w(tk.px(widths[0])).flex_none().overflow_hidden().child(self.name_cell(&texts, editing, &tk, 16.)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("date-{}", texts.path)))
+                            .w(tk.px(widths[1]))
+                            .flex_none()
+                            .pl(tk.px(8.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .tooltip(move |w, cx| Tooltip::new(date_title.clone()).build(w, cx))
+                            .child(texts.date.clone()),
+                    )
+                    .child(div().w(tk.px(widths[2])).flex_none().pl(tk.px(8.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(tk.c(|t| t.text_secondary)).child(texts.kind.clone()))
+                    .child(div().w(tk.px(widths[3])).flex_none().pl(tk.px(8.)).text_color(tk.c(|t| t.text_secondary)).child(texts.size.clone()))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn render_create_row(&self, tk: &Tokens, _cx: &mut Context<Self>) -> AnyElement {
+        let is_dir = matches!(self.state.edit, Some(InlineEdit::Create { is_dir: true, .. }));
+        let error = self.state.edit.as_ref().and_then(|e| e.error()).map(str::to_string);
+        div()
+            .id("create-row")
+            .debug_selector(|| "create-row".into())
+            .h(tk.px(DETAILS_ROW))
+            .flex()
+            .items_center()
+            .gap(tk.px(10.))
+            .pl(tk.px(16.))
+            .child(entry_icon(tk, if is_dir { "folder" } else { "file" }, is_dir, false, false, 16.))
+            .children(self.edit_input.as_ref().map(|(input, _)| div().w(tk.px(260.)).child(Input::new(input).small().cleanable(false))))
+            .children(error.map(|e| div().text_size(tk.px(11.)).text_color(tk.c(|t| t.critical)).child(e)))
+            .into_any_element()
+    }
+
+    fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let sort = self.state.sort();
+        div()
+            .id("details-header")
+            .flex()
+            .flex_none()
+            .h(tk.px(28.))
+            .items_center()
+            .pl(tk.px(16.))
+            .pr(tk.px(16.))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider))
+            .text_size(tk.px(12.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .children(Column::ALL.iter().enumerate().map(|(i, &col)| {
+                let active = col.sort_field() == Some(sort.field);
+                let arrow = if sort.direction == SortDirection::Asc { IconName::ArrowUp } else { IconName::ArrowDown };
+                let label = div().flex().items_center().gap_1().child(col.label()).when(active, |d| d.child(Icon::new(arrow).with_size(tk.px(10.))));
+                let mut cell = div()
+                    .id(SharedString::from(format!("col-{}", col.label())))
+                    .debug_selector(move || format!("header:{}", col.label()))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .w(tk.px(self.column_widths[i]))
+                    .flex_none()
+                    .when(i > 0, |d| d.pl(tk.px(8.)))
+                    .child(label);
+                if let Some(field) = col.sort_field() {
+                    let hover = tk.c(|t| t.hover);
+                    cell = cell.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.click_sort(field);
+                        cx.notify();
+                    }));
+                }
+                // Resize hit strip on the right edge (wider than its drawn line, #1925).
+                cell.child(
+                    div()
+                        .id(SharedString::from(format!("resize-{i}")))
+                        .absolute()
+                        .right(px(-4.))
+                        .top_0()
+                        .h_full()
+                        .w(px(8.))
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            this.resize_origin = Some((i, f32::from(e.position.x), this.column_widths[i]));
+                            cx.stop_propagation();
+                        }))
+                        .on_drag(ColumnResize(i), |_, _, _, cx| cx.new(|_| EmptyDrag)),
+                )
+            }))
+    }
+
+    fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let count = self.state.len() + usize::from(creating);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(self.render_header(tk, cx))
+            .child(
+                uniform_list("details-rows", count, cx.processor(|this, range, window, cx| this.render_details_rows(range, window, cx)))
+                    .track_scroll(&self.rows_scroll)
+                    .flex_1()
+                    .pt(tk.px(4.)),
+            )
+            .on_drag_move::<ColumnResize>(cx.listener(|this, e: &DragMoveEvent<ColumnResize>, _, cx| {
+                if let Some((i, start_x, start_w)) = this.resize_origin {
+                    let delta = f32::from(e.event.position.x) - start_x;
+                    let scale = Tokens::get(cx).scale;
+                    this.column_widths[i] = (start_w + delta / scale).clamp(Column::ALL[i].min_width(), 4096.0);
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn render_tiles(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let columns = self.tile_columns();
+        let rows = self.state.len().div_ceil(columns);
+        uniform_list("tile-rows", rows, cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
+            let tk = Tokens::get(cx);
+            let now = AppState::now_ms();
+            range
+                .map(|r| {
+                    let start = r * columns;
+                    let end = (start + columns).min(this.state.len());
+                    div()
+                        .flex()
+                        .gap(tk.px(TILE_GAP))
+                        .px(tk.px(8.))
+                        .pb(tk.px(TILE_GAP))
+                        .children((start..end).filter_map(|pos| {
+                            let texts = this.entry_texts(pos, now)?;
+                            let selected = this.state.selection.is_selected(&texts.path);
+                            let secondary = texts.hidden || texts.empty_dir;
+                            let editing = matches!(&this.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+                            let label: AnyElement = if editing {
+                                this.edit_input.as_ref().map(|(i, _)| Input::new(i).small().cleanable(false).into_any_element()).unwrap_or_else(|| div().into_any_element())
+                            } else {
+                                div()
+                                    .h(tk.px(TILE_NAME_BLOCK))
+                                    .w_full()
+                                    .text_center()
+                                    .text_size(tk.px(13.))
+                                    .line_height(relative(1.4))
+                                    .line_clamp(2)
+                                    .overflow_hidden()
+                                    .text_color(if secondary { tk.c(|t| t.text_secondary) } else { tk.c(|t| t.text_primary) })
+                                    .child(texts.name.clone())
+                                    .into_any_element()
+                            };
+                            Some(
+                                this.row_shell(pos, selected, &tk, cx)
+                                    .w(tk.px(TILE_MIN_WIDTH))
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .pt(tk.px(TILE_PAD_Y))
+                                    .gap(tk.px(4.))
+                                    .rounded(px(8.))
+                                    .child(div().opacity(if secondary { 0.55 } else { 1.0 }).child(entry_icon(&tk, &texts.name, texts.is_dir, texts.is_git, texts.is_symlink, TILE_ICON)))
+                                    .child(label),
+                            )
+                        }))
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        }))
+        .track_scroll(&self.rows_scroll)
+        .size_full()
+        .pt(tk.px(6.))
+        .into_any_element()
+    }
+
+    fn render_list(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.flow_rows();
+        let count = self.state.len();
+        let columns = count.div_ceil(rows);
+        let col_w = LIST_COLUMN + LIST_GAP;
+        let width = self.viewport.get().width.to_f64() as f32;
+        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32);
+        let first = ((scroll_x / col_w).floor() as usize).min(columns);
+        let last = (((scroll_x + width) / col_w).ceil() as usize + 1).min(columns);
+        let now = AppState::now_ms();
+        let column_els: Vec<AnyElement> = (first..last)
+            .map(|c| {
+                let start = c * rows;
+                let end = (start + rows).min(count);
+                div()
+                    .absolute()
+                    .left(tk.px(8.0 + c as f32 * col_w))
+                    .top(tk.px(6.))
+                    .w(tk.px(LIST_COLUMN))
+                    .flex()
+                    .flex_col()
+                    .children((start..end).filter_map(|pos| {
+                        let texts = self.entry_texts(pos, now)?;
+                        let selected = self.state.selection.is_selected(&texts.path);
+                        let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+                        Some(
+                            self.row_shell(pos, selected, tk, cx)
+                                .h(tk.px(LIST_SLOT))
+                                .flex()
+                                .items_center()
+                                .px(tk.px(8.))
+                                .rounded_r(px(8.))
+                                .text_size(tk.px(13.))
+                                .child(self.name_cell(&texts, editing, tk, 16.)),
+                        )
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id("list-flow")
+            .size_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.flow_scroll)
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
+                // Vertical wheel scrolls the column flow horizontally.
+                let delta = e.delta.pixel_delta(w.line_height());
+                if delta.y != px(0.) && delta.x == px(0.) {
+                    let off = this.flow_scroll.offset();
+                    let max = this.flow_scroll.max_offset().x;
+                    let x = (off.x + delta.y).clamp(-max, px(0.));
+                    this.flow_scroll.set_offset(point(x, off.y));
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(div().relative().h_full().w(tk.px(16.0 + columns as f32 * col_w)).children(column_els))
+            .into_any_element()
+    }
+
+    fn render_placeholder(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let msg = |title: &str, body: Option<String>, back: bool, cx: &mut Context<Self>| {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(tk.px(8.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(Icon::new(IconName::FolderOpen).with_size(tk.px(48.)).text_color(tk.c(|t| t.text_tertiary)))
+                .child(div().text_size(tk.px(14.)).child(title.to_string()))
+                .children(body.map(|b| div().text_size(tk.px(12.)).child(b)))
+                .when(back, |d| {
+                    d.child(
+                        gpui_kit::component::button::Button::new("go-back")
+                            .label("Go back")
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.state.can_go_back() {
+                                    this.back(cx)
+                                } else {
+                                    this.up(cx)
+                                }
+                            })),
+                    )
+                })
+                .into_any_element()
+        };
+        if let Some(err) = self.state.error() {
+            let body = match err {
+                LoadError::NotFound => "The folder does not exist.".to_string(),
+                LoadError::Other(m) => m.clone(),
+            };
+            return Some(msg(err.title(), Some(body), true, cx));
+        }
+        if self.state.listing().is_none() {
+            return Some(msg("Loading...", None, false, cx));
+        }
+        if self.state.is_empty_listing() && self.state.edit.is_none() {
+            let title = if self.state.filter().is_empty() { "This folder is empty" } else { "No items match the filter" };
+            return Some(msg(title, None, self.state.filter().is_empty(), cx));
+        }
+        None
+    }
+
+}
+
+pub struct RowTexts {
+    pub path: String,
+    pub name: String,
+    pub date: String,
+    pub date_title: String,
+    pub kind: String,
+    pub size: String,
+    pub hidden: bool,
+    pub empty_dir: bool,
+    pub is_dir: bool,
+    pub is_git: bool,
+    pub is_symlink: bool,
+    pub symlink_target: Option<String>,
+}
+
+impl Render for PaneView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let viewport = self.viewport.clone();
+        let body = match self.render_placeholder(&tk, cx) {
+            Some(p) => p,
+            None => match self.state.view {
+                ViewMode::Details => self.render_details(&tk, cx),
+                ViewMode::List => self.render_list(&tk, cx),
+                ViewMode::Tiles => self.render_tiles(&tk, cx),
+            },
+        };
+        let weak = cx.entity().downgrade();
+        let _ = window;
+        div()
+            .id(SharedString::from(format!("pane-{}", self.id)))
+            .key_context(FILE_LIST)
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::background_mouse_down))
+            .on_action(cx.listener(|this, a: &Run, w, cx| {
+                use CommandId::*;
+                // File-list keys are handled here; everything else bubbles
+                // to the workspace.
+                if matches!(a.0, OpenSelected | Delete | PermanentDelete | Rename | Copy | Cut | Paste | SelectAll | ClearSelection) {
+                    this.run(a.0, w, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(6.0))))
+            .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
+                let dest = PathBuf::from(this.state.path());
+                let sources: Vec<PathBuf> = p.paths().to_vec();
+                this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
+            }))
+            .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
+                let dest = PathBuf::from(this.state.path());
+                let sources: Vec<PathBuf> = d.0.iter().filter(|p| p.parent() != Some(dest.as_path())).cloned().collect();
+                if !sources.is_empty() {
+                    this.transfer(sources, dest, fs_ops::TransferMode::Move, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
+                let text = this.selected_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }))
+            .on_action(cx.listener(|_, a: &ToggleBookmark, _, cx| {
+                let path = a.0.clone();
+                AppState::update_store(cx, |s| {
+                    if !s.remove_bookmark(&path) {
+                        s.add_bookmark(&path);
+                    }
+                });
+                cx.notify();
+            }))
+            .context_menu(move |menu: PopupMenu, window, cx| match weak.upgrade() {
+                Some(pane) => {
+                    let model = MenuModel::of(pane.read(cx), cx);
+                    file_menu(model, menu, window, cx)
+                }
+                None => menu,
+            })
+            .child(
+                canvas(move |bounds, _, _| viewport.set(bounds.size), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(body)
+    }
+}

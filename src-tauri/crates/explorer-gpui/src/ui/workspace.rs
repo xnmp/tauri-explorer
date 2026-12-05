@@ -1,0 +1,870 @@
+//! The window root: tab strip, split-pane tree, sidebar, navigation bar,
+//! status bar, overlays and the window-level command router.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::commands::{display_shortcut, spec, CommandId};
+use crate::domain::paths;
+use crate::domain::status::{listing_summary, selection_summary};
+use crate::model::pane::PaneState;
+use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
+use crate::ui::actions::{Run, WORKSPACE};
+use crate::ui::app_state::AppState;
+use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
+use crate::ui::picker::{Picker, PickerEvent, PickerKind};
+use crate::ui::sidebar;
+use crate::ui::theme::{self, Tokens};
+
+/// Tab strip actions carrying the tab index.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub enum TabAction {
+    Close(usize),
+    CloseOthers(usize),
+    CloseRight(usize),
+    Duplicate(usize),
+}
+
+/// Navigate the active pane (sidebar rows, breadcrumbs).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct NavigateTo(pub String);
+
+pub struct WorkspaceView {
+    model: Workspace,
+    panes: HashMap<PaneId, Entity<PaneView>>,
+    _pane_subs: HashMap<PaneId, Subscription>,
+    next_pane: PaneId,
+    closed: Vec<Vec<String>>,
+    focus: FocusHandle,
+    address: Option<(Entity<InputState>, Subscription)>,
+    suggestions: Vec<String>,
+    suggestion: Option<usize>,
+    filter: Option<(Entity<InputState>, Subscription)>,
+    picker: Option<(Entity<Picker>, Subscription)>,
+}
+
+impl WorkspaceView {
+    pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut view = Self {
+            model: Workspace::new(1),
+            panes: HashMap::new(),
+            _pane_subs: HashMap::new(),
+            next_pane: 2,
+            closed: Vec::new(),
+            focus: cx.focus_handle(),
+            address: None,
+            suggestions: Vec::new(),
+            suggestion: None,
+            filter: None,
+            picker: None,
+        };
+        let state = view.initial_pane_state(&start, cx);
+        view.insert_pane(1, state, window, cx);
+        view.focus_active(window, cx);
+        view
+    }
+
+    fn initial_pane_state(&self, path: &str, cx: &App) -> PaneState {
+        let settings = &AppState::get(cx).store.settings;
+        let mut state = PaneState::new(path);
+        state.view = settings.view_mode();
+        state.set_show_hidden(settings.show_hidden);
+        state
+    }
+
+    fn insert_pane(&mut self, id: PaneId, state: PaneState, window: &mut Window, cx: &mut Context<Self>) -> Entity<PaneView> {
+        let pane = cx.new(|cx| PaneView::new(id, state, cx));
+        let sub = cx.subscribe_in(&pane, window, move |this, _pane, ev: &PaneEvent, window, cx| this.on_pane_event(id, ev, window, cx));
+        cx.observe(&pane, |_, _, cx| cx.notify()).detach();
+        self.panes.insert(id, pane.clone());
+        self._pane_subs.insert(id, sub);
+        pane
+    }
+
+    fn alloc_pane(&mut self) -> PaneId {
+        let id = self.next_pane;
+        self.next_pane += 1;
+        id
+    }
+
+    pub fn active_pane(&self) -> Entity<PaneView> {
+        self.panes[&self.model.active_pane()].clone()
+    }
+
+    pub fn pane(&self, id: PaneId) -> Option<&Entity<PaneView>> {
+        self.panes.get(&id)
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.model
+    }
+
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        let handle = pane.read(cx).focus_handle_ref().clone();
+        handle.focus(window, cx);
+        let path = pane.read(cx).state.path().to_string();
+        window.set_window_title(&paths::window_title(&path, Some(&AppState::get(cx).home)));
+    }
+
+    fn on_pane_event(&mut self, id: PaneId, ev: &PaneEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            PaneEvent::Activated => {
+                if self.model.active_pane() != id {
+                    self.model.focus_pane(id);
+                    self.close_filter(cx);
+                }
+            }
+            PaneEvent::Navigated(path) => {
+                let now = AppState::now_ms();
+                AppState::update_store(cx, |s| s.record_access(path, now));
+                if self.model.active_pane() == id {
+                    window.set_window_title(&paths::window_title(path, Some(&AppState::get(cx).home)));
+                    self.close_filter(cx);
+                }
+            }
+            PaneEvent::Toast(kind, message) => {
+                let n = match kind {
+                    ToastKind::Info => Notification::info(message.clone()),
+                    ToastKind::Success => Notification::success(message.clone()),
+                    ToastKind::Error => Notification::error(message.clone()),
+                };
+                window.push_notification(n, cx);
+            }
+            PaneEvent::TransferToOther(sources, mode) => {
+                if let Some(other) = self.model.other_pane(id).and_then(|o| self.panes.get(&o)).cloned() {
+                    let dest = PathBuf::from(other.read(cx).state.path());
+                    other.update(cx, |p, cx| p.transfer(sources.clone(), dest, *mode, window, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn drop_panes(&mut self, ids: &[PaneId], cx: &App) {
+        let paths: Vec<String> = ids.iter().filter_map(|id| self.panes.get(id)).map(|p| p.read(cx).state.path().to_string()).collect();
+        if !paths.is_empty() {
+            self.closed.push(paths);
+        }
+        for id in ids {
+            self.panes.remove(id);
+            self._pane_subs.remove(id);
+        }
+    }
+
+    fn apply_closed(&mut self, closed: Closed, window: &mut Window, cx: &mut Context<Self>) {
+        match closed {
+            Closed::Panes(ids) => {
+                self.drop_panes(&ids, cx);
+                self.focus_active(window, cx);
+            }
+            Closed::Window(_) => window.remove_window(),
+            Closed::Nothing => {}
+        }
+    }
+
+    fn new_tab_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.alloc_pane();
+        let state = self.initial_pane_state(path, cx);
+        self.insert_pane(id, state, window, cx);
+        self.model.new_tab(id);
+        self.focus_active(window, cx);
+    }
+
+    fn split(&mut self, side: Option<Side>, window: &mut Window, cx: &mut Context<Self>) {
+        let source_id = self.model.active_pane();
+        let source = self.active_pane();
+        let side = side.unwrap_or_else(|| {
+            let vp = window.viewport_size();
+            Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
+        });
+        let state = PaneState::split_from(&source.read(cx).state);
+        let id = self.alloc_pane();
+        self.insert_pane(id, state, window, cx);
+        self.model.split(source_id, id, side);
+        self.focus_active(window, cx);
+    }
+
+    // ── Command routing ───────────────────────────────────────────────────
+
+    pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        use CommandId::*;
+        match id {
+            NewTab => {
+                let path = self.active_pane().read(cx).state.path().to_string();
+                self.new_tab_at(&path, window, cx);
+            }
+            CloseTab => {
+                let closed = self.model.close_tab(self.model.active_index());
+                self.apply_closed(closed, window, cx);
+            }
+            CloseSurface | ClosePane => {
+                let closed = if id == ClosePane { self.model.close_pane(self.model.active_pane()) } else { self.model.close_surface() };
+                self.apply_closed(closed, window, cx);
+            }
+            RestoreClosedTab => {
+                if let Some(paths) = self.closed.pop() {
+                    let mut iter = paths.into_iter();
+                    if let Some(first) = iter.next() {
+                        self.new_tab_at(&first, window, cx);
+                        for p in iter {
+                            let id = self.alloc_pane();
+                            let state = self.initial_pane_state(&p, cx);
+                            self.insert_pane(id, state, window, cx);
+                            self.model.split(self.model.active_pane(), id, Side::Right);
+                        }
+                        self.focus_active(window, cx);
+                    }
+                }
+            }
+            NextTab => {
+                self.model.next_tab();
+                self.focus_active(window, cx);
+            }
+            PrevTab => {
+                self.model.prev_tab();
+                self.focus_active(window, cx);
+            }
+            NewPane => self.split(None, window, cx),
+            SplitRight => self.split(Some(Side::Right), window, cx),
+            SplitDown => self.split(Some(Side::Down), window, cx),
+            ToggleDualPane => {
+                let removed = self.model.collapse_to_active();
+                if removed.is_empty() {
+                    self.split(Some(Side::Right), window, cx);
+                } else {
+                    self.drop_panes(&removed, cx);
+                    self.focus_active(window, cx);
+                }
+            }
+            FocusNextPane => {
+                if self.model.focus_next_pane() {
+                    self.focus_active(window, cx);
+                }
+            }
+            NewWindow => {
+                let path = self.active_pane().read(cx).state.path().to_string();
+                crate::ui::open_main_window(path, cx);
+            }
+            ToggleHidden => {
+                let show = !AppState::get(cx).store.settings.show_hidden;
+                AppState::update_store(cx, |s| s.settings.show_hidden = show);
+                for pane in self.panes.values() {
+                    pane.update(cx, |p, cx| p.set_show_hidden(show, cx));
+                }
+            }
+            ToggleSidebar => AppState::update_store(cx, |s| s.settings.show_sidebar = !s.settings.show_sidebar),
+            ToggleAddressBar => AppState::update_store(cx, |s| s.settings.show_address_bar = !s.settings.show_address_bar),
+            ToggleStatusBar => AppState::update_store(cx, |s| s.settings.show_status_bar = !s.settings.show_status_bar),
+            ToggleTheme => {
+                AppState::update_store(cx, |s| {
+                    s.settings.theme = match s.settings.theme {
+                        crate::model::store::ThemeMode::Light => crate::model::store::ThemeMode::Dark,
+                        crate::model::store::ThemeMode::Dark => crate::model::store::ThemeMode::Light,
+                    }
+                });
+                self.apply_theme(window, cx);
+            }
+            ZoomIn | ZoomOut | ZoomReset => {
+                AppState::update_store(cx, |s| match id {
+                    ZoomIn => s.settings.zoom_by(10),
+                    ZoomOut => s.settings.zoom_by(-10),
+                    _ => s.settings.zoom_level = 100,
+                });
+                self.apply_theme(window, cx);
+            }
+            FocusAddressBar => self.begin_address_edit(window, cx),
+            FilterCurrentDir => self.open_filter(window, cx),
+            QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
+            CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
+            BookmarkCurrent | RemoveCurrentBookmark => {
+                let path = self.active_pane().read(cx).state.path().to_string();
+                AppState::update_store(cx, |s| {
+                    if id == BookmarkCurrent {
+                        s.add_bookmark(&path);
+                    } else {
+                        s.remove_bookmark(&path);
+                    }
+                });
+            }
+            OpenRecycleBin => {
+                if let Some(trash) = sidebar::trash_dir(&AppState::get(cx).home) {
+                    self.navigate_active(&trash, cx);
+                }
+            }
+            _ => {
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| p.run(id, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = &AppState::get(cx).store.settings;
+        theme::apply(s.theme, s.zoom_level, cx);
+        window.refresh();
+    }
+
+    pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        pane.update(cx, |p, cx| p.navigate(path, cx));
+    }
+
+    // ── Address bar ───────────────────────────────────────────────────────
+
+    fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.active_pane().read(cx).state.path().to_string();
+        let len = path.len();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter path...").default_value(path));
+        input.update(cx, |st, cx| {
+            st.focus(window, cx);
+            st.set_selected_range(0..len, cx);
+        });
+        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => {
+                let text = input.read(cx).value().to_string();
+                this.update_suggestions(&text, cx);
+            }
+            InputEvent::PressEnter { .. } => {
+                let text = match this.suggestion.and_then(|i| this.suggestions.get(i)) {
+                    Some(s) => s.clone(),
+                    None => input.read(cx).value().to_string(),
+                };
+                let target = paths::normalize_input(&text, Some(&AppState::get(cx).home));
+                this.end_address_edit(window, cx);
+                this.navigate_active(&target, cx);
+            }
+            InputEvent::Blur => this.end_address_edit(window, cx),
+            _ => {}
+        });
+        self.address = Some((input, sub));
+        self.suggestions.clear();
+        self.suggestion = None;
+        cx.notify();
+    }
+
+    fn end_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.address.take().is_some() {
+            self.suggestions.clear();
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn update_suggestions(&mut self, text: &str, cx: &mut Context<Self>) {
+        let home = AppState::get(cx).home.clone();
+        let (dir, prefix) = paths::split_autocomplete_input(text, Some(&home));
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.suggestions = paths::filter_suggestions(names.iter().map(String::as_str), &prefix)
+            .into_iter()
+            .map(|n| format!("{}{n}", if dir.ends_with('/') { dir.clone() } else { format!("{dir}/") }))
+            .collect();
+        self.suggestion = None;
+        cx.notify();
+    }
+
+    fn address_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.suggestions.len();
+        match e.keystroke.key.as_str() {
+            "escape" => {
+                if n > 0 {
+                    self.suggestions.clear();
+                } else {
+                    self.end_address_edit(window, cx);
+                }
+            }
+            "down" if n > 0 => self.suggestion = Some(self.suggestion.map_or(0, |i| (i + 1) % n)),
+            "up" if n > 0 => self.suggestion = Some(self.suggestion.map_or(n - 1, |i| (i + n - 1) % n)),
+            "tab" if n > 0 => {
+                let pick = self.suggestions[self.suggestion.unwrap_or(0)].clone() + "/";
+                if let Some((input, _)) = &self.address {
+                    input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
+                }
+                self.update_suggestions(&pick, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    // ── Filter bar ────────────────────────────────────────────────────────
+
+    fn open_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((input, _)) = &self.filter {
+            input.update(cx, |st, cx| st.focus(window, cx));
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter..."));
+        input.update(cx, |st, cx| st.focus(window, cx));
+        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => {
+                let text = input.read(cx).value().to_string();
+                this.active_pane().update(cx, |p, cx| p.set_filter(&text, cx));
+            }
+            InputEvent::PressEnter { .. } => this.focus_active(window, cx),
+            _ => {}
+        });
+        self.active_pane().update(cx, |p, _| p.state.filter_open = true);
+        self.filter = Some((input, sub));
+        cx.notify();
+    }
+
+    fn close_filter(&mut self, cx: &mut Context<Self>) {
+        if self.filter.take().is_some() {
+            self.active_pane().update(cx, |p, cx| {
+                p.state.close_filter();
+                cx.notify();
+            });
+        }
+    }
+
+    // ── Overlays ──────────────────────────────────────────────────────────
+
+    fn open_picker(&mut self, kind: PickerKind, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.active_pane().read(cx).state.path().to_string();
+        let picker = cx.new(|cx| Picker::new(kind, cwd, window, cx));
+        let sub = cx.subscribe_in(&picker, window, |this, _, ev: &PickerEvent, window, cx| {
+            this.picker = None;
+            match ev {
+                PickerEvent::Dismissed => this.focus_active(window, cx),
+                PickerEvent::RunCommand(id) => {
+                    this.focus_active(window, cx);
+                    window.dispatch_action(Box::new(Run(*id)), cx);
+                }
+                PickerEvent::OpenPath { path, is_dir } => {
+                    this.focus_active(window, cx);
+                    if *is_dir {
+                        this.navigate_active(path, cx);
+                    } else {
+                        let p = std::path::Path::new(path);
+                        let now = AppState::now_ms();
+                        AppState::update_store(cx, |s| s.record_access(path, now));
+                        if opener::open(p).is_err() {
+                            if let Some(parent) = paths::parent(path) {
+                                this.navigate_active(&parent, cx);
+                            }
+                        }
+                    }
+                }
+            }
+            cx.notify();
+        });
+        self.picker = Some((picker, sub));
+        cx.notify();
+    }
+
+    // ── Rendering ─────────────────────────────────────────────────────────
+
+    fn render_tabs(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.model.tabs().len() < 2 {
+            return None;
+        }
+        let tab_paths: Vec<String> =
+            self.model.tabs().iter().map(|t| self.panes.get(&t.active).map(|p| p.read(cx).state.path().to_string()).unwrap_or_default()).collect();
+        let titles = paths::disambiguate_titles(&tab_paths);
+        let active = self.model.active_index();
+        let count = titles.len();
+        Some(
+            div()
+                .id("tab-strip")
+                .flex()
+                .flex_none()
+                .items_end()
+                .h(tk.px(36.))
+                .px(tk.px(8.))
+                .gap(tk.px(2.))
+                .bg(tk.c(|t| t.background))
+                .children(titles.into_iter().enumerate().map(|(i, title)| {
+                    let selected = i == active;
+                    let tip: SharedString = tab_paths[i].clone().into();
+                    let hover = tk.c(|t| t.hover);
+                    div()
+                        .id(("tab", i))
+                        .debug_selector(move || format!("tab:{i}"))
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(6.))
+                        .h(tk.px(30.))
+                        .max_w(tk.px(220.))
+                        .min_w(tk.px(80.))
+                        .px(tk.px(10.))
+                        .rounded_t(px(8.))
+                        .text_size(tk.px(13.))
+                        .when(selected, |d| d.bg(tk.c(|t| t.card.over(t.background))).text_color(tk.c(|t| t.text_primary)))
+                        .when(!selected, |d| d.text_color(tk.c(|t| t.text_secondary)).hover(move |s| s.bg(hover)))
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.model.activate_tab(i);
+                            this.focus_active(w, cx);
+                            cx.notify();
+                        }))
+                        .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)))
+                        .child(Icon::new(IconName::Folder).with_size(tk.px(14.)).text_color(tk.c(|t| t.folder)))
+                        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
+                        .child(
+                            div()
+                                .id(("tab-close", i))
+                                .rounded(px(4.))
+                                .hover(move |s| s.bg(hover))
+                                .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    cx.stop_propagation();
+                                    this.run_tab(TabAction::Close(i), w, cx);
+                                }))
+                                .child(Icon::new(IconName::X).with_size(tk.px(12.))),
+                        )
+                        .context_menu(move |menu: PopupMenu, _, _| {
+                            menu.menu("Close", Box::new(TabAction::Close(i)))
+                                .menu_with_disabled("Close Others", Box::new(TabAction::CloseOthers(i)), count == 1)
+                                .menu_with_disabled("Close to the Right", Box::new(TabAction::CloseRight(i)), i + 1 == count)
+                                .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
+                                .separator()
+                                .menu("Reopen Closed Tab", Box::new(Run(CommandId::RestoreClosedTab)))
+                        })
+                }))
+                .child(
+                    div()
+                        .id("new-tab")
+                        .h(tk.px(30.))
+                        .px(tk.px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .hover(|s| s.bg(Tokens::get_hover()))
+                        .tooltip(|w, cx| Tooltip::new("New Tab (Ctrl+T)").build(w, cx))
+                        .on_click(cx.listener(|this, _, w, cx| this.run(CommandId::NewTab, w, cx)))
+                        .child(Icon::new(IconName::Plus).with_size(tk.px(14.))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn run_tab(&mut self, action: TabAction, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = match action {
+            TabAction::Close(i) => self.model.close_tab(i),
+            TabAction::CloseOthers(i) => self.model.close_other_tabs(i),
+            TabAction::CloseRight(i) => self.model.close_tabs_to_right(i),
+            TabAction::Duplicate(i) => {
+                let pane = self.model.tabs().get(i).map(|t| t.active);
+                if let Some(path) = pane.and_then(|p| self.panes.get(&p)).map(|p| p.read(cx).state.path().to_string()) {
+                    self.model.activate_tab(i);
+                    self.new_tab_at(&path, window, cx);
+                }
+                Closed::Nothing
+            }
+        };
+        self.apply_closed(closed, window, cx);
+        cx.notify();
+    }
+
+    fn render_node(&self, node: &Node, key: String, tk: &Tokens, split: bool) -> AnyElement {
+        match node {
+            Node::Leaf(id) => {
+                let active = *id == self.model.active_pane();
+                let pane = self.panes[id].clone();
+                div()
+                    .size_full()
+                    .debug_selector({
+                        let id = *id;
+                        move || format!("pane:{id}")
+                    })
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if split && active { tk.c(|t| t.accent) } else { transparent_black() })
+                    .bg(tk.c(|t| t.card.over(t.background)))
+                    .overflow_hidden()
+                    .child(pane)
+                    .into_any_element()
+            }
+            Node::Split { axis, ratio, first, second } => {
+                let first_el = self.render_node(first, format!("{key}a"), tk, true);
+                let second_el = self.render_node(second, format!("{key}b"), tk, true);
+                let total = 1000.0;
+                let group = match axis {
+                    Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
+                    Axis::Column => v_resizable(SharedString::from(format!("split-{key}"))),
+                };
+                group
+                    .child(resizable_panel().size(px(total * ratio)).child(first_el))
+                    .child(resizable_panel().size(px(total * (1.0 - ratio))).child(second_el))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_nav_bar(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let pane = self.active_pane();
+        let (path, can_back, can_fwd, can_up) = {
+            let s = &pane.read(cx).state;
+            (s.path().to_string(), s.can_go_back(), s.can_go_forward(), s.can_go_up())
+        };
+        let home = AppState::get(cx).home.clone();
+        let button = |id: &'static str, icon: IconName, enabled: bool, tip: String, cmd: CommandId, cx: &mut Context<Self>| {
+            let hover = tk.c(|t| t.hover);
+            div()
+                .id(id)
+                .debug_selector(move || format!("nav:{id}"))
+                .p(tk.px(6.))
+                .rounded(px(6.))
+                .when(enabled, move |d| d.hover(move |s| s.bg(hover)).cursor_pointer())
+                .opacity(if enabled { 1.0 } else { 0.4 })
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if enabled {
+                        this.run(cmd, w, cx);
+                    }
+                }))
+                .child(Icon::new(icon).with_size(tk.px(16.)))
+        };
+        let back_tip = format!("Back ({})", display_shortcut(spec(CommandId::GoBack).shortcut.unwrap_or_default()));
+        let fwd_tip = format!("Forward ({})", display_shortcut(spec(CommandId::GoForward).shortcut.unwrap_or_default()));
+        let up_tip = format!("Up ({})", display_shortcut(spec(CommandId::GoUp).shortcut.unwrap_or_default()));
+        let center: AnyElement = if let Some((input, _)) = &self.filter {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.key == "escape" {
+                        this.close_filter(cx);
+                        this.focus_active(w, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(Icon::new(IconName::Search).with_size(tk.px(14.)))
+                .child(Input::new(input).small().cleanable(true))
+                .into_any_element()
+        } else if let Some((input, _)) = &self.address {
+            div()
+                .flex_1()
+                .relative()
+                .capture_key_down(cx.listener(Self::address_key))
+                .child(Input::new(input).small().cleanable(false))
+                .when(!self.suggestions.is_empty(), |d| {
+                    d.child(deferred(
+                        anchored().snap_to_window_with_margin(px(8.)).child(
+                            div()
+                                .mt(tk.px(32.))
+                                .w(tk.px(480.))
+                                .p(tk.px(4.))
+                                .rounded(px(8.))
+                                .bg(tk.c(|t| t.acrylic.over(t.background)))
+                                .border_1()
+                                .border_color(tk.c(|t| t.divider))
+                                .shadow_lg()
+                                .children(self.suggestions.iter().enumerate().map(|(i, s)| {
+                                    let target = s.clone();
+                                    div()
+                                        .id(("suggestion", i))
+                                        .px(tk.px(8.))
+                                        .py(tk.px(4.))
+                                        .rounded(px(4.))
+                                        .text_size(tk.px(13.))
+                                        .when(self.suggestion == Some(i), |d| d.bg(tk.c(|t| t.selection().over(t.background))))
+                                        .hover(|s| s.bg(Tokens::get_hover()))
+                                        .on_click(cx.listener(move |this, _, w, cx| {
+                                            let t = target.clone();
+                                            this.end_address_edit(w, cx);
+                                            this.navigate_active(&t, cx);
+                                        }))
+                                        .child(s.clone())
+                                })),
+                        ),
+                    ))
+                })
+                .into_any_element()
+        } else {
+            let (anchor, crumbs) = paths::breadcrumbs(&path, Some(&home));
+            let widths: Vec<f32> = crumbs.iter().map(|c| c.label.chars().count() as f32 * 7.5 + 32.0).collect();
+            let shown = paths::truncate_crumbs(&widths, 600.0);
+            let hover = tk.c(|t| t.hover);
+            let crumb = |id: String, label: String, target: String, current: bool, cx: &mut Context<Self>| {
+                div()
+                    .id(SharedString::from(id))
+                    .px(tk.px(6.))
+                    .py(tk.px(3.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .when(current, |d| d.font_weight(FontWeight::MEDIUM))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.navigate_active(&target, cx);
+                    }))
+                    .child(label)
+            };
+            let anchor_icon = if anchor.label == "~" { IconName::House } else { IconName::HardDrive };
+            let anchor_target = anchor.path.clone();
+            let last = crumbs.len().saturating_sub(1);
+            div()
+                .id("breadcrumbs")
+                .debug_selector(|| "breadcrumbs".into())
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .text_size(tk.px(13.))
+                .overflow_hidden()
+                .cursor_text()
+                .on_click(cx.listener(|this, _, w, cx| this.begin_address_edit(w, cx)))
+                .child(
+                    div()
+                        .id("crumb-anchor")
+                        .p(tk.px(4.))
+                        .rounded(px(4.))
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.navigate_active(&anchor_target, cx);
+                        }))
+                        .child(Icon::new(anchor_icon).with_size(tk.px(14.))),
+                )
+                .children(shown.into_iter().map(|slot| match slot {
+                    None => div().px_1().child("\u{2026}").into_any_element(),
+                    Some(i) => div()
+                        .flex()
+                        .items_center()
+                        .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)).text_color(tk.c(|t| t.text_tertiary)))
+                        .child(crumb(format!("crumb-{i}"), crumbs[i].label.clone(), crumbs[i].path.clone(), i == last, cx))
+                        .into_any_element(),
+                }))
+                .into_any_element()
+        };
+        div()
+            .id("nav-bar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(tk.px(4.))
+            .h(tk.px(40.))
+            .px(tk.px(8.))
+            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider))
+            .child(button("back", IconName::ArrowLeft, can_back, back_tip, CommandId::GoBack, cx))
+            .child(button("forward", IconName::ArrowRight, can_fwd, fwd_tip, CommandId::GoForward, cx))
+            .child(button("up", IconName::ArrowUp, can_up, up_tip, CommandId::GoUp, cx))
+            .child(center)
+            .into_any_element()
+    }
+
+    fn render_status(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let pane = self.active_pane();
+        let s = &pane.read(cx).state;
+        let listing = listing_summary(&s.listing_counts());
+        let selected = selection_summary(&s.selection_counts());
+        let path = s.path().to_string();
+        div()
+            .id("status-bar")
+            .debug_selector(|| "status-bar".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(tk.px(28.))
+            .px(tk.px(12.))
+            .text_size(tk.px(11.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+            .border_t_1()
+            .border_color(tk.c(|t| t.divider))
+            .child(
+                div()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .child(div().debug_selector(|| "status-listing".into()).child(listing))
+                    .children(selected.map(|sel| {
+                        div().flex().gap(tk.px(8.)).child("|").child(div().debug_selector(|| "status-selection".into()).text_color(tk.c(|t| t.accent)).child(sel))
+                    })),
+            )
+            .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().max_w(relative(0.5)).child(path))
+            .into_any_element()
+    }
+}
+
+impl Tokens {
+    /// Hover fill for closures that cannot capture a `Tokens` (`'static` style fns).
+    pub fn get_hover() -> Hsla {
+        HOVER.with(|h| h.get())
+    }
+}
+
+thread_local! {
+    static HOVER: std::cell::Cell<Hsla> = std::cell::Cell::new(transparent_black());
+}
+
+impl Focusable for WorkspaceView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for WorkspaceView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        HOVER.with(|h| h.set(tk.c(|t| t.hover)));
+        window.set_rem_size(tk.px(16.));
+        let settings = AppState::get(cx).store.settings.clone();
+        let tab = self.model.active_tab().clone();
+        let split = tab.panes().len() > 1;
+        let tree = self.render_node(&tab.root, "r".into(), &tk, split);
+        let sidebar_el = settings.show_sidebar.then(|| sidebar::render(self, &tk, cx));
+        let nav = settings.show_address_bar.then(|| self.render_nav_bar(&tk, cx));
+        let status = settings.show_status_bar.then(|| self.render_status(&tk, cx));
+        let tabs = self.render_tabs(&tk, cx);
+        let picker = self.picker.as_ref().map(|(p, _)| p.clone());
+        div()
+            .id("workspace")
+            .key_context(WORKSPACE)
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(tk.c(|t| t.background))
+            .text_color(tk.c(|t| t.text_primary))
+            .font_family(".SystemUIFont")
+            .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
+            .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
+            .on_action(cx.listener(|this, a: &NavigateTo, _, cx| this.navigate_active(&a.0, cx)))
+            .children(tabs)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar_el)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .children(nav)
+                            .child(div().flex_1().min_h_0().p(tk.px(4.)).child(tree)),
+                    ),
+            )
+            .children(status)
+            .children(picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)))
+    }
+}

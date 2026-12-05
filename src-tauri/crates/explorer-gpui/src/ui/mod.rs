@@ -1,0 +1,56 @@
+//! GPUI views. Everything stateful worth testing lives in `model`; these
+//! modules render it and translate input into model calls.
+
+pub mod actions;
+pub mod app_state;
+pub mod dialogs;
+pub mod icons;
+pub mod menus;
+pub mod pane;
+pub mod picker;
+pub mod sidebar;
+pub mod theme;
+pub mod workspace;
+
+use gpui_kit::*;
+
+use crate::ui::app_state::AppState;
+use crate::ui::workspace::WorkspaceView;
+
+/// Registers globals, theme and key bindings. Call once per app before
+/// opening a window (tests call it too).
+pub fn init(store: AppState, cx: &mut App) {
+    gpui_kit::init(cx);
+    let (mode, zoom) = (store.store.settings.theme, store.store.settings.zoom_level);
+    cx.set_global(store);
+    theme::apply(mode, zoom, cx);
+    actions::bind(cx);
+}
+
+pub fn window_options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
+        window_min_size: Some(size(px(480.), px(320.))),
+        titlebar: Some(TitlebarOptions { title: Some("Tauri Explorer".into()), appears_transparent: false, traffic_light_position: None }),
+        app_id: Some("tauri-explorer-gpui".into()),
+        ..Default::default()
+    }
+}
+
+pub fn open_main_window(start: String, cx: &mut App) {
+    let opts = window_options(cx);
+    if let Err(e) = gpui_kit::open_window(opts, cx, move |window, cx| cx.new(|cx| WorkspaceView::new(start, window, cx))) {
+        eprintln!("explorer-gpui: failed to open window: {e}");
+    }
+}
+
+/// Entry point for the binary.
+pub fn run(start: Option<String>) {
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+        let state = AppState::new(crate::model::store::Store::default_path());
+        let start = start.unwrap_or_else(|| state.home.clone());
+        init(state, cx);
+        open_main_window(start, cx);
+        cx.activate(true);
+    });
+}

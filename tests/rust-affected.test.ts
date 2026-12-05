@@ -293,6 +293,8 @@ describe("selectRust with the comment-only proof", () => {
     expect(result.mode).toBe("selected");
   });
 
+  // The replayed diff names the file at its b42448e6 path; the notice code it
+  // touched has since moved to the platform crate's update_check.rs (#2040).
   it("replays #1973 (b42448e6): its //! rewording of update_check.rs selects nothing", () => {
     let out: string;
     try {

@@ -31,6 +31,7 @@ pub mod git_history;
 pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_scm;
+pub mod http_timeouts;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
 // with CMake); `native-codecs` is a default feature so only a host without a
 // C toolchain for the target (cross-checks) leaves them out.
@@ -54,6 +55,7 @@ pub mod task_registry;
 pub mod terminal;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
+pub mod update_check;
 pub mod wallpaper;
 #[cfg(windows)]
 pub mod windows_console;

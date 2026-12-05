@@ -1641,6 +1641,7 @@ dependencies = [
  "tokio",
  "trash",
  "turbojpeg",
+ "ureq",
  "url",
  "wayland-client",
  "wayland-protocols",

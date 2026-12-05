@@ -55,7 +55,7 @@ pub mod git_log;
 mod git_observation_probe;
 mod git_watch;
 mod github;
-mod http_timeouts;
+pub(crate) use explorer_platform::http_timeouts;
 pub(crate) use explorer_platform::image_crop;
 mod image_operation;
 mod installed_plugins;

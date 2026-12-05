@@ -26,9 +26,15 @@ criterion = "0.8"
 proptest = "1.11"
 tauri = { version = "2", features = ["test"] }
 explorer-platform = { path = "crates/explorer-platform", features = ["test-support"] }
-# The macOS wallpaper store transform (wallpaper/macos_store.rs, #1441) is
-# unit-tested on every host; production only links it on macOS.
+# environment.rs parses macOS SystemVersion.plist; its parser is unit-tested
+# on every host, while production only links plist on macOS.
 plist = "1.8"
+# Tests that cross-check platform crate outputs: the #1404 walk-pool test
+# drives jwalk directly, and crop/preview tests decode with the codecs.
+jwalk = "0.9"
+explorer-avif = { path = "vendor/explorer-avif" }
+gif = "0.14"
+png = "0.18"
 
 [[bench]]
 name = "scan_directory_parallel"
@@ -55,7 +61,6 @@ tauri-plugin-opener = "2"
 # `serde` serialises the drag completion payload (`native_file_drag::Completion`);
 # tauri-plugin-drag used to enable it implicitly.
 drag = { version = "2.1.1", features = ["serde"] }
-clipboard-rs = "0.3.5"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled", "limits"] }
@@ -64,25 +69,10 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 dunce = "1"
 opener = "0.8"
-nucleo-matcher = "0.3"
-jwalk = "0.9"
 rayon = "1"
-grep-regex = "0.1"
-grep-searcher = "0.1"
-grep-matcher = "0.1"
-ignore = "0.4"
-regex = "1"
-num_cpus = "1"
 thiserror = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
-icns = "0.5"
-explorer-avif = { path = "vendor/explorer-avif" }
-quick-xml = "0.42"
 percent-encoding = "2.3"
-gif = "0.14"
-png = "0.18"
-turbojpeg = { version = "1", features = ["image"] }
-lru = "0.18"
 sha2 = "0.11"
 base64 = "0.23"
 hex = "0.4"
@@ -115,7 +105,7 @@ durable-recovery = []
 # VITE_E2E_HOOKS=1 (src/lib/api/e2e-hooks.ts). Hook builds enable both. It adds
 # no dependencies and opens no ports: it only lets the harness shorten
 # timeouts through environment overrides. Release builds never enable it.
-e2e-hooks = []
+e2e-hooks = ["explorer-platform/e2e-hooks"]
 
 # Enables the programmatic WebView2 debug port used by the Windows binary-E2E
 # harness. This must stay opt-in: release builds must not expose a CDP port.
@@ -139,7 +129,6 @@ dbus-secret-service = { version = "4.1", default-features = false, features = ["
 gio = "0.22"
 # GDesktopAppInfo moved out of gio in gtk-rs 0.22.
 gio-unix = "0.22"
-x11rb = "0.14"
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 webkit2gtk = { version = "2.0", features = ["v2_20"] }
@@ -149,20 +138,14 @@ xkbcommon = { version = "0.9", default-features = false }
 gdkx11-sys = "0.18"
 tauri-plugin-single-instance = "2.5.2"
 
-# The Wayland Cut owner: a data-control clipboard source that also offers a
-# private per-write token, so Cut ownership is proven by identity, not by
-# matching bytes (clipboard/linux/data_control.rs, #927). Pure-Rust backend.
-# Gated like `clipboard::linux`, which serves every non-Windows, non-macOS OS.
+# The GNOME Wayland drag-intent observer (native_file_drag/wayland_intent.rs).
+# The clipboard's Wayland Cut owner is the platform crate's.
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dependencies]
 wayland-client = { version = "0.31", features = ["system"] }
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
-# An in-process test compositor for that owner.
+# An in-process test compositor for the drag-intent observer.
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]
 wayland-server = "0.31"
-wayland-protocols = { version = "0.32", features = ["server", "staging"] }
-wayland-protocols-wlr = { version = "0.3", features = ["server"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = {version="0.61",features= ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation"] }
@@ -176,20 +159,11 @@ windows-version = "0.1"
 # UI_Shell + UI_WindowsAndMessaging: the inactive-backdrop subclass (#1903).
 windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
-# NSPasteboard change count and a private token type prove Cut ownership
-# (clipboard/macos.rs, #877). clipboard-rs already builds these versions.
+# Keychain access for AI credentials (ai/credentials.rs). The clipboard and
+# wallpaper AppKit code is the platform crate's.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "2.11"
-objc2 = "0.6"
-# NSScreen/NSWorkspace/NSError/NSDictionary: the per-display desktop image
-# for Set as Wallpaper (wallpaper/macos.rs, #1731).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSString", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSPasteboard", "NSPasteboardItem", "NSScreen", "NSWorkspace"] }
-# The main dispatch queue for that AppKit work; already in the tree through
-# tao/objc2 at this version.
-dispatch2 = "0.3"
-# The private Sonoma+ wallpaper store (wallpaper/macos_store.rs, #1441).
-# Already in the tree through tauri; listed so we can read/write it directly.
+# macOS version detection (environment.rs). Already in the tree through tauri.
 plist = "1.8"
 
 # Thin LTO + single codegen unit: measurable wins for the CPU-bound stacks

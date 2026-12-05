@@ -96,7 +96,7 @@ fn avif_region() -> CropRect {
 
 #[test]
 fn avif_static_crop_preserves_decoded_rgba_alpha_and_icc_profile() {
-    let original = include_bytes!("fixtures/image-crop-static.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-static.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(
         (
@@ -134,13 +134,13 @@ fn avif_static_crop_preserves_decoded_rgba_alpha_and_icc_profile() {
             );
         }
     }
-    let profile = include_bytes!("fixtures/image-crop-srgb.icc");
+    let profile = include_bytes!("../../../test_support/fixtures/image-crop-srgb.icc");
     assert!(output.windows(profile.len()).any(|bytes| bytes == profile));
 }
 
 #[test]
 fn avif_hdr_crop_keeps_twelve_bit_samples_color_interpretation_and_alpha() {
-    let original = include_bytes!("fixtures/image-crop-hdr.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-hdr.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(source.metadata.depth, 12);
     assert_eq!(
@@ -195,7 +195,7 @@ fn avif_hdr_crop_keeps_twelve_bit_samples_color_interpretation_and_alpha() {
 
 #[test]
 fn avif_animation_keeps_each_frame_pixels_unequal_duration_timescale_and_repetitions() {
-    let original = include_bytes!("fixtures/image-crop-animation.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-animation.avif");
     let output = encode(original, avif_region()).unwrap();
     for (index, duration) in [7, 12, 15].into_iter().enumerate() {
         let source = explorer_avif::decode_frame(original, index as u32).unwrap();
@@ -220,11 +220,12 @@ fn avif_animation_keeps_each_frame_pixels_unequal_duration_timescale_and_repetit
 
 #[test]
 fn avif_clean_aperture_rotation_and_mirroring_match_independent_decoder() {
-    let original = include_bytes!("fixtures/image-crop-oriented.avif");
-    let reference =
-        image::load_from_memory(include_bytes!("fixtures/image-crop-oriented-reference.png"))
-            .unwrap()
-            .to_rgba8();
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-oriented.avif");
+    let reference = image::load_from_memory(include_bytes!(
+        "../../../test_support/fixtures/image-crop-oriented-reference.png"
+    ))
+    .unwrap()
+    .to_rgba8();
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(
         (source.metadata.width, source.metadata.height),
@@ -250,7 +251,7 @@ fn avif_clean_aperture_rotation_and_mirroring_match_independent_decoder() {
 
 #[test]
 fn avif_rotated_pixel_aspect_is_normalized_with_the_pixel_axes() {
-    let original = include_bytes!("fixtures/image-crop-aspect.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-aspect.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!((source.metadata.width, source.metadata.height), (12, 16));
     assert_eq!(
@@ -292,7 +293,7 @@ fn avif_rotated_pixel_aspect_is_normalized_with_the_pixel_axes() {
 
 #[test]
 fn avif_unknown_loop_policy_remains_unspecified_without_losing_frames() {
-    let original = include_bytes!("fixtures/image-crop-unknown-loops.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-unknown-loops.avif");
     assert_eq!(
         explorer_avif::decode_frame(original, 0)
             .unwrap()
@@ -320,7 +321,8 @@ fn avif_unknown_loop_policy_remains_unspecified_without_losing_frames() {
 
 #[test]
 fn avif_one_frame_sequence_keeps_track_duration_and_repetitions() {
-    let original = include_bytes!("fixtures/image-crop-one-frame-sequence.avif");
+    let original =
+        include_bytes!("../../../test_support/fixtures/image-crop-one-frame-sequence.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(source.metadata.sequence_present, 1);
     assert_eq!(
@@ -356,7 +358,7 @@ fn avif_one_frame_sequence_keeps_track_duration_and_repetitions() {
 
 #[test]
 fn avif_extended_samples_keep_sixteen_bit_precision() {
-    let original = include_bytes!("fixtures/image-crop-sixteen-bit.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-sixteen-bit.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(source.metadata.depth, 16);
     let output = encode(original, avif_region()).unwrap();
@@ -381,7 +383,7 @@ fn avif_extended_samples_keep_sixteen_bit_precision() {
 
 #[test]
 fn avif_gain_map_crop_keeps_hdr_reconstruction_and_alternate_image_metadata() {
-    let original = include_bytes!("fixtures/image-crop-gain-map.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-gain-map.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     assert_eq!(source.metadata.gain_map_present, 1);
     assert_eq!(
@@ -419,7 +421,8 @@ fn avif_gain_map_crop_keeps_hdr_reconstruction_and_alternate_image_metadata() {
 
 #[test]
 fn avif_transformed_gain_map_matches_independent_base_pixel_coordinates() {
-    let original = include_bytes!("fixtures/image-crop-gain-map-oriented.avif");
+    let original =
+        include_bytes!("../../../test_support/fixtures/image-crop-gain-map-oriented.avif");
     let crop = CropRect {
         left: 1,
         top: 2,
@@ -455,7 +458,8 @@ fn avif_transformed_gain_map_matches_independent_base_pixel_coordinates() {
 
 #[test]
 fn avif_subsampled_gain_map_keeps_nonlinear_hdr_reconstruction() {
-    let original = include_bytes!("fixtures/image-crop-gain-map-subsampled.avif");
+    let original =
+        include_bytes!("../../../test_support/fixtures/image-crop-gain-map-subsampled.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     let output = encode(original, avif_region()).unwrap();
     let result = explorer_avif::decode_frame(&output, 0).unwrap();
@@ -479,11 +483,11 @@ fn avif_subsampled_gain_map_keeps_nonlinear_hdr_reconstruction() {
 
 #[test]
 fn avif_alternate_icc_survives_without_changing_selected_base_pixels() {
-    let original = include_bytes!("fixtures/image-crop-gain-map-icc.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-gain-map-icc.avif");
     let source = explorer_avif::decode_frame(original, 0).unwrap();
     let output = encode(original, avif_region()).unwrap();
     let result = explorer_avif::decode_frame(&output, 0).unwrap();
-    let profile = include_bytes!("fixtures/image-crop-srgb.icc");
+    let profile = include_bytes!("../../../test_support/fixtures/image-crop-srgb.icc");
     assert!(output.windows(profile.len()).any(|bytes| bytes == profile));
     assert_eq!(result.metadata.gain_map_present, 1);
     assert_eq!(
@@ -753,7 +757,7 @@ fn avif_malformed_input_and_invalid_crops_return_errors_without_panics() {
     for bytes in [
         b"".as_slice(),
         b"broken AVIF",
-        &include_bytes!("fixtures/image-crop-static.avif")[..32],
+        &include_bytes!("../../../test_support/fixtures/image-crop-static.avif")[..32],
     ] {
         assert!(explorer_avif::decode_frame(bytes, 0).is_err());
         assert!(explorer_avif::crop(
@@ -767,7 +771,7 @@ fn avif_malformed_input_and_invalid_crops_return_errors_without_panics() {
         )
         .is_err());
     }
-    let original = include_bytes!("fixtures/image-crop-static.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-static.avif");
     for crop in [
         CropRect {
             left: 2,
@@ -1011,7 +1015,7 @@ fn malformed_and_invalid_rectangles_return_errors_without_panicking() {
 
 #[test]
 fn animated_gif_preserves_rendered_regions_frame_times_and_loop_count() {
-    let original = include_bytes!("fixtures/image-crop-animation.gif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-animation.gif");
     let output = encode(original, REGION).unwrap();
     let source = image::codecs::gif::GifDecoder::new(Cursor::new(original))
         .unwrap()
@@ -1037,7 +1041,7 @@ fn animated_gif_preserves_rendered_regions_frame_times_and_loop_count() {
 
 #[test]
 fn animated_webp_preserves_composited_rgba_timing_and_loops() {
-    let original = include_bytes!("fixtures/image-crop-animation.webp");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-animation.webp");
     let output = encode(original, REGION).unwrap();
     let source = image::codecs::webp::WebPDecoder::new(Cursor::new(original))
         .unwrap()
@@ -1061,8 +1065,8 @@ fn animated_webp_preserves_composited_rgba_timing_and_loops() {
 #[test]
 fn animated_png_preserves_composited_regions_timing_loop_count_and_default_image() {
     for original in [
-        include_bytes!("fixtures/image-crop-animation.png").as_slice(),
-        include_bytes!("fixtures/image-crop-animation-poster.png").as_slice(),
+        include_bytes!("../../../test_support/fixtures/image-crop-animation.png").as_slice(),
+        include_bytes!("../../../test_support/fixtures/image-crop-animation-poster.png").as_slice(),
     ] {
         let output = encode(original, REGION).unwrap();
         let source_info = png::Decoder::new(Cursor::new(original))
@@ -1254,7 +1258,8 @@ fn animated_png_partial_frames_follow_all_exif_orientations() {
 
 #[test]
 fn animated_png_adam7_partial_frame_rows_preserve_the_encoded_pixels() {
-    let original = include_bytes!("fixtures/image-crop-interlaced-animation.png");
+    let original =
+        include_bytes!("../../../test_support/fixtures/image-crop-interlaced-animation.png");
     let output = encode(original, REGION).unwrap();
     let frames = image::codecs::png::PngDecoder::new(Cursor::new(output))
         .unwrap()
@@ -1286,7 +1291,7 @@ fn icns_jp2_uniform_sampling_uses_decoded_representation_dimensions() {
     let mut source = icns::IconFamily::new();
     source.elements.push(icns::IconElement::new(
         icns::IconType::RGBA32_16x16.ostype(),
-        include_bytes!("fixtures/image-crop-subsampled.jp2").to_vec(),
+        include_bytes!("../../../test_support/fixtures/image-crop-subsampled.jp2").to_vec(),
     ));
     let decoded = source
         .get_icon_with_type(icns::IconType::RGBA32_16x16)
@@ -1493,8 +1498,8 @@ fn interlaced_input_crops_decode_into_the_expected_scanlines() {
         bottom: 21,
     };
     for original in [
-        include_bytes!("fixtures/image-crop-interlaced.png").as_slice(),
-        include_bytes!("fixtures/image-crop-interlaced.gif").as_slice(),
+        include_bytes!("../../../test_support/fixtures/image-crop-interlaced.png").as_slice(),
+        include_bytes!("../../../test_support/fixtures/image-crop-interlaced.gif").as_slice(),
     ] {
         let source = image::load_from_memory(original).unwrap().to_rgba8();
         let output = encode(original, region).unwrap();

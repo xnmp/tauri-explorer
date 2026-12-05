@@ -11,7 +11,7 @@ const directory = mkdtempSync(join(tmpdir(), 'explorer-svg-crop-'));
 const fixtures = join(directory, 'fixtures.json');
 try {
   const cargo = spawnSync('cargo', [
-    'test', '--offline', '--manifest-path', 'src-tauri/Cargo.toml', '--lib',
+    'test', '--offline', '--manifest-path', 'src-tauri/Cargo.toml', '-p', 'explorer-platform', '--lib',
     'image_crop::tests::svg_renderer_fixtures', '--', '--exact',
   ], { stdio: 'inherit', env: { ...process.env, EXPLORER_SVG_RENDER_FIXTURES: fixtures } });
   assert.equal(cargo.status, 0, 'production encoder fixture generation failed');

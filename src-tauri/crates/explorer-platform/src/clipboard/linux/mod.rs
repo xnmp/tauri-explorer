@@ -272,7 +272,7 @@ impl ClipboardReader for CliTool {
                 output.status
             )));
         }
-        if crate::user_report::report_image_media_type(&output.stdout) != Some(media_type) {
+        if crate::media_magic::report_image_media_type(&output.stdout) != Some(media_type) {
             return Err(AppError::Other(
                 "Clipboard provider returned invalid image data".into(),
             ));

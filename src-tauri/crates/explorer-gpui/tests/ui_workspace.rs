@@ -1636,3 +1636,42 @@ fn a_folder_vanishing_under_an_inline_edit_keeps_the_keyboard(cx: &mut TestAppCo
         toasts.borrow()
     );
 }
+
+/// Typing after picking a suggestion drops the highlight at once, so a
+/// quick Enter opens what was typed, not the earlier pick; Escape closes
+/// the dropdown for good, even with a listing still pending.
+#[gpui_kit::test]
+fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let suggestions = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+    };
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(suggestions(cx)[0], s(&fx.root.join("alpha")));
+    keys(cx, &fx, "down");
+    type_text(cx, &fx, "beta");
+    press(cx, &fx, "enter");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("beta")),
+        "not the stale pick"
+    );
+
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    type_text(cx, &fx, "a");
+    keys(cx, &fx, "escape");
+    assert!(suggestions(cx).is_empty());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        suggestions(cx).is_empty(),
+        "the pending listing stays closed"
+    );
+}

@@ -699,6 +699,9 @@ impl WorkspaceView {
             window,
             |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
+                    // The highlight named a pick for the old text; Enter
+                    // must open what is typed now, not wait for the listing.
+                    this.suggestion = None;
                     let text = input.read(cx).value().to_string();
                     this.update_suggestions(&text, true, cx);
                 }
@@ -773,7 +776,10 @@ impl WorkspaceView {
         match e.keystroke.key.as_str() {
             "escape" => {
                 if n > 0 {
+                    // A pending listing must not reopen the dropdown.
+                    self.suggest_task = None;
                     self.suggestions.clear();
+                    self.suggestion = None;
                 } else {
                     self.end_address_edit(window, cx);
                 }

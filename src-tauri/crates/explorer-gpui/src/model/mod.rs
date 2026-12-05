@@ -5,6 +5,12 @@ pub mod fs_ops;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
+pub mod launch;
+/// The Tauri shell's own command-line parser (#1478), compiled here from its
+/// source: it is pure `std`, and both shells must read `[--new-tab] [PATH]`
+/// identically. Retire-when: it moves into `explorer-platform` (#2023).
+#[path = "../../../../src/launch_args.rs"]
+pub mod launch_args;
 pub mod pane;
 pub mod preview;
 pub mod quick_open;

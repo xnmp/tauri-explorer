@@ -7,8 +7,12 @@ use std::collections::{BTreeSet, HashMap};
 
 pub const APP_WINDOW_TITLE: &str = "Tauri Explorer";
 
+/// Path separators: `\` is one only on Windows; elsewhere it is a legal
+/// name character (#1597, `toNativeSeparators`).
+const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
 fn segments(path: &str) -> Vec<&str> {
-    path.split(['/', '\\']).filter(|s| !s.is_empty()).collect()
+    path.split(SEPARATORS).filter(|s| !s.is_empty()).collect()
 }
 
 /// Last path segment; `/` for the root.
@@ -277,6 +281,29 @@ mod tests {
         assert_eq!(crumbs[0].path, "/home");
         let (_, crumbs) = breadcrumbs("/", Some("/home/u"));
         assert!(crumbs.is_empty());
+    }
+
+    /// A backslash is an ordinary character in a POSIX name: `a\b` is one
+    /// crumb, and its crumb opens that folder (#1597, `toNativeSeparators`
+    /// gates `\\` to Windows).
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_posix_name_is_not_a_separator() {
+        let (_, crumbs) = breadcrumbs("/srv/a\\b/c", None);
+        assert_eq!(
+            crumbs.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+            ["/srv", "/srv/a\\b", "/srv/a\\b/c"]
+        );
+        assert_eq!(basename("/srv/a\\b"), "a\\b");
+        assert_eq!(tab_title("/srv/a\\b"), "a\\b");
+    }
+
+    #[test]
+    fn is_within_matches_whole_segments() {
+        assert!(is_within("/a/b", "/a/b"));
+        assert!(is_within("/a/b/c", "/a/b/"));
+        assert!(!is_within("/a/bc", "/a/b"));
+        assert!(!is_within("/a", "/a/b"));
     }
 
     #[test]

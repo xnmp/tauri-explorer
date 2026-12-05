@@ -66,7 +66,7 @@ pub mod video_info;
 pub mod open_with;
 pub mod pane_sessions;
 pub mod pdf_preview;
-// Admission tests prepare permanent-delete selections through this path.
+// Permanent-delete batch and wire-path tests reach the platform module here.
 #[cfg(test)]
 #[cfg_attr(windows, allow(unused_imports))]
 use explorer_platform::files::permanent_delete;
@@ -87,7 +87,8 @@ mod watch_observation;
 // Only the recovery lock/storage adapters, compiled for tests on Windows.
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_io;
-#[cfg(target_os = "windows")]
+// The trash inventory's native Windows tests reach the Recycle Bin adapter here.
+#[cfg(all(windows, test))]
 use explorer_platform::files::windows_restore;
 pub(crate) use explorer_platform::files::worker;
 pub(crate) use explorer_platform::files::worker::{

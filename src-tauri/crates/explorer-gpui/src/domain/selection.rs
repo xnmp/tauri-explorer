@@ -187,6 +187,24 @@ impl Selection {
         self.selected = paths.into_iter().collect();
     }
 
+    /// A marquee's covered paths: they replace the selected set, or with
+    /// `additive` (Ctrl/Cmd held at the press) join it. Cursor and anchor
+    /// stay where they were (TraceExplorer #61). Returns whether the set
+    /// changed.
+    pub fn apply_band(&mut self, paths: Vec<String>, additive: bool) -> bool {
+        if additive {
+            let before = self.selected.len();
+            self.selected.extend(paths);
+            return self.selected.len() != before;
+        }
+        let next: HashSet<String> = paths.into_iter().collect();
+        if next == self.selected {
+            return false;
+        }
+        self.selected = next;
+        true
+    }
+
     /// Drop selected paths that are no longer listed (deleted, filtered out).
     pub fn retain_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
         self.selected.retain(|p| rows.index_of(p).is_some());
@@ -235,6 +253,29 @@ mod tests {
 
     fn rows() -> Vec<String> {
         (0..6).map(|i| format!("/d/{i}")).collect()
+    }
+
+    #[test]
+    fn a_band_replaces_or_adds_and_keeps_cursor_and_anchor() {
+        let r = rows();
+        let mut sel = Selection::default();
+        sel.click(r.as_slice(), 4, ClickModifiers::default());
+        assert!(sel.apply_band(vec![r[1].clone(), r[2].clone()], false));
+        assert_eq!(picked(&sel, &r), [1, 2]);
+        assert_eq!(sel.cursor(), Some(r[4].as_str()), "cursor stays put");
+        assert_eq!(sel.anchor(), Some(r[4].as_str()), "anchor stays put");
+        assert!(
+            !sel.apply_band(vec![r[2].clone(), r[1].clone()], false),
+            "same set"
+        );
+        assert!(sel.apply_band(vec![r[5].clone()], true));
+        assert_eq!(picked(&sel, &r), [1, 2, 5]);
+        assert!(
+            !sel.apply_band(vec![r[1].clone()], true),
+            "already selected"
+        );
+        assert!(sel.apply_band(Vec::new(), false));
+        assert!(sel.is_empty());
     }
 
     fn picked(sel: &Selection, rows: &[String]) -> Vec<usize> {

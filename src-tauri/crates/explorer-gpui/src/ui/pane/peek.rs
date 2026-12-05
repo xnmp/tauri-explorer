@@ -488,6 +488,7 @@ impl PaneView {
                 tk,
             ))
             .child(message.clone().test_text(message))
+            .when(true, |d| self.claim_press(d, cx))
             .when(true, |d| self.drop_into(d, target, cx))
             .into_any_element()
     }

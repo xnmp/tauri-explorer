@@ -34,13 +34,13 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 35 | 41 | 0 | 131 | 16 |
-| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 42 | 37 | 1 | 43 | 4 |
-| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 90 | 84 | 0 | 215 | 6 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 7 | 9 | 0 | 38 | 0 |
-| **Total** | 1699 | 449 | 369 | 57 | 25 | 174 | 171 | 1 | 427 | 26 |
+| Lessons (`docs/lessons/`) | 409 | 88 | 89 | 3 | 6 | 38 | 42 | 0 | 127 | 16 |
+| Archive (`lessons_learnt.md`) | 222 | 68 | 19 | 3 | 5 | 44 | 37 | 1 | 41 | 4 |
+| Fix commits on `dev` | 878 | 274 | 148 | 48 | 13 | 95 | 85 | 0 | 209 | 6 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 1 | 7 | 10 | 0 | 37 | 0 |
+| **Total** | 1699 | 449 | 369 | 57 | 25 | 184 | 174 | 1 | 414 | 26 |
 
-Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
+Counts were updated on 2026-12-06 after the #2022 fix pass (the 2026-12-05 audit had 57 VIOLATED rows and 7 `see lesson` commits), and again after the shared-backend pass (#2022/#2028): trash, permanent delete, the Recycle Bin, drives, the file opener, chmod tolerance and the conflict details now come from or match `explorer-platform`, which resolved 14 VIOLATED rows and the 4 `see lesson` commits. The one VIOLATED row left is the shared Git status scan (A:203). The Folder Peek port (#1238/#1240/#1241) then honoured 16 peek rules; spring-open peeks during drags and lineage peeks remain not ported. The marquee port honoured all 13 marquee RULE rows (10 tested). 137 fix commits share an issue number with a lesson and inherit its classification (status `see lesson` when the lesson is VIOLATED, so each violation is counted once).
 
 
 ## Must fix (VIOLATED)
@@ -707,7 +707,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1133-ci-trigger-policy](lessons/1133-ci-trigger-policy.md) | Heavy CI belongs after every dev merge | N/A-INFRA | - | CI trigger policy. |
 | [L:1138-linux-renderer-loss-reload](lessons/1138-linux-renderer-loss-reload.md) | #1138 — A crashed Linux renderer left a blank window until restart | N/A-WEBVIEW | - | Web-process loss recovery; no web process in GPUI. |
 | [L:1152-recursive-watch-ack-after-overlap-rebuild](lessons/1152-recursive-watch-ack-after-overlap-rebuild.md) | 1152: a recursive-watch write can go unacknowledged when it lands during an overlap rebuild | N/A-INFRA | - | Tauri src/search.rs recursive-watch search-cache generation logic; GPUI has no search cache or overlap rebuild. |
-| [L:1169-marquee-settled-preview](lessons/1169-marquee-settled-preview.md) | content loading deferred until marquee settles. | RULE | FEATURE-NOT-PORTED | GPUI has no marquee (ledger marquee-preview-settle: Gap). |
+| [L:1169-marquee-settled-preview](lessons/1169-marquee-settled-preview.md) | content loading deferred until marquee settles. | RULE | HONOURED-TESTED | `PaneState::begin_selection_gesture` holds the preview on the pre-drag selection; tests/ui_marquee.rs the_preview_waits_for_the_drag_to_settle and model::pane a_selection_gesture_keeps_the_preview_on_the_settled_selection (revert-checked). |
 | [L:1170-report-relay-video-deployment](lessons/1170-report-relay-video-deployment.md) | Video reports and relay deployment (#1170) | N/A-INFRA | - | Relay deployment and bug-report dialog. |
 | [L:1171-linux-video-silent-audio](lessons/1171-linux-video-silent-audio.md) | #1171 — Linux videos play without sound | N/A-WEBVIEW | - | WebKitGTK GStreamer pipeline; GPUI has no video playback. |
 | [L:1172-process-custody-inference](lessons/1172-process-custody-inference.md) | process runs name their operation explicitly. | RULE | FEATURE-NOT-PORTED | GPUI has no plugins/AI. |
@@ -767,7 +767,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1381-shared-e2e-bundle](lessons/1381-shared-e2e-bundle.md) | Serving browser E2E from a prebuilt bundle (#1381) | N/A-INFRA | - | Test-harness plumbing for browser e2e; no product behaviour. |
 | [L:1384-webkit-resize-observer-loop](lessons/1384-webkit-resize-observer-loop.md) | The ResizeObserver loop at dense island startup was the frame sampler's | N/A-WEBVIEW | - | DOM ResizeObserver/CSS link behaviour in WebKit; meaningless natively. |
 | [L:1386-per-push-impact-map](lessons/1386-per-push-impact-map.md) | #1386 — per-dev-push E2E impact map | N/A-INFRA | - | CI test selection tooling. |
-| [L:1387-marquee-drag-end-initial-time](lessons/1387-marquee-drag-end-initial-time.md) | elapsed-since timestamp starts -Infinity. | RULE | FEATURE-NOT-PORTED | Marquee not in GPUI README. |
+| [L:1387-marquee-drag-end-initial-time](lessons/1387-marquee-drag-end-initial-time.md) | elapsed-since timestamp starts -Infinity. | RULE | HONOURED-UNTESTED | No drag-end timestamp exists: GPUI fires a row click only for a press and release on that row, so a marquee release never reads as a click (ui/pane/marquee.rs). |
 | [L:1388-spring-peek-first-frame-readiness](lessons/1388-spring-peek-first-frame-readiness.md) | Rows hit-test before the first frame measures the List | N/A-WEBVIEW | - | DOM hit-test before first rendering update; ResizeObserver timing. |
 | [L:1404-quick-open-threadpool-busy](lessons/1404-quick-open-threadpool-busy.md) | walk errors must not become empty cached results. | RULE | HONOURED-UNTESTED | GPUI model/quick_open.rs:77 search uses own std walker, no jwalk/rayon/cache. |
 | [L:1405-ai-operations-model-proptest](lessons/1405-ai-operations-model-proptest.md) | AI-operation fixtures must own the process-wide host gates (#1405) | N/A-INFRA | - | Rust test-fixture flake in AI ops. |
@@ -997,7 +997,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:748-listing-transport](lessons/748-listing-transport.md) | #748 — directory transport can dominate a WebKit frame gap | N/A-WEBVIEW | - | Tauri custom-protocol Response.json cost; GPUI lists in-process without IPC. |
 | [L:749-inverse-rename-admission](lessons/749-inverse-rename-admission.md) | inverse ops share admission/claims. | RULE | FEATURE-NOT-PORTED | GPUI has no undo/redo of file ops or recovery receipts. |
 | [L:754-recent-location-downvote](lessons/754-recent-location-downvote.md) | dismiss keeps history, re-access un-dismisses. | RULE | HONOURED-TESTED | src/model/store.rs:220 recent_excludes_home_bookmarks_and_dismissed; store.rs:172 dismiss_recent. No Windows key normalization (Unix-only). |
-| [L:756-scaled-marquee-scroll-geometry](lessons/756-scaled-marquee-scroll-geometry.md) | marquee rects follow scroll/zoom. | RULE | FEATURE-NOT-PORTED | GPUI has no marquee. |
+| [L:756-scaled-marquee-scroll-geometry](lessons/756-scaled-marquee-scroll-geometry.md) | marquee rects follow scroll/zoom. | RULE | HONOURED-TESTED | Hits use the last painted bounds and re-run after every frame of the drag; touching edges and zero-area bands select nothing. tests/ui_marquee.rs scrolling_under_a_still_band_reselects (revert-checked), details_rows_are_selected_by_the_band_and_span_the_list; domain::marquee unit tests. |
 | [L:757-linux-trash-directory-terminal-handler](lessons/757-linux-trash-directory-terminal-handler.md) | never open Trash via xdg-open directory MIME (may be a terminal). | RULE | HONOURED-UNTESTED | GPUI never launches an external handler for Trash; it navigates in-app (ui/workspace.rs:566). See L:863 for the in-app view's own problem. |
 | [L:758-separate-shortcut-settings](lessons/758-separate-shortcut-settings.md) | separate Settings/Keyboard Shortcuts surfaces, no stacking. | RULE | HONOURED-TESTED | tests/ui_settings.rs:~675 settings_links_to_the_editor_and_editor_rows_align (overlay==keybindings); CommandId::OpenKeybindings. Work in progress. |
 | [L:759-custom-chord-recording](lessons/759-custom-chord-recording.md) | chord only after second key; modifier keydowns not steps. | RULE | HONOURED-TESTED | tests/ui_settings.rs:612 a_recorded_chord_runs_after_both_keys; ui/keybindings.rs:152 is_modifier_key skip. Modifier-only path untested. |
@@ -1068,7 +1068,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:994-details-image-resolution](lessons/994-details-image-resolution.md) | Details image resolution | RULE | FEATURE-NOT-PORTED | Extra Details columns (image resolution) not in GPUI. |
 | [L:995-details-length-column](lessons/995-details-length-column.md) | #995 — Details Length column | RULE | FEATURE-NOT-PORTED | Extra Details columns not in GPUI. |
 | [L:README](lessons/README.md) | Lessons — one file per issue | N/A-INFRA | - | Docs process. |
-| [L:TraceExplorer-61-marquee-anchor](lessons/TraceExplorer-61-marquee-anchor.md) | TraceExplorer #61: marquee selection and range anchors | RULE | FEATURE-NOT-PORTED | Marquee and plugin selection API absent in GPUI. |
+| [L:TraceExplorer-61-marquee-anchor](lessons/TraceExplorer-61-marquee-anchor.md) | TraceExplorer #61: marquee selection and range anchors | RULE | HONOURED-TESTED | `Selection::apply_band` replaces or adds without moving cursor or anchor; tests/ui_marquee.rs ctrl_adds_to_the_selection_and_keeps_the_cursor_and_anchor, domain::selection a_band_replaces_or_adds_and_keeps_cursor_and_anchor. |
 | [L:ai-operation-elapsed-stops](lessons/ai-operation-elapsed-stops.md) | A settled AI job's duration must end at settlement, not at its last update | RULE | FEATURE-NOT-PORTED | No AI or jobs panel in GPUI. |
 | [L:ai-ops-auto-settle-review](lessons/ai-ops-auto-settle-review.md) | Automatic AI settlement must reconcile custody before releasing claims | RULE | FEATURE-NOT-PORTED | No AI in GPUI. |
 | [L:ai-ops-bound-spool-sweep](lessons/ai-ops-bound-spool-sweep.md) | Acquisition release cancels a pending bound host spool | RULE | FEATURE-NOT-PORTED | No AI in GPUI. |
@@ -1143,7 +1143,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:055 | removing UI row != worker cancel. | RULE | FEATURE-NOT-PORTED | No progress dialog/jobs panel in GPUI; transfer.rs:214 cancel only via conflict prompt. |
 | A:056 | any view showing a dir must register a watch. | RULE | FEATURE-NOT-PORTED | Miller not in GPUI. |
 | A:057 | fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Scope role-based queries when multiple widgets share the same ARIA role | N/A-INFRA | - | Playwright locator/test-harness plumbing only. |
-| A:058 | marquee rect correct at non-default zoom. | RULE | FEATURE-NOT-PORTED | GPUI has no marquee (README Not ported). |
+| A:058 | marquee rect correct at non-default zoom. | RULE | HONOURED-TESTED | No zoom conversion: band and hit rects are window pixels as painted. tests/ui_marquee.rs acceptance runs at 150% (details_reverse_marquee_at_150_percent, list/tiles at 150%). |
 | A:059 | perf/marquee-selection-remaining-lag: Eliminate remaining marquee selection lag sources | N/A-WEBVIEW | - | rAF pipeline, getBoundingClientRect, Svelte reactive Set; marquee also not ported. |
 | A:060 | perf/marquee-selection-raf-throttle: Coalesce high-frequency pointer events to display refresh rate | N/A-WEBVIEW | - | DOM rAF/reactive-chain/compositor transform specifics. |
 | A:061 | OS file drops handled in-app, not navigating. | RULE | HONOURED-UNTESTED | src/ui/pane.rs:1714 drag_over::<ExternalPaths>, :1717 on_drop. |
@@ -1223,7 +1223,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:135 | only load thumbnails near viewport. | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI. |
 | A:136 | same-dir folder copy to 'name - Copy' works. | RULE | HONOURED-UNTESTED | GPUI uses own model/fs_ops.rs:472 copy_tree to the explicit target (no fs_extra); same-dir folder copy not tested end to end. |
 | A:137 | one keystroke runs paste once. | RULE | HONOURED-UNTESTED | GPUI dispatches via keymap actions, one handler (ui/pane.rs:1708). tests/ui_workspace.rs:412 copy_paste... does not assert no extra copy. |
-| A:138 | marquee must hit-test real grid geometry. | RULE | FEATURE-NOT-PORTED | No marquee in GPUI. |
+| A:138 | marquee must hit-test real grid geometry. | RULE | HONOURED-TESTED | Hit tests the painted entry bounds clipped to their scrollers (no row math). tests/ui_marquee.rs tiles_*_marquee, list_band_skips_card_rows_scrolled_out_of_their_card (revert-checked). |
 | A:139 | batch delete, selection drops deleted paths. | RULE | HONOURED-TESTED | domain/selection.rs:290 selection_survives_reorder_and_drops_vanished_rows; pane.rs:597 delete(entries). |
 | A:140 | same key may bind differently per context. | RULE | HONOURED-TESTED | domain/keybindings.rs:465 conflicts_cover_duplicates_prefixes_and_respect_scopes; commands.rs:982 same chord allowed across key scopes. |
 | A:141 | tauri-pghn / tauri-enf4: Themed Icons via CSS Variables | N/A-WEBVIEW | - | CSS cascade. |
@@ -1438,7 +1438,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `ebd351f3f` | permanent delete in Trash view needs confirmation; Linux drag works. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `c53c2edcd` | OS file clipboard path arrays. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `23cb322ef` | directories on FAT32 must list. | RULE | HONOURED-UNTESTED | Fix is in Tauri-only src/files/native_directory/windows.rs; GPUI lists via explorer-core vfs.rs:604 std fs::read_dir (works on FAT) |
-| `76721ed89` | fix: keep marquee drags from loading previews mid-drag (#1169) (#1192) | RULE | FEATURE-NOT-PORTED | Same fix as L:1169-marquee-settled-preview. |
+| `76721ed89` | fix: keep marquee drags from loading previews mid-drag (#1169) (#1192) | RULE | HONOURED-TESTED | Same fix as L:1169-marquee-settled-preview (tests/ui_marquee.rs the_preview_waits_for_the_drag_to_settle). |
 | `f1d462625` | clipboard probe timeouts. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
 | `41e93cd29` | fix: capture GNOME native drag intent from source focus restoration (#1187) | N/A-WEBVIEW | - | WebKitGTK/GTK drag intent capture |
 | `f9d7f055a` | fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184) | RULE | FEATURE-NOT-PORTED | Same fix as L:927-wayland-cut-per-write-identity. |
@@ -1488,7 +1488,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `af8594065` | fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730) | RULE | FEATURE-NOT-PORTED | Same fix as L:728-pdf-centered-zoom. |
 | `746ff6440` | fix: drain native driver logs and release owned streams during cleanup (#968) | N/A-INFRA | - | drain native driver logs in e2e cleanup |
 | `70f5c0b81` | fix: show immediate progress while pasting clipboard images (#722) (#961) | RULE | FEATURE-NOT-PORTED | Same fix as L:722-clipboard-image-progress. |
-| `563bcad25` | fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959) | RULE | FEATURE-NOT-PORTED | Same fix as L:756-scaled-marquee-scroll-geometry. |
+| `563bcad25` | fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959) | RULE | HONOURED-TESTED | Same fix as L:756-scaled-marquee-scroll-geometry (tests/ui_marquee.rs scrolling_under_a_still_band_reselects). |
 | `7d079a119` | fix: downvote dismissed Recent locations without erasing history (#754) (#956) | RULE | HONOURED-TESTED | Same fix as L:754-recent-location-downvote. |
 | `19d77d85e` | fix: record and execute complete custom shortcut chords (#759) (#955) | RULE | HONOURED-TESTED | Same fix as L:759-custom-chord-recording. |
 | `d9a05427a` | GDrive shortcut hidden when absent. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
@@ -2056,8 +2056,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `9f7f1f7c9` | fix: move waitForTimeout outside command filter perf measurement | N/A-INFRA | - | Playwright spec only |
 | `f4356f393` | fix: scale file icons to fill tile at medium/large sizes | N/A-WEBVIEW | - | CSS sizing |
 | `671c1abdc` | menus stay on screen. | RULE | UNCLEAR | GPUI uses gpui_kit PopupMenu (pane.rs:1753); edge fitting unverified, open a menu at bottom-right to check. |
-| `de9fc6c0d` | fix: clamp marquee Y to container height to prevent overflow scrollbars | RULE | FEATURE-NOT-PORTED | No marquee selection in GPUI |
-| `14ebb2e0c` | fix: reduce marquee drag lag at medium/large tile sizes | RULE | FEATURE-NOT-PORTED | No marquee selection in GPUI |
+| `de9fc6c0d` | fix: clamp marquee Y to container height to prevent overflow scrollbars | RULE | HONOURED-TESTED | `Marquee::drag_to` clamps to the list below its floor; tests/ui_marquee.rs a_release_outside_the_list_ends_and_commits, domain::marquee the_band_is_clamped_to_the_container_below_its_floor. |
+| `14ebb2e0c` | fix: reduce marquee drag lag at medium/large tile sizes | RULE | HONOURED-TESTED | `Marquee::take_hits` reports only changed hit sets, so unchanged moves touch no selection; domain::marquee take_hits_reports_only_changes. |
 | `b35e26de7` | fix: dev.sh default path nukes caches directly instead of via clean-rebuild | N/A-INFRA | - | Dev script |
 | `444941d3e` | fix: sync SvelteKit before dev server start to prevent PostCSS errors | N/A-INFRA | - | Dev script |
 | `2cfaa5671` | fix: separate display size from backend genSize in ThumbnailImage | RULE | FEATURE-NOT-PORTED | No thumbnails in GPUI |
@@ -2121,7 +2121,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `6365bc6b9` | fix(ci): use bun install without frozen-lockfile for cross-platform, fix Arch PATH | N/A-INFRA | - | CI/packaging |
 | `ba1064627` | fix(ci): install bun manually in arch container, fix builder PATH | N/A-INFRA | - | CI/packaging |
 | `6b0203716` | fix(ci): use cargo tauri instead of bunx, drop macOS x86, bump v0.2.1 | N/A-INFRA | - | CI/release |
-| `f88faddeb` | drag-select must end when button released outside. | RULE | FEATURE-NOT-PORTED | GPUI has no marquee. |
+| `f88faddeb` | drag-select must end when button released outside. | RULE | HONOURED-TESTED | Window-level capture listeners end the drag on any release; a move with no button held abandons it. tests/ui_marquee.rs a_missed_release_ends_the_drag_without_applying_the_move (revert-checked), a_release_outside_the_list_ends_and_commits. |
 | `120a9e8d8` | fix: use CSS grid for list view columns to ensure even distribution | N/A-WEBVIEW | - | CSS grid |
 | `cf2f8f640` | fix: improve rapture theme text contrast for secondary/tertiary text | N/A-WEBVIEW | - | CSS theme palette |
 | `dd1555459` | fix: make details column headers opaque and adjust rapture background | N/A-WEBVIEW | - | CSS styling |
@@ -2146,7 +2146,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `29091632a` | list key handlers ignore text-input keystrokes. | RULE | HONOURED-UNTESTED | Inline rename/filter use a focused Input entity (ui/pane.rs:700); README says Space types in inputs; no explicit test. |
 | `0c4c164f4` | trailing slash completes children of dir. | RULE | HONOURED-TESTED | src/domain/paths.rs:329 address_input asserts split_autocomplete_input("/usr/") gives dir, empty prefix. |
 | `5157bea49` | fix: show house icon in address bar breadcrumb for home directory | N/A-WEBVIEW | - | visual only |
-| `4422cd756` | marquee may start anywhere in empty list area. | RULE | FEATURE-NOT-PORTED | No marquee in GPUI. |
+| `4422cd756` | marquee may start anywhere in empty list area. | RULE | HONOURED-UNTESTED | List and Tiles have no floor (the container's top); only Details stops at its header (ui/pane/marquee.rs begin_marquee). |
 | `b6a94a912` | file changes propagate to other windows. | RULE | FEATURE-NOT-PORTED | No multi-window in GPUI. |
 | `d9c8e661a` | reopen-closed restores window. | RULE | FEATURE-NOT-PORTED | No multi-window in GPUI. |
 | `7bd3e2c2a` | fix: make details view column headers opaque when scrolling | N/A-WEBVIEW | - | CSS styling |
@@ -2204,7 +2204,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:comp-06 (`src/lib/components/CLAUDE.md`) | cursor jumps reveal row first. | RULE | HONOURED-UNTESTED | ui/pane.rs:467 reveal_cursor uses scroll_to_item(Nearest) on uniform list; no Ctrl+End scroll test found |
 | R:comp-07 (`src/lib/components/CLAUDE.md`) | File-list views and panes: - Never size painted layout from a ResizeObserver measurement committed in a later frame: the pane canvas fills… | N/A-WEBVIEW | - | ResizeObserver frame-delay is DOM-specific |
 | R:comp-08 (`src/lib/components/CLAUDE.md`) | File-list views and panes: - Panel resize handles are one component, `ResizeHandle.svelte` (#1925): add a new one with an `edge`, never pri… | N/A-WEBVIEW | - | Svelte component/CSS reuse contract |
-| R:comp-09 (`src/lib/components/CLAUDE.md`) | marquee must not trail pointer in image folders. | RULE | FEATURE-NOT-PORTED | Marquee not ported (README) |
+| R:comp-09 (`src/lib/components/CLAUDE.md`) | marquee must not trail pointer in image folders. | RULE | HONOURED-UNTESTED | GPUI paints the band as one quad per frame; there is no composited layer to resize. |
 | R:comp-10 (`src/lib/components/CLAUDE.md`) | repo-folder badge distinct from folder icon. | RULE | FEATURE-NOT-PORTED | No repo-folder badge in GPUI (grep GitBadge/repo folder found only status chips) |
 | R:comp-11 (`src/lib/components/CLAUDE.md`) | compact repo badge geometry in all views. | RULE | FEATURE-NOT-PORTED | No repo-folder badge in GPUI |
 | R:comp-12 (`src/lib/components/CLAUDE.md`) | Details view: - Details header column menus use `fixedMenuPosition` to convert pointer, viewport and rendered menu dimensions through  | N/A-WEBVIEW | - | WebKit zoom offset and DOM event bubbling workaround; Details column menu itself not ported |

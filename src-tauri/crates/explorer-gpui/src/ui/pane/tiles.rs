@@ -540,6 +540,8 @@ impl PaneView {
             }))
             .children(message)
             .children(tiles);
+        // A press in the panel between tiles is not the grid's background.
+        let panel = self.claim_press(panel, cx);
         out.push(self.drop_into(panel, target, cx).into_any_element());
         if let Some((x0, width)) = b.label {
             out.push(self.stacked_label(spec, x0, width, group_top + b.top, tk, cx));

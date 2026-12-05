@@ -1410,6 +1410,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ## src-tauri/crates/explorer-gpui/ — Native GPUI shell (#2022, ADR 0032; branch `feat/gpui-migration` only). Standalone Cargo workspace (Rust 1.100.0), excluded from the `src-tauri` workspace. README: run, seams, gotchas.
 - `src/main.rs` — binary entry: `explorer-gpui [FLAGS] [FOLDER]` (`model::launch::start_path`) → `ui::run`.
+- `examples/capture_pointer.rs` — capture driver: the shell plus a scripted pointer (`CAPTURE_POINTER`) played through GPUI's input dispatch, for gesture screenshots on a hidden output without moving the real cursor.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).
@@ -1424,6 +1425,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
+- `src/domain/marquee.rs` — marquee selection geometry: `Marquee` drag (press inside the list below the Details header, clamp, buttonless move abandons), the band, strict-overlap `covered` hit test of painted entries clipped to their scrollers, `take_hits` change detection.
 - `src/domain/menu.rs` — context-menu model (`MenuEntry`/`MenuItem` generic over the command: hints, danger, checks, disabled), separator tidying, wrapping keyboard steps over actionable rows.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
@@ -1470,6 +1472,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane/bin.rs` — the pane's Recycle Bin view at `trash://`: sortable Name/Original location/Date deleted/Size rows, selection, Restore and Delete Permanently (toolbar, keys, context menu), relist on trash revision; replaces the file list so no file command writes into the trash.
 - `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel, the indicators toggle, and the per-pane commit graph (`toggle_graph`, `git_fetch`).
 - `src/ui/pane/list.rs` — List view: classic row-major grid (Folder Peek off) or the column flow with peek cards, "+N more"/Less, card grip and wheel, keyboard and reveal.
+- `src/ui/pane/marquee.rs` — marquee in the pane: records each entry's painted bounds and content mask, starts on a background press, window-level move/release/press listeners, re-hit after every frame (scroll), selection gesture for the preview, the band.
 - `src/ui/pane/peek.rs` — Folder Peek in the pane: capability sync, peek scans/watches/filter scans, toggles, two-step Escape, caret-less notice, carets, Open action, guides, Details status rows.
 - `src/ui/pane/tiles.rs` — Tiles view: plain grid, or panels laid out by `domain::tile_panels` with tabs, stacked labels, panel scrolling, spatial keys and reveal.
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
@@ -1486,4 +1489,5 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, docks, resize, fullscreen, image-cache eviction.
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
 - `tests/ui_peek.rs` — headless Folder Peek suite: carets and nesting, status rows, two-step Escape, Ctrl+A/type-ahead at root, caret-less mode, setting toggle, restored tabs, List cards/spill/Less and keys, classic List, Tiles panels and keys, split panes.
+- `tests/ui_marquee.rs` — headless marquee suite: acceptance in Details/List/Tiles at 100%/150%, fast release, Ctrl add with anchor kept, preview settle, missed/outside release, blur and right-press cancel, header and status rows, peek rows, card clipping, panels, scroll under a still band.
 - `tests/ui_settings.rs` — headless Settings/keybinding/cheatsheet suite: controls change behaviour and persist across restart, shared `settings.json` merge and live reload, legacy migration, rebinding/chords/conflicts/reset, row bounds.

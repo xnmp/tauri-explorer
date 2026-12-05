@@ -633,6 +633,8 @@ impl PaneView {
             }))
             .children(guides)
             .children(rows);
+        // A press in the card between rows is not the list's background.
+        let body = self.claim_press(body, cx);
         self.drop_into(body, card.path.clone(), cx)
             .into_any_element()
     }
@@ -662,6 +664,7 @@ impl PaneView {
             .text_color(tk.c(|t| t.text_tertiary))
             .overflow_hidden()
             .child(message.clone().test_text(message));
+        let row = self.claim_press(row, cx);
         self.drop_into(row, parent.to_string(), cx)
             .into_any_element()
     }

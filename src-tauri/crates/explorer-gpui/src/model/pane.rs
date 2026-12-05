@@ -115,6 +115,9 @@ pub struct PaneState {
     tree: Option<Tree>,
     /// The clock the last peek update saw (decides "Loading…").
     peek_now: Instant,
+    /// While a marquee drags, the selection content loaders (the preview)
+    /// keep seeing: the one from before the drag (#1169).
+    settled: Option<PaneSelection>,
 }
 
 impl PaneState {
@@ -139,6 +142,7 @@ impl PaneState {
             capability: PeekCapability::None,
             tree: None,
             peek_now: Instant::now(),
+            settled: None,
         }
     }
 
@@ -690,8 +694,35 @@ impl PaneState {
             .collect()
     }
 
-    /// The selection as the preview sees it (cheap for large selections).
+    /// Starts a selection gesture (a marquee drag): until it ends, the
+    /// preview keeps the selection from before it, so a band crossing one
+    /// file on its way loads nothing (#1169). The live selection, its
+    /// highlight and the status bar count still update every move.
+    pub fn begin_selection_gesture(&mut self) {
+        if self.settled.is_none() {
+            self.settled = Some(self.live_preview_selection());
+        }
+    }
+
+    /// Ends the gesture: the preview follows the settled selection.
+    pub fn end_selection_gesture(&mut self) {
+        self.settled = None;
+    }
+
+    pub fn selection_gesture_active(&self) -> bool {
+        self.settled.is_some()
+    }
+
+    /// The selection as the preview sees it (cheap for large selections):
+    /// the pre-gesture one while a marquee drags.
     pub fn preview_selection(&self) -> PaneSelection {
+        match &self.settled {
+            Some(settled) => settled.clone(),
+            None => self.live_preview_selection(),
+        }
+    }
+
+    fn live_preview_selection(&self) -> PaneSelection {
         match self.selection.count() {
             0 => PaneSelection::Nothing,
             1 => self
@@ -834,6 +865,30 @@ mod tests {
         assert_eq!(names(&p), ["docs", "src", "a.txt", "b.txt"]);
         p.set_show_hidden(true);
         assert_eq!(names(&p), ["docs", "src", ".hidden", "a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn a_selection_gesture_keeps_the_preview_on_the_settled_selection() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.selection.select_only("/root/a.txt".into());
+        p.begin_selection_gesture();
+        // The band crosses b.txt alone, then both files.
+        p.selection.apply_band(vec!["/root/b.txt".into()], false);
+        assert_eq!(
+            p.selection.count(),
+            1,
+            "the live selection follows the band"
+        );
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.selection
+            .apply_band(vec!["/root/a.txt".into(), "/root/b.txt".into()], false);
+        p.selection.apply_band(vec!["/root/b.txt".into()], false);
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.end_selection_gesture();
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "b.txt"));
     }
 
     #[test]

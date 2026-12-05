@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 42 | 100 | 141 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 4 | 20 | 37 | 4 |
+| Browser (`e2e/`) | 320 | 46 | 99 | 137 | 38 |
+| Native (`e2e-tauri/specs/`) | 65 | 4 | 21 | 36 | 4 |
 
 ## Verified outside the spec triage
 
@@ -38,7 +38,6 @@ Browser specs:
 - Themes and layouts: 6 specs
 - Undo/redo and recovery: 4 specs
 - Multiple windows and window chrome: 4 specs
-- Marquee selection: 4 specs
 - Miller columns: 4 specs
 - Updater: 3 specs
 - Tab overflow and drag-reorder: 3 specs
@@ -58,7 +57,6 @@ Native specs:
 - Image editor and clipboard images: 2 specs
 - Git status, palette and badges: 1 spec
 - Miller columns: 1 spec
-- Marquee selection: 1 spec
 
 ## Browser specs (`e2e/*.spec.ts`)
 
@@ -128,7 +126,7 @@ Native specs:
 | `folder-peek-caret-option.spec.ts` | Partial | Caretless click toggles and selects, refused double-click notice with 60s cooldown, carets setting and palette toggle live, hover Open action, restored tabs keep peeks (`tests/ui_peek.rs` `caretless_rows_toggle_on_click_and_refuse_double_click`, `a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none`); Open placement under Name-column resize unverified |
 | `folder-peek-details.spec.ts` | Ported | `tests/ui_peek.rs` `a_caret_opens_a_folder_in_place_indented_under_it`, `nested_peeks_are_remembered_and_empty_folders_say_so`; per-level sort in `model::peek` unit tests |
 | `folder-peek-filter.spec.ts` | Partial | Filter keeps folders with a match up to 3 levels deep (bounded walk, `domain::folder_peek::filter_keeps` unit tests); no UI test |
-| `folder-peek-interactions.spec.ts` | Partial | Ctrl+A root-only, two-step Escape, collapse pruning, operation roots, drop on nested rows, type-ahead at root, split pane independent (`tests/ui_peek.rs`); no marquee, no Tab-order or compress checks |
+| `folder-peek-interactions.spec.ts` | Partial | Ctrl+A root-only, two-step Escape, collapse pruning, operation roots, drop on nested rows, type-ahead at root, split pane independent (`tests/ui_peek.rs`); marquee takes nested rows and skips status rows (`tests/ui_marquee.rs` `details_band_takes_peeked_rows_and_skips_status_rows`); no Tab-order or compress checks |
 | `folder-peek-list.spec.ts` | Partial | Cards in the column flow with scroll, guides, +N more, grip resize (remembered), keyboard through cards (`tests/ui_peek.rs` `list_cards_scroll_under_their_folder_and_more_spills_then_less_returns`, `list_arrows_walk_into_a_card_and_stop_at_the_column_end`); no fade masks, no assistive tree, grip untested |
 | `folder-peek-loading.spec.ts` | Partial | Loading only after 150ms, remembered listing while revalidating (`model::peek` unit tests); no UI test |
 | `folder-peek-renderer.spec.ts` | N/A (WebView) | Lazy renderer focus ownership; the native views are not loaded lazily |
@@ -205,7 +203,7 @@ Native specs:
 | `linux-volume-review-evidence.spec.ts` | Partial | Removable Drives listed; no mount flow or UDisks handling |
 | `list-column-flow.spec.ts` | Partial | List is column-major with horizontal scroll; no windowing or wheel mapping |
 | `list-layout-stable.spec.ts` | Partial | List renders; rename layout-shift behaviour unverified |
-| `list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); no marquee across the spill break |
+| `list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); marquee clips card rows to their card (`tests/ui_marquee.rs`); marquee across the spill's column break untested |
 | `list-peek-lineage.spec.ts` | Gap | Folder Peek not implemented |
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Gap | No macOS vibrancy |
@@ -214,10 +212,10 @@ Native specs:
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
 | `markdown-preview-colours.spec.ts` | Partial | TextView uses theme colours; heading/link accent colours unverified |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
-| `marquee-compositor-only.spec.ts` | Gap | No marquee selection |
-| `marquee-compositor-only-scrollbar.spec.ts` | Gap | No marquee selection |
-| `marquee-preview-settle.spec.ts` | Gap | No marquee selection |
-| `marquee-selection-acceptance.spec.ts` | Gap | No marquee selection |
+| `marquee-compositor-only.spec.ts` | Ported | The band frames the drag in Details, List and Tiles at 100% and 150% (`tests/ui_marquee.rs` `*_marquee*` acceptance tests assert its bounds); its transform-only layers are a WebKitGTK repaint workaround with no GPUI counterpart |
+| `marquee-compositor-only-scrollbar.spec.ts` | N/A (WebView) | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list |
+| `marquee-preview-settle.spec.ts` | Ported | `tests/ui_marquee.rs` `the_preview_waits_for_the_drag_to_settle` (live selection, preview keeps its pre-drag subject until release); rows take no hover highlight during the drag (untested) |
+| `marquee-selection-acceptance.spec.ts` | Ported | `tests/ui_marquee.rs`: forward and reverse drags in Details, List and Tiles at 100%/150% select exactly the entries the band overlaps, and a release with no move since the press commits at the release point |
 | `miller-columns.spec.ts` | Gap | No Miller columns |
 | `miller-columns-mutations.spec.ts` | Gap | No Miller columns |
 | `miller-resize.spec.ts` | Gap | No Miller columns |
@@ -311,7 +309,7 @@ Native specs:
 | `scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging |
 | `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified |
 | `scm-subfolder.spec.ts` | Ported | `the_panel_follows_the_pane_into_a_subfolder` (changes, untracked and staged rows scoped), `scm_rows_are_scoped_to_the_browsed_subfolder` |
-| `selection.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; no marquee drag selection |
+| `selection.spec.ts` | Ported | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; marquee drag, missed release (buttonless move), release outside the list, blur and right-press cancel (`tests/ui_marquee.rs`) |
 | `separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified |
 | `settings-search.spec.ts` | Ported | Search keeps only matching rows and hides empty sections; Escape clears, then closes (the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes) |
 | `settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported |
@@ -433,7 +431,7 @@ Native specs:
 | `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
-| `scaled-marquee.spec.ts` | Gap | No marquee selection |
+| `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
 | `search-watch-isolation.spec.ts` | Partial | Quick Open walk exists; recursive registration isolation n/a |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
 | `shared-ai-services.spec.ts` | Gap | No AI or plugins |

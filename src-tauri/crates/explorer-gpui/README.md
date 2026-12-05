@@ -40,7 +40,7 @@ In short:
 
 - **Views:** Details, List and Tiles.
 - **Folder Peek** (setting, on by default; "Toggle Folder Peek", "Toggle Folder Peek Carets", "Peek into Folder", "Collapse All Peeks"): carets open folders in place. Details nests them with 22px levels and guide lines; List flows into sideways-scrolling columns where an open folder becomes a scrolling card under its header, with a row grip, "+N more" (spill, then every row across columns) and Less; Tiles shows top-level folders in panels below, above or stacked under their row, with spatial arrow keys. Loading/Empty/error rows, peeks watched and rescanned, filter matches inside peeks (#1510), Ctrl+A and type-ahead at the top level, two-step Escape, caret-less mode (a click toggles, double-click advises Enter once a minute, hover Open), and Ctrl+Shift+T restoring a tab's peeks. Off restores the flat Details/Tiles and the classic row-major List (List View Columns / max width settings). Expansion is session-only. Logic: `domain/folder_peek.rs`, `domain/list_flow.rs`, `domain/tile_panels.rs`, `model/peek.rs`.
-- **Selection:** click, Ctrl-click and Shift-click, keyboard navigation (with yazi keys), type-ahead.
+- **Selection:** click, Ctrl-click and Shift-click, keyboard navigation (with yazi keys), type-ahead, and marquee (rubber-band) selection in Details, List and Tiles. A press on the list's background starts the band; it selects the entries it overlaps as painted, Folder Peek rows, List card rows and Tiles panel tiles included (clipped to their card or panel), and skips status rows. Ctrl/Cmd adds to the selection; cursor and anchor stay put. The preview waits for the release (#1169). A release anywhere ends the drag; a move without the button, a window blur, a right press or a navigation cancels it. Logic: `domain/marquee.rs`, `ui/pane/marquee.rs`.
 - **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation (through `explorer-platform`: identity-checked, never crossing a mount, ADR 0019 trash placement, and a confirmed permanent delete offered where a volume has no usable trash), copy/cut/paste with conflict prompts that compare size and age, drag and drop.
 - **Recycle Bin:** the sidebar's Recycle Bin opens `trash://` in the pane (tab "Recycle Bin"; the status bar counts its items). It lists every trash the platform reads, with original location, date deleted and size (sortable). Restore puts items back and refuses an occupied destination or a missing folder. Delete Permanently asks first and removes by entry ID. File commands do nothing there.
 - **Tabs and panes:** split panes with directional focus, copy/move to the other pane.
@@ -61,7 +61,7 @@ Not ported yet:
 - **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), and chip-scoped menus.
 - **SCM:** discard and remove (the WebView's `git_discard` safety lives in the Tauri crate's ~5k-line contained-removal stack, which is not shared yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
 - **Content views:** thumbnails, Miller columns. Folder Peek lacks spring-open peeks during a drag, lineage peeks, List card fade masks, the Tiles band grip, panel motion and ribbon outlines, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer, no syntax highlighting, no math rendering and no image zoom or pan.
-- **Selection and history:** marquee selection, undo/redo.
+- **Selection and history:** undo/redo. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
 - **Extensions and integrations:** plugins, AI features, themes beyond light/dark, OS file-clipboard interop.
 - **Settings and shortcuts:** Settings rows for unported features (terminal, thumbnails, columns, translucency and so on), keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
 - **Windowing:** multiple windows sharing a session.
@@ -94,11 +94,11 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 320 unit + 172 headless UI tests
+cargo test                                   # 331 unit + 189 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs`, `tests/ui_trash.rs` and `tests/ui_peek.rs` open the
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs`, `tests/ui_trash.rs`, `tests/ui_peek.rs` and `tests/ui_marquee.rs` open the
 real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
 it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
 
@@ -197,4 +197,7 @@ GPUI facts that cost time:
 - GPUI has no letter-spacing.
 - Element ids built from tuples (`("picker-item", ix)`) are `NamedInteger`s, so `find_all("picker-item")` does not match them; probe `try_find((name, i))` instead.
 - To prove a handler leaves the UI thread, dispatch in one `update_window` and paint in the next without `run_until_parked`. `Window::dispatch_action` is deferred until its update ends, and `TestAppContext::dispatch_action` (like the `run`/`keys` helpers) parks the executor, which runs background tasks too, so a synchronous and an off-thread handler look the same there.
+- `on_mouse_move` fires only while its element is hovered. A gesture that must follow the pointer anywhere (the marquee) registers `window.on_mouse_event` listeners for `MouseMoveEvent`/`MouseUpEvent` from a `canvas` paint closure each frame while it runs, in the Capture phase so no child can swallow them.
+- `window.content_mask()` read in an element's prepaint is the visible area of every scroller around it; `on_prepaint` plus the mask gives a painted, clipped hit rect (the marquee's `record_hit`).
+- Pointer gestures on the release build: `cargo build --release --example capture_pointer`, then run it with `CAPTURE_POINTER="wait:2500;down:900,500;drag:600,255"` (window-logical pixels). The script plays through GPUI's own dispatch, so captures on the hidden output never move the real cursor.
 - Advance the fake clock with `cx.executor().advance_clock(..)` to pass debounces (`SUGGEST_DEBOUNCE`, `SEARCH_DEBOUNCE`, the refresh cadence); `background_executor().now()` is that clock, so `Instant` arithmetic in the model stays deterministic.

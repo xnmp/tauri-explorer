@@ -34,7 +34,7 @@ L:1116-show-hidden-discoverability	lesson	#1116 — "hidden files aren't showing
 L:1133-ci-trigger-policy	lesson	Heavy CI belongs after every dev merge	Workflow triggers and concurrency	CI,workflow,dev push,concurrency	N/A-INFRA	-	-	other
 L:1138-linux-renderer-loss-reload	lesson	#1138 — A crashed Linux renderer left a blank window until restart	WebKitGTK web process death not reloaded	blank window,renderer crash,recovery	N/A-WEBVIEW	-	-	window-chrome
 L:1152-recursive-watch-ack-after-overlap-rebuild	lesson	1152: a recursive-watch write can go unacknowledged when it lands during an overlap rebuild	Coverage reports healthy during pending rebuild	recursive watch,flaky,acknowledge,overlap	N/A-INFRA	-	-	watcher-refresh
-L:1169-marquee-settled-preview	lesson	#1169: Marquee drags stalled when the band crossed a single file	Preview loads on transient one-file selection	marquee,preview,stall,drag	RULE	FEATURE-NOT-PORTED	-	marquee
+L:1169-marquee-settled-preview	lesson	#1169: Marquee drags stalled when the band crossed a single file	Preview loads on transient one-file selection	marquee,preview,stall,drag	RULE	HONOURED-TESTED	-	marquee
 L:1170-report-relay-video-deployment	lesson	Video reports and relay deployment (#1170)	Relay deployment lagged app; error message dropped	report,video,relay,invalid	N/A-INFRA	-	-	reports-diagnostics
 L:1171-linux-video-silent-audio	lesson	#1171 — Linux videos play without sound	Missing GStreamer audio decoder leaves audio unlinked	video,no sound,Linux,gstreamer	N/A-WEBVIEW	-	-	preview
 L:1172-process-custody-inference	lesson	Process custody must be explicit, never inferred from unreleased admissions	Plugin process admission ledger ambiguous ownership	plugin,process,custody,codex	RULE	FEATURE-NOT-PORTED	-	plugins
@@ -94,7 +94,7 @@ L:1368-e2e-impact-map	lesson	Coverage-based E2E selection: what browser coverage
 L:1381-shared-e2e-bundle	lesson	Serving browser E2E from a prebuilt bundle (#1381)	Playwright serves prebuilt Vite bundle	e2e,bundle,vite,flaky	N/A-INFRA	-	-	other
 L:1384-webkit-resize-observer-loop	lesson	The ResizeObserver loop at dense island startup was the frame sampler's	WebKit ResizeObserver with pending stylesheet	ResizeObserver,loop,startup,webkit	N/A-WEBVIEW	-	-	window-chrome
 L:1386-per-push-impact-map	lesson	#1386 — per-dev-push E2E impact map	coverage-based e2e test selection	CI,coverage,impact map,selection	N/A-INFRA	-	-	other
-L:1387-marquee-drag-end-initial-time	lesson	#1387 — first clicks after page load read as a marquee drag release	elapsed timestamp initialised to 0	first click,ignored,marquee,startup	RULE	FEATURE-NOT-PORTED	-	marquee
+L:1387-marquee-drag-end-initial-time	lesson	#1387 — first clicks after page load read as a marquee drag release	elapsed timestamp initialised to 0	first click,ignored,marquee,startup	RULE	HONOURED-UNTESTED	-	marquee
 L:1388-spring-peek-first-frame-readiness	lesson	Rows hit-test before the first frame measures the List	rows exist before ResizeObserver measures height	spring load,flaky,webkit,list layout	N/A-WEBVIEW	-	-	folder-peek
 L:1404-quick-open-threadpool-busy	lesson	Busy rayon pool emptied Quick Open (#1404)	jwalk on busy global rayon pool yields ThreadpoolBusy	quick open,empty results,large folder,stale	RULE	HONOURED-UNTESTED	-	quick-open
 L:1405-ai-operations-model-proptest	lesson	AI-operation fixtures must own the process-wide host gates (#1405)	test fixtures share process-wide mutex	proptest,flaky,ai,timeout	N/A-INFRA	-	-	ai
@@ -324,7 +324,7 @@ L:745-native-fixture-lifetime	lesson	#745: Native fixtures must outlive the appl
 L:748-listing-transport	lesson	#748 — directory transport can dominate a WebKit frame gap	Compact columnar IPC listing payload vs JSON parse	listing, transport, frame gap, 100k	N/A-WEBVIEW	-	-	listing-backend
 L:749-inverse-rename-admission	lesson	#749: Rename history needs filesystem admission too	Undo/redo rename shares admission with forward ops	undo, rename, alias, admission	RULE	FEATURE-NOT-PORTED	-	undo-redo
 L:754-recent-location-downvote	lesson	#754: dismiss Recent rows without discarding their ranking history	Dismiss flag on frecency entry; re-access clears	recent, dismiss, frecency, sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-L:756-scaled-marquee-scroll-geometry	lesson	#756: Scaled marquee selection after virtual scrolling	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	FEATURE-NOT-PORTED	-	marquee
+L:756-scaled-marquee-scroll-geometry	lesson	#756: Scaled marquee selection after virtual scrolling	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
 L:757-linux-trash-directory-terminal-handler	lesson	Linux Trash can open a terminal through the directory MIME default (#757)	xdg-open on Trash dir resolves to terminal	trash, xdg-open, terminal, kitty	RULE	HONOURED-UNTESTED	-	trash
 L:758-separate-shortcut-settings	lesson	#758: shortcut configuration is its own surface	Dedicated keybinding dialog distinct from Settings	shortcuts, settings, dialog, stacking	RULE	HONOURED-TESTED	-	keybindings
 L:759-custom-chord-recording	lesson	#759: record complete chords and validate their final binding map	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
@@ -395,7 +395,7 @@ L:993-details-column-menu-zoom	lesson	Details column menu under interface zoom	f
 L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	FEATURE-NOT-PORTED	-	file-list-views
 L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	FEATURE-NOT-PORTED	-	file-list-views
 L:README	lesson	Lessons — one file per issue	per-issue files avoid append conflicts	merge conflict,lessons file	N/A-INFRA	-	-	other
-L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	FEATURE-NOT-PORTED	-	marquee
+L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	HONOURED-TESTED	-	marquee
 L:ai-operation-elapsed-stops	lesson	A settled AI job's duration must end at settlement, not at its last update	duration used updated_at not settled_at	duration keeps growing,jobs panel	RULE	FEATURE-NOT-PORTED	-	ai
 L:ai-ops-auto-settle-review	lesson	Automatic AI settlement must reconcile custody before releasing claims	status query before settle after restart	paid result lost,restart,provider	RULE	FEATURE-NOT-PORTED	-	ai
 L:ai-ops-bound-spool-sweep	lesson	Acquisition release cancels a pending bound host spool	release marks bound spools released	reference state machine failure,spool	RULE	FEATURE-NOT-PORTED	-	ai
@@ -465,7 +465,7 @@ A:054	archive	fix/rename-input-font-size-larger-than-file-row-font: `font: inher
 A:055	archive	fix/multifile-progress-dialog-persists-after-cancel: Cancellation must dismiss UI separately from worker abort	Cancel dismisses UI separately from worker abort	progress dialog,cancel,persists,jobs	RULE	FEATURE-NOT-PORTED	-	file-ops
 A:056	archive	fix/miller-folders-external-refresh: Cache invalidation needs registered watcher	Miller ancestors must register watchers	miller,external refresh,watch_directory	RULE	FEATURE-NOT-PORTED	-	miller-columns
 A:057	archive	fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Scope role-based queries when multiple widgets 	Playwright locator scoping under parallelism	e2e flake,strict mode,role tab	N/A-INFRA	-	-	other
-A:058	archive	fix/marquee-zoom-hit-test: CSS zoom breaks coordinate math when mixing viewport and container-relative spaces	marquee coords must divide by zoom after subtracting rect	marquee,zoom,offset,selection	RULE	FEATURE-NOT-PORTED	-	marquee
+A:058	archive	fix/marquee-zoom-hit-test: CSS zoom breaks coordinate math when mixing viewport and container-relative spaces	marquee coords must divide by zoom after subtracting rect	marquee,zoom,offset,selection	RULE	HONOURED-TESTED	-	marquee
 A:059	archive	perf/marquee-selection-remaining-lag: Eliminate remaining marquee selection lag sources	double rAF, rect cache, Svelte Set proxy	marquee,lag,drag select	N/A-WEBVIEW	-	-	marquee
 A:060	archive	perf/marquee-selection-raf-throttle: Coalesce high-frequency pointer events to display refresh rate	rAF coalescing of mousemove into $state	marquee,lag,mousemove	N/A-WEBVIEW	-	-	marquee
 A:061	archive	fix/reenable-native-drag-drop: External drops need Tauri's native handler	OS file drop must not navigate webview	drop file,navigates,full-screen image	RULE	HONOURED-UNTESTED	-	dnd
@@ -545,7 +545,7 @@ A:134	archive	tauri-qbx6: PNG Image Previews Not Working	convert RGBA to RGB bef
 A:135	archive	tauri-1rzt: Laggy Image Previews	defer thumbnail IPC until near viewport	thumbnails,lag,tiles,offscreen	RULE	FEATURE-NOT-PORTED	-	thumbnails
 A:136	archive	tauri-qz5t: Copy/Paste Folder with Files Not Working	create target dir, content_only copy for renamed target	copy folder,same dir,Copy name,fails	RULE	HONOURED-UNTESTED	-	file-ops
 A:137	archive	tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times	single canonical key handler	paste,triple,duplicate,shortcut	RULE	HONOURED-UNTESTED	-	keyboard-focus
-A:138	archive	tauri-n5sr: Tiles View Drag Selection Mismatch	DOM AABB hit test instead of row math	marquee,tiles,selection,grid	RULE	FEATURE-NOT-PORTED	-	marquee
+A:138	archive	tauri-n5sr: Tiles View Drag Selection Mismatch	DOM AABB hit test instead of row math	marquee,tiles,selection,grid	RULE	HONOURED-TESTED	-	marquee
 A:139	archive	tauri-phud: Delete Multiple Selected Files	wire batch trash; clean selectedPaths after delete	delete,multi-select,stale selection	RULE	HONOURED-TESTED	-	selection
 A:140	archive	tauri-fadw: Architecture Improvements Epic (10 tasks)	resolver takes availability predicate	shortcut,context,when,same key	RULE	HONOURED-TESTED	-	keybindings
 A:141	archive	tauri-pghn / tauri-enf4: Themed Icons via CSS Variables	currentColor and CSS variable cascade	icon tint,theme,css variable	N/A-WEBVIEW	-	-	themes-zoom
@@ -755,7 +755,7 @@ C:95191a345	commit	fix: normalize native Git-watch readiness paths (#1254) (#125
 C:ebd351f3f	commit	fix: restore Linux drag/drop and add Trash actions (#1218)	Linux HTML5 drag ownership; trash permanent delete	drag,drop,trash,purge	RULE	FEATURE-NOT-PORTED	-	trash
 C:c53c2edcd	commit	fix: preserve Windows clipboard fixture path arrays (#1203)	Windows clipboard fixture path arrays	clipboard,windows,paths	RULE	FEATURE-NOT-PORTED	-	clipboard
 C:23cb322ef	commit	fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181)	Windows native directory reopen without file IDs for FAT32	fat32,windows,directory,listing	RULE	HONOURED-UNTESTED	-	listing-backend
-C:76721ed89	commit	fix: keep marquee drags from loading previews mid-drag (#1169) (#1192)	Preview loads on transient one-file selection	marquee,preview,stall,drag	RULE	FEATURE-NOT-PORTED	-	marquee
+C:76721ed89	commit	fix: keep marquee drags from loading previews mid-drag (#1169) (#1192)	Preview loads on transient one-file selection	marquee,preview,stall,drag	RULE	HONOURED-TESTED	-	marquee
 C:f1d462625	commit	fix: bound Windows clipboard probes without hiding timeout errors (#1189)	bound Windows clipboard probes	clipboard,windows,timeout	RULE	FEATURE-NOT-PORTED	-	clipboard
 C:41e93cd29	commit	fix: capture GNOME native drag intent from source focus restoration (#1187)	GNOME Wayland native drag intent via GTK focus	drag,gnome,wayland,focus	N/A-WEBVIEW	-	-	dnd
 C:f9d7f055a	commit	fix: prove Wayland Cut by a per-write token, not matching bytes (#927) (#1184)	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	FEATURE-NOT-PORTED	-	clipboard
@@ -805,7 +805,7 @@ C:09f12a271	commit	fix: keep minimum video docks and errors usable (#973)	minimu
 C:af8594065	commit	fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730)	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	FEATURE-NOT-PORTED	-	preview
 C:746ff6440	commit	fix: drain native driver logs and release owned streams during cleanup (#968)	drain native driver logs in e2e cleanup	ci,flake,build,test	N/A-INFRA	-	-	other
 C:70f5c0b81	commit	fix: show immediate progress while pasting clipboard images (#722) (#961)	Pending progress entry for image paste	paste image,progress,overwrite	RULE	FEATURE-NOT-PORTED	-	clipboard
-C:563bcad25	commit	fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959)	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	FEATURE-NOT-PORTED	-	marquee
+C:563bcad25	commit	fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959)	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
 C:7d079a119	commit	fix: downvote dismissed Recent locations without erasing history (#754) (#956)	Dismiss flag on frecency entry; re-access clears	recent, dismiss, frecency, sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:19d77d85e	commit	fix: record and execute complete custom shortcut chords (#759) (#955)	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
 C:d9a05427a	commit	fix: omit Google Drive sidebar shortcut without changing mount navigation (#952)	omit Google Drive sidebar shortcut without breaking mount nav	google drive,sidebar,mount	RULE	FEATURE-NOT-PORTED	-	gdrive
@@ -1373,8 +1373,8 @@ C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail no
 C:9f7f1f7c9	commit	fix: move waitForTimeout outside command filter perf measurement	e2e perf spec	e2e,perf	N/A-INFRA	-	-	other
 C:f4356f393	commit	fix: scale file icons to fill tile at medium/large sizes	CSS icon sizing	tiles,icon size	N/A-WEBVIEW	-	-	file-list-views
 C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	UNCLEAR	-	window-chrome
-C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow scrollbars	marquee overflow scrollbar	marquee,scrollbar,overflow	RULE	FEATURE-NOT-PORTED	-	marquee
-C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	FEATURE-NOT-PORTED	-	marquee
+C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow scrollbars	marquee overflow scrollbar	marquee,scrollbar,overflow	RULE	HONOURED-TESTED	-	marquee
+C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	HONOURED-TESTED	-	marquee
 C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via clean-rebuild	dev script	dev script,cache	N/A-INFRA	-	-	other
 C:444941d3e	commit	fix: sync SvelteKit before dev server start to prevent PostCSS errors	dev script	sveltekit,postcss	N/A-INFRA	-	-	other
 C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	FEATURE-NOT-PORTED	-	thumbnails
@@ -1438,7 +1438,7 @@ C:1bcd5dd4c	commit	fix: navigate to launch cwd even when restoring saved state	l
 C:6365bc6b9	commit	fix(ci): use bun install without frozen-lockfile for cross-platform, fix Arch PATH	CI/packaging	ci,bun,pkgbuild	N/A-INFRA	-	-	other
 C:ba1064627	commit	fix(ci): install bun manually in arch container, fix builder PATH	CI/packaging plus stray artifacts	ci,arch,container	N/A-INFRA	-	-	other
 C:6b0203716	commit	fix(ci): use cargo tauri instead of bunx, drop macOS x86, bump v0.2.1	CI/release	release,ci,version	N/A-INFRA	-	-	other
-C:f88faddeb	commit	fix: marquee drag select not releasing when mouseup is missed	window-level mouseup lost ends drag	marquee,stuck drag,mouseup	RULE	FEATURE-NOT-PORTED	-	marquee
+C:f88faddeb	commit	fix: marquee drag select not releasing when mouseup is missed	window-level mouseup lost ends drag	marquee,stuck drag,mouseup	RULE	HONOURED-TESTED	-	marquee
 C:120a9e8d8	commit	fix: use CSS grid for list view columns to ensure even distribution	list column layout CSS	list view,columns,spacing	N/A-WEBVIEW	-	-	file-list-views
 C:cf2f8f640	commit	fix: improve rapture theme text contrast for secondary/tertiary text	theme color tweak	rapture,contrast,text	N/A-WEBVIEW	-	-	themes-zoom
 C:dd1555459	commit	fix: make details column headers opaque and adjust rapture background	CSS header transparency	header,transparent,scroll	N/A-WEBVIEW	-	-	file-list-views
@@ -1463,7 +1463,7 @@ C:efcd206ea	commit	fix: implement undo for delete operations (tauri-15y5)	trash 
 C:29091632a	commit	fix: ignore keyboard events from inputs in ExplorerPane handler	list shortcuts steal keys from text inputs	typing,input,shortcut,space	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:0c4c164f4	commit	fix: path autocomplete trailing slash and dropdown clipping	trailing slash lists directory contents	autocomplete,trailing slash,address bar	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:5157bea49	commit	fix: show house icon in address bar breadcrumb for home directory	breadcrumb icon	breadcrumb,home icon	N/A-WEBVIEW	-	-	breadcrumbs-address
-C:4422cd756	commit	fix: remove 32px marquee boundary in list/tiles views	marquee start region	marquee,boundary	RULE	FEATURE-NOT-PORTED	-	marquee
+C:4422cd756	commit	fix: remove 32px marquee boundary in list/tiles views	marquee start region	marquee,boundary	RULE	HONOURED-UNTESTED	-	marquee
 C:b6a94a912	commit	fix: cross-window file change notifications via BroadcastChannel	cross-window refresh	multi window,stale,refresh	RULE	FEATURE-NOT-PORTED	-	multi-window
 C:d9c8e661a	commit	fix: Ctrl+Shift+T opens new window when restoring from closed window	reopen closed tab/window	reopen,ctrl+shift+t,window	RULE	FEATURE-NOT-PORTED	-	multi-window
 C:7bd3e2c2a	commit	fix: make details view column headers opaque when scrolling	CSS header transparency	header,scroll,transparent	N/A-WEBVIEW	-	-	file-list-views
@@ -1516,7 +1516,7 @@ R:comp-05	rule	File-list views and panes: - Recently active window tabs stay mou
 R:comp-06	rule	File-list views and panes: - ExplorerPane owns window-level file-list shortcuts, but FileList owns each virtua	virtualized scroller seam before focus	scroll,unmounted row,selection jump	RULE	HONOURED-UNTESTED	-	selection
 R:comp-07	rule	File-list views and panes: - Never size painted layout from a ResizeObserver measurement committed in a later 	sync canvas measurement, flushSync grid width	resize,tile layout,stale width	N/A-WEBVIEW	-	-	file-list-views
 R:comp-08	rule	File-list views and panes: - Panel resize handles are one component, `ResizeHandle.svelte` (#1925): add a new 	ResizeHandle.svelte with edge, tokens	resize handle,hit area,divider	N/A-WEBVIEW	-	-	window-chrome
-R:comp-09	rule	File-list views and panes: - The marquee band is five container-sized layers that only ever change `transform`	five container-sized layers change transform only	marquee,drag select,repaint lag	RULE	FEATURE-NOT-PORTED	-	marquee
+R:comp-09	rule	File-list views and panes: - The marquee band is five container-sized layers that only ever change `transform`	five container-sized layers change transform only	marquee,drag select,repaint lag	RULE	HONOURED-UNTESTED	-	marquee
 R:comp-10	rule	File-list views and panes: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep	--icon-git-badge distinct from folder icon	git badge,folder icon,theme colour	RULE	FEATURE-NOT-PORTED	-	git-status
 R:comp-11	rule	File-list views and panes: - Repository-folder Git badges are rendered directly by `FileIcon.svelte` in every 	compact corner SVG with theme overrides	git badge,svg geometry,icon	RULE	FEATURE-NOT-PORTED	-	git-status
 R:comp-12	rule	Details view: - Details header column menus use `fixedMenuPosition` to convert pointer, viewport and rendered 	WebKit double-scaled offsets; stop contextmenu bubbling	column menu,zoom,context menu covers	N/A-WEBVIEW	-	-	file-list-views

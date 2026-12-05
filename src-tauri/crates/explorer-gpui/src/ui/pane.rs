@@ -42,6 +42,7 @@ use gpui_kit::base::TestTextExt as _;
 mod bin;
 mod git;
 mod list;
+mod marquee;
 mod peek;
 mod tiles;
 
@@ -227,7 +228,11 @@ pub struct PaneView {
     _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
-    pointer_on_row: bool,
+    /// A row, status row, card or panel took the current press, so the
+    /// list background must not (no marquee, no clearing).
+    press_claimed: bool,
+    /// Marquee selection: the drag and the painted entries it hit-tests.
+    marquee: marquee::PaneMarquee,
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
@@ -316,7 +321,8 @@ impl PaneView {
             committing: None,
             _watch: None,
             git: git::PaneGit::default(),
-            pointer_on_row: false,
+            press_claimed: false,
+            marquee: marquee::PaneMarquee::default(),
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -359,6 +365,10 @@ impl PaneView {
     }
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
+        // A band belongs to the folder it was drawn over.
+        if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
+            self.cancel_marquee(cx);
+        }
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
         if trash::is_location(&request.path) {
@@ -1171,7 +1181,7 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pointer_on_row = true;
+        self.press_claimed = true;
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
         let Some(pos) = self.state.position_of(path) else {
@@ -1296,17 +1306,41 @@ impl PaneView {
 
     fn background_mouse_down(
         &mut self,
-        _e: &MouseDownEvent,
+        e: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_row = std::mem::take(&mut self.pointer_on_row);
+        let claimed = std::mem::take(&mut self.press_claimed);
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
-        if !on_row {
-            self.state.selection.clear();
-            cx.notify();
+        if claimed {
+            return;
         }
+        // A left press on the background starts a marquee; the band (empty
+        // for a plain click) decides the selection on release.
+        if e.button == MouseButton::Left && self.begin_marquee(e) {
+            return cx.notify();
+        }
+        if self.on_details_header(e.position) {
+            return;
+        }
+        self.state.selection.clear();
+        cx.notify();
+    }
+
+    /// A press on the Details header belongs to its columns, not the list.
+    fn on_details_header(&self, at: Point<Pixels>) -> bool {
+        self.state.view == ViewMode::Details
+            && self.marquee.header.get().is_some_and(|h| h.contains(&at))
+    }
+
+    /// Marks the current press as taken by a child (a status row, a card,
+    /// a panel), so the background neither starts a marquee nor clears.
+    fn claim_press<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
+        el.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _, _| this.press_claimed = true),
+        )
     }
 
     // ── Keyboard ──────────────────────────────────────────────────────────
@@ -1679,7 +1713,11 @@ impl PaneView {
             .test_support()
             .relative()
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                // Caret-less folder rows show Open while hovered (#1316).
+                // Caret-less folder rows show Open while hovered (#1316),
+                // but not under a marquee's pointer (#1169).
+                if this.marquee_active() {
+                    return;
+                }
                 let was = this.peek.hovered.clone();
                 if *over {
                     this.peek.hovered = Some(hovered.clone());
@@ -1726,6 +1764,8 @@ impl PaneView {
         if let Some(target) = drop_target {
             el = self.drop_into(el, target, cx);
         }
+        // During a marquee drag entries take no hover highlight (#1169).
+        let marquee = self.marquee_active();
         let hover = tk.c(|t| t.hover);
         let pressed = tk.c(|t| t.pressed);
         // `.file-item.selected`: accent 8% with a 3px accent bar and square
@@ -1735,13 +1775,19 @@ impl PaneView {
                 .border_l(px(SELECTION_BAR))
                 .border_color(tk.c(|t| t.accent))
                 .rounded_r(px(8.))
-                .hover(move |s| s.bg(pressed))
+                .when(!marquee, |el| el.hover(move |s| s.bg(pressed)))
         } else {
             el.border_l(px(SELECTION_BAR))
                 .border_color(transparent_black())
                 .rounded(px(8.))
-                .hover(move |s| s.bg(hover))
+                .when(!marquee, |el| el.hover(move |s| s.bg(hover)))
         };
+        // Where this entry was painted, for marquee hit testing.
+        let hits = self.marquee.hits.clone();
+        let hit_path = path.clone();
+        el = el.on_prepaint(move |bounds, window, _| {
+            Self::record_hit(&hits, hit_path, bounds, window)
+        });
         if self.state.selection.cursor() == Some(path.as_str()) {
             let slot = self.cursor_row.clone();
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
@@ -2005,9 +2051,11 @@ impl PaneView {
         let sort = self.state.sort();
         // `.column-headers`: 6px/16px padding on the solid background over a
         // divider; each header is 11px semibold uppercase tertiary text.
+        let header = self.marquee.header.clone();
         div()
             .id("details-header")
             .test_support()
+            .on_prepaint(move |bounds, _, _| header.set(Some(bounds)))
             .w_full()
             .flex()
             .flex_none()
@@ -2161,6 +2209,14 @@ impl PaneView {
                 },
             ))
             .into_any_element()
+    }
+
+    /// Whether the list shows a message (error, loading, empty) instead of
+    /// entries; `render_placeholder`'s conditions.
+    fn shows_placeholder(&self) -> bool {
+        self.state.error().is_some()
+            || self.state.listing().is_none()
+            || (self.state.is_empty() && self.state.edit.is_none())
     }
 
     fn render_placeholder(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2392,8 +2448,12 @@ impl Render for PaneView {
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
-        // out of view leaves none.
+        // out of view leaves none. Likewise every painted entry and the
+        // Details header, for the marquee.
         self.cursor_row.set(None);
+        self.marquee.hits.borrow_mut().clear();
+        self.marquee.header.set(None);
+        let band = self.render_marquee(&tk, cx);
         let body = match self.render_placeholder(&tk, cx) {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
@@ -2517,7 +2577,8 @@ impl Render for PaneView {
                 .absolute()
                 .size_full(),
             )
-            .child(body);
+            .child(body)
+            .children(band);
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

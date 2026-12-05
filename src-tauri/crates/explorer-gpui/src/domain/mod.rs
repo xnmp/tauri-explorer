@@ -13,6 +13,7 @@ pub mod git_graph;
 pub mod history;
 pub mod keybindings;
 pub mod list_flow;
+pub mod marquee;
 pub mod menu;
 pub mod naming;
 pub mod navigation;

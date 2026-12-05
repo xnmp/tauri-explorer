@@ -150,9 +150,14 @@ impl WorkspaceView {
             }),
             // Paths deleted while the window was in the background leave
             // the history when the user comes back (`visibilitychange`).
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     AppState::request_prune(cx);
+                } else {
+                    // Leaving the window ends any marquee drag.
+                    for pane in this.panes.values() {
+                        pane.update(cx, |p, cx| p.cancel_marquee(cx));
+                    }
                 }
             }),
         ];

@@ -11,3 +11,4 @@ pub mod navigation;
 pub mod paths;
 pub mod selection;
 pub mod status;
+pub mod theme;

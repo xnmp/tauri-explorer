@@ -1,0 +1,163 @@
+//! Typed theme tokens (Stage C decision 1: `ThemeTokens` replace CSS
+//! variables). Values are the WebView shell's default "light" and "dark"
+//! themes with Premium off (`src/lib/themes/{light,dark}.css`).
+
+/// RGBA colour, 0..=255 per channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
+
+impl Rgba {
+    pub const fn hex(rgb: u32) -> Self {
+        Rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+    }
+
+    pub const fn with_alpha(rgb: u32, alpha: f32) -> Self {
+        let a = (alpha * 255.0 + 0.5) as u8;
+        Rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a)
+    }
+
+    /// `#rrggbb` parser; `None` for malformed input.
+    pub fn parse(hex: &str) -> Option<Self> {
+        let digits = hex.strip_prefix('#')?;
+        (digits.len() == 6).then_some(())?;
+        u32::from_str_radix(digits, 16).ok().map(Self::hex)
+    }
+
+    /// `color-mix(in srgb, self p%, transparent)`.
+    pub fn mix_transparent(self, percent: f32) -> Self {
+        Rgba(self.0, self.1, self.2, ((self.3 as f32) * percent / 100.0).round() as u8)
+    }
+
+    /// Composites `self` over an opaque `base`.
+    pub fn over(self, base: Rgba) -> Rgba {
+        let a = self.3 as f32 / 255.0;
+        let ch = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
+        Rgba(ch(self.0, base.0), ch(self.1, base.1), ch(self.2, base.2), 255)
+    }
+
+    /// WCAG 2.1 relative luminance.
+    pub fn luminance(self) -> f64 {
+        let lin = |c: u8| {
+            let c = c as f64 / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(self.0) + 0.7152 * lin(self.1) + 0.0722 * lin(self.2)
+    }
+
+    /// WCAG contrast ratio between two opaque colours.
+    pub fn contrast(self, other: Rgba) -> f64 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThemeTokens {
+    pub name: &'static str,
+    pub dark: bool,
+    pub accent: Rgba,
+    pub text_primary: Rgba,
+    pub text_secondary: Rgba,
+    pub text_tertiary: Rgba,
+    pub text_on_accent: Rgba,
+    pub background: Rgba,
+    /// Panes and title bar.
+    pub card: Rgba,
+    /// Sidebar, status bar, navigation bar.
+    pub card_secondary: Rgba,
+    /// Menus and dialogs.
+    pub acrylic: Rgba,
+    pub hover: Rgba,
+    pub pressed: Rgba,
+    pub divider: Rgba,
+    pub control_stroke: Rgba,
+    pub critical: Rgba,
+    pub success: Rgba,
+    pub caution: Rgba,
+    pub folder: Rgba,
+}
+
+impl ThemeTokens {
+    /// Selected row fill: accent at 8%.
+    pub fn selection(&self) -> Rgba {
+        self.accent.mix_transparent(8.0)
+    }
+}
+
+pub const LIGHT: ThemeTokens = ThemeTokens {
+    name: "light",
+    dark: false,
+    accent: Rgba::hex(0x0066cc),
+    text_primary: Rgba::hex(0x1d1d1f),
+    text_secondary: Rgba::hex(0x5d5d5d),
+    text_tertiary: Rgba::hex(0x6b6b6f),
+    text_on_accent: Rgba::hex(0xffffff),
+    background: Rgba::hex(0xf5f5f7),
+    card: Rgba::with_alpha(0xffffff, 0.72),
+    card_secondary: Rgba::with_alpha(0xf9f9fb, 0.55),
+    acrylic: Rgba::with_alpha(0xffffff, 0.72),
+    hover: Rgba::with_alpha(0x000000, 0.035),
+    pressed: Rgba::with_alpha(0x000000, 0.022),
+    divider: Rgba::with_alpha(0x000000, 0.06),
+    control_stroke: Rgba::with_alpha(0x000000, 0.05),
+    critical: Rgba::hex(0xc42b1c),
+    success: Rgba::hex(0x0f7b0f),
+    caution: Rgba::hex(0x9d5d00),
+    folder: Rgba::hex(0xe8a800),
+};
+
+pub const DARK: ThemeTokens = ThemeTokens {
+    name: "dark",
+    dark: true,
+    accent: Rgba::hex(0x4cc2f4),
+    text_primary: Rgba::hex(0xe8e8ed),
+    text_secondary: Rgba::hex(0xafafb4),
+    text_tertiary: Rgba::hex(0x9f9fa2),
+    text_on_accent: Rgba::hex(0x000000),
+    background: Rgba::hex(0x1c1c1e),
+    card: Rgba::with_alpha(0x2c2c2e, 0.6),
+    card_secondary: Rgba::with_alpha(0x262628, 0.5),
+    acrylic: Rgba::with_alpha(0x262628, 0.92),
+    hover: Rgba::with_alpha(0xffffff, 0.07),
+    pressed: Rgba::with_alpha(0xffffff, 0.04),
+    divider: Rgba::with_alpha(0xffffff, 0.06),
+    control_stroke: Rgba::with_alpha(0xffffff, 0.10),
+    critical: Rgba::hex(0xff6b6b),
+    success: Rgba::hex(0x69db7c),
+    caution: Rgba::hex(0xffd43b),
+    folder: Rgba::hex(0xffc83d),
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_mix() {
+        assert_eq!(Rgba::parse("#0066cc"), Some(Rgba(0, 0x66, 0xcc, 255)));
+        assert_eq!(Rgba::parse("0066cc"), None);
+        assert_eq!(Rgba::parse("#06c"), None);
+        assert_eq!(Rgba::parse("#zzzzzz"), None);
+        assert_eq!(Rgba::hex(0x0066cc).mix_transparent(8.0).3, 20);
+    }
+
+    /// WCAG 2.1 AA (4.5:1) for body text on every surface it is drawn on,
+    /// composited over the window background (plan D1 contrast gate).
+    #[test]
+    fn text_meets_wcag_aa_on_every_surface() {
+        for t in [LIGHT, DARK] {
+            for surface in [t.card, t.card_secondary, t.acrylic, t.hover, t.selection()] {
+                let bg = surface.over(t.background);
+                for (label, fg) in [("primary", t.text_primary), ("secondary", t.text_secondary)] {
+                    let ratio = fg.contrast(bg);
+                    assert!(ratio >= 4.5, "{} {label} text on {surface:?}: {ratio:.2}", t.name);
+                }
+            }
+            assert!(t.text_on_accent.contrast(t.accent) >= 4.5, "{} on-accent", t.name);
+        }
+    }
+}

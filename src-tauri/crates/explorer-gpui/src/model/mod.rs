@@ -3,4 +3,6 @@
 
 pub mod fs_ops;
 pub mod pane;
+pub mod quick_open;
+pub mod store;
 pub mod workspace;

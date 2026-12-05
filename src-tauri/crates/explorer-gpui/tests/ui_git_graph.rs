@@ -358,6 +358,32 @@ const M_DELETE_TAG_INIT: usize = 11;
 // ── Showing the graph ───────────────────────────────────────────────────────
 
 #[gpui_kit::test]
+fn rows_span_the_list_so_columns_line_up_with_the_header(cx: &mut TestAppContext) {
+    // Found on the release binary: rows sized to their content, so the
+    // Author/Date/Commit cells followed each message instead of sitting
+    // under their headers.
+    let (fx, oids) = shown(cx);
+    let bounds = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+            .expect("element painted")
+    };
+    let header = bounds(cx, "graph-header-message".into());
+    let short = bounds(cx, row(&oids.init));
+    let long = bounds(cx, row(&oids.feature));
+    assert!(
+        short.right() > header.right(),
+        "a row reaches past the message column: row {:?}, header message {:?}",
+        short,
+        header
+    );
+    assert_eq!(
+        short.size.width, long.size.width,
+        "every row has the same width"
+    );
+}
+
+#[gpui_kit::test]
 fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext) {
     let (fx, o) = fixture(cx);
     assert!(!exists(cx, &fx, "git-graph"));

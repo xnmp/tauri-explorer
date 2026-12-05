@@ -618,9 +618,12 @@ impl GitGraphView {
         } else {
             format_graph_date(commit.author_time, AppState::now_ms())
         };
+        // Rows must span the list: uniform_list sizes items to their
+        // content otherwise, and the columns stop lining up with the header.
         let row = div()
             .id(row_id)
             .test_support()
+            .w_full()
             .flex()
             .items_center()
             .h(tk.px(ROW_HEIGHT))

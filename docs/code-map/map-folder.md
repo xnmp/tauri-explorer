@@ -1402,15 +1402,17 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
+- `src/domain/menu.rs` — context-menu model (`MenuEntry`/`MenuItem` generic over the command: hints, danger, checks, disabled), separator tidying, wrapping keyboard steps over actionable rows.
 - `src/domain/naming.rs` — "New folder 2" / " - Copy" naming, rename stem selection, name validation messages.
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
 - `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
+- `src/domain/special_folders.rs` — special-folder kinds ported from `special-folders.ts` (names, hues, GVfs Drive roots, Drive palette), bundled `icons/folder-glyphs/*.svg`, bottom-left badge boxes and the badge SVG fragment.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/theme.rs` — typed `ThemeTokens` (light/dark, control fills/strokes), WebView theme ids drawn dark, colour maths, WCAG contrast test.
-- `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours.
+- `src/domain/titlebar.rs` — custom title bar rules: window controls except on macOS, tab strip shown for one tab when the title bar is ours, and the in-repository tab label (`git_tab_label`, from `gitTabDisplay`).
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/fs_ops.rs` — create/rename/trash/delete, paste planning (" - Copy", conflicts) and execution with execute-time re-validation and staged Replace.
@@ -1433,7 +1435,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
 - `src/ui/icons.rs` — multi-colour SVG rasterisation (`Artwork` → `RenderImage` via `ImageSource::Custom`, cached per artwork and device px in the `IconCache` global), entry icons, sidebar/window-control glyphs.
 - `src/ui/keybindings.rs` — keybinding editor dialog: grouped searchable rows, record via a window-scoped keystroke interceptor (single key or chord), conflict/Override, Reset and Reset All.
-- `src/ui/menus.rs` — file-list context menus (`MenuModel`).
+- `src/ui/menus.rs` — file-list context menu: `file_menu_entries` (pure, per selection) and the `FileMenu` view (WebView geometry, keyboard driving, live hints), opened by the pane at the pointer or under the cursor row (Shift+F10).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
 - `src/ui/pane/git.rs` — the pane's Git layer: cancellable badge loads, repository watch, per-pane SCM panel, the indicators toggle, and the per-pane commit graph (`toggle_graph`, `git_fetch`).
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.

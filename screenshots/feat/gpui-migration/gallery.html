@@ -61,8 +61,13 @@
   Details selection with uppercase headers and six columns, the WebView's palette and Quick Open
   layout, a pill address bar and the sidebar sections. The <b>Remaining</b> items under each pair are
   the open gaps; <code>docs/gpui-polish-spec.md</code> § Punch list has the status of each item.
-  The WebView window is translucent over the wallpaper, while GPUI's is opaque, because there is no
-  blur on Linux.</div>
+  <br><br><b>Translucency (round 2):</b> neither app is translucent on Linux. Tauri requests
+  <code>transparent</code> only on macOS and Windows (<code>src-tauri/src/lib.rs:851-855</code>). On
+  the capture machine, Hyprland's <code>tauriexpl-opacity</code> rule sets opacity 0.9 on the
+  <code>tauri-explorer</code> class, and the compositor blurs the wallpaper behind it. The GPUI shell's
+  class is <code>tauri-explorer-gpui</code>, which that rule does not match. The GPUI shots therefore
+  add the same 0.9 rule at runtime for that class only, so both sides show the same see-through
+  window (details in <code>docs/gpui-polish-spec.md</code> § 1).</div>
 </header>
 <main>
 
@@ -70,11 +75,12 @@
   <h2>Details view</h2>
   <div class="pair">
     <figure><img src="compare/tauri-details.png" alt="WebView Details view"><figcaption><span class="tag webview">WebView</span><span>Translucent window, tab strip, uppercase headers</span></figcaption></figure>
-    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Title bar with tab strip, Inter, Material icons, full-row selection</span></figcaption></figure>
+    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Same compositor opacity; repo tab label, special-folder badges</span></figcaption></figure>
   </div>
   <ul class="gaps">
     <li><b class="warn">Done:</b> 38px title bar with an always-visible tab strip and "+"; uppercase 11px/600 headers; Length and Resolution columns with "—"; right-aligned Size; 32px full-width rows with an 8% accent tint and a 3px bar; a narrow pane scrolls sideways instead of clipping; 240px sidebar with BOOKMARKS and RECENT chevron headers, coloured glyphs, Recycle Bin and no Home row; pill address bar with the current crumb in accent.</li>
-    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). No folder-peek carets, no special-folder badges on the gold folders, no tab fillets, and a folder icon on the tab instead of the git-branch glyph.</li>
+    <li><b class="warn">Round 2:</b> the WebView's special-folder table (<code>special-folders.ts</code>: 28 kinds) draws the bottom-left badge on assets, docs and src. A tab inside a repository shows the branch glyph and "repo › folder", with the repository name dimmed and ellipsized first ("g… › claude-polish-demo"). Other tabs keep the accent folder, or a special folder's icon.</li>
+    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). Also missing: folder-peek carets (Folder Peek is not ported), tab fillets, and image resolution data.</li>
     <li><b class="warn">Typography:</b> Inter at the WebView's sizes and weights, but GPUI cannot track letters, so the 0.04em header tracking is missing.</li>
   </ul>
 </section>
@@ -82,7 +88,7 @@
 <section id="preview">
   <h2>Preview pane</h2>
   <div class="pair">
-    <figure><img src="compare/tauri-preview.png" alt="WebView preview"><figcaption><span class="tag webview">WebView</span><span>Shows a startup notice from the killed capture run</span></figcaption></figure>
+    <figure><img src="compare/tauri-preview.png" alt="WebView preview"><figcaption><span class="tag webview">WebView</span><span>The "did not exit cleanly" notice is a WebView crash-marker artifact of the killed capture runs; it is not part of the design and is deliberately not ported</span></figcaption></figure>
     <figure><img src="compare/gpui-preview.png" alt="GPUI preview"><figcaption><span class="tag gpui">GPUI</span><span>Name over an uppercase accent pill, then a divider</span></figcaption></figure>
   </div>
   <ul class="gaps">
@@ -119,10 +125,11 @@
   <h2>Context menu (Shift+F10)</h2>
   <div class="pair">
     <figure><img src="compare/tauri-contextmenu.png" alt="WebView context menu"><figcaption><span class="tag webview">WebView</span><span>The capture shows no menu; spec § 10 has the CSS values</span></figcaption></figure>
-    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span>220px minimum width, plain-text hints</span></figcaption></figure>
+    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span>Shift+F10: opens under the selected row; 38px items, 16px radius, Delete in red</span></figcaption></figure>
   </div>
   <ul class="gaps">
-    <li><b class="bad">Remaining:</b> gpui-component's PopupMenu fixes rows at about 28px (the WebView uses 38px) and uses the 8px theme radius (16px). Delete is not drawn in the danger colour. A menu opened from the keyboard anchors at the pane's bottom-left instead of the selected row.</li>
+    <li><b class="warn">Round 2:</b> the file list now draws its own menu (<code>ui/menus.rs</code>), because gpui-component's PopupMenu fixes the row height and container radius. It has a 220px minimum, 9/14px item padding (37.5px rows), a 16px radius with the flyout shadow and stroke, plain-text hints in WebView spelling, Delete in <code>--system-critical</code>, uppercase section labels and a check mark. A keyboard-opened menu anchors under the cursor row with its first item lit; Up and Down skip separators. Menus elsewhere (tabs, sidebar, git graph) still use PopupMenu.</li>
+    <li><b class="bad">Remaining:</b> the WebView capture holds no open menu, so the reference is the CSS in spec § 10. No 140ms reveal wipe, no item icons, no submenus.</li>
   </ul>
 </section>
 
@@ -142,10 +149,11 @@
   <h2>Shortcut cheatsheet</h2>
   <div class="pair">
     <figure><img src="compare/tauri-cheatsheet.png" alt="WebView shortcut cheatsheet"><figcaption><span class="tag webview">WebView</span><span>Ctrl+/</span></figcaption></figure>
-    <figure><img src="compare/gpui-cheatsheet.png" alt="GPUI shortcut cheatsheet"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+/, on the shared modal backdrop</span></figcaption></figure>
+    <figure><img src="compare/gpui-cheatsheet.png" alt="GPUI shortcut cheatsheet"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+/: a 480px card at 80vh, one scrolling column</span></figcaption></figure>
   </div>
   <ul class="gaps">
-    <li><b class="bad">Remaining:</b> the layout differs. GPUI uses a fixed two-column, 860px sheet, and the WebView's grouping and width are not matched yet. This pass did not restyle the cheatsheet.</li>
+    <li><b class="warn">Round 2:</b> the WebView asks for <code>min(860px, 100vw - 48px)</code> with 250px columns, but <code>.modal-card</code> caps it at 480px, so it renders one column. GPUI now does the same: a 480px card, max height 80vh, centred at the same frame (720–1200 × 118–962 in both captures).</li>
+    <li><b class="bad">Remaining:</b> the categories differ because the command sets differ. GPUI lists Copy/Move to Other Pane; the WebView lists Undo/Redo and Paste Image, which are not ported. The WebView's focused "Edit Keyboard Shortcuts" button draws a focus ring; GPUI's link does not.</li>
   </ul>
 </section>
 

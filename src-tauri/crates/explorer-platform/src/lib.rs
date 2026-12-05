@@ -51,6 +51,7 @@ pub mod search;
 pub mod search_cache;
 pub mod service_state;
 pub mod task_registry;
+pub mod terminal;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
 pub mod wallpaper;

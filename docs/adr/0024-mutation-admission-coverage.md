@@ -6,7 +6,7 @@ not claim full managed-mutation or cross-platform admission coverage. The
 deferrals are decisions, not omissions.
 
 Governs: `src-tauri/src/file_mutation.rs`, `src-tauri/src/archive.rs`,
-`src-tauri/src/files/archive_plan.rs`, `src-tauri/src/git_actions.rs`,
+`src-tauri/crates/explorer-platform/src/files/archive_plan.rs`, `src-tauri/src/git_actions.rs`,
 `src/lib/plugins/api.ts`, `src/lib/state/move-operations.ts`.
 
 ## Problem

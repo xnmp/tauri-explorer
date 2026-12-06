@@ -95,8 +95,9 @@ tauri-plugin-updater = "2.14.1"
 
 [features]
 # Creates durable copy and move recovery records (Linux only). Opt-in until the
-# ADR 0020 decision is revisited; read only through `recovery::Runtime::DURABLE`.
-durable-recovery = []
+# ADR 0020 decision is revisited; read only through `recovery::Runtime::DURABLE`
+# (the platform crate's, which this feature enables).
+durable-recovery = ["explorer-platform/durable-recovery"]
 
 # The single Rust gate for native E2E test hooks (#884); the frontend's is
 # VITE_E2E_HOOKS=1 (src/lib/api/e2e-hooks.ts). Hook builds enable both. It adds
@@ -110,7 +111,7 @@ e2e-webview2-attach = []
 
 # Linux native crash/reload acceptance without WebDriver, whose automation
 # session dies with the renderer. No harness is included in ordinary builds.
-e2e-renderer-recovery = []
+e2e-renderer-recovery = ["explorer-platform/e2e-renderer-recovery"]
 
 # AVIF thumbnails/previews, via image's avif-native decoder (system dav1d).
 # Off by default so the cross-platform release build needs no dav1d (Ubuntu

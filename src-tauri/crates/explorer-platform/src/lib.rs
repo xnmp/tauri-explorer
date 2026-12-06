@@ -60,6 +60,7 @@ pub(crate) mod recovery_actor;
 pub mod search;
 pub mod search_cache;
 pub mod service_state;
+pub mod settings;
 pub mod shared_history;
 pub mod task_registry;
 pub mod terminal;

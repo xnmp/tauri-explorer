@@ -52,19 +52,29 @@ restore planning, the batch worker, the recovery models and SQLite journal
 `os_recent` and `git_discard`. `src/files/mod.rs` and `src/files/recovery/mod.rs`
 re-export them at their old `crate::files::` paths. The trash, permanent
 delete, restore and Recycle Bin orchestration is the platform's too, generic
-over `files::admission::Admit` (#2028): the app passes its recovery `Runtime`,
+over `files::admission::Admit` (#2028): the app passes the recovery `Runtime`,
 which admits Linux work through the coordinator, and a shell without the
-coordinator passes `Unadmitted`. The recovery runtime and coordinator and the
-copy/move sessions stay in the app, because the runtime is bound to Tauri
-windows, channels, progress events and settings; extract them only behind a
-settings/subscription seam. Platform blocking work goes through
+coordinator passes `Unadmitted`. The recovery coordinator and runtime, undo
+history, mutation receipts, the copy/move sessions and the transfer engine
+are the platform's too (#2043), behind ports the shell implements: the runtime
+reads budgets through `settings::Settings` (`SettingsFile`, the same
+`settings.json`, unless a shell supplies another) and reports changed listings
+through `recovery::DirectoryChanges`; the app builds its runtime with
+`files::recovery::runtime`, which wires `files::fs_watcher`. Renderer
+subscriptions follow a `lifetime::Owner` the shell retires (the app's
+`renderer_owner::Owner`), progress crosses as `progress::ProgressSink`, and
+`durable-recovery`/`e2e-renderer-recovery` are platform features the app's
+same-named features enable. The app keeps the Tauri commands (recovery
+`commands.rs` with its IPC channels, `file_ops` previews, crop capture and
+save) and the native probe's channel receipts. Platform blocking work goes through
 `explorer_platform::executor::spawn_blocking`, which always uses one global
 runtime (Tauri's, installed at startup; an owned one otherwise) and never the
 caller's: a test's current-thread runtime would otherwise wait for detached
 cleanup on drop. Event emission crosses the boundary as closures or sinks
-(`linux_volumes::init_monitor`). Tests that need the app's recovery runtime
-stay in `src-tauri/test_support/` and import the platform paths explicitly;
-runtime-free tests move with their module.
+(`linux_volumes::init_monitor`). Tests that need the app's glue (its watcher,
+listing cache, Tauri windows or channels) stay in `src-tauri/test_support/` and
+import the platform paths explicitly; the rest move with their module and
+drive the platform runtime (`Runtime::new`, test-support only) directly.
 
 Search, content search, thumbnails, crop encoding, the clipboard and the
 wallpaper backends live in the platform crate too (#2027). The app's
@@ -78,8 +88,8 @@ shell's recursive watch covers it; the app passes `files::fs_watcher` as
 `search::SearchCacheCoverage`, and the streaming, #651 and #1404 tests that
 need that real watcher stay in `src-tauri/test_support/`. The preview
 renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`), ZIP
-compress/extract (`archive.rs`: admission, file history and the Tauri progress
-tracker) and report-attachment routing (`clipboard/report.rs`, built from
+compress/extract (`archive.rs`: admission, file history and Tauri progress
+events through `progress::AppEvents`) and report-attachment routing (`clipboard/report.rs`, built from
 `user_report`) stay in the app; only the archive listing moved. `thumbnails`
 and `image_crop` sit behind the default `native-codecs` feature, because
 libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks

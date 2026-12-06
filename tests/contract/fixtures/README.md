@@ -7,7 +7,7 @@ Golden expectations shared by two mirrored test suites that must never drift:
   fixtures.
 - **Real side** — `#[test]`s in `src-tauri/src/git.rs` (`mod contract`),
   `src-tauri/src/files/dir_listing.rs` (`contract_listing_order_matches_fixture`),
-  and `src-tauri/src/files/file_ops.rs` (`contract_rename_matches_fixture`,
+  and `src-tauri/crates/explorer-platform/src/files/file_ops.rs` (`contract_rename_matches_fixture`,
   `contract_delete_matches_fixture`) drive the real `git2`/filesystem commands
   through the *same* scenario (real temp repos / temp dirs) and assert against
   the *same* fixtures (embedded via `include_str!`).

@@ -8,6 +8,8 @@ pub mod model;
 pub mod plan;
 pub mod retention;
 
+pub use model::{Action, ForwardEffect};
+
 /// What a forward filesystem effect settles into history: its result, the
 /// history effect it had, a warning and the directories it changed.
 pub struct MutationOutcome<T> {

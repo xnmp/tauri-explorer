@@ -11,10 +11,15 @@ pub mod admission;
 pub mod anchored_copy;
 pub mod archive_plan;
 pub mod batch;
+// Case-only renames through the production rename and move paths (#798).
+#[cfg(test)]
+#[path = "../../test_support/case_only_rename.rs"]
+mod case_only_rename_tests;
 #[cfg(unix)]
 pub mod contained_removal;
 pub mod copy_session;
 pub mod drives;
+pub mod entry_execution;
 pub mod entry_plan;
 pub mod entry_version;
 pub mod external_apps;
@@ -29,6 +34,7 @@ pub mod image_resolution;
 pub mod file_identity;
 #[cfg(target_os = "linux")]
 pub mod freedesktop_trash;
+pub mod image_crop;
 #[cfg(target_os = "linux")]
 pub mod linux_gvfs_watch;
 #[cfg(target_os = "linux")]
@@ -40,7 +46,9 @@ pub mod linux_volumes;
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 #[path = "../../test_support/mount_namespace.rs"]
 pub mod mount_namespace;
+pub mod move_execution;
 pub mod move_plan;
+pub mod move_session;
 pub mod mutation;
 #[cfg(any(unix, windows, test))]
 // Recovery-only operations are currently exercised by tests on these platforms;
@@ -80,6 +88,7 @@ pub mod windows_paths;
 #[cfg(target_os = "windows")]
 pub mod windows_restore;
 pub mod worker;
+pub use worker::{run_blocking_context, Completion as WorkerCompletion};
 
 /// Native path prefixes distinguish remote shares from extended local paths.
 /// On Unix, even a double leading slash has no Windows prefix.

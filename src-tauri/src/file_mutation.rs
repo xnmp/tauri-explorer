@@ -141,7 +141,6 @@ pub(crate) async fn copy_entries(
     let request = Request::new(sources, dest_dir.clone())?;
     let registration = Registration::new(request_id, owner.clone())?;
     let work = NativeWork {
-        app: Some(window.app_handle().clone()),
         job_id,
         #[cfg(target_os = "linux")]
         runtime: admission::runtime(&window)?,

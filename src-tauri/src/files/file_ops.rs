@@ -258,12 +258,6 @@ pub async fn check_paths_exist(paths: Vec<String>, directory: Option<bool>) -> V
     .unwrap_or_else(|_| vec![false; count])
 }
 
-// Cross-device move recovery and admitted moves through the app's recovery
-// runtime (`move_execution`).
-#[cfg(test)]
-#[path = "../../test_support/file_move_recovery.rs"]
-mod move_recovery_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;

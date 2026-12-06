@@ -1,80 +1,44 @@
-//! Durable recovery infrastructure; Linux simple-entry admission is connected.
-#[cfg(unix)]
-use explorer_platform::files::recovery::artifact_layout;
-#[cfg(unix)]
-use explorer_platform::files::recovery::checkpoint;
+//! Durable recovery: the coordinator, runtime and recovery model are the
+//! platform's (#2043). The app keeps the Tauri commands, the renderer-channel
+//! receipts of the native acceptance probe, and the ports it hands the
+//! runtime: `settings.json` and `files::fs_watcher` (see [`runtime`]).
 pub(crate) mod commands;
-#[cfg(unix)]
-mod context;
-#[cfg(unix)]
-mod coordinator;
-#[cfg(any(unix, test))]
-mod file_lock;
-#[cfg(target_os = "linux")]
-mod forward_copy;
-#[cfg(target_os = "linux")]
-mod forward_move;
-#[cfg(unix)]
-use explorer_platform::files::recovery::journal;
-#[cfg(unix)]
-mod locks;
-use explorer_platform::files::recovery::model;
-#[cfg(unix)]
-mod move_capability;
-#[cfg(unix)]
-use explorer_platform::files::recovery::move_capability_model;
-#[cfg(unix)]
-use explorer_platform::files::recovery::move_cleanup;
-#[cfg(unix)]
-mod move_execution;
-#[cfg(unix)]
-use explorer_platform::files::recovery::move_model;
+pub(crate) use explorer_platform::files::recovery::model;
 pub(crate) use model::{ReplacementDirection, ReplacementHistory, ReplacementOutcome};
-#[cfg(target_os = "linux")]
-mod history;
-#[cfg(unix)]
-use explorer_platform::files::recovery::native_path;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../../../test_support/file_recovery_native.rs"]
 pub(crate) mod native_probe;
-#[cfg(unix)]
-mod rename_outcome;
-#[cfg(unix)]
-mod replacement_artifact;
-#[cfg(unix)]
-mod replacement_execution;
-#[cfg(unix)]
-mod replacement_reapplication;
-#[cfg(unix)]
-mod replacement_restoration;
-#[cfg(unix)]
-pub(super) use explorer_platform::files::recovery::resources;
-#[cfg(unix)]
-use explorer_platform::files::recovery::retention;
-#[cfg(unix)]
-mod retirement;
-#[cfg(unix)]
-mod service;
-#[cfg(unix)]
-mod storage;
 #[cfg(target_os = "linux")]
-mod subscriptions;
+pub(crate) use explorer_platform::files::recovery::{Access, ResourceRequest, Runtime, Scope};
+// Admission tests in the app hold claims through the platform coordinator.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use explorer_platform::files::recovery::{resources, MutationAdmission};
 
-#[cfg(any(unix, test))]
-mod private_storage;
+/// Completed copies and moves refresh the listings they changed through the
+/// app's watcher queue and directory caches.
+#[cfg(target_os = "linux")]
+struct WatcherChanges;
 
-// Linux production admission is the first integration slice. Other platform
-// namespace/case/durability adapters remain required before their enablement.
 #[cfg(target_os = "linux")]
-mod runtime;
-#[cfg(target_os = "linux")]
-pub(crate) use context::{MutationAdmission, MutationContext};
-#[cfg(target_os = "linux")]
-pub(crate) use resources::{Access, Request as ResourceRequest, Scope};
-#[cfg(target_os = "linux")]
-pub(crate) use runtime::Runtime;
+impl explorer_platform::files::recovery::DirectoryChanges for WatcherChanges {
+    fn changed(&self, directories: &[String]) {
+        crate::files::fs_watcher::publish_file_changes(directories);
+    }
+}
 
-// The platform retention policy, driven through the app coordinator's fixture.
-#[cfg(all(test, unix))]
-#[path = "../../../test_support/recovery_retention.rs"]
-mod retention_tests;
+/// The app's recovery runtime over `storage`: budgets from `settings.json`,
+/// listing refresh through `files::fs_watcher`.
+#[cfg(target_os = "linux")]
+pub(crate) fn runtime(storage: std::path::PathBuf) -> Runtime {
+    Runtime::with_ports(
+        storage,
+        std::sync::Arc::new(explorer_platform::settings::SettingsFile),
+        std::sync::Arc::new(WatcherChanges),
+    )
+}
+
+// A copy through an alias must refresh the physical listing: the runtime's
+// directory-change port wired to the app's watcher and listing cache.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../test_support/recovery_directory_changes.rs"]
+mod directory_changes_tests;

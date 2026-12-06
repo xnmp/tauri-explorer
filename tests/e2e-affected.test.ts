@@ -40,7 +40,7 @@ describe("classify", () => {
   it("ignores files the browser suite never executes", () => {
     expect(
       select([
-        "src-tauri/src/files/move_session.rs",
+        "src-tauri/crates/explorer-platform/src/files/move_session.rs",
         "src-tauri/Cargo.toml",
         "tests/state/window-tabs.test.ts",
         "evidence/ac-1-something.png",

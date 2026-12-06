@@ -15,7 +15,6 @@ mod config;
 pub mod config_watch;
 mod content_search;
 mod crash_report;
-pub(crate) use explorer_platform::diagnostics;
 mod diagnostics_cli;
 pub use explorer_platform::error;
 mod environment;
@@ -743,7 +742,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             #[cfg(target_os = "linux")]
             match tauri::Manager::path(app).app_local_data_dir() {
                 Ok(data) => {
-                    tauri::Manager::manage(app, files::recovery::Runtime::new(data.join("file-recovery")));
+                    tauri::Manager::manage(app, files::recovery::runtime(data.join("file-recovery")));
                 }
                 Err(error) => log::error!("File recovery storage is unavailable: {error}"),
             }

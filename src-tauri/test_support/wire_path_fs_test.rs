@@ -265,7 +265,6 @@ fn drive(
 
 fn copy_work(storage: &Path) -> copy_session::NativeWork {
     copy_session::NativeWork {
-        app: None,
         job_id: 1_592,
         runtime: runtime(storage),
     }

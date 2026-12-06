@@ -8,13 +8,15 @@
 //! a move can never acquire a weaker cancellation or retention contract than
 //! a copy by drifting apart from it.
 //!
-//! The Tauri app supplies the copy `Work` bound to its recovery runtime
-//! (`src-tauri/src/files/copy_session/worker.rs`) and the move `Work`
-//! (`files::move_session`); requests arrive from its commands (#2043).
+//! The copy `Work` ([`NativeWork`], `copy_session/worker.rs`) and the move
+//! `Work` (`files::move_session`) bind each item to the recovery runtime;
+//! requests arrive from the shell's commands (#2043).
 mod control;
 mod model;
+mod worker;
 pub use control::{lookup, Control, Registration};
 pub use model::{Choice, Conflict, Decision, Event, ItemOutcome, Outcome, Request, SessionRequest};
+pub use worker::NativeWork;
 
 use super::{
     batch::receipts::{ItemState, Receipts},
@@ -376,3 +378,11 @@ fn bounded_message(error: String, budget: &mut usize) -> String {
     *budget -= end;
     error[..end].to_owned()
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../test_support/copy_session.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../../test_support/session_cancellation.rs"]
+mod cancellation_tests;

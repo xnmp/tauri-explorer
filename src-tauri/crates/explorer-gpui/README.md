@@ -43,8 +43,11 @@ In short:
 - **Miller columns** ("Toggle Miller Columns" Alt+M E, "Miller Columns: Off/1/2/3 Layers", "Miller Columns: Toggle Hide Empty Folders"): the folder's nearest ancestors as columns left of the list (never the root), each listing its folders with the path's folder highlighted. The count is per pane (Settings `millerLayers` for panes without a choice) and splits and new tabs inherit it (#1964). Hidden folders follow the hidden-files setting; Hide Empty leaves out folders with no visible entries except the one on the path. A click navigates; entries drag out, and drops on an entry or a column's background move into it (Ctrl copies). Shown columns are watched, and this app's own transfers, deletes, renames and creates re-read them at once (#598); a slow read can never overwrite a newer one (#1642). The right edge resizes the panel (120-600 px, saved). Logic: `domain/miller.rs`, `model/miller.rs`, `ui/pane/miller.rs`.
 - **Details columns:** right-click the header for the column menu (Date modified, Type, Size, Length, Resolution, Date opened), opened at the pointer and kept onscreen at any zoom. The choice is the shared `columnVisibility` setting (WebView keys; files saved before a column existed show it with its default, and Date opened starts hidden). Each column resizes on its own. Resolution reads each image's header size through `explorer-platform`'s `files::image_resolution` as its row draws (keyed by modified time and size); Length and Date opened are blank. A sideways scroll of a wide grid survives keyboard moves, including Ctrl+End/Home across the virtual list. Logic: `domain/details_columns.rs`, `ui/pane/columns.rs`.
 - **Selection:** click, Ctrl-click and Shift-click, keyboard navigation (with yazi keys), type-ahead, and marquee (rubber-band) selection in Details, List and Tiles. A press on the list's background starts the band; it selects the entries it overlaps as painted, Folder Peek rows, List card rows and Tiles panel tiles included (clipped to their card or panel), and skips status rows. Ctrl/Cmd adds to the selection; cursor and anchor stay put. The preview waits for the release (#1169). A release anywhere ends the drag; a move without the button, a window blur, a right press or a navigation cancels it. Logic: `domain/marquee.rs`, `ui/pane/marquee.rs`.
-- **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation (through `explorer-platform`: identity-checked, never crossing a mount, ADR 0019 trash placement, and a confirmed permanent delete offered where a volume has no usable trash), copy/cut/paste with conflict prompts that compare size and age, drag and drop. Copy and Cut go to the OS clipboard through `explorer-platform`'s clipboard worker (on Wayland the binary also serves as its owner helper, `run_owner_mode`), so other programs paste them and files another program copied paste here as a Copy. A Cut dims its items; a paste claims it first, so two pastes never move it twice, and a Cut another program replaced is never moved (#835, #871). With no files on the clipboard, a copied image pastes as a file.
-- **Recycle Bin:** the sidebar's Recycle Bin opens `trash://` in the pane (tab "Recycle Bin"; the status bar counts its items). It lists every trash the platform reads, with original location, date deleted and size (sortable). Restore puts items back and refuses an occupied destination or a missing folder. Delete Permanently asks first and removes by entry ID. File commands do nothing there.
+- **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation (identity-checked, never crossing a mount, ADR 0019 trash placement, and a confirmed permanent delete offered where a volume has no usable trash), copy/cut/paste with conflict prompts that compare size and age, drag and drop. Every one runs through `explorer-platform`, admitted by its recovery runtime on Linux (`model/mutations.rs`): entry execution, the trash orchestration and the ordered copy/move session (`files::copy_session`), the code the Tauri app runs. The runtime shares the Tauri app's recovery storage, so its OS admission lock arbitrates between the two shells: an operation on entries the other is changing is refused, not raced.
+- **Undo/redo:** Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (and the palette's Undo / Redo / Redo (Alt)) over the platform's `file_history`, one history per window: rename, create, trash (restored from the trash), copy/paste (the copies trashed), move and drop (one entry per paste or drop, so one Undo reverts a multi-item drop). A toast reads "Undo: Renamed notes.md"; a refused Undo (something took the old name since) says why and changes nothing. A new operation discards Redo. Work settles into history even if its window closes. Every pane showing a changed folder re-reads it.
+- **File recovery** (palette "File Recovery", or the status bar's "N to recover"): operations the recovery runtime could not finish, such as a replacement interrupted by a crash, with Inspect, Restore, Discard… and Forget… (confirmed), Refresh and Reclaim space. Durable copy and move records need the opt-in `durable-recovery` feature, as in the app.
+- **Jobs panel** ("File Operations", bottom right): a copy, move or delete still running after 1.5 s shows with its progress; copies and moves can be cancelled (what already moved stays undoable), and a finished job reads "Complete" for a moment. Copy and Cut go to the OS clipboard through `explorer-platform`'s clipboard worker (on Wayland the binary also serves as its owner helper, `run_owner_mode`), so other programs paste them and files another program copied paste here as a Copy. A Cut dims its items; a paste claims it first, so two pastes never move it twice, and a Cut another program replaced is never moved (#835, #871). With no files on the clipboard, a copied image pastes as a file.
+- **Recycle Bin:** the sidebar's Recycle Bin opens `trash://` in the pane (tab "Recycle Bin"; the status bar counts its items). It lists every trash the platform reads, with original location, date deleted and size (sortable). Restore puts items back and refuses an occupied destination or a missing folder. Dragging rows onto a folder (in another pane, or a pane's listing) restores them there by ID (#1554). Delete Permanently asks first and removes by entry ID. File commands do nothing there.
 - **Tabs and panes:** split panes with directional focus, copy/move to the other pane. Tabs size like Chrome's (#1705): up to 220px, the active one never under 120px, inactive ones shrinking to a 32px icon target (icon only under 64px); past that the strip scrolls (wheel, the ‹ › arrows) and reveals the active tab on every activation, new tab, close, resize and zoom, while New tab and the tab search stay outside the scroller. The search (shown once tabs crowd, #1881) filters by title and every pane's path; arrows, Enter or a click activate. Drag a tab to reorder it (#1749): past 5px the others move aside live around a dimmed placeholder with a ghost at the pointer, holding it at either end scrolls the strip, the release drops it there, and Escape, another button or a changed tab count cancels. The tab menu offers Close, Close Others, Close to the Right, Duplicate and Reopen Closed Tab. Logic: `domain/tab_strip.rs`, `domain/tab_reorder.rs`, `ui/workspace/tabs.rs`, `ui/tab_search.rs`.
 - **Chrome:** sidebar (bookmarks, removable drives and cloud/remote volumes from the platform's drive list, updated live on Linux; unmounted volumes mount on click; recent), breadcrumbs with path editing and autocomplete, filter bar, status bar.
 - **Search:** Quick Open (Ctrl+P) runs `explorer-platform`'s streaming search (its recursive listing cached under the platform's `SearchCacheWatch`, held to the one root last searched), the WebView's walk, skip rules and backend score, with the WebView's ranking on top (`domain/quick_open.rs`): frecency and the filename bonus, recent and frecent paths anywhere, the pane's own entries, a 150 ms debounce, 20 rows, and the 10-row Recent list for an empty query. Search in Files (Ctrl+Shift+F) runs the platform's ripgrep content search: a 200 ms typing pause, match case / regex / filenames only (Alt+C/R/F), five matches per file behind a "more" row, a filter, and Enter to open the match at its line. Command palette (Ctrl+Shift+P).
@@ -63,7 +66,7 @@ Not ported yet:
 - **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), and chip-scoped menus.
 - **SCM:** discard and remove (the safety logic is shared in `explorer_platform::git_discard`; the shell has no UI for it yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
 - **Content views:** thumbnails outside Tiles (Details/List row thumbnails, video frames, folder thumbnails), the context menu and keyboard focus on Miller column entries, and Miller island hoisting. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), no highlighting outside Markdown fences, and no math rendering.
-- **Selection and history:** undo/redo. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
+- **Selection and history:** drags between windows (so no shared history entries), and undo for archive operations (the shell has none). The marquee does not auto-scroll at the list's edge (neither does the WebView's).
 - **Extensions and integrations:** plugins, AI features, themes beyond light/dark, Quick Open downvote (Ctrl+Delete) and its score debug view, and progress for a slow image paste.
 - **Settings and shortcuts:** Settings rows for unported features (terminal, thumbnails, columns, translucency and so on), keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
 - **Windowing:** multiple windows sharing a session.
@@ -85,7 +88,8 @@ Seams that tests depend on (in `ui/app_state.rs`):
 - `AppState::watcher` holds a `DirWatcher`. It is `NotifyWatcher` in the app and `ManualWatcher` in tests, because GPUI's deterministic test scheduler panics on wakeups from inotify's thread. `watch_repo` is its recursive repository watch (one per pane with indicators on); changes to `.git/*.lock` are ignored so our own reads never feed back.
 - `AppState::os_clipboard` is the `OsClipboard` seam: `Platform` (the shared clipboard worker) in the app, and the in-process `Memory` double, with the same Cut lease rules, everywhere else. Tests never touch a real clipboard. `tests/clipboard_interop.rs` checks `Platform` against a real X11 clipboard and `xclip`; it is ignored by default and refuses to run outside a private X server (`env -u WAYLAND_DISPLAY PRIVATE_X11_CLIPBOARD=1 xvfb-run -a cargo test --test clipboard_interop -- --ignored`).
 - `AppState::launcher` opens files with the default app through `explorer-platform`'s `external_apps::open_file`. Tests record the calls instead, so a test can never run `xdg-open`.
-- `AppState::blocking` chooses where blocking filesystem work (listings, probes, transfer steps) runs: `BlockingPool::Platform` (the app: `model::platform`'s Tokio blocking pool, which grows, so a hung mount cannot starve it) or `BlockingPool::Executor` (tests: GPUI's scheduler, deterministic under fake time).
+- `AppState::blocking` chooses where blocking filesystem work (listings, probes) runs: `BlockingPool::Platform` (the app: `model::platform`'s Tokio blocking pool, which grows, so a hung mount cannot starve it) or `BlockingPool::Executor` (tests: GPUI's scheduler, deterministic under fake time).
+- File mutations always run on the platform runtime, off GPUI's test scheduler. `ui::mutations::tracked`/`in_turn` count them while in flight (minus those waiting on a conflict prompt), and `tests/common/mod.rs::settle` keeps running the scheduler, in real time, until `ui::mutations::settled`. Each in-memory `AppState` (tests) gets its own recovery storage: one storage's admission claims the shared Trash folder, so concurrent trash operations under one storage refuse each other (`docs/lessons/2022-gpui-recovery-storage-per-state.md`).
 
 Trash, delete, restore, the Recycle Bin listing and drives are `explorer-platform` services. They run on the Tokio runtime in `model/platform.rs`, which the shell installs as the platform executor at startup. Tests that drive them (`tests/ui_trash.rs`) use a private `XDG_DATA_HOME`, `allow_parking`, and a bounded real-time wait.
 
@@ -101,53 +105,30 @@ cargo test                                   # 459 unit + 281 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs`, `tests/ui_trash.rs`, `tests/ui_peek.rs`, `tests/ui_marquee.rs`, `tests/ui_miller.rs`, `tests/ui_details.rs`, `tests/ui_tabs.rs`, `tests/ui_search.rs`, `tests/ui_thumbnails.rs` and `tests/ui_clipboard.rs` open the
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs`, `tests/ui_trash.rs`, `tests/ui_peek.rs`, `tests/ui_marquee.rs`, `tests/ui_miller.rs`, `tests/ui_details.rs`, `tests/ui_tabs.rs`, `tests/ui_search.rs`, `tests/ui_thumbnails.rs`, `tests/ui_clipboard.rs`, `tests/ui_history.rs` and `tests/ui_recovery.rs` open the
 real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
 it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
 
-Paste and drop safety (`model/fs_ops.rs`, `model/transfer.rs`): each item
-is checked again when it runs, because the plan can be stale by then (the
-conflict dialog was open, or the clipboard is old). The checks:
-
-- A missing source, a target that is the source, or a target folder that
-  contains the source is refused.
-- A target that appeared after planning is never overwritten.
-- Replace copies or moves the new entry into a hidden sibling first, then
-  swaps it in. A failure leaves the old entry in place.
-- Nothing is created in or pasted into a location that is not an absolute
-  folder (the Recycle Bin's `trash://`).
-- Copies keep file and folder modes, except on filesystems that answer
-  ENOTSUP/EOPNOTSUPP to chmod (GVfs, some FUSE mounts), where the copy
-  goes ahead without them (L:1507).
-
-Transfers run one at a time, across all windows. Each one plans only
-when its turn comes, and its items run off the UI thread. Moves and the
-Replace swap rename with `RENAME_NOREPLACE` on Linux. Elsewhere they
-check first, which leaves a window of a few instructions against other
-processes. Pipes, sockets and devices are refused rather than opened.
-Dismissing the conflict dialog in any way counts as Cancel. A Cut
-clipboard keeps only the items that did not move. A cross-device move that
-cannot remove its source reports this as a warning.
+Paste and drop: the platform's ordered session plans each item when its
+turn comes and checks it again when it runs (`files::copy_session`); the
+shell only answers its conflict events (`ui::mutations::run_transfer`,
+Replace / Skip / Replace All / Skip All / Cancel; dismissing the prompt is
+Cancel) and trims a Cut clipboard to the items that did not move. Transfers
+from this process run one at a time, across all windows, so a conflict
+describes the folder as the previous transfer left it. A drop skips items
+that are the target folder or contain it; Ctrl-dropping into an item's own
+folder duplicates it.
 
 Known limitations:
 
 - `domain/paths.rs` handles only Unix path spelling (`/` separators and a
   `/` root), so the address bar and Up are not Windows-ready.
-- If the app quits during a Replace, hidden `.explorer-incoming-*` or
-  `.explorer-replaced-*` entries can be left in the destination. Nothing
-  recovers them yet.
 - A transfer's result toast goes to the pane that started it. If that pane
   closes first, errors are not shown. The clipboard is still trimmed.
-- A cross-device move of a folder that contains a mount point copies and
-  then removes the mounted contents. Copy, move and paste still run on the
-  shell's own `model/fs_ops.rs`: the app's copier and move sessions stay in
-  the Tauri crate because they are bound to its recovery runtime (#2028).
-- Trash, restore and Recycle Bin deletes run through the platform with
-  `Unadmitted`: each selection is prepared once and, on Linux, its claim set
-  is validated, and the shell runs its own mutations one at a time. The
-  app's admission coordinator is not shared, so a Tauri window and this
-  shell acting on the same entries at the same moment are not serialised
-  against each other.
+- An Undo while another of this window's operations is still running is
+  refused ("File operations are still in progress"), as in the app. The
+  jobs panel's progress is per item for small files; the byte progress of
+  one large file is untested headlessly.
 - The Recycle Bin view is Details-only (no List or Tiles), and the trash has
   no watcher: items trashed by another program appear on the next visit or
   F5.

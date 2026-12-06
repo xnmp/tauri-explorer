@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 56 | 110 | 116 | 38 |
-| Native (`e2e-tauri/specs/`) | 65 | 7 | 21 | 33 | 4 |
+| Browser (`e2e/`) | 320 | 59 | 118 | 106 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 8 | 27 | 26 | 4 |
 
 ## Verified outside the spec triage
 
@@ -24,7 +24,7 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 21 specs
+- Other (breadcrumb drop, Open with, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 18 specs
 - Plugins: 16 specs
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
@@ -36,7 +36,7 @@ Browser specs:
 - Thumbnails: 3 specs (folder and row thumbnails, the size setting)
 - Image editor and clipboard images: 4 specs
 - Themes and layouts: 6 specs
-- Undo/redo and recovery: 4 specs
+- Undo/redo and recovery: 1 spec (an edited durable move record, which needs the opt-in `durable-recovery` feature)
 - Multiple windows and window chrome: 4 specs
 - Updater: 3 specs
 - SCM panel: 3 specs
@@ -45,9 +45,9 @@ Browser specs:
 
 Native specs:
 
-- Undo/redo and recovery: 7 specs
+- Undo/redo and recovery: 1 spec (move retirement, which needs `durable-recovery`)
 - Multiple windows and window chrome: 5 specs
-- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 5 specs
+- Other (breadcrumb drop, Open with, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 4 specs
 - Previews (PDF, video): 4 specs
 - Terminal: 4 specs
 - Plugins: 3 specs
@@ -125,7 +125,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `file-list-focus.spec.ts` | N/A (WebView) | DOM composite focus and tabindex model |
 | `file-operations.spec.ts` | Partial | Rename/copy/cut/delete covered by ui_workspace tests; no clipboard banner or undo |
 | `file-picker.spec.ts` | Gap | No file picker mode |
-| `file-recovery.spec.ts` | Gap | No file recovery |
+| `file-recovery.spec.ts` | Partial | Notice, dialog, Inspect and Restore over the platform runtime (ui_recovery::an_interrupted_replacement_is_listed_inspected_and_restored, the_palette_command_opens_file_recovery); no Retry button for a failed subscription (Refresh and the error show instead), no focus restoration after an action, widths unverified |
 | `file-recovery-edited-move.spec.ts` | Gap | No file recovery |
 | `filelist.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; no view-switch clipboard styling checks |
 | `filelist-ctrl-home-end.spec.ts` | Ported | Ctrl+Home/End covered in all views; arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave |
@@ -195,7 +195,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `integrated-titlebar.spec.ts` | Gap | No integrated title bar |
 | `interaction-theme-controls.spec.ts` | Gap | No custom theme controls |
 | `island-panel-layout.spec.ts` | Gap | No layout themes (island chrome) |
-| `jobs-panel.spec.ts` | Gap | No jobs panel or progress dialog |
+| `jobs-panel.spec.ts` | Partial | "File Operations" after the 1.5 s gate with progress, Complete and Cancel (ui_history::a_long_copy_shows_in_the_jobs_panel_and_completes, cancelling_a_job_stops_the_copy); image/plugin jobs and costs not ported; bounds unverified (pending visual check) |
 | `keybindings-settings.spec.ts` | Ported | Dedicated editor from the palette, grouped commands, search and no-results, click to record, Escape and Cancel end recording, conflicts block until Override, per-row Reset and Reset All, customized rows offer Reset, persistence across restart (`ui_settings.rs`: a_rebound_key_runs_the_command_and_the_old_key_no_longer_does, a_conflict_is_reported_and_override_displaces_the_other_command, escape_cancels_recording_and_reset_restores_defaults, the_editor_search_filters_and_reports_no_results) |
 | `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
 | `keyboard-traversal.spec.ts` | N/A (WebView) | DOM Tab order across regions |
@@ -233,7 +233,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable |
 | `modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect |
 | `modal-opening.spec.ts` | N/A (WebView) | Composited CSS entrance animations |
-| `multi-item-dnd-undo.spec.ts` | Gap | No undo |
+| `multi-item-dnd-undo.spec.ts` | Ported | ui_history::one_undo_reverts_a_multi_item_drop ("Moved 4 items to alpha", one Ctrl+Z restores all) |
 | `nano-banana.spec.ts` | Gap | No plugins or AI |
 | `native-ai-presentation.spec.ts` | Gap | No AI or jobs |
 | `navigation.spec.ts` | Ported | type_ahead_enter_and_up_round_trip; Back/Forward/Up; F5 Refresh bound (untested) |
@@ -301,7 +301,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `recent-location-downvote.spec.ts` | Gap | No recent-location downvote |
 | `recycle-bin-feedback.spec.ts` | Partial | Recycle Bin opens trash dir; no distinct icon or launcher-failure toast |
 | `recycle-bin-sidebar.spec.ts` | Ported | Recycle Bin sidebar entry opens XDG trash |
-| `redo.spec.ts` | Gap | No undo/redo |
+| `redo.spec.ts` | Ported | ui_history::ctrl_z_reverts_a_rename_and_ctrl_y_reapplies_it (Ctrl+Y and Ctrl+Shift+Z, on disk and listed, "Undo: Renamed …" toast) |
 | `rename-ai-autocomplete.spec.ts` | Gap | No AI rename |
 | `rename-click-away.spec.ts` | Ported | In-window blur commits a changed name; app switch keeps the editor (inline_edits_survive_the_window_losing_focus) |
 | `rename-per-pane.spec.ts` | Partial | f2_renames_selecting_only_the_stem; same-folder-two-pane ownership unverified |
@@ -367,8 +367,8 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
 | `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
 | `translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting |
-| `trash-drag-restore.spec.ts` | Gap | No trash restore UI |
-| `trash-view.spec.ts` | Gap | No in-app trash view or restore |
+| `trash-drag-restore.spec.ts` | Partial | Bin rows dropped on a folder in another pane restore there by ID, an occupied name is refused (ui_trash::dragging_bin_rows_onto_a_folder_restores_them_there); bookmarks take no drops yet |
+| `trash-view.spec.ts` | Partial | In-pane Recycle Bin with origins, restore, refusal and confirmed purge (tests/ui_trash.rs); Details only (no List/Tiles), no Enter explanation for trashed folders |
 | `update-notice.spec.ts` | Gap | No updater |
 | `update-notice-theme.spec.ts` | Gap | No updater |
 | `upscale.spec.ts` | Gap | No plugins or AI |
@@ -400,7 +400,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `config-autoreload.spec.ts` | Gap | No external config watch; store not shared |
 | `content-search.spec.ts` | Ported | tests/ui_search.rs runs real ripgrep over temp files: typing_searches_file_contents_after_the_pause (recursive), a_busy_file_collapses_behind_a_more_row_that_expands, enter_reruns_a_changed_query_instead_of_opening_a_stale_result |
 | `context-clipboard.spec.ts` | Ported | tests/ui_clipboard.rs (on the in-process clipboard double): a_cut_dims_its_items_and_one_paste_moves_them, files_another_program_copied_paste_as_a_copy, a_replaced_cut_is_never_moved; tests/clipboard_interop.rs drives the real worker on a private X11 clipboard |
-| `cross-device-move-history.spec.ts` | Gap | No undo history |
+| `cross-device-move-history.spec.ts` | Partial | ui_history::a_move_across_filesystems_is_undone (a file to /dev/shm and back); the folder case is untested |
 | `directory-identity.spec.ts` | Partial | Wire-path identity covered; shared pane identity/watch registration not |
 | `directory-listing-errors.spec.ts` | Partial | "Unable to access folder" state with Go back; untested in GPUI suite |
 | `directory-listing-handoff.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; first-scan handoff not covered |
@@ -408,14 +408,14 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `directory-watch-recovery.spec.ts` | Partial | Watcher refresh exists; recreated-directory reattach unverified |
 | `empty-folder-move.spec.ts` | Partial | Empty-folder dimming exists; move cue refresh unverified |
 | `external-job-timeout.spec.ts` | Gap | No plugins or external jobs |
-| `file-batch-outcome.spec.ts` | Gap | No undo/redo |
+| `file-batch-outcome.spec.ts` | Partial | Delete undo/redo through the platform (ui_history::undo_restores_a_trashed_file_and_redo_trashes_it_again); partial-failure batches and restores through missing parents are platform behaviour without a shell test |
 | `file-drag.spec.ts` | Partial | Drag to folders/panes and Miller entries/columns; no peek drop targets in the spec sense, no cancel-retry coverage |
-| `file-forward-history.spec.ts` | Gap | No undo/redo history |
-| `file-history-lifetime.spec.ts` | Gap | No undo/redo history |
+| `file-forward-history.spec.ts` | Partial | Forward operations reserve history and settle on the platform runtime even if their window closes (`model/mutations.rs`); ui_history::a_new_operation_discards_redo. Renderer-publication cases are N/A |
+| `file-history-lifetime.spec.ts` | Partial | Per-window histories (ui_history::each_window_undoes_only_its_own_operations), retired with the window; shared (cross-window) entries are supported by the service but no drag between windows exists |
 | `file-list-focus.spec.ts` | Partial | Keyboard navigation and F2 exist; DOM Tab focus model not applicable |
-| `file-move-recovery.spec.ts` | Gap | No undo or move recovery |
+| `file-move-recovery.spec.ts` | Partial | A multi-item move is one undo (ui_history::one_undo_reverts_a_multi_item_drop); durable move records need the opt-in `durable-recovery` feature, as in the app |
 | `file-ops.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter; f2_renames_selecting_only_the_stem; trash delete |
-| `file-recovery.spec.ts` | Gap | No file recovery |
+| `file-recovery.spec.ts` | Partial | Restore through the dialog (ui_recovery), conflict Cancel keeps the copied prefix undoable (ui_history::cancelling_at_a_conflict_keeps_the_prefix_undoable); renderer-channel cases are N/A; overwrite journaling needs `durable-recovery` |
 | `folder-peek-watch.spec.ts` | Partial | Open peeks are watched (16 newest) and rescanned after a 150ms debounce; no native or UI test |
 | `gated-describe.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
 | `git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) |
@@ -431,7 +431,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |
 | `local-mutation-lifetime.spec.ts` | Partial | Create/watch exist; navigation-lifetime of mutation unverified |
 | `miller-column-freshness.spec.ts` | Ported | tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (ManualWatcher; the real watcher has its own test in model/watch.rs) |
-| `move-retirement.spec.ts` | Gap | No move recovery or Discard |
+| `move-retirement.spec.ts` | Gap | Discard and Reclaim space exist in File recovery, but cross-volume durable move records need the opt-in `durable-recovery` feature; untested |
 | `new-window-address-selection.spec.ts` | Gap | No multiple windows |
 | `open-with.spec.ts` | Gap | No Open with |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
@@ -449,7 +449,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `terminal-resize.spec.ts` | Gap | No terminal |
 | `terminal.spec.ts` | Gap | No terminal |
 | `theme-switch.spec.ts` | Ported | The first palette toggle flips the theme and the second flips it back (the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings) |
-| `trash-view.spec.ts` | Gap | No trash restore UI |
+| `trash-view.spec.ts` | Ported | ui_trash::delete_trashes_the_item_and_the_bin_lists_and_restores_it (exact name and bytes, destination refreshed) |
 | `video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |

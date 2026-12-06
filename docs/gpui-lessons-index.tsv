@@ -128,11 +128,11 @@ L:1532-icon-shadow-filter	lesson	#1532 — Icon drop-shadow filter cost Tiles sc
 L:1550-no-usable-trash-permanent-delete-fallback	lesson	Volumes without a usable trash offer a confirmed permanent delete	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	HONOURED-TESTED	-	trash
 L:1552-horizon-git-folder-red	lesson	#1552 — Horizon repository folders read as errors	git tint aliased to red accent	git folder,red,theme,horizon	RULE	UNCLEAR	-	themes-zoom
 L:1553-filled-tau-app-icon	lesson	#1553 — Windows app icon read oversized; tau was see-through	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
-L:1554-drag-out-of-trash	lesson	Dragging out of the Trash (#1554)	trash:// entries fed into native drop pipeline	drag,trash,restore,nothing happens	RULE	FEATURE-NOT-PORTED	-	trash
+L:1554-drag-out-of-trash	lesson	Dragging out of the Trash (#1554)	trash:// entries fed into native drop pipeline	drag,trash,restore,nothing happens	RULE	HONOURED-TESTED	-	trash
 L:1579-content-search-late-cancel	lesson	#1579 — a superseded content search's late cancel removed its replacement's listener	shared listener slot torn down by late await	search stuck loading,typing fast	N/A-WEBVIEW	-	-	content-search
 L:1580-terminal-restart-navigation	lesson	#1580 — a shell (re)started during navigation stayed in the old folder	effect gated on non-reactive readiness	terminal,cwd,restart,stale folder	RULE	FEATURE-NOT-PORTED	-	terminal
 L:1581-quick-open-search-id-adoption	lesson	#1581 — a window could adopt another search's stream events	broadcast events adopted by first-seen id	wrong results,quick open,multi window	N/A-WEBVIEW	-	-	quick-open
-L:1582-file-recovery-retire-loading	lesson	#1582 — reclaiming retained space could leave recovery loading forever	busy flag fenced by wrong counter	loading stuck,recovery,reclaim	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:1582-file-recovery-retire-loading	lesson	#1582 — reclaiming retained space could leave recovery loading forever	busy flag fenced by wrong counter	loading stuck,recovery,reclaim	RULE	HONOURED-TESTED	-	undo-redo
 L:1583-pdf-preview-controls-wrap	lesson	#1583 — PDF preview controls wrapped in a narrow preview pane	flex-wrap and CSS container query zoom	pdf,toolbar wrap,narrow preview	N/A-WEBVIEW	-	-	preview
 L:1588-save-copy-same-file	lesson	save_file_copy must compare file identity, not path text (#1588)	fs::copy truncates dest before reading source	copy onto self,empty file,symlink,data loss	RULE	HONOURED-TESTED	-	file-ops
 L:1589-git-pathspec-glob-literal-paths	lesson	Git: user-selected file names are not pathspecs (#1589)	libgit2 pathspec parses brackets/globs	glob filename,discard wrong file,stage,f[1].txt	SHARED-BACKEND	SHARED	-	scm
@@ -290,13 +290,13 @@ L:672-linux-trash-uri-dispatch	lesson	Linux trash URI dispatch is not handler su
 L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	FEATURE-NOT-PORTED	-	dnd
 L:677-linux-unmounted-volumes	lesson	Linux removable volumes before mounting (#677)	UDisks2 enumerate unmounted volumes	usb drive,unmounted,mount click	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
-L:680-native-mutation-authority	lesson	Native mutation authority must match its evidence	Batch admission via SQLite coordinator	batch reservation,replacement,admission	RULE	FEATURE-NOT-PORTED	-	file-ops
+L:680-native-mutation-authority	lesson	Native mutation authority must match its evidence	Batch admission via SQLite coordinator	batch reservation,replacement,admission	SHARED-BACKEND	SHARED	-	file-ops
 L:680-startup-boundaries	lesson	#680 — Startup boundaries and repository cleanup	Vite entry bundle budget, lazy imports	startup bundle,gzip budget,lazy import	N/A-WEBVIEW	-	-	startup-session
 L:681-format-preserving-crop	lesson	#681: format-preserving crop codecs	PNG metadata preserved on crop save	crop,png gamma,icc	RULE	FEATURE-NOT-PORTED	-	image-editor
 L:684-native-test-manifest-and-ci-capacity	lesson	#684 — Native test manifests and browser CI capacity	Windows manifest for test exe; CI job caps	STATUS_ENTRYPOINT_NOT_FOUND,CI timeout	N/A-INFRA	-	-	other
-L:685-durable-move-ordering	lesson	685 — A durable move is an ordering problem, not a copy problem	Park source, publish, retire; crash-safe move	move crash,durable,undo	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:685-durable-move-ordering	lesson	685 — A durable move is an ordering problem, not a copy problem	Park source, publish, retire; crash-safe move	move crash,durable,undo	SHARED-BACKEND	SHARED	-	undo-redo
 L:686-archive-admission-coverage	lesson	686 — Extending admission is mostly an inventory problem	Audit mutation families for admission	admission,bulk rename,plugin transfer	RULE	FEATURE-NOT-PORTED	-	file-ops
-L:687-recovery-artifact-retention	lesson	687 — Recovery artifact retention and durable retirement	Never auto-delete retained original	retained original,recovery,retention	RULE	FEATURE-NOT-PORTED	-	file-ops
+L:687-recovery-artifact-retention	lesson	687 — Recovery artifact retention and durable retirement	Never auto-delete retained original	retained original,recovery,retention	SHARED-BACKEND	SHARED	-	file-ops
 L:692-webkit-backward-focus-qualification	lesson	692: qualify browser focus delivery separately from file-list routing	WebKit pointer-click Shift+Tab start point	shift+tab,webkit,focus	N/A-WEBVIEW	-	-	keyboard-focus
 L:696-startup-phase-attribution	lesson	696 — attributing cold startup before changing startup policy	Phase decomposition with residual	cold start,phases,webview boot	N/A-INFRA	-	-	startup-session
 L:697-native-failure-timing-artifacts	lesson	Preserve timing artifacts across Bash pipeline failures	bash pipefail PIPESTATUS in CI	pipefail,tee,timing artifact	N/A-INFRA	-	-	other
@@ -314,22 +314,22 @@ L:729-pdf-pan-and-link-ownership	lesson	#729: PDF pointer capture must preserve 
 L:730-pdf-worker-resource-lifetime	lesson	#730: Own the PDF worker and await library cleanup	PDF.js worker lifecycle	pdf worker,terminate,leak	N/A-WEBVIEW	-	-	preview
 L:731-google-drive-sidebar	lesson	#731: Google Drive sidebar presentation	Filter googledrive provider from cloud section	google drive,sidebar shortcut	RULE	FEATURE-NOT-PORTED	-	gdrive
 L:732-linux-terminal-paste-webkit-permission	lesson	732 — Linux terminal paste denied by WebKit's Clipboard API	Read clipboard via xclip/wl-paste	terminal paste,NotAllowedError	N/A-WEBVIEW	-	-	terminal
-L:735-trash-preparation-admission	lesson	Trash admission must reserve its prepared effects	Claim trashinfo/payload names in admission	trash,admission,concurrent copy	RULE	FEATURE-NOT-PORTED	-	trash
-L:736-durable-move-retirement	lesson	#736: Move retirement owns the inverse and both artifact roots	Retire move records after checkpoints	move retirement,undo,partial tree	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:735-trash-preparation-admission	lesson	Trash admission must reserve its prepared effects	Claim trashinfo/payload names in admission	trash,admission,concurrent copy	SHARED-BACKEND	SHARED	-	trash
+L:736-durable-move-retirement	lesson	#736: Move retirement owns the inverse and both artifact roots	Retire move records after checkpoints	move retirement,undo,partial tree	SHARED-BACKEND	SHARED	-	undo-redo
 L:737-immutable-listing-revisions	lesson	#737: Immutable listings should not acquire per-entry reactive signals	Use $state.raw for listing	reactive proxy,slow filter,large dir	N/A-WEBVIEW	-	-	file-list-views
 L:739-permanent-delete-identity	lesson	#739 — permanent deletion must bind to the selected object	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
-L:740-inverse-trash-admission	lesson	#740: Native history ownership does not exclude filesystem mutations	Prepared admission for trash redo/restore	undo,restore,concurrent mutation	RULE	FEATURE-NOT-PORTED	-	undo-redo
-L:742-cold-recovery-admission	lesson	Cold recovery admission must retry the authority entry before probing emptiness	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	RULE	FEATURE-NOT-PORTED	-	file-ops
+L:740-inverse-trash-admission	lesson	#740: Native history ownership does not exclude filesystem mutations	Prepared admission for trash redo/restore	undo,restore,concurrent mutation	RULE	HONOURED-UNTESTED	-	undo-redo
+L:742-cold-recovery-admission	lesson	Cold recovery admission must retry the authority entry before probing emptiness	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	SHARED-BACKEND	SHARED	-	file-ops
 L:743-dedicated-worker-test-permits	lesson	#743 — dedicated-worker tests stranded a queued future and aborted the suite	Noop waker never repolled; drop panic aborts	SIGABRT,semaphore,test hang	N/A-INFRA	-	-	file-ops
 L:745-native-fixture-lifetime	lesson	#745: Native fixtures must outlive the application session	EBUSY removing fixture in Mocha after	EBUSY,fixture,windows cleanup	N/A-INFRA	-	-	other
 L:748-listing-transport	lesson	#748 — directory transport can dominate a WebKit frame gap	Compact columnar IPC listing payload vs JSON parse	listing, transport, frame gap, 100k	N/A-WEBVIEW	-	-	listing-backend
-L:749-inverse-rename-admission	lesson	#749: Rename history needs filesystem admission too	Undo/redo rename shares admission with forward ops	undo, rename, alias, admission	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:749-inverse-rename-admission	lesson	#749: Rename history needs filesystem admission too	Undo/redo rename shares admission with forward ops	undo, rename, alias, admission	RULE	HONOURED-UNTESTED	-	undo-redo
 L:754-recent-location-downvote	lesson	#754: dismiss Recent rows without discarding their ranking history	Dismiss flag on frecency entry; re-access clears	recent, dismiss, frecency, sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 L:756-scaled-marquee-scroll-geometry	lesson	#756: Scaled marquee selection after virtual scrolling	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
 L:757-linux-trash-directory-terminal-handler	lesson	Linux Trash can open a terminal through the directory MIME default (#757)	xdg-open on Trash dir resolves to terminal	trash, xdg-open, terminal, kitty	RULE	HONOURED-UNTESTED	-	trash
 L:758-separate-shortcut-settings	lesson	#758: shortcut configuration is its own surface	Dedicated keybinding dialog distinct from Settings	shortcuts, settings, dialog, stacking	RULE	HONOURED-TESTED	-	keybindings
 L:759-custom-chord-recording	lesson	#759: record complete chords and validate their final binding map	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
-L:760-durable-move-retirement-followups	lesson	#760: A committed decision must not outlive what it can accomplish	Admission budgets for durable move records	move, recovery, discard, budget	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:760-durable-move-retirement-followups	lesson	#760: A committed decision must not outlive what it can accomplish	Admission budgets for durable move records	move, recovery, discard, budget	SHARED-BACKEND	SHARED	-	undo-redo
 L:761-native-fixture-lifetime	lesson	761 — Keep every native fixture until application teardown	WebDriver fixture cleanup races app teardown	fixture, EBUSY, teardown, native spec	N/A-INFRA	-	-	other
 L:772-cross-platform-rust-tests	lesson	772 — The Rust suite had never run on macOS or Windows	CI platform matrix for Rust tests	macOS, Windows, tmpdir, autocrlf	N/A-INFRA	-	-	other
 L:774-native-recovery-suites	lesson	774 — Gated native recovery suites never ran	Skipped WDIO suites counted as passed	skipped spec, gated, WDIO, recovery	N/A-INFRA	-	-	other
@@ -339,18 +339,18 @@ L:781-fresh-window-selection-diagnostics	lesson	#781: Sample before native windo
 L:782-plugin-failure-isolation	lesson	782 — Plugin failures must stay with their plugin	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
 L:784-zsh-shim-history-path	lesson	784 — zsh history followed the injected ZDOTDIR	HISTFILE restored before user zshrc	terminal, zsh, history, macOS	RULE	FEATURE-NOT-PORTED	-	terminal
 L:785-theme-contrast-accessibility	lesson	785 — Theme contrast: measure what axe can see, and fix tokens at the source	WCAG AA contrast across built-in themes	contrast, WCAG, theme, text	RULE	HONOURED-TESTED	-	themes-zoom
-L:788-stale-alias-identity-rejects-artifact-root	lesson	788 — A recorded identity is only evidence while its object is alive	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:788-stale-alias-identity-rejects-artifact-root	lesson	788 — A recorded identity is only evidence while its object is alive	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
 L:791-generated-theme-contrast	lesson	791 — Generated-theme text contrast	Theme-from-image text solved vs composited surfaces	theme from image, contrast, tertiary	RULE	FEATURE-NOT-PORTED	-	themes-zoom
 L:792-preview-containment	lesson	792 — Preview containment: measure reachability, not clipping	CSS rect reachability of preview regions at zoom	preview, clipping, zoom, dock	N/A-WEBVIEW	-	-	preview
 L:793-windows-directory-reopen-fat32	lesson	#793: reopening a Windows directory must not depend on file IDs	NtCreateFile relative reopen for FAT32 dirs	Windows, FAT32, file id, enumerate	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-L:794-stale-alias-claim-identity	lesson	794: parent-alias claims must not own object identity	Alias claims capture path fence only	alias, inode, recovery, refuse write	RULE	FEATURE-NOT-PORTED	-	undo-redo
-L:795-edited-durable-move-record	lesson	795 — An edited durable-move destination must not strand its record	Undo admission predicts every refusal	durable move, undo, edited destination	RULE	FEATURE-NOT-PORTED	-	undo-redo
+L:794-stale-alias-claim-identity	lesson	794: parent-alias claims must not own object identity	Alias claims capture path fence only	alias, inode, recovery, refuse write	SHARED-BACKEND	SHARED	-	undo-redo
+L:795-edited-durable-move-record	lesson	795 — An edited durable-move destination must not strand its record	Undo admission predicts every refusal	durable move, undo, edited destination	SHARED-BACKEND	SHARED	-	undo-redo
 L:797-keyboard-traversal	lesson	797 — Keyboard traversal: measure the ring the user sees	Tab cycle reaches every region with visible focus ring	tab order, focus ring, keyboard, outline	RULE	UNCLEAR	-	keyboard-focus
 L:798-macos-runner-acceptance	lesson	798 — Qualify PTY and case-only operations on the actual volume	CI runs PTY and case-only rename tests on macOS	macOS, case-insensitive, PTY, runner	N/A-INFRA	-	-	other
 L:799-windows-native-identity	lesson	799 — Directory spellings converge before listing and watch ownership	Resolve Windows path spellings once per watch/list	Windows, case, separator, watch lease	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 L:800-windows-native-spec-parity	lesson	#800 — Windows native-spec parity audit	Enable native specs on Windows CI	Windows, WebDriver, spec parity	N/A-INFRA	-	-	other
 L:801-windows-window-ownership-acceptance	lesson	#801 — Windows window-ownership acceptance must execute each outcome	Native transfer-rejection spec evidence on WebView2	window transfer, WebView2, acceptance	N/A-INFRA	-	-	multi-window
-L:802-session-cancellation-qualification	lesson	Session cancellation needs a pre-worker fence	Recheck cancel after Started before launching worker	cancel, copy session, race, move	RULE	FEATURE-NOT-PORTED	-	file-ops
+L:802-session-cancellation-qualification	lesson	Session cancellation needs a pre-worker fence	Recheck cancel after Started before launching worker	cancel, copy session, race, move	RULE	HONOURED-TESTED	-	file-ops
 L:803-external-jobs-acceptance	lesson	803 — Qualify external-job timeout through the real worker and UI	Lifecycle tests for plugin_job/fal/nano_banana	timeout, cancel, staging, plugin job	N/A-INFRA	-	-	plugins
 L:807-macos-search-cache-retention-flake	lesson	807 — Isolate exact cache-reuse assertions from older parent events	Test flake from shared parent watcher events	macOS, flake, search cache, watcher	N/A-INFRA	-	-	quick-open
 L:809-windows-bounded-soak	lesson	809 — Keep bounded Windows soak evidence separate from long retention	Soak runner CI evidence	soak, Windows, qualification	N/A-INFRA	-	-	other
@@ -463,7 +463,7 @@ A:051	archive	fix/recent-folders-list-shows-non-existent-paths: Lazy prune in th
 A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 A:053	archive	feat/hide-empty-folders-in-miller-view: emptiness probe must respect the visibility rule	Empty-folder probe respects hidden visibility rule	miller,empty folders,hidden,dotfiles	RULE	HONOURED-TESTED	-	miller-columns
 A:054	archive	fix/rename-input-font-size-larger-than-file-row-font: `font: inherit` does not protect against later overrides	Rename input font size pinned to label	rename,font size,mismatch	N/A-WEBVIEW	-	-	file-list-views
-A:055	archive	fix/multifile-progress-dialog-persists-after-cancel: Cancellation must dismiss UI separately from worker abort	Cancel dismisses UI separately from worker abort	progress dialog,cancel,persists,jobs	RULE	FEATURE-NOT-PORTED	-	file-ops
+A:055	archive	fix/multifile-progress-dialog-persists-after-cancel: Cancellation must dismiss UI separately from worker abort	Cancel dismisses UI separately from worker abort	progress dialog,cancel,persists,jobs	RULE	HONOURED-TESTED	-	file-ops
 A:056	archive	fix/miller-folders-external-refresh: Cache invalidation needs registered watcher	Miller ancestors must register watchers	miller,external refresh,watch_directory	RULE	HONOURED-TESTED	-	miller-columns
 A:057	archive	fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Scope role-based queries when multiple widgets 	Playwright locator scoping under parallelism	e2e flake,strict mode,role tab	N/A-INFRA	-	-	other
 A:058	archive	fix/marquee-zoom-hit-test: CSS zoom breaks coordinate math when mixing viewport and container-relative spaces	marquee coords must divide by zoom after subtracting rect	marquee,zoom,offset,selection	RULE	HONOURED-TESTED	-	marquee
@@ -521,7 +521,7 @@ A:109	archive	fix/drag-to-bookmarks: Drag to Bookmarks Race Condition	element dr
 A:110	archive	fix/quickopen-debug-fuzzy: Fuzzy Scoring for Frecency Results	frecency entries scored with same fuzzy scorer	quick open,ranking,recent folders	RULE	HONOURED-TESTED	-	quick-open
 A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug score display derivation; debug as setting	score breakdown,debug	N/A-WEBVIEW	-	-	quick-open
 A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
-A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	FEATURE-NOT-PORTED	-	undo-redo
+A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	HONOURED-TESTED	-	undo-redo
 A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
 A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	FEATURE-NOT-PORTED	-	dnd
 A:116	archive	fix/remove-sidebar-buttons: Sidebar Cleanup	dead state/CSS removal, label rename	sidebar,dead code,label	N/A-WEBVIEW	-	-	sidebar-bookmarks
@@ -568,7 +568,7 @@ A:156	archive	backdrop-filter Creates Visible Color Seams on Padding Areas	space
 A:157	archive	tauri-mfjv / tauri-zf0z / tauri-zmjd / tauri-sa5i: List/Tiles View CSS Bugs	constant border width; DOM hit test	icon shift,border,selection,list	N/A-WEBVIEW	-	-	file-list-views
 A:158	archive	tauri-31co: Transparent Column Headers	use opaque background token	header,transparent,sticky,scroll	N/A-WEBVIEW	-	-	file-list-views
 A:159	archive	tauri-zqdp: Paste Conflict Dialog	dialog resolves a promise; globalChoice	conflict,apply to all,replace,skip	RULE	HONOURED-TESTED	-	file-ops
-A:160	archive	tauri-vjly: Progress Bar for File Operations	frontend-driven count/bytes progress	progress,copy,large,feedback	RULE	FEATURE-NOT-PORTED	-	file-ops
+A:160	archive	tauri-vjly: Progress Bar for File Operations	frontend-driven count/bytes progress	progress,copy,large,feedback	RULE	HONOURED-TESTED	-	file-ops
 A:161	archive	tauri-nxfi: Path Autocomplete	debounce 150ms; discard stale async results	autocomplete,keystroke,lag,stale	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:162	archive	tauri-p09o: Include recent/frecency paths in Ctrl+P search	inject known paths outside search root	quick open,recent,outside home,missing	RULE	HONOURED-TESTED	-	quick-open
 A:163	archive	tauri-jsn1.8: True window transparency on Linux (WebKitGTK) — BLOCKED	compositing mode ghosting; no blur	transparency,ghosting,hyprland,webkit	N/A-WEBVIEW	-	-	window-chrome
@@ -763,13 +763,13 @@ C:f9d7f055a	commit	fix: prove Wayland Cut by a per-write token, not matching byt
 C:124c7f123	commit	fix: gate Unix child environment tests as a complete module (#1180)	gate Unix child_env tests	ci,flake,build,test	N/A-INFRA	-	-	other
 C:3a9d03de7	commit	fix: host.process.run never infers operation custody (#1172) (#1177)	Plugin process admission ledger ambiguous ownership	plugin,process,custody,codex	RULE	FEATURE-NOT-PORTED	-	plugins
 C:d20c05824	commit	fix: gate unix-only child_env test helper to unblock Windows clippy (#1178)	gate unix test helper for Windows clippy	ci,flake,build,test	N/A-INFRA	-	-	other
-C:e6531eebf	commit	fix: edited-durable-move-record has no exit after the destination changes (#1163)	edited durable move record exit after destination changes	move,recovery,undo,edited	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:e6531eebf	commit	fix: edited-durable-move-record has no exit after the destination changes (#1163)	edited durable move record exit after destination changes	move,recovery,undo,edited	SHARED-BACKEND	SHARED	-	undo-redo
 C:0361894c8	commit	fix: coordinate clipboard file-list writes across windows (#1155)	coordinate clipboard file-list writes across windows	clipboard,multi-window,race	RULE	HONOURED-TESTED	-	clipboard
 C:3e8b70abd	commit	fix: isolate recovery admission creation test (#1161)	isolate recovery admission test	ci,flake,build,test	N/A-INFRA	-	-	other
 C:6ace0cc3c	commit	fix: DOM drop onto a plugin target delivers a recovered session after source dragend (#1095) (#1158)	plugin drop target session after dragend	plugin,drop,dragend	N/A-WEBVIEW	-	-	dnd
 C:b8a536be2	commit	fix: quick-open-watch-navigation-stall — directories can remain Loading for ~30 seconds (#1157)	cancel obsolete Quick Open recursive watch registration on navigation	loading,stall,navigation,quick open,watch	RULE	HONOURED-UNTESTED	-	watcher-refresh
 C:aa6d802c6	commit	fix: retired caller's openManaged no longer joins another pane's dialog (#1094) (#1156)	retired caller openManaged joins another pane dialog	dialog,pane,stale	N/A-WEBVIEW	-	-	file-ops
-C:6474b11cb	commit	fix: parent-alias recovery claims fence paths without claiming object identity (#794) (#1154)	Alias claims capture path fence only	alias, inode, recovery, refuse write	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:6474b11cb	commit	fix: parent-alias recovery claims fence paths without claiming object identity (#794) (#1154)	Alias claims capture path fence only	alias, inode, recovery, refuse write	SHARED-BACKEND	SHARED	-	undo-redo
 C:87b85e284	commit	fix: fullscreen-preview-pane-width — fullscreen preview no longer resizes the hidden workspace panes (#1153)	fullscreen preview dock slot layout	fullscreen,preview,pane width,resize	N/A-WEBVIEW	-	-	preview
 C:4b29c3ae5	commit	fix: renderer-env-leak — app-set WebKitGTK renderer variables leak into launched apps and the terminal (#1141)	scrub app-set WebKitGTK renderer vars from child env	env,terminal,launch,webkit	N/A-WEBVIEW	-	-	linux-desktop-integration
 C:1b66e8852	commit	fix: size panes in CSS so leaving fullscreen Preview never paints a stale frame (#1061) (#1125)	ResizeObserver one-frame-late geometry flash	tiles,layout,flash,fullscreen exit	N/A-WEBVIEW	-	-	file-list-views
@@ -822,25 +822,25 @@ C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures
 C:7167ded7a	commit	fix: preserve report submission and draft ownership (#852)	preserve report submission and draft ownership	report,draft,submit	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:4c3fec510	commit	fix: keep frozen dependencies in release builds (#840)	frozen deps in release builds	ci,flake,build,test	N/A-INFRA	-	-	release
 C:1404dd22d	commit	fix: keep immediate Windows Copy → Paste responsive (#834)	immediate Windows Copy then Paste responsive	copy,paste,windows,clipboard	SHARED-BACKEND	SHARED	-	clipboard
-C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admission budgets for durable move records	move, recovery, discard, budget	RULE	FEATURE-NOT-PORTED	-	undo-redo
-C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admission budgets for durable move records	move, recovery, discard, budget	SHARED-BACKEND	SHARED	-	undo-redo
+C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
 C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
 C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	RULE	FEATURE-NOT-PORTED	-	terminal
 C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
-C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	FEATURE-NOT-PORTED	-	undo-redo
-C:db0bf7ac5	commit	fix: admit exact native Trash Undo and Redo effects (#750)	admit exact native Trash undo and redo effects	trash,undo,redo	RULE	FEATURE-NOT-PORTED	-	undo-redo
-C:20b1a4787	commit	fix: admission-gate cold recovery initializers (#742)	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	RULE	FEATURE-NOT-PORTED	-	file-ops
+C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	HONOURED-UNTESTED	-	undo-redo
+C:db0bf7ac5	commit	fix: admit exact native Trash Undo and Redo effects (#750)	admit exact native Trash undo and redo effects	trash,undo,redo	RULE	HONOURED-UNTESTED	-	undo-redo
+C:20b1a4787	commit	fix: admission-gate cold recovery initializers (#742)	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	SHARED-BACKEND	SHARED	-	file-ops
 C:9ca896d5f	commit	fix: discover and mount Linux removable volumes before opening Thunar (#726)	discover and mount unmounted Linux removable volumes via UDisks2	usb,volume,unmounted,sidebar,mount	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
 C:366648210	commit	fix: gate settings-budget reader to the unix recovery callers	gate settings-budget reader to unix recovery callers	ci,flake,build,test	N/A-INFRA	-	-	other
-C:d8af3c6b1	commit	fix: treat recovery retention accounting as additive, not required	recovery retention accounting additive	recovery,retention,accounting	RULE	FEATURE-NOT-PORTED	-	trash
-C:b7fc71ba3	commit	fix: keep retention enforcement off the startup path and out of directories	retention enforcement off startup path and out of dirs	retention,startup,recovery	RULE	FEATURE-NOT-PORTED	-	trash
+C:d8af3c6b1	commit	fix: treat recovery retention accounting as additive, not required	recovery retention accounting additive	recovery,retention,accounting	SHARED-BACKEND	SHARED	-	trash
+C:b7fc71ba3	commit	fix: keep retention enforcement off the startup path and out of directories	retention enforcement off startup path and out of dirs	retention,startup,recovery	SHARED-BACKEND	SHARED	-	trash
 C:801b30b8f	commit	fix: withhold Quick Access targets until the home directory resolves (#702)			N/A-WEBVIEW	-	-	other
 C:6f9558f82	commit	fix(files): refuse to call an unfinished move a success	unfinished cross-device move must not be reported as success	move,half-deleted,success,toast,clipboard	RULE	HONOURED-TESTED	-	file-ops
 C:a5099f2d6	commit	fix: unify the startup readiness parser and bound the attribution residual	startup readiness parser and attribution	ci,flake,build,test	N/A-INFRA	-	-	startup
 C:2b51c819a	commit	fix: stop double-recording the settings and commands startup marks	stop double-recording startup marks	ci,flake,build,test	N/A-INFRA	-	-	startup
 C:a3e5b51bf	commit	fix: withhold Quick Access targets until the home directory resolves (#702)			N/A-WEBVIEW	-	-	other
-C:c0fb75b02	commit	fix(recovery): keep an interrupted move restoration retryable and non-destructive	interrupted move restoration retryable non-destructive	recovery,interrupted,move,retry	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:c0fb75b02	commit	fix(recovery): keep an interrupted move restoration retryable and non-destructive	interrupted move restoration retryable non-destructive	recovery,interrupted,move,retry	SHARED-BACKEND	SHARED	-	undo-redo
 C:13e26b58d	commit	fix: keep vertical preview file area usable under zoom (#700)	vertical preview file area under zoom	preview,zoom,vertical dock	N/A-WEBVIEW	-	-	preview
 C:e551e5426	commit	fix: native-failure-timing artifacts survive Bash errexit (#698)	native-failure-timing artifacts survive bash errexit	ci,flake,build,test	N/A-INFRA	-	-	other
 C:478d40a23	commit	fix: retain virtualized file-list tab entry	virtualized list keeps tab entry for Shift+Tab	tab,focus,virtualized,backward	N/A-WEBVIEW	-	-	file-list-views
@@ -1032,7 +1032,7 @@ C:b75bcc31f	commit	fix: platform-specific asset-protocol scopes — macOS boot c
 C:41442cc4f	commit	fix: CI hardening — perf noise floor, deracing tests (#189)	test/CI hardening	perf,flaky,CI	N/A-INFRA	-	-	other
 C:b682a6dfc	commit	fix: 0600 config perms + GEMINI_API_KEY env fallback (#183)	owner-only perms on atomic config write	config,permissions,0600,API key	RULE	HONOURED-TESTED	-	settings
 C:b686b6617	commit	fix: more prominent tab fillets — 14px radius (#157)	CSS radius	tab,fillet,radius	N/A-WEBVIEW	-	-	window-chrome
-C:80a841f83	commit	fix: large file operation hardening (#174)	streamed copy, progress, cancel, symlink recreate	large copy,progress,cancel,partial	RULE	FEATURE-NOT-PORTED	-	file-ops
+C:80a841f83	commit	fix: large file operation hardening (#174)	streamed copy, progress, cancel, symlink recreate	large copy,progress,cancel,partial	SHARED-BACKEND	SHARED	-	file-ops
 C:b31b0b3e5	commit	fix: fillets truly fuse the active tab into the pane (#157)	CSS fillets	tab,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:9c4a90d94	commit	fix: perf-check must use the perf vitest config (#170)	test config	perf,vitest	N/A-INFRA	-	-	other
 C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	FEATURE-NOT-PORTED	-	startup-session
@@ -1044,7 +1044,7 @@ C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not
 C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	FEATURE-NOT-PORTED	-	terminal
 C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	FEATURE-NOT-PORTED	-	plugins
 C:9d3e44b35	commit	fix: list-view marquee E2E used the wrong background point (#130)	e2e test fix	e2e,marquee	N/A-INFRA	-	-	marquee
-C:a970be650	commit	fix: multi-item drag-and-drop is one undoable operation (#163)	single undo batch for multi DnD	dnd,undo,multi-item	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:a970be650	commit	fix: multi-item drag-and-drop is one undoable operation (#163)	single undo batch for multi DnD	dnd,undo,multi-item	RULE	HONOURED-TESTED	-	undo-redo
 C:9a92b0bf7	commit	fix: mock-invoke coverage for 8 unmocked commands (#117)	mock backend	mock,e2e	N/A-WEBVIEW	-	-	other
 C:b67e9f864	commit	fix: USB drive anchor shows icon then letter, not letter-in-icon (#159)	breadcrumb styling	usb,drive,icon	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:feefb3084	commit	fix: hide desktop.ini (and Thumbs.db) by default (#160)	hidden-name rule	desktop.ini,Thumbs.db,hidden	SHARED-BACKEND	SHARED	-	listing-backend
@@ -1128,7 +1128,7 @@ C:4a05e6f95	commit	fix(e2e): target non-empty directory in keyboard and performa
 C:88ad663e6	commit	fix(e2e): update SCM diff view and miller column tests for current behavior	spec updates for behaviour change	e2e, scm diff, miller	N/A-INFRA	-	-	other
 C:ae908d7a1	commit	fix(e2e): update thumbnail size and palette icon tests for xlarge option	spec updates	e2e, thumbnail size, palette	N/A-INFRA	-	-	other
 C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-UNTESTED	-	navigation-history
-C:eaf29e6e1	commit	fix: show error toast on failed undo and fix paste-overwrite duplicate key crash	undo failure surfaces toast	undo failed, toast, silent, duplicate key	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:eaf29e6e1	commit	fix: show error toast on failed undo and fix paste-overwrite duplicate key crash	undo failure surfaces toast	undo failed, toast, silent, duplicate key	RULE	HONOURED-TESTED	-	undo-redo
 C:b14e80525	commit	fix: Enter opens selected file in content search when results exist	Enter activates result	content search, enter, open result	RULE	HONOURED-TESTED	-	content-search
 C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	HONOURED-UNTESTED	-	content-search
 C:62370dd2b	commit	fix: enable undo for cross-window drag-and-drop operations	record undo receipt for drag transfers	undo, cross-window drag, drop	RULE	FEATURE-NOT-PORTED	-	undo-redo
@@ -1209,7 +1209,7 @@ C:a44bdfc30	commit	fix: refresh drives sidebar on mount-base fs events	drives li
 C:503ba7e55	commit	fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
 C:1a6f7ee27	commit	fix: match rename input font-size to file row label	CSS font-size	visual,coordinates,webview	N/A-WEBVIEW	-	-	file-ops
 C:a191fe490	commit	fix: drag and drop into bookmarks from all sources on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
-C:1dafd3dd6	commit	fix: dismiss progress dialog on cancel	cancel closes progress UI	cancel,progress,dialog,persist	RULE	FEATURE-NOT-PORTED	-	file-ops
+C:1dafd3dd6	commit	fix: dismiss progress dialog on cancel	cancel closes progress UI	cancel,progress,dialog,persist	RULE	HONOURED-TESTED	-	file-ops
 C:3583d8ced	commit	fix: register miller column paths with fs watcher	Miller column watch	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:2d7792165	commit	fix: add post-build icon stamp to prevent macOS white plate background	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	macos
 C:cb6d36d0a	commit	fix detail view drag and drop overflow#2	CSS highlight overflow	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
@@ -1326,7 +1326,7 @@ C:4d72bc51a	commit	fix: QuickOpen debug as settings toggle with full score break
 C:da029d102	commit	fix: miller columns reactively respect showHidden setting	miller hidden filter	miller,hidden,setting	RULE	HONOURED-TESTED	-	miller-columns
 C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)	miller filter	miller,directories only	RULE	HONOURED-TESTED	-	miller-columns
 C:3e9b587f8	commit	fix: show only directories in miller columns, not files	duplicate of 7d1d8a288	miller,directories	DUP	-	-	miller-columns
-C:a16e8b127	commit	fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag)	undo of copy/paste and batch ops	undo,paste,multi-file,drag	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:a16e8b127	commit	fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag)	undo of copy/paste and batch ops	undo,paste,multi-file,drag	RULE	HONOURED-TESTED	-	undo-redo
 C:b84b78d62	commit	fix: add undo for copy-paste and batch undo for multi-file ops	duplicate of a16e8b127	undo,paste,batch	DUP	-	-	undo-redo
 C:33343e527	commit	fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move)	drop on breadcrumb uses move	breadcrumb,drop,move,copy	RULE	FEATURE-NOT-PORTED	-	dnd
 C:4ae846196	commit	fix: breadcrumb drop always moves, never copies	drop handler on crumb forced move	breadcrumb,drop,copy,move	RULE	FEATURE-NOT-PORTED	-	breadcrumbs-address
@@ -1458,9 +1458,9 @@ C:52d0022ae	commit	fix: new windows inherit path/viewMode from last focused wind
 C:366e12792	commit	fix: null-check dataTransfer in cross-window drag handlers	DOM DataTransfer null in dragover	drag,dataTransfer,null	N/A-WEBVIEW	-	-	dnd
 C:c0e459b10	commit	fix: rapture theme folder icon color and details header background (tauri-6u0j)	theme CSS	rapture,folder icon,header	N/A-WEBVIEW	-	-	themes-zoom
 C:6483db2aa	commit	fix: make directory listing commands async to prevent UI freeze (tauri-cj2c)	sync Tauri commands block main thread	freeze,listing,sync command	N/A-WEBVIEW	-	-	listing-backend
-C:af008e067	commit	fix: broadcast file changes on undo/redo for cross-pane refresh (tauri-vz1q)	undo does not refresh other panes	undo,redo,stale pane	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:af008e067	commit	fix: broadcast file changes on undo/redo for cross-pane refresh (tauri-vz1q)	undo does not refresh other panes	undo,redo,stale pane	RULE	HONOURED-TESTED	-	undo-redo
 C:7880e21fc	commit	fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0)	cross-window DnD payload	drag,cross window,drop	RULE	FEATURE-NOT-PORTED	-	multi-window
-C:efcd206ea	commit	fix: implement undo for delete operations (tauri-15y5)	trash undo	undo,delete,restore	RULE	FEATURE-NOT-PORTED	-	undo-redo
+C:efcd206ea	commit	fix: implement undo for delete operations (tauri-15y5)	trash undo	undo,delete,restore	RULE	HONOURED-TESTED	-	undo-redo
 C:29091632a	commit	fix: ignore keyboard events from inputs in ExplorerPane handler	list shortcuts steal keys from text inputs	typing,input,shortcut,space	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:0c4c164f4	commit	fix: path autocomplete trailing slash and dropdown clipping	trailing slash lists directory contents	autocomplete,trailing slash,address bar	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:5157bea49	commit	fix: show house icon in address bar breadcrumb for home directory	breadcrumb icon	breadcrumb,home icon	N/A-WEBVIEW	-	-	breadcrumbs-address

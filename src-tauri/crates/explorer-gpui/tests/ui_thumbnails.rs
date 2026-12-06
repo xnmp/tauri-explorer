@@ -1,0 +1,233 @@
+//! Headless UI tests for tile thumbnails (`ThumbnailImage.svelte`): real
+//! images in a real temp dir, thumbnails made by the shared platform service
+//! into a private cache. Each test asserts what the user sees: the picture
+//! drawn in the tile's icon square, and a fresh one after the file changes.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    RenderImage, SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    _ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+}
+
+/// The shared thumbnail service writes its disk cache under
+/// `XDG_CACHE_HOME`: point it at a private directory before any test
+/// reaches it, so tests never touch the user's cache.
+fn private_cache() {
+    // Under the target directory (`CARGO_TARGET_TMPDIR`), so runs do not
+    // leave directories in /tmp; keys carry each fixture's own temp path.
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        std::env::set_var(
+            "XDG_CACHE_HOME",
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("xdg-cache"),
+        );
+    });
+}
+
+fn png(path: &Path, side: u32, rgb: [u8; 3]) {
+    image::RgbImage::from_pixel(side, side, image::Rgb(rgb))
+        .save(path)
+        .unwrap();
+}
+
+/// root/{notes.txt, red.png}: sorted by name, notes.txt is tile 0 and
+/// red.png tile 1.
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    private_cache();
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    png(&root.join("red.png"), 64, [255, 0, 0]);
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let watcher = ManualWatcher::default();
+    let w2 = watcher.clone();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(w2);
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        _ws: ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    cx.dispatch_action(fx.handle, Run(CommandId::ViewTiles));
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+/// Settles until `done` holds, for up to 10 s of real time: thumbnails are
+/// made on the platform runtime, off GPUI's test scheduler.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn bounds(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: impl Into<ElementId>,
+) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn wire(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+fn entry(path: &str) -> SharedString {
+    SharedString::from(format!("entry-{path}"))
+}
+
+fn thumbs(cx: &mut TestAppContext, path: &str) -> Vec<Arc<RenderImage>> {
+    cx.update(|cx| ui::thumbnails::ready_for_path(path, cx))
+}
+
+/// The centre pixel's RGB (the frame is BGRA).
+fn centre_rgb(image: &RenderImage) -> [u8; 3] {
+    let size = image.size(0);
+    let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+    let bytes = image.as_bytes(0).expect("frame");
+    let i = ((h / 2) * w + w / 2) * 4;
+    [bytes[i + 2], bytes[i + 1], bytes[i]]
+}
+
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 24)
+}
+
+/// An image tile draws its picture in the 48px icon square; until it lands
+/// (and for a file that is not an image) the tile keeps its file icon.
+#[gpui_kit::test]
+fn an_image_tile_shows_its_thumbnail_in_the_icon_square(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let red = wire(&fx.root.join("red.png"));
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
+    });
+    let b = bounds(cx, &fx, ("tile-thumb", 1usize)).unwrap();
+    assert!(
+        (b.size.width - px(48.)).abs() < px(0.5) && (b.size.height - px(48.)).abs() < px(0.5),
+        "the thumbnail fills the 48px icon square: {b:?}"
+    );
+    let tile = bounds(cx, &fx, entry(&red)).expect("the tile");
+    assert!(
+        tile.contains(&b.origin) && tile.contains(&(b.origin + b.size.into())),
+        "inside its tile: {b:?} in {tile:?}"
+    );
+    let ready = thumbs(cx, &red);
+    assert_eq!(ready.len(), 1);
+    assert!(
+        near(centre_rgb(&ready[0]), [255, 0, 0]),
+        "{:?}",
+        centre_rgb(&ready[0])
+    );
+    assert!(
+        bounds(cx, &fx, ("tile-thumb", 0usize)).is_none(),
+        "a text file keeps its icon"
+    );
+}
+
+/// Editing an image gives its tile a new picture once the listing sees the
+/// change (#1937): the old bitmap is never shown for the new content.
+#[gpui_kit::test]
+fn an_edited_image_gets_a_fresh_thumbnail(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let path = fx.root.join("red.png");
+    let red = wire(&path);
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        !thumbs(cx, &red).is_empty()
+    });
+    // A different size changes the version even within the same second.
+    png(&path, 80, [0, 0, 255]);
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    // The rescan waits out the watcher debounce.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the blue thumbnail", |cx| {
+        thumbs(cx, &red)
+            .iter()
+            .any(|image| near(centre_rgb(image), [0, 0, 255]))
+    });
+    assert!(bounds(cx, &fx, ("tile-thumb", 1usize)).is_some());
+}
+
+/// A file named like an image that cannot be decoded keeps its icon.
+#[gpui_kit::test]
+fn an_undecodable_image_keeps_its_icon(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("broken.png"), b"not a png").unwrap();
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    // The rescan waits out the watcher debounce.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    // broken.png sorts first; red.png is now tile 2.
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 2usize)).is_some()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(bounds(cx, &fx, ("tile-thumb", 0usize)).is_none());
+    let broken = wire(&fx.root.join("broken.png"));
+    assert!(
+        bounds(cx, &fx, entry(&broken)).is_some(),
+        "its tile is drawn"
+    );
+}

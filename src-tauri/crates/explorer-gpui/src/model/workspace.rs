@@ -1,0 +1,550 @@
+//! Window topology: tabs, each a binary split tree of panes
+//! (`pane-layout.ts`, `window-tabs.svelte.ts`). Panes are opaque ids here;
+//! the view layer owns their state.
+
+pub type PaneId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// Children side by side.
+    Row,
+    /// Children stacked.
+    Column,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Side {
+    fn axis(self) -> Axis {
+        match self {
+            Side::Left | Side::Right => Axis::Row,
+            Side::Up | Side::Down => Axis::Column,
+        }
+    }
+    /// Whether the new pane goes before the existing one.
+    fn before(self) -> bool {
+        matches!(self, Side::Left | Side::Up)
+    }
+}
+
+pub const MIN_RATIO: f32 = 0.1;
+pub const MAX_RATIO: f32 = 0.9;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Node {
+    Leaf(PaneId),
+    Split {
+        axis: Axis,
+        ratio: f32,
+        first: Box<Node>,
+        second: Box<Node>,
+    },
+}
+
+impl Node {
+    pub fn leaves(&self) -> Vec<PaneId> {
+        let mut out = Vec::new();
+        self.collect(&mut out);
+        out
+    }
+
+    fn collect(&self, out: &mut Vec<PaneId>) {
+        match self {
+            Node::Leaf(id) => out.push(*id),
+            Node::Split { first, second, .. } => {
+                first.collect(out);
+                second.collect(out);
+            }
+        }
+    }
+
+    fn contains(&self, pane: PaneId) -> bool {
+        match self {
+            Node::Leaf(id) => *id == pane,
+            Node::Split { first, second, .. } => first.contains(pane) || second.contains(pane),
+        }
+    }
+
+    fn split_leaf(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
+        match self {
+            Node::Leaf(id) if *id == target => {
+                let (first, second) = if side.before() {
+                    (new, target)
+                } else {
+                    (target, new)
+                };
+                *self = Node::Split {
+                    axis: side.axis(),
+                    ratio: 0.5,
+                    first: Box::new(Node::Leaf(first)),
+                    second: Box::new(Node::Leaf(second)),
+                };
+                true
+            }
+            Node::Leaf(_) => false,
+            Node::Split { first, second, .. } => {
+                first.split_leaf(target, new, side) || second.split_leaf(target, new, side)
+            }
+        }
+    }
+
+    /// Removes `pane`, promoting its sibling. `None` when the tree becomes empty.
+    fn remove(self, pane: PaneId) -> Option<Node> {
+        match self {
+            Node::Leaf(id) if id == pane => None,
+            leaf @ Node::Leaf(_) => Some(leaf),
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => match (first.remove(pane), second.remove(pane)) {
+                (Some(a), Some(b)) => Some(Node::Split {
+                    axis,
+                    ratio,
+                    first: Box::new(a),
+                    second: Box::new(b),
+                }),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            },
+        }
+    }
+
+    /// Unit-square rectangles `(pane, x, y, w, h)` for directional focus.
+    pub fn rects(&self) -> Vec<(PaneId, f32, f32, f32, f32)> {
+        let mut out = Vec::new();
+        self.layout(0.0, 0.0, 1.0, 1.0, &mut out);
+        out
+    }
+
+    fn layout(&self, x: f32, y: f32, w: f32, h: f32, out: &mut Vec<(PaneId, f32, f32, f32, f32)>) {
+        match self {
+            Node::Leaf(id) => out.push((*id, x, y, w, h)),
+            Node::Split {
+                axis: Axis::Row,
+                ratio,
+                first,
+                second,
+            } => {
+                first.layout(x, y, w * ratio, h, out);
+                second.layout(x + w * ratio, y, w * (1.0 - ratio), h, out);
+            }
+            Node::Split {
+                axis: Axis::Column,
+                ratio,
+                first,
+                second,
+            } => {
+                first.layout(x, y, w, h * ratio, out);
+                second.layout(x, y + h * ratio, w, h * (1.0 - ratio), out);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tab {
+    pub id: u64,
+    pub root: Node,
+    pub active: PaneId,
+}
+
+impl Tab {
+    pub fn panes(&self) -> Vec<PaneId> {
+        self.root.leaves()
+    }
+}
+
+/// What a close removed; the caller drops those panes' state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Closed {
+    Panes(Vec<PaneId>),
+    /// The last tab closed: the window should close.
+    Window(Vec<PaneId>),
+    Nothing,
+}
+
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    tabs: Vec<Tab>,
+    active: usize,
+    next_tab_id: u64,
+}
+
+impl Workspace {
+    pub fn new(first_pane: PaneId) -> Self {
+        Self {
+            tabs: vec![Tab {
+                id: 1,
+                root: Node::Leaf(first_pane),
+                active: first_pane,
+            }],
+            active: 0,
+            next_tab_id: 2,
+        }
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn active_tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    pub fn active_pane(&self) -> PaneId {
+        self.active_tab().active
+    }
+
+    pub fn all_panes(&self) -> Vec<PaneId> {
+        self.tabs.iter().flat_map(Tab::panes).collect()
+    }
+
+    pub fn tab_of(&self, pane: PaneId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.root.contains(pane))
+    }
+
+    /// Opens `pane` in a new tab after the active one and activates it.
+    pub fn new_tab(&mut self, pane: PaneId) {
+        let tab = Tab {
+            id: self.next_tab_id,
+            root: Node::Leaf(pane),
+            active: pane,
+        };
+        self.next_tab_id += 1;
+        self.tabs.insert(self.active + 1, tab);
+        self.active += 1;
+    }
+
+    pub fn activate_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+        }
+    }
+
+    pub fn next_tab(&mut self) {
+        self.active = (self.active + 1) % self.tabs.len();
+    }
+
+    pub fn prev_tab(&mut self) {
+        self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+    }
+
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active_id = self.active_tab().id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .expect("active tab still present");
+    }
+
+    /// Closes a tab: its right neighbour activates, or the left one when it
+    /// was last. Closing the last tab closes the window.
+    pub fn close_tab(&mut self, index: usize) -> Closed {
+        if index >= self.tabs.len() {
+            return Closed::Nothing;
+        }
+        if self.tabs.len() == 1 {
+            return Closed::Window(self.tabs[0].panes());
+        }
+        let removed = self.tabs.remove(index).panes();
+        if index < self.active || (index == self.active && self.active == self.tabs.len()) {
+            self.active = self.active.saturating_sub(1);
+        }
+        Closed::Panes(removed)
+    }
+
+    pub fn close_other_tabs(&mut self, keep: usize) -> Closed {
+        if keep >= self.tabs.len() {
+            return Closed::Nothing;
+        }
+        let kept = self.tabs.remove(keep);
+        let removed = self.tabs.drain(..).flat_map(|t| t.panes()).collect();
+        self.tabs = vec![kept];
+        self.active = 0;
+        Closed::Panes(removed)
+    }
+
+    pub fn close_tabs_to_right(&mut self, index: usize) -> Closed {
+        if index + 1 >= self.tabs.len() {
+            return Closed::Nothing;
+        }
+        let removed = self
+            .tabs
+            .drain(index + 1..)
+            .flat_map(|t| t.panes())
+            .collect();
+        self.active = self.active.min(index);
+        Closed::Panes(removed)
+    }
+
+    pub fn focus_pane(&mut self, pane: PaneId) {
+        if let Some(t) = self.tab_of(pane) {
+            self.active = t;
+            self.tabs[t].active = pane;
+        }
+    }
+
+    /// Splits `target` placing `new` on `side`, and focuses it.
+    pub fn split(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
+        let Some(t) = self.tab_of(target) else {
+            return false;
+        };
+        let tab = &mut self.tabs[t];
+        if !tab.root.split_leaf(target, new, side) {
+            return false;
+        }
+        tab.active = new;
+        self.active = t;
+        true
+    }
+
+    /// Dwindle placement for "New Pane": right of a wide pane, below a tall one.
+    pub fn dwindle_side(width: f32, height: f32) -> Side {
+        if width >= height {
+            Side::Right
+        } else {
+            Side::Down
+        }
+    }
+
+    /// Removes a pane; closes its tab when it was the only pane there.
+    pub fn close_pane(&mut self, pane: PaneId) -> Closed {
+        let Some(t) = self.tab_of(pane) else {
+            return Closed::Nothing;
+        };
+        if self.tabs[t].panes().len() == 1 {
+            return self.close_tab(t);
+        }
+        let tab = &mut self.tabs[t];
+        let order = tab.panes();
+        let pos = order
+            .iter()
+            .position(|&p| p == pane)
+            .expect("pane is in this tab");
+        let root = std::mem::replace(&mut tab.root, Node::Leaf(0));
+        tab.root = root.remove(pane).expect("tab keeps at least one pane");
+        if tab.active == pane {
+            let remaining = tab.panes();
+            tab.active = remaining[pos.min(remaining.len() - 1)];
+        }
+        Closed::Panes(vec![pane])
+    }
+
+    /// Ctrl+W: the focused pane when the tab is split, else the tab.
+    pub fn close_surface(&mut self) -> Closed {
+        let pane = self.active_pane();
+        if self.active_tab().panes().len() > 1 {
+            self.close_pane(pane)
+        } else {
+            self.close_tab(self.active)
+        }
+    }
+
+    /// Ctrl+Shift+D: collapse a split tab to its focused pane. Returns the
+    /// removed panes; empty when the tab was not split (caller then splits).
+    pub fn collapse_to_active(&mut self) -> Vec<PaneId> {
+        let tab = &mut self.tabs[self.active];
+        let keep = tab.active;
+        let removed: Vec<PaneId> = tab.panes().into_iter().filter(|&p| p != keep).collect();
+        tab.root = Node::Leaf(keep);
+        removed
+    }
+
+    /// Alt+Right: next pane in visual order, wrapping.
+    pub fn focus_next_pane(&mut self) -> bool {
+        let tab = &mut self.tabs[self.active];
+        let order = tab.panes();
+        if order.len() < 2 {
+            return false;
+        }
+        let pos = order.iter().position(|&p| p == tab.active).unwrap_or(0);
+        tab.active = order[(pos + 1) % order.len()];
+        true
+    }
+
+    /// Focus the nearest pane on `side` of the active one that overlaps it
+    /// on the cross axis.
+    pub fn focus_direction(&mut self, side: Side) -> bool {
+        let tab = &mut self.tabs[self.active];
+        let rects = tab.root.rects();
+        let Some(&(_, ax, ay, aw, ah)) = rects.iter().find(|r| r.0 == tab.active) else {
+            return false;
+        };
+        const EPS: f32 = 1e-4;
+        let best = rects
+            .iter()
+            .filter(|r| r.0 != tab.active)
+            .filter_map(|&(id, x, y, w, h)| {
+                let overlap_y = y < ay + ah - EPS && y + h > ay + EPS;
+                let overlap_x = x < ax + aw - EPS && x + w > ax + EPS;
+                let distance = match side {
+                    Side::Left if overlap_y && x + w <= ax + EPS => ax - (x + w),
+                    Side::Right if overlap_y && x >= ax + aw - EPS => x - (ax + aw),
+                    Side::Up if overlap_x && y + h <= ay + EPS => ay - (y + h),
+                    Side::Down if overlap_x && y >= ay + ah - EPS => y - (ay + ah),
+                    _ => return None,
+                };
+                Some((distance, id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match best {
+            Some((_, id)) => {
+                tab.active = id;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Next pane after `pane` in its tab (the "other pane" for copy/move).
+    pub fn other_pane(&self, pane: PaneId) -> Option<PaneId> {
+        let order = self.tabs[self.tab_of(pane)?].panes();
+        if order.len() < 2 {
+            return None;
+        }
+        let pos = order.iter().position(|&p| p == pane)?;
+        Some(order[(pos + 1) % order.len()])
+    }
+
+    pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
+        let mut node = &mut self.tabs[self.active].root;
+        for &second in path {
+            match node {
+                Node::Split {
+                    first, second: s, ..
+                } => node = if second { s } else { first },
+                Node::Leaf(_) => return,
+            }
+        }
+        if let Node::Split { ratio: r, .. } = node {
+            *r = ratio.clamp(MIN_RATIO, MAX_RATIO);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_tabs_activates_right_then_left_and_last_closes_window() {
+        let mut w = Workspace::new(1);
+        w.new_tab(2);
+        w.new_tab(3);
+        w.activate_tab(1);
+        assert_eq!(w.close_tab(1), Closed::Panes(vec![2]));
+        assert_eq!(w.active_pane(), 3, "right neighbour activates");
+        assert_eq!(w.close_tab(1), Closed::Panes(vec![3]));
+        assert_eq!(w.active_pane(), 1, "left when it was last");
+        assert_eq!(w.close_tab(0), Closed::Window(vec![1]));
+        assert_eq!(w.close_tab(7), Closed::Nothing);
+    }
+
+    #[test]
+    fn closing_a_tab_left_of_the_active_keeps_the_active_tab() {
+        let mut w = Workspace::new(1);
+        w.new_tab(2);
+        w.new_tab(3);
+        assert_eq!(w.active_pane(), 3);
+        w.close_tab(0);
+        assert_eq!(w.active_pane(), 3);
+    }
+
+    #[test]
+    fn new_tab_inserts_after_active_and_cycles_wrap() {
+        let mut w = Workspace::new(1);
+        w.new_tab(2);
+        w.activate_tab(0);
+        w.new_tab(3);
+        assert_eq!(
+            w.tabs().iter().map(|t| t.active).collect::<Vec<_>>(),
+            [1, 3, 2]
+        );
+        w.activate_tab(2);
+        w.next_tab();
+        assert_eq!(w.active_index(), 0);
+        w.prev_tab();
+        assert_eq!(w.active_index(), 2);
+        w.move_tab(2, 0);
+        assert_eq!(w.active_index(), 0, "active follows the moved tab");
+    }
+
+    #[test]
+    fn split_close_and_surface_close() {
+        let mut w = Workspace::new(1);
+        assert!(w.split(1, 2, Side::Right));
+        assert!(w.split(2, 3, Side::Down));
+        assert_eq!(w.active_tab().panes(), [1, 2, 3]);
+        assert_eq!(w.active_pane(), 3);
+        assert_eq!(w.close_surface(), Closed::Panes(vec![3]));
+        assert_eq!(w.active_tab().panes(), [1, 2]);
+        assert_eq!(w.active_pane(), 2);
+        assert!(w.split(1, 4, Side::Left));
+        assert_eq!(w.active_tab().panes(), [4, 1, 2]);
+        assert_eq!(w.collapse_to_active(), vec![1, 2]);
+        assert_eq!(w.active_tab().panes(), [4]);
+        assert_eq!(w.close_surface(), Closed::Window(vec![4]));
+    }
+
+    #[test]
+    fn directional_and_cyclic_focus() {
+        let mut w = Workspace::new(1);
+        w.split(1, 2, Side::Right);
+        w.split(2, 3, Side::Down);
+        // [1 | (2 / 3)], focus 3 (bottom right)
+        assert!(w.focus_direction(Side::Left));
+        assert_eq!(w.active_pane(), 1);
+        assert!(!w.focus_direction(Side::Left));
+        assert!(w.focus_direction(Side::Right));
+        assert!([2, 3].contains(&w.active_pane()));
+        w.focus_pane(2);
+        assert!(w.focus_direction(Side::Down));
+        assert_eq!(w.active_pane(), 3);
+        assert!(w.focus_next_pane());
+        assert_eq!(w.active_pane(), 1, "wraps");
+        assert_eq!(w.other_pane(1), Some(2));
+        assert_eq!(Workspace::dwindle_side(800.0, 600.0), Side::Right);
+        assert_eq!(Workspace::dwindle_side(300.0, 600.0), Side::Down);
+    }
+
+    #[test]
+    fn ratios_clamp() {
+        let mut w = Workspace::new(1);
+        w.split(1, 2, Side::Right);
+        w.set_ratio(&[], 0.01);
+        match &w.active_tab().root {
+            Node::Split { ratio, .. } => assert_eq!(*ratio, MIN_RATIO),
+            _ => panic!("split expected"),
+        }
+    }
+
+    #[test]
+    fn bulk_tab_closes() {
+        let mut w = Workspace::new(1);
+        w.new_tab(2);
+        w.new_tab(3);
+        assert_eq!(w.close_tabs_to_right(0), Closed::Panes(vec![2, 3]));
+        assert_eq!(w.active_pane(), 1);
+        w.new_tab(4);
+        assert_eq!(w.close_other_tabs(1), Closed::Panes(vec![1]));
+        assert_eq!(w.active_pane(), 4);
+    }
+}

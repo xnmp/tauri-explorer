@@ -1,0 +1,1201 @@
+//! The window's tab strip (`TitleBar.svelte`, `WindowTabBar.svelte`,
+//! `window-tab-bar.css`): Chrome-style tab sizing, a scrolling strip with
+//! New tab and tab search outside the scroller (#1705, #1881), and
+//! drag-reorder with live displacement (#1642, #1749).
+//!
+//! Sizes, search admission and reveal come from `domain::tab_strip`; the
+//! drag gesture and its geometry from `domain::tab_reorder`. This file
+//! measures the strip, routes the pointer and paints.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{TabAction, WorkspaceView};
+use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
+use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
+use crate::domain::{paths, titlebar, wire};
+use crate::ui::actions::{self, Run};
+use crate::ui::icons;
+use crate::ui::window_chrome;
+use crate::ui::tab_search::{TabSearch, TabSearchEvent};
+use crate::ui::theme::Tokens;
+
+/// The strip's padding before the first tab.
+const LEAD: f32 = 12.;
+/// New tab: 30px and its 4px gap.
+const NEW_TAB_WIDTH: f32 = 34.;
+/// The tab search button: 30px and its 4px gap.
+const SEARCH_WIDTH: f32 = 34.;
+/// Title bar left free to drag the window by, however crowded the tabs.
+const DRAG_RESERVE: f32 = 16.;
+/// The scroll arrows overlaid on each end of an overflowing strip.
+const SCROLL_BUTTON_WIDTH: f32 = 24.;
+/// Room an overflowing strip keeps beside a revealed tab for the arrow and
+/// the edge fade.
+const EDGE_FADE: f32 = 24.;
+/// Narrowest icon-only tab that keeps the usual padding before its icon.
+const ICON_ONLY_PADDED: f32 = 40.;
+/// `.tab-title`: its widest, and its fade at rest and under the close button.
+const TITLE_MAX: f32 = 150.;
+const TITLE_FADE: f32 = 16.;
+const TITLE_FADE_HOVER: f32 = 34.;
+/// `--fillet`: the active tab's concave foot.
+const FILLET: f32 = 14.;
+/// Edge scrolling's frame.
+const EDGE_FRAME: Duration = Duration::from_millis(16);
+
+/// Tab strip state owned by the window.
+#[derive(Default)]
+pub(super) struct TabStrip {
+    /// The tab area as last painted (window pixels).
+    area: Rc<Cell<Bounds<Pixels>>>,
+    /// The search button's bounds as last painted (the popover's anchor).
+    search_button: Rc<Cell<Bounds<Pixels>>>,
+    scroll: ScrollHandle,
+    /// The reveal inputs last acted on: a change (activation, count,
+    /// layout, room) reveals the active tab; manual scrolling stays put.
+    revealed: Cell<Option<RevealKey>>,
+    drag: Option<DragSession>,
+    search: Option<(Entity<TabSearch>, Subscription)>,
+}
+
+/// A press on a tab, until its release.
+struct DragSession {
+    drag: TabDrag,
+    pointer: Point<Pixels>,
+    /// Edge scrolling, owned by the gesture: dropping it stops the scroll.
+    edge: Option<Task<()>>,
+    /// The tab count the slots were captured for.
+    count: usize,
+    /// Escape ends a drag before any binding sees it.
+    _escape: Subscription,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RevealKey {
+    active: usize,
+    count: usize,
+    layout: (i32, i32, i32),
+    view: i32,
+}
+
+/// The strip's geometry this frame (CSS pixels, before zoom).
+#[derive(Debug, Clone, Copy)]
+struct Geometry {
+    layout: StripLayout,
+    search: bool,
+    /// The tab viewport's width.
+    view: f32,
+    /// Padding after the last tab inside the scroller.
+    trail: f32,
+    arrows: bool,
+}
+
+impl Geometry {
+    fn content(&self) -> f32 {
+        LEAD + self.layout.total_width + self.trail
+    }
+
+    fn max_scroll(&self) -> f32 {
+        (self.content() - self.view).max(0.)
+    }
+
+    /// Room kept beside a revealed tab.
+    fn reveal_room(&self) -> f32 {
+        if self.layout.overflowing {
+            TAB_BLEED + if self.arrows { SCROLL_BUTTON_WIDTH } else { 0. } + EDGE_FADE
+        } else {
+            TAB_BLEED
+        }
+    }
+}
+
+/// A tab's label: inside a repository, its root and the folder; otherwise
+/// the (disambiguated) folder name.
+enum TabLabel {
+    Git(titlebar::GitTabLabel),
+    Plain { title: String, folder: String },
+}
+
+impl TabLabel {
+    fn text(&self) -> String {
+        match self {
+            TabLabel::Git(g) => match &g.repo {
+                Some(repo) => format!("{repo} \u{203a} {}", g.name),
+                None => g.name.to_string(),
+            },
+            TabLabel::Plain { title, .. } => title.clone(),
+        }
+    }
+}
+
+impl WorkspaceView {
+    fn strip_geometry(&self, scale: f32) -> Geometry {
+        let count = self.model.tabs().len();
+        let room =
+            f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
+        let without_button = room - LEAD - TAB_BLEED;
+        // Judged on the room without the button, so showing it cannot
+        // un-crowd the tabs and hide it again; it stays while it is open.
+        let search = self.tabs.search.is_some()
+            || tab_strip::search_shown(
+                count,
+                &tab_strip::layout(count, without_button, TAB_ACTIVE_MIN_WIDTH),
+            );
+        let space = without_button - if search { SEARCH_WIDTH } else { 0. };
+        let minimum = if space > 0. {
+            TAB_ACTIVE_MIN_WIDTH.min(space)
+        } else {
+            TAB_ACTIVE_MIN_WIDTH
+        };
+        let layout = tab_strip::layout(count, space, minimum);
+        let trail = if layout.overflowing { TAB_BLEED } else { 0. };
+        let room = (room - if search { SEARCH_WIDTH } else { 0. }).max(0.);
+        Geometry {
+            layout,
+            search,
+            view: (LEAD + layout.total_width + trail).min(room),
+            trail,
+            arrows: layout.overflowing && space >= 240.,
+        }
+    }
+
+    /// How far the strip is scrolled (CSS pixels).
+    fn strip_scroll(&self, scale: f32) -> f32 {
+        -f32::from(self.tabs.scroll.offset().x) / scale
+    }
+
+    fn set_strip_scroll(&self, to: f32, geometry: &Geometry, scale: f32) {
+        let to = to.clamp(0., geometry.max_scroll());
+        self.tabs.scroll.set_offset(point(px(-to * scale), px(0.)));
+    }
+
+    /// Reveals the active tab when what decides its place changed.
+    fn reveal_active_tab(&self, geometry: &Geometry, scale: f32) {
+        let active = self.model.active_index();
+        let key = RevealKey {
+            active,
+            count: self.model.tabs().len(),
+            layout: (
+                geometry.layout.active_width.round() as i32,
+                geometry.layout.inactive_width.round() as i32,
+                geometry.layout.total_width.round() as i32,
+            ),
+            view: geometry.view.round() as i32,
+        };
+        if self.tabs.revealed.replace(Some(key)) == Some(key) {
+            return;
+        }
+        let to = tab_strip::reveal_scroll(
+            &geometry.layout,
+            active,
+            self.strip_scroll(scale),
+            geometry.view,
+            geometry.reveal_room(),
+            LEAD,
+            geometry.trail,
+        );
+        self.set_strip_scroll(to, geometry, scale);
+    }
+
+    /// Activates the tab at `index` and reveals it, even if it already
+    /// was the active one (search picks the current tab too).
+    pub(super) fn activate_and_reveal(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.activate_tab(index);
+        self.tabs.revealed.set(None);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    fn scroll_tabs(&mut self, direction: f32, cx: &mut Context<Self>) {
+        let scale = Tokens::get(cx).scale;
+        let g = self.strip_geometry(scale);
+        let step = (g.view * 0.8).max(120.);
+        self.set_strip_scroll(self.strip_scroll(scale) + direction * step, &g, scale);
+        cx.notify();
+    }
+
+    // ── Tab search ───────────────────────────────────────────────────
+
+    fn toggle_tab_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.search.take().is_some() {
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
+        let labels = self.tab_labels(cx);
+        let tabs: Vec<SearchableTab> = self
+            .model
+            .tabs()
+            .iter()
+            .zip(labels)
+            .enumerate()
+            .map(|(index, (tab, (label, _)))| SearchableTab {
+                index,
+                title: label.text(),
+                path: tab
+                    .panes()
+                    .iter()
+                    .filter_map(|p| self.panes.get(p))
+                    .map(|p| wire::display(p.read(cx).state.path()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            })
+            .collect();
+        let current = self.model.active_index();
+        // The list is a snapshot: a pick resolves to the tab it showed, by
+        // id, wherever tabs opened, closed or moved meanwhile put it.
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
+        let search = cx.new(|cx| TabSearch::new(tabs, current, window, cx));
+        let sub = cx.subscribe_in(
+            &search,
+            window,
+            move |this, _, ev: &TabSearchEvent, w, cx| {
+                this.tabs.search = None;
+                let picked = match *ev {
+                    TabSearchEvent::Select(i) => ids
+                        .get(i)
+                        .and_then(|id| this.model.tabs().iter().position(|t| t.id == *id)),
+                    TabSearchEvent::Dismissed { .. } => None,
+                };
+                match picked {
+                    Some(index) => this.activate_and_reveal(index, w, cx),
+                    None => {
+                        this.focus_active(w, cx);
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        self.tabs.search = Some((search, sub));
+        cx.notify();
+    }
+
+    fn close_tab_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.search.take().is_some() {
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn tab_search_open(&self) -> bool {
+        self.tabs.search.is_some()
+    }
+
+    // ── Drag-reorder ─────────────────────────────────────────────────
+
+    /// A left press on the tab at `index`: a click if it never travels,
+    /// a reorder once it does. A new press replaces any earlier gesture.
+    fn press_tab(
+        &mut self,
+        index: usize,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = Tokens::get(cx).scale;
+        let g = self.strip_geometry(scale);
+        let count = self.model.tabs().len();
+        let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), LEAD);
+        let handle = window.window_handle();
+        let this = cx.entity().downgrade();
+        let escape = cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle() != handle || ev.keystroke.key != "escape" {
+                return;
+            }
+            let ended = this
+                .update(cx, |w, cx| {
+                    let dragging = w.tab_dragging();
+                    if dragging {
+                        w.cancel_tab_drag(cx);
+                    }
+                    dragging
+                })
+                .unwrap_or(false);
+            if ended {
+                cx.stop_propagation();
+            }
+        });
+        self.tabs.drag = Some(DragSession {
+            drag: TabDrag::press(index, (f32::from(at.x), f32::from(at.y)), slots),
+            pointer: at,
+            edge: None,
+            count,
+            _escape: escape,
+        });
+        cx.notify();
+    }
+
+    /// Where `at` falls along the strip's content (CSS pixels); `None` off
+    /// the tab area (`tabAreaAtPoint`).
+    fn content_x(&self, at: Point<Pixels>, scale: f32) -> Option<f32> {
+        if !self.tabs.area.get().contains(&at) {
+            return None;
+        }
+        let view = self.tabs.scroll.bounds();
+        Some(f32::from(at.x - view.left()) / scale + self.strip_scroll(scale))
+    }
+
+    fn tab_drag_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.tabs.drag.is_none() {
+            return;
+        }
+        if e.pressed_button != Some(MouseButton::Left) {
+            // The release happened where this window could not see it.
+            self.cancel_tab_drag(cx);
+            return;
+        }
+        let scale = Tokens::get(cx).scale;
+        let x = self.content_x(e.position, scale);
+        let Some(session) = self.tabs.drag.as_mut() else {
+            return;
+        };
+        session.pointer = e.position;
+        let at = (f32::from(e.position.x), f32::from(e.position.y));
+        if session.drag.moved(at, x) != Moved::Pressed {
+            self.start_edge_scroll(cx);
+            cx.notify();
+        }
+    }
+
+    /// While a dragged tab is held near an end of an overflowing strip,
+    /// scroll toward it until the pointer leaves the edge or the strip
+    /// ends (`startEdgeScroll`). Fractional travel accumulates, so a slow
+    /// speed still moves.
+    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.tabs.drag.as_mut() else {
+            return;
+        };
+        if session.edge.is_some() || !session.drag.dragging() {
+            return;
+        }
+        session.edge = Some(cx.spawn(async move |this, cx| {
+            let mut desired: Option<f32> = None;
+            let mut last = cx.background_executor().now();
+            loop {
+                cx.background_executor().timer(EDGE_FRAME).await;
+                let now = cx.background_executor().now();
+                let elapsed = now.duration_since(last).as_secs_f32().min(0.032);
+                last = now;
+                let go_on = this
+                    .update(cx, |this, cx| {
+                        this.edge_scroll_step(&mut desired, elapsed, cx)
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| {
+                if let Some(s) = this.tabs.drag.as_mut() {
+                    s.edge = None;
+                }
+            });
+        }));
+    }
+
+    /// One frame of edge scrolling; false once it should stop.
+    fn edge_scroll_step(
+        &mut self,
+        desired: &mut Option<f32>,
+        elapsed: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let scale = Tokens::get(cx).scale;
+        let g = self.strip_geometry(scale);
+        let Some(pointer) = self.tabs.drag.as_ref().map(|s| s.pointer) else {
+            return false;
+        };
+        let view = self.tabs.scroll.bounds();
+        if pointer.y < view.top() || pointer.y > view.bottom() {
+            return false;
+        }
+        let speed =
+            tab_strip::edge_scroll_speed(f32::from(pointer.x - view.left()) / scale, g.view);
+        if speed == 0. {
+            return false;
+        }
+        let applied = self.strip_scroll(scale);
+        // Another scroll (the wheel) moved the strip: continue from there.
+        let from = match *desired {
+            Some(d) if (d - applied).abs() < 1. => d,
+            _ => applied,
+        };
+        let to = (from + speed * elapsed).clamp(0., g.max_scroll());
+        *desired = Some(to);
+        self.set_strip_scroll(to, &g, scale);
+        let x = self.content_x(pointer, scale);
+        if let Some(s) = self.tabs.drag.as_mut() {
+            s.drag.retarget(x);
+        }
+        cx.notify();
+        if speed < 0. {
+            to > 0.
+        } else {
+            to < g.max_scroll()
+        }
+    }
+
+    /// A left release: a drag drops its tab where the strip shows it and
+    /// swallows the release, so it is not also a click on the tab under it.
+    fn tab_drag_release(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.tabs.drag.take() else {
+            return;
+        };
+        cx.notify();
+        if let Released::Drop { from, to } = session.drag.release() {
+            cx.stop_propagation();
+            if session.count == self.model.tabs().len() {
+                self.model.move_tab(from, to);
+            }
+        }
+    }
+
+    pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Whether a tab is being dragged (past the threshold).
+    pub fn tab_dragging(&self) -> bool {
+        self.tabs.drag.as_ref().is_some_and(|s| s.drag.dragging())
+    }
+
+    // ── Rendering ────────────────────────────────────────────────────
+
+    /// Each tab's label, and its pane's path.
+    fn tab_labels(&self, cx: &App) -> Vec<(TabLabel, String)> {
+        let (tab_paths, roots): (Vec<String>, Vec<Option<String>>) = self
+            .model
+            .tabs()
+            .iter()
+            .map(|t| match self.panes.get(&t.active) {
+                Some(p) => {
+                    let pane = p.read(cx);
+                    (
+                        pane.state.path().to_string(),
+                        pane.repo_root().map(str::to_string),
+                    )
+                }
+                None => (String::new(), None),
+            })
+            .unzip();
+        // Tabs inside a repository show its root and the folder (#471);
+        // the rest disambiguate against each other (`tab-display`).
+        let plain: Vec<String> = tab_paths
+            .iter()
+            .zip(&roots)
+            .filter(|(_, r)| r.is_none())
+            .map(|(p, _)| p.clone())
+            .collect();
+        let mut plain_titles = paths::disambiguate_titles(&plain).into_iter();
+        tab_paths
+            .into_iter()
+            .zip(roots)
+            .map(|(p, root)| {
+                let label = match root {
+                    Some(root) => TabLabel::Git(titlebar::git_tab_label(&p, &root)),
+                    None => TabLabel::Plain {
+                        title: wire::display(&plain_titles.next().unwrap_or_default()),
+                        folder: paths::basename(&p).to_string(),
+                    },
+                };
+                (label, p)
+            })
+            .collect()
+    }
+
+    /// The title row: a 38px bar in the strip shade with the tabs on its
+    /// bottom edge, the active tab cut out of the shade in the pane colour
+    /// under a 2px accent edge, New tab and (when tabs crowd) tab search
+    /// after the strip, then (off macOS) the window controls. The bar drags
+    /// the window and a double click maximizes it (gpui-component's
+    /// `TitleBar`). `None` while the row is hidden, which also ends a drag.
+    pub(super) fn render_title_bar(
+        &mut self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let draws_controls = window_chrome::draws_controls();
+        let count = self.model.tabs().len();
+        if !titlebar::show_tab_strip(count, draws_controls) {
+            self.tabs.drag = None;
+            self.tabs.search = None;
+            return None;
+        }
+        // Tabs opened or closed mid-gesture invalidate its slots.
+        if self.tabs.drag.as_ref().is_some_and(|s| s.count != count) {
+            self.tabs.drag = None;
+        }
+        let scale = tk.scale;
+        let g = self.strip_geometry(scale);
+        self.reveal_active_tab(&g, scale);
+        let labels = self.tab_labels(cx);
+        let active = self.model.active_index();
+        let shifts = self
+            .tabs
+            .drag
+            .as_ref()
+            .map(|s| s.drag.shifts())
+            .unwrap_or_default();
+        let dragged = self
+            .tabs
+            .drag
+            .as_ref()
+            .filter(|s| s.drag.dragging())
+            .map(|s| s.drag.from());
+        let pane_fill = tk.c(|t| t.card.over(t.background));
+        let strip = tk.c(|t| t.tab_strip_shade());
+        let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
+        let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
+        let primary = tk.c(|t| t.text_primary);
+        let mut ghost = None;
+        let tabs: Vec<AnyElement> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, path))| {
+                let selected = i == active;
+                let icon_only = !selected && g.layout.icon_only;
+                let is_dragged = dragged == Some(i);
+                let width = g.layout.width_of(i, active);
+                // A separator sits on a tab's right edge, hidden beside the
+                // active tab and while tabs move (`default.css`).
+                let separator = !selected && i + 1 != active && i + 1 < count && dragged.is_none();
+                let tip: SharedString = wire::display(&path).into();
+                if is_dragged {
+                    ghost = Some((tab_icon(&label, tk), label.text()));
+                }
+                div()
+                    .id(("tab", i))
+                    .test_support()
+                    .group("tab")
+                    .relative()
+                    .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .w(tk.px(width))
+                    .h(tk.px(30.))
+                    // An icon-only tab keeps its icon where it was, and
+                    // centres it only once too narrow for the padding.
+                    .map(|d| {
+                        if icon_only && width < ICON_ONLY_PADDED {
+                            d.justify_center()
+                        } else {
+                            d.pl(tk.px(12.)).pr(tk.px(5.))
+                        }
+                    })
+                    .rounded_t(px(8.))
+                    .border_t(px(2.))
+                    .text_size(tk.px(12.))
+                    .map(|d| {
+                        if selected {
+                            d.bg(pane_fill)
+                                .border_color(tk.c(|t| t.accent))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(primary)
+                        } else {
+                            // `.tab:hover::before`: a pill inset 4/2/3/2px,
+                            // so the active tab's foot beside it stays clear.
+                            d.border_color(transparent_black())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .hover(move |s| s.text_color(primary))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(tk.px(2.))
+                                        .left(tk.px(2.))
+                                        .right(tk.px(2.))
+                                        .bottom(tk.px(3.))
+                                        .rounded(tk.px(8.))
+                                        .bg(pill)
+                                        .invisible()
+                                        .group_hover("tab", |s| s.visible()),
+                                )
+                        }
+                    })
+                    // The dragged tab stands, dimmed and outlined, where it
+                    // will land (`.tab.dragging`).
+                    .when(is_dragged, |d| {
+                        d.opacity(0.5).child(
+                            div()
+                                .absolute()
+                                .inset(px(3.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(tk.c(|t| t.accent)),
+                        )
+                    })
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    // A press on a tab must not start a window move, and its
+                    // double click must not maximize.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            this.press_tab(i, e.position, window, cx);
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.model.activate_tab(i);
+                        this.focus_active(w, cx);
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(if selected { 1.0 } else { 0.85 })
+                            .child(tab_icon(&label, tk)),
+                    )
+                    .when(!icon_only, |d| {
+                        let close = div()
+                            .id(("tab-close", i))
+                            .test_support()
+                            .flex_none()
+                            .size(tk.px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            // An inactive tab's button overlays the end of
+                            // its title and shows on hover; it reserves no
+                            // room (`.tab:not(.active) .tab-close`).
+                            .when(!selected, |d| {
+                                d.absolute()
+                                    .right(tk.px(5.))
+                                    .top(tk.px(5.))
+                                    .invisible()
+                                    .group_hover("tab", |s| s.visible())
+                            })
+                            .hover(move |s| s.bg(pill).text_color(primary))
+                            .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.run_tab(TabAction::Close(i), w, cx);
+                            }))
+                            .child(Icon::new(IconName::X).with_size(tk.px(12.)));
+                        let fade = if selected {
+                            TitleFade::Fixed(pane_fill)
+                        } else {
+                            TitleFade::Hover { rest: strip, hover: pill }
+                        };
+                        d.child(tab_title(label, i, fade, tk)).child(close)
+                    })
+                    // Chrome-style fillets flare the active tab's base into
+                    // the pane, with hairline sides that end where they
+                    // begin (`.tab-fillet`, `.tab.active` backgrounds).
+                    // Feet are hidden while any tab is dragged: the tabs
+                    // shift apart then, and the right foot lives in the next.
+                    .when(selected && dragged.is_none(), |d| {
+                        d.children(fillets(i, i + 1 == count, pane_fill, strip, tk))
+                    })
+                    // The active tab's right foot lies over this tab: drawn
+                    // here, after this tab's hover pill, it stays on top
+                    // (`.tab-fillet { z-index: 3 }`).
+                    .when(i == active + 1 && dragged.is_none(), |d| {
+                        d.child(
+                            fillet_foot(active, false, pane_fill, strip, tk)
+                                .left(-px(1.))
+                                .test_support(),
+                        )
+                    })
+                    .when(separator, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-1.))
+                                .top(tk.px(8.))
+                                .bottom(tk.px(8.))
+                                .w(px(1.))
+                                .bg(divider)
+                                .opacity(0.5),
+                        )
+                    })
+                    .context_menu(move |menu: PopupMenu, _, _| {
+                        menu.menu("Close", Box::new(TabAction::Close(i)))
+                            .menu_with_disabled(
+                                "Close Others",
+                                Box::new(TabAction::CloseOthers(i)),
+                                count == 1,
+                            )
+                            .menu_with_disabled(
+                                "Close to the Right",
+                                Box::new(TabAction::CloseRight(i)),
+                                i + 1 == count,
+                            )
+                            .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
+                            .separator()
+                            .menu(
+                                "Reopen Closed Tab",
+                                Box::new(Run(CommandId::RestoreClosedTab)),
+                            )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+
+        let scroll = self.strip_scroll(scale);
+        let arrow = |id: &'static str, glyph: &'static str, direction: f32| {
+            let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+            div()
+                .id(id)
+                .test_support()
+                .absolute()
+                .bottom(px(0.))
+                .when(direction < 0., |d| d.left_0())
+                .when(direction > 0., |d| d.right_0())
+                .w(tk.px(SCROLL_BUTTON_WIDTH))
+                .h(tk.px(30.))
+                .mb(tk.px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .bg(strip)
+                .border_1()
+                .border_color(transparent_black())
+                .text_size(tk.px(20.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.scroll_tabs(direction, cx);
+                }))
+                .child(glyph)
+        };
+        let viewport = div()
+            .relative()
+            .flex_none()
+            .w(tk.px(g.view))
+            .h_full()
+            .child(
+                div()
+                    .id("tab-viewport")
+                    .test_support()
+                    .size_full()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tabs.scroll)
+                    .flex()
+                    .items_end()
+                    .pl(tk.px(LEAD))
+                    .pr(tk.px(g.trail))
+                    .gap(px(1.))
+                    .children(tabs),
+            )
+            .when(g.arrows && scroll >= 1., |d| {
+                d.child(arrow("tab-scroll-left", "\u{2039}", -1.))
+            })
+            .when(g.arrows && scroll < g.max_scroll() - 1., |d| {
+                d.child(arrow("tab-scroll-right", "\u{203a}", 1.))
+            });
+
+        let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+        let button = |id: &'static str| {
+            div()
+                .id(id)
+                .test_support()
+                .flex_none()
+                .size(tk.px(30.))
+                .ml(tk.px(4.))
+                .mb(tk.px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(transparent_black())
+                .text_color(tk.c(|t| t.text_tertiary))
+                .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        };
+        let new_tab = button("new-tab")
+            .tooltip(|w, cx| {
+                let label = match actions::shortcut(cx, CommandId::NewTab) {
+                    Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
+                    None => "New Tab".to_string(),
+                };
+                Tooltip::new(label).build(w, cx)
+            })
+            .on_click(cx.listener(|this, _, w, cx| {
+                cx.stop_propagation();
+                this.run(CommandId::NewTab, w, cx)
+            }))
+            .child(Icon::new(IconName::Plus).with_size(tk.px(14.)));
+        let search_open = self.tabs.search.is_some();
+        let anchor = self.tabs.search_button.clone();
+        let search_button = g.search.then(|| {
+            button("tab-search-button")
+                .when(search_open, |d| d.bg(pill).text_color(primary))
+                .tooltip(|w, cx| Tooltip::new("Search open tabs").build(w, cx))
+                .on_click(cx.listener(|this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.toggle_tab_search(w, cx);
+                }))
+                .child(
+                    canvas(move |bounds, _, _| anchor.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .relative()
+                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(14.)))
+        });
+
+        let area = self.tabs.area.clone();
+        let tab_area = div()
+            .id("tab-strip")
+            // The caption (Windows `HTCAPTION`) is the tab room, a sibling
+            // of the window controls (see `window_chrome::title_row`).
+            .window_control_area(WindowControlArea::Drag)
+            .test_support()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                canvas(
+                    // The tabs' widths follow this room; redraw when it changes.
+                    move |bounds, window, _| {
+                        if area.replace(bounds).size.width != bounds.size.width {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            // Out of flow, so the strip never widens the bar it measures:
+            // the title bar's row cannot shrink below its content.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_end()
+                    .child(viewport)
+                    .child(new_tab)
+                    .children(search_button),
+            );
+
+        let popover = self.tabs.search.as_ref().map(|(search, _)| {
+            let at = self.tabs.search_button.get();
+            let button = at;
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .position(point(at.right(), at.bottom() + tk.px(4.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .on_mouse_down_out(cx.listener(
+                                move |this, e: &MouseDownEvent, w, cx| {
+                                    // The button toggles it itself.
+                                    if !button.contains(&e.position) {
+                                        this.close_tab_search(w, cx);
+                                    }
+                                },
+                            ))
+                            .child(search.clone()),
+                    ),
+            )
+            .with_priority(1)
+        });
+        let ghost =
+            ghost
+                .zip(self.tabs.drag.as_ref().map(|s| s.pointer))
+                .map(|((icon, title), at)| {
+                    deferred(
+                        anchored()
+                            .position(at + point(tk.px(12.), tk.px(12.)))
+                            .snap_to_window_with_margin(px(4.))
+                            .child(
+                                div()
+                                    .id("tab-drag-ghost")
+                                    .test_support()
+                                    .flex()
+                                    .items_center()
+                                    .gap(tk.px(6.))
+                                    .pl(tk.px(10.))
+                                    .pr(tk.px(12.))
+                                    .py(tk.px(4.))
+                                    .rounded(tk.px(6.))
+                                    .opacity(0.92)
+                                    .bg(tk.c(|t| t.card.over(t.background)))
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.divider.over(t.background)))
+                                    .shadow(vec![BoxShadow {
+                                        color: hsla(0., 0., 0., 0.35),
+                                        offset: point(px(0.), tk.px(4.)),
+                                        blur_radius: tk.px(14.),
+                                        spread_radius: px(0.),
+                                        inset: false,
+                                    }])
+                                    .text_size(tk.px(13.))
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .whitespace_nowrap()
+                                    .child(
+                                        div().id("tab-drag-ghost-icon").test_support().child(icon),
+                                    )
+                                    .child(title.clone().test_text(title)),
+                            ),
+                    )
+                    .with_priority(2)
+                });
+        let listeners = self.tab_drag_listeners(cx);
+
+        let bar = window_chrome::title_row(tk.px(38.), strip, window, cx)
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(tab_area)
+            .children(window_chrome::controls(tk, window))
+            .test_support();
+        Some(
+            div()
+                .id("title-row")
+                .test_support()
+                .w_full()
+                .flex_none()
+                .child(bar)
+                .child(listeners)
+                .children(popover)
+                .children(ghost)
+                .into_any_element(),
+        )
+    }
+
+    /// Window-level listeners for a tab press: the release ends the
+    /// gesture wherever it lands, another button cancels it (Escape is the
+    /// session's interceptor). They are there in every frame, idle without
+    /// a press, because a press and its release can both arrive before the
+    /// next frame is drawn.
+    fn tab_drag_listeners(&self, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let weak = this.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = weak.update(cx, |w, cx| w.tab_drag_move(e, cx));
+                    }
+                });
+                let weak = this.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        let _ = weak.update(cx, |w, cx| w.tab_drag_release(cx));
+                    }
+                });
+                let weak = this.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && e.button != MouseButton::Left {
+                        let _ = weak.update(cx, |w, cx| w.cancel_tab_drag(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+}
+
+/// `TabIcon.svelte`: the branch glyph inside a repository, a special
+/// folder's pack icon (#1499), else the accent folder.
+fn tab_icon(label: &TabLabel, tk: &Tokens) -> AnyElement {
+    let size = f32::from(tk.px(16.));
+    match label {
+        TabLabel::Git(_) => {
+            icons::artwork_image(icons::glyph("git-branch", tk.t.accent), size).into_any_element()
+        }
+        TabLabel::Plain { folder, .. }
+            if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
+        {
+            icons::entry_icon(tk, folder, true, false, false, 16.).into_any_element()
+        }
+        TabLabel::Plain { .. } => {
+            icons::artwork_image(icons::glyph("tab-folder", tk.t.accent), size).into_any_element()
+        }
+    }
+}
+
+/// `.tab-title`: the repository name (dimmed, first to ellipsize), "›",
+/// then the folder; or the plain title. It takes the tab's free width, so
+/// the close button stays on the tab's right edge (#1705).
+/// The colour a tab title fades into at its right edge: the tab's own
+/// fill, which for an inactive tab changes to the hover pill.
+#[derive(Clone, Copy)]
+enum TitleFade {
+    Fixed(Hsla),
+    Hover { rest: Hsla, hover: Hsla },
+}
+
+/// `.tab-title`: at most 150px, clipped with a 16px fade at its right edge
+/// instead of an ellipsis (`mask-image`), so a shrinking tab loses letters
+/// smoothly. Under an inactive tab's hovered close button the fade widens
+/// to 34px, solid from 16px. GPUI has no masks, so the fade is a gradient
+/// from transparent to the tab's fill laid over the text's end.
+fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElement {
+    let ramp = |c: Hsla, solid_from: f32| {
+        linear_gradient(
+            90.,
+            linear_color_stop(c.opacity(0.), 0.),
+            linear_color_stop(c, solid_from),
+        )
+    };
+    let (rest, hover) = match fade {
+        TitleFade::Fixed(c) => (c, None),
+        TitleFade::Hover { rest, hover } => (rest, Some(hover)),
+    };
+    let overlay = div()
+        .id(("tab-fade", i))
+        .test_support()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(tk.px(TITLE_FADE))
+        .bg(ramp(rest, 1.))
+        .when_some(hover, |d, hover| {
+            d.group_hover("tab", move |s| {
+                s.w(tk.px(TITLE_FADE_HOVER))
+                    .bg(ramp(hover, (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER))
+            })
+        });
+    let title = div()
+        .id(("tab-title", i))
+        .test_support()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .max_w(tk.px(TITLE_MAX))
+        .flex()
+        .items_baseline()
+        .gap(tk.px(3.))
+        .overflow_hidden()
+        .whitespace_nowrap();
+    let title = match label {
+        TabLabel::Plain { title: text, .. } => title.child(
+            div()
+                .flex_none()
+                .child(text.clone().test_text(text)),
+        ),
+        TabLabel::Git(git) => title
+            .when_some(git.repo, |d, repo| {
+                d.child(
+                    div()
+                        .flex_shrink(999.)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .opacity(0.6)
+                        .child(repo.clone().test_text(repo)),
+                )
+                .child(div().flex_none().opacity(0.5).child("\u{203a}"))
+            })
+            .child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(git.name.clone().test_text(git.name)),
+            ),
+    };
+    title.child(overlay).into_any_element()
+}
+
+/// One concave foot of the active tab `i`: a `FILLET` square in the tab's
+/// fill, with a circle of the strip's shade (ringed by the hairline) centred
+/// on its outer top corner, so the tab's edge bends out to meet the pane.
+/// The caller places it beside the tab's bottom corner.
+fn fillet_foot(i: usize, left: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Stateful<Div> {
+    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+    let r = tk.px(FILLET);
+    div()
+        .id((if left { "tab-fillet-left" } else { "tab-fillet-right" }, i))
+        .absolute()
+        .bottom_0()
+        .size(r)
+        .overflow_hidden()
+        .bg(fill)
+        .child(
+            div()
+                .absolute()
+                .top(-r - px(1.))
+                .size(r * 2. + px(2.))
+                .map(|d| {
+                    if left {
+                        d.left(-r - px(1.))
+                    } else {
+                        d.right(-r - px(1.))
+                    }
+                })
+                .rounded_full()
+                .bg(strip)
+                .border_1()
+                .border_color(stroke),
+        )
+}
+
+/// The active tab's feet and side hairlines. Its left foot lies over the
+/// previous tab, which is drawn before it; its right foot over the next
+/// one, which draws it itself (see the tab), unless this is the last tab.
+fn fillets(i: usize, last: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
+    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+    let r = tk.px(FILLET);
+    let side = |left: bool| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom(r)
+            .w(px(1.))
+            .map(|d| if left { d.left_0() } else { d.right_0() })
+            .bg(stroke)
+            .into_any_element()
+    };
+    let mut out = vec![
+        fillet_foot(i, true, fill, strip, tk)
+            .left(-r)
+            .test_support()
+            .into_any_element(),
+        side(true),
+        side(false),
+    ];
+    if last {
+        out.push(
+            fillet_foot(i, false, fill, strip, tk)
+                .right(-r)
+                .test_support()
+                .into_any_element(),
+        );
+    }
+    out
+}

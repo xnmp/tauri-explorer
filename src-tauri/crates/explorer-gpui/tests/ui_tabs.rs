@@ -1,0 +1,996 @@
+//! Headless tests for the window tab strip: Chrome-style sizing, overflow
+//! scrolling with New tab and tab search always reachable, tab search, and
+//! drag-reorder (`tab-overflow.spec.ts`, `window-tab-drag-polish.spec.ts`,
+//! `window-tab-drag-lifetime.spec.ts`). The custom title bar is off macOS.
+#![cfg(not(target_os = "macos"))]
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::{NavigateTo, WorkspaceView};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+const FOLDERS: [&str; 6] = [
+    "Downloads",
+    "Documents",
+    "Pictures",
+    "Documents/project/src",
+    "my-project/src",
+    "Music",
+];
+
+fn wire(p: &std::path::Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// A window `width` wide over root/{Downloads, Documents/project/src,
+/// Pictures, my-project/src/index.ts, Music}.
+fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for f in FOLDERS {
+        fs::create_dir_all(root.join(f)).unwrap();
+    }
+    fs::write(root.join("my-project/src/index.ts"), "").unwrap();
+    let start = wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(width), px(720.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+/// Opens tabs until there are `count`, cycling through the fixture's
+/// folders; the last one stays active.
+fn open_tabs(cx: &mut TestAppContext, fx: &Fixture, count: usize) {
+    for i in 1..count {
+        run(cx, fx, CommandId::NewTab);
+        let folder = fx.root.join(FOLDERS[i % FOLDERS.len()]);
+        cx.dispatch_action(fx.handle, NavigateTo(wire(&folder)));
+    }
+    settle(cx, fx);
+    assert_eq!(tab_ids(cx, fx).len(), count);
+}
+
+fn tab_ids(cx: &mut TestAppContext, fx: &Fixture) -> Vec<u64> {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.workspace().tabs().iter().map(|t| t.id).collect()
+    })
+}
+
+fn active_index(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().active_index())
+}
+
+fn active_path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    })
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn tab(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Bounds<Pixels> {
+    find(cx, fx, ("tab", i)).unwrap_or_else(|| panic!("tab {i}"))
+}
+
+fn viewport(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    find(cx, fx, "tab-viewport").expect("tab viewport")
+}
+
+fn window_width(cx: &mut TestAppContext, fx: &Fixture) -> Pixels {
+    cx.update_window(fx.handle, |_, w, _| w.viewport_size().width)
+        .unwrap()
+}
+
+/// Inside the window, horizontally.
+fn reachable(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
+    let width = window_width(cx, fx);
+    find(cx, fx, SharedString::from(id.to_string()))
+        .is_some_and(|b| b.left() >= px(0.) && b.right() <= width && b.size.width > px(0.))
+}
+
+/// The active tab lies inside the strip's viewport.
+fn active_visible(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    let i = active_index(cx, fx);
+    let t = tab(cx, fx, i);
+    let v = viewport(cx, fx);
+    t.left() >= v.left() - px(1.) && t.right() <= v.right() + px(1.)
+}
+
+/// Texts painted inside `bounds`.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, bounds: Bounds<Pixels>) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && bounds.contains(&t.bounds().center()))
+            .map(|t| t.text().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn down(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    held(cx, fx, at, None);
+    input(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+}
+
+fn held(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, button: Option<MouseButton>) {
+    input(
+        cx,
+        fx,
+        MouseMoveEvent {
+            position: at,
+            pressed_button: button,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+}
+
+fn drag_to(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        let p = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        held(cx, fx, p, Some(MouseButton::Left));
+    }
+}
+
+fn up(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    input(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+fn drag_tab(cx: &mut TestAppContext, fx: &Fixture, from: usize, to: usize) {
+    let a = tab(cx, fx, from).center();
+    let b = tab(cx, fx, to).center();
+    down(cx, fx, a);
+    drag_to(cx, fx, a, b);
+    up(cx, fx, b);
+}
+
+fn reordered(before: &[u64], order: &[usize]) -> Vec<u64> {
+    order.iter().map(|&i| before[i]).collect()
+}
+
+// ── Window controls ────────────────────────────────────────────────────────
+
+/// `TitleBar.svelte`: minimise, maximise and close, 34x30 each, flush right
+/// at the bar's top edge after the tab room, drawn by the app even under
+/// server-side decorations (the test window's default, as on Hyprland),
+/// where gpui-component's `TitleBar` drew none.
+#[gpui_kit::test]
+fn window_controls_draw_under_server_decorations(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    let server = cx
+        .update_window(fx.handle, |_, w, _| {
+            matches!(w.window_decorations(), gpui_kit::Decorations::Server)
+        })
+        .unwrap();
+    assert!(server, "the test window is server-decorated");
+    let bar = find(cx, &fx, "title-bar").expect("title bar");
+    assert_eq!(bar.size.height, px(38.));
+    let ids = ["window-minimize", "window-maximize", "window-close"];
+    let buttons: Vec<Bounds<Pixels>> = ids
+        .iter()
+        .map(|id| find(cx, &fx, *id).unwrap_or_else(|| panic!("{id} drawn")))
+        .collect();
+    for (id, b) in ids.iter().zip(&buttons) {
+        assert_eq!(b.size, size(px(34.), px(30.)), "{id}: {b:?}");
+        assert_eq!(b.top(), bar.top(), "{id} sits at the bar's top edge");
+    }
+    assert_eq!(buttons[0].right(), buttons[1].left(), "contiguous");
+    assert_eq!(buttons[1].right(), buttons[2].left(), "contiguous");
+    assert_eq!(buttons[2].right(), window_width(cx, &fx), "flush right");
+    let new_tab = find(cx, &fx, "new-tab").expect("new tab");
+    assert!(
+        new_tab.right() + px(4.) <= buttons[0].left(),
+        "the tab room ends 4px before the controls: {new_tab:?}"
+    );
+}
+
+// ── Tab anatomy ────────────────────────────────────────────────────────────
+
+/// `window-tab-bar.css`: a title clipped by a 16px fade at its right edge
+/// (no ellipsis), at most 150px; an inactive tab's close button overlays
+/// the title's end instead of taking room from it; the active tab keeps
+/// its close button in flow and flares into the pane on two 14px concave
+/// fillets at its bottom corners.
+#[gpui_kit::test]
+fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(
+    cx: &mut TestAppContext,
+) {
+    // Crowded enough that inactive titles are shorter than their 150px cap.
+    let fx = fixture(cx, 1900.);
+    open_tabs(cx, &fx, 18);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 5usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let active = active_index(cx, &fx);
+    assert_eq!(active, 5);
+    let inactive = (active + 1) % 18;
+
+    let tab_b = tab(cx, &fx, inactive);
+    let title = find(cx, &fx, ("tab-title", inactive)).expect("title");
+    let fade = find(cx, &fx, ("tab-fade", inactive)).expect("fade");
+    let close = find(cx, &fx, ("tab-close", inactive)).expect("close");
+    assert_eq!(fade.size.width, px(16.), "a 16px fade: {fade:?}");
+    assert_eq!(fade.right(), title.right(), "at the title's right edge");
+    assert!(title.size.width <= px(150.), "at most 150px: {title:?}");
+    // The title runs to the 5px end padding: the close button takes none.
+    assert!(
+        (title.right() - (tab_b.right() - px(5.))).abs() <= px(0.5),
+        "the title spans to the end padding: {title:?} in {tab_b:?}"
+    );
+    assert!(
+        title.right() > close.left(),
+        "the close button overlays the title's end: {title:?} / {close:?}"
+    );
+    assert!(
+        (close.right() - (tab_b.right() - px(5.))).abs() <= px(0.5),
+        "inside the 5px end padding: {close:?} in {tab_b:?}"
+    );
+    let content_mid = tab_b.top() + px(2.) + (tab_b.size.height - px(2.)) / 2.;
+    assert!(
+        (close.center().y - content_mid).abs() <= px(1.),
+        "vertically centred: {close:?} in {tab_b:?}"
+    );
+
+    let tab_a = tab(cx, &fx, active);
+    let close_a = find(cx, &fx, ("tab-close", active)).expect("active close");
+    let title_a = find(cx, &fx, ("tab-title", active)).expect("active title");
+    assert!(
+        title_a.right() <= close_a.left(),
+        "the active tab keeps its close button in flow: {title_a:?} / {close_a:?}"
+    );
+    let left = find(cx, &fx, ("tab-fillet-left", active)).expect("left fillet");
+    let right = find(cx, &fx, ("tab-fillet-right", active)).expect("right fillet");
+    for f in [left, right] {
+        assert_eq!(f.size, size(px(14.), px(14.)), "{f:?}");
+        assert_eq!(f.bottom(), tab_a.bottom(), "on the strip's floor: {f:?}");
+    }
+    assert_eq!(left.right(), tab_a.left(), "flaring out of the left edge");
+    assert_eq!(right.left(), tab_a.right(), "and the right edge");
+    // The right foot is drawn by the next tab, after its hover pill, so the
+    // neighbour's hover never paints over it.
+    let next = active + 1;
+    {
+        let in_next = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.within(("tab", next))
+                    .try_find(("tab-fillet-right", active))
+                    .is_some()
+            })
+            .unwrap();
+        assert!(in_next, "the right foot paints with the following tab");
+    }
+    assert!(
+        find(cx, &fx, ("tab-fillet-left", inactive)).is_none(),
+        "only the active tab has feet"
+    );
+}
+
+/// `tauri-tabs-overflow.png`: eighteen tabs in a 1900px window, with the
+/// window controls drawn, sit at the WebView's ~93px pitch.
+#[gpui_kit::test]
+fn a_crowded_strip_matches_the_webview_tab_pitch(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1900.);
+    open_tabs(cx, &fx, 18);
+    let lefts: Vec<Pixels> = (0..17).map(|i| tab(cx, &fx, i).left()).collect();
+    let pitches: Vec<f32> = lefts.windows(2).map(|w| f32::from(w[1] - w[0])).collect();
+    for p in &pitches {
+        assert!((92.5..=94.5).contains(p), "pitch {p} in {pitches:?}");
+    }
+}
+
+// ── Sizing and overflow ────────────────────────────────────────────────────
+
+/// `tab-overflow.spec.ts` "crowded tabs compress to icons with readable
+/// active tab and reachable controls".
+#[gpui_kit::test]
+fn crowded_tabs_shrink_to_icons_and_keep_the_controls_reachable(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    open_tabs(cx, &fx, 18);
+    for id in ["new-tab", "tab-search-button"] {
+        assert!(reachable(cx, &fx, id), "{id} inside the window");
+    }
+    assert!(active_visible(cx, &fx));
+    let active = tab(cx, &fx, 17);
+    assert!(
+        active.size.width >= px(120.),
+        "readable active tab: {active:?}"
+    );
+    let inactive = tab(cx, &fx, 0);
+    assert!(inactive.size.width < px(64.), "icon target: {inactive:?}");
+    assert!(
+        inactive.size.width >= px(32.),
+        "never below 32px: {inactive:?}"
+    );
+    assert!(
+        texts_in(cx, &fx, inactive).is_empty(),
+        "an icon-only tab hides its title"
+    );
+    assert!(
+        !texts_in(cx, &fx, active).is_empty(),
+        "the active tab keeps its title"
+    );
+    // Tabs line up on the strip's floor without overlapping.
+    let lefts: Vec<Pixels> = (0..18).map(|i| tab(cx, &fx, i).left()).collect();
+    assert!(lefts.windows(2).all(|w| w[0] < w[1]), "{lefts:?}");
+}
+
+/// `tab-overflow.spec.ts` "tab search appears only once tabs crowd (#1881)".
+#[gpui_kit::test]
+fn tab_search_appears_only_once_tabs_crowd(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    open_tabs(cx, &fx, 3);
+    assert!(
+        find(cx, &fx, "tab-search-button").is_none(),
+        "three tabs fit"
+    );
+    let first = tab(cx, &fx, 0);
+    let title = texts_in(cx, &fx, first);
+    assert!(!title.is_empty(), "inactive tabs show titles: {title:?}");
+    // Narrowing the window squeezes the same tabs to icons.
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    // (No window controls in a headless window: narrower than the spec's
+    // 360px to leave the tabs the same room.)
+    vcx.simulate_resize(size(px(300.), px(720.)));
+    settle(cx, &fx);
+    assert!(reachable(cx, &fx, "tab-search-button"));
+    assert!(reachable(cx, &fx, "new-tab"));
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(1000.), px(720.)));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-search-button").is_none());
+    for _ in 0..15 {
+        cx.update_window(fx.handle, |_, w, cx| w.click("new-tab", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+    assert_eq!(tab_ids(cx, &fx).len(), 18);
+    assert!(reachable(cx, &fx, "tab-search-button"));
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let list = find(cx, &fx, "tab-search").expect("the search opens");
+    assert!(texts_in(cx, &fx, list).contains(&"18 tabs".to_string()));
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "tab-search").is_none(), "Escape closes it");
+    for _ in 0..15 {
+        keys(cx, &fx, "ctrl-w");
+    }
+    assert_eq!(tab_ids(cx, &fx).len(), 3);
+    assert!(find(cx, &fx, "tab-search-button").is_none());
+}
+
+/// `tab-overflow.spec.ts` "extreme overflow reveals shortcut, new and
+/// surviving tabs after resize and zoom".
+#[gpui_kit::test]
+fn an_overflowing_strip_reveals_the_active_tab_through_every_change(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 60);
+    assert!(active_visible(cx, &fx), "the newest tab, at the end");
+    keys(cx, &fx, "ctrl-tab");
+    assert_eq!(active_index(cx, &fx), 0);
+    assert!(active_visible(cx, &fx), "wrapped to the first tab");
+    keys(cx, &fx, "ctrl-shift-tab");
+    assert_eq!(active_index(cx, &fx), 59);
+    assert!(active_visible(cx, &fx), "back to the last");
+    cx.update_window(fx.handle, |_, w, cx| w.click("new-tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(tab_ids(cx, &fx).len(), 61);
+    assert!(active_visible(cx, &fx), "a new tab");
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(tab_ids(cx, &fx).len(), 60);
+    assert!(active_visible(cx, &fx), "after a close");
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(320.), px(720.)));
+    settle(cx, &fx);
+    assert!(active_visible(cx, &fx), "after a resize");
+    assert!(reachable(cx, &fx, "new-tab"));
+    assert!(reachable(cx, &fx, "tab-search-button"));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125));
+    settle(cx, &fx);
+    assert!(active_visible(cx, &fx), "after zooming");
+    assert!(reachable(cx, &fx, "new-tab"));
+}
+
+/// `tab-overflow.spec.ts` "scroll arrows and wheel browse tabs without
+/// changing selection".
+#[gpui_kit::test]
+fn arrows_and_the_wheel_browse_tabs_without_activating_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 30);
+    let last = tab(cx, &fx, 29).left();
+    assert!(
+        find(cx, &fx, "tab-scroll-right").is_none(),
+        "at the end already"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-scroll-left", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let browsed = tab(cx, &fx, 29).left();
+    assert!(
+        browsed > last,
+        "the strip scrolled left: {last:?} -> {browsed:?}"
+    );
+    assert_eq!(active_index(cx, &fx), 29, "selection unchanged");
+    assert!(find(cx, &fx, "tab-scroll-right").is_some());
+    // A vertical wheel over the strip scrolls it sideways.
+    let at = viewport(cx, &fx).center();
+    input(
+        cx,
+        &fx,
+        ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(200.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: Default::default(),
+        }
+        .to_platform_input(),
+    );
+    let wheeled = tab(cx, &fx, 29).left();
+    assert!(wheeled > browsed, "{browsed:?} -> {wheeled:?}");
+    assert_eq!(active_index(cx, &fx), 29);
+    // Picking the current tab from search reveals it again.
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "up enter"); // the highlight wraps to the current, last tab
+    assert_eq!(active_index(cx, &fx), 29);
+    assert!(active_visible(cx, &fx));
+}
+
+// ── Tab search ─────────────────────────────────────────────────────────────
+
+/// `tab-overflow.spec.ts` "tab search distinguishes duplicate names by path
+/// and activates an offscreen folder".
+#[gpui_kit::test]
+fn tab_search_filters_by_path_and_activates_an_offscreen_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 30);
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.input("my-project src", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let list = find(cx, &fx, "tab-search").unwrap();
+    let shown = texts_in(cx, &fx, list);
+    assert!(shown.contains(&"5 tabs".to_string()), "{shown:?}");
+    let project = wire(&fx.root.join("my-project/src"));
+    assert!(
+        shown.iter().any(|t| t == &project),
+        "paths tell the srcs apart: {shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|t| t == &wire(&fx.root.join("Documents/project/src"))),
+        "the other src is filtered out"
+    );
+    keys(cx, &fx, "enter");
+    assert!(
+        find(cx, &fx, "tab-search").is_none(),
+        "Enter closes the search"
+    );
+    assert_eq!(active_index(cx, &fx), 4, "the first match");
+    assert_eq!(active_path(cx, &fx), project);
+    assert!(active_visible(cx, &fx), "scrolled into view");
+
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.input("no-such-open-folder", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let list = find(cx, &fx, "tab-search").unwrap();
+    assert!(texts_in(cx, &fx, list).contains(&"No matching tabs".to_string()));
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "tab-search").is_none());
+    assert_eq!(active_index(cx, &fx), 4, "Escape changes nothing");
+}
+
+/// The search lists the tabs as they were when it opened; a tab opened
+/// meanwhile (Ctrl+T works in its field) does not make a pick activate the
+/// wrong one.
+#[gpui_kit::test]
+fn tab_search_activates_the_tab_it_listed_after_the_strip_changes(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 30);
+    run(cx, &fx, CommandId::NextTab);
+    assert_eq!(active_index(cx, &fx), 0, "wrapped to the first tab");
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.input("my-project src", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let count = tab_ids(cx, &fx).len();
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(
+        tab_ids(cx, &fx).len(),
+        count + 1,
+        "a tab opened under the search"
+    );
+    // The first match was tab 4 when the list was made; it is tab 5 now.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("tab-search-result", 4usize), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-search").is_none());
+    assert_eq!(active_path(cx, &fx), wire(&fx.root.join("my-project/src")));
+}
+
+/// The picker's arrows move the highlight; a press outside closes it and the
+/// button toggles it (`tab-overflow.spec.ts` "picker supports arrow
+/// selection, pointer dismissal and zoomed narrow placement").
+#[gpui_kit::test]
+fn tab_search_keys_pointer_dismissal_and_placement(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 20);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 130));
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let list = find(cx, &fx, "tab-search").expect("open");
+    let width = window_width(cx, &fx);
+    assert!(
+        list.left() >= px(0.) && list.right() <= width,
+        "onscreen: {list:?}"
+    );
+    let button = find(cx, &fx, "tab-search-button").unwrap();
+    assert!(list.top() >= button.bottom(), "under its button");
+    keys(cx, &fx, "down down enter");
+    assert_eq!(active_index(cx, &fx), 2, "two steps down from the first");
+    // The button toggles; a press elsewhere dismisses.
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-search").is_some());
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "tab-search").is_none(),
+        "the button closes it"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let list = find(cx, &fx, "tab-search").unwrap();
+    let elsewhere = point(list.left() - px(40.), list.bottom() + px(40.));
+    down(cx, &fx, elsewhere);
+    up(cx, &fx, elsewhere);
+    assert!(
+        find(cx, &fx, "tab-search").is_none(),
+        "a press outside closes it"
+    );
+    assert_eq!(active_index(cx, &fx), 2);
+}
+
+// ── Drag-reorder ───────────────────────────────────────────────────────────
+
+/// `window-tab-drag-polish.spec.ts` "dragging a tab moves the others aside
+/// live, then drops it at the shown position".
+#[gpui_kit::test]
+fn dragging_a_tab_moves_the_others_aside_then_drops_it_there(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 4);
+    let before = tab_ids(cx, &fx);
+    let rest: Vec<Bounds<Pixels>> = (0..4).map(|i| tab(cx, &fx, i)).collect();
+    let from = rest[3].center();
+    let to = rest[1].center();
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, to);
+    // Tabs 1 and 2 make room; tab 0 stays; the dragged tab stands in the gap.
+    assert!(tab(cx, &fx, 1).left() > rest[1].left() + px(20.));
+    assert!(tab(cx, &fx, 2).left() > rest[2].left() + px(20.));
+    assert_eq!(tab(cx, &fx, 0).left(), rest[0].left());
+    let shown = tab(cx, &fx, 3);
+    assert!(shown.left() < rest[3].left() - px(40.));
+    assert!(
+        (f32::from(shown.left()) - f32::from(rest[1].left())).abs() < 1.,
+        "the dragged tab marks its landing slot: {shown:?} vs {:?}",
+        rest[1]
+    );
+    let ghost = find(cx, &fx, "tab-drag-ghost").expect("a ghost follows the pointer");
+    assert!(
+        find(cx, &fx, "tab-drag-ghost-icon").is_some(),
+        "with the tab's icon"
+    );
+    assert!(
+        ghost.left() > to.x && ghost.top() > to.y,
+        "beside the pointer"
+    );
+    assert_eq!(tab_ids(cx, &fx), before, "nothing moves before the drop");
+    up(cx, &fx, to);
+    assert_eq!(tab_ids(cx, &fx), reordered(&before, &[0, 3, 1, 2]));
+    assert!(find(cx, &fx, "tab-drag-ghost").is_none());
+    assert_eq!(
+        active_index(cx, &fx),
+        1,
+        "the dragged active tab stays active"
+    );
+    let settled: Vec<Pixels> = (0..4).map(|i| tab(cx, &fx, i).left()).collect();
+    assert!(settled.windows(2).all(|w| w[0] < w[1]), "{settled:?}");
+}
+
+/// `window-tab-drag-polish.spec.ts` "moving back to the source slot clears
+/// the displacement and Escape restores the order", and the lifetime spec's
+/// "Escape cancels an active reorder and later mouseup cannot complete it".
+#[gpui_kit::test]
+fn escape_cancels_a_drag_and_the_later_release_does_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 4);
+    let before = tab_ids(cx, &fx);
+    let rest: Vec<Bounds<Pixels>> = (0..4).map(|i| tab(cx, &fx, i)).collect();
+    let from = rest[0].center();
+    let far = rest[3].center();
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, far);
+    assert!(tab(cx, &fx, 2).left() < rest[2].left(), "tabs moved aside");
+    drag_to(cx, &fx, far, from);
+    for (i, r) in rest.iter().enumerate() {
+        assert_eq!(tab(cx, &fx, i).left(), r.left(), "tab {i} back at rest");
+    }
+    drag_to(cx, &fx, from, far);
+    keys(cx, &fx, "escape");
+    assert!(
+        find(cx, &fx, "tab-drag-ghost").is_none(),
+        "Escape ends the drag"
+    );
+    up(cx, &fx, far);
+    assert_eq!(
+        tab_ids(cx, &fx),
+        before,
+        "the release after Escape drops nothing"
+    );
+    assert_eq!(active_index(cx, &fx), 3, "and activates nothing");
+    for (i, r) in rest.iter().enumerate() {
+        assert_eq!(tab(cx, &fx, i).left(), r.left(), "tab {i} at rest");
+    }
+    // A later drag of the same tab still works.
+    drag_tab(cx, &fx, 0, 2);
+    assert_eq!(tab_ids(cx, &fx), reordered(&before, &[1, 2, 0, 3]));
+}
+
+/// The lifetime spec: "releasing over another tab reorders the visible
+/// tabs" (and back), and a press that never travels stays a click.
+#[gpui_kit::test]
+fn a_release_reorders_and_a_still_press_is_a_click(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    drag_tab(cx, &fx, 0, 2);
+    assert_eq!(tab_ids(cx, &fx), reordered(&before, &[1, 2, 0]));
+    drag_tab(cx, &fx, 2, 0);
+    assert_eq!(tab_ids(cx, &fx), before);
+    assert_eq!(active_index(cx, &fx), 2, "drags do not activate");
+    // A short wobble under the threshold is a click.
+    let at = tab(cx, &fx, 0).center();
+    down(cx, &fx, at);
+    held(cx, &fx, at + point(px(2.), px(1.)), Some(MouseButton::Left));
+    up(cx, &fx, at + point(px(2.), px(1.)));
+    assert_eq!(tab_ids(cx, &fx), before);
+    assert_eq!(active_index(cx, &fx), 0, "the click activated the tab");
+}
+
+/// Off the strip the dragged tab goes home (`tabAreaAtPoint`), so a
+/// release down in the file list moves nothing.
+#[gpui_kit::test]
+fn a_tab_dropped_off_the_strip_stays_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    let a = tab(cx, &fx, 0).center();
+    let b = tab(cx, &fx, 2).center();
+    down(cx, &fx, a);
+    drag_to(cx, &fx, a, b);
+    let below = b + point(px(0.), px(200.));
+    drag_to(cx, &fx, b, below);
+    up(cx, &fx, below);
+    assert_eq!(tab_ids(cx, &fx), before);
+}
+
+/// A press and its release can arrive before the next frame is drawn. The
+/// release still ends the press: a later drag elsewhere is not a tab drag.
+#[gpui_kit::test]
+fn a_click_released_before_the_next_frame_leaves_no_tab_press(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    let at = tab(cx, &fx, 0).center();
+    held(cx, &fx, at, None);
+    cx.update_window(fx.handle, |_, w, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        };
+        w.dispatch_event(down.to_platform_input(), cx);
+        w.dispatch_event(up.to_platform_input(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(active_index(cx, &fx), 0, "the click activated the tab");
+    let far = tab(cx, &fx, 2).center();
+    drag_to(cx, &fx, at, far);
+    assert!(find(cx, &fx, "tab-drag-ghost").is_none(), "no tab drag");
+    up(cx, &fx, far);
+    assert_eq!(tab_ids(cx, &fx), before);
+}
+
+/// The lifetime spec: "a replacement drag owns the drop after cancelling
+/// the previous drag", and a right press cancels.
+#[gpui_kit::test]
+fn a_new_press_replaces_the_drag_and_another_button_cancels(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let before = tab_ids(cx, &fx);
+    let rest: Vec<Bounds<Pixels>> = (0..3).map(|i| tab(cx, &fx, i)).collect();
+    // Drag tab 0 toward the end, then (the release lost) press tab 1.
+    down(cx, &fx, rest[0].center());
+    drag_to(cx, &fx, rest[0].center(), rest[2].center());
+    down(cx, &fx, rest[1].center());
+    for (i, r) in rest.iter().enumerate() {
+        assert_eq!(tab(cx, &fx, i).left(), r.left(), "tab {i}: old drag gone");
+    }
+    drag_to(cx, &fx, rest[1].center(), rest[2].center());
+    up(cx, &fx, rest[2].center());
+    assert_eq!(tab_ids(cx, &fx), reordered(&before, &[0, 2, 1]));
+    // A right press mid-drag ends it without a drop.
+    let now = tab_ids(cx, &fx);
+    down(cx, &fx, rest[0].center());
+    drag_to(cx, &fx, rest[0].center(), rest[2].center());
+    input(
+        cx,
+        &fx,
+        MouseDownEvent {
+            button: MouseButton::Right,
+            position: rest[2].center(),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    up(cx, &fx, rest[2].center());
+    assert_eq!(tab_ids(cx, &fx), now);
+    keys(cx, &fx, "escape"); // the tab menu the right press opened
+}
+
+/// The lifetime spec's unmount case: when the strip goes away (here, tabs
+/// close under a drag), the gesture ends with it.
+#[gpui_kit::test]
+fn closing_tabs_under_a_drag_ends_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let rest: Vec<Bounds<Pixels>> = (0..3).map(|i| tab(cx, &fx, i)).collect();
+    down(cx, &fx, rest[0].center());
+    drag_to(cx, &fx, rest[0].center(), rest[1].center());
+    assert!(find(cx, &fx, "tab-drag-ghost").is_some());
+    keys(cx, &fx, "ctrl-w");
+    assert!(find(cx, &fx, "tab-drag-ghost").is_none(), "the drag ended");
+    let after = tab_ids(cx, &fx);
+    up(cx, &fx, rest[1].center());
+    assert_eq!(tab_ids(cx, &fx), after, "a stale drop moves nothing");
+}
+
+/// `tab-overflow.spec.ts` "edge dragging reaches distant tabs and releases
+/// all scrolling on drop or Escape".
+#[gpui_kit::test]
+fn holding_a_dragged_tab_at_an_edge_scrolls_to_distant_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 30);
+    run(cx, &fx, CommandId::PrevTab); // the strip is scrolled to its end
+    let before = tab_ids(cx, &fx);
+    let v = viewport(cx, &fx);
+    let first_visible = (0..30)
+        .find(|&i| tab(cx, &fx, i).left() >= v.left())
+        .unwrap();
+    assert!(first_visible > 10, "the start is offscreen");
+    let from = tab(cx, &fx, 28).center();
+    let edge = point(v.left() + px(2.), from.y);
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, edge);
+    for _ in 0..200 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        settle(cx, &fx);
+    }
+    assert!(
+        tab(cx, &fx, 0).left() >= v.left() - px(1.),
+        "edge scrolling reached the first tab"
+    );
+    up(cx, &fx, edge);
+    let after = tab_ids(cx, &fx);
+    assert_eq!(after[0], before[28], "dropped at the start");
+    // Dropping ends the scroll: the strip stays where it is.
+    let rest = tab(cx, &fx, 5).left();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    assert_eq!(tab(cx, &fx, 5).left(), rest);
+}
+
+/// Closing the active middle tab activates its right neighbour (#1749).
+#[gpui_kit::test]
+fn closing_the_active_middle_tab_activates_its_right_neighbour(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 4);
+    let before = tab_ids(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 1usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab-close", 1usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(tab_ids(cx, &fx), reordered(&before, &[0, 2, 3]));
+    assert_eq!(active_index(cx, &fx), 1, "the old right neighbour");
+}
+
+/// Right-clicks tab `i` and picks its menu's `item`: Close, Close Others,
+/// Close to the Right, Duplicate, (separator), Reopen Closed Tab.
+fn tab_menu(cx: &mut TestAppContext, fx: &Fixture, i: usize, item: &str) {
+    let index = match item {
+        "Close" => 0usize,
+        "Close Others" => 1,
+        "Close to the Right" => 2,
+        "Duplicate" => 3,
+        "Reopen Closed Tab" => 5,
+        other => panic!("{other}"),
+    };
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(("tab", i), cx))
+        .unwrap();
+    settle(cx, fx);
+    assert!(find(cx, fx, "popup-menu").is_some(), "the tab menu");
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(index, cx)
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// `window-tab-drag-polish.spec.ts` "tab context menu: Close Others leaves
+/// only the clicked tab" and "Close to the Right, Duplicate and Escape".
+#[gpui_kit::test]
+fn the_tab_menu_closes_others_to_the_right_duplicates_and_reopens(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 4);
+    let before = tab_ids(cx, &fx);
+    tab_menu(cx, &fx, 1, "Close Others");
+    assert_eq!(tab_ids(cx, &fx), [before[1]]);
+    assert_eq!(active_index(cx, &fx), 0);
+    tab_menu(cx, &fx, 0, "Reopen Closed Tab");
+    assert_eq!(tab_ids(cx, &fx).len(), 2, "closed tabs are restorable");
+
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 4);
+    let before = tab_ids(cx, &fx);
+    tab_menu(cx, &fx, 1, "Close to the Right");
+    assert_eq!(tab_ids(cx, &fx), [before[0], before[1]]);
+    assert_eq!(active_index(cx, &fx), 1, "the kept clicked tab");
+    tab_menu(cx, &fx, 0, "Duplicate");
+    let after = tab_ids(cx, &fx);
+    assert_eq!(after.len(), 3);
+    assert_eq!(
+        (after[0], after[2]),
+        (before[0], before[1]),
+        "inserted after it"
+    );
+    assert_eq!(active_index(cx, &fx), 1, "the duplicate is active");
+    assert_eq!(
+        active_path(cx, &fx),
+        wire(&fx.root),
+        "of the first tab's folder"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(("tab", 2usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    assert_eq!(tab_ids(cx, &fx).len(), 3, "Escape closes the menu only");
+}

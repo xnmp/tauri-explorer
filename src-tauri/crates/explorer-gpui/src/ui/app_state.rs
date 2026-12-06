@@ -1,0 +1,477 @@
+//! Process-wide state shared by every window: settings, the persisted
+//! store, the home directory and the file clipboard.
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{App, BackgroundExecutor, Global, Task};
+
+use crate::domain::coalesce::Coalesce;
+use crate::domain::keybindings::Overrides;
+use crate::domain::settings::Settings;
+use crate::model::git_graph_ops::UndoLedger;
+use crate::model::settings_file::{self, Legacy, SettingsFile};
+use crate::model::store::Store;
+use crate::model::watch::{DirWatcher, NotifyWatcher};
+
+pub struct AppState {
+    /// Live settings, shared with the WebView through `settings.json`.
+    pub settings: Settings,
+    settings_file: Option<SettingsFile>,
+    /// Why the last settings save failed (shown in the Settings dialog).
+    pub settings_error: Option<String>,
+    pub store: Store,
+    store_path: Option<PathBuf>,
+    pub home: String,
+    /// The file clipboard as last observed (`ui::clipboard` keeps it).
+    pub clipboard: crate::domain::clipboard::Mirror,
+    /// The OS file clipboard. [`AppState::new`] gives an in-process one,
+    /// so tests never touch the user's clipboard; the app installs the
+    /// platform's (`ui::run`).
+    pub os_clipboard: Rc<dyn crate::model::clipboard::OsClipboard>,
+    /// Directory change source; tests swap in `ManualWatcher`.
+    pub watcher: Rc<dyn DirWatcher>,
+    /// Config autoreload's change source (the platform's config watcher);
+    /// tests swap in `ManualConfigWatcher`.
+    pub config_watcher: Rc<dyn crate::model::config_watch::ConfigWatcher>,
+    /// Opens a file with its default application; tests record instead.
+    pub launcher: Launcher,
+    /// Open with…: the installed applications for a file and the launch of
+    /// one; tests record launches instead (`model::open_with`).
+    pub open_with: crate::model::open_with::Apps,
+    /// The Date opened history (`model::open_history`) and where it is kept:
+    /// in memory here, the shared `open-history.json` in the app (`ui::run`).
+    pub open_history: crate::model::open_history::OpenHistory,
+    pub open_history_file: crate::model::open_history::Persistence,
+    /// Held by the running paste/move; the next one waits for it.
+    pub transfers: Rc<futures::lock::Mutex<()>>,
+    /// Session-only git graph undo receipts, per repository (#513).
+    pub git_undo: UndoLedger,
+    /// Test seam: each folder listing returns this much (executor) time
+    /// after it read the disk, as a slow mount would. Zero in the app.
+    pub listing_latency: std::time::Duration,
+    /// History prunes: one existence probe in flight at a time.
+    prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
+    /// Where blocking filesystem work (listings, probes, transfers) runs.
+    pub blocking: BlockingPool,
+    /// Bumped whenever this process changes the trash (delete, restore,
+    /// purge); panes showing the Recycle Bin list it again.
+    pub trash_revision: u64,
+    /// Folders whose contents this process just changed (transfers,
+    /// deletes, renames, creates), each with a sequence number, newest
+    /// last. Views that list folders outside their pane (Miller columns)
+    /// re-read them at once instead of waiting for a watcher (#598).
+    pub dir_changes: Vec<(u64, String)>,
+    /// The platform's drive list (`ui::drives` keeps it current).
+    pub drives: Vec<explorer_platform::files::drives::Drive>,
+    /// The caret-less double-click notice's window-wide rate limit (#1307).
+    pub peek_notice: crate::domain::folder_peek::NoticeCooldown,
+    /// Where crash reports are written and offered from (`model::crash`);
+    /// `None` (tests, and no data dir) offers none.
+    pub crash_dir: Option<std::path::PathBuf>,
+    /// File mutations and their Undo history (`model::mutations`), shared
+    /// by every window; each window is one history client
+    /// (`ui::mutations::session`).
+    pub mutations: Arc<crate::model::mutations::Mutations>,
+    /// Window id -> its workspace, for toasts that must reach it whatever
+    /// has focus (`ui::mutations::toast`).
+    pub(crate) workspaces:
+        std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// Window id -> the lifetime that window's sessions follow.
+    pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
+    /// Platform mutations in flight from this process, and how many of
+    /// them wait on the user (a conflict prompt). Tests settle until they
+    /// are equal (`ui::mutations::settled`).
+    pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
+    pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
+    /// Listings the recovery runtime changed, from its workers; `ui::init`
+    /// drains it into [`AppState::dirs_changed`].
+    pub(crate) runtime_changes: Option<futures::channel::mpsc::UnboundedReceiver<Vec<String>>>,
+    /// Interrupted operations the recovery runtime lists (`ui::recovery`).
+    pub recovery: crate::model::recovery::Recovery,
+    /// The lifetime of the app's recovery subscription.
+    pub(crate) recovery_owner: Option<explorer_platform::lifetime::Owner>,
+    /// Where the recovery runtime keeps its records.
+    pub recovery_storage: PathBuf,
+    /// The recovery runtime's directory-change port.
+    changed_dirs: crate::model::mutations::ChangedDirs,
+    /// The private recovery storage, removed with the state.
+    private_storage: Option<PrivateStorage>,
+    /// Running file operations (`ui::jobs`).
+    pub jobs: crate::model::jobs::Jobs,
+    pub(crate) job_controls: crate::ui::jobs::Controls,
+    pub(crate) jobs_ticking: bool,
+}
+
+/// A recovery storage folder of this process's own, under the temp
+/// directory, removed when its state drops. The first one a process makes
+/// also removes those of processes that have exited (Linux).
+struct PrivateStorage(PathBuf);
+
+impl PrivateStorage {
+    const PREFIX: &'static str = "explorer-gpui-recovery-";
+
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SWEEP: std::sync::Once = std::sync::Once::new();
+        let tmp = std::env::temp_dir();
+        SWEEP.call_once(|| Self::sweep(&tmp));
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(tmp.join(format!("{}{}-{n}", Self::PREFIX, std::process::id())))
+    }
+
+    /// Removes storage folders whose process is gone.
+    fn sweep(tmp: &Path) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        for entry in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(Self::PREFIX)) else {
+                continue;
+            };
+            let Some(pid) = rest.split('-').next().filter(|p| p.parse::<u32>().is_ok()) else {
+                continue;
+            };
+            if !Path::new("/proc").join(pid).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+impl Drop for PrivateStorage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Where [`AppState::spawn_blocking`] runs its job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockingPool {
+    /// The platform runtime's growing blocking pool (`model::platform`), so
+    /// a job stuck on a hung mount never holds one of GPUI's fixed threads.
+    Platform,
+    /// GPUI's background executor. Headless UI tests use it: the test
+    /// scheduler runs it deterministically on the test thread.
+    Executor,
+}
+
+impl BlockingPool {
+    /// Runs `work` on this pool; `executor` awaits it (and runs it, for
+    /// [`BlockingPool::Executor`]).
+    pub fn spawn<R, F>(self, executor: &BackgroundExecutor, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        match self {
+            BlockingPool::Platform => executor.spawn(crate::model::platform::spawn_blocking(work)),
+            BlockingPool::Executor => executor.spawn(async move { work() }),
+        }
+    }
+}
+
+/// Opens a file with its default application, at a line when one is given
+/// (content search results).
+pub type Launcher = Arc<dyn Fn(&Path, Option<u32>) -> Result<(), String> + Send + Sync>;
+
+/// Opens a file the way the WebView does (`files::external_apps::open_file`,
+/// or `open_file_at_line` for a content search hit): on Linux the handler
+/// comes from the extension through xdg-mime and gtk-launch (`e2ed5bb44`),
+/// not from xdg-open's content sniffing.
+pub fn system_launcher() -> Launcher {
+    use explorer_platform::files::external_apps::{open_file, open_file_at_line};
+    Arc::new(|path: &Path, line: Option<u32>| {
+        let wire = crate::domain::wire::to_wire(path);
+        let opened = match line {
+            Some(line) => futures::executor::block_on(crate::model::platform::spawn(
+                open_file_at_line(wire, line),
+            )),
+            None => futures::executor::block_on(crate::model::platform::spawn(open_file(wire))),
+        };
+        opened.map_err(|e| e.to_string())
+    })
+}
+
+impl Global for AppState {}
+
+impl AppState {
+    /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
+    /// it; `None` keeps everything in memory (tests).
+    pub fn new(store_path: Option<PathBuf>) -> Self {
+        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let mut settings = Settings::default();
+        let mut settings_file = None;
+        if let Some(store_path) = &store_path {
+            let path = store_path.with_file_name(settings_file::FILE_NAME);
+            let (mut file, loaded, legacy) =
+                SettingsFile::load(path, store.legacy_settings.as_ref());
+            // The old settings move to settings.json once; keep them while
+            // that write fails or the file is unusable.
+            let migrated = match legacy {
+                Legacy::Obsolete => true,
+                Legacy::Pending => file.save(&loaded).is_ok(),
+                Legacy::Keep => false,
+            };
+            if migrated && store.legacy_settings.take().is_some() {
+                if let Err(e) = store.save(store_path) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            }
+            settings = loaded;
+            settings_file = Some(file);
+        }
+        let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
+        let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
+            let _ = changes_tx.unbounded_send(dirs);
+        });
+        // A private recovery storage per state, and default budgets: tests
+        // (even those with a store path) never touch the user's recovery
+        // records. The app switches to the shared ones (`with_app_recovery`).
+        let private_storage = PrivateStorage::new();
+        let storage = private_storage.0.clone();
+        let runtime = crate::model::mutations::runtime(storage.clone(), false, changed.clone());
+        let home = dirs::home_dir()
+            .map(|h| crate::domain::wire::to_wire(&h))
+            .unwrap_or_else(|| "/".into());
+        Self {
+            settings,
+            settings_file,
+            settings_error: None,
+            store,
+            store_path,
+            home,
+            clipboard: Default::default(),
+            os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
+            watcher: Rc::new(NotifyWatcher),
+            config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
+            launcher: system_launcher(),
+            open_with: crate::model::open_with::Apps::system(),
+            open_history: Default::default(),
+            open_history_file: crate::model::open_history::Persistence::memory().0,
+            transfers: Rc::new(futures::lock::Mutex::new(())),
+            git_undo: UndoLedger::default(),
+            listing_latency: std::time::Duration::ZERO,
+            prune: Coalesce::default(),
+            blocking: BlockingPool::Platform,
+            trash_revision: 0,
+            dir_changes: Vec::new(),
+            drives: Vec::new(),
+            peek_notice: Default::default(),
+            crash_dir: None,
+            mutations: crate::model::mutations::Mutations::new(runtime),
+            sessions: Default::default(),
+            workspaces: Default::default(),
+            platform_work: Default::default(),
+            platform_prompts: Default::default(),
+            runtime_changes: Some(changes_rx),
+            recovery: Default::default(),
+            recovery_owner: None,
+            recovery_storage: storage,
+            changed_dirs: changed,
+            private_storage: Some(private_storage),
+            jobs: Default::default(),
+            job_controls: Default::default(),
+            jobs_ticking: false,
+        }
+    }
+
+    /// The app's file mutations: the Tauri app's recovery storage (so an
+    /// operation interrupted in either shell is listed in both, and their
+    /// admission lock arbitrates between them) and its budgets from the
+    /// shared `settings.json`. Call before `ui::init`; without a data
+    /// directory the private storage stays.
+    pub fn with_app_recovery(mut self) -> Self {
+        if let Some(storage) = crate::model::mutations::app_recovery_storage() {
+            let runtime =
+                crate::model::mutations::runtime(storage.clone(), true, self.changed_dirs.clone());
+            self.mutations = crate::model::mutations::Mutations::new(runtime);
+            self.recovery_storage = storage;
+            self.private_storage = None;
+        }
+        self
+    }
+
+    /// Something in this process changed the trash.
+    pub fn trash_changed(cx: &mut App) {
+        cx.global_mut::<AppState>().trash_revision += 1;
+    }
+
+    /// This process changed the contents of `dirs` (wire paths).
+    pub fn dirs_changed(cx: &mut App, dirs: impl IntoIterator<Item = String>) {
+        /// Enough for every view to catch up between two notifications.
+        const KEPT: usize = 256;
+        let state = cx.global_mut::<AppState>();
+        let mut seq = state.dir_changes.last().map_or(0, |(s, _)| *s);
+        // One entry per folder: a batch moving many files out of one folder
+        // must not push its destination out of the kept window.
+        let mut seen = std::collections::HashSet::new();
+        for dir in dirs {
+            if seen.insert(dir.clone()) {
+                seq += 1;
+                state.dir_changes.push((seq, dir));
+            }
+        }
+        let excess = state.dir_changes.len().saturating_sub(KEPT);
+        state.dir_changes.drain(..excess);
+        let changed: Vec<String> = seen.into_iter().collect();
+        crate::ui::resolutions::contents_changed(changed.iter().map(String::as_str), cx);
+    }
+
+    /// The newest [`AppState::dir_changes`] sequence number.
+    pub fn dir_change_seq(cx: &App) -> u64 {
+        Self::get(cx).dir_changes.last().map_or(0, |(s, _)| *s)
+    }
+
+    /// Runs blocking filesystem work off the UI thread, on the pool
+    /// [`AppState::blocking`] names.
+    pub fn spawn_blocking<R, F>(cx: &App, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        Self::get(cx).blocking.spawn(cx.background_executor(), work)
+    }
+
+    pub fn get(cx: &App) -> &AppState {
+        cx.global::<AppState>()
+    }
+
+    /// Mutates and persists the store.
+    pub fn update_store(cx: &mut App, f: impl FnOnce(&mut Store)) {
+        let state = cx.global_mut::<AppState>();
+        f(&mut state.store);
+        if let Some(path) = &state.store_path {
+            if let Err(e) = state.store.save(path) {
+                eprintln!("explorer-gpui: failed to save state: {e}");
+            }
+        }
+    }
+
+    /// Mutates the settings and persists the change to `settings.json`.
+    /// Window views observe `AppState` and apply what changed.
+    pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = state.settings.clone();
+        f(&mut next);
+        next.sanitize();
+        if next == state.settings {
+            return;
+        }
+        state.settings = next;
+        state.save_settings();
+    }
+
+    fn save_settings(&mut self) {
+        let Some(file) = &mut self.settings_file else {
+            return;
+        };
+        self.settings_error = file.save(&self.settings).err();
+        if let Some(e) = &self.settings_error {
+            eprintln!("explorer-gpui: settings not saved: {e}");
+        }
+    }
+
+    /// Re-reads `settings.json` after it changed on disk (the other shell or
+    /// a hand edit) and adopts it; our own writes read back unchanged.
+    pub fn reload_settings(cx: &mut App) {
+        let state = cx.global::<AppState>();
+        let Some(mut file) = state.settings_file.clone() else {
+            return;
+        };
+        let adopted = file.reload(&state.settings);
+        let state = cx.global_mut::<AppState>();
+        state.settings_file = Some(file);
+        if let Some(settings) = adopted {
+            state.settings = settings;
+        }
+        // Changes a failed save left pending go out now, if the file is
+        // usable again; with none pending this clears the error.
+        state.save_settings();
+    }
+
+    /// `settings.json`'s path, for the config watch.
+    pub fn settings_path(&self) -> Option<PathBuf> {
+        self.settings_file.as_ref().map(|f| f.path().to_path_buf())
+    }
+
+    /// The directory `settings.json` lives in, for the config watch.
+    pub fn settings_dir(&self) -> Option<PathBuf> {
+        self.settings_file
+            .as_ref()
+            .and_then(|f| f.path().parent().map(Path::to_path_buf))
+    }
+
+    /// Replaces the keybinding overrides, persists them and rebinds keys.
+    pub fn set_keybindings(cx: &mut App, overrides: Overrides) {
+        if AppState::get(cx).store.keybindings == overrides {
+            return;
+        }
+        AppState::update_store(cx, |s| s.keybindings = overrides);
+        crate::ui::actions::rebind(cx);
+    }
+
+    /// Drops recent and frecency entries whose paths no longer exist
+    /// (`pruneNonExistent`, A:034/A:051/A:168), and resolves to whether
+    /// anything was dropped. The existence checks run on the background
+    /// executor; a path that cannot be checked (permission, I/O error) is
+    /// kept. Run when Quick Open opens, at startup, when the window regains
+    /// focus and after this shell removes or renames entries.
+    ///
+    /// A probe can block for as long as a hung mount does, so at most one
+    /// runs at a time; requests made meanwhile share one follow-up run
+    /// (`domain::coalesce`).
+    pub fn prune_history(cx: &mut App) -> impl std::future::Future<Output = bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        Self::request_prune_with(cx, Some(tx));
+        async move { rx.await.unwrap_or(false) }
+    }
+
+    /// [`AppState::prune_history`] when nobody waits for the outcome.
+    pub fn request_prune(cx: &mut App) {
+        Self::request_prune_with(cx, None);
+    }
+
+    fn request_prune_with(cx: &mut App, waiter: Option<futures::channel::oneshot::Sender<bool>>) {
+        if cx.global_mut::<AppState>().prune.request(waiter) {
+            Self::run_prune(cx);
+        }
+    }
+
+    fn run_prune(cx: &mut App) {
+        let paths = AppState::get(cx).store.history_paths();
+        let check = Self::spawn_blocking(cx, move || {
+            paths
+                .into_iter()
+                .filter(|p| matches!(crate::domain::wire::native(p).try_exists(), Ok(false)))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |cx| {
+            let missing = check.await;
+            cx.update(|cx| {
+                let mut changed = false;
+                if !missing.is_empty() {
+                    AppState::update_store(cx, |s| changed = s.prune(&missing));
+                }
+                let (served, again) = cx.global_mut::<AppState>().prune.finish();
+                for waiter in served {
+                    waiter.send(changed).ok();
+                }
+                if again {
+                    Self::run_prune(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}

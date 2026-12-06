@@ -1503,6 +1503,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 ## src-tauri/crates/explorer-gpui/ — Native GPUI shell (#2022, ADR 0032; branch `feat/gpui-migration` only). Standalone Cargo workspace (Rust 1.100.0), excluded from the `src-tauri` workspace. README: run, seams, gotchas.
 - `src/main.rs` — binary entry: `explorer-gpui [FLAGS] [FOLDER]` (`model::launch::start_path`) → `ui::run`.
 - `examples/capture_pointer.rs` — capture driver: the shell plus a scripted pointer and keys (`CAPTURE_POINTER`: `down`/`drag`/`key:`/`type:` steps) played through GPUI's input dispatch, for gesture screenshots on a hidden output without moving the real cursor.
+- `scripts/parity/` — visual-parity harness against the WebView app: `run.sh` builds both release binaries, captures each scene in a private headless cage (`run_parity.py`, `sandbox.py` safety: env allow-list, private bus/XDG, PID-token kills, Hyprland leak monitor), `scenes.py` surfaces and inputs, `fixtures.py` fixture tree, `parityctl.c` output size and virtual pointer, `compare.py` SSIM/heatmap HTML report under `screenshots/feat/gpui-migration/parity/<date>/`. README has the scene and safety rules.
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).

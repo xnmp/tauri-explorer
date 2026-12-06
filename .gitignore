@@ -85,3 +85,6 @@ e2e-tauri/logs/
 
 # Agent/dev worktrees
 .worktrees/
+
+# Visual-parity harness build output (src-tauri/crates/explorer-gpui/scripts/parity/run.sh)
+/target-parity/

@@ -55,6 +55,45 @@ sizes and scroll offsets by the zoom (`PaneView::design_viewport`) before
 comparing them with design constants. README § Layout invariants has the
 API.
 
+## Visual parity harness
+
+`scripts/parity/run.sh` captures the WebView app and this shell in the same
+states (views, Miller, Folder Peek, previews, fullscreen, palette, Quick Open,
+context menu, settings, cheatsheet, SCM, git graph, terminal, narrow
+windows) on a private headless cage, and writes a pixel-diff report to
+`screenshots/feat/gpui-migration/parity/<date>/report.html`. Rerun it
+(`--no-build` reuses `target-parity/`, `--only a,b` reruns scenes) to check a
+visual fix against the WebView. `scripts/parity/README.md` explains the
+scenes, inputs and outputs. Never weaken these safety rules; earlier capture
+runs leaked windows onto the user's screen three times:
+
+1. **Never use the user's Hyprland session.**
+   - Every process you start gets an environment with `WAYLAND_DISPLAY`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `HYPRLAND_CMD`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS` and `XDG_CURRENT_DESKTOP` all unset. Use `env -i` with a minimal allow-list (`PATH`, `HOME`, `LANG`, `USER`, plus what you set explicitly), or explicit `env -u …`.
+   - Never run `hyprctl` except in the read-only monitor in rule 4.
+2. **Private compositor.**
+   - Run `cage` with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1`, and `WLR_RENDERER=pixman` if needed.
+   - Give it its own `XDG_RUNTIME_DIR` (a fresh `mktemp -d` with mode 0700).
+   - The headless backend has no outputs on the real display. Because `WAYLAND_DISPLAY` is unset, wlroots cannot autodetect a nested Wayland backend. Set `WLR_HEADLESS_OUTPUTS=1` and size the output to 1920x1080 (`wlr-randr` is not installed, so use cage's or wlroots' environment options, or `-s`).
+   - Apps inside it get `WAYLAND_DISPLAY=<cage socket>` and `XDG_RUNTIME_DIR=<private dir>`. Disable Xwayland in cage, or make sure no `DISPLAY` leaks.
+3. **Private D-Bus and config.**
+   - Launch every app under `dbus-run-session`. The Tauri app's single-instance plugin uses the session bus; without a private bus it could forward to the user's running instance and open a window in their session.
+   - Private `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` under a temp dir.
+   - Copy the user's `~/.config/tauri-explorer/settings.json` (Everforest dark, `premiumTheme: true`) and their `themes/`/`layouts/` dirs, if present, into that private config. Never write to the real `~/.config`, `~/.local/share`, or the user's recovery storage.
+   - Put stub `xdg-open`, `gio`, `gtk-launch`, `$EDITOR` and `$VISUAL` (scripts that log and exit 0) first on `PATH`.
+4. **Leak monitor.**
+   - Before anything starts, record the user's Hyprland client list with `hyprctl clients -j` (the one allowed read-only call, run with the user's real environment).
+   - Run a background loop that rechecks it every second during the whole run. If any client appears whose PID belongs to your process tree, or whose class is `tauri-explorer-gpui`, `tauri-explorer`, `tauri-pr*` or `cage`, or whose title contains your fixture names, kill your process tree by PID immediately and abort.
+   - The user's own `tauri-explorer` window, already present, is the baseline. Never touch it.
+5. **Process hygiene.** Kill only PIDs you started, including the WebView's `--te-wayland-clipboard-owner-v1` helper child. Never `pkill -f` or `killall`. When done, remove the temp dirs.
+6. **Before the real run, do a dry run with a trivial client** (for example a `foot` terminal if installed, or the GPUI binary itself) for 5 seconds, with the leak monitor on. Confirm with `grim` against the private socket that a capture works, and that the user's Hyprland client list is unchanged.
+
+Gotchas the harness already handles: the release Tauri binary forks and
+`setsid`s at start (children are tracked by environment tokens, not only
+ancestry); a fresh WebView pane ignores `viewMode` from settings, so views
+are switched through the palette; wtype needs a pause before its first key;
+pointer clicks need a pause after the move. The output is sized by
+`parityctl mode`, since wlroots' headless outputs start at 1280x720.
+
 ## Tests
 
 - Write repro tests first and assert user-visible outcomes.

@@ -191,6 +191,9 @@ pub struct ScmState {
     pub commit_error: Option<String>,
     /// The last load failure (not a "not a repository" answer).
     pub load_error: Option<String>,
+    /// The filter query (#517): narrows the rows shown, never what a
+    /// commit acts on.
+    pub filter: String,
 }
 
 impl ScmState {
@@ -246,12 +249,25 @@ impl ScmState {
         self.summary().and_then(|s| s.repo_root.as_deref())
     }
 
-    /// A section's rows inside the browsed folder.
+    /// A section's rows inside the browsed folder, narrowed by the filter.
     pub fn rows(&self, section: Section) -> Vec<&GitFileEntry> {
+        crate::domain::git::filter_scm_entries(self.unfiltered_rows(section), &self.filter)
+    }
+
+    /// A section's rows inside the browsed folder, ignoring the filter.
+    pub fn unfiltered_rows(&self, section: Section) -> Vec<&GitFileEntry> {
         self.snapshot
             .as_ref()
             .map(|s| rows_in_dir(section.rows(&s.summary), &s.relative_dir))
             .unwrap_or_default()
+    }
+
+    /// Pending rows in the browsed folder before the filter.
+    pub fn pending_count(&self) -> usize {
+        Section::ALL
+            .iter()
+            .map(|s| self.unfiltered_rows(*s).len())
+            .sum()
     }
 
     pub fn expanded(&self, section: Section) -> bool {
@@ -263,6 +279,95 @@ impl ScmState {
             self.collapsed.remove(i);
         } else {
             self.collapsed.push(section);
+        }
+    }
+}
+
+/// A working-tree diff the preview shows: repository, repo-relative path,
+/// and which side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffTarget {
+    pub root: String,
+    pub path: String,
+    pub staged: bool,
+}
+
+/// The preview's working-tree diff (`state/preview-diff.svelte.ts`). One
+/// generation owns the result, so a superseded answer never lands; a reload
+/// of the target already in flight is dropped, so refreshes arriving faster
+/// than a slow diff cannot starve it (#396), and one arriving meanwhile is
+/// run once that diff lands, so an edit made during it is not missed;
+/// re-checking the diff on screen never blanks it.
+#[derive(Debug, Default)]
+pub struct WorkingDiff {
+    target: Option<DiffTarget>,
+    pub parsed: Option<crate::domain::diff::ParsedDiff>,
+    pub error: Option<String>,
+    pub loading: bool,
+    generation: u64,
+    in_flight: Option<DiffTarget>,
+    /// A reload asked for while that target was in flight.
+    rerun: bool,
+    rendered: Option<DiffTarget>,
+}
+
+impl WorkingDiff {
+    pub fn target(&self) -> Option<&DiffTarget> {
+        self.target.as_ref()
+    }
+
+    /// No diff open: drop any request in flight and show nothing.
+    pub fn clear(&mut self) {
+        *self = Self {
+            generation: self.generation + 1,
+            ..Self::default()
+        };
+    }
+
+    /// Requests `target`; returns the generation to load it under, or
+    /// `None` when that target is already loading (the reload runs once it
+    /// lands).
+    pub fn request(&mut self, target: DiffTarget) -> Option<u64> {
+        if self.in_flight.as_ref() == Some(&target) && self.target.as_ref() == Some(&target) {
+            self.rerun = true;
+            return None;
+        }
+        self.generation += 1;
+        if self.rendered.as_ref() != Some(&target) {
+            self.parsed = None;
+            self.loading = true;
+        }
+        self.error = None;
+        self.rerun = false;
+        self.in_flight = Some(target.clone());
+        self.target = Some(target);
+        Some(self.generation)
+    }
+
+    /// The diff for `generation` arrived. Returns the target to load again
+    /// when a reload was asked for while it ran.
+    pub fn land(&mut self, generation: u64, result: Result<String, String>) -> Option<DiffTarget> {
+        if generation != self.generation {
+            return None;
+        }
+        let target = self.in_flight.take();
+        self.loading = false;
+        match result {
+            Ok(text) => {
+                self.parsed = Some(crate::domain::diff::parse_unified_diff(&text));
+                self.rendered = target.clone();
+                self.error = None;
+            }
+            Err(e) => {
+                self.parsed = None;
+                self.rendered = None;
+                self.error = Some(e);
+            }
+        }
+        if std::mem::take(&mut self.rerun) {
+            target
+        } else {
+            None
         }
     }
 }
@@ -586,5 +691,43 @@ mod tests {
         assert!(st.expanded(Section::Staged));
         st.toggle_section(Section::Staged);
         assert!(!st.expanded(Section::Staged));
+    }
+
+    #[test]
+    fn a_reload_in_flight_is_coalesced_and_never_starved() {
+        let t = DiffTarget {
+            root: "/r".into(),
+            path: "a.txt".into(),
+            staged: false,
+        };
+        let mut d = WorkingDiff::default();
+        let first = d.request(t.clone()).unwrap();
+        assert!(d.loading);
+        // Refreshes rain on the slow diff: none supersedes it.
+        assert_eq!(d.request(t.clone()), None);
+        assert_eq!(d.request(t.clone()), None);
+        let again = d.land(first, Ok("@@ -1 +1 @@\n-a\n+b\n".into()));
+        assert_eq!(
+            again,
+            Some(t.clone()),
+            "one rerun for what happened meanwhile"
+        );
+        assert!(d.parsed.is_some());
+        // Re-checking what is shown keeps it on screen.
+        let second = d.request(t.clone()).unwrap();
+        assert!(!d.loading && d.parsed.is_some());
+        // A different target blanks at once, and the old answer cannot land.
+        let other = DiffTarget {
+            staged: true,
+            ..t.clone()
+        };
+        let third = d.request(other).unwrap();
+        assert!(d.parsed.is_none() && d.loading);
+        assert_eq!(d.land(second, Ok("@@ -1 +1 @@\n-x\n+y\n".into())), None);
+        assert!(d.parsed.is_none(), "superseded");
+        d.land(third, Err("boom".into()));
+        assert_eq!(d.error.as_deref(), Some("boom"));
+        d.clear();
+        assert!(d.target().is_none() && d.error.is_none());
     }
 }

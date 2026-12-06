@@ -175,10 +175,25 @@ impl PaneView {
     fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.state.path().to_string();
         let panel = cx.new(|cx| ScmPanel::new(&dir, window, cx));
-        let sub = cx.subscribe(&panel, |this: &mut Self, _, ev: &ScmEvent, cx| match ev {
-            ScmEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
-            ScmEvent::RepoChanged => this.refresh_badges_only(cx),
-        });
+        let sub = cx.subscribe_in(
+            &panel,
+            window,
+            |this: &mut Self, _, ev: &ScmEvent, window, cx| match ev {
+                ScmEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
+                ScmEvent::RepoChanged => this.refresh_badges_only(cx),
+                ScmEvent::OpenDiff { root, path, staged } => {
+                    cx.emit(PaneEvent::OpenDiff(crate::model::git::DiffTarget {
+                        root: root.clone(),
+                        path: path.clone(),
+                        staged: *staged,
+                    }))
+                }
+                ScmEvent::ShowHistory { root, path } => {
+                    this.show_file_history(root, path, window, cx)
+                }
+                ScmEvent::Loaded { root } => cx.emit(PaneEvent::ScmLoaded(root.clone())),
+            },
+        );
         self.git.scm = Some((panel, sub));
     }
 
@@ -244,6 +259,34 @@ impl PaneView {
             .ok();
         })
         .detach();
+    }
+
+    /// `showFileHistoryInPane` (#518): this pane's graph of `root`, opened
+    /// if needed, filtered to the repo-relative `path`.
+    pub fn show_file_history(
+        &mut self,
+        root: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if root.is_empty() || path.trim().is_empty() {
+            return;
+        }
+        if self
+            .graph()
+            .map(|g| g.read(cx).root().to_string())
+            .as_deref()
+            != Some(root)
+        {
+            self.git.graph_lookup = None;
+            self.show_graph(root, cx);
+            cx.emit(PaneEvent::GraphTargetsChanged);
+        }
+        if let Some(graph) = self.graph() {
+            graph.update(cx, |g, cx| g.show_file_history(path, window, cx));
+        }
+        cx.notify();
     }
 
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {

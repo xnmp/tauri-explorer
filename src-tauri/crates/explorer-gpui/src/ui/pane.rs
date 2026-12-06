@@ -195,6 +195,10 @@ pub enum PaneEvent {
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
+    /// Show a working-tree diff from the SCM panel in the preview.
+    OpenDiff(crate::model::git::DiffTarget),
+    /// The SCM panel re-read repository `root`.
+    ScmLoaded(String),
 }
 
 pub use crate::domain::toast::ToastKind;

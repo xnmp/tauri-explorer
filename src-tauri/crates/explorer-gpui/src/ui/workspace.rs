@@ -156,6 +156,9 @@ pub struct WorkspaceView {
     theme_picker: Option<(Entity<crate::ui::theme_picker::ThemePicker>, Subscription)>,
     /// The theme catalog revision this window last drew with.
     applied_themes: u64,
+    /// The SCM diff in the preview: the pane it came from and that pane's
+    /// selected entry then. A new selection (or pane) closes it.
+    diff_anchor: std::cell::RefCell<Option<(PaneId, Option<String>)>>,
 }
 
 impl WorkspaceView {
@@ -234,6 +237,7 @@ impl WorkspaceView {
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
             applied_themes: 0,
+            diff_anchor: Default::default(),
         };
         view.load_crash_notice(cx);
         let mut state = view.initial_pane_state(&start, cx);
@@ -405,7 +409,28 @@ impl WorkspaceView {
 
     /// Points the preview at the active pane's selection (nothing while
     /// the preview is hidden, so a hidden preview never reads files).
+    /// The selected entry of pane `id` the preview follows.
+    fn selected_path(&self, id: PaneId, cx: &App) -> Option<String> {
+        let pane = self.panes.get(&id)?;
+        match pane.read(cx).state.preview_selection() {
+            crate::model::preview::PaneSelection::One(s) => Some(s.path),
+            _ => None,
+        }
+    }
+
     fn sync_preview(&self, cx: &mut Context<Self>) {
+        // "selecting a file in the explorer clears the diff".
+        let stale = self
+            .diff_anchor
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, selected)| {
+                *id != self.model.active_pane() || self.selected_path(*id, cx) != *selected
+            });
+        if stale {
+            self.diff_anchor.replace(None);
+            self.preview.update(cx, |p, cx| p.close_diff(cx));
+        }
         let subject = if AppState::get(cx).settings.show_preview_pane {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
@@ -497,6 +522,20 @@ impl WorkspaceView {
                 }
             }
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
+            PaneEvent::OpenDiff(target) => {
+                self.diff_anchor
+                    .replace(Some((id, self.selected_path(id, cx))));
+                // `settingsStore.openPreviewPane()`.
+                if !AppState::get(cx).settings.show_preview_pane {
+                    AppState::update_settings(cx, |s| s.show_preview_pane = true);
+                }
+                let target = target.clone();
+                self.preview.update(cx, |p, cx| p.open_diff(target, cx));
+            }
+            PaneEvent::ScmLoaded(root) => {
+                let root = root.clone();
+                self.preview.update(cx, |p, cx| p.recheck_diff(&root, cx));
+            }
             PaneEvent::GraphTargetsChanged => {
                 if self.model.active_pane() == id {
                     self.sync_picker_targets(cx);

@@ -1506,6 +1506,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
 - `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).
+- `src/domain/diff.rs` — unified-diff parsing for the SCM diff view (`diff.ts`): line kinds with old/new numbers, added/deleted/renamed/binary, the visible lines and the badge.
 - `src/domain/clipboard.rs` — OS file clipboard rules (port of `selectPasteSource` and the clipboard store): `Op`, `Snapshot` of the platform worker, `select_paste_source` (internal entries while the OS clipboard mirrors them, else external paths as a Copy), publish notices, `cut_complete`, and the `Mirror` the UI dims Cut rows from.
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
 - `src/domain/content_search.rs` — Search in Files results (port of `content-search-flatten.ts`): `Results::ingest` of streamed batches, five matches per file then an expandable more row, filenames-only rows, the result filter, UTF-16 highlight offsets and CSS-collapsed `display_parts`, stats/progress text.
@@ -1605,6 +1606,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane/thumbnail.rs` — a file's thumbnail in its icon box, shared by Tiles and by Details/List rows while row thumbnails are on (`ThumbnailImage.svelte`, `RowThumbnail.svelte`); Large/Extra Large folder tiles composite their images into the folder glyph.
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
+- `src/ui/preview/diff.rs` — the SCM diff in the preview pane: file name, staged/unstaged badge, coloured lines and the repo-relative path, loaded through the platform's `git_diff` under `model::git::WorkingDiff`.
 - `src/ui/resolutions.rs` — window-wide lazy row metadata globals: image header sizes (`files::image_resolution`), folder emptiness and Tiles folder previews (keyed by folder version and this app's contents epoch), notifying only the views that asked.
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
 - `src/ui/scrollbar.rs` — the thin pill scrollbar (spec § 12) laid over a scroller: gpui-base `Scrollbar`, always shown, instance-styled from `ThemeTokens::scrollbar`.
@@ -1639,6 +1641,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs, including visual-polish bounds (Details rows/columns, sideways scroll, palette geometry, sidebar rows and collapse, title bar).
 - `assets/fonts/` — Inter Regular/Medium/SemiBold/Bold static faces and the OFL licence, embedded by `ui/theme.rs`.
 - `tests/ui_git.rs` — headless Git suite over real temp repos: badges in every view, palette toggles, repo-watch refresh, SCM sections, staging/commit/amend against the real index, subfolder scoping, merge conflicts.
+- `tests/ui_scm.rs` — headless SCM suite on a real repository: fuzzy filter with no-match vs clean, Escape, commits unaffected; row diffs in the preview, closed by an explorer selection and updated after outside edits; Show history filters the graph to the file.
 - `tests/ui_git_graph.rs` — headless git graph suite over real temp repos (git CLI): open/toggle/per-pane, refs and detached HEAD, details, line jumps, watch refresh, every row action and its confirmation, undo, F5 fetch, tracking checkout, filters, palette targets, paging.
 - `tests/ui_preview.rs` — headless preview-pane suite: Space toggle, formats, frontmatter properties, renditions for large images, docks, resize, fullscreen with zoom/pan and overlay occlusion, image-cache eviction.
 - `tests/ui_thumbnails.rs` — headless Tiles thumbnail suite under a private cache: an image tile shows its thumbnail, an edited image gets a fresh one, an undecodable image keeps its icon, a same-second same-size rewrite gets a fresh one (#2046).

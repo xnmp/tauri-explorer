@@ -561,6 +561,24 @@ impl GitGraphView {
 
     // ── Filters ───────────────────────────────────────────────────────────
 
+    /// "Show history for <path>" from the SCM panel (#518): the graph
+    /// filtered to `path`, with the filter bar open showing it.
+    pub fn show_file_history(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if path.trim().is_empty() {
+            return;
+        }
+        self.graph.filter.file_path = path.to_string();
+        self.path_input = None;
+        self.filter_open = false;
+        self.toggle_filter_bar(window, cx);
+        self.reload(cx);
+    }
+
+    /// The file path the history is filtered to ("" for all).
+    pub fn file_filter(&self) -> &str {
+        &self.graph.filter.file_path
+    }
+
     pub fn toggle_filter_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter_open = !self.filter_open;
         if self.filter_open && self.path_input.is_none() {

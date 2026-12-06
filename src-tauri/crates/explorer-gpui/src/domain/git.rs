@@ -285,6 +285,58 @@ pub fn op_label(op_state: &str) -> &'static str {
     }
 }
 
+// ── SCM filter (`domain/scm-filter.ts`, #517) ────────────────────────────
+
+/// Whether a query narrows anything (blank does not).
+pub fn scm_filter_active(query: &str) -> bool {
+    !query.trim().is_empty()
+}
+
+/// `filterScmEntries`: entries fuzzy-matching `query` (Quick Open's path
+/// scorer), best first; ties keep git's order. A blank query keeps all.
+pub fn filter_scm_entries<'a>(
+    entries: Vec<&'a GitFileEntry>,
+    query: &str,
+) -> Vec<&'a GitFileEntry> {
+    if !scm_filter_active(query) {
+        return entries;
+    }
+    let q = query.trim();
+    let mut scored: Vec<(f64, &GitFileEntry)> = entries
+        .into_iter()
+        .map(|e| (crate::domain::fuzzy::fuzzy_score_path(q, &e.path), e))
+        .filter(|(score, _)| *score > 0.0)
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.into_iter().map(|(_, e)| e).collect()
+}
+
+/// `ScmEmptyState`: what an empty list says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScmEmpty {
+    None,
+    Clean,
+    NoMatch,
+}
+
+/// `scmEmptyState`: a filter miss only when the filter emptied the list; a
+/// stale query over a clean folder still reads as clean.
+pub fn scm_empty_state(pending_before: usize, visible_after: usize, query: &str) -> ScmEmpty {
+    if visible_after > 0 {
+        ScmEmpty::None
+    } else if scm_filter_active(query) && pending_before > 0 {
+        ScmEmpty::NoMatch
+    } else {
+        ScmEmpty::Clean
+    }
+}
+
+/// `showScmFilterInput`: shown with something to filter, and always while a
+/// query is live (or it could not be seen or cleared).
+pub fn show_scm_filter(pending_before: usize, query: &str) -> bool {
+    pending_before > 0 || scm_filter_active(query)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +496,32 @@ mod tests {
         assert_eq!(branch_label(&s), "HEAD@abc1234");
         assert_eq!(op_label("cherry_pick"), "Cherry-pick");
         assert_eq!(op_label("clean"), "");
+    }
+
+    #[test]
+    fn the_scm_filter_narrows_fuzzily_and_says_why_a_list_is_empty() {
+        let m = GitStatusCode::Modified;
+        let rows = [
+            entry("src/index.css", m),
+            entry("src/App.tsx", m),
+            entry("logo.svg", m),
+        ];
+        let all: Vec<&GitFileEntry> = rows.iter().collect();
+        let paths = |v: Vec<&GitFileEntry>| v.iter().map(|e| e.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(filter_scm_entries(all.clone(), "  ")).len(), 3);
+        assert_eq!(
+            paths(filter_scm_entries(all.clone(), "idx")),
+            ["src/index.css"]
+        );
+        assert!(filter_scm_entries(all, "zzzz").is_empty());
+        assert_eq!(scm_empty_state(3, 0, "zzzz"), ScmEmpty::NoMatch);
+        assert_eq!(
+            scm_empty_state(0, 0, "logo"),
+            ScmEmpty::Clean,
+            "stale query, clean tree"
+        );
+        assert_eq!(scm_empty_state(3, 1, "logo"), ScmEmpty::None);
+        assert!(show_scm_filter(0, "logo"), "a live query keeps its field");
+        assert!(!show_scm_filter(0, ""));
     }
 }

@@ -6,6 +6,7 @@ pub mod coalesce;
 pub mod commands;
 pub mod content_search;
 pub mod details_columns;
+pub mod diff;
 pub mod file_icons;
 pub mod file_types;
 pub mod folder_peek;

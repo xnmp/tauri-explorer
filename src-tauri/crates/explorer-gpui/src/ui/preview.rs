@@ -31,6 +31,8 @@ use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 
+mod diff;
+
 /// Key context while the fullscreen preview has focus.
 pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
 
@@ -151,6 +153,9 @@ pub struct PreviewView {
     /// cache keys by path, so a kept entry would show an edited image's
     /// old pixels, and every image ever previewed would stay decoded.
     evictions: Vec<String>,
+    /// The SCM diff shown in place of the file (`preview/diff.rs`).
+    diff: crate::model::git::WorkingDiff,
+    diff_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
@@ -183,6 +188,8 @@ impl PreviewView {
             drag_ended: false,
             shown_image: Vec::new(),
             evictions: Vec::new(),
+            diff: Default::default(),
+            diff_task: None,
         }
     }
 
@@ -1131,6 +1138,17 @@ impl PreviewView {
 
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let mono = crate::ui::theme::mono_font(cx);
+        if let Some(diff) = self.render_diff(&tk, mono) {
+            return diff;
+        }
+        self.render_file(window, cx).into_any_element()
+    }
+}
+
+impl PreviewView {
+    fn render_file(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fetch_missing_rendition(cx);
         self.evict_images(window, cx);
         let tk = Tokens::get(cx);

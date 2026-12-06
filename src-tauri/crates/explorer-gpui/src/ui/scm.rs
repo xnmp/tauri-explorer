@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -32,12 +32,30 @@ pub enum ScmEvent {
     /// The panel changed the repository (stage, unstage, commit);
     /// the pane refreshes its badges.
     RepoChanged,
+    /// A row was clicked: show its diff (`openDiff`) in the preview.
+    OpenDiff {
+        root: String,
+        path: String,
+        staged: bool,
+    },
+    /// "Show history for <path>" (#518): the pane's graph, filtered to it.
+    ShowHistory {
+        root: String,
+        path: String,
+    },
+    /// A status load landed for repository `root`: a diff shown from it is
+    /// checked again (an edit made outside the app shows).
+    Loaded {
+        root: String,
+    },
 }
 
 pub struct ScmPanel {
     state: ScmState,
     message: Entity<TextareaState>,
     _message_sub: Subscription,
+    filter: Entity<InputState>,
+    _filter_sub: Subscription,
     load_task: Option<Task<()>>,
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
@@ -64,10 +82,19 @@ impl ScmPanel {
                 _ => {}
             }
         });
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes\u{2026}"));
+        let filter_sub = cx.subscribe_in(&filter, window, |this, input, ev: &InputEvent, _, cx| {
+            if let InputEvent::Change = ev {
+                this.state.filter = input.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
         let mut panel = Self {
             state: ScmState::default(),
             message,
             _message_sub: sub,
+            filter,
+            _filter_sub: filter_sub,
             load_task: None,
             ops: Rc::default(),
             scroll: ScrollHandle::new(),
@@ -85,6 +112,22 @@ impl ScmPanel {
         &self.message
     }
 
+    /// The filter field (tests type into it).
+    pub fn filter_input(&self) -> &Entity<InputState> {
+        &self.filter
+    }
+
+    /// Escape in the filter clears it and keeps the full list.
+    fn filter_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if e.keystroke.key == "escape" && crate::domain::git::scm_filter_active(&self.state.filter)
+        {
+            cx.stop_propagation();
+            self.state.filter.clear();
+            self.filter.update(cx, |f, cx| f.set_value("", window, cx));
+            cx.notify();
+        }
+    }
+
     /// Loads (or reloads) the summary for the pane's folder `dir`.
     pub fn load(&mut self, dir: &str, cx: &mut Context<Self>) {
         let ticket = self.state.request(dir);
@@ -96,6 +139,11 @@ impl ScmPanel {
             let result = job.await;
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, result) {
+                    if let Some(root) = this.state.repo_root() {
+                        cx.emit(ScmEvent::Loaded {
+                            root: root.to_string(),
+                        });
+                    }
                     cx.notify();
                 }
             })
@@ -370,9 +418,37 @@ impl ScmPanel {
             .collect();
         let hover = tk.c(|t| t.hover);
         let tip: SharedString = wire::display(&row.path).into();
+        let root = self.state.repo_root().unwrap_or_default().to_string();
+        let history = (section != Section::Untracked).then(|| {
+            let (root, path) = (root.clone(), row.path.clone());
+            self.button(
+                format!("scm-history-{key}-{}", row.path),
+                "Show history for this file",
+                IconName::Calendar,
+                false,
+                tk,
+            )
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                cx.emit(ScmEvent::ShowHistory {
+                    root: root.clone(),
+                    path: path.clone(),
+                });
+            }))
+            .into_any_element()
+        });
+        let (diff_root, diff_path) = (root, row.path.clone());
+        let staged = section == Section::Staged;
         div()
             .id(SharedString::from(format!("scm-row-{key}-{}", row.path)))
             .test_support()
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(ScmEvent::OpenDiff {
+                    root: diff_root.clone(),
+                    path: diff_path.clone(),
+                    staged,
+                });
+            }))
             .flex()
             .items_center()
             .gap(tk.px(6.))
@@ -402,6 +478,7 @@ impl ScmPanel {
                             .child(wire::display(dir)),
                     ),
             )
+            .children(history)
             .children(actions)
             .child(
                 div()
@@ -624,9 +701,35 @@ impl Render for ScmPanel {
             .iter()
             .filter_map(|s| self.render_section(*s, &tk, cx))
             .collect();
-        let clean = Section::ALL.iter().all(|s| self.state.rows(*s).is_empty());
+        let pending = self.state.pending_count();
+        let visible: usize = Section::ALL.iter().map(|s| self.state.rows(*s).len()).sum();
+        let empty = git::scm_empty_state(pending, visible, &self.state.filter);
+        let clean = empty == git::ScmEmpty::Clean;
+        let filter = git::show_scm_filter(pending, &self.state.filter).then(|| {
+            div()
+                .id("scm-filter")
+                .test_support()
+                .px(tk.px(8.))
+                .pt(tk.px(6.))
+                .on_key_down(cx.listener(Self::filter_key))
+                .child(Input::new(&self.filter).small())
+        });
+        let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
+            div()
+                .id("scm-no-match")
+                .test_support()
+                .p(tk.px(16.))
+                .text_center()
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(
+                    "No changed files match the filter"
+                        .test_text("No changed files match the filter"),
+                )
+        });
         root.children(self.render_banner(&summary, &tk))
             .child(self.render_commit(&summary, &tk, cx))
+            .children(filter)
             .child(
                 div()
                     .id("scm-sections")
@@ -635,6 +738,7 @@ impl Render for ScmPanel {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(sections)
+                    .children(no_match)
                     .when(clean, |d| {
                         d.child(
                             div()
@@ -644,7 +748,7 @@ impl Render for ScmPanel {
                                 .text_center()
                                 .text_size(tk.px(12.))
                                 .text_color(tk.c(|t| t.text_secondary))
-                                .child("Working tree clean"),
+                                .child("Working tree clean".test_text("Working tree clean")),
                         )
                     }),
             )

@@ -6,7 +6,7 @@
 use crate::error::AppError;
 
 pub(crate) use explorer_platform::files::admission::{
-    admitted_execute, changed, unretired_warning, Owner, Plan, Runtime, Settle,
+    admitted_execute, changed, unretired_warning, Plan, Runtime, Settle,
 };
 
 /// The application's runtime, managed once its storage path is known.

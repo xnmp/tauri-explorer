@@ -2,8 +2,8 @@
 //! discovery live in the platform crate (`explorer_platform::thumbnails`).
 use crate::error::AppError;
 use explorer_platform::thumbnails as platform;
+pub(crate) use platform::ffmpeg_path;
 pub use platform::FolderPreview;
-pub(crate) use platform::{check_image_file_size, decode_limits, ffmpeg_path};
 
 pub(crate) mod preview_rendition;
 

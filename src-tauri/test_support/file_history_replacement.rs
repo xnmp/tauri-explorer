@@ -21,7 +21,7 @@ impl Fixture {
         fs::write(&source, b"copied bytes").unwrap();
         fs::write(&target, b"original bytes").unwrap();
         let runtime = Runtime::new(base.join("app/recovery"));
-        let mut progress = crate::progress::ProgressTracker::new(
+        let mut progress = explorer_platform::progress::ProgressTracker::new(
             None,
             "copy-progress",
             "Copy cancelled",

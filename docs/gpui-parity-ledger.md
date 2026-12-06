@@ -29,7 +29,7 @@ Browser specs:
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 10 specs
-- Extra Details columns: 2 specs (Date opened OS sources, sort by Length; values are blocked on extracting `media_duration`, `image_resolution` and `open_history` from the Tauri crate into `explorer-platform` (#2023); five more are Partial for the same reason)
+- Extra Details columns: 2 specs (Date opened OS sources, sort by Length; Length and Date opened values still need `media_duration` and `open_history` wired from `explorer-platform`; Resolution now reads `files::image_resolution`)
 - AI features: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
@@ -55,6 +55,17 @@ Native specs:
 - Image editor and clipboard images: 1 spec
 - Git status, palette and badges: 1 spec
 
+## Context menu items shown disabled (batch D)
+
+The file list's menu offers `ContextMenu.svelte`'s whole item set in its
+order (`ui/menus.rs`). These items stand for features the shell has not
+ported, so they are drawn disabled (tertiary text, inert) rather than left
+out: Open with…, Set as Desktop Background (images), Hide (manual hiding),
+Extract Here and Extract to Folder (ZIP/JAR/WAR/EAR), Compress to ZIP,
+Create Symlink, and Open in Terminal (background menu). Not offered at all:
+the AI submenu and plugin items, file views (Git graph) in the View section,
+lineage options, and the List Columns / Tiles Icon Size submenus.
+
 ## Browser specs (`e2e/*.spec.ts`)
 
 | Spec | Status | GPUI coverage / notes |
@@ -75,18 +86,18 @@ Native specs:
 | `bug-report.spec.ts` | Gap | No bug/crash reporting |
 | `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
 | `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
-| `code-preview-font.spec.ts` | Gap | No syntax highlighting (text is monospace at the preview font size) |
+| `code-preview-font.spec.ts` | Partial | Markdown fences are syntax-highlighted (syntect grammars, the WebView's hljs GitHub palettes; `ui/markdown.rs`, `domain/syntax.rs`, headless-verified; pixel check pending); plain code previews are still unhighlighted monospace, and TypeScript/TOML fall back to the JavaScript grammar / plain |
 | `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
 | `compress-refresh.spec.ts` | Gap | No compress/extract |
 | `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
 | `content-search.spec.ts` | Ported | tests/ui_search.rs: typing_searches_file_contents_after_the_pause, the_filter_narrows_received_results, match_case_narrows_the_results, arrows_move_the_highlight_and_wrap, enter_opens_the_highlighted_match_at_its_line_and_closes, escape_closes_and_stops_the_search, a_busy_file_collapses_behind_a_more_row_that_expands; regex via an_invalid_regex_reports_its_error and the model tests |
-| `context-menu-actions.spec.ts` | Gap | No Compress/Extract menu actions |
+| `context-menu-actions.spec.ts` | Gap | Compress to ZIP, Extract Here and Extract to Folder are in the menu, disabled (not ported) |
 | `context-menu-island-position.spec.ts` | N/A (WebView) | Island layout/material CSS stacking |
 | `context-menu-single-open.spec.ts` | Ported | Context menu opens on right-click in all views |
 | `context-menu-zoom-placement.spec.ts` | Partial | Context menu and zoom exist; pointer-placement clamping at zoom unverified |
 | `copy-path-context-menu.spec.ts` | Ported | context_menu_copy_path_writes_the_clipboard |
-| `crash-notice.spec.ts` | Gap | No crash notice |
-| `crash-notice-rejection.spec.ts` | Gap | No crash notice |
+| `crash-notice.spec.ts` | Partial | The shell records panics into its own crash folder (`model/crash.rs`, `explorer_platform::crash_report`) and offers the newest unseen report once in the CrashNotice banner (`a_crash_report_is_offered_once_in_the_notice_banner`, headless-verified; pixel check pending); Report… opens the file, as the Report Issue dialog is not ported; no unclean-exit (session marker) reports |
+| `crash-notice-rejection.spec.ts` | Gap | The banner exists (see crash-notice), but there is no Report Issue dialog to reject |
 | `cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection |
 | `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text (DataTable, 200-row bound); wide-column horizontal reach unverified |
 | `custom-chord-recording.spec.ts` | Partial | Two-step chords record with the prefix shown and run after both keys (a_recorded_chord_runs_after_both_keys); explicit unbindings persist as `null`; chord labels reach the palette and cheatsheet; window blur cancels recording (unverified). No export/import, no recorder timeout or outside-click cancel, no terminal |
@@ -94,12 +105,12 @@ Native specs:
 | `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
 | `delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI |
 | `details-column-menu-zoom.spec.ts` | Ported | the_column_menu_opens_at_the_pointer_at_any_zoom (at 80/100/130% zoom), the_menu_stays_onscreen_and_toggles_each_column |
-| `details-column-separators.spec.ts` | Partial | Details headers with resizable columns, including Length/Resolution/Date opened; separator styling unverified |
+| `details-column-separators.spec.ts` | Partial | A 1px `--divider` hairline inset 20% at each column edge (it had zero height before: a percentage padding resolved against the column width; `header_separators_draw_a_hairline_at_each_column_edge`, headless-verified; pixel check pending); hover tint on the resize strip |
 | `details-length-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles, length_resizes_through_its_own_separator (column, menu toggle, persisted visibility, own resize); durations blank: media_duration is still Tauri-only (#2023) |
 | `details-opened-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles (hidden by default, toggled from the menu); values blank: open_history is still Tauri-only (#2023) |
 | `details-opened-os-sources.spec.ts` | Gap | Date opened column exists but has no values; `os_recent` is in explorer-platform but needs open_history to merge with (#2023) |
 | `details-resize-contract.spec.ts` | Partial | Column resize exists; blur/queued-sample drag contract unverified |
-| `details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; the `1920 × 1080 px` cell text is blank: image_resolution is still Tauri-only (#2023) |
+| `details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; cell text now comes from `explorer_platform::files::image_resolution` (`resolution_shows_the_image_header_size`) |
 | `details-resolution-ring.spec.ts` | Ported | focusing_a_wide_grid_keeps_the_name_and_ring_in_view (focus ring and name inside the pane after a sideways scroll) |
 | `details-resolution-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (horizontal offset kept across moves; a sideways wheel no longer scrolls rows vertically); resolution text blocked on #2023 |
 | `details-resolution-virtual-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (Ctrl+End/Ctrl+Home across a 300-row virtual list keep the offset); resolution text blocked on #2023 |
@@ -107,7 +118,7 @@ Native specs:
 | `details-virtualization.spec.ts` | N/A (WebView) | DOM row windowing contract |
 | `directory-snapshot-navigation.spec.ts` | Ported | lists_folders_first_and_hides_dotfiles; navigation tests |
 | `dual-pane.spec.ts` | Ported | dual_pane_split_focus_and_transfer; Ctrl+Shift+D, F6 move, Ctrl+Shift+F5 copy |
-| `empty-folder-markers.spec.ts` | Partial | Empty folders dimmed; no manual Hide/Unhide items |
+| `empty-folder-markers.spec.ts` | Partial | Empty folders are probed lazily as rows draw (listings carry no emptiness) and ghosted with hidden and cut entries in Details, List, Tiles and Miller (`hidden_empty_and_cut_entries_are_ghosted_in_every_view`, headless-verified; pixel check pending); Hide/Unhide are in the context menu but disabled (manual hiding not ported) |
 | `empty-folder-move.spec.ts` | Partial | Dimming exists; marker clearing after move in all views unverified |
 | `file-drag-carrier.spec.ts` | Partial | Drag-out carries paths; carrier mechanics are WebView-specific |
 | `file-list-backward-focus.spec.ts` | N/A (WebView) | DOM Shift+Tab focus traversal engine |
@@ -177,7 +188,7 @@ Native specs:
 | `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
 | `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
-| `image-resolution.spec.ts` | Partial | Resolution column, menu toggle and persisted visibility (length_resolution_and_date_opened_follow_their_toggles); dimensions blank: image_resolution is still Tauri-only (#2023) |
+| `image-resolution.spec.ts` | Partial | Resolution reads "W × H px" from `explorer_platform::files::image_resolution`, keyed by path and content version (`resolution_shows_the_image_header_size`, headless-verified; pixel check pending); the column menu toggle persists (length_resolution_and_date_opened_follow_their_toggles); no sort by resolution |
 | `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
 | `inline-new-file.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
@@ -207,7 +218,7 @@ Native specs:
 | `macos-window-controls.spec.ts` | Gap | No custom window controls |
 | `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
-| `markdown-preview-colours.spec.ts` | Partial | TextView uses theme colours; heading/link accent colours unverified |
+| `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link and blockquote colours stay TextView's |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
 | `marquee-compositor-only.spec.ts` | Ported | The band frames the drag in Details, List and Tiles at 100% and 150% (`tests/ui_marquee.rs` `*_marquee*` acceptance tests assert its bounds); its transform-only layers are a WebKitGTK repaint workaround with no GPUI counterpart |
 | `marquee-compositor-only-scrollbar.spec.ts` | N/A (WebView) | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list |
@@ -229,7 +240,7 @@ Native specs:
 | `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
 | `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test |
 | `new-features.spec.ts` | Partial | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); themes are light/dark/system only and there is no reset-all-settings |
-| `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; no syntax highlighting |
+| `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; Markdown fences are highlighted, plain code previews are not |
 | `new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified |
 | `new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified |
 | `new-window-address-bar-focus.spec.ts` | Gap | No multiple windows |
@@ -313,7 +324,7 @@ Native specs:
 | `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings, cheatsheet_rows_span_their_group); there is no first-run hint to remove |
 | `show-hidden-context-menu.spec.ts` | Ported | toggle_hidden_shows_dotfiles_in_every_pane; View menu Show hidden files |
 | `sidebar-recent.spec.ts` | Ported | Recent folders by frecency in sidebar |
-| `single-tab-window-controls.spec.ts` | Gap | No custom window controls |
+| `single-tab-window-controls.spec.ts` | Ported | Minimise, maximise and close draw in-app on Linux and Windows under any decoration mode (`ui/window_chrome.rs`, `window_controls_draw_under_server_decorations`, headless-verified; pixel check pending); the single tab shows beside them |
 | `slow-load-diagnostics.spec.ts` | Gap | No diagnostics reporting |
 | `sorting.spec.ts` | Partial | Name/Size/Modified header sort; no Type sort or palette sort commands |
 | `special-folder-badges.spec.ts` | Gap | No special-folder badges |
@@ -343,7 +354,7 @@ Native specs:
 | `theme-from-image-selection.spec.ts` | Gap | No theme-from-image |
 | `theme-no-flash.spec.ts` | N/A (WebView) | Pre-paint theme application in WebView |
 | `theme-picker.spec.ts` | Partial | Light/Dark toggle only; no picker |
-| `themed-scrollbars.spec.ts` | N/A (WebView) | CSS scrollbar styling |
+| `themed-scrollbars.spec.ts` | Partial | The thin pill scrollbar (`ui/scrollbar.rs`, spec § 12) sits on the file lists, palette, Quick Open, Search in Files, Settings, keybinding editor and cheatsheet (`every_scroller_carries_the_thin_scrollbar`, headless-verified; pixel check pending); peek cards and panels, Miller columns, the sidebar and the preview have none; no "hover of the scroller" thumb state (gpui-base only distinguishes bar and thumb hover) |
 | `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
 | `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
 | `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
@@ -355,7 +366,7 @@ Native specs:
 | `tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified |
 | `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
 | `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
-| `translucency-opacity.spec.ts` | Gap | No translucency settings |
+| `translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting |
 | `trash-drag-restore.spec.ts` | Gap | No trash restore UI |
 | `trash-view.spec.ts` | Gap | No in-app trash view or restore |
 | `update-notice.spec.ts` | Gap | No updater |
@@ -371,7 +382,7 @@ Native specs:
 | `video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `virtualization-windowing.spec.ts` | N/A (WebView) | DOM virtualization contract |
 | `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; no terminal ownership or terminal-conflict rules |
-| `window-material.spec.ts` | Gap | No window material or translucency |
+| `window-material.spec.ts` | Partial | `explorer_platform::translucency`'s material maps onto `WindowBackgroundAppearance` (vibrancy/acrylic → Blurred, Mica → MicaBackdrop, off or none → Opaque) at window creation and on change (unit-tested; no window opened). Surfaces are painted opaque, so the material is not visible until they adopt the 0.82 coverage |
 | `window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified |
 | `window-tab-drag-lifetime.spec.ts` | Ported | tests/ui_tabs.rs a_release_reorders_and_a_still_press_is_a_click, escape_cancels_a_drag_and_the_later_release_does_nothing, a_new_press_replaces_the_drag_and_another_button_cancels, closing_tabs_under_a_drag_ends_it (the strip's unmount: a changed tab count or a hidden row ends the drag) |
 | `window-tab-drag-polish.spec.ts` | Ported | tests/ui_tabs.rs dragging_a_tab_moves_the_others_aside_then_drops_it_there (live displacement, dimmed placeholder, ghost with icon), escape_cancels_a_drag_and_the_later_release_does_nothing, the_tab_menu_closes_others_to_the_right_duplicates_and_reopens, closing_the_active_middle_tab_activates_its_right_neighbour; the drop glide is not animated |
@@ -429,7 +440,7 @@ Native specs:
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
-| `search-watch-isolation.spec.ts` | Partial | Quick Open passes `Unwatched` coverage, so it registers no recursive watch that could block a listing; the cached-listing path it guards is not used |
+| `search-watch-isolation.spec.ts` | Partial | Quick Open now covers its last searched root with `explorer_platform::files::search_watch::SearchCacheWatch` and releases it when another root is searched (`model::quick_open` coverage tests: an external change invalidates the cached listing; a retarget releases the old root); isolation from the directory watches under load is unverified |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
 | `shared-ai-services.spec.ts` | Gap | No AI or plugins |
 | `smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check |

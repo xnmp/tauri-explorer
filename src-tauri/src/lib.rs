@@ -157,10 +157,6 @@ fn e2e_webview2_browser_args() -> String {
     )
 }
 pub mod translucency;
-// Git's WSL delegation (Windows) and its tests; the terminal's WSL shell
-// launch reads `wsl` inside the platform crate.
-#[cfg(any(windows, test))]
-pub(crate) use explorer_platform::wsl;
 
 use system::{
     get_log_dir, log_startup_progress, log_startup_timing, open_recycle_bin, set_window_theme,

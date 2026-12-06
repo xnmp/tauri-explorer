@@ -2684,3 +2684,50 @@ fn receipt_billing_validates_bounds_and_projects_consumer_compatibility() {
         );
     }
 }
+#[test]
+fn power_loss_after_seal_keeps_the_committed_bytes_only_if_pending_was_synced() {
+    // #2053: the sealed file is a hard link to its pending copy, so only the
+    // pending file's own flush makes the committed bytes durable.
+    use sha2::Digest;
+    let (_root, s) = store();
+    let d = output(&s, "pending-barrier");
+    let bytes = s.root.join("bytes").join(format!("{}.bin", d.handle));
+    s.test_fs.power_loss();
+    let survived = fs::read(&bytes).ok();
+    assert!(
+        survived
+            .as_deref()
+            .is_some_and(|b| hex::encode(sha2::Sha256::digest(b)) == d.sha256),
+        "committed sealed bytes did not survive power loss: {:?}",
+        survived.map(|b| b.len())
+    );
+    assert!(s
+        .read(&owner("provider", 1), "consumer", "pending-barrier", &d)
+        .is_ok());
+}
+#[test]
+fn power_loss_after_stage_keeps_the_staged_output_file() {
+    // #2053: the stage path is handed to the provider once its ledger row
+    // commits, so the new stage file must be flushed, not only its entry.
+    let (_root, s) = store();
+    s.reserve(admission("stage-barrier", vec![])).unwrap();
+    s.forwarding(&owner("consumer", 1), "stage-barrier")
+        .unwrap();
+    let stage = s
+        .stage(&owner("provider", 1), "consumer", "stage-barrier")
+        .unwrap();
+    s.test_fs.power_loss();
+    assert!(
+        Path::new(&stage.path).is_file(),
+        "staged output file vanished after power loss"
+    );
+    png(Path::new(&stage.path));
+    s.seal(
+        &owner("provider", 1),
+        "consumer",
+        "stage-barrier",
+        &stage.handle,
+        "image/png",
+    )
+    .unwrap();
+}

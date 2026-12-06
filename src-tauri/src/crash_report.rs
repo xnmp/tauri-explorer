@@ -130,7 +130,7 @@ mod tests {
         // files here. Assert only that OUR panic produced a report — never
         // an exact file count.
         install_panic_hook(crashes.clone());
-        crate::recent_actions::record_for_test("crash.trail_marker");
+        crate::recent_actions::record("crash.trail_marker");
         let _ = std::thread::spawn(|| panic!("test crash")).join();
         let ours = std::fs::read_dir(&crashes)
             .unwrap()

@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Governs: `src-tauri/crates/explorer-platform/src/user_report.rs`, `src-tauri/src/user_report.rs`, `src-tauri/src/clipboard/mod.rs`, `src-tauri/src/clipboard/report.rs`, `src-tauri/crates/explorer-platform/src/clipboard/content.rs`, `src-tauri/crates/explorer-platform/src/media_magic.rs`, `src/lib/domain/user-report.ts`, `src/lib/state/user-report-draft.svelte.ts`, `src/lib/components/UserReportDialog.svelte`, `website/api/_report-core.js`, `website/api/report.js`
+Governs: `src-tauri/crates/explorer-platform/src/user_report.rs`, `src-tauri/src/user_report.rs`, `src-tauri/src/clipboard/mod.rs`, `src-tauri/crates/explorer-platform/src/clipboard/report.rs`, `src-tauri/crates/explorer-platform/src/clipboard/content.rs`, `src-tauri/crates/explorer-platform/src/media_magic.rs`, `src/lib/domain/user-report.ts`, `src/lib/state/user-report-draft.svelte.ts`, `src/lib/components/UserReportDialog.svelte`, `website/api/_report-core.js`, `website/api/report.js`
 
 ## Context
 

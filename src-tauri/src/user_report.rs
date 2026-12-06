@@ -2,7 +2,6 @@
 //! and the relay transport live in `explorer_platform::user_report` (#2044);
 //! the app supplies the report window's scale factor and its own version.
 pub(crate) use explorer_platform::user_report::{
-    attachment_from_clipboard_files, attachment_from_image_bytes, clipboard_video_media_type,
     ReportAttachment, ReportDiagnostic, ReportSubmission, SubmitReportError, SubmittedUserReport,
 };
 

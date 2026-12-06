@@ -19,14 +19,15 @@ use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
     detached_head_indicator, format_graph_date, group_ref_chips, is_branch_shown, palette_color,
-    remote_only_branch_names, toggle_all_branches, toggle_branch_in_filter, LineDirection,
-    PaletteAction, RefChips, RowGeometry, Vertex, UNCOMMITTED_OID,
+    remote_only_branch_names, toggle_all_branches, toggle_branch_in_filter, DateStyle,
+    LineDirection, PaletteAction, RefChips, RowGeometry, Vertex, UNCOMMITTED_OID,
 };
 use crate::domain::wire::{self, native};
 use crate::model::git_graph::{self as model, GraphState, MoreOutcome};
@@ -659,8 +660,44 @@ impl GitGraphView {
         let date = if synthetic {
             String::new()
         } else {
-            format_graph_date(commit.author_time, AppState::now_ms())
+            format_graph_date(
+                commit.author_time,
+                AppState::now_ms(),
+                DateStyle::from_env(),
+            )
         };
+        // `.references-button` ("···", Show all references): on rows with
+        // refs, a menu of the row's references and its commit actions.
+        let labels = reference_labels(&chips, commit.stash.as_deref());
+        let refs_button = (!synthetic && !labels.is_empty())
+            .then(|| menu.clone())
+            .flatten()
+            .map(|model| {
+                use gpui_kit::component::button::{Button, ButtonVariants as _};
+                use gpui_kit::component::menu::DropdownMenu as _;
+                div()
+                    .id(SharedString::from(format!("graph-refs-{}", commit.oid)))
+                    .test_support()
+                    .flex_none()
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "graph-refs-button-{}",
+                            commit.oid
+                        )))
+                        .ghost()
+                        .compact()
+                        .label("\u{b7}\u{b7}\u{b7}")
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .tooltip("Show all references")
+                        .dropdown_menu(move |menu, window, cx| {
+                            let mut menu = menu.action_context(model.focus.clone());
+                            for label in &labels {
+                                menu = menu.label(label.clone());
+                            }
+                            commit_menu(&model, menu.separator(), window, cx)
+                        }),
+                    )
+            });
         // Rows must span the list: uniform_list sizes items to their
         // content otherwise, and the columns stop lining up with the header.
         let row = div()
@@ -698,34 +735,50 @@ impl GitGraphView {
                     .flex()
                     .items_center()
                     .gap(tk.px(4.))
-                    .overflow_hidden()
-                    .children(render_chips(&chips, commit.stash.as_deref(), tk))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(4.))
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(summary_color)
-                            .when(synthetic, |d| d.italic())
-                            .child(commit.summary.clone().test_text(commit.summary.clone())),
-                    ),
+                            .children(render_chips(&chips, commit.stash.as_deref(), tk))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(summary_color)
+                                    .when(synthetic, |d| d.italic())
+                                    .child(
+                                        commit.summary.clone().test_text(commit.summary.clone()),
+                                    ),
+                            ),
+                    )
+                    .children(refs_button),
             )
+            // `.author`, `.date`: right-aligned tertiary text, 120px and
+            // 84px; `.oid` monospace tertiary.
             .child(
                 div()
                     .flex_none()
-                    .w(tk.px(130.))
+                    .w(tk.px(120.))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(tk.c(|t| t.text_secondary))
+                    .text_right()
+                    .text_color(tk.c(|t| t.text_tertiary))
                     .child(commit.author_name.clone()),
             )
             .child(
                 div()
                     .flex_none()
-                    .w(tk.px(96.))
-                    .text_color(tk.c(|t| t.text_secondary))
+                    .w(tk.px(84.))
+                    .whitespace_nowrap()
+                    .text_right()
+                    .text_color(tk.c(|t| t.text_tertiary))
                     .child(date.clone().test_text(date)),
             )
             .child(
@@ -748,28 +801,71 @@ impl GitGraphView {
         }
     }
 
+    /// `GitGraphHeader.svelte`: one 26px row of caption-size semibold
+    /// tertiary column labels over a divider, the branch filter as an icon
+    /// in the lanes column (`.branch-filter-btn`, accent while filtering),
+    /// Author and Date right-aligned. The WebView has no title row and no
+    /// Filter button; a detached HEAD shows its badge after the icon.
     fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let detached = detached_head_indicator(self.graph.detached(), self.graph.head_oid());
         let path = self.graph.filter.file_path.trim().to_string();
         let filtered = self.graph.filter != model::GraphFilter::default();
-        let repo = wire::display(crate::domain::paths::basename(self.graph.root()));
+        let branches = self.graph.filter.branches.as_ref().map(|b| b.len());
+        let hover_bg = tk.c(|t| t.hover);
+        let hover_fg = tk.c(|t| t.text_primary);
         div()
+            .id("graph-header")
+            .test_support()
+            .relative()
             .flex()
-            .flex_col()
+            .items_center()
+            .gap(tk.px(8.))
+            .pr(tk.px(8.))
+            .h(tk.px(26.))
+            .flex_none()
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
+            .text_size(tk.px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(tk.c(|t| t.text_tertiary))
             .child(
                 div()
+                    .flex_none()
+                    .w(self.lanes_width(tk))
+                    .pl(tk.px(6.))
                     .flex()
                     .items_center()
-                    .gap(tk.px(8.))
-                    .px(tk.px(8.))
-                    .h(tk.px(32.))
-                    .text_size(tk.px(12.))
+                    .gap(tk.px(4.))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("Git Graph \u{2014} {repo}")),
+                            .id("graph-filter-toggle")
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(3.))
+                            .h(tk.px(20.))
+                            .px(tk.px(4.))
+                            .rounded(tk.px(4.))
+                            .when(filtered, |d| d.text_color(tk.c(|t| t.accent)))
+                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                            .tooltip(|w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new("Filter branches")
+                                    .build(w, cx)
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                this.toggle_filter_bar(w, cx)
+                            }))
+                            .child(
+                                gpui_kit::component::Icon::new(
+                                    gpui_kit::assets::IconName::GitBranch,
+                                )
+                                .with_size(tk.px(12.)),
+                            )
+                            .children(
+                                branches.map(|n| {
+                                    div().font_weight(FontWeight::BOLD).child(n.to_string())
+                                }),
+                            ),
                     )
                     .children(detached.map(|(label, title)| {
                         let title: SharedString = title.into();
@@ -786,53 +882,32 @@ impl GitGraphView {
                                     .build(w, cx)
                             })
                             .child(label.clone().test_text(label))
-                    }))
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("graph-filter-toggle")
-                            .test_support()
-                            .px(tk.px(8.))
-                            .py(tk.px(2.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(tk.c(|t| t.divider))
-                            .when(filtered, |d| d.bg(tk.c(|t| t.accent.mix_transparent(20.0))))
-                            .hover(|s| s.opacity(0.85))
-                            .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
-                                this.toggle_filter_bar(w, cx)
-                            }))
-                            .child(if filtered { "Filter (on)" } else { "Filter" }),
-                    ),
+                    })),
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(8.))
-                    .pr(tk.px(8.))
-                    .h(tk.px(22.))
-                    .text_size(tk.px(11.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(div().flex_none().w(self.lanes_width(tk)))
-                    .child(
-                        div()
-                            .id("graph-header-message")
-                            .test_support()
-                            .flex_1()
-                            .child({
-                                let label = if path.is_empty() {
-                                    "Message".to_string()
-                                } else {
-                                    format!("Path: {path}")
-                                };
-                                label.clone().test_text(label)
-                            }),
-                    )
-                    .child(div().flex_none().w(tk.px(130.)).child("Author"))
-                    .child(div().flex_none().w(tk.px(96.)).child("Date"))
-                    .child(div().flex_none().w(tk.px(60.)).child("Commit")),
+                    .id("graph-header-message")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child({
+                        let label = if path.is_empty() {
+                            "Message".to_string()
+                        } else {
+                            format!("Path: {path}")
+                        };
+                        label.clone().test_text(label)
+                    }),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .w(tk.px(120.))
+                    .text_right()
+                    .child("Author"),
+            )
+            .child(div().flex_none().w(tk.px(84.)).text_right().child("Date"))
+            .child(div().flex_none().w(tk.px(60.)).child("Commit"))
             .into_any_element()
     }
 
@@ -1041,7 +1116,11 @@ impl GitGraphView {
                 commit.oid,
                 commit.author_name,
                 commit.author_email,
-                format_graph_date(commit.author_time, AppState::now_ms())
+                format_graph_date(
+                    commit.author_time,
+                    AppState::now_ms(),
+                    DateStyle::from_env()
+                )
             )
         };
         Some(
@@ -1477,66 +1556,122 @@ fn commit_menu(
         )
 }
 
-fn chip(id: String, text: String, bg: Hsla, fg: Hsla, border: Hsla, tk: &Tokens) -> AnyElement {
+/// A `.ref` chip's colours: `color-mix(hue 15%, transparent)` fill, the
+/// hue's 40% outline and the hue (or its darker text shade) as text.
+#[derive(Clone, Copy)]
+struct ChipStyle {
+    fill: Hsla,
+    text: Hsla,
+    border: Hsla,
+    dashed: bool,
+}
+
+impl ChipStyle {
+    /// `.ref-branch` (#10b981), `.ref-remote` (#3b82f6, dashed),
+    /// `.ref-tag` (#f59e0b, text #d97706), `.ref-stash` (#64748b).
+    fn hue(hue: u32, text: u32, dashed: bool) -> ChipStyle {
+        let c = |a: f32| {
+            let mut h: Hsla = rgb(hue).into();
+            h.a = a;
+            h
+        };
+        ChipStyle {
+            fill: c(0.15),
+            text: rgb(text).into(),
+            border: c(0.4),
+            dashed,
+        }
+    }
+}
+
+/// `.ref`: an outlined pill, `1px 6px` padding, 8px radius, caption-size
+/// semibold text at a 1.5 line height. `outline` is `.ref-active`'s accent
+/// ring on the checked-out branch.
+fn chip(
+    id: String,
+    text: String,
+    style: ChipStyle,
+    outline: Option<Hsla>,
+    subs: Vec<AnyElement>,
+    tk: &Tokens,
+) -> AnyElement {
     div()
         .id(SharedString::from(id))
         .test_support()
         .flex_none()
-        .px(tk.px(5.))
-        .rounded(px(4.))
+        .flex()
+        .items_center()
+        .px(tk.px(6.))
+        .py(tk.px(1.))
+        .rounded(tk.px(8.))
         .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
+        .when(style.dashed, |d| d.border_dashed())
+        .border_color(outline.unwrap_or(style.border))
+        .bg(style.fill)
+        .text_color(style.text)
         .text_size(tk.px(11.))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(text.clone().test_text(text))
+        .children(subs)
         .into_any_element()
 }
 
 fn render_chips(chips: &RefChips, stash: Option<&str>, tk: &Tokens) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let accent = tk.c(|t| t.accent);
-    let on_accent = tk.c(|t| t.text_on_accent);
-    let fg = tk.c(|t| t.text_primary);
-    let divider = tk.c(|t| t.control_stroke);
-    let none = transparent_black();
     if let Some(s) = stash {
         out.push(chip(
             format!("graph-ref-stash-{s}"),
             s.to_string(),
-            none,
-            tk.c(|t| t.text_secondary),
-            divider,
+            ChipStyle::hue(0x64748b, 0x64748b, false),
+            None,
+            Vec::new(),
             tk,
         ));
     }
     if chips.is_head && !chips.heads.iter().any(|h| h.active) {
+        // `.ref-head`: accent at 20% with an accent outline.
         out.push(chip(
             "graph-ref-head".into(),
             "HEAD".into(),
-            tk.c(|t| t.critical),
-            white(),
-            tk.c(|t| t.critical),
+            ChipStyle {
+                fill: accent.opacity(0.2),
+                text: accent,
+                border: accent,
+                dashed: false,
+            },
+            None,
+            Vec::new(),
             tk,
         ));
     }
     for head in &chips.heads {
-        let text = if head.remotes.is_empty() {
-            head.name.clone()
-        } else {
-            format!("{} \u{2191}{}", head.name, head.remotes.join(","))
-        };
-        let (bg, color) = if head.active {
-            (accent, on_accent)
-        } else {
-            (none, fg)
-        };
+        // `.ref-remote-sub`: each remote at this commit as a small blue
+        // pill inside the branch chip.
+        let subs = head
+            .remotes
+            .iter()
+            .map(|remote| {
+                let mut fill: Hsla = rgb(0x3b82f6).into();
+                fill.a = 0.18;
+                div()
+                    .ml(tk.px(4.))
+                    .px(tk.px(4.))
+                    .rounded(tk.px(6.))
+                    .bg(fill)
+                    .text_color(rgb(0x3b82f6))
+                    .font_weight(FontWeight::NORMAL)
+                    .child(remote.clone().test_text(remote.clone()))
+                    .into_any_element()
+            })
+            .collect();
         out.push(chip(
             format!("graph-ref-branch-{}", head.name),
-            text,
-            bg,
-            color,
-            accent,
+            head.name.clone(),
+            ChipStyle::hue(0x10b981, 0x10b981, false),
+            head.active.then_some(accent),
+            subs,
             tk,
         ));
     }
@@ -1544,9 +1679,9 @@ fn render_chips(chips: &RefChips, stash: Option<&str>, tk: &Tokens) -> Vec<AnyEl
         out.push(chip(
             format!("graph-ref-remote-{}", remote.name),
             remote.name.clone(),
-            none,
-            tk.c(|t| t.text_secondary),
-            divider,
+            ChipStyle::hue(0x3b82f6, 0x3b82f6, true),
+            None,
+            Vec::new(),
             tk,
         ));
     }
@@ -1554,11 +1689,42 @@ fn render_chips(chips: &RefChips, stash: Option<&str>, tk: &Tokens) -> Vec<AnyEl
         out.push(chip(
             format!("graph-ref-tag-{tag}"),
             tag.clone(),
-            tk.c(|t| t.caution.mix_transparent(20.0)),
-            fg,
-            tk.c(|t| t.caution),
+            ChipStyle::hue(0xf59e0b, 0xd97706, false),
+            None,
+            Vec::new(),
             tk,
         ));
+    }
+    out
+}
+
+/// The "Show all references" list (`GitGraphCommitMenu.svelte`, kind
+/// `references`): every ref on the row, each naming what it is.
+fn reference_labels(chips: &RefChips, stash: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(s) = stash {
+        out.push(format!("Stash: {s}"));
+    }
+    for head in &chips.heads {
+        let remotes = if head.remotes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ({})",
+                head.remotes
+                    .iter()
+                    .map(|r| format!("{r}/{}", head.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        out.push(format!("Branch: {}{remotes}", head.name));
+    }
+    for remote in &chips.remotes {
+        out.push(format!("Remote: {}", remote.name));
+    }
+    for tag in &chips.tags {
+        out.push(format!("Tag: {tag}"));
     }
     out
 }

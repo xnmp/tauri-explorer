@@ -699,17 +699,70 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
+/// How `Intl.DateTimeFormat(undefined, { year, month: "short", day })`
+/// orders a date in the system locale: "Nov 17, 2026" in US English (and
+/// the C locale, which browsers read as en-US), "17 Nov 2026" in the
+/// day-first English locales (en-AU, en-GB, ...), where CLDR also spells
+/// September "Sept".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateStyle {
+    MonthFirst,
+    DayFirst,
+}
+
+impl DateStyle {
+    /// The style of POSIX locale `name` (`en_AU.UTF-8`, `en-US`, `C`).
+    /// Month-first for US English, the C/POSIX locale and an unset one;
+    /// day-first otherwise (the date order every other locale uses for a
+    /// short month; their month names are not localised here).
+    pub fn of_locale(name: &str) -> DateStyle {
+        let tag = name
+            .split(['.', '@'])
+            .next()
+            .unwrap_or("")
+            .replace('-', "_")
+            .to_ascii_lowercase();
+        match tag.as_str() {
+            "" | "c" | "posix" | "en" | "en_us" | "en_ph" | "en_um" | "en_as" | "en_gu"
+            | "en_pr" | "en_vi" => DateStyle::MonthFirst,
+            _ => DateStyle::DayFirst,
+        }
+    }
+
+    /// The process's locale (`LC_ALL`, `LC_TIME`, then `LANG`, as the
+    /// WebView's engine reads it on Linux).
+    pub fn from_env() -> DateStyle {
+        let pick = ["LC_ALL", "LC_TIME", "LANG"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        DateStyle::of_locale(&pick)
+    }
+}
+
 /// `formatGraphDate`: commits from the same day read as an age ("5m",
-/// #389, #458); older ones as "Dec 5, 2026". Days are UTC days here (the
-/// crate has no time-zone database).
-pub fn format_graph_date(unix_seconds: i64, now_ms: i64) -> String {
+/// #389, #458); older ones as the locale's short date, "Dec 5, 2026" or
+/// "5 Dec 2026". Days are UTC days here (the crate has no time-zone
+/// database).
+pub fn format_graph_date(unix_seconds: i64, now_ms: i64, style: DateStyle) -> String {
     let day = unix_seconds.div_euclid(86_400);
     let today = now_ms.div_euclid(1000).div_euclid(86_400);
     if day == today {
         return compact_relative_time(now_ms - unix_seconds * 1000);
     }
     let (y, m, d) = civil_from_days(day);
-    format!("{} {d}, {y}", MONTHS[(m - 1) as usize])
+    match style {
+        DateStyle::MonthFirst => format!("{} {d}, {y}", MONTHS[(m - 1) as usize]),
+        DateStyle::DayFirst => {
+            let month = if m == 9 {
+                "Sept"
+            } else {
+                MONTHS[(m - 1) as usize]
+            };
+            format!("{d} {month} {y}")
+        }
+    }
 }
 
 // ── Palette targets (#520, #1236) ───────────────────────────────────────────
@@ -1245,13 +1298,37 @@ mod tests {
     #[test]
     fn dates_are_relative_today_and_calendar_dates_before() {
         let now_ms = 1_764_936_000_000; // 2025-12-05 12:00 UTC
-        assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms), "5m");
+        let us = DateStyle::MonthFirst;
+        assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms, us), "5m");
         assert_eq!(
-            format_graph_date(1_764_936_000 - 86_400, now_ms),
+            format_graph_date(1_764_936_000 - 86_400, now_ms, us),
             "Dec 4, 2025"
         );
-        assert_eq!(format_graph_date(0, now_ms), "Jan 1, 1970");
-        assert_eq!(format_graph_date(951_782_400, now_ms), "Feb 29, 2000");
+        assert_eq!(format_graph_date(0, now_ms, us), "Jan 1, 1970");
+        assert_eq!(format_graph_date(951_782_400, now_ms, us), "Feb 29, 2000");
+    }
+
+    /// The parity report: the WebView under en_AU wrote "17 Nov 2026"
+    /// where GPUI wrote "Nov 17, 2026" (`Intl.DateTimeFormat(undefined)`
+    /// follows the system locale).
+    #[test]
+    fn dates_follow_the_locales_order() {
+        let now_ms = 1_764_936_000_000;
+        let au = DateStyle::of_locale("en_AU.UTF-8");
+        assert_eq!(au, DateStyle::DayFirst);
+        assert_eq!(format_graph_date(1_763_337_600, now_ms, au), "17 Nov 2025");
+        assert_eq!(format_graph_date(1_757_000_000, now_ms, au), "4 Sept 2025");
+        assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms, au), "5m");
+        for us in ["en_US.UTF-8", "en-US", "C", "POSIX", "C.UTF-8", ""] {
+            assert_eq!(DateStyle::of_locale(us), DateStyle::MonthFirst, "{us:?}");
+        }
+        for day_first in ["en_GB.UTF-8", "de_DE.UTF-8", "fr_FR@euro", "en-AU"] {
+            assert_eq!(
+                DateStyle::of_locale(day_first),
+                DateStyle::DayFirst,
+                "{day_first:?}"
+            );
+        }
     }
 
     #[test]

@@ -340,7 +340,15 @@ fn picker_selected(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
     })
 }
 
-const DATE: &str = "Nov 14, 2023";
+/// The fixture commits' date cell, in the locale's order ("Nov 14, 2023"
+/// or "14 Nov 2023").
+fn date() -> String {
+    explorer_gpui::domain::git_graph::format_graph_date(
+        T0,
+        explorer_gpui::ui::app_state::AppState::now_ms(),
+        explorer_gpui::domain::git_graph::DateStyle::from_env(),
+    )
+}
 
 // Row menu indices (separators count). A row with an inactive branch head:
 const M_CREATE_BRANCH: usize = 0;
@@ -397,10 +405,16 @@ fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext)
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.feature)),
-        ["feature", "feature work", DATE]
+        ["feature", "feature work", date().as_str()]
     );
-    assert_eq!(texts_in(cx, &fx, &row(&o.second)), ["main", "second", DATE]);
-    assert_eq!(texts_in(cx, &fx, &row(&o.init)), ["v1", "init", DATE]);
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.second)),
+        ["main", "second", date().as_str()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.init)),
+        ["v1", "init", date().as_str()]
+    );
     assert!(exists(cx, &fx, "graph-ref-branch-main"));
     assert!(exists(cx, &fx, "graph-ref-tag-v1"));
     assert!(!exists(cx, &fx, "graph-detached"), "HEAD is on a branch");
@@ -409,6 +423,89 @@ fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext)
         !exists(cx, &fx, "git-graph"),
         "toggled back to the file list"
     );
+}
+
+/// The parity report's graph findings, against `GitGraphHeader.svelte`
+/// and `GitGraphCommitRow.svelte`: no "Git Graph — repo" title row and no
+/// Filter text button (the branch filter is an icon in the header's lanes
+/// column), one 26px header; ref chips outlined on a 15% tint rather than
+/// filled; and a "···" references button on every row that has refs.
+#[gpui_kit::test]
+fn the_graph_header_chips_and_reference_menu_follow_the_webview(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let all_texts = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert!(
+        !all_texts
+            .iter()
+            .any(|t| t.starts_with("Git Graph") || t.starts_with("Filter")),
+        "no title row or Filter button: {all_texts:?}"
+    );
+    let header = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-header").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("header");
+    assert!(
+        (header.size.height - gpui_kit::px(26.)).abs() < gpui_kit::px(0.5),
+        "{header:?}"
+    );
+    let toggle = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-filter-toggle").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("the branch filter icon");
+    let message = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-header-message").map(|e| e.bounds())
+        })
+        .unwrap()
+        .unwrap();
+    assert!(
+        toggle.right() <= message.left(),
+        "in the lanes column: {toggle:?}"
+    );
+    // Outlined chips: the inside is the branch hue at 15%, not opaque.
+    let chip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-ref-branch-main").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("main chip");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let centre = gpui_kit::point(f32::from(chip.center().x), f32::from(chip.center().y));
+    let fill = quads
+        .iter()
+        .rev()
+        .filter_map(|q| common::paint::paint_at(q, scale, centre))
+        .find_map(|p| match p {
+            common::paint::Paint::Solid(c) => Some(c),
+            _ => None,
+        })
+        .expect("a chip fill");
+    assert!(fill.a > 0.1 && fill.a < 0.3, "a 15% tint: {fill:?}");
+    // The references button: on the rows with refs, not on plain ones.
+    assert!(
+        exists(cx, &fx, &format!("graph-refs-{}", o.second)),
+        "main's row"
+    );
+    assert!(
+        exists(cx, &fx, &format!("graph-refs-{}", o.init)),
+        "v1's row"
+    );
+    // Clicking it opens the row's menu: its references, then its commit
+    // actions (the context menu's own, ending in Copy Commit Subject).
+    assert!(!exists(cx, &fx, "popup-menu"));
+    click(cx, &fx, &format!("graph-refs-button-{}", o.init));
+    assert!(exists(cx, &fx, "popup-menu"), "the references menu opened");
 }
 
 #[gpui_kit::test]
@@ -554,7 +651,7 @@ fn a_detached_head_is_flagged(cx: &mut TestAppContext) {
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.init)),
-        ["HEAD", "v1", "init", DATE],
+        ["HEAD", "v1", "init", date().as_str()],
         "the HEAD chip sits on the checked-out commit"
     );
 }
@@ -646,10 +743,13 @@ fn an_external_commit_refreshes_the_open_graph(cx: &mut TestAppContext) {
     let third = commit(&fx.root, "c.txt", "c\n", "third", T0 + 300);
     repo_changed(cx, &fx);
     assert_eq!(row_oids(cx, &fx)[0], third);
-    assert_eq!(texts_in(cx, &fx, &row(&third)), ["main", "third", DATE]);
+    assert_eq!(
+        texts_in(cx, &fx, &row(&third)),
+        ["main", "third", date().as_str()]
+    );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.second)),
-        ["second", DATE],
+        ["second", date().as_str()],
         "main's chip moved"
     );
 }
@@ -937,11 +1037,11 @@ fn f5_fetches_every_remote_then_reloads(cx: &mut TestAppContext) {
     assert_eq!(rev(&fx.root, "origin/main"), upstream);
     assert_eq!(
         texts_in(cx, &fx, &row(&upstream)),
-        ["origin/main", "upstream", DATE]
+        ["origin/main", "upstream", date().as_str()]
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&rx)),
-        ["origin/remote-x", "remote x", DATE]
+        ["origin/remote-x", "remote x", date().as_str()]
     );
     assert_eq!(head_branch(&fx.root), "main", "fetch does not move HEAD");
     assert_eq!(rev(&fx.root, "main"), o.second, "fetch does not merge");
@@ -965,9 +1065,10 @@ fn a_remote_only_branch_checks_out_as_a_tracking_branch(cx: &mut TestAppContext)
         .trim(),
         "origin/remote-x"
     );
+    // `.ref-remote-sub`: the remote as a pill inside the branch chip.
     assert_eq!(
-        texts_in(cx, &fx, &row(&rx))[0],
-        "remote-x \u{2191}origin",
+        texts_in(cx, &fx, &row(&rx))[..2],
+        ["remote-x", "origin"],
         "the local branch folds its remote twin"
     );
 }

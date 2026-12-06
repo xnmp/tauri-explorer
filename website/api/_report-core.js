@@ -11,7 +11,7 @@ const IP_LIMITS = [
   { scope: "hour", limit: 10, windowMs: 60 * 60_000 },
 ];
 const DAILY_LIMIT = { scope: "day", limit: 100, windowMs: 24 * 60 * 60_000 };
-/** Limits shared with the app's native boundary (`src-tauri/src/user_report.rs`).
+/** Limits shared with the app's native boundary (`src-tauri/crates/explorer-platform/src/user_report.rs`).
  * Both sides assert them against `tests/contract/fixtures/report_relay.json`. */
 export const REPORT_LIMITS = Object.freeze({
   maxAttachments: 3,

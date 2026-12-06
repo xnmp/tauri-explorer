@@ -6,7 +6,7 @@
 //! blocking `ureq`, so it runs under `spawn_blocking`.
 
 use crate::error::AppError;
-use crate::plugin_job;
+use crate::plugin_job::{self, CommitTraced};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 

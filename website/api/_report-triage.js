@@ -2,7 +2,7 @@
 // derived from what the app itself appended to the report body.
 //
 // The body is `description [+ contact]` followed by the app's environment
-// block (`---` rule, then `- Label: value` lines; src-tauri/src/user_report.rs,
+// block (`---` rule, then `- Label: value` lines; src-tauri/crates/explorer-platform/src/user_report.rs,
 // environment.rs) and zero or more reporter-approved `<details>` diagnostic
 // sections. The reporter's description precedes all of that, so only an
 // environment block that is followed by nothing but app-shaped diagnostic

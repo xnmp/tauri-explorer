@@ -1189,8 +1189,9 @@ fn quick_open_downvotes_drop_a_result_from_the_recent_list(cx: &mut TestAppConte
     assert!(
         !recent.contains(&readme) && !recent.contains(&alpha),
         "{recent:?}"
-    ); // With a typed query the row is re-ranked, not hidden
-       // (`session.rerank()`).
+    );
+    // With a typed query the row is re-ranked, not hidden
+    // (`session.rerank()`).
     type_text(cx, &fx, "zeta");
     assert!(quick_open_labels(cx, &fx).contains(&"zeta.md".into()));
     keys(cx, &fx, "ctrl-delete");

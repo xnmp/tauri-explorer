@@ -464,7 +464,11 @@ impl Picker {
         } else {
             // A typed query re-ranks with the lowered frecency
             // (`session.rerank()`): the row moves down, it is not hidden.
+            // The highlight keeps its row index (`clampSelection`), so the
+            // next Ctrl+Delete acts on the row that moved up.
+            let index = self.selected;
             self.publish(&query, cx);
+            self.selected = ranking::clamp_selection(index, self.items.len());
         }
         cx.notify();
     }

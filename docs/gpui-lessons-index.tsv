@@ -187,7 +187,7 @@ L:1733-macos-vibrancy-material	lesson	macOS vibrancy: material, every window, an
 L:1734-island-overlay-position	lesson	Fixed overlays inside islands (#1734)	backdrop-filter makes containing block for fixed descendants	context menu,offset,island,fixed	N/A-WEBVIEW	-	-	themes-zoom
 L:1734-tab-owns-window	lesson	Floating Islands: the active tab owns the window (#1734)	SVG tab seam over island surfaces	tab,seam,island,surface	N/A-WEBVIEW	-	-	tabs-panes
 L:1734-tab-seam-inline-svg	lesson	Tab seam marks: inline SVG updated in place (#1734)	rAF-updated inline SVG avoids WKWebView url() blink	tab,blink,WKWebView,svg	N/A-WEBVIEW	-	-	tabs-panes
-L:1734-tab-slide-fillets	lesson	Tab slides: flex-basis, seed, fillets and bleed (#1734, #1708)	CSS registered property drives tab slide width	tab,slide,animation,flex	N/A-WEBVIEW	-	-	tabs-panes
+L:1734-tab-slide-fillets	lesson	Tab slides: flex-basis, seed, fillets and bleed (#1734, #1708)	CSS registered property drives tab slide width	tab,slide,animation,flex	RULE	HONOURED-TESTED	-	tabs-panes
 L:1746-rename-word-punctuation	lesson	#1746 Rename word movement stopped only at a few separators	word boundary = non-letter/digit/mark, Unicode-aware	rename,ctrl+arrow,word,punctuation	RULE	UNCLEAR	-	file-ops
 L:1749-tab-drag-polish	lesson	#1749 — tab drag polish, tab context menu, close activation	closing active tab activates right neighbour, else left	close tab,activation,neighbour	RULE	HONOURED-TESTED	-	tabs-panes
 L:1752-windows-wallpaper-lint	lesson	Windows native smoke failed in Rust lint	dead-code clippy on cfg-gated fn on Windows	clippy,dead_code,windows,CI	N/A-INFRA	-	-	other
@@ -238,6 +238,7 @@ L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscre
 L:2011-webkit-narrow-window-containment	lesson	#2011 — Preview containment asserted a pane floor #2005 removed	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 L:2020-webkitgtk-254-file-drag	lesson	#2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
 L:2022-gpui-fullscreen-preview-occlusion	lesson	GPUI fullscreen preview: the overlay must occlude the list (#2022)	deferred overlay without occlude() let presses reach the list below	fullscreen,overlay,click through,selection,occlude	RULE	HONOURED-TESTED	-	preview
+L:2022-gpui-tab-fillets	lesson	GPUI tab fillets: a hole must be transparent, and the scroller clips (#2022)	opaque strip-coloured circle faked the foot's hole; scroller box ended at the last tab	tab,fillet,hover,pill,black square,clip,bleed	RULE	HONOURED-TESTED	-	tabs-panes
 L:2022-gpui-paste-replace-safety	lesson	GPUI paste/replace: re-validate at execute time (#2022)	Replace plan stale; identity compare, target contains source	replace,data loss,symlink,case,overwrite	RULE	HONOURED-TESTED	-	file-ops
 L:29-drop-policy-differential	lesson	#29: differential drop policy and gesture identity	drop policy matrix source/target/modifier/transport	drop,modifier,copy move,cross-window	RULE	UNCLEAR	-	dnd
 L:29-pane-dialog-lifetimes	lesson	TraceExplorer #29: pane dialog lifetime and input ownership	dialog scope/focus restore to active owner	dialog,focus,keyboard blocked,restore	RULE	HONOURED-UNTESTED	-	keyboard-focus
@@ -600,7 +601,7 @@ A:188	archive	2026-07-10 fix/website-downloads-preview-tour (#230): dead downloa
 A:189	archive	2026-07-10 fix/shortcut-menu-badges (#240): white kbd badges on dark themes	Undefined CSS var falls back to light colour	kbd,badge,white,dark theme	N/A-WEBVIEW	-	-	themes-zoom
 A:190	archive	2026-07-10 fix/address-bar-flash (#233): raw path flashes before the home icon	Per-component async home fetch causes first-paint flash	address bar,flash,home icon,mount	N/A-WEBVIEW	-	-	breadcrumbs-address
 A:191	archive	2026-07-10 fix/command-palette-lag (#234): palette felt ~150ms slow to open	Entrance fade animation read as input lag	palette,lag,animation,slow open	RULE	HONOURED-UNTESTED	-	palette-commands
-A:192	archive	2026-07-10 fix/tab-hover-fillet (#235): hover highlight fought the active tab's fillet	CSS inset pill hover on tab strip	tab,hover,fillet,notch	N/A-WEBVIEW	-	-	tabs-panes
+A:192	archive	2026-07-10 fix/tab-hover-fillet (#235): hover highlight fought the active tab's fillet	CSS inset pill hover on tab strip	tab,hover,fillet,notch	RULE	HONOURED-TESTED	-	tabs-panes
 A:193	archive	2026-07-10 fix/tab-strip-blend (#238): tab strip shade differed from the tabless bar	Nested semi-transparent backgrounds, undefined CSS var	tab strip,shade,transparent	N/A-WEBVIEW	-	-	tabs-panes
 A:194	archive	2026-07-10 fix/fullscreen-preview-pan-zoom-center (#236): fullscreen image off-center; no pan/zoom	100vw overflow under CSS zoom; Svelte batching	fullscreen,off-center,zoom,pan	N/A-WEBVIEW	-	-	preview
 A:195	archive	2026-07-10 fix/marquee-zoom-offset (#241): marquee drifted at zoom AGAIN	Partial migration of zoom converters; Chromium-only tests	marquee,zoom,drift,webkit	N/A-WEBVIEW	-	-	marquee
@@ -1012,7 +1013,7 @@ C:57d91c031	commit	fix: directional pane split defaults move to Cmd/Super+Alt+P/
 C:44f4140c9	commit	fix: Alt+M T opens the integrated terminal panel when the option is enabled (#237)	command wiring	terminal,Alt+M T	RULE	FEATURE-NOT-PORTED	-	terminal
 C:4b087d270	commit	fix: fullscreen preview centers under UI zoom, adds drag-pan and cursor-anchored wheel zoom (#236)	preview pan/zoom	preview,fullscreen,pan,zoom	RULE	HONOURED-TESTED	-	preview
 C:61b66e823	commit	fix: tab strip blends seamlessly with the titlebar; unfocused tabs get a visible fill (#238)	CSS styling	tab strip,titlebar,fill	N/A-WEBVIEW	-	-	window-chrome
-C:539feaf1d	commit	fix: unfocused tab hover is an inset pill that respects the active tab's fillet (#235)	CSS hover	tab,hover,fillet	N/A-WEBVIEW	-	-	window-chrome
+C:539feaf1d	commit	fix: unfocused tab hover is an inset pill that respects the active tab's fillet (#235)	CSS hover	tab,hover,fillet	RULE	HONOURED-TESTED	-	window-chrome
 C:dfb6aeb0a	commit	fix: remove entrance fades from palette-style surfaces — legible in ~27ms instead of ~150ms (#234)	CSS animation latency	palette,fade,latency	N/A-WEBVIEW	-	-	palette-commands
 C:96d21afcd	commit	fix: cache home directory app-wide so address bar renders its final form on first paint (#233)	IPC home dir cache	address bar,flash,home	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:75216e104	commit	fix: shortcut cheatsheet badges use theme tokens instead of undefined vars (#240)	CSS variables	cheatsheet,badge,theme	N/A-WEBVIEW	-	-	themes-zoom

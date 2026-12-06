@@ -16,13 +16,14 @@ use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::{NavigateTo, WorkspaceView};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, SharedString, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Quad, ScaledPixels,
+    ScrollDelta, ScrollEvent, SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -358,6 +359,362 @@ fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(cx: &mut
         find(cx, &fx, ("tab-fillet-left", inactive)).is_none(),
         "only the active tab has feet"
     );
+}
+
+// ── Painted strip chrome ───────────────────────────────────────────────────
+//
+// These read the quads of the last frame and resolve which one is on top at
+// a point, so they test what is painted rather than which elements exist.
+
+/// The strip's colours in the active theme (`window-tab-bar.css`).
+#[derive(Debug, Clone, Copy)]
+struct StripColours {
+    /// `--tab-surface`: the active tab, its feet and the pane.
+    pane: Hsla,
+    /// The title bar's shade behind the tabs.
+    strip: Hsla,
+    /// `--control-fill-secondary`: the inactive tab's hover pill.
+    pill: Hsla,
+    /// `--surface-stroke`: the feet's ring.
+    stroke: Hsla,
+}
+
+fn strip_colours(cx: &mut TestAppContext) -> StripColours {
+    cx.read(|cx| {
+        let tk = Tokens::get(cx);
+        StripColours {
+            pane: tk.c(|t| t.card.over(t.background)),
+            strip: tk.c(|t| t.tab_strip_shade()),
+            pill: tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade())),
+            stroke: tk.c(|t| t.surface_stroke.over(t.tab_strip_shade())),
+        }
+    })
+}
+
+fn set_theme(cx: &mut TestAppContext, fx: &Fixture, theme: &str) -> StripColours {
+    let theme = theme.to_string();
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme));
+    settle(cx, fx);
+    strip_colours(cx)
+}
+
+/// What one quad paints at a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Paint {
+    Solid(Hsla),
+    Gradient,
+}
+
+fn same(a: Hsla, b: Hsla) -> bool {
+    let (a, b) = (a.to_rgb(), b.to_rgb());
+    (a.r - b.r).abs() < 0.01
+        && (a.g - b.g).abs() < 0.01
+        && (a.b - b.b).abs() < 0.01
+        && (a.a - b.a).abs() < 0.01
+}
+
+/// The last frame's quads in paint order, in window pixels.
+fn painted_quads(cx: &mut TestAppContext, fx: &Fixture) -> (Vec<Quad>, f32) {
+    cx.update_window(fx.handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+        .unwrap()
+}
+
+/// What `q` paints at `p` (window pixels): its border inside the border
+/// band, else its background, within its rounded outline and content mask.
+/// A model of GPUI's quad shader without its half-pixel antialiasing, so
+/// sample points should keep a pixel from any edge.
+fn paint_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Paint> {
+    let f = |b: Bounds<ScaledPixels>| {
+        Bounds::new(
+            point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+            size(b.size.width.0 / scale, b.size.height.0 / scale),
+        )
+    };
+    let (b, mask) = (f(q.bounds), f(q.content_mask.bounds));
+    if !mask.contains(&p) || !b.contains(&p) {
+        return None;
+    }
+    let half = point(b.size.width / 2., b.size.height / 2.);
+    let c = point(p.x - (b.origin.x + half.x), p.y - (b.origin.y + half.y));
+    let (left, top) = (c.x < 0., c.y < 0.);
+    let r = match (left, top) {
+        (true, true) => q.corner_radii.top_left,
+        (false, true) => q.corner_radii.top_right,
+        (true, false) => q.corner_radii.bottom_left,
+        (false, false) => q.corner_radii.bottom_right,
+    }
+    .0 / scale;
+    let r = r.min(half.x).min(half.y);
+    let w = &q.border_widths;
+    let border = point(
+        if left { w.left.0 } else { w.right.0 } / scale,
+        if top { w.top.0 } else { w.bottom.0 } / scale,
+    );
+    // Mirrored into the bottom-right quadrant: both components <= 0 inside.
+    let to_corner = point(c.x.abs() - half.x, c.y.abs() - half.y);
+    let to_centre = point(to_corner.x + r, to_corner.y + r);
+    let rounded = to_centre.x > 0. && to_centre.y > 0.;
+    let outer = if rounded {
+        (to_centre.x.powi(2) + to_centre.y.powi(2)).sqrt() - r
+    } else {
+        to_corner.x.max(to_corner.y)
+    };
+    if outer > 0. {
+        return None;
+    }
+    let in_border = if rounded {
+        let inner_r = (r - border.x.max(border.y)).max(0.);
+        let inner_centre = point(to_centre.x, to_centre.y);
+        to_corner.x + border.x > 0.
+            || to_corner.y + border.y > 0.
+            || (inner_centre.x.powi(2) + inner_centre.y.powi(2)).sqrt() > inner_r
+    } else {
+        to_corner.x + border.x > 0. || to_corner.y + border.y > 0.
+    };
+    if in_border && !q.border_color.is_transparent() {
+        return Some(Paint::Solid(q.border_color));
+    }
+    if q.background.is_transparent() {
+        return None;
+    }
+    Some(match q.background.as_solid() {
+        Some(c) => Paint::Solid(c),
+        None => Paint::Gradient,
+    })
+}
+
+/// The topmost quad paint at `p`.
+fn top_paint(quads: &[Quad], scale: f32, p: Point<f32>) -> Option<Paint> {
+    quads.iter().rev().find_map(|q| paint_at(q, scale, p))
+}
+
+fn f32_bounds(b: Bounds<Pixels>) -> Bounds<f32> {
+    Bounds::new(
+        point(f32::from(b.origin.x), f32::from(b.origin.y)),
+        size(f32::from(b.size.width), f32::from(b.size.height)),
+    )
+}
+
+/// Samples every whole pixel centre inside `b`.
+fn pixels(b: Bounds<f32>) -> impl Iterator<Item = Point<f32>> {
+    let (x0, y0) = (b.left().ceil() as i32, b.top().ceil() as i32);
+    let (x1, y1) = (b.right().floor() as i32, b.bottom().floor() as i32);
+    (y0..y1).flat_map(move |y| (x0..x1).map(move |x| point(x as f32 + 0.5, y as f32 + 0.5)))
+}
+
+/// The active tab's feet stand whole, in the pane's fill, with the ring
+/// and the concave cut-out showing the strip: checked at the foot's inner
+/// bottom corner (the flare), on the ring and inside the circle.
+fn assert_feet(cx: &mut TestAppContext, fx: &Fixture, case: &str) {
+    let colours = strip_colours(cx);
+    let active = active_index(cx, fx);
+    let t = tab(cx, fx, active);
+    let (quads, scale) = painted_quads(cx, fx);
+    for left in [true, false] {
+        let id = if left {
+            "tab-fillet-left"
+        } else {
+            "tab-fillet-right"
+        };
+        let foot = find(cx, fx, (id, active))
+            .unwrap_or_else(|| panic!("{case}: no {id} on active tab {active}"));
+        assert_eq!(foot.size, size(px(14.), px(14.)), "{case}: {id} {foot:?}");
+        assert_eq!(foot.bottom(), t.bottom(), "{case}: {id} on the floor");
+        if left {
+            assert_eq!(
+                foot.right(),
+                t.left(),
+                "{case}: flaring out of the left edge"
+            );
+        } else {
+            assert_eq!(
+                foot.left(),
+                t.right(),
+                "{case}: flaring out of the right edge"
+            );
+        }
+        let foot = f32_bounds(foot);
+        // The circle is centred on the foot's outer top corner.
+        let centre = if left {
+            point(foot.left(), foot.top())
+        } else {
+            point(foot.right(), foot.top())
+        };
+        let toward_tab = if left { 1. } else { -1. };
+        let at = |dx: f32, dy: f32| point(centre.x + dx * toward_tab, centre.y + dy);
+        let flare = at(13.5, 13.5);
+        let ring = at(14.5 / 2f32.sqrt(), 14.5 / 2f32.sqrt());
+        let hole = at(4.5, 4.5);
+        let paint = |p| top_paint(&quads, scale, p);
+        assert!(
+            matches!(paint(flare), Some(Paint::Solid(c)) if same(c, colours.pane)),
+            "{case}: {id}'s flare paints the pane {:?} at {flare:?}, got {:?}",
+            colours.pane,
+            paint(flare)
+        );
+        assert!(
+            matches!(paint(ring), Some(Paint::Solid(c)) if same(c, colours.stroke)),
+            "{case}: {id}'s ring is the stroke {:?} at {ring:?}, got {:?}",
+            colours.stroke,
+            paint(ring)
+        );
+        assert!(
+            matches!(paint(hole), Some(Paint::Solid(c)) if same(c, colours.strip)),
+            "{case}: {id}'s circle shows the strip {:?} at {hole:?}, got {:?}",
+            colours.strip,
+            paint(hole)
+        );
+    }
+}
+
+/// Every active tab stands on both feet whatever its place: alone, last,
+/// first, between two tabs, and at either end of an overflowing strip, in
+/// light and dark themes. The last tab's right foot used to be clipped by
+/// the scroller, which ended at the tab's own edge while the strip fit.
+#[gpui_kit::test]
+fn every_active_tab_stands_on_both_feet(cx: &mut TestAppContext) {
+    for theme in ["dark", "light"] {
+        let fx = fixture(cx, 1000.);
+        set_theme(cx, &fx, theme);
+        assert_feet(cx, &fx, &format!("{theme}: the only tab"));
+        open_tabs(cx, &fx, 2);
+        assert_feet(cx, &fx, &format!("{theme}: the last of two"));
+        cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert_eq!(active_index(cx, &fx), 0);
+        assert_feet(cx, &fx, &format!("{theme}: the first of two"));
+        run(cx, &fx, CommandId::NewTab);
+        assert_eq!(tab_ids(cx, &fx).len(), 3);
+        cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert_eq!(active_index(cx, &fx), 1);
+        assert_feet(cx, &fx, &format!("{theme}: between two"));
+
+        let fx = fixture(cx, 680.);
+        set_theme(cx, &fx, theme);
+        open_tabs(cx, &fx, 30);
+        assert_eq!(active_index(cx, &fx), 29);
+        assert_feet(
+            cx,
+            &fx,
+            &format!("{theme}: the end of an overflowing strip"),
+        );
+        keys(cx, &fx, "ctrl-tab");
+        assert_eq!(active_index(cx, &fx), 0);
+        assert_feet(
+            cx,
+            &fx,
+            &format!("{theme}: the start of an overflowing strip"),
+        );
+    }
+}
+
+/// `.tab:hover:not(.active)::before`: hovering an inactive tab shows only
+/// its inset pill, kept 10px clear of the active tab's foot beside it;
+/// nothing else paints over the pill, and nothing dark lands in the tab's
+/// bottom corners. The active tab's feet used to paint their cut-out in
+/// the strip's shade, a dark square over the neighbour's pill.
+#[gpui_kit::test]
+fn hovering_an_inactive_tab_shows_only_its_pill(cx: &mut TestAppContext) {
+    for theme in ["dark", "light"] {
+        let fx = fixture(cx, 1200.);
+        let colours = set_theme(cx, &fx, theme);
+        open_tabs(cx, &fx, 4);
+        cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert_eq!(active_index(cx, &fx), 1);
+        // Before the active tab, after it, and one apart from it.
+        for (hovered, side) in [(0usize, "before"), (2, "after"), (3, "apart")] {
+            let case = format!("{theme}: tab {hovered} ({side} the active tab)");
+            cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", hovered), cx))
+                .unwrap();
+            settle(cx, &fx);
+            let t = f32_bounds(tab(cx, &fx, hovered));
+            let (quads, scale) = painted_quads(cx, &fx);
+            let pills: Vec<&Quad> = quads
+                .iter()
+                .filter(|q| {
+                    q.background
+                        .as_solid()
+                        .is_some_and(|c| same(c, colours.pill))
+                })
+                .filter(|q| {
+                    let b = q.bounds;
+                    let mid = point(
+                        (b.origin.x.0 + b.size.width.0 / 2.) / scale,
+                        (b.origin.y.0 + b.size.height.0 / 2.) / scale,
+                    );
+                    t.contains(&mid)
+                })
+                .collect();
+            let pill = pills
+                .first()
+                .unwrap_or_else(|| panic!("{case}: no hover pill painted"));
+            let pb = Bounds::new(
+                point(
+                    pill.bounds.origin.x.0 / scale,
+                    pill.bounds.origin.y.0 / scale,
+                ),
+                size(
+                    pill.bounds.size.width.0 / scale,
+                    pill.bounds.size.height.0 / scale,
+                ),
+            );
+            // Inset 4/2/3/2px from the tab's outer box; 10px on the side
+            // that meets the active tab's foot.
+            let (inset_left, inset_right) = match side {
+                "before" => (2., 10.),
+                "after" => (10., 2.),
+                _ => (2., 2.),
+            };
+            let expected = Bounds::from_corners(
+                point(t.left() + inset_left, t.top() + 4.),
+                point(t.right() - inset_right, t.bottom() - 3.),
+            );
+            let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+            assert!(
+                near(pb.left(), expected.left())
+                    && near(pb.right(), expected.right())
+                    && near(pb.top(), expected.top())
+                    && near(pb.bottom(), expected.bottom()),
+                "{case}: pill {pb:?}, expected {expected:?} in tab {t:?}"
+            );
+            // Inside the pill only the pill paints (the title's fade is a
+            // gradient into it; the icon and text are sprites).
+            // GPUI paints a rounded quad as an interior and edge strips,
+            // each masked to its part.
+            for p in pixels(pb) {
+                if pills.iter().all(|q| paint_at(q, scale, p).is_none()) {
+                    continue; // outside its rounded corners
+                }
+                match top_paint(&quads, scale, p) {
+                    Some(Paint::Solid(c)) if same(c, colours.pill) => {}
+                    Some(Paint::Gradient) => {}
+                    other => panic!(
+                        "{case}: {other:?} paints over the pill {:?} at {p:?}",
+                        colours.pill
+                    ),
+                }
+            }
+            // The tab's bottom corners show the strip, the pill, or the
+            // active tab's foot (its fill and ring): never another colour.
+            let allowed = [colours.strip, colours.pill, colours.pane, colours.stroke];
+            for corner in [
+                Bounds::new(point(t.left(), t.bottom() - 14.), size(14., 14.)),
+                Bounds::new(point(t.right() - 14., t.bottom() - 14.), size(14., 14.)),
+            ] {
+                for p in pixels(corner) {
+                    match top_paint(&quads, scale, p) {
+                        Some(Paint::Solid(c)) if allowed.iter().any(|a| same(c, *a)) => {}
+                        other => panic!("{case}: {other:?} in a bottom corner at {p:?}"),
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `tauri-tabs-overflow.png`: eighteen tabs in a 1900px window, with the

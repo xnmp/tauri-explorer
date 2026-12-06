@@ -111,6 +111,19 @@ impl Geometry {
         (self.content() - self.view).max(0.)
     }
 
+    /// How far the scroller overhangs the buttons after it, unseen by the
+    /// layout. A scroller clips at its own box, and while the strip fits
+    /// that box ends at the last tab's edge, where the active tab's right
+    /// foot and ring hang outside it (#1734's bleed). Overflowing, the
+    /// scroll extent's `trail` holds them instead.
+    fn overhang(&self) -> f32 {
+        if self.layout.overflowing {
+            0.
+        } else {
+            TAB_BLEED
+        }
+    }
+
     /// Room kept beside a revealed tab.
     fn reveal_room(&self) -> f32 {
         if self.layout.overflowing {
@@ -616,8 +629,11 @@ impl WorkspaceView {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(primary)
                         } else {
-                            // `.tab:hover::before`: a pill inset 4/2/3/2px,
-                            // so the active tab's foot beside it stays clear.
+                            // `.tab:hover::before`: a pill inset 4/2/3/2px
+                            // (the 2px top border included). Beside the
+                            // active tab it keeps 10px clear of that tab's
+                            // foot (`.tab.before-active`, `.after-active`).
+                            let inset = |beside: bool| tk.px(if beside { 10. } else { 2. });
                             d.border_color(transparent_black())
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tk.c(|t| t.text_secondary))
@@ -626,8 +642,8 @@ impl WorkspaceView {
                                     div()
                                         .absolute()
                                         .top(tk.px(2.))
-                                        .left(tk.px(2.))
-                                        .right(tk.px(2.))
+                                        .left(inset(i == active + 1))
+                                        .right(inset(i + 1 == active))
                                         .bottom(tk.px(3.))
                                         .rounded(tk.px(8.))
                                         .bg(pill)
@@ -722,14 +738,14 @@ impl WorkspaceView {
                     // Feet are hidden while any tab is dragged: the tabs
                     // shift apart then, and the right foot lives in the next.
                     .when(selected && dragged.is_none(), |d| {
-                        d.children(fillets(i, i + 1 == count, pane_fill, strip, tk))
+                        d.children(fillets(i, i + 1 == count, pane_fill, tk))
                     })
                     // The active tab's right foot lies over this tab: drawn
                     // here, after this tab's hover pill, it stays on top
                     // (`.tab-fillet { z-index: 3 }`).
                     .when(i == active + 1 && dragged.is_none(), |d| {
                         d.child(
-                            fillet_foot(active, false, pane_fill, strip, tk)
+                            fillet_foot(active, false, pane_fill, tk)
                                 .left(-px(1.))
                                 .test_support(),
                         )
@@ -802,7 +818,8 @@ impl WorkspaceView {
         let viewport = div()
             .relative()
             .flex_none()
-            .w(tk.px(g.view))
+            .w(tk.px(g.view + g.overhang()))
+            .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
                 div()
@@ -814,7 +831,7 @@ impl WorkspaceView {
                     .flex()
                     .items_end()
                     .pl(tk.px(LEAD))
-                    .pr(tk.px(g.trail))
+                    .pr(tk.px(g.trail + g.overhang()))
                     .gap(px(1.))
                     .children(tabs),
             )
@@ -1138,13 +1155,50 @@ fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElem
     title.child(overlay).into_any_element()
 }
 
-/// One concave foot of the active tab `i`: a `FILLET` square in the tab's
-/// fill, with a circle of the strip's shade (ringed by the hairline) centred
-/// on its outer top corner, so the tab's edge bends out to meet the pane.
-/// The caller places it beside the tab's bottom corner.
-fn fillet_foot(i: usize, left: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Stateful<Div> {
+/// One concave foot of the active tab `i`: a `FILLET` square beside the
+/// tab's bottom corner, filled with the tab's surface outside a circle of
+/// radius `FILLET` centred on its outer top corner, so the tab's edge bends
+/// out to meet the pane. The circle is a hole, as in the WebView's radial
+/// gradients: the strip, or a neighbour's hover pill, shows through it.
+/// A 1px ring (`FILLET`..`FILLET`+1) in the hairline colour lies on its
+/// edge. The caller places it.
+///
+/// GPUI has no masks, so the fill is the border of a quad centred on that
+/// corner: border `FILLET` + 1, outer radius 2 × `FILLET` + 1, which leaves
+/// an inner (transparent) radius of exactly `FILLET`. The quad is large
+/// enough that the foot lies in its single rounded quadrant.
+fn fillet_foot(i: usize, left: bool, fill: Hsla, tk: &Tokens) -> Stateful<Div> {
     let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
     let r = tk.px(FILLET);
+    let band = r + px(1.);
+    let outer = r + band;
+    let flare = div()
+        .absolute()
+        .top(-outer)
+        .size(outer * 2.)
+        .border_b(band)
+        .border_color(fill)
+        .map(|d| {
+            if left {
+                d.left(-outer).border_r(band).rounded_br(outer)
+            } else {
+                d.right(-outer).border_l(band).rounded_bl(outer)
+            }
+        });
+    let ring = div()
+        .absolute()
+        .top(-r - px(1.))
+        .size(r * 2. + px(2.))
+        .map(|d| {
+            if left {
+                d.left(-r - px(1.))
+            } else {
+                d.right(-r - px(1.))
+            }
+        })
+        .rounded_full()
+        .border_1()
+        .border_color(stroke);
     div()
         .id((
             if left {
@@ -1158,30 +1212,14 @@ fn fillet_foot(i: usize, left: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> St
         .bottom_0()
         .size(r)
         .overflow_hidden()
-        .bg(fill)
-        .child(
-            div()
-                .absolute()
-                .top(-r - px(1.))
-                .size(r * 2. + px(2.))
-                .map(|d| {
-                    if left {
-                        d.left(-r - px(1.))
-                    } else {
-                        d.right(-r - px(1.))
-                    }
-                })
-                .rounded_full()
-                .bg(strip)
-                .border_1()
-                .border_color(stroke),
-        )
+        .child(flare)
+        .child(ring)
 }
 
 /// The active tab's feet and side hairlines. Its left foot lies over the
 /// previous tab, which is drawn before it; its right foot over the next
 /// one, which draws it itself (see the tab), unless this is the last tab.
-fn fillets(i: usize, last: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
+fn fillets(i: usize, last: bool, fill: Hsla, tk: &Tokens) -> Vec<AnyElement> {
     let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
     let r = tk.px(FILLET);
     let side = |left: bool| {
@@ -1195,7 +1233,7 @@ fn fillets(i: usize, last: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<An
             .into_any_element()
     };
     let mut out = vec![
-        fillet_foot(i, true, fill, strip, tk)
+        fillet_foot(i, true, fill, tk)
             .left(-r)
             .test_support()
             .into_any_element(),
@@ -1204,7 +1242,7 @@ fn fillets(i: usize, last: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<An
     ];
     if last {
         out.push(
-            fillet_foot(i, false, fill, strip, tk)
+            fillet_foot(i, false, fill, tk)
                 .right(-r)
                 .test_support()
                 .into_any_element(),

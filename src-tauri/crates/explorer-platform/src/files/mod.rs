@@ -10,6 +10,7 @@ pub mod contained_removal;
 pub mod drives;
 pub mod entry_version;
 pub mod external_apps;
+pub mod image_resolution;
 // The Unix file-identity and handle-relative directory modules compile and
 // run their unit tests on macOS, but only Linux production paths call some of
 // them until a macOS adapter is connected (#772). Their dead-code allowance is

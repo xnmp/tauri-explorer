@@ -31,14 +31,20 @@ pub mod git_history;
 pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_scm;
+pub mod http_timeouts;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
 // with CMake); `native-codecs` is a default feature so only a host without a
 // C toolchain for the target (cross-checks) leaves them out.
 #[cfg(feature = "native-codecs")]
 pub mod image_crop;
 pub mod installed_plugins;
+// Video length probes reuse the thumbnail module's video detection and
+// ffmpeg resolution, so they share its feature gate.
+#[cfg(feature = "native-codecs")]
+pub mod media_duration;
 pub mod media_magic;
 pub mod native_deadline;
+pub mod open_history;
 pub mod os_recent;
 pub mod platform;
 pub mod plugin_job;
@@ -51,8 +57,10 @@ pub mod search;
 pub mod search_cache;
 pub mod service_state;
 pub mod task_registry;
+pub mod terminal;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
+pub mod update_check;
 pub mod wallpaper;
 #[cfg(windows)]
 pub mod windows_console;

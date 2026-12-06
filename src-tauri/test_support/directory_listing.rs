@@ -1,5 +1,6 @@
 use super::*;
 use crate::files::directory_wire::header_of;
+use std::fs;
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::tempdir;

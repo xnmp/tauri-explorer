@@ -2,7 +2,6 @@
 //! Issue: tauri-explorer-jag7, tauri-explorer-3b5s
 
 use serde::Serialize;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -36,26 +35,15 @@ pub(crate) fn invalidate_dir_cache_sync(path: &str) {
 }
 
 /// Returns true when the directory has no entries visible under the given
-/// `include_hidden` rule. Skips directories the caller can't read (returns
-/// false so a folder isn't optimistically hidden).
+/// `include_hidden` rule; see `explorer_platform::files::emptiness`. An
+/// undecodable path is not empty, so a folder isn't optimistically ghosted.
 #[tauri::command]
 pub async fn is_directory_empty(path: String, include_hidden: bool) -> Result<bool, AppError> {
     // read_dir is blocking work; keep it off the async executor.
     super::run_blocking(move || {
-        let Ok(dir_path) = crate::wire_path::decode(&path) else {
-            return Ok(false);
-        };
-        let read = match fs::read_dir(&dir_path) {
-            Ok(r) => r,
-            Err(_) => return Ok(false),
-        };
-        for entry in read.flatten() {
-            if !include_hidden && entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
-                continue;
-            }
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(crate::wire_path::decode(&path).is_ok_and(|dir| {
+            explorer_platform::files::emptiness::directory_is_empty(&dir, include_hidden)
+        }))
     })
     .await
 }
@@ -629,7 +617,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
+    use std::fs::{self, File};
     use tempfile::tempdir;
 
     #[test]

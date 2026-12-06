@@ -899,7 +899,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/crates/explorer-platform/test_support/case_only_rename.rs` — runtime case-sensitivity contracts for rename, move, ordered-session conflicts and physical identity, shared by native-directory and recovery admission tests.
 
 - `mod.rs` — files module root + re-exports; `FileEntry` incl. `is_git_repo` and `metadata_to_entry`'s one-stat-per-directory git-repo-root detection (#463).
-- `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation. Hot.
+- `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation; `is_directory_empty` forwards to `src-tauri/crates/explorer-platform/src/files/emptiness.rs`. Hot.
 - `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
 - `listing_reaper.rs` — frees large unshared listings on a background thread so the IPC reply is not held behind their drop (#1417).
 - `directory_cache.rs` — bounded shared directory snapshots; request-owned publication permits reject invalidated, evicted and superseded reads.
@@ -1296,6 +1296,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/files/ — Tauri-free file-operation core (#2024): identity-checked removal, trash/Recycle Bin listing and restore planning, the batch worker, recovery models/journal, drives, launchers. The app's `files/` re-exports each at its old `crate::files::` path; Tauri commands stay in the app as thin wrappers. Trash/restore orchestration is generic over `files::admission::Admit`; the app passes its recovery runtime (#2028).
 
+- `src-tauri/crates/explorer-platform/src/files/emptiness.rs` — lazy folder-emptiness probe (#129, #2059): visible entries under the hidden-file rule, stopping at the first; unreadable or non-directory paths are not empty. The app's `is_directory_empty` command and the GPUI shell's ghosting both use it.
 - `mod.rs` — module boundary with the original per-OS cfgs; `FileEntry`/`metadata_to_entry*`, `is_network_share`, `run_blocking`.
 - `admission.rs` — the admission seam (#2028, #2043): `Settle`, `Plan`, `Admit` (admit a prepared selection, run it with the owner, retire), `Unadmitted` (prepare once on the platform executor, no owner) for hosts without the recovery coordinator, the recovery `Runtime`'s `Admit` and the only Linux/other-host admission fork, `admitted_execute`/`admitted_prepared`, the shared retirement warning and `changed`. Contracts in `src-tauri/crates/explorer-platform/test_support/admission.rs`.
 - `recovery/mod.rs` — durable recovery: the models, SQLite journal (`schema.sql` unchanged), coordinator and lazy `Runtime` (#2043), with the `DirectoryChanges` port the shell implements.

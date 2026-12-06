@@ -68,6 +68,8 @@ impl PaneView {
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let listed = trash::list().await;
             this.update(cx, |this, cx| {
+                let entered =
+                    this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if !this.state.apply_load(ticket, Ok(DirArena::empty(path))) {
                     return;
                 }
@@ -82,7 +84,9 @@ impl PaneView {
                     }
                     Err(e) => Err(format!("Could not read the trash: {e}")),
                 };
-                this.bin.apply(bin_ticket, entries);
+                if this.bin.apply(bin_ticket, entries) && entered {
+                    this.bin.select_first();
+                }
                 cx.notify();
             })
             .ok();

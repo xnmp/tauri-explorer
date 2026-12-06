@@ -894,11 +894,16 @@ impl WorkspaceView {
             peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
             peek_target: pane.state.peek_command_target().is_some(),
+            peek_escape: pane.state.peek_escape_target().is_some(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
             can_go_back: pane.state.can_go_back(),
             can_go_forward: pane.state.can_go_forward(),
             can_go_up: pane.state.can_go_up(),
-            has_selection: !pane.state.selection.is_empty(),
+            has_selection: if pane.in_bin() {
+                pane.bin_counts().1.total() > 0
+            } else {
+                !pane.state.selection.is_empty()
+            },
             several_tabs: self.model.tabs().len() > 1,
             can_restore_tab: !self.closed.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
@@ -1584,8 +1589,9 @@ impl WorkspaceView {
                     canvas(
                         move |bounds, window, _| {
                             let width = f32::from(bounds.size.width);
+                            // `refresh` is ignored mid-frame; redraw after it.
                             if measured.replace(width) != width {
-                                window.refresh();
+                                window.on_next_frame(|window, _| window.refresh());
                             }
                         },
                         |_, _, _, _| {},
@@ -1649,8 +1655,9 @@ impl WorkspaceView {
                 canvas(
                     move |bounds, window, _| {
                         let width = f32::from(bounds.size.width) / scale;
+                        // `refresh` is ignored mid-frame; redraw after it.
                         if measured.replace(width) != width {
-                            window.refresh();
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                     },
                     |_, _, _, _| {},
@@ -1925,8 +1932,7 @@ impl Render for WorkspaceView {
         // `ExplorerPane.svelte` shows the commit graph in place of the
         // navigation bar, not under it.
         let graph_shown = self.active_pane().read(cx).graph().is_some();
-        let nav = (settings.show_address_bar && !graph_shown)
-            .then(|| self.render_nav_bar(&tk, cx));
+        let nav = (settings.show_address_bar && !graph_shown).then(|| self.render_nav_bar(&tk, cx));
         let status = settings
             .show_status_bar
             .then(|| self.render_status(&tk, cx));

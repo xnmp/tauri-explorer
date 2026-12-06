@@ -272,6 +272,16 @@ impl RecycleBin {
         true
     }
 
+    /// Entering the bin selects its first entry, as entering a folder does
+    /// (`navigateInternal`): any earlier choice in it is dropped, and an
+    /// empty bin selects nothing.
+    pub fn select_first(&mut self) {
+        self.selection.reset();
+        if let Some(first) = self.order.first().cloned() {
+            self.selection.select_only(first);
+        }
+    }
+
     pub fn is_loaded(&self) -> bool {
         self.loaded
     }
@@ -428,6 +438,30 @@ mod tests {
         assert_eq!(bin.order(), ["1", "2"]);
         bin.click_sort(Column::OriginalLocation);
         assert_eq!(bin.order(), ["2", "1"]);
+    }
+
+    #[test]
+    fn entering_the_bin_selects_its_first_entry() {
+        let mut bin = RecycleBin::default();
+        let t = bin.begin_load();
+        bin.apply(
+            t,
+            Ok(vec![
+                entry("1", "a", None, None),
+                entry("2", "b", None, None),
+            ]),
+        );
+        bin.selection.select_only("2".into());
+        bin.select_first();
+        assert_eq!(
+            bin.selection.cursor(),
+            bin.order().first().map(String::as_str)
+        );
+        assert_eq!(bin.selected().len(), 1, "an earlier choice is dropped");
+        let t = bin.begin_load();
+        bin.apply(t, Ok(Vec::new()));
+        bin.select_first();
+        assert!(bin.selection.is_empty(), "an empty bin selects nothing");
     }
 
     #[test]

@@ -2486,7 +2486,7 @@ impl PaneView {
     fn render_details_rows(
         &mut self,
         range: std::ops::Range<usize>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
@@ -2494,7 +2494,6 @@ impl PaneView {
         let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
         let widths = self.column_widths;
         let shown = self.shown_columns(cx);
-        let cursor = self.state.selection.cursor().map(str::to_string);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
         let row_h = self.state.row_metrics.details_row;
@@ -2530,8 +2529,7 @@ impl PaneView {
                 };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                let focused_cursor = cursor.as_deref() == Some(texts.path.as_str())
-                    && self.focus.is_focused(window);
+                let ring = self.ring_row.as_deref() == Some(texts.path.as_str());
                 let deco = self.peek_deco(
                     &texts.path,
                     depth,
@@ -2559,14 +2557,12 @@ impl PaneView {
                     .items_center()
                     .pl(tk.px(DETAILS_INSET))
                     .pr(tk.px(DETAILS_INSET))
-                    .when(focused_cursor && !selected, |s| {
-                        s.border_1()
-                            .border_l(tk.px(SELECTION_BAR))
-                            .border_color(tk.c(|t| t.accent.mix_transparent(50.0)))
-                    })
-                    // A tree row's selection bar sits at its indent.
+                    // A tree row's selection bar sits at its indent; under
+                    // the keyboard ring the row's own edge still takes the
+                    // ring's colour (`FileList.svelte` outranks
+                    // `.peek-row:where(.selected)`).
                     .when(peek && selected, |s| {
-                        s.border_color(transparent_black()).child(
+                        s.when(!ring, |s| s.border_color(transparent_black())).child(
                             div()
                                 .absolute()
                                 .top_0()

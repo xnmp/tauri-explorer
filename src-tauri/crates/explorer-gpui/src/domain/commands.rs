@@ -948,6 +948,9 @@ pub struct Availability {
     pub peek_enabled: bool,
     /// The active pane's cursor has a folder to peek or a peek to close.
     pub peek_target: bool,
+    /// Escape would close a peek: the cursor sits inside one
+    /// (`canEscapePeek`, `resolvePeekEscape`).
+    pub peek_escape: bool,
     /// The `enableTerminal` feature flag (default on).
     pub terminal_enabled: bool,
     /// The active pane's history and location: Go Back, Go Forward and Go
@@ -1007,8 +1010,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
     ) {
         ctx.has_selection
     } else if id == CommandId::ClearSelection {
-        // `canEscapePeek`: Escape also closes the cursor's peek.
-        ctx.has_selection || ctx.peek_target
+        // `canEscapePeek`: Escape also closes the peek the cursor is in.
+        ctx.has_selection || ctx.peek_escape
     } else if matches!(id, CommandId::NextTab | CommandId::PrevTab) {
         ctx.several_tabs
     } else if id == CommandId::RestoreClosedTab {
@@ -1391,12 +1394,18 @@ mod tests {
         for id in [CommandId::NewFolder, CommandId::QuickOpen, CommandId::Paste] {
             assert!(available(id, fresh), "{id:?}");
         }
-        // Escape closing a peek counts as clearing.
-        let peek = Availability {
+        // Escape closing the peek the cursor is in counts as clearing; a
+        // cursor on a folder that could be peeked does not.
+        let inside = Availability {
+            peek_escape: true,
+            ..fresh
+        };
+        assert!(available(CommandId::ClearSelection, inside));
+        let peekable = Availability {
             peek_target: true,
             ..fresh
         };
-        assert!(available(CommandId::ClearSelection, peek));
+        assert!(!available(CommandId::ClearSelection, peekable));
     }
 
     #[test]

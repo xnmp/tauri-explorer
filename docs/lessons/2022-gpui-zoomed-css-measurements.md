@@ -5,13 +5,15 @@ Three of its findings were the WebView's CSS zoom at work, not values to
 copy as written.
 
 - **Viewport units scale with the zoom.** The WebView zooms with
-  `document.documentElement.style.zoom`, and Chromium scales `vh`/`vw`
-  inside it too. The palette's `topOffset="15vh"` therefore puts the box
+  `document.documentElement.style.zoom`, and the engine in the captures
+  (WebKitGTK: the real Linux app) scales `vh`/`vw` inside it too. WebView2
+  on Windows is unverified. The palette's `topOffset="15vh"` therefore puts the box
   0.15 × zoom of the window down: ~210px of 1000 at 140%, where GPUI drew
   150px (`ui::picker::top_offset`). The cheatsheet's `80vh` behaves the
-  same way. Any `vh`/`vw` length ports as `fraction × window × zoom`.
+  same way. Any `vh`/`vw` length ports as `fraction × window × zoom`
+  (Search in Files' `10vh`/`80vh` in `ui/content_search.rs` do not yet).
 - **Borders snap, box shadows do not.** A 1px CSS border at 140% paints one
-  device pixel (Chromium floors border widths), so the navigation bar's
+  device pixel (the engine snaps border widths), so the navigation bar's
   rule is a single row. The status bar's `box-shadow: 0 -1px 0` is 1.4
   device pixels at a fractional offset and straddles two rows; the report
   read it as "two lines" (#313a3f and #364045). It is one divider above the

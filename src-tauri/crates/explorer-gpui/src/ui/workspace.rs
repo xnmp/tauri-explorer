@@ -739,9 +739,9 @@ impl WorkspaceView {
             OverlayKind::Cheatsheet => {
                 Overlay::Cheatsheet(cx.new(|cx| CheatsheetView::new(available, window, cx)))
             }
-            OverlayKind::Recovery => Overlay::Recovery(
-                cx.new(|cx| crate::ui::recovery::RecoveryView::new(window, cx)),
-            ),
+            OverlayKind::Recovery => {
+                Overlay::Recovery(cx.new(|cx| crate::ui::recovery::RecoveryView::new(window, cx)))
+            }
         };
         let on_event =
             |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -835,9 +835,12 @@ impl WorkspaceView {
             cx.notify();
         });
         // A successful launch is an open (`onFileLaunched`, #1525).
-        cx.subscribe(&view, |_, _, launched: &crate::ui::open_with::Launched, cx| {
-            crate::ui::opened::record(&launched.0, cx)
-        })
+        cx.subscribe(
+            &view,
+            |_, _, launched: &crate::ui::open_with::Launched, cx| {
+                crate::ui::opened::record(&launched.0, cx)
+            },
+        )
         .detach();
         self.picker = None;
         self.overlay = Some((Overlay::OpenWith(view), close));

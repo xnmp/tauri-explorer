@@ -23,7 +23,10 @@ pub fn background(material: Option<Material>, enabled: bool) -> WindowBackground
 
 /// This platform's background for the setting.
 pub fn for_platform(enabled: bool) -> WindowBackgroundAppearance {
-    background(explorer_platform::translucency::platform_material(), enabled)
+    background(
+        explorer_platform::translucency::platform_material(),
+        enabled,
+    )
 }
 
 #[cfg(test)]
@@ -34,13 +37,38 @@ mod tests {
 
     #[test]
     fn each_material_maps_to_its_backdrop_and_off_is_opaque() {
-        assert_eq!(background(Some(Material::Vibrancy), true), B::Blurred, "macOS");
-        assert_eq!(background(Some(Material::Acrylic), true), B::Blurred, "Win 11 22H2+");
-        assert_eq!(background(Some(Material::Mica), true), B::MicaBackdrop, "Win 11 21H2");
-        for m in [None, Some(Material::Vibrancy), Some(Material::Acrylic), Some(Material::Mica)] {
-            assert_eq!(background(m, false), B::Opaque, "{m:?} with the setting off");
+        assert_eq!(
+            background(Some(Material::Vibrancy), true),
+            B::Blurred,
+            "macOS"
+        );
+        assert_eq!(
+            background(Some(Material::Acrylic), true),
+            B::Blurred,
+            "Win 11 22H2+"
+        );
+        assert_eq!(
+            background(Some(Material::Mica), true),
+            B::MicaBackdrop,
+            "Win 11 21H2"
+        );
+        for m in [
+            None,
+            Some(Material::Vibrancy),
+            Some(Material::Acrylic),
+            Some(Material::Mica),
+        ] {
+            assert_eq!(
+                background(m, false),
+                B::Opaque,
+                "{m:?} with the setting off"
+            );
         }
-        assert_eq!(background(None, true), B::Opaque, "Linux / Windows 10: no material");
+        assert_eq!(
+            background(None, true),
+            B::Opaque,
+            "Linux / Windows 10: no material"
+        );
         assert_eq!(
             background(windows_material(19045), true),
             B::Opaque,

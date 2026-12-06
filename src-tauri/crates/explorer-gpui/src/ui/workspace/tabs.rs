@@ -26,9 +26,9 @@ use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions::{self, Run};
 use crate::ui::icons;
-use crate::ui::window_chrome;
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
+use crate::ui::window_chrome;
 
 /// The strip's padding before the first tab.
 const LEAD: f32 = 12.;
@@ -706,7 +706,10 @@ impl WorkspaceView {
                         let fade = if selected {
                             TitleFade::Fixed(pane_fill)
                         } else {
-                            TitleFade::Hover { rest: strip, hover: pill }
+                            TitleFade::Hover {
+                                rest: strip,
+                                hover: pill,
+                            }
                         };
                         d.child(tab_title(label, i, fade, tk)).child(close)
                     })
@@ -1086,8 +1089,10 @@ fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElem
         .bg(ramp(rest, 1.))
         .when_some(hover, |d, hover| {
             d.group_hover("tab", move |s| {
-                s.w(tk.px(TITLE_FADE_HOVER))
-                    .bg(ramp(hover, (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER))
+                s.w(tk.px(TITLE_FADE_HOVER)).bg(ramp(
+                    hover,
+                    (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER,
+                ))
             })
         });
     let title = div()
@@ -1103,11 +1108,9 @@ fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElem
         .overflow_hidden()
         .whitespace_nowrap();
     let title = match label {
-        TabLabel::Plain { title: text, .. } => title.child(
-            div()
-                .flex_none()
-                .child(text.clone().test_text(text)),
-        ),
+        TabLabel::Plain { title: text, .. } => {
+            title.child(div().flex_none().child(text.clone().test_text(text)))
+        }
         TabLabel::Git(git) => title
             .when_some(git.repo, |d, repo| {
                 d.child(
@@ -1140,7 +1143,14 @@ fn fillet_foot(i: usize, left: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> St
     let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
     let r = tk.px(FILLET);
     div()
-        .id((if left { "tab-fillet-left" } else { "tab-fillet-right" }, i))
+        .id((
+            if left {
+                "tab-fillet-left"
+            } else {
+                "tab-fillet-right"
+            },
+            i,
+        ))
         .absolute()
         .bottom_0()
         .size(r)

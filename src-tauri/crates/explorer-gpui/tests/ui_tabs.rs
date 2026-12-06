@@ -289,9 +289,7 @@ fn window_controls_draw_under_server_decorations(cx: &mut TestAppContext) {
 /// its close button in flow and flares into the pane on two 14px concave
 /// fillets at its bottom corners.
 #[gpui_kit::test]
-fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(
-    cx: &mut TestAppContext,
-) {
+fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(cx: &mut TestAppContext) {
     // Crowded enough that inactive titles are shorter than their 150px cap.
     let fx = fixture(cx, 1900.);
     open_tabs(cx, &fx, 18);

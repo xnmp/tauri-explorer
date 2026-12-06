@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use explorer_platform::files::search_watch::{CacheInvalidation, GlobalSearchCache, SearchCacheWatch};
+use explorer_platform::files::search_watch::{
+    CacheInvalidation, GlobalSearchCache, SearchCacheWatch,
+};
 use explorer_platform::search::{self, SearchCacheCoverage, SearchResultsEvent, SearchResultsSink};
 use futures::channel::mpsc;
 
@@ -224,7 +226,10 @@ mod tests {
             std::fs::write(root.path().join("before.txt"), "").unwrap();
             let (coverage, cache, native) = coverage();
             let walks = Cell::new(0);
-            assert!(coverage.ensure_watched(root.path()), "covered once searched");
+            assert!(
+                coverage.ensure_watched(root.path()),
+                "covered once searched"
+            );
             assert_eq!(listing(&cache, root.path(), &walks), ["before.txt"]);
             assert_eq!(listing(&cache, root.path(), &walks), ["before.txt"]);
             assert_eq!(walks.get(), 1, "the covered listing is reused");
@@ -256,7 +261,10 @@ mod tests {
             coverage.retarget(b.path());
             let covered = coverage.watch.ensure_watched(a.path());
             assert!(covered, "the late install for a went through");
-            assert!(!coverage.settle(a.path(), covered), "a is no longer the root");
+            assert!(
+                !coverage.settle(a.path(), covered),
+                "a is no longer the root"
+            );
             assert!(!coverage.is_watched(a.path()), "and its watch was released");
         }
 

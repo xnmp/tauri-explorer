@@ -260,8 +260,7 @@ impl PaneView {
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
                         .test_support()
-                        .child(
-                        match self.tile_thumbnail(pos, &texts, tk, cx) {
+                        .child(match self.tile_thumbnail(pos, &texts, tk, cx) {
                             Some(thumb) => thumb,
                             None => entry_icon(
                                 tk,
@@ -272,8 +271,7 @@ impl PaneView {
                                 TILE_ICON,
                             )
                             .into_any_element(),
-                        },
-                    ),
+                        }),
                 )
                 .child(label)
                 .children(

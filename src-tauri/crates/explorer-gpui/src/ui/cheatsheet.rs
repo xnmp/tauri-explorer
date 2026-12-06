@@ -165,68 +165,71 @@ impl Render for CheatsheetView {
                         .flex()
                         .flex_col()
                         .child(
-                    div()
-                        .id("cheatsheet-body")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .px(tk.px(24.))
-                        .py(tk.px(20.))
-                        .child(
-                            // `header`: h2 16px and the editor link
                             div()
-                                .flex()
-                                .items_baseline()
-                                .gap(tk.px(12.))
-                                .mb(tk.px(14.))
+                                .id("cheatsheet-body")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .px(tk.px(24.))
+                                .py(tk.px(20.))
                                 .child(
+                                    // `header`: h2 16px and the editor link
                                     div()
-                                        .text_size(tk.px(16.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(tk.c(|t| t.text_primary))
+                                        .flex()
+                                        .items_baseline()
+                                        .gap(tk.px(12.))
+                                        .mb(tk.px(14.))
                                         .child(
-                                            "Keyboard Shortcuts".test_text("Keyboard Shortcuts"),
+                                            div()
+                                                .text_size(tk.px(16.))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(tk.c(|t| t.text_primary))
+                                                .child(
+                                                    "Keyboard Shortcuts"
+                                                        .test_text("Keyboard Shortcuts"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("cheatsheet-edit")
+                                                .test_support()
+                                                .text_size(tk.px(12.))
+                                                .text_color(tk.c(|t| t.text_secondary))
+                                                .cursor_pointer()
+                                                .hover(move |s| s.text_color(hover))
+                                                .on_click(cx.listener(|_, _, _, cx| {
+                                                    cx.emit(DialogEvent::OpenKeybindings)
+                                                }))
+                                                .child(
+                                                    "Edit Keyboard Shortcuts"
+                                                        .test_text("Edit Keyboard Shortcuts"),
+                                                ),
                                         ),
                                 )
                                 .child(
                                     div()
-                                        .id("cheatsheet-edit")
-                                        .test_support()
-                                        .text_size(tk.px(12.))
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .cursor_pointer()
-                                        .hover(move |s| s.text_color(hover))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(DialogEvent::OpenKeybindings)
-                                        }))
-                                        .child(
-                                            "Edit Keyboard Shortcuts"
-                                                .test_text("Edit Keyboard Shortcuts"),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_start()
-                                .gap(tk.px(28.))
-                                .children(stacks.into_iter().enumerate().map(|(c, ixs)| {
-                                    div()
-                                        .id(SharedString::from(format!("cheat-column-{c}")))
-                                        .test_support()
-                                        .flex_1()
-                                        .min_w_0()
+                                        .w_full()
                                         .flex()
-                                        .flex_col()
-                                        .children(
-                                            ixs.into_iter().map(|i| {
-                                                self.render_group(i, &self.groups[i], &tk)
-                                            }),
-                                        )
-                                })),
-                        ),
+                                        .items_start()
+                                        .gap(tk.px(28.))
+                                        .children(stacks.into_iter().enumerate().map(
+                                            |(c, ixs)| {
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "cheat-column-{c}"
+                                                    )))
+                                                    .test_support()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .children(ixs.into_iter().map(|i| {
+                                                        self.render_group(i, &self.groups[i], &tk)
+                                                    }))
+                                            },
+                                        )),
+                                ),
                         )
                         .child(crate::ui::scrollbar::vertical(
                             "cheatsheet-vbar",

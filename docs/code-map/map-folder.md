@@ -1606,6 +1606,21 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/window_chrome.rs` — the title row's drag region (move, double-click maximise, window menu) and the minimise/maximise/close buttons drawn off macOS under any decoration mode.
 - `src/ui/workspace/tabs.rs` — the title bar's tab strip: measured room and `tab_strip` layout, scroller with reveal, arrows and wheel, New tab and tab search outside it, tab labels/icons, the tab menu, and drag-reorder (window-level listeners, Escape interceptor, edge scrolling, ghost).
 - `src/ui/workspace/notices.rs` — the window's pill toasts (`ShowToast`, one per type, timed retirement, entrance animation) and the crash notice banner.
+- `src/domain/media_length.rs` — Details Length column policy (#995): which rows ask for a playback length and its text; probes through the platform's `media_duration`, keyed per content version.
+- `src/domain/meta_sort.rs` — pure re-sort by values resolved after listing (Length #1531, Date opened #1525), recomputed as values land; ties follow the listing's name order.
+- `src/domain/open_history.rs` — pure app-owned open history (#1525) and its merge with OS recent files (#1526), behind the Date opened column.
+- `src/domain/open_with.rs` — pure Open with… chooser rules (#822): what the chooser shows and accepts for one regular file; the default association never changes.
+- `src/model/config_watch.rs` — config autoreload's change source (ADR 0004): the platform's config watcher reporting which shared config files changed outside the process.
+- `src/model/jobs.rs` — jobs panel state (`ProgressDialog.svelte`): one job per copy/move/delete session, progress from its events, shown after a short gate.
+- `src/model/mutations.rs` — the shell's file mutation service (batch E): every rename/create/delete/copy/move/Recycle Bin effect and Undo/Redo over the platform's history, receipts and transfer engine; touches no filesystem itself.
+- `src/model/open_history.rs` — open history state and persistence of the shared `open-history.json`, merged with what the WebView shell saved (#1525).
+- `src/model/open_with.rs` — Open with… backend seam (#822) over `explorer_platform::files::open_with`; tests swap in a recording launcher so no application starts.
+- `src/model/recovery.rs` — File Recovery view state; records, inspection and Restore/Discard/Forget are the platform recovery runtime's.
+- `src/ui/jobs.rs` — the jobs panel ("File Operations"): running jobs with progress and Cancel through the session's `Control`.
+- `src/ui/mutations.rs` — GPUI glue for `model::mutations`: per-window history client and lifetime owner, Undo/Redo, the copy/move runner and its conflict prompt, the in-flight count tests settle on.
+- `src/ui/open_with.rs` — the Open with… chooser (`OpenWithDialog.svelte`, #822), catalogue loaded off the UI thread.
+- `src/ui/opened.rs` — Date opened (#1525, #1526): app open history merged with OS recent files, newest wins; load and debounced save off the UI thread.
+- `src/ui/recovery.rs` — File Recovery dialog and the status bar's "N to recover" notice: Inspect, Restore, Discard, Forget, Refresh, Reclaim space.
 - `src/ui/workspace.rs` — window root: custom title bar (gpui-component `TitleBar`, tab strip, window controls), split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs, including visual-polish bounds (Details rows/columns, sideways scroll, palette geometry, sidebar rows and collapse, title bar).
 - `assets/fonts/` — Inter Regular/Medium/SemiBold/Bold static faces and the OFL licence, embedded by `ui/theme.rs`.
@@ -1617,6 +1632,11 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_clipboard.rs` — headless OS clipboard suite on the `Memory` double: publish, external paste, Cut dimming and one move, the Cut lease, replaced and refused Cuts, unreadable clipboard, image paste, rename rekey.
 - `tests/clipboard_interop.rs` — the `Platform` adapter against the real worker and an X11 clipboard (`xclip`); ignored unless run under a private Xvfb with `PRIVATE_X11_CLIPBOARD=1`.
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
+- `tests/ui_recovery.rs` — headless File Recovery suite on a private recovery storage: restoring a replacement the platform crash seed abandoned mid-flight, through the dialog's Inspect/Restore actions (#2022).
+- `tests/ui_open_with.rs` — headless Open with… suite: the chooser over real GIO application fixtures in a private XDG profile, launches only recorded through the `AppState::open_with` seam, and a late catalogue answer never reopening a closed chooser (#2022).
+- `tests/common/mod.rs` — helpers shared by the headless suites, including settling on mutations still running on the platform runtime off GPUI's test scheduler.
+- `tests/ui_details_metadata.rs` — headless Length and Date opened columns suite (#995, #1525, #1526): values, sorting, renames/moves/deletes keeping Date opened current.
+- `tests/ui_history.rs` — headless Undo/Redo suite (batch E) against the real platform history and transfer engine, a private XDG trash and real temp dirs: redo, multi-drop and paste undo, external-change refusal, cross-device moves, closed windows.
 - `tests/ui_peek.rs` — headless Folder Peek suite: carets and nesting, status rows, two-step Escape, Ctrl+A/type-ahead at root, caret-less mode, setting toggle, restored tabs, List cards/spill/Less and keys, classic List, Tiles panels and keys, split panes.
 - `tests/ui_miller.rs` — headless Miller suite: toggle and layout bounds, hidden folders, click navigation, per-pane choice and inheritance, watcher freshness, drops into entries and column backgrounds with immediate re-reads, hide empty, resize.
 - `tests/ui_details.rs` — headless Details columns suite: the column menu at the pointer under zoom and onscreen, toggling each column (cell text inside the column bounds), Length/Resolution/Date opened defaults and old settings, independent resizes, sideways offset kept across keyboard moves and Ctrl+End/Home, focus keeps the name and ring in view.

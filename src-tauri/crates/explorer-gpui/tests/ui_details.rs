@@ -332,12 +332,17 @@ fn length_resolution_and_date_opened_follow_their_toggles(cx: &mut TestAppContex
             "{label} offered: {offered:?}"
         );
     }
-    with_window(cx, &fx, |w, cx| w.within("column-menu").click(column_item("Date opened"), cx));
+    with_window(cx, &fx, |w, cx| {
+        w.within("column-menu")
+            .click(column_item("Date opened"), cx)
+    });
     settle(cx, &fx);
     assert!(header(cx, &fx, "Date opened").is_some());
     assert!(visibility(cx, &fx).opened);
     open_menu(cx, &fx, false);
-    with_window(cx, &fx, |w, cx| w.within("column-menu").click(column_item("Resolution"), cx));
+    with_window(cx, &fx, |w, cx| {
+        w.within("column-menu").click(column_item("Resolution"), cx)
+    });
     settle(cx, &fx);
     assert!(header(cx, &fx, "Resolution").is_none());
     assert!(!visibility(cx, &fx).resolution, "saved in the settings");
@@ -554,7 +559,10 @@ fn details_names_are_13px_on_a_1_5_line_with_greyscale_glyphs(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});
-    for (i, label) in ["Name", "Date modified", "Type", "Size"].into_iter().enumerate() {
+    for (i, label) in ["Name", "Date modified", "Type", "Size"]
+        .into_iter()
+        .enumerate()
+    {
         let cell = find(cx, &fx, id(format!("col-cell-{i}"))).unwrap();
         let sep = find(cx, &fx, ("col-sep", i)).unwrap_or_else(|| panic!("{label} separator"));
         assert_eq!(sep.size.width, px(1.), "{label}: {sep:?}");
@@ -596,7 +604,11 @@ fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
             .map(|(p, _)| p)
             .collect::<Vec<_>>()
     });
-    assert_eq!(selected, [s(&fx.root.join("notes.txt"))], "the press reached the row");
+    assert_eq!(
+        selected,
+        [s(&fx.root.join("notes.txt"))],
+        "the press reached the row"
+    );
     // Tiles reserve the gutter inside their list too.
     cx.dispatch_action(
         fx.handle,

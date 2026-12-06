@@ -492,7 +492,13 @@ fn miller_entries_end_in_the_7px_chevron(cx: &mut TestAppContext) {
         let chevron = find(cx, &fx, id(format!("miller-chevron-{}", s(&path))))
             .unwrap_or_else(|| panic!("{name} chevron"));
         assert_eq!(chevron.size, gpui_kit::size(px(7.), px(7.)), "{chevron:?}");
-        assert!(near(chevron.center().y, row.center().y, 0.5), "centred: {chevron:?}");
-        assert!(near(chevron.right(), row.right() - px(9.), 0.5), "8px padding + border: {chevron:?} in {row:?}");
+        assert!(
+            near(chevron.center().y, row.center().y, 0.5),
+            "centred: {chevron:?}"
+        );
+        assert!(
+            near(chevron.right(), row.right() - px(9.), 0.5),
+            "8px padding + border: {chevron:?} in {row:?}"
+        );
     }
 }

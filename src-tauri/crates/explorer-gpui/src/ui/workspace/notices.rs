@@ -117,7 +117,10 @@ impl WorkspaceView {
                         .line_height(relative(1.5))
                         .text_color(hsla(text))
                         .whitespace_nowrap()
-                        .child(artwork_image(glyph(t.kind.glyph(), text), f32::from(tk.px(16.))))
+                        .child(artwork_image(
+                            glyph(t.kind.glyph(), text),
+                            f32::from(tk.px(16.)),
+                        ))
                         .child(message.clone().test_text(message));
                     if animate {
                         let rise = tk.px(8.);
@@ -218,25 +221,25 @@ impl WorkspaceView {
                                         .test_text("\u{2014} nothing was sent anywhere."),
                                 ),
                         )
+                        .child(button("crash-report", "Report\u{2026}", true).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let launcher = AppState::get(cx).launcher.clone();
+                                let opened = crate::model::crash::readable_copy(&offered)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|copy| launcher(&copy, None));
+                                if let Err(e) = opened {
+                                    this.show_toast(ToastKind::Error, e, cx);
+                                }
+                            }),
+                        ))
                         .child(
-                            button("crash-report", "Report\u{2026}", true).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let launcher = AppState::get(cx).launcher.clone();
-                                    let opened = crate::model::crash::readable_copy(&offered)
-                                        .map_err(|e| e.to_string())
-                                        .and_then(|copy| launcher(&copy, None));
-                                    if let Err(e) = opened {
-                                        this.show_toast(ToastKind::Error, e, cx);
-                                    }
+                            button("crash-dismiss", "Dismiss", false).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.notice = None;
+                                    cx.notify();
                                 },
                             )),
-                        )
-                        .child(button("crash-dismiss", "Dismiss", false).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.notice = None;
-                                cx.notify();
-                            },
-                        ))),
+                        ),
                 )
                 .into_any_element(),
         )

@@ -635,23 +635,12 @@ impl Render for SettingsView {
                         .border_color(tk.c(|t| t.divider.over(t.background)))
                         .child(dialog_title("Settings", &tk))
                         .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .justify_end()
-                                .mx(tk.px(12.))
-                                .child(
-                                    div()
-                                        .id("settings-filter")
-                                        .test_support()
-                                        .child(search_field(
-                                            &self.search,
-                                            Some(200.),
-                                            &tk,
-                                            window,
-                                            cx,
-                                        )),
-                                ),
+                            div().flex_1().flex().justify_end().mx(tk.px(12.)).child(
+                                div()
+                                    .id("settings-filter")
+                                    .test_support()
+                                    .child(search_field(&self.search, Some(200.), &tk, window, cx)),
+                            ),
                         )
                         .child(
                             close_button(
@@ -682,25 +671,27 @@ impl Render for SettingsView {
                         .flex()
                         .flex_col()
                         .child(
-                    div()
-                        .id("settings-body")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .flex()
-                        .flex_col()
-                        .p(tk.px(20.))
-                        .children(body)
-                        .when(empty, |d| {
-                            d.child(
-                                div()
-                                    .text_size(tk.px(13.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .child("No settings match".test_text("No settings match")),
-                            )
-                        }),
+                            div()
+                                .id("settings-body")
+                                .test_support()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .flex()
+                                .flex_col()
+                                .p(tk.px(20.))
+                                .children(body)
+                                .when(empty, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(tk.px(13.))
+                                            .text_color(tk.c(|t| t.text_secondary))
+                                            .child(
+                                                "No settings match".test_text("No settings match"),
+                                            ),
+                                    )
+                                }),
                         )
                         .child(crate::ui::scrollbar::vertical(
                             "settings-vbar",
@@ -725,9 +716,16 @@ mod toggle_tests {
             let card = t.acrylic.over(t.background);
             let (fill, stroke, knob) = toggle_colors(false, &t);
             assert_eq!(fill.3, 255, "{}: composited, opaque", t.name);
-            assert!(stroke.contrast(card) > 1.05, "{}: a visible outline", t.name);
+            assert!(
+                stroke.contrast(card) > 1.05,
+                "{}: a visible outline",
+                t.name
+            );
             assert!(knob.contrast(fill) > 3.0, "{}: a legible knob", t.name);
-            assert_eq!(toggle_colors(true, &t), (t.accent, t.accent, t.text_on_accent));
+            assert_eq!(
+                toggle_colors(true, &t),
+                (t.accent, t.accent, t.text_on_accent)
+            );
         }
     }
 }

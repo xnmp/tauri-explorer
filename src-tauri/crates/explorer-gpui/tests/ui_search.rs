@@ -224,7 +224,10 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
             (row.size.width - container.size.width).abs() <= px(1.),
             "row {row:?} spans {container:?}"
         );
-        assert!((row.left() - container.left()).abs() <= px(0.5), "full-bleed");
+        assert!(
+            (row.left() - container.left()).abs() <= px(0.5),
+            "full-bleed"
+        );
         assert_eq!(row.origin.x, rows[0].origin.x, "rows line up");
     }
     // Files stream in any order; the first row of a file carries its

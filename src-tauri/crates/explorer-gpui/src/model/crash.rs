@@ -117,7 +117,10 @@ pub fn readable_copy(offered: &Offered) -> std::io::Result<PathBuf> {
         .ok_or_else(|| std::io::Error::other("the report has no folder"))?;
     for entry in std::fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(|n| n.starts_with(READABLE_PREFIX)) {
+        if name
+            .to_str()
+            .is_some_and(|n| n.starts_with(READABLE_PREFIX))
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -156,8 +159,16 @@ mod tests {
         let copy = readable_copy(&offered).unwrap();
         assert_eq!(copy, dir.path().join("report-crash-1.txt"));
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "boom");
-        assert!(!dir.path().join("report-crash-0.txt").exists(), "one copy kept");
-        assert!(!copy.file_name().unwrap().to_str().unwrap().starts_with("crash-"));
+        assert!(
+            !dir.path().join("report-crash-0.txt").exists(),
+            "one copy kept"
+        );
+        assert!(!copy
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("crash-"));
     }
 
     /// A report from a crash long ago is still offered, and stays readable:
@@ -174,10 +185,16 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        let offered = futures::executor::block_on(take(dir.path().to_path_buf()))
-            .expect("offered");
-        assert!(offered.path.exists(), "{:?} survived the prune", offered.path);
-        assert_eq!(std::fs::read_to_string(readable_copy(&offered).unwrap()).unwrap(), "boom");
+        let offered = futures::executor::block_on(take(dir.path().to_path_buf())).expect("offered");
+        assert!(
+            offered.path.exists(),
+            "{:?} survived the prune",
+            offered.path
+        );
+        assert_eq!(
+            std::fs::read_to_string(readable_copy(&offered).unwrap()).unwrap(),
+            "boom"
+        );
     }
 
     #[test]

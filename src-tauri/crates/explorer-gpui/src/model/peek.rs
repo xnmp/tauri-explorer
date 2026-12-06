@@ -387,7 +387,16 @@ pub fn build_tree(
     filter: &str,
     now: Instant,
 ) -> Tree {
-    build_tree_in(root, None, session, capability, sort, show_hidden, filter, now)
+    build_tree_in(
+        root,
+        None,
+        session,
+        capability,
+        sort,
+        show_hidden,
+        filter,
+        now,
+    )
 }
 
 /// [`build_tree`] with the root's rows in `root_order` (a metadata sort's

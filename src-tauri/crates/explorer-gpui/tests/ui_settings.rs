@@ -612,9 +612,13 @@ fn a_symlinked_settings_json_reloads_when_its_target_changes(cx: &mut TestAppCon
         r#"{"showHidden": true}"#,
     )
     .unwrap();
-    wait_until(cx, &fx, "the target's edit adopted", || {}, |cx| {
-        names(cx, &fx).contains(&".hidden".to_string())
-    });
+    wait_until(
+        cx,
+        &fx,
+        "the target's edit adopted",
+        || {},
+        |cx| names(cx, &fx).contains(&".hidden".to_string()),
+    );
 
     // Retarget the link: the config folder sees it, and the new file applies.
     fs::remove_file(fx.config.join("settings.json")).unwrap();
@@ -623,9 +627,13 @@ fn a_symlinked_settings_json_reloads_when_its_target_changes(cx: &mut TestAppCon
         fx.config.join("settings.json"),
     )
     .unwrap();
-    wait_until(cx, &fx, "the retarget adopted", || {}, |cx| {
-        !cx.read(|cx| AppState::get(cx).settings.show_status_bar)
-    });
+    wait_until(
+        cx,
+        &fx,
+        "the retarget adopted",
+        || {},
+        |cx| !cx.read(|cx| AppState::get(cx).settings.show_status_bar),
+    );
     // The watch follows: an edit made only to the new target applies, once
     // the platform has re-resolved the link (every 2 s).
     let target = base.join("dotfiles2/settings.json");

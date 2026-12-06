@@ -11,9 +11,9 @@ use explorer_core::{
     DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
 };
 
-use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
+use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
@@ -519,16 +519,18 @@ impl PaneState {
         let active = self.capability != PeekCapability::None
             && (!self.peek.expanded.is_empty() || !self.filter.trim().is_empty());
         self.tree = match (&self.listing, active) {
-            (Some(listing), true) if listing.path_wire() == self.path() => Some(peek::build_tree_in(
-                listing,
-                self.meta_order.as_deref(),
-                &self.peek,
-                self.capability,
-                self.sort(),
-                self.show_hidden,
-                &self.filter,
-                self.peek_now,
-            )),
+            (Some(listing), true) if listing.path_wire() == self.path() => {
+                Some(peek::build_tree_in(
+                    listing,
+                    self.meta_order.as_deref(),
+                    &self.peek,
+                    self.capability,
+                    self.sort(),
+                    self.show_hidden,
+                    &self.filter,
+                    self.peek_now,
+                ))
+            }
             _ => None,
         };
         let mut selection = std::mem::take(&mut self.selection);

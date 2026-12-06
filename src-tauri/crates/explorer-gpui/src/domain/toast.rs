@@ -11,7 +11,9 @@ pub enum ToastKind {
     Success,
     Error,
     /// Copy or Cut to the clipboard: accent, or caution for a Cut.
-    Clipboard { cut: bool },
+    Clipboard {
+        cut: bool,
+    },
 }
 
 impl ToastKind {
@@ -178,7 +180,10 @@ mod tests {
                 (t.critical, Rgba(196, 43, 28, 51))
             );
             assert_eq!(colors(ToastKind::Success, &t).0, t.success);
-            assert_eq!(colors(ToastKind::Info, &t), (t.text_primary, t.surface_stroke));
+            assert_eq!(
+                colors(ToastKind::Info, &t),
+                (t.text_primary, t.surface_stroke)
+            );
         }
     }
 

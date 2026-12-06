@@ -294,7 +294,10 @@ mod tests {
         r.apply(snap(1, vec![item("a", 1, vec![RecoveryChoice::Restore])]));
         assert!(r.begin(""), "reclaim starts");
         assert!(!r.begin("a"), "an item action waits for the reclaim");
-        r.resolved(Ok(snap(2, vec![item("a", 2, vec![RecoveryChoice::Restore])])));
+        r.resolved(Ok(snap(
+            2,
+            vec![item("a", 2, vec![RecoveryChoice::Restore])],
+        )));
         assert!(r.busy.is_none(), "the reclaim settled its own flag");
         assert!(r.begin("a"));
         assert!(!r.begin(""), "a reclaim waits for the item action");

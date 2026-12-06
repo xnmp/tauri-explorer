@@ -66,12 +66,20 @@ mod tests {
         let mut cache: Cache<u32> = Cache::new(8);
         let k = key("/a.png", 1);
         assert_eq!(cache.request(&k, 1), (Lookup::Pending, true));
-        assert_eq!(cache.request(&k, 2), (Lookup::Pending, false), "no second read");
+        assert_eq!(
+            cache.request(&k, 2),
+            (Lookup::Pending, false),
+            "no second read"
+        );
         assert_eq!(cache.request(&k, 2), (Lookup::Pending, false));
         assert_eq!(cache.finish(k.clone(), Some((4, 5))), vec![1, 2]);
         assert_eq!(cache.request(&k, 3), (Lookup::Ready(Some((4, 5))), false));
         let edited = key("/a.png", 2);
-        assert_eq!(cache.request(&edited, 3), (Lookup::Pending, true), "an edit reads again");
+        assert_eq!(
+            cache.request(&edited, 3),
+            (Lookup::Pending, true),
+            "an edit reads again"
+        );
     }
 
     #[test]
@@ -85,7 +93,10 @@ mod tests {
             cache.finish(k, None);
         }
         assert_eq!(cache.len(), 3, "two answers and the read in flight");
-        assert!(cache.request(&key("/0.png", 0), 1).1, "evicted: reads again");
+        assert!(
+            cache.request(&key("/0.png", 0), 1).1,
+            "evicted: reads again"
+        );
         assert_eq!(cache.finish(pending, None), vec![9]);
     }
 }

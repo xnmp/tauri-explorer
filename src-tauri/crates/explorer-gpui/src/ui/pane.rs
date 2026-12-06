@@ -1976,14 +1976,21 @@ impl PaneView {
             version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
         };
         match crate::ui::resolutions::media_length(&key, cx.entity_id(), cx) {
-            image_resolution::Lookup::Ready(seconds) => crate::domain::media_length::format(seconds),
+            image_resolution::Lookup::Ready(seconds) => {
+                crate::domain::media_length::format(seconds)
+            }
             image_resolution::Lookup::Pending => String::new(),
         }
     }
 
     /// The Date opened cell's (text, title) for a file opened before
     /// (`.opened-cell`); folders and never-opened files are blank.
-    fn opened_of(&self, texts: &RowTexts, now_ms: i64, cx: &mut Context<Self>) -> Option<(String, String)> {
+    fn opened_of(
+        &self,
+        texts: &RowTexts,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, String)> {
         if texts.is_dir {
             return None;
         }
@@ -2852,10 +2859,19 @@ fn detail_cell(
         Column::Date => (texts.date.clone(), false),
         Column::Type => (texts.kind.clone(), false),
         Column::Size => (texts.size.clone(), texts.is_dir),
-        Column::Resolution => (lazy.resolution.as_deref().unwrap_or(EMPTY_CELL).to_string(), false),
+        Column::Resolution => (
+            lazy.resolution.as_deref().unwrap_or(EMPTY_CELL).to_string(),
+            false,
+        ),
         Column::Length => (lazy.length.clone(), false),
         // Date opened is blank for a file never opened (`.opened-cell`).
-        Column::Opened => (lazy.opened.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), false),
+        Column::Opened => (
+            lazy.opened
+                .as_ref()
+                .map(|(t, _)| t.clone())
+                .unwrap_or_default(),
+            false,
+        ),
         Column::Name => (String::new(), false),
     };
     let cell = div()

@@ -559,11 +559,9 @@ impl PreviewView {
                     .gap(tk.px(8.))
                     .min_w_0()
                     .when(!vertical, |d| {
-                        d.px(tk.px(16.))
-                            .py(tk.px(8.))
-                            .when(i < last, |d| {
-                                d.border_b_1().border_color(tk.c(|t| t.divider))
-                            })
+                        d.px(tk.px(16.)).py(tk.px(8.)).when(i < last, |d| {
+                            d.border_b_1().border_color(tk.c(|t| t.divider))
+                        })
                     })
                     .child(
                         div()
@@ -1086,9 +1084,11 @@ impl PreviewView {
                 font,
                 tk,
             ),
-            PreviewContent::Html { source } => {
-                self.render_document(TextView::html(id, source.clone()).selectable(true), font, tk)
-            }
+            PreviewContent::Html { source } => self.render_document(
+                TextView::html(id, source.clone()).selectable(true),
+                font,
+                tk,
+            ),
             PreviewContent::Text { text, .. } => self.render_text(text, font, tk, cx),
         };
         let truncated = content.truncated().map(|t| t.note());

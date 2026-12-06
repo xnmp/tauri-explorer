@@ -298,14 +298,18 @@ mod tests {
     #[test]
     fn translucency_follows_the_platform_reading() {
         let read = |json: &str| {
-            let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json).unwrap();
+            let map: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(json).unwrap();
             super::settings_from(&map).translucency
         };
         assert!(read(r#"{"translucency": true}"#));
         assert!(!read(r#"{"translucency": "yes"}"#));
         assert!(read(r#"{"windowsBackdrop": "mica"}"#), "legacy Windows key");
         assert!(read(r#"{"macOsVibrancy": true}"#), "legacy macOS key");
-        assert!(!read(r#"{"translucency": false, "macOsVibrancy": true}"#), "the setting wins");
+        assert!(
+            !read(r#"{"translucency": false, "macOsVibrancy": true}"#),
+            "the setting wins"
+        );
         assert!(!read("{}"));
     }
 

@@ -45,10 +45,16 @@ fn overlay(id: impl Into<ElementId>, bar: Scrollbar, tk: &Tokens) -> impl IntoEl
                 .styles(move |s| {
                     s.track(|t| t.bg(transparent_black()).width(gutter))
                         .track_hover(|t| t.bg(transparent_black()))
-                        .track_active(|t| t.bg(transparent_black()).border_color(transparent_black()))
+                        .track_active(|t| {
+                            t.bg(transparent_black()).border_color(transparent_black())
+                        })
                         .thumb(|t| t.bg(rest_bg).width(rest).inset(inset(rest)).radius(gutter))
-                        .thumb_hover(|t| t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter))
-                        .thumb_active(|t| t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter))
+                        .thumb_hover(|t| {
+                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter)
+                        })
+                        .thumb_active(|t| {
+                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter)
+                        })
                 }),
         )
 }

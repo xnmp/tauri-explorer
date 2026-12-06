@@ -94,9 +94,10 @@ pub fn os_opened(path: &str, viewer: EntityId, cx: &mut App) -> Lookup<Option<i6
         window: AppState::now_ms().div_euclid(OS_TTL_MS),
     };
     request(&key, viewer, cx, |key| {
-        let read = crate::model::platform::spawn(explorer_platform::os_recent::opened_times(
-            vec![key.path.clone()],
-        ));
+        let read =
+            crate::model::platform::spawn(explorer_platform::os_recent::opened_times(vec![key
+                .path
+                .clone()]));
         async move {
             read.await
                 .ok()
@@ -131,7 +132,12 @@ struct EmptyEpochs {
 impl Global for EmptyEpochs {}
 
 /// The key for `path` at its listed `version` under `show_hidden`.
-pub fn empty_key(path: String, show_hidden: bool, version: (Option<i64>, u32), cx: &App) -> EmptyKey {
+pub fn empty_key(
+    path: String,
+    show_hidden: bool,
+    version: (Option<i64>, u32),
+    cx: &App,
+) -> EmptyKey {
     let epoch = cx.try_global::<EmptyEpochs>().map_or((0, 0), |e| {
         (e.generation, e.folders.get(&path).copied().unwrap_or(0))
     });

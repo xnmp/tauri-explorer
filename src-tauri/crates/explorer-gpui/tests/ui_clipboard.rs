@@ -154,7 +154,10 @@ fn copy_publishes_the_files_to_the_system_clipboard(cx: &mut TestAppContext) {
     assert_eq!(fx.clipboard.os_paths(), [s(&fx.root.join("notes.txt"))]);
     assert_eq!(
         toasts(&fx),
-        [(ToastKind::Clipboard { cut: false }, "Copied: notes.txt".to_string())]
+        [(
+            ToastKind::Clipboard { cut: false },
+            "Copied: notes.txt".to_string()
+        )]
     );
     assert!(
         !is_cut(cx, &fx.root.join("notes.txt")),
@@ -195,7 +198,10 @@ fn a_cut_dims_its_items_and_one_paste_moves_them(cx: &mut TestAppContext) {
     assert!(is_cut(cx, &fx.root.join("notes.txt")));
     assert_eq!(
         toasts(&fx),
-        [(ToastKind::Clipboard { cut: true }, "Cut: notes.txt".to_string())]
+        [(
+            ToastKind::Clipboard { cut: true },
+            "Cut: notes.txt".to_string()
+        )]
     );
     open(cx, &fx, "a");
     keys(cx, &fx, "ctrl-v");

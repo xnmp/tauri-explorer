@@ -232,24 +232,40 @@ fn the_right_dock_runs_full_height_beside_the_navigation_bar(cx: &mut TestAppCon
     let dock = bounds(cx, &fx, "preview-dock");
     let nav = bounds(cx, &fx, "nav-bar");
     let status = bounds(cx, &fx, "status-bar");
-    assert_eq!(dock.top(), nav.top(), "the dock starts level with the nav bar");
+    assert_eq!(
+        dock.top(),
+        nav.top(),
+        "the dock starts level with the nav bar"
+    );
     assert_eq!(dock.bottom(), status.top(), "and ends at the status bar");
     assert_eq!(nav.right(), dock.left(), "the nav bar stops at the dock");
     let column = bounds(cx, &fx, "pane-column");
     assert_eq!(column.right(), dock.left());
-    assert_eq!(nav.left(), column.left(), "the nav bar spans its pane column");
+    assert_eq!(
+        nav.left(),
+        column.left(),
+        "the nav bar spans its pane column"
+    );
 
     run(cx, &fx, CommandId::PreviewPanePositionTop);
     let dock = bounds(cx, &fx, "preview-dock");
     let nav = bounds(cx, &fx, "nav-bar");
-    assert_eq!(dock.bottom(), nav.top(), "a top dock sits above the nav bar");
+    assert_eq!(
+        dock.bottom(),
+        nav.top(),
+        "a top dock sits above the nav bar"
+    );
     assert_eq!(dock.left(), nav.left(), "both span the centre column");
     assert_eq!(dock.right(), nav.right());
 
     run(cx, &fx, CommandId::PreviewPanePositionBottom);
     let dock = bounds(cx, &fx, "preview-dock");
     let column = bounds(cx, &fx, "pane-column");
-    assert_eq!(dock.top(), column.bottom(), "a bottom dock sits under the pane");
+    assert_eq!(
+        dock.top(),
+        column.bottom(),
+        "a bottom dock sits under the pane"
+    );
 }
 
 // ── Toggle and selection ──────────────────────────────────────────────────
@@ -639,7 +655,10 @@ fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppConte
         drawn.iter().all(|(t, _)| t == "fn main() {}" || t == &long),
         "only the code, no language label: {drawn:?}"
     );
-    let wide = drawn.iter().find(|(t, _)| t == &long).expect("long line drawn");
+    let wide = drawn
+        .iter()
+        .find(|(t, _)| t == &long)
+        .expect("long line drawn");
     assert!(
         wide.1.size.width > code.size.width,
         "the long line overflows into the scroller: {wide:?}"

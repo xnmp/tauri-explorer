@@ -20,8 +20,7 @@ impl PaneView {
         let visibility = AppState::get(cx).settings.column_visibility;
         let entries = menus::column_menu_entries(&visibility);
         let target = self.focus.clone();
-        let menu =
-            cx.new(|cx| FileMenu::styled(entries, MenuStyle::Columns, target, false, cx));
+        let menu = cx.new(|cx| FileMenu::styled(entries, MenuStyle::Columns, target, false, cx));
         self.show_menu(menu, at, window, cx);
     }
 }

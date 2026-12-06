@@ -897,8 +897,14 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     });
     for (icon, item) in icons.iter().zip(&items) {
         assert_eq!(icon.size, size(px(16.), px(16.)), "{icon:?}");
-        assert!(near(icon.left(), item.left() + px(14.), 0.5), "{icon:?} in {item:?}");
-        assert!(near(icon.center().y, item.center().y, 0.5), "centred: {icon:?}");
+        assert!(
+            near(icon.left(), item.left() + px(14.), 0.5),
+            "{icon:?} in {item:?}"
+        );
+        assert!(
+            near(icon.center().y, item.center().y, 0.5),
+            "centred: {icon:?}"
+        );
     }
     for item in &items {
         assert!(
@@ -912,7 +918,12 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
         );
     }
     let texts = texts_in(cx, &fx, "popup-menu");
-    for label in ["Open with\u{2026}", "Hide", "Compress to ZIP", "Create Symlink"] {
+    for label in [
+        "Open with\u{2026}",
+        "Hide",
+        "Compress to ZIP",
+        "Create Symlink",
+    ] {
         assert!(texts.iter().any(|t| t == label), "{label} shown: {texts:?}");
     }
     for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Delete")] {
@@ -2054,7 +2065,11 @@ fn clipboard_toasts_show_bottom_right_replace_each_other_and_expire(cx: &mut Tes
     let toasts = find_bounds(cx, &fx, "toasts");
     let win = window_size(cx, &fx);
     assert_eq!(toasts.right(), win.width - px(16.), "16px from the right");
-    assert_eq!(toasts.bottom(), win.height - px(16.), "16px from the bottom");
+    assert_eq!(
+        toasts.bottom(),
+        win.height - px(16.),
+        "16px from the bottom"
+    );
     assert!(
         all_texts(cx, &fx).contains(&"Copied: notes.txt \u{2014} Ctrl+V to paste".to_string()),
         "{:?}",
@@ -2069,7 +2084,10 @@ fn clipboard_toasts_show_bottom_right_replace_each_other_and_expire(cx: &mut Tes
     let shown = fx.ws.read_with(cx, |ws, _| ws.toasts());
     assert_eq!(
         shown,
-        [(ToastKind::Clipboard { cut: true }, "Cut: notes.txt".to_string())],
+        [(
+            ToastKind::Clipboard { cut: true },
+            "Cut: notes.txt".to_string()
+        )],
         "the Cut replaced the Copy"
     );
     cx.executor().advance_clock(Duration::from_millis(3100));
@@ -2110,18 +2128,29 @@ fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) 
     let fx = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()) {
-        assert!(std::time::Instant::now() < deadline, "the banner never showed");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the banner never showed"
+        );
         std::thread::sleep(Duration::from_millis(10));
         settle(cx, &fx);
     }
     let banner = find_bounds(cx, &fx, "crash-notice");
     let win = window_size(cx, &fx);
-    assert!(near(banner.center().x, win.width / 2., 1.0), "centred: {banner:?}");
-    assert!(near(banner.bottom(), win.height - px(40.), 0.5), "40px up: {banner:?}");
+    assert!(
+        near(banner.center().x, win.width / 2., 1.0),
+        "centred: {banner:?}"
+    );
+    assert!(
+        near(banner.bottom(), win.height - px(40.), 0.5),
+        "40px up: {banner:?}"
+    );
     assert!(banner.size.width <= px(720.));
     let texts = all_texts(cx, &fx);
     assert!(
-        texts.iter().any(|t| t.starts_with("Tauri Explorer crashed last time")),
+        texts
+            .iter()
+            .any(|t| t.starts_with("Tauri Explorer crashed last time")),
         "{texts:?}"
     );
     assert!(texts.contains(&name), "names the file: {texts:?}");
@@ -2140,7 +2169,9 @@ fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) 
     );
     with_window(cx, &fx, |w, cx| w.click("crash-dismiss", cx));
     settle(cx, &fx);
-    assert!(with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()));
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("crash-notice")
+        .is_none()));
 
     let again = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
     std::thread::sleep(Duration::from_millis(200));
@@ -2177,7 +2208,11 @@ fn hidden_empty_and_cut_entries_are_ghosted_in_every_view(cx: &mut TestAppContex
     select(cx, &fx, "no");
     keys(cx, &fx, "ctrl-x");
     let p = |name: &str| s(&fx.root.join(name));
-    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
         run(cx, &fx, view);
         settle(cx, &fx);
         for ghosted in [".hidden", ".cfg", "beta", "notes.txt"] {
@@ -2233,7 +2268,9 @@ fn every_scroller_carries_the_thin_scrollbar(cx: &mut TestAppContext) {
         with_window(cx, &fx, |w, _| w.try_find(id).map(|e| e.bounds()))
             .unwrap_or_else(|| panic!("{id} drawn"))
     };
-    let pane = fx.ws.read_with(cx, |ws, cx| format!("pane-{}", ws.active_pane().read(cx).id));
+    let pane = fx.ws.read_with(cx, |ws, cx| {
+        format!("pane-{}", ws.active_pane().read(cx).id)
+    });
     let list = find_bounds(cx, &fx, SharedString::from(pane));
     let details = bar(cx, "details-vbar");
     assert_eq!(details.right(), list.right(), "at the list's right edge");
@@ -2245,13 +2282,13 @@ fn every_scroller_carries_the_thin_scrollbar(cx: &mut TestAppContext) {
     ] {
         run(cx, &fx, view);
         let b = bar(cx, id);
-        assert!(b.size.width > px(0.) && b.size.height > px(0.), "{id}: {b:?}");
+        assert!(
+            b.size.width > px(0.) && b.size.height > px(0.),
+            "{id}: {b:?}"
+        );
     }
     run(cx, &fx, CommandId::ViewDetails);
-    for (open, id) in [
-        ("ctrl-shift-p", "picker-vbar"),
-        ("ctrl-p", "picker-vbar"),
-    ] {
+    for (open, id) in [("ctrl-shift-p", "picker-vbar"), ("ctrl-p", "picker-vbar")] {
         keys(cx, &fx, open);
         let list = find_bounds(cx, &fx, "picker-list");
         assert_eq!(bar(cx, id).right(), list.right(), "{open}");
@@ -2320,7 +2357,10 @@ fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
             text.size.height > px(13. * 1.4 + 0.5),
             "{name}: it wraps rather than running on: {text:?}"
         );
-        assert!(text.right() <= tile.right() && text.left() >= tile.left(), "{text:?}");
+        assert!(
+            text.right() <= tile.right() && text.left() >= tile.left(),
+            "{text:?}"
+        );
     }
 }
 
@@ -2334,7 +2374,10 @@ fn the_navigation_bar_is_40px_with_28px_buttons_and_a_14px_anchor(cx: &mut TestA
     for id in ["back", "forward", "up"] {
         let b = find_bounds(cx, &fx, id);
         assert_eq!(b.size, size(px(28.), px(28.)), "{id}");
-        assert!(near(b.center().y, nav.center().y, 1.0), "{id} centred: {b:?}");
+        assert!(
+            near(b.center().y, nav.center().y, 1.0),
+            "{id} centred: {b:?}"
+        );
     }
     let anchor = find_bounds(cx, &fx, "crumb-anchor");
     // 14px glyph inside 3px/4px padding.
@@ -2353,8 +2396,14 @@ fn picker_input_rows_match_the_webview_heights(cx: &mut TestAppContext) {
     press(cx, &fx, "escape");
     keys(cx, &fx, "ctrl-p");
     let quick = find_bounds(cx, &fx, "picker-input-row");
-    assert!(near(palette.size.height, px(60.), 1.0), "palette {palette:?}");
-    assert!(near(quick.size.height, px(52.4), 1.0), "Quick Open {quick:?}");
+    assert!(
+        near(palette.size.height, px(60.), 1.0),
+        "palette {palette:?}"
+    );
+    assert!(
+        near(quick.size.height, px(52.4), 1.0),
+        "Quick Open {quick:?}"
+    );
 }
 
 /// `QuickOpen.svelte`: the selected row's icon turns white on the accent
@@ -2368,9 +2417,13 @@ fn quick_open_whitens_the_selected_rows_icon(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-p");
     type_text(cx, &fx, "needle");
     cx.executor().advance_clock(Duration::from_millis(200));
-    wait_for(cx, &fx, "the walk", |cx, fx| quick_open_labels(cx, fx).len() >= 2);
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).len() >= 2
+    });
     let white = |cx: &mut TestAppContext, i: usize| {
-        with_window(cx, &fx, |w, _| w.try_find(("quick-open-icon-white", i)).is_some())
+        with_window(cx, &fx, |w, _| {
+            w.try_find(("quick-open-icon-white", i)).is_some()
+        })
     };
     assert!(white(cx, 0), "the selected row's icon is white");
     assert!(!white(cx, 1), "the others keep their colours");
@@ -2392,7 +2445,10 @@ fn the_status_path_reads_right_to_left(cx: &mut TestAppContext) {
             .map(|t| t.bounds())
     })
     .unwrap_or_else(|| panic!("{want} shown"));
-    assert!(near(text.right(), bar.right() - px(16.), 1.0), "flush right: {text:?}");
+    assert!(
+        near(text.right(), bar.right() - px(16.), 1.0),
+        "flush right: {text:?}"
+    );
 }
 
 /// `.settings-search`: 200px wide, 5px/10px padding around a 13px input

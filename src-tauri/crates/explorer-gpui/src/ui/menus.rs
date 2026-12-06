@@ -15,11 +15,11 @@ use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::details_columns::OptionalColumn;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
+use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::actions::{self, Run};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::pane::PaneView;
-use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::theme::Tokens;
 
 /// Copies the selected entries' paths as text.
@@ -145,8 +145,7 @@ pub fn file_menu_entries(
                     .checked(model.view == ViewMode::Details),
             ),
             Item(
-                cmd("List", CommandId::ViewList, "menu-list")
-                    .checked(model.view == ViewMode::List),
+                cmd("List", CommandId::ViewList, "menu-list").checked(model.view == ViewMode::List),
             ),
             Item(
                 cmd("Tiles", CommandId::ViewTiles, "menu-tiles")
@@ -162,8 +161,12 @@ pub fn file_menu_entries(
         [one] => Some(one),
         _ => None,
     };
-    let file = single.filter(|(_, is_dir)| !is_dir).map(|(p, _)| p.as_str());
-    let folder = single.filter(|(_, is_dir)| *is_dir).map(|(p, _)| p.as_str());
+    let file = single
+        .filter(|(_, is_dir)| !is_dir)
+        .map(|(p, _)| p.as_str());
+    let folder = single
+        .filter(|(_, is_dir)| *is_dir)
+        .map(|(p, _)| p.as_str());
     let mut out = Vec::new();
     if file.is_some() {
         out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
@@ -180,7 +183,10 @@ pub fn file_menu_entries(
     ));
     if let Some(path) = file {
         if is_image(path) {
-            out.push(Item(unported("Set as Desktop Background", "menu-wallpaper")));
+            out.push(Item(unported(
+                "Set as Desktop Background",
+                "menu-wallpaper",
+            )));
         }
         out.push(Separator);
     }
@@ -217,7 +223,10 @@ pub fn file_menu_entries(
             Item(unported("Extract to Folder", "menu-extract")),
         ]);
     }
-    out.extend([Separator, Item(unported("Compress to ZIP", "menu-compress"))]);
+    out.extend([
+        Separator,
+        Item(unported("Compress to ZIP", "menu-compress")),
+    ]);
     if single.is_some() {
         out.push(Item(unported("Create Symlink", "menu-symlink")));
     }
@@ -483,7 +492,9 @@ impl Render for FileMenu {
                                         .justify_center()
                                         .text_size(tk.px(12.))
                                         .text_color(tk.c(|t| t.accent))
-                                        .when(checked, |d| d.child("\u{2713}".test_text("\u{2713}"))),
+                                        .when(checked, |d| {
+                                            d.child("\u{2713}".test_text("\u{2713}"))
+                                        }),
                                 )
                             })
                             .when_some(item.icon.filter(|_| !columns), |d, name| {
@@ -511,14 +522,12 @@ impl Render for FileMenu {
                                 )
                             })
                             .when(checked && !columns, |d| {
-                                d.child(
-                                    div().id(("menu-check", ix)).test_support().child(
-                                        artwork_image(
-                                            glyph("check", tk.t.accent),
-                                            f32::from(tk.px(12.)),
-                                        ),
+                                d.child(div().id(("menu-check", ix)).test_support().child(
+                                    artwork_image(
+                                        glyph("check", tk.t.accent),
+                                        f32::from(tk.px(12.)),
                                     ),
-                                )
+                                ))
                             })
                             .into_any_element()
                     }
@@ -740,11 +749,17 @@ mod tests {
         use crate::domain::theme::{DARK, LIGHT};
         for t in [LIGHT, DARK] {
             let live = MenuItem::new("Cut", 0u8);
-            assert_eq!(super::item_colors(&live, &t), (t.text_primary, t.text_secondary));
+            assert_eq!(
+                super::item_colors(&live, &t),
+                (t.text_primary, t.text_secondary)
+            );
             let danger = MenuItem::new("Delete", 0u8).danger();
             assert_eq!(super::item_colors(&danger, &t), (t.critical, t.critical));
             let off = MenuItem::new("Hide", 0u8).disabled(true);
-            assert_eq!(super::item_colors(&off, &t), (t.text_tertiary, t.text_tertiary));
+            assert_eq!(
+                super::item_colors(&off, &t),
+                (t.text_tertiary, t.text_tertiary)
+            );
         }
     }
 }

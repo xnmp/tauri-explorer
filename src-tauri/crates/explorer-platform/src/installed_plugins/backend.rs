@@ -2026,6 +2026,13 @@ impl Broker {
     }
 
     fn stop(&self) {
+        self.fence_generation();
+        self.terminate();
+        self.release_io();
+    }
+    /// Durably fences this incarnation so its workers cannot create new
+    /// custody or jobs. Ledger IO: may wait for the ledger's busy timeout.
+    fn fence_generation(&self) {
         if !self.validation_only {
             if let Ok(store) = super::service_host::store() {
                 if let Err(cause) = store.retire_generation(&self.generation()) {
@@ -2033,6 +2040,10 @@ impl Broker {
                 }
             }
         }
+    }
+    /// Kills and reaps the owned process tree. No ledger IO, so a busy ledger
+    /// cannot keep the plugin process alive.
+    fn terminate(&self) {
         if self.validation_only {
             CANDIDATES
                 .get_or_init(Default::default)
@@ -2056,7 +2067,8 @@ impl Broker {
             let _ = child.kill();
             let _ = child.wait();
         }
-        drop(child);
+    }
+    fn release_io(&self) {
         self.spools
             .lock()
             .unwrap_or_else(|cause| cause.into_inner())
@@ -3103,8 +3115,19 @@ pub(super) fn shutdown() {
             .map(|(_, broker)| broker)
             .collect()
     };
-    for broker in retired.into_iter().chain(candidates) {
-        broker.stop();
+    let stopping: Vec<_> = retired.into_iter().chain(candidates).collect();
+    // Exit kills every plugin process before joining any of them, and does no
+    // ledger IO of its own (#2045). The durable generation fence that `stop`
+    // writes for lifecycle retirement waits out the ledger's busy timeout,
+    // and serially that kept later plugins running and exit pending for
+    // seconds. Exit needs no fence: CLOSING already refuses new admissions
+    // and death recovery, and the next process treats every generation of
+    // this one as dead, exactly as after a crash.
+    for broker in &stopping {
+        broker.terminate();
+    }
+    for broker in &stopping {
+        broker.release_io();
     }
 }
 

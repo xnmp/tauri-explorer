@@ -14,7 +14,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Condvar, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 fn error(message: &str) -> AppError {
@@ -36,6 +36,20 @@ fn opaque(bytes: usize) -> Result<String, AppError> {
 static BOOT: OnceLock<String> = OnceLock::new();
 static RECONCILER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 static AUTO_RECONCILER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+/// Wakes both background loops for shutdown, so joining them never waits out
+/// a poll interval (#2045).
+static LOOP_WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+const LOOP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+/// Waits one poll interval, returning early once the host is closing.
+fn idle_between_passes() {
+    let (lock, wake) = &LOOP_WAKE;
+    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    // CLOSING is set before `shutdown` notifies under this mutex, so a pass
+    // that checked it just before shutdown cannot miss the wake-up.
+    let _ = wake
+        .wait_timeout_while(guard, LOOP_INTERVAL, |_| !backend::is_closing())
+        .unwrap_or_else(|e| e.into_inner());
+}
 pub(super) fn origin(label: &str) -> Result<String, AppError> {
     if label.len() > 64
         || !label
@@ -397,7 +411,7 @@ pub(super) fn initialize() -> Result<(), AppError> {
                 .spawn(|| {
                     while !backend::is_closing() {
                         super::ai_operations::auto_reconcile();
-                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        idle_between_passes();
                     }
                 })
                 .map_err(|_| error("Automatic AI worker could not start"))?,
@@ -431,13 +445,17 @@ pub(super) fn initialize() -> Result<(), AppError> {
                     schedule_reconcile(None,record);
                 }
             }
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            idle_between_passes();
         }
     }).map_err(|_| error("Background operation reconciliation worker could not start"))?;
     *reconciler = Some(worker);
     Ok(())
 }
 pub(super) fn shutdown() {
+    {
+        let _wake = LOOP_WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+        LOOP_WAKE.1.notify_all();
+    }
     let automatic = AUTO_RECONCILER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -686,11 +704,15 @@ pub(super) fn rejected(
     {
         return Ok(());
     }
-    if let Some(updated) =
-        settle_unaccepted(service_host::store()?, record, status, &mut |method| {
-            current.call(method, json!({"operationId":record.operation_id}))
-        })?
-    {
+    // The dead incarnation's death already moved this job to Recovering,
+    // bumping its revision past the caller's snapshot. Settle against the
+    // durable row this replacement may act on, as the reconciler does;
+    // `settle_unaccepted` still refuses if it changes again before the fence.
+    let store = service_host::store()?;
+    let record = recovery_job(store, current.manifest(), &generation, record)?;
+    if let Some(updated) = settle_unaccepted(store, &record, status, &mut |method| {
+        current.call(method, json!({"operationId":record.operation_id}))
+    })? {
         backend::release_job(&record.owner, record.job_id);
         emit(&updated);
     }

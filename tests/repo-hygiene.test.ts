@@ -36,7 +36,7 @@ describe("public repository hygiene", () => {
     expect(cargo).toMatch(
       /ignore:\n(?:\s*#.*\n)*\s*- dependency-name: "zip"\n\s*update-types: \["version-update:semver-major"\]/,
     );
-    expect(readRepositoryFile("src-tauri/Cargo.toml")).toMatch(/^zip = \{ version = "2",.*"bzip2"/m);
+    expect(readRepositoryFile("src-tauri/crates/explorer-platform/Cargo.toml")).toMatch(/^zip = \{ version = "2",.*"bzip2"/m);
   });
 
   it("declares build scripts for vendored crates with links, so manifest-only Dependabot can parse them (#1479)", () => {

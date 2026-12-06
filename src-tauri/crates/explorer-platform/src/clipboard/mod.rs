@@ -28,13 +28,23 @@ mod backend;
 mod change_counter;
 mod content;
 mod coordinator;
-#[cfg(test)]
-mod fake_backend;
+// The in-memory OS clipboard, for this crate's tests and (through
+// `test-support`) other crates' tests (#2046).
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake_backend;
 // Public for the app's listing round-trip test (#1592).
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 pub mod file_uri;
 #[cfg(all(not(windows), not(target_os = "macos")))]
 mod linux;
+/// The in-process Wayland data-control compositor on a socket, for other
+/// crates' clipboard tests (#2046; `linux/test_compositor.rs`).
+#[cfg(all(
+    not(windows),
+    not(target_os = "macos"),
+    any(test, feature = "test-support")
+))]
+pub use linux::test_compositor::serve_on_socket as serve_wayland_test_compositor;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
 #[cfg(windows)]
@@ -243,9 +253,95 @@ fn spawn_worker(
     sender
 }
 
-fn clipboard_queue() -> &'static mpsc::Sender<FileClipboardJob> {
-    static QUEUE: std::sync::OnceLock<mpsc::Sender<FileClipboardJob>> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| spawn_worker(platform::backend))
+/// One ordered file-clipboard worker (Copy, Cut, Paste and rename). The free
+/// `clipboard_*` functions use the process-wide one over this OS's clipboard;
+/// a test starts its own over `fake_backend::FakeOs` (`test-support`).
+/// Every method queues its job before its first await, so a cancelled caller
+/// cannot cancel or overtake an accepted job.
+#[derive(Clone)]
+pub struct FileClipboard {
+    queue: mpsc::Sender<FileClipboardJob>,
+}
+
+impl FileClipboard {
+    fn spawn(make_backend: impl FnOnce() -> Box<dyn ClipboardBackend> + Send + 'static) -> Self {
+        Self {
+            queue: spawn_worker(make_backend),
+        }
+    }
+
+    /// The process-wide worker over this OS's clipboard, started on first use.
+    pub fn process() -> &'static Self {
+        static PROCESS: std::sync::OnceLock<FileClipboard> = std::sync::OnceLock::new();
+        PROCESS.get_or_init(|| Self::spawn(platform::backend))
+    }
+
+    /// Publish a file selection. `notify` runs on the worker with the
+    /// accepted revision, even when the caller has gone.
+    pub async fn publish(
+        &self,
+        entries: Vec<serde_json::Value>,
+        operation: String,
+        notify: impl FnOnce(u64) + Send + 'static,
+    ) -> Result<FileClipboardSnapshot, AppError> {
+        #[cfg(feature = "e2e-hooks")]
+        if let Some(gate) = publish_gate(&entries) {
+            std::fs::write(gate.with_extension("queued"), b"")?;
+        }
+        request(&self.queue, |reply| FileClipboardJob::Publish {
+            entries,
+            operation,
+            reply,
+            notify: Box::new(notify),
+        })
+        .await?
+    }
+
+    pub async fn snapshot(&self) -> Result<FileClipboardSnapshot, AppError> {
+        request(&self.queue, |reply| FileClipboardJob::Snapshot { reply }).await?
+    }
+
+    pub async fn compare_and_clear(&self, revision: u64) -> Result<bool, AppError> {
+        request(&self.queue, |reply| FileClipboardJob::Clear {
+            revision,
+            reply,
+        })
+        .await?
+    }
+
+    pub async fn rekey(
+        &self,
+        revision: u64,
+        old_path: String,
+        entry: serde_json::Value,
+    ) -> Result<Option<FileClipboardSnapshot>, AppError> {
+        request(&self.queue, |reply| FileClipboardJob::Rekey {
+            revision,
+            old_path,
+            entry,
+            reply,
+        })
+        .await?
+    }
+
+    /// Claim the Cut at `revision` so exactly one paste moves it. A complete
+    /// move then clears it with [`Self::compare_and_clear`]; an unfinished one
+    /// returns it with [`Self::release_cut`].
+    pub async fn claim_cut(&self, revision: u64) -> Result<bool, AppError> {
+        request(&self.queue, |reply| FileClipboardJob::ClaimCut {
+            revision,
+            reply,
+        })
+        .await?
+    }
+
+    pub async fn release_cut(&self, revision: u64) -> Result<bool, AppError> {
+        request(&self.queue, |reply| FileClipboardJob::ReleaseCut {
+            revision,
+            reply,
+        })
+        .await
+    }
 }
 
 /// Queue a job, then wait for its reply. Queueing happens before the first
@@ -265,40 +361,25 @@ async fn request<T>(
         .map_err(|_| AppError::WorkerFailed("Clipboard worker exited".into()))
 }
 
-/// Publish a file selection. `notify` runs on the worker with the accepted
-/// revision, even when the caller has gone (the app emits
-/// `app://clipboard-sync` so every window refreshes).
+/// Publish a file selection on the process-wide worker. `notify` runs on the
+/// worker with the accepted revision, even when the caller has gone (the app
+/// emits `app://clipboard-sync` so every window refreshes).
 pub async fn clipboard_publish(
     entries: Vec<serde_json::Value>,
     operation: String,
     notify: impl FnOnce(u64) + Send + 'static,
 ) -> Result<FileClipboardSnapshot, AppError> {
-    #[cfg(feature = "e2e-hooks")]
-    if let Some(gate) = publish_gate(&entries) {
-        std::fs::write(gate.with_extension("queued"), b"")?;
-    }
-    request(clipboard_queue(), |reply| FileClipboardJob::Publish {
-        entries,
-        operation,
-        reply,
-        notify: Box::new(notify),
-    })
-    .await?
+    FileClipboard::process()
+        .publish(entries, operation, notify)
+        .await
 }
 
 pub async fn clipboard_snapshot() -> Result<FileClipboardSnapshot, AppError> {
-    request(clipboard_queue(), |reply| FileClipboardJob::Snapshot {
-        reply,
-    })
-    .await?
+    FileClipboard::process().snapshot().await
 }
 
 pub async fn clipboard_compare_and_clear(revision: u64) -> Result<bool, AppError> {
-    request(clipboard_queue(), |reply| FileClipboardJob::Clear {
-        revision,
-        reply,
-    })
-    .await?
+    FileClipboard::process().compare_and_clear(revision).await
 }
 
 pub async fn clipboard_rekey(
@@ -306,32 +387,20 @@ pub async fn clipboard_rekey(
     old_path: String,
     entry: serde_json::Value,
 ) -> Result<Option<FileClipboardSnapshot>, AppError> {
-    request(clipboard_queue(), |reply| FileClipboardJob::Rekey {
-        revision,
-        old_path,
-        entry,
-        reply,
-    })
-    .await?
+    FileClipboard::process()
+        .rekey(revision, old_path, entry)
+        .await
 }
 
 /// Claim the Cut at `revision` so exactly one paste moves it. A complete move
 /// then clears it with `clipboard_compare_and_clear`; an unfinished one
 /// returns it with `clipboard_release_cut`.
 pub async fn clipboard_claim_cut(revision: u64) -> Result<bool, AppError> {
-    request(clipboard_queue(), |reply| FileClipboardJob::ClaimCut {
-        revision,
-        reply,
-    })
-    .await?
+    FileClipboard::process().claim_cut(revision).await
 }
 
 pub async fn clipboard_release_cut(revision: u64) -> Result<bool, AppError> {
-    request(clipboard_queue(), |reply| FileClipboardJob::ReleaseCut {
-        revision,
-        reply,
-    })
-    .await
+    FileClipboard::process().release_cut(revision).await
 }
 
 #[cfg(test)]
@@ -449,6 +518,58 @@ mod worker_tests {
         .unwrap()
         .unwrap();
         assert!(!reclaimed);
+    }
+
+    /// The public handle a shell's tests use (#2046): a production worker over
+    /// the fake OS clipboard, read through the snapshot accessors.
+    #[test]
+    fn a_fake_os_worker_serves_the_public_handle() {
+        let os = FakeOs::default();
+        let clipboard = os.file_clipboard(Capabilities::OWNED);
+        let entries = vec![json!({ "name": "a.txt", "path": "/tmp/a.txt" })];
+        let notified = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen = notified.clone();
+        let cut = block_on(
+            clipboard.publish(entries.clone(), "cut".into(), move |revision| {
+                *seen.lock().unwrap() = Some(revision);
+            }),
+        )
+        .unwrap();
+        assert_eq!(cut.paths(), ["/tmp/a.txt"]);
+        assert_eq!(cut.entries(), Some(entries.as_slice()));
+        assert_eq!(cut.operation(), Some(ClipboardOperation::Cut));
+        assert_eq!(cut.mirror_error(), None);
+        assert_eq!(*notified.lock().unwrap(), Some(cut.revision()));
+        assert_eq!(os.paths(), vec!["/tmp/a.txt"]);
+
+        // Another program replaces the clipboard: a new revision, no app
+        // selection, and the old Cut can no longer be claimed.
+        os.external_copy(&["/tmp/b.txt"]);
+        let external = block_on(clipboard.snapshot()).unwrap();
+        assert_ne!(external.revision(), cut.revision());
+        assert_eq!(external.paths(), ["/tmp/b.txt"]);
+        assert_eq!(external.entries(), None);
+        assert_eq!(external.operation(), None);
+        assert!(!block_on(clipboard.claim_cut(cut.revision())).unwrap());
+
+        // Separate fakes are separate clipboards.
+        let other = FakeOs::default().file_clipboard(Capabilities::COPY_ONLY);
+        assert!(block_on(other.snapshot()).unwrap().paths().is_empty());
+    }
+
+    #[test]
+    fn a_failed_copy_mirror_is_reported_through_its_accessor() {
+        let os = FakeOs::default();
+        let clipboard = os.file_clipboard(Capabilities::COPY_ONLY);
+        os.fail_writes(true);
+        let copy = block_on(clipboard.publish(
+            vec![json!({ "name": "a.txt", "path": "/tmp/a.txt" })],
+            "copy".into(),
+            |_| {},
+        ))
+        .unwrap();
+        assert_eq!(copy.operation(), Some(ClipboardOperation::Copy));
+        assert!(copy.mirror_error().is_some_and(|error| !error.is_empty()));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Recursive cache observation owns its native operations on a separate worker.
-//! The directory lease mutex only submits demand; it never waits for this worker.
+//! A shell's directory lease mutex only submits demand; it never waits for this
+//! worker. Moved from the app with the search-cache coverage (#2046).
 use super::watch_observation::{Coverage, Observation};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,9 +45,9 @@ impl Desired {
 enum Command {
     Ensure(PathBuf, Demand, Arc<AtomicBool>, mpsc::Sender<bool>),
     Remove(PathBuf),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Barrier(mpsc::Sender<()>),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Maintain(Instant, Box<dyn FnOnce() + Send>, mpsc::Sender<()>),
     Stop,
 }
@@ -74,18 +75,19 @@ impl State {
     }
 }
 
-pub(super) struct SearchObservation {
+pub struct SearchObservation {
     commands: mpsc::Sender<Command>,
     state: Arc<Mutex<State>>,
 }
 
-pub(super) struct Registration {
+pub struct Registration {
     receive: mpsc::Receiver<bool>,
     cancelled: Arc<AtomicBool>,
 }
 
 impl Registration {
-    /// Call only after releasing the directory lease mutex.
+    /// Whether the root is covered. Call only after releasing any lock the
+    /// worker's callers share (the app's directory lease mutex).
     pub fn wait(self) -> bool {
         while !self.cancelled.load(Ordering::Acquire) {
             match self.receive.recv_timeout(Duration::from_millis(20)) {
@@ -136,8 +138,8 @@ impl SearchObservation {
                             );
                             #[cfg(feature = "e2e-hooks")]
                             wait_for_native_test_gate(&path);
-                            #[cfg(test)]
-                            super::fs_watcher::change_tests::wait_for_registration(&path);
+                            #[cfg(any(test, feature = "test-support"))]
+                            wait_for_registration(&path);
                             installed.insert(path.clone(), demand.clone());
                             update_admission(&published, &installed, &mut observation);
                             let result = observation.add(&path, true);
@@ -163,7 +165,7 @@ impl SearchObservation {
                         let _ = observation.remove(&path);
                     }
                     Some(Command::Stop) => break,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     Some(Command::Maintain(now, before, send)) => {
                         before();
                         observation.maintain(now);
@@ -174,7 +176,7 @@ impl SearchObservation {
                         let _ = send.send(());
                         continue;
                     }
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     Some(Command::Barrier(send)) => {
                         let mut state = published.lock().unwrap();
                         state.installed = installed.clone();
@@ -219,7 +221,7 @@ impl SearchObservation {
         Self { commands, state }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare(&self, path: &Path) -> Registration {
         self.prepare_cancellable(path, Arc::new(AtomicBool::new(false)))
     }
@@ -275,7 +277,7 @@ impl SearchObservation {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn add(&self, path: &Path, _retain_failed: bool) -> notify::Result<()> {
         if self.prepare(path).wait() {
             Ok(())
@@ -284,12 +286,12 @@ impl SearchObservation {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn maintain_for_test(&self, now: Instant) {
         self.maintain_after_for_test(now, || {});
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn maintain_after_for_test(&self, now: Instant, before: impl FnOnce() + Send + 'static) {
         let (send, receive) = mpsc::channel();
         self.commands
@@ -298,13 +300,13 @@ impl SearchObservation {
         receive.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn settle(&self) {
         self.settled().wait();
     }
 
     /// Queue a barrier now; wait on it after releasing any caller-held lock.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn settled(&self) -> Settled {
         let (send, receive) = mpsc::channel();
         self.commands.send(Command::Barrier(send)).unwrap();
@@ -312,10 +314,10 @@ impl SearchObservation {
     }
 }
 
-#[cfg(test)]
-pub(super) struct Settled(mpsc::Receiver<()>);
+#[cfg(any(test, feature = "test-support"))]
+pub struct Settled(mpsc::Receiver<()>);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Settled {
     pub fn wait(self) {
         self.0.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -401,4 +403,40 @@ fn wait_for_native_test_gate(path: &Path) {
         gate.with_extension("exited"),
         if gate.exists() { "released" } else { "timeout" },
     );
+}
+
+// Per-root gate on a recursive registration (test hook): `gate_registration`
+// arms it, the worker reports entry and then waits for the release. Other
+// roots, and other concurrently running tests, are unaffected.
+#[cfg(any(test, feature = "test-support"))]
+type SearchGate = (mpsc::Sender<()>, mpsc::Receiver<()>);
+#[cfg(any(test, feature = "test-support"))]
+static SEARCH_GATES: std::sync::OnceLock<Mutex<HashMap<PathBuf, SearchGate>>> =
+    std::sync::OnceLock::new();
+
+/// Hold the next recursive registration of `path`: the first receiver reports
+/// that the worker reached it, and sending on the returned sender releases it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn gate_registration(path: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    SEARCH_GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .insert(path.to_path_buf(), (entered_tx, release_rx));
+    (entered_rx, release_tx)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn wait_for_registration(path: &Path) {
+    let gate = SEARCH_GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .remove(path);
+    if let Some((entered, release)) = gate {
+        entered.send(()).unwrap();
+        release.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
 }

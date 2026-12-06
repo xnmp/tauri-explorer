@@ -63,14 +63,12 @@ pub(crate) use explorer_platform::files::publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub(crate) mod recovery;
 use explorer_platform::files::replacement;
-mod search_observation;
 pub mod shortcuts;
 pub mod trash;
 pub(crate) use explorer_platform::files::trash_artifact;
 pub mod trash_inventory;
 #[cfg(all(test, unix))]
 use explorer_platform::files::trash_origins;
-mod watch_observation;
 // The trash inventory's native Windows tests reach the Recycle Bin adapter here.
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_restore;

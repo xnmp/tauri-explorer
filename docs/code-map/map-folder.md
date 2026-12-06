@@ -398,7 +398,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `jobs.svelte.ts` — background jobs store (Ctrl+J); `retryJob` runs a failed job's `retry` once, then drops the entry or keeps it with the new error; a retrying entry is active (`isJobActive`: not dismissable or cleared); `dropRetries(owner)` for retired plugins.
 - `toast.svelte.ts` — toast notification store.
 - `rename-suggestion.svelte.ts` — inline-rename autocomplete providers (#215).
-- `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe. Hot for preview perf.
+- `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe; keys carry `thumbnailVersion` (modified time to the nanosecond via `modified_nanos`, and size: #1937, #2046). Hot for preview perf.
 - `thumbnail-loads.ts` — thumbnail loads shared by cache key: micro/full pools, queued work only for an on-screen watcher (#136), responses that outlive their tile still reach the cache, and a remount joins the load in flight. Hot.
 - `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599).
 - `startup-timing.ts` — boot/list/settings/commands/readiness milestones; main-window report also records app-run-to-ready on the Rust monotonic clock. The main window also mirrors each mark (and a bounded heartbeat) to the native log as `Startup(webview-progress)` while startup is pending (#936).
@@ -430,7 +430,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/api/copy-session.ts` — the ordered-session transport: one acknowledged request with request-local events, single-use conflict replies, cancellation handshake and native history settlement; copy and move share its registry.
 - `src/lib/api/move-session.ts` — the ordered move request over that transport.
 - `file-mutations.ts` — acknowledged forward mutation IPC; applies the settled native history summary before returning a receipt or warning.
-- `directory-wire.ts` — decodes the binary native listing format, validating every column, and reconstructs exact immutable domain entries.
+- `directory-wire.ts` — decodes the binary native listing format, validating every column (including the optional sub-second `modified_nanos` column, #2046), and reconstructs exact immutable domain entries.
 - `directory-wire-encode.ts` — byte-identical TypeScript encoder of that format for the mock backend and tests, kept out of the startup bundle.
 - `pane-session.ts` — typed IPC wrappers for Rust-authoritative `PaneModel` sessions, sub-8 KiB `Channel` deltas, raw `TEL1` range reads (`pane_read_range`) and wire-path queries (`pane_query_paths`) (#2007).
 - `mock-pane-sessions.ts` — browser/E2E mock handlers for `pane_open_session`, `pane_close_session`, `pane_update_view`, `pane_read_range`, `pane_query_paths` (#2007).
@@ -823,7 +823,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `progress.rs` — the Tauri event bus as the platform progress tracker's `ProgressSink` (`AppEvents`).
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
 - `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
-- `translucency.rs` — the window material for the Translucency setting (#1757): macOS vibrancy, Windows acrylic (22H2+) or Mica by OS build, none elsewhere; legacy-key fallback for an unmigrated settings.json, the main window's effects, and the `__TRANSLUCENCY_MATERIAL__` init script every page reads; reads a JS-created window's material from its `material=` URL parameter.
+- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
 - `user_report_github.rs` — the report-token commands over `src-tauri/crates/explorer-platform/src/user_report_github.rs` (#1455, #2044).
@@ -888,7 +888,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ### src-tauri/src/files/ — file operations module.
 
-- `pdf_preview.rs` — bounded regular-file PDF reads on blocking workers and native HTTP/HTTPS/mailto annotation-link dispatch (#728–#730).
+- `pdf_preview.rs` — `read_pdf_bytes` (raw `ipc::Response`) and `open_pdf_link` Tauri commands over `explorer_platform::files::pdf_preview` (#728–#730, #2046).
+- `video_info.rs` — `probe_video_codec` and `save_file_copy` Tauri commands over `explorer_platform::files::video_info` (#2046).
 
 - `src-tauri/crates/explorer-platform/src/files/recovery/private_storage.rs` — shared retained-handle recovery privacy policy; Unix effective-owner, permission, kind and single-link validation.
 - `src-tauri/crates/explorer-platform/src/files/recovery/private_storage/windows.rs` — Windows protected ACL, kind/reparse, hardlink and delete-pending evidence checks through retained handles.
@@ -899,7 +900,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `mod.rs` — files module root + re-exports; `FileEntry` incl. `is_git_repo` and `metadata_to_entry`'s one-stat-per-directory git-repo-root detection (#463).
 - `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation. Hot.
-- `directory_wire.rs` — binary listing encoding (TEL1 header + columns) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
+- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
 - `listing_reaper.rs` — frees large unshared listings on a background thread so the IPC reply is not held behind their drop (#1417).
 - `directory_cache.rs` — bounded shared directory snapshots; request-owned publication permits reject invalidated, evicted and superseded reads.
 - `src-tauri/crates/explorer-platform/src/files/move_session.rs` — the move effect for that engine: physical inspection, same-directory no-op, subtree rejection, un-prompted-overwrite refusal, and an incomplete source removal reported as uncertain rather than success.
@@ -912,10 +913,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/crates/explorer-platform/src/files/entry_execution.rs` — entry outcome settlement through the admission seam, bound worker execution and completion/retirement for forward commands and rename inverses.
 - `trash.rs` — re-exports the platform's trash/restore orchestration (`delete`, `restore`, Linux `trash_publication`), which the app runs with its recovery runtime as the `Admit` (#2028); dispatch, batch, restore planning and the orchestration live in `src-tauri/crates/explorer-platform/src/files/trash.rs`.
 - `trash_inventory.rs` — the `list_trash` command; listing, the registry, restore planning and the restore/restore-to/delete of listed items live in `src-tauri/crates/explorer-platform/src/files/trash_inventory.rs`, run with the app's recovery runtime as the `Admit` (#2024, #2028).
-- `fs_watcher.rs` — blocking native directory watch adapter, coalesced retirement cleanup and recursive search-cache coverage; directory-changed events preserve mutation priority and observation time.
+- `fs_watcher.rs` — blocking native directory watch adapter, coalesced retirement cleanup and per-lease admission of recursive search-cache coverage (the observation, worker and cache invalidation are the platform's `files::{watch_observation, search_observation, search_watch}`, #2046); directory-changed events preserve mutation priority and observation time. Tests: `src-tauri/test_support/fs_watcher_changes.rs`.
 - `directory_watches.rs` — renderer-owned directory lease identities, shared registrations, cancellation, failed-release retry and retired-observer reconstruction.
-- `src-tauri/src/files/search_observation.rs` — independent recursive-search watch worker, demand-incarnation fences and live coverage snapshots; never runs native work under the direct directory lease mutex.
-- `watch_observation.rs` — shared native generations, parent/root registration roles, callback failure/rescan recovery, partial recursive registration isolation and retry deadlines.
 - `git_status.rs` — per-entry git status indicators.
 - `drives.rs` — Tauri command/event wrapper over `src-tauri/crates/explorer-platform/src/files/drives.rs` (#2024).
 - `linux_volumes.rs` — Tauri command/event wrapper over `src-tauri/crates/explorer-platform/src/files/linux_volumes.rs` (#2024).
@@ -1123,7 +1122,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `src/lib/components/VideoPreview.svelte` — explicit native-decoder playback controls, focused media keys, error fallback and synchronous source detachment.
 - `src/lib/domain/video-preview.ts` — pure time/seek values and keyboard ownership, including held-key and Super handling.
-- `src-tauri/src/files/video_info.rs` — bounded head/tail codec sniffing (MP4/MOV, Matroska/WebM, AVI) and `save_file_copy` for the unsupported-codec preview state: plain `fs::copy` after refusing any destination that is the source by file identity (#1588); contracts in `src-tauri/test_support/save_file_copy_test.rs`.
+- `src-tauri/crates/explorer-platform/src/files/video_info.rs` — bounded head/tail codec sniffing (MP4/MOV, Matroska/WebM, AVI) and `save_file_copy` for the unsupported-codec preview state: plain `fs::copy` after refusing any destination that is the source by file identity (#1588); contracts in `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs`. Moved from the app in #2046; `src-tauri/src/files/video_info.rs` keeps the commands.
 - `src/lib/state/video-preview-lifetime.ts` — two-phase capability adoption and cancellation; rejects late source URLs and releases once.
 - `src/lib/state/video-companion-audio.ts` — Linux-only dropped-audio-track detection and the hidden `<audio>` follower (play/pause/seek/drift/volume/mute) (#1171).
 - `src/lib/api/video-preview.ts` — acknowledged native-session acquisition, scoped preparation and release IPC.
@@ -1242,9 +1241,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `lib.rs` — crate entry and public exports (`DirArena`, `PaneModel`, `RefreshPolicy`, `Vfs`, `OsVfs`, `MemoryVfs`, `wire_path`, `CoreError`).
 - `error.rs` — UI-agnostic `CoreError` enum mapped into `AppError` by the Tauri shell.
 - `wire_path.rs` — canonical ADR 0031 bijective wire-path codec and path algebra shared by `explorer-core` and `src-tauri`.
-- `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>`, packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
+- `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>` (whole-second `mtime_secs` for sorting/formatting plus `mtime_subsec_nanos` for content versions, #2046), packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
 - `vfs.rs` — `Vfs` trait, Linux `getdents64` + parallel `fstatat` `OsVfs` (portable fallback elsewhere), `ScanMode::{Full, LazyName}`, and deterministic `MemoryVfs`.
-- `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation, and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).
+- `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation (a row changes when its sub-second mtime does, `DeltaEntry::modified_nanos`, #2046), and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).
 
 
 ## src-tauri/crates/explorer-platform/src/ — Tauri-free shared backend services (CI-guarded by `scripts/check-core-purity.mjs`, #2022). The Tauri crate re-exports each module at its old `crate::<name>` path; `test-support` feature exposes the cfg(test) fault hooks to app tests.
@@ -1379,17 +1378,28 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/files/image_resolution.rs` — bounded header-only intrinsic raster dimensions (PNG/JPEG/GIF/WebP/BMP, 1 MiB read, 4 concurrent reads), no directory-listing overhead.
 - `src-tauri/crates/explorer-platform/src/open_history.rs` — opaque app-data `open-history.json` read (missing/oversized → empty) and atomic write for the Details "Date opened" column (#1525).
 
+### src-tauri/crates/explorer-platform/src/ — shell seams moved in #2046 (the app keeps their Tauri commands).
+
+- `src-tauri/crates/explorer-platform/src/translucency.rs` — window material policy (#1757): `Material` (names, `from_name`, `is_windows_backdrop`), `windows_material(build)` (Acrylic from 22523, Mica from 22000), `platform_material()` and the `translucency_enabled` setting predicate with the pre-#1757 legacy keys. The Tauri `WindowEffect` mapping stays in the app's `translucency.rs`.
+- `src-tauri/crates/explorer-platform/src/files/pdf_preview.rs` — bounded (64 MiB) regular-file PDF reads that never block on a FIFO, and `http`/`https`/`mailto` link checks before launching the default handler (#728–#730).
+
+- `src-tauri/crates/explorer-platform/src/files/watch_observation.rs` — shared native (`notify`) observation generations, parent/root registration roles, callback failure/rescan recovery, partial recursive registration isolation and retry deadlines (ADR 0013; moved from the app, #2046).
+- `src-tauri/crates/explorer-platform/src/files/watch_observation/test_doubles.rs` — `NativeHarness` (injected watcher factory with scripted failures, faults, blocking and event emission) and exact-path `subscribe_changes` receipts; `cfg(test)` or `test-support`.
+- `src-tauri/crates/explorer-platform/src/files/search_observation.rs` — independent recursive-search watch worker, demand-incarnation fences and live coverage snapshots; never runs native work under a caller's lease mutex; `gate_registration` test hook (`test-support`).
+- `src-tauri/crates/explorer-platform/src/files/search_watch.rs` — recursive search-cache coverage: `CacheInvalidation` (`GlobalSearchCache`, any `Arc<SearchEntryCache<T>>`), `recursive_observation` (notices → cache invalidation), `native_watcher`, and `SearchCacheWatch`, a complete `search::SearchCacheCoverage` for a shell without directory leases (covers a searched root until `release`). The app admits the same observation per directory lease in `src-tauri/src/files/fs_watcher.rs`.
+
 ### src-tauri/crates/explorer-platform/src/clipboard/ — OS clipboard backends and the ordered file-clipboard worker (#2027).
 
-- `src-tauri/crates/explorer-platform/src/clipboard/mod.rs` — async clipboard API (`clipboard_publish`/`snapshot`/`claim_cut`/…, text/image reads, `paste_image`), the process-wide ordered `file-clipboard` worker (jobs queued before awaiting, so cancelled IPC cannot drop accepted writes) and one-time platform backend selection; publication notifies through a closure.
+- `src-tauri/crates/explorer-platform/src/clipboard/mod.rs` — async clipboard API (`clipboard_publish`/`snapshot`/`claim_cut`/…, text/image reads, `paste_image`), the ordered `file-clipboard` worker behind the `FileClipboard` handle (jobs queued before awaiting, so cancelled IPC cannot drop accepted writes; the free functions use `FileClipboard::process()`, a test starts one over `fake_backend::FakeOs`, #2046) and one-time platform backend selection; publication notifies through a closure. `serve_wayland_test_compositor` re-exports the Wayland test compositor under `test-support`.
 - `src-tauri/crates/explorer-platform/src/clipboard/backend.rs` — the platform seam: `ClipboardBackend` (worker-owned file-list read/write, owner token, selection owner, Cut admission; defaults fail closed) and `ClipboardReader` (stateless text/image reads).
-- `src-tauri/crates/explorer-platform/src/clipboard/coordinator.rs` — `FileClipboardCoordinator`: revisioned app selection, external-change adoption, Cut ownership proof, failed-Copy-mirror fallback, CAS clear, rekey and the `CutLease` claim (#835, #871). Behavioural tests run on every platform against `fake_backend.rs`.
-- `src-tauri/crates/explorer-platform/src/clipboard/fake_backend.rs` — test-only in-memory OS clipboard with configurable ownership/owner-identity capabilities and simulated external programs and failures.
+- `src-tauri/crates/explorer-platform/src/clipboard/coordinator.rs` — `FileClipboardCoordinator`: revisioned app selection, external-change adoption, Cut ownership proof, failed-Copy-mirror fallback, CAS clear, rekey and the `CutLease` claim (#835, #871); `FileClipboardSnapshot` read-only accessors (`revision`, `entries`, `paths`, `operation`, `mirror_error`, #2046). Behavioural tests run on every platform against `fake_backend.rs`.
+- `src-tauri/crates/explorer-platform/src/clipboard/fake_backend.rs` — in-memory OS clipboard (`FakeOs`, `Capabilities`) with configurable ownership/owner-identity capabilities and simulated external programs and failures; `FakeOs::file_clipboard` starts a production worker over it. Built for tests and, through `test-support`, for other crates' tests (#2046).
 - `src-tauri/crates/explorer-platform/src/clipboard/change_counter.rs` — `CounterOwnership`: Cut ownership from a clipboard change counter (Windows sequence number, macOS `changeCount`) observed around a read-back of the write's private token (#877); pure, tested everywhere.
 - `src-tauri/crates/explorer-platform/src/clipboard/content.rs` — report-screenshot image reads and paste-image-to-file over any `ClipboardReader`.
 - `src-tauri/crates/explorer-platform/src/clipboard/file_uri.rs` — `file://` URI list and `x-special/gnome-copied-files` encoding/decoding (Linux; tested everywhere).
 - `src-tauri/crates/explorer-platform/src/clipboard/linux/mod.rs` — `wl-clipboard`/`xclip` CLI adapter shared by the Linux backends, and the Linux text/image reader.
 - `src-tauri/crates/explorer-platform/src/clipboard/linux/data_control.rs` — the Wayland Cut owner: the app binary's private early mode (`main.rs` → `run_clipboard_owner`) is an `ext`/`wlr` data-control source offering the file list plus the write's private token type; exits when replaced, or with a distinct code when the compositor lacks data-control (#927).
+- `src-tauri/crates/explorer-platform/src/clipboard/linux/test_compositor.rs` — in-process `wayland-server` compositor with a seat and both data-control protocols (test fixture; `test-support` exposes `serve_on_socket` to other crates as `clipboard::serve_wayland_test_compositor`, #927, #2046): serves real `wl-clipboard` clients on a socket.
 - `src-tauri/crates/explorer-platform/src/clipboard/linux/wayland.rs` — Wayland file-list backend: a held owner per write proves Cut by reading its token back while it runs (#877, #927); without data-control a `wl-copy --foreground` owner serves Copy and Cut is refused; `wl-paste` reads; simulated-compositor lifecycle/race tests and an ignored real test (private `cage`, or the in-process test compositor on a socket).
 - `src-tauri/crates/explorer-platform/src/clipboard/linux/x11.rs` — X11 file-list backend: `clipboard-rs` multi-target owner with the private Cut token, `x11rb` selection owner; ignored real-Xvfb coordinator test.
 - `src-tauri/crates/explorer-platform/src/clipboard/macos.rs` — macOS backend/reader: lossless Foundation file-URL encoding and ordered `NSPasteboard` item writes with a first-item private token and `changeCount` Cut ownership (#877), `clipboard-rs` file reads, `pbpaste`, `osascript`, and the AppleScript PNG parser; ignored real-pasteboard test run by rust-platforms CI.
@@ -1466,6 +1476,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_branch_status_tests.rs` — temp-repo `classify_branches` tests (merge, squash, partial squash, stale, protected trunk, bounded searches) for `git_branch_status.rs` (#1081; moved from `src-tauri/test_support/`, #2042).
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
+- `src-tauri/crates/explorer-platform/test_support/watch_observation.rs` — native observation contracts over `NativeHarness` (moved from `src-tauri/test_support/`, #2046).
+- `src-tauri/crates/explorer-platform/test_support/search_watch.rs` — `SearchCacheWatch` contracts: covered roots reuse listings until a change, failed roots recover, faults drop listings, release and cancellation (#2046).
+- `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs` — `save_file_copy` black-box contracts (#1588): no alias of the source can be the destination, special files never block, every other outcome is plain `fs::copy` (moved from `src-tauri/test_support/`, #2046).
 - `src-tauri/crates/explorer-platform/test_support/image_resolution.rs` — header dimensions per raster format, replaced files re-read, and unavailable inputs yielding `None`.
 - `src-tauri/crates/explorer-platform/test_support/native_directory_contract.rs` — cross-platform real filesystem contracts for retained anchors, exclusive creation/rename, removal kinds, existence and invalid-name rejection.
 - `src-tauri/crates/explorer-platform/test_support/prepared_selection.rs` — protocol contracts with an inert fake item: ordering, refused keys consume nothing, per-item failures stay aligned, mid-selection refusal, budget accounting, alias/overlap/container claims and artifact claims.
@@ -1482,6 +1495,6 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `permanent_delete.rs`, `trash_mounts.rs`, `trash_outcome.rs`, `windows_paths.rs`, `windows_restore.rs` — identity-bound deletion, mount-aware trash placement, Windows callback classification, path comparison and Shell restore contracts.
 - `recovery_journal.rs`, `recovery_resources.rs`, `recovery_checkpoint.rs`, `recovery_move_model.rs` — durable journal, resource-key, checkpoint and move-model contracts.
 - `src-tauri/crates/explorer-platform/test_support/preview_rendition.rs` — rendition sizing, encoding (alpha → PNG, ICC, 4:4:4, no halos), EXIF orientation, originals kept, cache keying, single decode under concurrency (#1054).
-- `src-tauri/crates/explorer-platform/test_support/wayland_data_control_compositor.rs` — in-process `wayland-server` compositor with a seat and both data-control protocols; drives the Wayland Cut owner over the real wire protocol and can serve real `wl-clipboard` clients on a socket (#927).
+- `src-tauri/crates/explorer-platform/test_support/wayland_data_control_compositor.rs` — drives the Wayland Cut owner over the real wire protocol against `clipboard/linux/test_compositor.rs` (offers, token, replacement, no-data-control exit, request framing; #927).
 - `src-tauri/crates/explorer-platform/test_support/clipboard_order.rs` — controlled native-worker write gates for ordered clipboard publication.
 - `src-tauri/crates/explorer-platform/test_support/image_crop.rs` — crop encoder contracts over the checked-in fixtures (formats, orientation, animation, bounds).

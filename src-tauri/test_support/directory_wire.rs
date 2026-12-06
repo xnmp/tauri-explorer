@@ -24,6 +24,7 @@ fn entry(name: &str, path: &str) -> FileEntry {
         kind: FileKind::File,
         size: 0,
         modified: String::new(),
+        modified_nanos: 0,
         is_symlink: false,
         symlink_target: None,
         is_empty: None,
@@ -45,6 +46,38 @@ fn native_bytes_match_the_shared_decoder_contract() {
             assert_eq!(hex(&body), fixture["wire"].as_str().unwrap());
         }
     }
+}
+
+/// A same-second rewrite must reach the webview as a different entry (#2046):
+/// the sub-second time travels in its own column, present only when needed.
+#[test]
+fn sub_second_modified_times_get_a_column_only_when_some_row_has_one() {
+    let whole = encode_listing(
+        &DirectoryListing {
+            path: "/d".into(),
+            entries: Arc::new(vec![entry("a", "/d/a"), entry("b", "/d/b")]),
+        },
+        NoExtra {},
+    );
+    assert!(header_of(&whole).get("nanos").is_none());
+    let timed = FileEntry {
+        modified_nanos: 600_000_000,
+        ..entry("b", "/d/b")
+    };
+    let body = encode_listing(
+        &DirectoryListing {
+            path: "/d".into(),
+            entries: Arc::new(vec![entry("a", "/d/a"), timed]),
+        },
+        NoExtra {},
+    );
+    assert_eq!(header_of(&body)["nanos"], true);
+    let header_len = u32::from_le_bytes(body[4..8].try_into().unwrap()) as usize;
+    let rows = &body[8 + header_len..];
+    // sizes, name units, modified units, then the nanos column.
+    let nanos = &rows[2 * (8 + 4 + 4)..2 * (8 + 4 + 4) + 8];
+    assert_eq!(&nanos[..4], &0u32.to_le_bytes());
+    assert_eq!(&nanos[4..], &600_000_000u32.to_le_bytes());
 }
 
 #[test]

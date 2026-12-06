@@ -1,8 +1,9 @@
 use super::*;
+use notify::Watcher;
 
 #[test]
 fn blocked_recursive_registration_does_not_delay_unrelated_folder_navigation() {
-    use super::super::watch_observation::tests::NativeHarness;
+    use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
     use std::sync::mpsc;
     let root = tempfile::tempdir().unwrap();
     let destination = tempfile::tempdir().unwrap();
@@ -122,22 +123,13 @@ fn mutation_is_ready_despite_newer_watcher_churn_and_keeps_latest_observation() 
     assert!(!next.ready(start + Duration::from_millis(30)));
 }
 
-impl CacheInvalidation for Arc<crate::search_cache::SearchEntryCache<String>> {
-    fn changed(&self, path: &Path) {
-        self.invalidate_for_change(path);
-    }
-    fn root(&self, path: &Path) {
-        self.invalidate_root(path);
-    }
-}
-
 fn cache_observer(
     cache: Arc<crate::search_cache::SearchEntryCache<String>>,
 ) -> (
     NativeObserver<Arc<crate::search_cache::SearchEntryCache<String>>>,
-    super::super::watch_observation::tests::NativeHarness,
+    explorer_platform::files::watch_observation::test_doubles::NativeHarness,
 ) {
-    use super::super::watch_observation::tests::NativeHarness;
+    use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
     let direct = NativeHarness::default();
     let recursive = NativeHarness::default();
     let observer = NativeObserver::with_cache(cache, |mode| match mode {
@@ -303,7 +295,7 @@ fn issue_974_shared_owner_retirement_preserves_cache_until_final_owner_retires()
 
 #[test]
 fn released_search_registration_cannot_cover_a_reacquired_directory() {
-    use super::super::watch_observation::tests::NativeHarness;
+    use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
     use std::sync::mpsc;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().to_string_lossy().into_owned();
@@ -365,7 +357,7 @@ fn released_search_registration_cannot_cover_a_reacquired_directory() {
 
 #[test]
 fn published_recursive_health_observes_native_callback_faults_immediately() {
-    use super::super::watch_observation::tests::NativeHarness;
+    use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
     let root = tempfile::tempdir().unwrap();
     let cache = Arc::new(crate::search_cache::SearchEntryCache::<String>::new());
     use std::sync::{atomic::AtomicUsize, mpsc};
@@ -428,7 +420,7 @@ fn published_recursive_health_observes_native_callback_faults_immediately() {
 
 #[test]
 fn cancelled_recursive_demand_is_not_installed_or_recovered() {
-    use super::super::watch_observation::tests::NativeHarness;
+    use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
     let root = tempfile::tempdir().unwrap();
     let queued = root.path().join("queued");
     std::fs::create_dir(&queued).unwrap();
@@ -567,36 +559,6 @@ fn watch_limit_recovery_does_not_block_navigation_and_cancelled_failures_do_not_
     assert_eq!(recursive.watch_count(cancelled_root.path()), 1);
     assert!(!watches.observer.search.healthy(cancelled_root.path()));
     assert!(watches.observer.search.healthy(root.path()));
-}
-
-// Per-root gate on the real streaming-command path; no mock invocation or
-// substitute search implementation. Other concurrently running tests are free.
-type SearchGate = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
-static SEARCH_GATES: OnceLock<Mutex<HashMap<PathBuf, SearchGate>>> = OnceLock::new();
-
-pub(crate) fn gate_registration(
-    path: &Path,
-) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    SEARCH_GATES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap()
-        .insert(path.to_path_buf(), (entered_tx, release_rx));
-    (entered_rx, release_tx)
-}
-
-pub(crate) fn wait_for_registration(path: &Path) {
-    let gate = SEARCH_GATES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap()
-        .remove(path);
-    if let Some((entered, release)) = gate {
-        entered.send(()).unwrap();
-        release.recv_timeout(Duration::from_secs(10)).unwrap();
-    }
 }
 
 #[test]
@@ -790,7 +752,9 @@ impl Watcher for GatedWatch {
 /// receipt is delivered. Arming must therefore wait out the queued rebuild.
 #[test]
 fn issue_1152_arming_waits_for_a_queued_overlap_rebuild_before_a_write() {
-    use super::super::watch_observation::tests::{subscribe_changes, NativeHarness};
+    use explorer_platform::files::watch_observation::test_doubles::{
+        subscribe_changes, NativeHarness,
+    };
     use std::sync::mpsc;
     let fixture = tempfile::tempdir().unwrap();
     let parent = fixture.path().join("parent");

@@ -29,6 +29,7 @@ export function encodeDirectoryListing(listing: DirectoryListing, extra: Record<
     : null;
   const prefix = candidate !== null && entries.every((e) => e.path === candidate + e.name) ? candidate : null;
   const hasTargets = entries.some((e) => e.symlink_target !== undefined && e.symlink_target !== null);
+  const hasNanos = entries.some((e) => (e.modified_nanos ?? 0) !== 0);
   const utf8 = new TextEncoder();
   const columns = [
     entries.filter((e) => isAscii(e.name)).map((e) => e.name).join(""),
@@ -41,10 +42,11 @@ export function encodeDirectoryListing(listing: DirectoryListing, extra: Record<
     path: listing.path, path_prefix: prefix, count: entries.length,
     bytes: columns.map((column) => column.length) as Header["bytes"],
     ...(hasTargets ? { targets: true as const } : {}),
+    ...(hasNanos ? { nanos: true as const } : {}),
     ...extra,
   };
   const headerBytes = utf8.encode(JSON.stringify(header));
-  const unitColumns = 2 + (prefix === null ? 1 : 0) + (hasTargets ? 1 : 0);
+  const unitColumns = 2 + (prefix === null ? 1 : 0) + (hasTargets ? 1 : 0) + (hasNanos ? 1 : 0);
   const rows = entries.length * (8 + 4 * unitColumns + 1);
   const out = new Uint8Array(8 + headerBytes.length + rows + columns.reduce((sum, c) => sum + c.length, 0));
   const view = new DataView(out.buffer);
@@ -58,6 +60,7 @@ export function encodeDirectoryListing(listing: DirectoryListing, extra: Record<
   units(entries.map((e) => e.modified));
   if (prefix === null) units(entries.map((e) => e.path));
   if (hasTargets) units(entries.map((e) => e.symlink_target ?? ""));
+  if (hasNanos) for (const e of entries) { view.setUint32(at, e.modified_nanos ?? 0, true); at += 4; }
   for (const e of entries) {
     const empty = e.is_empty === undefined || e.is_empty === null ? 0 : e.is_empty ? 2 : 1;
     out[at++] = (e.kind === "directory" ? FLAG_DIRECTORY : 0) | (e.is_symlink ? FLAG_SYMLINK : 0)

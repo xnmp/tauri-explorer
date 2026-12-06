@@ -116,6 +116,25 @@ describe("preview content dispatch and replacement", () => {
     expect(mocks.loadPreviewImage).toHaveBeenCalledTimes(2);
   });
 
+  it("reloads an image and Markdown rewritten within one second with the same size (#2046)", async () => {
+    const s = surface();
+    const first = { ...file("a.png"), modified: "2026-01-02T03:04:05", modified_nanos: 100_000_000 };
+    const second = { ...first, modified_nanos: 600_000_000 };
+    mocks.loadPreviewImage.mockResolvedValueOnce(ready("blob:first")).mockResolvedValueOnce(ready("blob:second"));
+    await s.load(first);
+    await s.load(second);
+    expect(mocks.loadPreviewImage).toHaveBeenCalledTimes(2);
+    expect(s.content).toMatchObject({ url: "blob:second" });
+
+    // Markdown is the cached text kind: a whole-second key would reuse "first".
+    const notes = { ...file("notes.md"), modified: first.modified, modified_nanos: 100_000_000 };
+    mocks.readTextFile.mockResolvedValueOnce({ ok: true, data: "first" }).mockResolvedValueOnce({ ok: true, data: "second" });
+    await s.load(notes);
+    await s.load({ ...notes, modified_nanos: 600_000_000 });
+    expect(mocks.readTextFile).toHaveBeenCalledTimes(2);
+    expect(markdownHtml(s.content)).toContain("second");
+  });
+
   it("rejects an old same-path image revision and reuses source pixels on an unchanged revisit", async () => {
     const s = surface();
     const entry = file("a.jpg");

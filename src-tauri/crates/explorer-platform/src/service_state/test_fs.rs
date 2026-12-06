@@ -1,6 +1,9 @@
 //! Faults and power-loss snapshots around production filesystem boundaries.
 //! SQLite retains real FULL-synchronous transactions. Entry durability and file
-//! content durability are tracked independently, including partial writes.
+//! content durability are tracked independently, including partial writes. A
+//! file created since its last sync has no durable object at all: a synced
+//! directory entry cannot keep it, and a hard link to it shares that state
+//! (#2053).
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -146,7 +149,9 @@ struct State {
     removed: BTreeMap<PathBuf, Vec<u8>>,
     removed_aliases: BTreeMap<PathBuf, (String, Vec<PathBuf>)>,
     entries: BTreeMap<PathBuf, Entry>,
-    contents: BTreeMap<PathBuf, Vec<u8>>,
+    /// Durable contents of each written path; `None` while the file object
+    /// created since the last barrier has never been synced.
+    contents: BTreeMap<PathBuf, Option<Vec<u8>>>,
 }
 #[derive(Clone)]
 enum Entry {
@@ -193,8 +198,8 @@ impl TestFs {
         if path.is_dir() {
             return;
         }
-        let content = fs::read(path).unwrap_or_default();
-        if !path.exists() {
+        let content = path.exists().then(|| fs::read(path).unwrap_or_default());
+        if content.is_none() {
             state.entries.entry(path.into()).or_insert(Entry::Missing);
         }
         state.contents.entry(path.into()).or_insert(content);
@@ -202,10 +207,20 @@ impl TestFs {
     pub fn created(&self, path: &Path) {
         let mut state = self.0.lock().unwrap();
         state.entries.entry(path.into()).or_insert(Entry::Missing);
-        state.contents.entry(path.into()).or_default();
+        state.contents.entry(path.into()).or_insert(None);
     }
     pub fn file_synced(&self, path: &Path) {
         self.0.lock().unwrap().contents.remove(path);
+    }
+    /// Call after `fs::hard_link(source, target)`. Both names reach one file
+    /// object, so the target is exactly as durable as the source was: linking
+    /// never flushes data, and an unsynced source leaves the target unsynced.
+    pub fn linked(&self, source: &Path, target: &Path) {
+        let mut state = self.0.lock().unwrap();
+        match state.contents.get(source).cloned() {
+            Some(content) => state.contents.insert(target.into(), content),
+            None => state.contents.remove(target),
+        };
     }
     pub fn before_rename(&self, source: &Path, target: &Path) {
         let mut state = self.0.lock().unwrap();
@@ -234,7 +249,16 @@ impl TestFs {
     pub fn unflushed_data_paths(&self) -> Vec<(PathBuf, u64)> {
         let state = self.0.lock().unwrap();
         let mut paths = BTreeMap::new();
-        for (path, bytes) in state.removed.iter().chain(state.contents.iter()) {
+        let contents = state
+            .contents
+            .iter()
+            .map(|(path, bytes)| (path, bytes.as_deref().unwrap_or_default()));
+        for (path, bytes) in state
+            .removed
+            .iter()
+            .map(|(path, bytes)| (path, bytes.as_slice()))
+            .chain(contents)
+        {
             if is_data_path(path) {
                 paths
                     .entry(path.clone())
@@ -259,8 +283,11 @@ impl TestFs {
         state
             .removed
             .iter()
-            .chain(state.contents.iter())
             .any(|(p, v)| is_data_path(p) && v == bytes)
+            || state
+                .contents
+                .iter()
+                .any(|(p, v)| is_data_path(p) && v.as_deref() == Some(bytes))
             || state
                 .entries
                 .iter()
@@ -276,12 +303,13 @@ impl TestFs {
         if state.unlink {
             return Err(std::io::Error::other("injected unlink failure"));
         }
-        let bytes = state
-            .contents
-            .get(path)
-            .cloned()
-            .or_else(|| fs::read(path).ok());
-        let newly_created = matches!(state.entries.get(path), Some(Entry::Missing));
+        let bytes = match state.contents.get(path) {
+            Some(content) => content.clone(),
+            None => fs::read(path).ok(),
+        };
+        // A never-synced file object cannot return, whatever its entry did.
+        let newly_created = matches!(state.entries.get(path), Some(Entry::Missing))
+            || matches!(state.contents.get(path), Some(None));
         let identity = model_file_identity(path).ok();
         let aliases = identity
             .as_ref()
@@ -366,9 +394,12 @@ impl TestFs {
                 }
             }
         }
-        for (path, bytes) in std::mem::take(&mut state.contents) {
+        for (path, content) in std::mem::take(&mut state.contents) {
             if path.is_file() {
-                fs::write(path, bytes).unwrap();
+                match content {
+                    Some(bytes) => fs::write(path, bytes).unwrap(),
+                    None => fs::remove_file(path).unwrap(),
+                }
             }
         }
         let aliases = std::mem::take(&mut state.removed_aliases);
@@ -481,10 +512,63 @@ mod tests {
         let oracle = TestFs::default();
         let path = root.path().join("stdout");
         oracle.before_mutation(&path);
+        fs::write(&path, b"paid image").unwrap();
+        crate::durable_dir::sync_file(&path).unwrap();
+        oracle.file_synced(&path);
+        oracle.sync(root.path()).unwrap();
+        oracle.before_mutation(&path);
         fs::write(&path, b"partial").unwrap();
         oracle.sync(root.path()).unwrap();
         oracle.power_loss();
-        assert_eq!(fs::read(path).unwrap(), b"");
+        assert_eq!(fs::read(path).unwrap(), b"paid image");
+    }
+    #[test]
+    fn directory_sync_never_keeps_a_file_that_was_never_synced() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let path = root.path().join("stdout");
+        oracle.before_mutation(&path);
+        fs::write(&path, b"partial").unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!path.exists());
+    }
+    #[test]
+    fn hard_link_to_an_unsynced_file_is_not_durable_after_the_source_unlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let pending = root.path().join("a.pending");
+        let target = root.path().join("a.bin");
+        oracle.before_mutation(&pending);
+        fs::write(&pending, b"sealed").unwrap();
+        oracle.before_mutation(&target);
+        fs::hard_link(&pending, &target).unwrap();
+        oracle.linked(&pending, &target);
+        oracle.sync(root.path()).unwrap();
+        oracle.unlink(&pending).unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!pending.exists() && !target.exists());
+    }
+    #[test]
+    fn hard_link_to_a_synced_file_is_durable_once_its_entry_is() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let pending = root.path().join("a.pending");
+        let target = root.path().join("a.bin");
+        oracle.before_mutation(&pending);
+        fs::write(&pending, b"sealed").unwrap();
+        crate::durable_dir::sync_file(&pending).unwrap();
+        oracle.file_synced(&pending);
+        oracle.before_mutation(&target);
+        fs::hard_link(&pending, &target).unwrap();
+        oracle.linked(&pending, &target);
+        oracle.sync(root.path()).unwrap();
+        oracle.unlink(&pending).unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!pending.exists());
+        assert_eq!(fs::read(target).unwrap(), b"sealed");
     }
     #[test]
     fn unflushed_rename_restores_both_original_names_and_contents() {

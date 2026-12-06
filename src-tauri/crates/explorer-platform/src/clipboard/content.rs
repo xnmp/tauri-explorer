@@ -1,6 +1,6 @@
 //! Clipboard images: the report-screenshot read and paste-image-to-file.
-//! Report attachment routing (screenshot vs copied video file) is the app's
-//! (`src-tauri/src/clipboard/report.rs`): it builds `user_report` attachments.
+//! Report attachment routing (screenshot vs copied video file) is
+//! `report.rs`: it builds `user_report` attachments.
 
 use super::backend::ClipboardReader;
 use crate::error::AppError;

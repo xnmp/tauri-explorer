@@ -66,6 +66,7 @@ pub mod process_ext;
 #[cfg(unix)]
 pub mod process_supervisor;
 pub mod progress;
+pub mod recent_actions;
 pub mod recent_errors;
 pub(crate) mod recovery_actor;
 pub mod report_redaction;

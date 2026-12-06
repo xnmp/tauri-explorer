@@ -4,8 +4,9 @@
 //! The thumbnail itself is `explorer-platform`'s `thumbnails` (decode,
 //! resize, its disk cache and memory LRU, shared with the WebView). This
 //! cache holds the decoded bitmaps the views draw. A key carries the file's
-//! content version (modified time and size, `thumbnailVersion`), so an edit
-//! the listing sees gives the tile a new key and a fresh load (#1937); no
+//! content version (modified time to the nanosecond, and size:
+//! `thumbnailVersion`), so an edit the listing sees gives the tile a new key
+//! and a fresh load (#1937), a same-second rewrite included (#2046); no
 //! separate invalidation path is needed.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -42,8 +43,9 @@ pub const QUEUE_LIMIT: usize = 64;
 pub struct ThumbKey {
     /// Wire path.
     pub path: String,
-    /// Modified time (seconds) and size: an edit changes the key.
-    pub version: (Option<i64>, u64),
+    /// Modified time (whole seconds, then the nanoseconds past them) and
+    /// size: an edit changes the key, even within one second (#2046).
+    pub version: (Option<i64>, u32, u64),
     pub size: TileSize,
 }
 
@@ -258,7 +260,7 @@ mod tests {
     fn key(name: &str, mtime: i64) -> ThumbKey {
         ThumbKey {
             path: format!("/p/{name}"),
-            version: (Some(mtime), 10),
+            version: (Some(mtime), 0, 10),
             size: SMALL,
         }
     }

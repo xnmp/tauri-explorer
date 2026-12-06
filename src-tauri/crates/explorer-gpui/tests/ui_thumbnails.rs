@@ -231,3 +231,62 @@ fn an_undecodable_image_keeps_its_icon(cx: &mut TestAppContext) {
         "its tile is drawn"
     );
 }
+
+/// An uncompressed bitmap: the same side gives the same file length.
+fn bmp(path: &Path, side: u32, rgb: [u8; 3]) {
+    image::RgbImage::from_pixel(side, side, image::Rgb(rgb))
+        .save_with_format(path, image::ImageFormat::Bmp)
+        .unwrap();
+}
+
+fn set_mtime(path: &Path, at: std::time::SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// A rewrite within the same second that keeps the file's length (an
+/// editor's save then re-save) still gets a fresh thumbnail (#2046): the
+/// key carries the modified time's nanoseconds, not only whole seconds.
+#[gpui_kit::test]
+fn a_same_second_same_size_rewrite_gets_a_fresh_thumbnail(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let path = fx.root.join("pic.bmp");
+    let pic = wire(&path);
+    let second = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    bmp(&path, 64, [0, 200, 0]);
+    set_mtime(&path, second + Duration::from_millis(100));
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the green thumbnail", |cx| {
+        thumbs(cx, &pic)
+            .iter()
+            .any(|image| near(centre_rgb(image), [0, 200, 0]))
+    });
+    let before = fs::metadata(&path).unwrap();
+
+    bmp(&path, 64, [0, 0, 255]);
+    set_mtime(&path, second + Duration::from_millis(600));
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!(after.len(), before.len(), "the same length");
+    let secs = |m: &fs::Metadata| {
+        m.modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    assert_eq!(secs(&after), secs(&before), "within the same second");
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    // A second rescan waits out the refresh cadence's minimum interval.
+    cx.executor()
+        .advance_clock(explorer_gpui::domain::refresh::MIN_INTERVAL);
+    wait_for(cx, &fx, "the blue thumbnail", |cx| {
+        thumbs(cx, &pic)
+            .iter()
+            .any(|image| near(centre_rgb(image), [0, 0, 255]))
+    });
+}

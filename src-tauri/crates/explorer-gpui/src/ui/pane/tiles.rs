@@ -300,7 +300,7 @@ impl PaneView {
         let row = self.state.row(pos)?;
         let key = thumbnails::ThumbKey {
             path: texts.path.clone(),
-            version: (row.mtime_secs(), row.size()),
+            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
             size: thumbnails::SMALL,
         };
         let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;

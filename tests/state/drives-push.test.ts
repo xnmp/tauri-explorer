@@ -32,20 +32,20 @@ async function settle() {
   await vi.advanceTimersByTimeAsync(0);
 }
 
-it("keeps Google Drive discovered but omits its sidebar row after every discovery", async () => {
+it("lists a discovered Google Drive under Cloud & Remote after every discovery (#2056)", async () => {
   const [google, other] = recordedDiscovery as Drive[];
   const wsl: Drive = { name: "Ubuntu", path: "/mnt/wsl", kind: "cloud", provider: "wsl" };
   backend = [google, wsl, other, usb("/media/USB Backup")];
   mocks.live.mockResolvedValue(true);
   await drivesStore.startPolling();
-  expect(drivesStore.cloud).toEqual([wsl, other]);
+  expect(drivesStore.cloud).toEqual([google, wsl, other]);
   expect(drivesStore.list).toContainEqual(google);
   expect(drivesStore.mountedRoots.has(google.path!)).toBe(true);
   expect(drivesStore.removable).toEqual([usb("/media/USB Backup")]);
   backend = [google];
   pushChange();
   await settle();
-  expect(drivesStore.cloud).toEqual([]);
+  expect(drivesStore.cloud).toEqual([google]);
   expect(drivesStore.list).toEqual([google]);
 });
 

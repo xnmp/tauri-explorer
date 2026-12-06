@@ -6,20 +6,12 @@
  * forward-slash containment check covers every separator/case variant.
  */
 
-/** Cloud / remote rows for the sidebar's Cloud & Remote section.
- *
- * On Linux the GVfs/rclone Google Drive shortcut is omitted (#731) while its
- * discovery and navigable mount root stay untouched. On Windows the Google
- * Drive for desktop letter (e.g. `G:`) is the user's real drive, reported only
- * through this section: omitting it there removed Google Drive from the
- * sidebar entirely (#1894). */
-export function sidebarCloudDrives<T extends { kind: string; provider?: string }>(
-  drives: readonly T[],
-  windowsHost: boolean,
-): T[] {
-  return drives.filter(
-    (drive) => drive.kind === "cloud" && (windowsHost || drive.provider !== "googledrive"),
-  );
+/** Cloud / remote rows for the sidebar's Cloud & Remote section: every
+ * `kind === "cloud"` drive, on every platform. Google Drive is included
+ * everywhere: the Windows Google Drive for desktop letter (#1894) and the
+ * Linux/macOS GVfs or rclone mount (#2056, reverting the #731 omission). */
+export function sidebarCloudDrives<T extends { kind: string }>(drives: readonly T[]): T[] {
+  return drives.filter((drive) => drive.kind === "cloud");
 }
 
 /** True when `path` is `root` or lies underneath it. */

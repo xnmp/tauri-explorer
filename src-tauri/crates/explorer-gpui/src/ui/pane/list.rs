@@ -43,7 +43,7 @@ impl PaneView {
     /// Classic List columns: the setting, or as many max-width columns as fit.
     pub(super) fn classic_list_columns(&self, cx: &App) -> usize {
         let settings = &AppState::get(cx).settings;
-        let width = self.viewport.get().width.to_f64() as f32 - 2.0 * PADDING_X;
+        let width = self.design_viewport().0 - 2.0 * PADDING_X;
         list_flow::classic_columns(
             settings.list_view_columns,
             width,
@@ -74,7 +74,7 @@ impl PaneView {
             NavKey::PageUp => ListKey::PageUp,
             NavKey::PageDown => ListKey::PageDown,
         };
-        let width = self.viewport.get().width.to_f64() as f32;
+        let width = self.design_viewport().0;
         let scroll_of = |p: &str| self.card_top(p);
         let slot = self.state.row_metrics.list_slot;
         match list_flow::resolve_move(
@@ -328,8 +328,8 @@ impl PaneView {
 
     /// The first and past-the-end columns the viewport shows.
     fn visible_columns(&self, columns: usize) -> (usize, usize) {
-        let width = self.viewport.get().width.to_f64() as f32;
-        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32);
+        let width = self.design_viewport().0;
+        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32) / self.zoom.max(0.01);
         let first = ((scroll_x / COLUMN_STRIDE).floor().max(0.0) as usize).min(columns);
         let last = (((scroll_x + width) / COLUMN_STRIDE).ceil() as usize + 1).min(columns);
         (first, last)

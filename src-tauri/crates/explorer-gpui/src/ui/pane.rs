@@ -257,7 +257,13 @@ pub struct PaneView {
     /// below it.
     details_header_h: Rc<Cell<Pixels>>,
     flow_scroll: ScrollHandle,
+    /// The list's size as last painted, in window pixels. Layout math is
+    /// in design pixels: read it through `design_viewport`.
     viewport: Rc<Cell<Size<Pixels>>>,
+    /// The zoom (`Tokens::scale`) and the scrollbar gutter in design
+    /// pixels, as of the last render.
+    zoom: f32,
+    gutter: f32,
     column_widths: [f32; COLUMN_COUNT],
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
@@ -376,6 +382,8 @@ impl PaneView {
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
+            zoom: Tokens::get(cx).scale,
+            gutter: Tokens::get(cx).t.scrollbar().gutter,
             column_widths: Column::ALL.map(Column::default_width),
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -1852,22 +1860,38 @@ impl PaneView {
 
     // ── Layout metrics ────────────────────────────────────────────────────
 
-    fn tile_columns(&self) -> usize {
-        let scale = 1.0;
-        let width = self.viewport.get().width.to_f64() as f32 / scale;
-        let layout = self.state.tile_layout;
-        (((width - 16.0 + layout.gap) / (layout.min_width + layout.gap)).floor() as usize).max(1)
+    /// The list's last painted size in design pixels (zoom divided out),
+    /// the unit every layout model here works in.
+    fn design_viewport(&self) -> (f32, f32) {
+        let size = self.viewport.get();
+        let zoom = self.zoom.max(0.01);
+        (
+            size.width.to_f64() as f32 / zoom,
+            size.height.to_f64() as f32 / zoom,
+        )
     }
 
+    /// The Tiles grid's columns: from the pane's width, as the WebView's
+    /// `autoFillColumns` (`domain::tile_grid`).
+    fn tile_columns(&self) -> usize {
+        crate::domain::tile_grid::columns(self.design_viewport().0, &self.state.tile_layout)
+    }
+
+    /// Rows per List column, from the flow's height in design pixels. The
+    /// horizontal bar needs no rows of its own: the flow's 6px padding and
+    /// the entry's 2px inset below the last row are its 8px strip
+    /// (`tests/ui_layout_invariants.rs` holds rows clear of it).
     fn flow_rows(&self) -> usize {
-        let height = self.viewport.get().height.to_f64() as f32 - 12.0;
-        crate::domain::list_flow::rows_for_height(height, self.state.row_metrics.list_slot)
+        use crate::domain::list_flow::{rows_for_height, PADDING_Y};
+        let height = self.design_viewport().1;
+        rows_for_height(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
     }
 
     fn reveal_flow_column(&mut self, col: usize) {
         let x = col as f32 * (LIST_COLUMN + LIST_GAP);
-        let width = self.viewport.get().width.to_f64() as f32;
-        let current = -(self.flow_scroll.offset().x.to_f64() as f32);
+        let width = self.design_viewport().0;
+        let zoom = self.zoom.max(0.01);
+        let current = -(self.flow_scroll.offset().x.to_f64() as f32) / zoom;
         let target = if x < current {
             x
         } else if x + LIST_COLUMN > current + width {
@@ -1876,7 +1900,7 @@ impl PaneView {
             return;
         };
         self.flow_scroll
-            .set_offset(point(px(-target.max(0.0)), px(0.)));
+            .set_offset(point(px(-target.max(0.0) * zoom), px(0.)));
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────
@@ -2827,23 +2851,36 @@ impl PaneView {
                     .min_w(tk.px(self.details_width(cx)))
                     .child(self.render_header(tk, cx))
                     .child(
-                        // A sideways wheel or swipe belongs to the grid's
-                        // horizontal scroller; unrestricted, GPUI turns it
-                        // into a vertical scroll of the rows.
-                        axis_locked(uniform_list(
-                            "details-rows",
-                            count,
-                            cx.processor(|this, range, window, cx| {
-                                this.render_details_rows(range, window, cx)
-                            }),
-                        ))
-                        .track_scroll(&self.rows_scroll)
-                        .w_full()
-                        .flex_1()
-                        .pt(tk.px(4.))
-                        // `::-webkit-scrollbar` takes its gutter from the
-                        // content: rows stop short of the horizontal bar.
-                        .when(h_gutter, |l| l.pb(tk.px(tk.t.scrollbar().gutter))),
+                        // The rows' port: `::-webkit-scrollbar` takes its
+                        // gutter from the scrollport, so rows stop short of
+                        // the horizontal bar. A margin on a clipping box,
+                        // not padding: a uniform list clips to its padding
+                        // box, so rows scrolled past the bottom would still
+                        // paint under the bar.
+                        div()
+                            .id("details-rows-port")
+                            .test_support()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .when(h_gutter, |d| d.mb(tk.px(tk.t.scrollbar().gutter)))
+                            .child(
+                                // A sideways wheel or swipe belongs to the
+                                // grid's horizontal scroller; unrestricted,
+                                // GPUI turns it into a vertical scroll of
+                                // the rows.
+                                axis_locked(uniform_list(
+                                    "details-rows",
+                                    count,
+                                    cx.processor(|this, range, window, cx| {
+                                        this.render_details_rows(range, window, cx)
+                                    }),
+                                ))
+                                .track_scroll(&self.rows_scroll)
+                                .size_full()
+                                .pt(tk.px(4.)),
+                            ),
                     ),
             )
             .on_drag_move::<ColumnResize>(cx.listener(
@@ -3182,6 +3219,8 @@ impl Render for PaneView {
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
         let tk = Tokens::get(cx);
+        self.zoom = tk.scale;
+        self.gutter = tk.t.scrollbar().gutter;
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled

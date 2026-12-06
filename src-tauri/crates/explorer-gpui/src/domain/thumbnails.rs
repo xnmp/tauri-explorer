@@ -83,6 +83,9 @@ impl ThumbnailSize {
 pub const TILE_NAME_BLOCK: f32 = 37.0;
 /// The gap between a tile's icon and its name.
 pub const TILE_ICON_GAP: f32 = 4.0;
+/// The tile's bottom border, its selection underline (`SELECTION_BAR`).
+/// Part of the tile's height: the WebView's `rowHeight` counts it too.
+pub const TILE_SELECTION_BAR: f32 = 3.0;
 
 /// One tile size's geometry (`tileLayout`), as the Tiles grid lays it out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,7 +99,8 @@ pub struct TileLayout {
     pub gap: f32,
     /// The tile's top padding: the icon's offset inside it.
     pub pad_top: f32,
-    /// A tile's height: top padding, icon, gap and the name block.
+    /// A tile's height: top padding, icon, gap, the name block and the
+    /// selection underline.
     pub height: f32,
     /// Folders show a preview of their images (large and extra large only,
     /// like Windows Explorer).
@@ -126,7 +130,11 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
         },
         gap: if small { 2.0 } else { 6.0 },
         pad_top,
-        height: pad_top + tile.display as f32 + TILE_ICON_GAP + TILE_NAME_BLOCK,
+        height: pad_top
+            + tile.display as f32
+            + TILE_ICON_GAP
+            + TILE_NAME_BLOCK
+            + TILE_SELECTION_BAR,
         show_folder_thumbnails: matches!(size, ThumbnailSize::Large | ThumbnailSize::XLarge),
     }
 }
@@ -425,11 +433,11 @@ mod tests {
         );
         assert_eq!(
             tile_layout(ThumbnailSize::Small).height,
-            6.0 + 48.0 + 4.0 + 37.0
+            6.0 + 48.0 + 4.0 + 37.0 + 3.0
         );
         assert_eq!(
             tile_layout(ThumbnailSize::Large).height,
-            12.0 + 96.0 + 4.0 + 37.0
+            12.0 + 96.0 + 4.0 + 37.0 + 3.0
         );
         assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
     }

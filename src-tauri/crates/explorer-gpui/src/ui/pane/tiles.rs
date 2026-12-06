@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts, SELECTION_BAR};
+use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
@@ -86,21 +86,33 @@ impl PaneView {
         sources.sort_by_key(|(o, _)| *o);
         let sources: Vec<PanelSource> = sources.into_iter().map(|(_, s)| s).collect();
         let columns = self.tile_columns();
-        let input = TileInput {
-            columns,
-            width: columns as f32 * self.state.tile_layout.min_width
-                + columns.saturating_sub(1) as f32 * self.state.tile_layout.gap,
-            gap: self.state.tile_layout.gap,
-            tile_height: self.state.tile_layout.height,
-            viewport_height: self.viewport.get().height.to_f64() as f32,
+        let (width, height) = self.design_viewport();
+        let build = |width: f32| {
+            tile_panels::build_model(
+                top.clone(),
+                &sources,
+                TileInput {
+                    columns,
+                    width,
+                    gap: self.state.tile_layout.gap,
+                    tile_height: self.state.tile_layout.height,
+                    viewport_height: height,
+                },
+                &self.state.peek.tile_sides,
+                &self.state.peek.tile_heights,
+            )
         };
-        Some(tile_panels::build_model(
-            top,
-            &sources,
-            input,
-            &self.state.peek.tile_sides,
-            &self.state.peek.tile_heights,
-        ))
+        // The panels fill the row; while the grid scrolls, the scrollbar's
+        // strip comes out of it (the grid's columns stay, as in classic
+        // Tiles: they follow the pane's width).
+        let row = width - 2.0 * GRID_X;
+        let model = build(row);
+        let total = model.offsets.last().copied().unwrap_or(0.0) + 2.0 * GRID_TOP;
+        Some(if total > height {
+            build(row - self.gutter)
+        } else {
+            model
+        })
     }
 
     fn panel_top(&self, path: &str) -> f32 {
@@ -173,8 +185,9 @@ impl PaneView {
                 (y, y + b.height)
             }
         };
-        let view = self.viewport.get().height.to_f64() as f32;
-        let current = -(self.peek.tiles_scroll.offset().y.to_f64() as f32);
+        let view = self.design_viewport().1;
+        let zoom = self.zoom.max(0.01);
+        let current = -(self.peek.tiles_scroll.offset().y.to_f64() as f32) / zoom;
         let (y0, y1) = (y0 + GRID_TOP, y1 + GRID_TOP);
         let target = if y0 < current {
             y0 - GRID_TOP
@@ -185,7 +198,7 @@ impl PaneView {
         };
         self.peek
             .tiles_scroll
-            .set_offset(point(px(0.), px(-target.max(0.0))));
+            .set_offset(point(px(0.), px(-target.max(0.0) * zoom)));
     }
 
     /// One tile: icon, two-line name and Git chip, with its row gestures.
@@ -244,7 +257,7 @@ impl PaneView {
                 // bottom corners nearly square; a tab is square and open on
                 // its panel's side, with no underline there.
                 .border_l(px(0.))
-                .border_b(px(SELECTION_BAR))
+                .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
                 // `--radius-md` corners; selected, 12/12/2/2 over the
                 // accent underline (`TileSurface.svelte`).
                 .rounded(tk.px(12.))
@@ -342,9 +355,10 @@ impl PaneView {
                 .id(SharedString::from(format!("caret-{path}")))
                 .test_support()
                 .absolute()
-                .left(tk.px(self.state.tile_layout.min_width / 2.0
-                    + self.state.tile_layout.icon() / 2.0
-                    - 14.0))
+                // `left: calc(50% + icon / 2 - 14px)`: the icon's corner
+                // in a tile of any width.
+                .left(relative(0.5))
+                .ml(tk.px(self.state.tile_layout.icon() / 2.0 - 14.0))
                 .top(tk.px(self.state.tile_layout.pad_top + self.state.tile_layout.icon() - 14.0))
                 .size(tk.px(20.))
                 .flex()
@@ -408,18 +422,20 @@ impl PaneView {
                         let start = r * columns;
                         let end = (start + columns).min(this.state.len());
                         div()
+                            .w_full()
                             .flex()
                             .gap(tk.px(this.state.tile_layout.gap))
                             .px(tk.px(GRID_X))
                             .pb(tk.px(this.state.tile_layout.gap))
-                            .children((start..end).filter_map(|pos| {
-                                let tile = this.tile(pos, now, &tk, cx)?;
-                                Some(
-                                    div()
-                                        .w(tk.px(this.state.tile_layout.min_width))
-                                        .flex_none()
-                                        .child(tile),
-                                )
+                            // `repeat(columns, minmax(0, 1fr))`: tracks
+                            // share the row, and a short last row keeps
+                            // the same tracks.
+                            .children((start..start + columns).map(|pos| {
+                                let cell = div().flex_1().min_w_0();
+                                match (pos < end).then(|| this.tile(pos, now, &tk, cx)).flatten() {
+                                    Some(tile) => cell.child(tile),
+                                    None => cell,
+                                }
                             }))
                             .into_any_element()
                     })
@@ -451,8 +467,8 @@ impl PaneView {
     ) -> AnyElement {
         let now = AppState::now_ms();
         let c = model.metrics.columns.max(1);
-        let view = self.viewport.get().height.to_f64() as f32;
-        let scroll = -(self.peek.tiles_scroll.offset().y.to_f64() as f32);
+        let view = self.design_viewport().1;
+        let scroll = -(self.peek.tiles_scroll.offset().y.to_f64() as f32) / self.zoom.max(0.01);
         let total = model.offsets.last().copied().unwrap_or(0.0);
         let fill = tk.c(|t| t.pressed);
         let mut children: Vec<AnyElement> = Vec::new();

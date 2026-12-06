@@ -304,9 +304,12 @@ fn each_size_resizes_tile_icons_and_grid_columns_and_persists(cx: &mut TestAppCo
             near(icon.size.width, layout.icon()) && near(icon.size.height, layout.icon()),
             "{size:?}: icon {icon:?}"
         );
+        // Tracks share the row (`minmax(0, 1fr)`): at least the minimum,
+        // and short of room for another column.
         let first = tile(cx, &fx, "notes.txt");
+        let width = f32::from(first.size.width);
         assert!(
-            near(first.size.width, layout.min_width),
+            width >= layout.min_width - 0.5 && width < 2.0 * layout.min_width + layout.gap,
             "{size:?}: tile width {first:?}"
         );
         // As many columns as fit the list at that width, each on its gap.
@@ -326,8 +329,8 @@ fn each_size_resizes_tile_icons_and_grid_columns_and_persists(cx: &mut TestAppCo
         assert_eq!(row_lefts.len(), expected, "{size:?}: columns in a row");
         for w in row_lefts.windows(2) {
             assert!(
-                (w[1] - w[0] - layout.min_width - layout.gap).abs() < 0.5,
-                "{size:?}: tiles sit min width + gap apart: {row_lefts:?}"
+                (w[1] - w[0] - width - layout.gap).abs() <= 1.0,
+                "{size:?}: tiles sit a track + gap apart: {row_lefts:?}"
             );
         }
         assert_eq!(

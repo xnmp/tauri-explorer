@@ -11,6 +11,7 @@ use crate::{
     service_state::{
         job::{JobRecord, JobState},
         model::*,
+        test_fs::{self, Tier},
         Store,
     },
 };
@@ -666,7 +667,7 @@ fn native_work_started(op: &Operation, context: NativeContext, intent: NativeInt
     }
 }
 struct ProfileFixture {
-    profile: tempfile::TempDir,
+    profile: test_fs::Profile,
     root: PathBuf,
     consumer: package::Installed,
     provider: package::Installed,
@@ -770,7 +771,18 @@ fn role(provider: bool) -> Role {
     }
 }
 impl Machine {
+    /// A machine on the volatile tier (`test_fs::Tier`): its crashes are
+    /// process deaths and its faults are oracle-injected, so the outcome does
+    /// not depend on fsync reaching the disk. Its oracle refuses `PowerLoss`.
     fn new() -> Self {
+        Self::on(Tier::Volatile)
+    }
+    /// A machine on a real filesystem, for any case that can lose power,
+    /// including every randomly generated schedule.
+    fn durable() -> Self {
+        Self::on(Tier::Durable)
+    }
+    fn on(tier: Tier) -> Self {
         let Fixture {
             profile,
             root,
@@ -779,10 +791,10 @@ impl Machine {
             provider,
             next,
             _host: host,
-        } = Fixture::new(&format!(
-            "model-{}",
-            NEXT_CASE.fetch_add(1, Ordering::Relaxed)
-        ));
+        } = Fixture::on(
+            &format!("model-{}", NEXT_CASE.fetch_add(1, Ordering::Relaxed)),
+            tier,
+        );
         let second_id = format!("{}.second", consumer.manifest.id);
         let second_archive = package::tests::archive_named(
             &profile.path().join("archives"),
@@ -4589,7 +4601,7 @@ fn collect_trace(
     trace: Vec<Command>,
     totals: &mut BTreeMap<&'static str, u64>,
 ) -> Result<(), TestCaseError> {
-    let mut machine = Machine::new();
+    let mut machine = Machine::durable();
     machine.admit(0, false)?;
     for command in &trace {
         machine
@@ -4610,7 +4622,7 @@ fn collect_trace(
 fn coverage_campaign(totals: &mut BTreeMap<&'static str, u64>) -> Result<(), TestCaseError> {
     for _ in 0..MIN_DEEP_TRANSITION_HITS {
         for captured in [false, true] {
-            let mut machine = Machine::new();
+            let mut machine = Machine::durable();
             machine.apply(Command::Register(0))?;
             if captured {
                 machine.apply(Command::Capture(0))?;
@@ -4686,7 +4698,7 @@ fn coverage_campaign(totals: &mut BTreeMap<&'static str, u64>) -> Result<(), Tes
             }
         }
         {
-            let mut machine = Machine::new();
+            let mut machine = Machine::durable();
             machine.apply(Command::Register(0))?;
             machine.apply(Command::Capture(0))?;
             machine.apply(Command::Upgrade(false, true, false))?;
@@ -4731,7 +4743,7 @@ fn coverage_campaign(totals: &mut BTreeMap<&'static str, u64>) -> Result<(), Tes
             totals,
         )?;
         for incompatible in [false, true] {
-            let mut machine = Machine::new();
+            let mut machine = Machine::durable();
             machine.apply(Command::CustodylessReserve(0))?;
             for point in 1..=28 {
                 machine.apply(Command::CustodylessReply(0, point))?;
@@ -5062,7 +5074,7 @@ fn run(cases: u32, steps: usize) {
     });
     runner
         .run(&commands(steps), |commands| {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             // Start empty so no-admission schedules are reproducible while
             // shrinking; admission is a generated command, not global case parity.
             for command in commands {
@@ -5737,7 +5749,7 @@ fn model_atomic_seal_commits_success_before_database_pre_seal_crash_is_unknown()
     // pre-seal crashes settle silently as Unknown with all charges released.
     for last in [5, 7, 10, 11] {
         for power_loss in [false, true] {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             m.admit(0, false).unwrap();
             m.apply(Command::SpoolReserve(0, true, false)).unwrap();
             for command in reply_commands(0).into_iter().take(last) {
@@ -6034,7 +6046,7 @@ fn model_consumer_copy_before_proof_survives_restart_without_another_delivery() 
 #[test]
 fn model_crash_before_atomic_seal_rename_settles_silently_as_unknown() {
     for crash in [Command::Restart, Command::SpoolCrash(0, 2)] {
-        let mut m = Machine::new();
+        let mut m = Machine::durable();
         m.admit(0, false).unwrap();
         m.apply(Command::SpoolReserve(0, true, false)).unwrap();
         m.apply(Command::SpoolReply(0)).unwrap();
@@ -6090,7 +6102,7 @@ fn model_preparation_capture_retries_use_broker_authority_and_released_tombstone
             Command::Capture(2),
         ],
     ] {
-        let mut m = Machine::new();
+        let mut m = Machine::durable();
         for command in trace {
             m.apply(command).unwrap();
         }
@@ -6606,7 +6618,7 @@ fn model_provider_discard_and_acquisition_first_commit_wins_across_crashes() {
             } else {
                 Command::Restart
             };
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             for command in [
                 Command::Admit(0, true),
                 Command::ProviderComplete(0),
@@ -6660,7 +6672,7 @@ fn model_discard_acquisition_races_at_internal_durable_barriers_converge() {
     for loss in [false, true] {
         for point in 0..3 {
             for discard_crash in [false, true] {
-                let mut m = Machine::new();
+                let mut m = Machine::durable();
                 m.apply(Command::Admit(0, true)).unwrap();
                 m.apply(Command::ProviderComplete(0)).unwrap();
                 if discard_crash {
@@ -6704,7 +6716,7 @@ fn model_discard_acquisition_races_at_internal_durable_barriers_converge() {
 #[test]
 fn model_persistent_provider_discard_after_acquisition_converges_without_provider_rollback() {
     for loss in [false, true] {
-        let mut m = Machine::new();
+        let mut m = Machine::durable();
         for command in [
             Command::Admit(0, true),
             Command::ProviderComplete(0),
@@ -6751,7 +6763,7 @@ fn model_persistent_provider_discard_after_acquisition_converges_without_provide
 fn model_acquisition_winner_survives_losing_discard_observation_and_collection_crashes() {
     for loss in [false, true] {
         for point in 0..3 {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             for command in [
                 Command::Admit(0, true),
                 Command::ProviderComplete(0),
@@ -7030,7 +7042,7 @@ fn model_discard_reply_replay_after_host_precommit_crash_records_commitment() {
 
 #[test]
 fn model_provider_completion_cannot_publish_success_before_seal_identity() {
-    let mut m = Machine::new();
+    let mut m = Machine::durable();
     m.admit(0, false).unwrap();
     for command in [
         Command::SharedConsumerAdmit,
@@ -7222,7 +7234,7 @@ struct LegacyLedgerPort<'a> {
 fn model_discarded_acquisition_attempts_have_no_effect_or_leaked_fault() {
     for power_loss in [false, true] {
         for point in 0..3 {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             for command in [
                 Command::Admit(1, false),
                 Command::Admit(0, false),
@@ -7281,7 +7293,7 @@ fn model_discarded_acquisition_attempts_have_no_effect_or_leaked_fault() {
 fn model_released_preparation_replay_uses_compatible_provider_authority() {
     for provider in [false, true] {
         for power_loss in [false, true] {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             for command in [
                 Command::Register(1),
                 Command::ReleasePreparationCrash(1, false),
@@ -7343,7 +7355,7 @@ fn model_released_preparation_replay_uses_compatible_provider_authority() {
 
 #[test]
 fn model_authoritative_success_survives_unsealed_stage_loss() {
-    let mut m = Machine::new();
+    let mut m = Machine::durable();
     for command in [
         Command::SharedConsumerAdmit,
         Command::Publish(2, 0, false),
@@ -7404,7 +7416,7 @@ fn model_authoritative_success_survives_unsealed_stage_loss() {
 #[test]
 fn model_interrupted_release_converges_through_quiescence() {
     for power_loss in [false, true] {
-        let mut m = Machine::new();
+        let mut m = Machine::durable();
         m.apply(Command::Register(0)).unwrap();
         m.apply(Command::Capture(0)).unwrap();
         m.apply(Command::ReleasePreparationCrash(0, power_loss))
@@ -7452,7 +7464,7 @@ fn model_interrupted_release_converges_through_quiescence() {
 fn model_never_forwarded_interrupted_release_settles_silently() {
     for power_loss in [false, true] {
         for startup_cleanup in [false, true] {
-            let mut m = Machine::new();
+            let mut m = Machine::durable();
             m.apply(Command::Register(0)).unwrap();
             m.apply(Command::Capture(0)).unwrap();
             if startup_cleanup {

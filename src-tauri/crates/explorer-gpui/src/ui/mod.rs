@@ -10,6 +10,7 @@ pub mod dialogs;
 pub mod drives;
 pub mod git_graph;
 pub mod icons;
+pub mod jobs;
 pub mod keybindings;
 pub mod markdown;
 pub mod menus;
@@ -17,6 +18,7 @@ pub mod mutations;
 pub mod pane;
 pub mod picker;
 pub mod preview;
+pub mod recovery;
 pub mod resolutions;
 pub mod scm;
 pub mod scrollbar;
@@ -50,6 +52,7 @@ pub fn init(store: AppState, cx: &mut App) {
     actions::bind(cx);
     watch_settings(cx);
     drain_runtime_changes(cx);
+    recovery::start(cx);
 }
 
 /// The recovery runtime's directory-change port (`model::mutations::runtime`)

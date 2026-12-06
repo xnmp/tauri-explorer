@@ -177,6 +177,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::Keybindings(_) => "keybindings",
             Overlay::Cheatsheet(_) => "cheatsheet",
             Overlay::ContentSearch(_) => "content-search",
+            Overlay::Recovery(_) => "recovery",
         })
     })
 }

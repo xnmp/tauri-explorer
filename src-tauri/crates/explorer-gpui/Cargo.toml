@@ -19,6 +19,12 @@ name = "explorer_gpui"
 path = "src/lib.rs"
 doctest = false
 
+[features]
+# Creates durable copy and move recovery records (Linux), as the Tauri app's
+# feature of the same name does; opt-in there too (ADR 0020). Without it,
+# interrupted replacements are still listed and restorable.
+durable-recovery = ["explorer-platform/durable-recovery"]
+
 [dependencies]
 explorer-core = { path = "../explorer-core" }
 # Git, trash, removal, the Recycle Bin, drives and launching (shared with
@@ -52,8 +58,10 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 libc = "0.2"
 
 [dev-dependencies]
-# The streaming search's walk gate and phase trace (model::quick_open tests).
-explorer-platform = { path = "../explorer-platform", features = ["test-support"] }
+# The streaming search's walk gate and phase trace (model::quick_open tests),
+# and the interrupted-replacement seed File recovery's tests restore
+# (`files::recovery::native_probe`, tests/ui_recovery.rs).
+explorer-platform = { path = "../explorer-platform", features = ["test-support", "e2e-renderer-recovery"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 tempfile = "3"
 # Parses fixtures into the mdast gpui-component's TextView hands the

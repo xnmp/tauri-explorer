@@ -7,6 +7,7 @@ pub mod crash;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
+pub mod jobs;
 pub mod launch;
 /// The Tauri shell's own command-line parser (#1478), compiled here from its
 /// source: it is pure `std`, and both shells must read `[--new-tab] [PATH]`
@@ -20,6 +21,7 @@ pub mod peek;
 pub mod platform;
 pub mod preview;
 pub mod quick_open;
+pub mod recovery;
 pub mod settings_file;
 pub mod store;
 pub mod thumbnails;

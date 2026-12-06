@@ -437,6 +437,47 @@ impl Mutations {
         std::future::ready(Ok(empty_snapshot()))
     }
 
+    /// Lists the records now and calls `receive` with every later change
+    /// until `owner` retires (the app's `file_recovery_subscribe`).
+    pub fn recovery_subscribe(
+        &self,
+        owner: explorer_platform::lifetime::Owner,
+        receive: impl Fn(&RecoverySnapshot) -> bool + Send + Sync + 'static,
+    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
+        #[cfg(target_os = "linux")]
+        {
+            static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let runtime = self.runtime.clone();
+            platform::spawn(async move {
+                runtime
+                    .subscribe(owner, token, receive)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (owner, receive);
+            std::future::ready(Ok(empty_snapshot()))
+        }
+    }
+
+    /// Runs one bounded retention pass ("Reclaim space").
+    pub fn recovery_retire_eligible(
+        &self,
+    ) -> impl Future<Output = Result<RecoverySnapshot, String>> + Send {
+        #[cfg(target_os = "linux")]
+        {
+            let runtime = self.runtime.clone();
+            platform::spawn(
+                async move { runtime.retire_eligible().await.map_err(|e| e.to_string()) },
+            )
+        }
+        #[cfg(not(target_os = "linux"))]
+        std::future::ready(Ok(empty_snapshot()))
+    }
+
     /// Inspects one record: what restoring or discarding it would do.
     pub fn recovery_inspect(
         &self,

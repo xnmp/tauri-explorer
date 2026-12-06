@@ -103,6 +103,7 @@ pub enum CommandId {
     OpenSettings,
     OpenKeybindings,
     ShortcutCheatsheet,
+    FileRecovery,
     // Bookmarks
     BookmarkCurrent,
     RemoveCurrentBookmark,
@@ -817,6 +818,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         Some("ctrl-/"),
         ["cheatsheet", "keybindings", "hotkeys", "help"]
+    ),
+    cmd!(
+        FileRecovery,
+        "general.fileRecovery",
+        "File Recovery",
+        General,
+        None,
+        ["recover", "interrupted", "restore", "crash"]
     ),
     cmd!(
         BookmarkCurrent,

@@ -1074,9 +1074,20 @@ impl PaneView {
         let work = AppState::get(cx)
             .mutations
             .delete(session.client, wire_paths, permanent);
+        let job_label = label.clone();
         let work = crate::ui::mutations::in_turn(work, cx);
         cx.spawn_in(window, async move |this, cx| {
+            let job = cx
+                .update(|_, cx| {
+                    crate::ui::jobs::start(crate::model::jobs::JobKind::Delete, job_label, None, None, cx)
+                })
+                .unwrap_or_default();
             let forward = work.await;
+            cx.update(|_, cx| {
+                let result = forward.result.as_ref().map(|_| ()).map_err(Clone::clone);
+                crate::ui::jobs::finish(job, result, false, cx)
+            })
+            .ok();
             let result = forward.result;
             let warning = forward.warning;
             let affected = forward.affected;

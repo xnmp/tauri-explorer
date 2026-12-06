@@ -75,6 +75,16 @@ pub struct AppState {
     /// Listings the recovery runtime changed, from its workers; `ui::init`
     /// drains it into [`AppState::dirs_changed`].
     pub(crate) runtime_changes: Option<futures::channel::mpsc::UnboundedReceiver<Vec<String>>>,
+    /// Interrupted operations the recovery runtime lists (`ui::recovery`).
+    pub recovery: crate::model::recovery::Recovery,
+    /// The lifetime of the app's recovery subscription.
+    pub(crate) recovery_owner: Option<explorer_platform::lifetime::Owner>,
+    /// Where the recovery runtime keeps its records.
+    pub recovery_storage: PathBuf,
+    /// Running file operations (`ui::jobs`).
+    pub jobs: crate::model::jobs::Jobs,
+    pub(crate) job_controls: crate::ui::jobs::Controls,
+    pub(crate) jobs_ticking: bool,
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -168,7 +178,8 @@ impl AppState {
                 std::env::temp_dir()
                     .join(format!("explorer-gpui-recovery-{}-{n}", std::process::id()))
             });
-        let runtime = crate::model::mutations::runtime(storage, store_path.is_some(), changed);
+        let runtime =
+            crate::model::mutations::runtime(storage.clone(), store_path.is_some(), changed);
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
@@ -198,6 +209,12 @@ impl AppState {
             platform_work: Default::default(),
             platform_prompts: Default::default(),
             runtime_changes: Some(changes_rx),
+            recovery: Default::default(),
+            recovery_owner: None,
+            recovery_storage: storage,
+            jobs: Default::default(),
+            job_controls: Default::default(),
+            jobs_ticking: false,
         }
     }
 

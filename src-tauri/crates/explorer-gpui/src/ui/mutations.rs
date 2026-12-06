@@ -15,6 +15,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::{App, Task, WeakEntity, Window};
 
 use crate::domain::wire;
+use crate::model::jobs::JobKind;
 use crate::model::mutations::{
     self, Answer, ClientId, Control, Direction, HistoryReply, TransferMode, TransferOutcome,
 };
@@ -194,6 +195,27 @@ pub fn run_transfer(
         // the user too.
         let _busy = Counted::new(&work_count);
         let control = Arc::new(Control::new(session.owner.clone()));
+        let total = wire_sources.len();
+        let job = cx
+            .update(|_, cx| {
+                let label = match wire_sources.as_slice() {
+                    [one] => wire::display(crate::domain::paths::basename(one)),
+                    many => format!("{} items", many.len()),
+                };
+                let kind = match mode {
+                    TransferMode::Copy => JobKind::Copy,
+                    TransferMode::Move => JobKind::Move,
+                };
+                let dest_name = wire::display(crate::domain::paths::basename(&wire_dest));
+                crate::ui::jobs::start(
+                    kind,
+                    label,
+                    Some(dest_name),
+                    Some((control.clone(), session.owner.clone())),
+                    cx,
+                )
+            })
+            .unwrap_or_default();
         let (tx, mut events) = mpsc::unbounded();
         let request = mutations::Transfer {
             mode,
@@ -211,13 +233,33 @@ pub fn run_transfer(
             let prompt_open = prompt_open.clone();
             cx.spawn(async move |cx| {
                 while let Some(event) = events.next().await {
-                    let mutations::Event::Conflict {
-                        item,
-                        nonce,
-                        conflict,
-                    } = event
-                    else {
-                        continue;
+                    let (item, nonce, conflict) = match event {
+                        mutations::Event::Conflict {
+                            item,
+                            nonce,
+                            conflict,
+                        } => (item, nonce, conflict),
+                        mutations::Event::Progress { item, progress } => {
+                            cx.update(|_, cx| {
+                                cx.global_mut::<AppState>().jobs.bytes(
+                                    job,
+                                    item,
+                                    total,
+                                    progress.bytes_done,
+                                    progress.bytes_total,
+                                )
+                            })
+                            .ok();
+                            continue;
+                        }
+                        mutations::Event::Completed { item, total, .. } => {
+                            cx.update(|_, cx| {
+                                cx.global_mut::<AppState>().jobs.item_done(job, item, total)
+                            })
+                            .ok();
+                            continue;
+                        }
+                        _ => continue,
                     };
                     let _waiting = Counted::new(&prompts);
                     let (answer_tx, answer_rx) = oneshot::channel();
@@ -242,11 +284,18 @@ pub fn run_transfer(
         // seen every event. A prompt still open belongs to a session that
         // no longer waits (cancelled from elsewhere): close it.
         if prompt_open.get() {
+            drop(handler);
             cx.update(|window, cx| window.close_dialog(cx)).ok();
+        } else {
+            handler.await;
         }
-        handler.await;
         let outcome = mutations::transfer_outcome(forward, &wire_sources, mode);
         cx.update(|_, cx| {
+            let result = match outcome.errors.first() {
+                Some(e) => Err(e.clone()),
+                None => Ok(()),
+            };
+            crate::ui::jobs::finish(job, result, outcome.cancelled, cx);
             publish(outcome.affected.clone(), cx);
             pane.update(cx, |p, cx| {
                 p.finish_transfer(outcome.clone(), &dest, mode, cx)

@@ -447,3 +447,89 @@ fn undo_with_nothing_to_undo_reports_it(cx: &mut TestAppContext) {
         ["alpha", "beta", "a.md", "notes.txt", "zeta.md"]
     );
 }
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn shown(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementId>) -> bool {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).is_some())
+        .unwrap()
+}
+
+/// Starts a paste of notes.txt into alpha, which already holds one: the
+/// session pauses on the conflict prompt, so the job keeps running.
+fn paused_copy(cx: &mut TestAppContext, fx: &Fixture) {
+    fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
+    click(cx, fx, &fx.root.join("notes.txt"));
+    keys(cx, fx, "ctrl-c");
+    click(cx, fx, &fx.root.join("alpha"));
+    keys(cx, fx, "enter");
+    keys(cx, fx, "ctrl-v");
+    assert!(
+        shown(cx, fx, "conflict-replace"),
+        "the copy waits on its prompt"
+    );
+}
+
+/// `jobs-panel.spec.ts`: a long copy shows in "File Operations" once it
+/// outlasts the gate (never before), with its progress, and reads
+/// "Complete" when it ends.
+#[gpui_kit::test]
+fn a_long_copy_shows_in_the_jobs_panel_and_completes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "not before the gate");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    let listed = texts(cx, &fx);
+    assert!(listed.iter().any(|t| t == "File Operations"), "{listed:?}");
+    assert!(listed.iter().any(|t| t == "Copying"), "{listed:?}");
+    assert!(listed.iter().any(|t| t == "0%"), "{listed:?}");
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        texts(cx, &fx).iter().any(|t| t == "Complete"),
+        "{:?}",
+        texts(cx, &fx)
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "a finished job leaves");
+}
+
+/// `jobs-panel.spec.ts`: Cancel stops a running copy before it lands; the
+/// job leaves without "Complete", and nothing was replaced.
+#[gpui_kit::test]
+fn cancelling_a_job_stops_the_copy(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    assert!(shown(cx, &fx, ("job-cancel", 1usize)));
+    cx.update_window(fx.handle, |_, w, cx| w.click(("job-cancel", 1usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "the cancelled job left");
+    assert!(!texts(cx, &fx).iter().any(|t| t == "Complete"));
+    assert!(!shown(cx, &fx, "conflict-replace"), "its prompt closed");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old"
+    );
+}

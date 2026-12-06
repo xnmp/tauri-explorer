@@ -81,6 +81,7 @@ pub enum Overlay {
     Keybindings(Entity<KeybindingsView>),
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
+    Recovery(Entity<crate::ui::recovery::RecoveryView>),
 }
 
 impl Overlay {
@@ -90,6 +91,7 @@ impl Overlay {
             Overlay::Keybindings(v) => v.clone().into(),
             Overlay::Cheatsheet(v) => v.clone().into(),
             Overlay::ContentSearch(v) => v.clone().into(),
+            Overlay::Recovery(v) => v.clone().into(),
         }
     }
 }
@@ -664,6 +666,7 @@ impl WorkspaceView {
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
+            FileRecovery => self.open_overlay(OverlayKind::Recovery, window, cx),
             // A hidden address bar has no field to focus; an unrendered
             // input would swallow every key (`commands::available`).
             FocusAddressBar => {
@@ -732,6 +735,9 @@ impl WorkspaceView {
             OverlayKind::Cheatsheet => {
                 Overlay::Cheatsheet(cx.new(|cx| CheatsheetView::new(available, window, cx)))
             }
+            OverlayKind::Recovery => Overlay::Recovery(
+                cx.new(|cx| crate::ui::recovery::RecoveryView::new(window, cx)),
+            ),
         };
         let on_event =
             |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -759,6 +765,9 @@ impl WorkspaceView {
                     on_event(this, ev, w, cx)
                 })
             }
+            Overlay::Recovery(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
+                on_event(this, ev, w, cx)
+            }),
         };
         self.picker = None;
         self.overlay = Some((overlay, sub));
@@ -1456,6 +1465,8 @@ impl WorkspaceView {
         let listing = listing_summary(&listed);
         let selected = selection_summary(&chosen);
         let path = s.path().to_string();
+        let recovery = AppState::get(cx).recovery.notice();
+        let caution = tk.c(|t| t.caution);
         div()
             .id("status-bar")
             .test_support()
@@ -1490,6 +1501,18 @@ impl WorkspaceView {
                                     .child("|"),
                             )
                             .child(div().text_color(tk.c(|t| t.accent)).child(sel))
+                    }))
+                    // `FileRecoveryNotice.svelte`: opens File recovery.
+                    .children(recovery.map(|notice| {
+                        div()
+                            .id("file-recovery-notice")
+                            .test_support()
+                            .cursor_pointer()
+                            .text_color(caution)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.run(CommandId::FileRecovery, window, cx)
+                            }))
+                            .child(notice.clone().test_text(notice))
                     })),
             )
             // The path keeps its tail: it truncates at the start
@@ -1626,6 +1649,7 @@ impl Render for WorkspaceView {
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, cx);
+        let jobs = crate::ui::jobs::render(&tk, cx);
         // The navigation bar belongs to the pane column, as in the WebView
         // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
         // runs the window's full height beside it, and a top dock sits
@@ -1701,6 +1725,7 @@ impl Render for WorkspaceView {
                 overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
             )
             .children(notice.map(|n| deferred(n).with_priority(3)))
+            .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
     }
 }
@@ -1710,4 +1735,5 @@ enum OverlayKind {
     Settings,
     Keybindings,
     Cheatsheet,
+    Recovery,
 }

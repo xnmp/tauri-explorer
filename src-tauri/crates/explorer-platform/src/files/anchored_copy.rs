@@ -19,7 +19,7 @@ const COPY_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_DEPTH: usize = 256;
 const MAX_SYMLINK_BYTES: usize = 64 * 1024;
 
-pub(crate) trait CopyProgress {
+pub trait CopyProgress {
     fn check_cancelled(&mut self) -> Result<(), AppError>;
     fn advance(&mut self, bytes: u64, current_file: &Path) -> Result<(), AppError>;
 }
@@ -35,7 +35,7 @@ impl CopyProgress for ProgressTracker<'_> {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct CopyOutcome {
+pub struct CopyOutcome {
     pub version: EntryVersion,
     pub final_mode: Option<u32>,
 }
@@ -44,7 +44,7 @@ pub(super) struct CopyOutcome {
 /// payloads are never reopened by path; `display_path` is progress text only.
 /// Each completed directory syncs all child names once, and this outer boundary
 /// syncs the root name before returning the final observed version.
-pub(super) fn copy_entry(
+pub fn copy_entry(
     source_parent: &Directory,
     source_name: &OsStr,
     target_parent: &Directory,
@@ -72,7 +72,7 @@ pub(super) fn copy_entry(
 
 /// Ordinary staged copies retain the same identity checks and shared buffer,
 /// without the per-file durability barriers required by a recovery journal.
-pub(super) fn copy_entry_buffered(
+pub fn copy_entry_buffered(
     source_parent: &Directory,
     source_name: &OsStr,
     target_parent: &Directory,
@@ -415,7 +415,7 @@ fn set_native_mode(file: &fs::File, mode: u32) -> io::Result<()> {
 /// the destination's synthesized mode there, as `cp` does, and observe the
 /// resulting version afterwards. Every other failure (`EPERM`, `EROFS`, `EIO`,
 /// ...) still fails the copy: those come from a permission model that exists.
-pub(super) fn apply_copied_mode(result: io::Result<()>, display_path: &Path) -> io::Result<()> {
+pub fn apply_copied_mode(result: io::Result<()>, display_path: &Path) -> io::Result<()> {
     match result {
         Err(error) if mode_unsupported(&error) => {
             log::debug!(

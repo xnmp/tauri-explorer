@@ -49,6 +49,15 @@ pub trait Admit: Sync {
         F: Future<Output = O> + Send;
 }
 
+/// A plan names its claims before admission, then binds to the exact physical
+/// paths admission returned, in request order. Only Linux admits.
+pub trait Plan: Sized {
+    #[cfg(target_os = "linux")]
+    fn resources(&self) -> Vec<super::recovery::resources::Request>;
+    #[cfg(target_os = "linux")]
+    fn resolve(self, admitted: impl Iterator<Item = std::path::PathBuf>) -> Result<Self, AppError>;
+}
+
 /// No admission: prepare once on the platform executor and execute with no
 /// owner. Non-Linux app hosts run this way, as does a shell without the
 /// recovery coordinator.

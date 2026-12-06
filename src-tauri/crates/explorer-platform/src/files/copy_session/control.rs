@@ -1,7 +1,7 @@
 //! An acknowledged renderer controls one ordered native session. Decisions are
 //! single-use and fenced to an item; cancellation also wakes a paused session.
 use super::model::{Choice, Conflict, Decision, Event};
-use crate::{error::AppError, renderer_owner::Owner};
+use crate::{error::AppError, lifetime::Owner};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, OnceLock,
@@ -14,14 +14,14 @@ struct Pending {
     reply: oneshot::Sender<Decision>,
 }
 
-pub(crate) struct Control {
+pub struct Control {
     pub renderer: Owner,
     pub cancelled: Owner,
     pending: Mutex<Option<Pending>>,
 }
 
 impl Control {
-    pub(crate) fn new(renderer: Owner) -> Self {
+    pub fn new(renderer: Owner) -> Self {
         Self {
             renderer,
             cancelled: Owner::default(),
@@ -29,7 +29,7 @@ impl Control {
         }
     }
 
-    pub(crate) async fn decide(
+    pub async fn decide(
         &self,
         item: usize,
         conflict: Conflict,
@@ -73,7 +73,7 @@ impl Control {
         decision
     }
 
-    pub(crate) fn resolve(
+    pub fn resolve(
         &self,
         renderer: &Owner,
         item: usize,
@@ -105,7 +105,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn cancel(&self, renderer: &Owner) -> Result<(), AppError> {
+    pub fn cancel(&self, renderer: &Owner) -> Result<(), AppError> {
         self.authorize(renderer)?;
         self.cancelled.retire();
         Ok(())
@@ -125,11 +125,11 @@ fn sessions() -> &'static Mutex<Vec<Entry>> {
     SESSIONS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub(crate) struct Registration {
+pub struct Registration {
     pub control: Arc<Control>,
 }
 impl Registration {
-    pub(crate) fn new(id: String, renderer: Owner) -> Result<Self, AppError> {
+    pub fn new(id: String, renderer: Owner) -> Result<Self, AppError> {
         if id.is_empty()
             || id.len() > 128
             || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
@@ -164,7 +164,7 @@ impl Drop for Registration {
     }
 }
 
-pub(crate) fn lookup(id: &str, renderer: &Owner) -> Result<Arc<Control>, AppError> {
+pub fn lookup(id: &str, renderer: &Owner) -> Result<Arc<Control>, AppError> {
     sessions()
         .lock()
         .unwrap_or_else(|e| e.into_inner())

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
 
-pub(super) fn private_directory(parent: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
+pub fn private_directory(parent: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(prefix);
     #[cfg(unix)]
@@ -22,7 +22,7 @@ pub(super) fn private_directory(parent: &Path, prefix: &str) -> io::Result<tempf
     builder.tempdir_in(parent)
 }
 
-pub(crate) struct StagedEntry {
+pub struct StagedEntry {
     directory: Option<tempfile::TempDir>,
     payload: PathBuf,
     retain_trace_anchor: bool,
@@ -36,25 +36,25 @@ impl StagedEntry {
     /// Keep a second name for the staged inode until Trace commits a terminal
     /// state. After a crash, comparing this retained inode to the target avoids
     /// attributing an unrelated file with identical bytes to our publication.
-    pub(crate) fn trace_anchor(&self) -> io::Result<PathBuf> {
+    pub fn trace_anchor(&self) -> io::Result<PathBuf> {
         let anchor = self.directory().path().join("trace-anchor");
         std::fs::hard_link(&self.payload, &anchor)?;
         Ok(anchor)
     }
 
-    pub(crate) fn retain_trace_anchor(&mut self) {
+    pub fn retain_trace_anchor(&mut self) {
         self.retain_trace_anchor = true;
     }
 
     /// Borrow a generated source while its private directory owner stays live.
     #[cfg(target_os = "linux")]
-    pub(super) fn payload(&self) -> &Path {
+    pub fn payload(&self) -> &Path {
         &self.payload
     }
 
     /// Reserve a private namespace on the destination filesystem, then build
     /// an unpublished payload. Errors cannot leave a partial public target.
-    pub(crate) fn prepare(
+    pub fn prepare(
         parent: &Path,
         build: impl FnOnce(&Path) -> Result<(), AppError>,
     ) -> Result<Self, AppError> {
@@ -75,14 +75,14 @@ impl StagedEntry {
 
     /// Commit once. An occupied target is an error even if it appeared after
     /// name selection. Cleanup failure after commit cannot revoke success.
-    pub(crate) fn publish(self, target: &Path) -> Result<(), AppError> {
+    pub fn publish(self, target: &Path) -> Result<(), AppError> {
         self.publish_with(target, rename_noreplace)
     }
 
     /// Retain the staged object's observation and publish relative to the opened
     /// destination. Reopening the public path afterward could adopt a substitute.
     #[cfg(target_os = "linux")]
-    pub(super) fn publish_observed(
+    pub fn publish_observed(
         self,
         target: &Path,
     ) -> Result<super::mutation::PublishedEntry, AppError> {
@@ -90,7 +90,7 @@ impl StagedEntry {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn publish_observed_in(
+    pub fn publish_observed_in(
         self,
         target: &Path,
         expected_parent: Option<&super::object_id::ObjectId>,
@@ -221,7 +221,7 @@ fn movable_directory(path: &Path) -> io::Result<Option<(std::fs::File, std::fs::
 /// A same-filesystem rename that atomically refuses an occupied destination.
 /// Fail closed on unsupported filesystems; a preflight check plus rename is
 /// not an equivalent fallback. Keep EXDEV intact for cross-volume policy.
-pub(super) fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
+pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     native_rename_noreplace(source, target)
 }
 

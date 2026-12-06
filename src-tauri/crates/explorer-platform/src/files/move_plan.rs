@@ -2,20 +2,16 @@
 use crate::error::AppError;
 use std::path::{Component, PathBuf};
 
-pub(crate) struct MovePlan {
-    pub(super) source: PathBuf,
-    pub(super) target: PathBuf,
-    pub(super) overwrite: bool,
-    pub(super) presentation: Option<PathBuf>,
+pub struct MovePlan {
+    pub source: PathBuf,
+    pub target: PathBuf,
+    pub overwrite: bool,
+    pub presentation: Option<PathBuf>,
     original_source: Option<PathBuf>,
 }
 
 impl MovePlan {
-    pub(crate) fn new(
-        source: String,
-        destination: String,
-        overwrite: bool,
-    ) -> Result<Self, AppError> {
+    pub fn new(source: String, destination: String, overwrite: bool) -> Result<Self, AppError> {
         // Decode first; the structural checks run on the native paths.
         let source = crate::wire_path::decode(&source)?.into_owned();
         let destination = crate::wire_path::decode(&destination)?.into_owned();
@@ -47,7 +43,7 @@ impl MovePlan {
         })
     }
 
-    pub(crate) fn affected_dirs(&self) -> Vec<String> {
+    pub fn affected_dirs(&self) -> Vec<String> {
         let mut dirs: Vec<_> = [&self.source, &self.target]
             .into_iter()
             .chain(self.presentation.as_ref())

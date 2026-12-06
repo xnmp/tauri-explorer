@@ -9,8 +9,8 @@
 pub(crate) mod admission;
 #[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
-mod anchored_copy;
-pub(crate) mod archive_plan;
+use explorer_platform::files::anchored_copy;
+pub(crate) use explorer_platform::files::archive_plan;
 pub use explorer_platform::files::batch;
 #[cfg(test)]
 #[path = "../../test_support/case_only_rename.rs"]
@@ -23,10 +23,7 @@ mod directory_watches;
 mod directory_wire;
 pub mod drives;
 pub(crate) mod entry_execution;
-pub(crate) mod entry_plan;
-// Only the Unix copy engine names entry versions directly.
-#[cfg_attr(windows, allow(unused_imports))]
-use explorer_platform::files::entry_version;
+pub(crate) use explorer_platform::files::entry_plan;
 pub mod external_apps;
 #[cfg(any(unix, windows, test))]
 #[cfg_attr(any(target_os = "macos", windows), allow(unused_imports))]
@@ -52,7 +49,7 @@ pub mod media_preview;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use explorer_platform::files::mount_namespace;
 pub(crate) mod move_execution;
-pub(crate) mod move_plan;
+pub(crate) use explorer_platform::files::move_plan;
 pub(crate) mod move_session;
 pub(crate) use explorer_platform::files::mutation;
 #[cfg(any(unix, windows, test))]
@@ -70,10 +67,10 @@ pub mod pdf_preview;
 #[cfg(test)]
 #[cfg_attr(windows, allow(unused_imports))]
 use explorer_platform::files::permanent_delete;
-pub(crate) mod publication;
+pub(crate) use explorer_platform::files::publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub(crate) mod recovery;
-mod replacement;
+use explorer_platform::files::replacement;
 mod search_observation;
 pub mod shortcuts;
 pub mod trash;

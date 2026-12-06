@@ -24,3 +24,6 @@ pub mod resources;
 #[cfg(unix)]
 pub mod retention;
 pub use model::{ReplacementDirection, ReplacementHistory, ReplacementOutcome};
+// Plans name their claims in the app's historical spelling (`files::*_plan`).
+#[cfg(target_os = "linux")]
+pub use resources::{Access, Request as ResourceRequest, Scope};

@@ -8,13 +8,13 @@ use crate::wire_path;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-pub(crate) struct EntryPlan {
+pub struct EntryPlan {
     target: PathBuf,
     request: Request,
     presentation: Option<PathBuf>,
 }
 
-pub(super) enum Request {
+pub enum Request {
     CreateDirectory,
     CreateEmptyFile,
     /// `old_name` and `new_name` are canonical wire names for history.
@@ -33,11 +33,11 @@ pub(super) enum Request {
 }
 
 impl EntryPlan {
-    pub(crate) fn create_directory(parent: String, name: String) -> Result<Self, AppError> {
+    pub fn create_directory(parent: String, name: String) -> Result<Self, AppError> {
         Self::create(parent, name, Request::CreateDirectory)
     }
 
-    pub(crate) fn create_empty_file(parent: String, name: String) -> Result<Self, AppError> {
+    pub fn create_empty_file(parent: String, name: String) -> Result<Self, AppError> {
         Self::create(parent, name, Request::CreateEmptyFile)
     }
 
@@ -52,7 +52,7 @@ impl EntryPlan {
         })
     }
 
-    pub(crate) fn rename(path: String, new_name: String) -> Result<Self, AppError> {
+    pub fn rename(path: String, new_name: String) -> Result<Self, AppError> {
         let source = wire_path::decode(&path)?.into_owned();
         let native_name = wire_path::decode_name(&new_name)?;
         validate_entry_name(&native_name)?;
@@ -77,7 +77,7 @@ impl EntryPlan {
         })
     }
 
-    pub(crate) fn write_text(path: String, content: String) -> Result<Self, AppError> {
+    pub fn write_text(path: String, content: String) -> Result<Self, AppError> {
         Ok(Self {
             presentation: None,
             target: wire_path::decode(&path)?.into_owned(),
@@ -85,7 +85,7 @@ impl EntryPlan {
         })
     }
 
-    pub(crate) fn symlink(target: String, link: String) -> Result<Self, AppError> {
+    pub fn symlink(target: String, link: String) -> Result<Self, AppError> {
         Ok(Self {
             presentation: None,
             target: wire_path::decode(&link)?.into_owned(),
@@ -96,7 +96,7 @@ impl EntryPlan {
         })
     }
 
-    pub(crate) fn affected_dirs(&self) -> Vec<String> {
+    pub fn affected_dirs(&self) -> Vec<String> {
         let mut parents: Vec<_> = self
             .target
             .parent()
@@ -111,7 +111,7 @@ impl EntryPlan {
 
     /// The history layer decides whether this successful request has an inverse.
     /// Names come from the exact planned rename, never a separate caller closure.
-    pub(crate) fn rename_names(&self) -> Option<(&str, &str)> {
+    pub fn rename_names(&self) -> Option<(&str, &str)> {
         match &self.request {
             Request::Rename {
                 old_name, new_name, ..
@@ -120,11 +120,11 @@ impl EntryPlan {
         }
     }
 
-    pub(crate) fn target(&self) -> &Path {
+    pub fn target(&self) -> &Path {
         &self.target
     }
 
-    pub(super) fn into_parts(self) -> (PathBuf, Request, Option<PathBuf>) {
+    pub fn into_parts(self) -> (PathBuf, Request, Option<PathBuf>) {
         (self.target, self.request, self.presentation)
     }
 }
@@ -196,7 +196,7 @@ impl super::admission::Plan for EntryPlan {
 
 /// Structural checks on the decoded native name. Separators and dots are
 /// ASCII, so they are checked on bytes whatever the name's encoding.
-pub(super) fn validate_entry_name(name: impl AsRef<OsStr>) -> Result<(), AppError> {
+pub fn validate_entry_name(name: impl AsRef<OsStr>) -> Result<(), AppError> {
     let name = name.as_ref();
     let bytes = name.as_encoded_bytes();
     let display = || wire_path::lossy(&wire_path::encode(name)).into_owned();

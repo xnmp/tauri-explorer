@@ -44,14 +44,14 @@ fn parent_of(path: &Path) -> Result<PathBuf, AppError> {
 }
 
 /// A validated compress request whose output name has not been chosen yet.
-pub(crate) struct CompressRequest {
+pub struct CompressRequest {
     sources: Vec<PathBuf>,
     parent: PathBuf,
     base_name: String,
 }
 
 impl CompressRequest {
-    pub(crate) fn new(paths: Vec<String>) -> Result<Self, AppError> {
+    pub fn new(paths: Vec<String>) -> Result<Self, AppError> {
         if paths.is_empty() {
             return Err(AppError::Other("No paths provided".into()));
         }
@@ -93,16 +93,16 @@ impl CompressRequest {
         })
     }
 
-    pub(crate) fn parent(&self) -> &Path {
+    pub fn parent(&self) -> &Path {
         &self.parent
     }
 
-    pub(crate) fn base_name(&self) -> &str {
+    pub fn base_name(&self) -> &str {
         &self.base_name
     }
 
     /// `output` comes from the command's unique-name probe under `parent()`.
-    pub(crate) fn plan(self, output: PathBuf) -> ArchivePlan {
+    pub fn plan(self, output: PathBuf) -> ArchivePlan {
         ArchivePlan {
             output,
             request: Request::Compress {
@@ -114,14 +114,14 @@ impl CompressRequest {
 }
 
 /// A validated extract request whose destination has not been chosen yet.
-pub(crate) struct ExtractRequest {
+pub struct ExtractRequest {
     archive: PathBuf,
     parent: PathBuf,
     folder_name: String,
 }
 
 impl ExtractRequest {
-    pub(crate) fn new(path: String) -> Result<Self, AppError> {
+    pub fn new(path: String) -> Result<Self, AppError> {
         let archive = validate(&path)?;
         let parent = parent_of(&archive)?;
         let folder_name = archive
@@ -135,23 +135,23 @@ impl ExtractRequest {
         })
     }
 
-    pub(crate) fn parent(&self) -> &Path {
+    pub fn parent(&self) -> &Path {
         &self.parent
     }
 
-    pub(crate) fn folder_name(&self) -> &str {
+    pub fn folder_name(&self) -> &str {
         &self.folder_name
     }
 
     /// Extract-here writes the archive's own entry names straight into the
     /// containing directory, so the whole directory is the owned resource.
-    pub(crate) fn here(self) -> ArchivePlan {
+    pub fn here(self) -> ArchivePlan {
         let output = self.parent.clone();
         self.into_plan(output, true)
     }
 
     /// `output` comes from the command's unique-name probe under `parent()`.
-    pub(crate) fn into_folder(self, output: PathBuf) -> ArchivePlan {
+    pub fn into_folder(self, output: PathBuf) -> ArchivePlan {
         self.into_plan(output, false)
     }
 
@@ -167,7 +167,7 @@ impl ExtractRequest {
     }
 }
 
-pub(crate) enum Request {
+pub enum Request {
     Compress {
         sources: Vec<PathBuf>,
     },
@@ -179,7 +179,7 @@ pub(crate) enum Request {
 }
 
 /// An admitted archive operation: one owned public output plus its inputs.
-pub(crate) struct ArchivePlan {
+pub struct ArchivePlan {
     output: PathBuf,
     request: Request,
     /// Requested spelling of `output`, retained once admission rebinds it.
@@ -188,7 +188,7 @@ pub(crate) struct ArchivePlan {
 
 impl ArchivePlan {
     /// The path the worker writes: admission's resolved spelling once bound.
-    pub(crate) fn output(&self) -> &Path {
+    pub fn output(&self) -> &Path {
         &self.output
     }
 
@@ -197,17 +197,17 @@ impl ArchivePlan {
     /// spelling and derives its refresh broadcast from what we return; a
     /// physical path would leave windows on an alias unrefreshed. Native
     /// publication covers both parents through `affected_dirs`.
-    pub(crate) fn presented_output(&self) -> &Path {
+    pub fn presented_output(&self) -> &Path {
         self.presentation.as_deref().unwrap_or(&self.output)
     }
 
-    pub(crate) fn request(&self) -> &Request {
+    pub fn request(&self) -> &Request {
         &self.request
     }
 
     /// The directories whose listings change. Extract publishes the archive's
     /// own directory and the destination; extract-here collapses to one.
-    pub(crate) fn affected_dirs(&self) -> Vec<String> {
+    pub fn affected_dirs(&self) -> Vec<String> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         match &self.request {
             Request::Compress { .. } => {

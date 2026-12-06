@@ -40,6 +40,7 @@ pub mod http_timeouts;
 #[cfg(feature = "native-codecs")]
 pub mod image_crop;
 pub mod installed_plugins;
+pub mod lifetime;
 // Video length probes reuse the thumbnail module's video detection and
 // ffmpeg resolution, so they share its feature gate.
 #[cfg(feature = "native-codecs")]
@@ -54,6 +55,7 @@ pub mod portal_mode;
 pub mod process_ext;
 #[cfg(unix)]
 pub mod process_supervisor;
+pub mod progress;
 pub(crate) mod recovery_actor;
 pub mod search;
 pub mod search_cache;

@@ -2,17 +2,15 @@
 //! reusable by inverses without recursively recording another forward action.
 use crate::{
     error::AppError,
-    file_history::{self, Action, ForwardEffect, MutationOutcome, MutationReply},
+    file_history::{self, ForwardEffect, MutationOutcome, MutationReply},
     files::{
         admission, batch::FileBatchOutcome, entry_plan::EntryPlan, mutation::FileMutationReceipt,
     },
     renderer_owner,
 };
 pub(crate) use explorer_platform::file_mutation::copy_inverse;
+pub(crate) use explorer_platform::file_mutation::{copy_session_outcome, move_session_outcome};
 use explorer_platform::file_mutation::{delete_outcome, parent, rename_effect, restore_outcome};
-// Non-Linux ordinary copies keep their path-only Undo (`copy_session_outcome`).
-#[cfg(not(target_os = "linux"))]
-use crate::{file_history::Recovery, platform};
 use tauri::Manager;
 
 #[tauri::command]
@@ -160,62 +158,6 @@ pub(crate) async fn copy_entries(
     .await
 }
 
-pub(crate) fn copy_session_outcome(
-    result: crate::files::copy_session::Outcome,
-    destination: String,
-) -> MutationOutcome<crate::files::copy_session::Outcome> {
-    use crate::files::copy_session::ItemOutcome;
-    let mut actions = Vec::new();
-    let mut affected = result.refresh_dirs.clone();
-    if result.changed() {
-        affected.push(destination.clone());
-    }
-    for item in &result.items {
-        if let ItemOutcome::Succeeded { receipt } = item {
-            affected.extend(parent(&receipt.path));
-            if let Some(publication) = &receipt.publication {
-                affected.extend(parent(&crate::wire_path::encode_path(&publication.path)));
-            }
-            if let Some(action) = copy_inverse(receipt) {
-                actions.push(action);
-            }
-            // Retain existing non-Linux ordinary-copy Undo until each native
-            // publication adapter is qualified. Never downgrade a replacement.
-            #[cfg(not(target_os = "linux"))]
-            if receipt.replacement.is_none() && receipt.recovery.is_none() {
-                actions.push(Action::Copy {
-                    copied_path: receipt.path.clone(),
-                    parent_dir: destination.clone(),
-                    restore_supported: platform::TRASH_RESTORE_SUPPORTED,
-                    recovery: Recovery::Capture,
-                    publication: None,
-                });
-            }
-        }
-    }
-    affected.sort_unstable();
-    affected.dedup();
-    let effect = if result.changed() {
-        let inverse = match actions.len() {
-            0 => None,
-            1 => actions.pop(),
-            _ => Some(Action::Batch {
-                label: format!("Copy {} items", actions.len()),
-                actions,
-            }),
-        };
-        ForwardEffect::Changed(inverse)
-    } else {
-        ForwardEffect::Unchanged
-    };
-    MutationOutcome {
-        result: Ok(result),
-        effect,
-        warning: None,
-        affected,
-    }
-}
-
 /// One native history reservation covers the complete ordered relocation,
 /// including conflict pauses and the successfully completed prefix. A
 /// cancelled session still records the prefix, so Undo remains available for
@@ -262,82 +204,6 @@ pub(crate) async fn move_entries(
         outcome
     })
     .await
-}
-
-/// Position is the item identity: `sources[index]` is the requested spelling
-/// of `items[index]`, including repeated paths.
-pub(crate) fn move_session_outcome(
-    result: crate::files::copy_session::Outcome,
-    sources: &[String],
-    destination: String,
-) -> MutationOutcome<crate::files::copy_session::Outcome> {
-    use crate::files::copy_session::ItemOutcome;
-    let mut actions = Vec::new();
-    let mut affected = result.refresh_dirs.clone();
-    // An item that found its entry already at the destination changed nothing.
-    // A session of only such items must not advance history at all, because a
-    // forward entry — even one with no inverse — discards the redo stack.
-    let mut changed = result
-        .items
-        .iter()
-        .any(|item| matches!(item, ItemOutcome::Uncertain { .. }));
-    for (index, item) in result.items.iter().enumerate() {
-        let ItemOutcome::Succeeded { receipt } = item else {
-            continue;
-        };
-        if receipt.unchanged {
-            continue;
-        }
-        changed = true;
-        affected.extend(parent(&receipt.path));
-        let Some(source) = sources.get(index) else {
-            continue;
-        };
-        affected.extend(parent(source));
-        if let Some(relocation) = &receipt.relocation {
-            // The durable record IS the inverse. Never pair it with a
-            // path-only action: replaying one can destroy the last copy.
-            actions.push(Action::Replacement {
-                path: receipt.path.clone(),
-                recovery: Some(relocation.history.clone()),
-            });
-        } else {
-            // Without the durable journal there is no record to name, so this
-            // is the pre-existing renderer inverse moved into native history
-            // rather than a new hazard. `move_session.rs` refuses to produce a
-            // receipt whose source removal did not finish, so the only paths
-            // reaching here are complete relocations.
-            actions.push(Action::Move {
-                source_path: source.clone(),
-                dest_path: receipt.path.clone(),
-                original_dir: parent(source).pop().unwrap_or_default(),
-            });
-        }
-    }
-    if changed {
-        affected.push(destination);
-    }
-    affected.sort_unstable();
-    affected.dedup();
-    let effect = if changed {
-        let inverse = match actions.len() {
-            0 => None,
-            1 => actions.pop(),
-            _ => Some(Action::Batch {
-                label: format!("Move {} items", actions.len()),
-                actions,
-            }),
-        };
-        ForwardEffect::Changed(inverse)
-    } else {
-        ForwardEffect::Unchanged
-    };
-    MutationOutcome {
-        result: Ok(result),
-        effect,
-        warning: None,
-        affected: if changed { affected } else { Vec::new() },
-    }
 }
 
 #[tauri::command]

@@ -7,7 +7,7 @@ use std::{path::Component, sync::Arc};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 /// The wire shape of one ordered session request. Copies and moves are the
 /// same intent to the session engine; only the effect differs.
-pub(crate) struct SessionRequest {
+pub struct SessionRequest {
     pub request_id: String,
     pub sources: Vec<String>,
     pub dest_dir: String,
@@ -15,13 +15,13 @@ pub(crate) struct SessionRequest {
     pub shared: bool,
 }
 
-pub(crate) struct Request {
+pub struct Request {
     pub sources: Arc<Vec<String>>,
     pub destination: String,
 }
 
 impl Request {
-    pub(crate) fn new(sources: Vec<String>, destination: String) -> Result<Self, AppError> {
+    pub fn new(sources: Vec<String>, destination: String) -> Result<Self, AppError> {
         // Include repeated destination storage in the budget: every successful
         // receipt carries a destination path, even for tiny source spellings.
         let bytes = sources.iter().try_fold(0usize, |bytes, source| {
@@ -64,7 +64,7 @@ impl Request {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Choice {
+pub enum Choice {
     Overwrite,
     Skip,
     Cancel,
@@ -72,14 +72,14 @@ pub(crate) enum Choice {
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Decision {
+pub struct Decision {
     pub choice: Choice,
     pub apply_to_all: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Conflict {
+pub struct Conflict {
     /// Display text for the prompt (#1592): bytes that are not UTF-8 show as
     /// U+FFFD. Never an identity; `source_path` is the wire identity.
     pub file_name: String,
@@ -93,7 +93,7 @@ pub(crate) struct Conflict {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub(crate) enum Event {
+pub enum Event {
     Ready,
     Conflict {
         item: usize,
@@ -117,7 +117,7 @@ pub(crate) enum Event {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
-pub(crate) enum ItemOutcome {
+pub enum ItemOutcome {
     Succeeded { receipt: Box<FileMutationReceipt> },
     Skipped,
     Failed { error: String },
@@ -127,7 +127,7 @@ pub(crate) enum ItemOutcome {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Outcome {
+pub struct Outcome {
     /// Position is the identity, including repeated source paths.
     pub items: Vec<ItemOutcome>,
     pub cancelled: bool,
@@ -137,7 +137,7 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    pub(crate) fn changed(&self) -> bool {
+    pub fn changed(&self) -> bool {
         self.items.iter().any(|item| {
             matches!(
                 item,

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct DisplacedEntry {
+pub struct DisplacedEntry {
     root: PathBuf,
     payload: PathBuf,
     original: PathBuf,
@@ -46,13 +46,13 @@ impl DisplacedEntry {
         Ok(held)
     }
 
-    pub(super) fn retain(self) -> PathBuf {
+    pub fn retain(self) -> PathBuf {
         self.payload
     }
 
     /// Called only after a complete overwrite has committed. Failed removal
     /// retains the original-path record and reports the leftover artifact.
-    pub(super) fn discard(self) {
+    pub fn discard(self) {
         match super::file_ops::remove_entry_at(&self.payload) {
             Ok(()) => self.remove_record(),
             Err(error) => log::warn!(
@@ -87,7 +87,7 @@ impl DisplacedEntry {
 /// Keep rollback policy shared across copy and move. The caller receives the
 /// displaced artifact only after publication and decides whether recovery still
 /// needs it. A rollback never replaces an entry created by another operation.
-pub(super) fn replace<T>(
+pub fn replace<T>(
     target: &Path,
     publish: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<(T, DisplacedEntry), AppError> {
@@ -96,7 +96,7 @@ pub(super) fn replace<T>(
 
 /// Verify the captured displaced object before publishing generated content.
 /// Validation failure restores it through the same no-overwrite rollback.
-pub(super) fn replace_verified<T>(
+pub fn replace_verified<T>(
     target: &Path,
     verify: impl FnOnce(&Path) -> Result<(), AppError>,
     publish: impl FnOnce() -> Result<T, AppError>,

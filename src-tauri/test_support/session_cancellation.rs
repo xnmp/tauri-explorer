@@ -1,4 +1,9 @@
 use super::*;
+// The session engine is the platform's (#2043); name what its module imported.
+use crate::{
+    error::AppError,
+    files::{mutation::FileMutationReceipt, WorkerCompletion},
+};
 use crate::{
     file_history::{Action, ForwardEffect},
     file_mutation::{copy_session_outcome, move_session_outcome},

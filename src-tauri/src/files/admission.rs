@@ -52,13 +52,8 @@ pub(crate) fn runtime(window: &tauri::Window) -> Result<Runtime, AppError> {
 }
 
 /// A plan names its claims before admission, then binds to the exact physical
-/// paths admission returned, in request order.
-pub(crate) trait Plan: Sized {
-    #[cfg(target_os = "linux")]
-    fn resources(&self) -> Vec<super::recovery::ResourceRequest>;
-    #[cfg(target_os = "linux")]
-    fn resolve(self, admitted: impl Iterator<Item = std::path::PathBuf>) -> Result<Self, AppError>;
-}
+/// paths admission returned, in request order (the platform's, #2043).
+pub(crate) use explorer_platform::files::admission::Plan;
 
 /// What an admitted operation returns on refusal or unretired ownership; the
 /// platform orchestration (`files::trash`, `files::trash_inventory`) shares it.

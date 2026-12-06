@@ -1,5 +1,11 @@
 use super::*;
+// The session engine is the platform's (#2043); name what its module imported.
+use crate::{
+    error::AppError,
+    files::{mutation::FileMutationReceipt, WorkerCompletion},
+};
 use crate::{files::recovery::Runtime, renderer_owner::Owner};
+use std::future::Future;
 use std::{
     fs,
     path::{Path, PathBuf},

@@ -125,8 +125,11 @@ struct CopyWork {
 }
 impl CopyWork {
     fn execute(&mut self) -> Result<FileMutationReceipt, AppError> {
+        let events = self.native.app.clone().map(crate::progress::AppEvents);
         let mut tracker = ProgressTracker::new(
-            self.native.app.as_ref(),
+            events
+                .as_ref()
+                .map(|events| events as &dyn crate::progress::ProgressSink),
             "copy-progress",
             "Copy cancelled",
             self.native.job_id,

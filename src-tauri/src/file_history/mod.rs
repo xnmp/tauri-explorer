@@ -6,9 +6,8 @@ mod forward;
 pub(crate) use forward::{run_forward, MutationOutcome, MutationReply};
 pub(crate) use model::Action;
 pub(crate) use model::ForwardEffect;
-// Receipt projection is the platform's (`file_mutation`); the app names this
-// only for the non-Linux path-only copy inverse and in tests.
-#[cfg(any(test, not(target_os = "linux")))]
+// Receipt projection is the platform's (`file_mutation`); app tests name this.
+#[cfg(test)]
 pub(crate) use model::Recovery;
 #[cfg(feature = "e2e-renderer-recovery")]
 #[path = "../../test_support/file_history_gate.rs"]

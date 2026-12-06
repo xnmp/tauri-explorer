@@ -218,6 +218,40 @@ fn show_preview(cx: &mut TestAppContext, fx: &Fixture) {
     assert!(shown(cx, fx, "preview-pane"), "Space shows the preview");
 }
 
+// ── Docking ───────────────────────────────────────────────────────────────
+
+/// `+page.svelte`: the navigation bar belongs to each `ExplorerPane`, and
+/// the right dock is a sibling of the pane container. The preview therefore
+/// runs the full height between the title row and the status bar, and the
+/// address bar stops at the preview's left edge. A top dock sits above the
+/// navigation bar; a bottom dock below the file list.
+#[gpui_kit::test]
+fn the_right_dock_runs_full_height_beside_the_navigation_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let nav = bounds(cx, &fx, "nav-bar");
+    let status = bounds(cx, &fx, "status-bar");
+    assert_eq!(dock.top(), nav.top(), "the dock starts level with the nav bar");
+    assert_eq!(dock.bottom(), status.top(), "and ends at the status bar");
+    assert_eq!(nav.right(), dock.left(), "the nav bar stops at the dock");
+    let column = bounds(cx, &fx, "pane-column");
+    assert_eq!(column.right(), dock.left());
+    assert_eq!(nav.left(), column.left(), "the nav bar spans its pane column");
+
+    run(cx, &fx, CommandId::PreviewPanePositionTop);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let nav = bounds(cx, &fx, "nav-bar");
+    assert_eq!(dock.bottom(), nav.top(), "a top dock sits above the nav bar");
+    assert_eq!(dock.left(), nav.left(), "both span the centre column");
+    assert_eq!(dock.right(), nav.right());
+
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    let dock = bounds(cx, &fx, "preview-dock");
+    let column = bounds(cx, &fx, "pane-column");
+    assert_eq!(dock.top(), column.bottom(), "a bottom dock sits under the pane");
+}
+
 // ── Toggle and selection ──────────────────────────────────────────────────
 
 #[gpui_kit::test]
@@ -1035,9 +1069,16 @@ fn a_vertical_dock_never_starves_the_file_list(cx: &mut TestAppContext) {
     vcx.simulate_resize(size(px(1200.), px(520.)));
     settle(cx, &fx);
     let list = with_window(cx, &fx, |w, _| w.find(pane_id.clone()).bounds());
+    let column = bounds(cx, &fx, "pane-column");
     let dock = bounds(cx, &fx, "preview-dock");
+    // The WebView floors the pane (navigation bar included, it lives in
+    // `ExplorerPane`) at 120px: `max-height: calc(100% - 120px)`.
     assert!(
-        list.size.height >= px(100.),
+        column.size.height >= px(119.5),
+        "the pane keeps its 120px floor: {column:?}"
+    );
+    assert!(
+        list.size.height >= px(70.),
         "the file list stays usable: {list:?}"
     );
     assert!(

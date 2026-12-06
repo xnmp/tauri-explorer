@@ -15,7 +15,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, TitleBar};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -26,6 +26,7 @@ use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions::{self, Run};
 use crate::ui::icons;
+use crate::ui::window_chrome;
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 
@@ -526,7 +527,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let draws_controls = titlebar::draws_window_controls(cfg!(target_os = "macos"));
+        let draws_controls = window_chrome::draws_controls();
         let count = self.model.tabs().len();
         if !titlebar::show_tab_strip(count, draws_controls) {
             self.tabs.drag = None;
@@ -919,15 +920,12 @@ impl WorkspaceView {
                     .with_priority(2)
                 });
         let listeners = self.tab_drag_listeners(cx);
-        let _ = window;
 
-        let bar = TitleBar::new()
-            .h(tk.px(38.))
-            .pl(px(0.))
-            .bg(strip)
-            .border_b_0()
+        let bar = window_chrome::title_row(tk.px(38.), strip, window, cx)
             .text_color(tk.c(|t| t.text_secondary))
-            .child(tab_area);
+            .child(tab_area)
+            .children(window_chrome::controls(tk, window))
+            .test_support();
         Some(
             div()
                 .id("title-row")

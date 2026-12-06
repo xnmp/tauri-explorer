@@ -247,6 +247,42 @@ fn reordered(before: &[u64], order: &[usize]) -> Vec<u64> {
     order.iter().map(|&i| before[i]).collect()
 }
 
+// ── Window controls ────────────────────────────────────────────────────────
+
+/// `TitleBar.svelte`: minimise, maximise and close, 34x30 each, flush right
+/// at the bar's top edge after the tab room, drawn by the app even under
+/// server-side decorations (the test window's default, as on Hyprland),
+/// where gpui-component's `TitleBar` drew none.
+#[gpui_kit::test]
+fn window_controls_draw_under_server_decorations(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    let server = cx
+        .update_window(fx.handle, |_, w, _| {
+            matches!(w.window_decorations(), gpui_kit::Decorations::Server)
+        })
+        .unwrap();
+    assert!(server, "the test window is server-decorated");
+    let bar = find(cx, &fx, "title-bar").expect("title bar");
+    assert_eq!(bar.size.height, px(38.));
+    let ids = ["window-minimize", "window-maximize", "window-close"];
+    let buttons: Vec<Bounds<Pixels>> = ids
+        .iter()
+        .map(|id| find(cx, &fx, *id).unwrap_or_else(|| panic!("{id} drawn")))
+        .collect();
+    for (id, b) in ids.iter().zip(&buttons) {
+        assert_eq!(b.size, size(px(34.), px(30.)), "{id}: {b:?}");
+        assert_eq!(b.top(), bar.top(), "{id} sits at the bar's top edge");
+    }
+    assert_eq!(buttons[0].right(), buttons[1].left(), "contiguous");
+    assert_eq!(buttons[1].right(), buttons[2].left(), "contiguous");
+    assert_eq!(buttons[2].right(), window_width(cx, &fx), "flush right");
+    let new_tab = find(cx, &fx, "new-tab").expect("new tab");
+    assert!(
+        new_tab.right() + px(4.) <= buttons[0].left(),
+        "the tab room ends 4px before the controls: {new_tab:?}"
+    );
+}
+
 // ── Sizing and overflow ────────────────────────────────────────────────────
 
 /// `tab-overflow.spec.ts` "crowded tabs compress to icons with readable

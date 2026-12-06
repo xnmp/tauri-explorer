@@ -1368,6 +1368,7 @@ impl WorkspaceView {
         };
         div()
             .id("nav-bar")
+            .test_support()
             .flex()
             .flex_none()
             .items_center()
@@ -1601,12 +1602,27 @@ impl Render for WorkspaceView {
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
+        // The navigation bar belongs to the pane column, as in the WebView
+        // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
+        // runs the window's full height beside it, and a top dock sits
+        // above it.
         let files = div()
+            .id("pane-column")
+            .test_support()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .p(tk.px(4.))
-            .child(tree)
+            .children(nav)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .p(tk.px(4.))
+                    .child(tree),
+            )
             .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
         // GPUI clips to rectangles, so the root rounds itself to the
@@ -1634,15 +1650,12 @@ impl Render for WorkspaceView {
             }))
             .children(tabs)
             .child(
-                div().flex().flex_1().min_h_0().children(sidebar_el).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .children(nav)
-                        .child(body),
-                ),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar_el)
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
             )
             .children(status)
             .children(fullscreen.map(|p| {

@@ -20,6 +20,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod tab_search;
 pub mod theme;
+pub mod window_chrome;
 pub mod thumbnails;
 pub mod workspace;
 
@@ -109,10 +110,11 @@ fn watch_settings(cx: &mut App) {
 /// title bar: the app draws its own title row with the tabs and window
 /// controls (`WorkspaceView::render_title_bar`), and gpui-component's `Root`
 /// draws the client-side frame (10px radius, 1px stroke, resize edges) when
-/// the compositor grants client decorations. Where it does not (X11 without
-/// a compositor), the window manager's frame returns and the title row
-/// drops its own controls. macOS keeps its native title bar and traffic
-/// lights.
+/// the compositor grants client decorations. The title row draws minimise,
+/// maximise and close whatever the decoration mode (`ui/window_chrome.rs`),
+/// as the WebView always does off macOS: tiling compositors that grant
+/// server-side decorations draw no title bar of their own. macOS keeps its
+/// native title bar and traffic lights.
 pub fn window_options(cx: &App) -> WindowOptions {
     let base = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

@@ -454,8 +454,10 @@ pub fn persist_draft(cx: &mut App) {
 
 fn write_draft(file: std::path::PathBuf, json: String, cx: &mut App) {
     let target = file.clone();
+    // A write that panicked must still free the writer, or every later
+    // draft would wait behind it.
     let write = AppState::spawn_blocking(cx, move || {
-        let _ = crate::model::user_report::write(&target, &json);
+        let _ = std::panic::catch_unwind(|| crate::model::user_report::write(&target, &json));
     });
     cx.spawn(async move |cx| {
         write.await;

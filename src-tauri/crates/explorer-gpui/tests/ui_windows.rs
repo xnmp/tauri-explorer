@@ -634,3 +634,49 @@ fn an_os_drop_on_a_folder_row_goes_into_that_folder(cx: &mut TestAppContext) {
     );
     assert!(!fx.root.join("ext.txt").exists());
 }
+
+/// Recheck finding: a row dragged out of its window and back into its own
+/// folder arrives as an OS drop of our own drag. It is a no-op, never a
+/// "notes - Copy.txt".
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_drag_out_and_back_into_its_own_folder_changes_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let before = names_in(cx, &fx.ws);
+    let source = fx.root.join("notes.txt");
+    drag_out(cx, fx.handle, &source);
+    let target = centre(cx, fx.handle, "pane-1".to_string());
+    os_drop(cx, fx.handle, target, vec![source.clone()]);
+    settle(cx, fx.handle);
+    assert_eq!(names_in(cx, &fx.ws), before);
+}
+
+/// A closed window's history goes with it (`file-history-lifetime`): the
+/// window left behind has nothing of the closed one's to undo, and the
+/// closed window's work stays done.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_closed_windows_history_is_not_undone_from_another(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (child, child_ws) = two_windows(cx, &fx);
+    let notes = fx.root.join("notes.txt");
+    child_ws.update(cx, |ws, cx| ws.navigate_active(&s(&fx.root), cx));
+    settle(cx, child);
+    let to_alpha = centre(cx, child, entry_id(&fx.root.join("alpha")));
+    drag_across(cx, child, &notes, child, to_alpha);
+    settle(cx, child);
+    assert!(
+        fx.root.join("alpha/notes.txt").is_file(),
+        "moved in the child"
+    );
+    cx.update_window(child, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(child_ws);
+    settle(cx, fx.handle);
+    keys(cx, fx.handle, "ctrl-z");
+    assert!(
+        fx.root.join("alpha/notes.txt").is_file(),
+        "the closed window's move is not the other window's to undo"
+    );
+    assert!(toasts(cx, &fx.ws).contains(&(ToastKind::Error, "Nothing to undo".into())));
+}

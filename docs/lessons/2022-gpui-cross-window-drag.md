@@ -23,7 +23,10 @@ stays held, so no plain pointer move clears the record), and a later drag of
 the same files from another app would then have moved the originals. The
 first version moved; the batch G review broke it, as the WebView's #1283
 review broke its path-set capture borrowing. The record still ends at any
-drop in the app and at a pointer move with no button held.
+drop in the app and at a pointer move with no button held. A claimed drop
+skips items already in the target folder, so a row dragged out of its
+window and back into its own folder changes nothing (the recheck found a
+"notes - Copy.txt" there).
 
 A second trap: a window whose last input was a key ignores drops. GPUI
 switches its input modality to the mouse on mouse events but not on
@@ -35,6 +38,7 @@ ignored. This is upstream GPUI; the headless tests move the pointer first.
 Tests: `tests/ui_windows.rs::a_drag_between_windows_moves_and_either_window_undoes_it`
 (in-app drag, undo from the source, redo from the destination; fails with
 `shared: false`), `an_os_drop_of_our_own_drag_is_shared_with_its_window`
-(the origin window undoes the copy), `a_path_match_never_turns_a_foreign_drop_into_a_move`
-and `an_os_drop_on_a_folder_row_goes_into_that_folder`. All run on the
+(the origin window undoes the copy), `a_path_match_never_turns_a_foreign_drop_into_a_move`,
+`an_os_drop_on_a_folder_row_goes_into_that_folder` and
+`a_drag_out_and_back_into_its_own_folder_changes_nothing`. All run on the
 headless platform; the drag on a real compositor is unverified.

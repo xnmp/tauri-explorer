@@ -1031,11 +1031,13 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let origin = crate::ui::mutations::claim_app_drag(&sources, cx)
-            .and_then(|origin| self.foreign_origin(origin));
+        let claimed = crate::ui::mutations::claim_app_drag(&sources, cx);
+        let origin = claimed.and_then(|origin| self.foreign_origin(origin));
+        // Our own drag dropped back into its folder (out of the window and
+        // in again) changes nothing, as an in-window drop there does.
         let sources: Vec<PathBuf> = mutations::drop_sources(&sources, &dest)
             .into_iter()
-            .filter(|p| origin.is_none() || p.parent() != Some(dest.as_path()))
+            .filter(|p| claimed.is_none() || p.parent() != Some(dest.as_path()))
             .collect();
         if !sources.is_empty() {
             let mode = mutations::TransferMode::Copy;

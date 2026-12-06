@@ -20,7 +20,7 @@ L:1058-video-click-fullscreen	lesson	Video preview click toggles fullscreen	Clic
 L:1059-report-video-attachments	lesson	1059-report-video-attachments.md	Relay attachment caps and clipboard video read	report,attachment,video,clipboard	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:1061-tile-layout-delivery	lesson	Size the pane canvas in CSS, not from a deferred measurement	ResizeObserver one-frame-late geometry flash	tiles,layout,flash,fullscreen exit	N/A-WEBVIEW	-	-	file-list-views
 L:1062-context-menu-double-open	lesson	1062 — context menu appeared to load twice (blinked after opening)	WebKitGTK backdrop-filter compositor glitch	context menu,flicker,blink,backdrop	N/A-WEBVIEW	-	-	file-list-views
-L:1078-preview-image-click-target	lesson	1078: Preview image click enters fullscreen from the checkerboard	Handler on padded container instead of img	preview,click,fullscreen,padding	RULE	UNCLEAR	-	preview
+L:1078-preview-image-click-target	lesson	1078: Preview image click enters fullscreen from the checkerboard	Handler on padded container instead of img	preview,click,fullscreen,padding	RULE	HONOURED-TESTED	-	preview
 L:1079-renderer-env-leak	lesson	1079: app-set WebKitGTK renderer variables leaked to children	Child processes inherit WEBKIT_* env	env,child process,terminal,xdg-open	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1080-shared-modal-flash	lesson	1080 — shared modal entrances flashed through to the file listing	backdrop-filter animation drops a frame in WebKitGTK	modal,flash,animation,dialog	N/A-WEBVIEW	-	-	other
 L:1081-trunk-aware-branch-status	lesson	#1081 — trunk-aware branch status (merged / squashed / stale)	Patch-id squash detection, trunk resolution, bounded search	git graph,branch,merged,squashed	RULE	FEATURE-NOT-PORTED	-	git-graph
@@ -238,6 +238,7 @@ L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscre
 L:2011-webkit-narrow-window-containment	lesson	#2011 — Preview containment asserted a pane floor #2005 removed	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 L:2020-webkitgtk-254-file-drag	lesson	#2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
 L:2022-gpui-fullscreen-preview-occlusion	lesson	GPUI fullscreen preview: the overlay must occlude the list (#2022)	deferred overlay without occlude() let presses reach the list below	fullscreen,overlay,click through,selection,occlude	RULE	HONOURED-TESTED	-	preview
+L:2022-gpui-preview-stale-measurement	lesson	GPUI preview: size the picture from this frame's bounds (#2022)	previous-frame measurement plus window.refresh() during draw (a no-op) left fullscreen and docked pictures at the wrong size	fullscreen,image,small,off-centre,cropped,stale size,refresh,measure,prepaint	RULE	HONOURED-TESTED	-	preview
 L:2022-gpui-tab-fillets	lesson	GPUI tab fillets: a hole must be transparent, and the scroller clips (#2022)	opaque strip-coloured circle faked the foot's hole; scroller box ended at the last tab	tab,fillet,hover,pill,black square,clip,bleed	RULE	HONOURED-TESTED	-	tabs-panes
 L:2022-gpui-paste-replace-safety	lesson	GPUI paste/replace: re-validate at execute time (#2022)	Replace plan stale; identity compare, target contains source	replace,data loss,symlink,case,overwrite	RULE	HONOURED-TESTED	-	file-ops
 L:29-drop-policy-differential	lesson	#29: differential drop policy and gesture identity	drop policy matrix source/target/modifier/transport	drop,modifier,copy move,cross-window	RULE	UNCLEAR	-	dnd
@@ -263,7 +264,7 @@ L:555-solid-report-fallback-toast	lesson	#555: Opaque fallback notification surf
 L:564-filechooser-portal-enable	lesson	FileChooser portal enablement	portals.conf backend selection	portal,filechooser,dialog,portals.conf	N/A-INFRA	-	-	linux-desktop-integration
 L:584-lazy-dialog-import-softlock	lesson	#584 — Unguarded lazy dialog import soft-locks all hotkeys	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 L:585-duplicate-theme-id-mount-crash	lesson	#585 — Duplicate theme id crashes ThemePicker; mount crashes soft-lock hotkeys	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	HONOURED-TESTED	-	themes-zoom
-L:592-fullscreen-preview-vertical-docks	lesson	Fullscreen preview in vertical docks (#592)	inline dock height overrides fullscreen	fullscreen,preview,top dock,bottom dock	RULE	HONOURED-UNTESTED	-	preview
+L:592-fullscreen-preview-vertical-docks	lesson	Fullscreen preview in vertical docks (#592)	inline dock height overrides fullscreen	fullscreen,preview,top dock,bottom dock	RULE	HONOURED-TESTED	-	preview
 L:593-thumbnail-scroll-jank	lesson	#593 — Scrolling in a directory full of image thumbnails is laggy	sync decode and spinner animation per tile	thumbnails,scroll,jank,lag	RULE	HONOURED-TESTED	-	thumbnails
 L:595-remove-recent-logs-from-user-reports	lesson	#595 — "Recent logs" made every in-app report worse	submit-time log tail unrelated to bug	report,logs,noise	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:596-in-flight-report-toast	lesson	#596 — an optimistic close needs an in-flight signal	modal closed before async result no feedback	submit,toast,feedback,slow relay	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
@@ -405,7 +406,7 @@ L:ai-ops-custody-tenth-review	lesson	AI custody must follow OS completion and ar
 L:ai-ops-durable-completion-ordering	lesson	AI success commits through the sealed completion sidecar	fsync then atomic rename completion.json	crash loses output,commit point	RULE	FEATURE-NOT-PORTED	-	ai
 L:ai-ops-legacy-ledger-test-contention	lesson	Legacy ledger convergence must exclude unrelated test contention	shared action mutex consumed test deadline	flaky test,ledger,timeout	N/A-INFRA	-	-	ai
 L:ai-ops-released-preparation-settlement	lesson	Released preparation custody does not settle presentation	job stuck Accepting after never-forwarded release	busy forever,crash before forward	RULE	FEATURE-NOT-PORTED	-	ai
-L:fullscreen-preview-pane-width	lesson	Fullscreen preview must not resize the workspace	dock slot keeps size, pane lifted out	panes reflow,fullscreen,hidden title bar	RULE	HONOURED-UNTESTED	-	preview
+L:fullscreen-preview-pane-width	lesson	Fullscreen preview must not resize the workspace	dock slot keeps size, pane lifted out	panes reflow,fullscreen,hidden title bar	RULE	HONOURED-TESTED	-	preview
 L:trace-31-cross-pane-selection	lesson	TraceExplorer #31: cross-pane selection without focus transfer	additive click in other pane stole shortcut focus	ctrl-click other pane,focus steals,split panes	RULE	UNCLEAR	-	selection
 L:trace-32-image-estimates	lesson	TraceExplorer #32: image timing cohorts	estimator from settled job history	job estimate,overdue,cohort	RULE	FEATURE-NOT-PORTED	-	plugins
 L:trace-virtual-viewport	lesson	Trace inspector and virtual viewport geometry	cursor reveal after viewport shrink	cursor offscreen,inspector resize,scroll jump	RULE	UNCLEAR	-	file-list-views
@@ -863,7 +864,7 @@ C:9e95a6f6a	commit	fix: theme Git repository badge colour (#646)	per-theme CSS v
 C:38d13cc60	commit	fix: give the e2e hooks their own build flag (#457)	WebDriver smoke CI hang on WebView2	ci,windows,webdriver,timeout	N/A-INFRA	-	-	other
 C:bd9ae8a79	commit	fix: build the smoke binary with the frontend embedded (#457)	WebDriver smoke CI hang on WebView2	ci,windows,webdriver,timeout	N/A-INFRA	-	-	other
 C:41826693e	commit	fix: smooth zoomed image preview panning (#639)	CSS compositor transform for pan	image,pan,jank,zoom	N/A-WEBVIEW	-	-	preview
-C:b6fb3a7ba	commit	fix: expand fullscreen preview from top and bottom docks (#631)	fullscreen overlay sized per dock	fullscreen,preview,dock,top,bottom	RULE	HONOURED-UNTESTED	-	preview
+C:b6fb3a7ba	commit	fix: expand fullscreen preview from top and bottom docks (#631)	fullscreen overlay sized per dock	fullscreen,preview,dock,top,bottom	RULE	HONOURED-TESTED	-	preview
 C:c696032a0	commit	fix: Ctrl+Home and Ctrl+End file-list navigation (#632)	jump to first/last entry incl. unselected	ctrl+end,home,boundary,selection	RULE	HONOURED-TESTED	-	keyboard-focus
 C:c0ea4a86a	commit	fix: enumerate Linux removable drives from mount table (#630)	read /proc/self/mountinfo not fixed dirs	drives,usb,missing,mount,USER	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 C:9e2b5747d	commit	fix: correct macOS context-menu placement under zoom (#627)	CSS zoom coordinate mapping	macos,context menu,zoom,position	N/A-WEBVIEW	-	-	themes-zoom

@@ -43,14 +43,99 @@ pub fn for_root(root: &Path) -> Arc<TestFs> {
         return fs;
     }
     let fs = Arc::new(TestFs::default());
+    fs.0.lock().unwrap().volatile = is_volatile(root);
     roots.insert(root.into(), Arc::downgrade(&fs));
     fs
+}
+
+/// Where a test profile's files live (#2047).
+///
+/// `Durable` is the ordinary temp directory on a real filesystem, so every
+/// production `fsync` and FULL-synchronous SQLite commit pays its real cost.
+/// Any test that calls [`TestFs::power_loss`] must use it.
+///
+/// `Volatile` is for state-machine tests whose crashes are process deaths
+/// (restart, injected checkpoint, rolled-back commit) and whose faults are
+/// injected by this oracle. A process death never loses written data, so those
+/// assertions cannot depend on `fsync` reaching the disk. On Linux the profile
+/// lives on tmpfs (`/dev/shm`), where `fsync` returns without journal
+/// commits; elsewhere, or when `/dev/shm` is unusable, it falls back to the
+/// ordinary temp directory. Production code and its SQLite pragmas are the
+/// same in both tiers. An oracle under a volatile profile refuses
+/// `power_loss`, so a power-loss case can never run there unnoticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Durable,
+    Volatile,
+}
+/// A private test profile directory, removed on drop. See [`Tier`].
+pub struct Profile {
+    dir: tempfile::TempDir,
+    /// Canonical path registered as volatile, removed again on drop.
+    volatile: Option<PathBuf>,
+}
+impl Profile {
+    pub fn new(tier: Tier) -> Self {
+        let builder = || {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("te-profile.");
+            builder
+        };
+        if tier == Tier::Durable {
+            return Self {
+                dir: builder().tempdir().unwrap(),
+                volatile: None,
+            };
+        }
+        let dir = tmpfs_dir(&builder()).unwrap_or_else(|| builder().tempdir().unwrap());
+        let canonical = dunce::canonicalize(dir.path()).unwrap();
+        volatile_roots().lock().unwrap().push(canonical.clone());
+        Self {
+            dir,
+            volatile: Some(canonical),
+        }
+    }
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.volatile {
+            volatile_roots()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| p != path);
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+fn tmpfs_dir(builder: &tempfile::Builder) -> Option<tempfile::TempDir> {
+    builder.tempdir_in("/dev/shm").ok()
+}
+#[cfg(not(target_os = "linux"))]
+fn tmpfs_dir(_: &tempfile::Builder) -> Option<tempfile::TempDir> {
+    None
+}
+fn volatile_roots() -> &'static Mutex<Vec<PathBuf>> {
+    static VOLATILE: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    VOLATILE.get_or_init(Default::default)
+}
+fn is_volatile(root: &Path) -> bool {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.into());
+    volatile_roots()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|profile| root.starts_with(profile))
 }
 
 #[derive(Default)]
 pub struct TestFs(Mutex<State>);
 #[derive(Default)]
 struct State {
+    /// Set for roots under a [`Tier::Volatile`] profile.
+    volatile: bool,
     checkpoint: Option<&'static str>,
     checkpoint_hits: BTreeMap<&'static str, u64>,
     unlink: bool,
@@ -246,6 +331,10 @@ impl TestFs {
     }
     pub fn power_loss(&self) {
         let mut state = self.0.lock().unwrap();
+        assert!(
+            !state.volatile,
+            "power loss on a volatile test profile: a power-loss case must use Tier::Durable (#2047)"
+        );
         let entries = std::mem::take(&mut state.entries);
         // Discard absent-at-barrier descendants before their parents.
         for (path, entry) in entries.iter().rev() {

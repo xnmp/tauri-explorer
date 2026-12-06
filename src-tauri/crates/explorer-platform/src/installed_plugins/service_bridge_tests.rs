@@ -37,7 +37,7 @@ fn target() -> ServiceTarget {
 // other's fences; threads inside one fixture still exercise the real
 // interleavings.
 struct FixtureRoot {
-    directory: tempfile::TempDir,
+    directory: crate::service_state::test_fs::Profile,
     _profile: super::ai_operations::HostProfile,
 }
 impl FixtureRoot {
@@ -48,7 +48,9 @@ impl FixtureRoot {
 fn fixture_root() -> FixtureRoot {
     let profile = super::ai_operations::exclusive_host_profile();
     FixtureRoot {
-        directory: tempfile::tempdir().unwrap(),
+        directory: crate::service_state::test_fs::Profile::new(
+            crate::service_state::test_fs::Tier::Volatile,
+        ),
         _profile: profile,
     }
 }

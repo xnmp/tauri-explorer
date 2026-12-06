@@ -9,7 +9,11 @@ use super::super::{
 use super::{set_enabled, uninstall, upgrade, Profile};
 use crate::{
     error::AppError,
-    service_state::{model::*, Store},
+    service_state::{
+        model::*,
+        test_fs::{self, Tier},
+        Store,
+    },
 };
 use std::{cell::Cell, fs, path::PathBuf};
 
@@ -43,7 +47,7 @@ const OP: &str = "matrix-operation";
 struct Fixture {
     /// Owns every path below; only the Linux queue test reads it directly.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    profile: tempfile::TempDir,
+    profile: test_fs::Profile,
     root: PathBuf,
     store: Store,
     consumer: package::Installed,
@@ -54,9 +58,14 @@ struct Fixture {
     _host: HostProfile,
 }
 impl Fixture {
+    /// Matrix cases crash only by process death or injected faults, which
+    /// the oracle decides on any storage, so they run on the volatile tier.
     fn new(case: &str) -> Self {
+        Self::on(case, Tier::Volatile)
+    }
+    fn on(case: &str, tier: Tier) -> Self {
         let host = exclusive_host_profile();
-        let profile = tempfile::tempdir().unwrap();
+        let profile = test_fs::Profile::new(tier);
         let root = profile.path().join("installed-plugins");
         let archives = profile.path().join("archives");
         fs::create_dir_all(&archives).unwrap();

@@ -1,7 +1,8 @@
 //! The shortcut cheatsheet (`ShortcutCheatsheet.svelte`, Ctrl+/ or
 //! "Keyboard Shortcut Reference"): the live bindings, user overrides
 //! included, grouped by category. The column flow is ported, but the
-//! WebView's 480px modal card leaves room for one column. Grouping is
+//! WebView's 480px modal card leaves room for one column, and its
+//! `80vh` height is scaled by the app zoom (see `render`). Grouping is
 //! `domain::keybindings::cheatsheet`.
 
 use gpui_kit::base::TestTextExt as _;
@@ -152,8 +153,15 @@ impl Render for CheatsheetView {
         })
         .child(
             card("cheatsheet", width, &tk)
-                // `max-height: 80vh`
-                .max_h(relative(0.8))
+                // `max-height: 80vh`, and the app zoom scales viewport
+                // units too, so the WebView's card is 80% of the window
+                // times the zoom. At 140% it is taller than the window:
+                // centred, its title sits above the top edge and the
+                // groups fill the window, which is how the WebView draws
+                // it (parity report, #2022).
+                .max_w(tk.px(width))
+                .max_h(tk.px(0.8 * f32::from(window.viewport_size().height)))
+                .flex_none()
                 .test_support()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))

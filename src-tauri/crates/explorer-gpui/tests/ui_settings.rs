@@ -1111,6 +1111,63 @@ fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
 }
 
+/// The cheatsheet as the WebView actually draws it (parity report):
+/// `.cheatsheet { max-height: 80vh }` under the app's CSS zoom resolves to
+/// 80% of the window *times the zoom*, so at 140% in a 900px window the
+/// 480px card is 1008px tall, centred, and runs past the top and bottom:
+/// the title sits above the window and the groups fill it, a full-height
+/// sheet. At 100% the card is 80% of the window, title and all.
+#[gpui_kit::test]
+fn the_cheatsheet_is_80vh_times_the_zoom_and_centred(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (zoom, height) in [(100u32, 0.8 * 900.), (140, 0.8 * 900. * 1.4)] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        settle(cx, &fx);
+        run(cx, &fx, CommandId::ShortcutCheatsheet);
+        let card = bounds(cx, &fx, "cheatsheet").expect("card");
+        let scale = zoom as f32 / 100.;
+        assert!(
+            (card.size.width - px(480. * scale)).abs() < px(1.),
+            "{zoom}%: 480px wide: {card:?}"
+        );
+        assert!(
+            (card.size.height - px(height)).abs() < px(1.),
+            "{zoom}%: {height}px tall: {card:?}"
+        );
+        assert!(
+            (card.center().y - px(450.)).abs() < px(1.)
+                && (card.center().x - px(600.)).abs() < px(1.),
+            "{zoom}%: centred in the 1200x900 window: {card:?}"
+        );
+        // Layout invariants: rows inside their column and the card, none
+        // overlapping, every label inside its row.
+        use common::layout::{self, Axis, Rect, Role};
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(
+                    w,
+                    "cheatsheet",
+                    &["cheatsheet"],
+                    Rect::of(card),
+                    Axis::Y,
+                    |id| {
+                        if id.starts_with("cheat-column-") {
+                            Some(Role::Container)
+                        } else if id.starts_with("cheat-") && !id.starts_with("cheat-group-") {
+                            Some(Role::Item)
+                        } else {
+                            None
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        assert!(surface.nodes.len() > 10, "{:?}", surface.nodes.len());
+        layout::assert_clean(&surface, &format!("cheatsheet at {zoom}%"));
+        keys(cx, &fx, "escape");
+    }
+}
+
 #[gpui_kit::test]
 fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
     let fx = fixture(cx);

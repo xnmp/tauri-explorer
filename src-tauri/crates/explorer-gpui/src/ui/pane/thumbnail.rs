@@ -1,14 +1,20 @@
 //! A file's thumbnail in its icon box (`ThumbnailImage.svelte`): Tiles draw
 //! it in the tile's icon square, and Details and List rows in their 48px box
-//! while row thumbnails are on (`RowThumbnail.svelte`, #1465). The bitmap is
+//! while row thumbnails are on (`RowThumbnail.svelte`, #1465). Large and
+//! Extra Large folder tiles composite their images into the folder glyph
+//! (`FolderThumbnail.svelte`). The bitmap is
 //! the window-wide cache's (`ui::thumbnails`), keyed by the file's content
 //! version, so a re-laid-out or re-created row finds it again.
 
 use gpui_kit::*;
 
 use super::{PaneView, RowTexts};
+use crate::domain::folder_preview;
+use crate::domain::lazy_cache::Lookup;
 use crate::domain::row_thumbnails::{self, ROW_THUMBNAIL_TILE};
+use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{ThumbKey, TileSize};
+use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
 
 impl PaneView {
@@ -68,5 +74,105 @@ impl PaneView {
             return None;
         }
         self.thumbnail_image(pos, texts, ROW_THUMBNAIL_TILE, "row-thumb", tk, cx)
+    }
+}
+
+impl PaneView {
+    /// A folder tile's preview at the Large and Extra Large sizes
+    /// (`FolderThumbnail.svelte`, #146): up to three of its images tucked
+    /// into the folder glyph, between its back panel and front flap. `None`
+    /// keeps the plain folder icon: a smaller size, a folder without images,
+    /// or the preview not read yet.
+    pub(super) fn folder_preview(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let layout = self.state.tile_layout;
+        if !texts.is_dir || !layout.show_folder_thumbnails {
+            return None;
+        }
+        let row = self.state.row(pos)?;
+        // Read again when the folder's listed version changes, or when this
+        // app changes what is inside it.
+        let key = crate::ui::resolutions::empty_key(
+            texts.path.clone(),
+            false,
+            (row.mtime_secs(), row.mtime_subsec_nanos()),
+            cx,
+        );
+        let images = match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
+            Lookup::Ready(images) if !images.is_empty() => images,
+            _ => return None,
+        };
+        let side = layout.icon();
+        // A repository folder takes the Git badge colour, as its icon does.
+        let base = if texts.is_git {
+            tk.t.accent
+        } else {
+            tk.t.folder
+        };
+        let front = rgb_hex(base);
+        let back = rgb_hex(base.mix(Rgba(0, 0, 0, 255), folder_preview::BACK_SHADE));
+        let logical = (side * tk.scale).round();
+        let path = texts.path.clone();
+        let layer = |name: &str, svg: String, fill: &str| {
+            div()
+                .id(SharedString::from(format!("folder-{name}-{path}")))
+                .test_support()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(tk.px(side))
+                .child(artwork_image(
+                    Artwork::Markup {
+                        key: format!("folder-preview-{name}:{fill}"),
+                        svg,
+                    },
+                    logical,
+                ))
+        };
+        let photos: Vec<AnyElement> = folder_preview::photo_boxes(side, images.len())
+            .into_iter()
+            .map(|(i, b)| {
+                let image =
+                    crate::ui::thumbnails::request(&images[i].key(layout.tile), cx.entity_id(), cx);
+                div()
+                    .id(SharedString::from(format!("folder-photo-{path}-{i}")))
+                    .test_support()
+                    .absolute()
+                    .left(tk.px(b.left))
+                    .top(tk.px(b.top))
+                    .size(tk.px(b.side))
+                    .rounded(tk.px(2.))
+                    .bg(tk.c(|t| t.hover.over(t.card)))
+                    .shadow_sm()
+                    .children(image.map(|image| {
+                        img(ImageSource::Render(image))
+                            .size_full()
+                            .rounded(tk.px(2.))
+                            .object_fit(ObjectFit::Cover)
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .id(SharedString::from(format!("folder-thumb-{path}")))
+                .test_support()
+                .relative()
+                .flex_none()
+                .size(tk.px(side))
+                .child(layer("back", folder_preview::back_layer_svg(&back), &back))
+                .children(photos)
+                .child(layer(
+                    "front",
+                    folder_preview::front_layer_svg(&front),
+                    &front,
+                ))
+                .into_any_element(),
+        )
     }
 }

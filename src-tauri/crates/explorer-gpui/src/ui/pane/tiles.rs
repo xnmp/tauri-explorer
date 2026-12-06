@@ -258,18 +258,23 @@ impl PaneView {
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
                         .test_support()
-                        .child(match self.tile_thumbnail(pos, &texts, tk, cx) {
-                            Some(thumb) => thumb,
-                            None => entry_icon(
-                                tk,
-                                &texts.name,
-                                texts.is_dir,
-                                texts.is_git,
-                                texts.is_symlink,
-                                self.state.tile_layout.icon(),
-                            )
-                            .into_any_element(),
-                        }),
+                        .child(
+                            match self
+                                .tile_thumbnail(pos, &texts, tk, cx)
+                                .or_else(|| self.folder_preview(pos, &texts, tk, cx))
+                            {
+                                Some(thumb) => thumb,
+                                None => entry_icon(
+                                    tk,
+                                    &texts.name,
+                                    texts.is_dir,
+                                    texts.is_git,
+                                    texts.is_symlink,
+                                    self.state.tile_layout.icon(),
+                                )
+                                .into_any_element(),
+                            },
+                        ),
                 )
                 .child(label)
                 .children(

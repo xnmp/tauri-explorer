@@ -1,6 +1,6 @@
 //! Window-wide lazy row metadata (`domain::lazy_cache`): the Details
-//! Resolution column's image header sizes and every view's empty-folder
-//! ghosting. A row asks while it is drawn; the read runs off the UI thread,
+//! Resolution column's image header sizes, every view's empty-folder
+//! ghosting and the Tiles folder previews. A row asks while it is drawn; the read runs off the UI thread,
 //! and when it lands only the views that asked are notified.
 
 use std::future::Future;
@@ -23,7 +23,7 @@ impl<K: 'static, V: 'static> Global for Lazy<K, V> {}
 fn request<K, V, F>(key: &K, viewer: EntityId, cx: &mut App, read: impl FnOnce(K) -> F) -> Lookup<V>
 where
     K: Hash + Eq + Clone + 'static,
-    V: Copy + 'static,
+    V: Clone + 'static,
     F: Future<Output = V> + 'static,
 {
     if !cx.has_global::<Lazy<K, V>>() {
@@ -188,4 +188,18 @@ pub fn empty_folder(key: &EmptyKey, viewer: EntityId, cx: &mut App) -> Lookup<bo
 pub fn known_empty(key: &EmptyKey, cx: &App) -> Option<bool> {
     cx.try_global::<Lazy<EmptyKey, bool>>()
         .and_then(|l| l.0.peek(key))
+}
+
+/// The images a folder's tile previews (`get_folder_preview`), per folder
+/// version and contents epoch (an [`EmptyKey`]: the folder's listed modified
+/// time, and this app's own changes inside it). Empty when it has none or
+/// cannot be read: the tile keeps its plain folder icon.
+pub fn folder_preview(
+    key: &EmptyKey,
+    viewer: EntityId,
+    cx: &mut App,
+) -> Lookup<std::sync::Arc<Vec<crate::domain::folder_preview::PreviewImage>>> {
+    request(key, viewer, cx, |key| {
+        crate::model::thumbnails::folder_preview(key.path)
+    })
 }

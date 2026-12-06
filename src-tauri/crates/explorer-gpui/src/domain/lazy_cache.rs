@@ -26,7 +26,7 @@ pub struct LazyCache<K, V, W> {
     capacity: usize,
 }
 
-impl<K: Hash + Eq + Clone, V: Copy, W: PartialEq> LazyCache<K, V, W> {
+impl<K: Hash + Eq + Clone, V: Clone, W: PartialEq> LazyCache<K, V, W> {
     pub fn new(capacity: usize) -> Self {
         Self {
             slots: HashMap::new(),
@@ -40,7 +40,7 @@ impl<K: Hash + Eq + Clone, V: Copy, W: PartialEq> LazyCache<K, V, W> {
     /// then call [`Self::finish`].
     pub fn request(&mut self, key: &K, waiter: W) -> (Lookup<V>, bool) {
         match self.slots.get_mut(key) {
-            Some(Slot::Ready(value)) => (Lookup::Ready(*value), false),
+            Some(Slot::Ready(value)) => (Lookup::Ready(value.clone()), false),
             Some(Slot::Pending(waiters)) => {
                 if !waiters.contains(&waiter) {
                     waiters.push(waiter);
@@ -57,7 +57,7 @@ impl<K: Hash + Eq + Clone, V: Copy, W: PartialEq> LazyCache<K, V, W> {
     /// The answer for `key` if known, without asking.
     pub fn peek(&self, key: &K) -> Option<V> {
         match self.slots.get(key) {
-            Some(Slot::Ready(v)) => Some(*v),
+            Some(Slot::Ready(v)) => Some(v.clone()),
             _ => None,
         }
     }

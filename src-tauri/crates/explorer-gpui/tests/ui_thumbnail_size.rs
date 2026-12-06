@@ -451,3 +451,113 @@ fn a_thumbnail_landing_during_a_press_keeps_the_selection_and_preview(cx: &mut T
         .unwrap();
     assert!(named, "the preview names big.png");
 }
+
+// ── Folder previews (`e2e/folder-thumbnails.spec.ts`) ─────────────────────
+
+fn folder_part(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    part: &str,
+    name: &str,
+) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("folder-{part}-{}", path(fx, name))))
+}
+
+fn photo(cx: &mut TestAppContext, fx: &Fixture, name: &str, i: usize) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("folder-photo-{}-{i}", path(fx, name))))
+}
+
+/// At Large a folder holding images shows them inside its folder glyph:
+/// the first in front, the second behind, each a real decoded thumbnail,
+/// between the glyph's back panel and front flap.
+#[gpui_kit::test]
+fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the front photo's thumbnail", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
+    assert!(
+        near(square.size.width, 96.) && near(square.size.height, 96.),
+        "{square:?}"
+    );
+    for part in ["back", "front"] {
+        let layer = folder_part(cx, &fx, part, "vacation").expect("the glyph's layers");
+        assert_eq!(layer, square, "{part} covers the square");
+    }
+    let front = photo(cx, &fx, "vacation", 0).expect("the front photo");
+    let back = photo(cx, &fx, "vacation", 1).expect("the photo behind");
+    assert!(
+        photo(cx, &fx, "vacation", 2).is_none(),
+        "two images, two photos"
+    );
+    for b in [front, back] {
+        assert!(
+            square.contains(&b.origin)
+                && b.right() <= square.right()
+                && b.bottom() <= square.bottom(),
+            "inside the folder: {b:?} in {square:?}"
+        );
+    }
+    assert!(
+        front.size.width > back.size.width,
+        "the front photo is the larger"
+    );
+    let sunset = path(&fx, "vacation/sunset.png");
+    wait_for(cx, &fx, "the back photo's thumbnail", |cx| {
+        !thumbs(cx, &sunset).is_empty()
+    });
+}
+
+/// A folder without images keeps its plain folder icon, and that glyph is
+/// the size of a preview folder's (#148).
+#[gpui_kit::test]
+fn an_imageless_folder_keeps_its_icon_at_the_preview_glyphs_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    assert!(
+        folder_part(cx, &fx, "thumb", "Documents").is_none(),
+        "no images, no preview"
+    );
+    let plain = icon(cx, &fx, "Documents");
+    let glyph = folder_part(cx, &fx, "back", "vacation").unwrap();
+    assert!(
+        (plain.size.width - glyph.size.width).abs() < px(1.)
+            && (plain.size.height - glyph.size.height).abs() < px(1.),
+        "the same folder size: {plain:?} vs {glyph:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn small_and_medium_tiles_never_show_folder_previews(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    for size in [ThumbnailSize::Medium, ThumbnailSize::Small] {
+        set_size(cx, &fx, size);
+        std::thread::sleep(Duration::from_millis(100));
+        settle(cx, &fx);
+        assert!(
+            folder_part(cx, &fx, "thumb", "vacation").is_none(),
+            "{size:?}: the plain icon"
+        );
+        assert!(near(
+            icon(cx, &fx, "vacation").size.width,
+            tile_layout(size).icon()
+        ));
+    }
+    set_size(cx, &fx, ThumbnailSize::XLarge);
+    wait_for(cx, &fx, "the Extra Large preview", |cx| {
+        photo(cx, &fx, "vacation", 0).is_some()
+    });
+    let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
+    assert!(near(square.size.width, 128.), "{square:?}");
+}

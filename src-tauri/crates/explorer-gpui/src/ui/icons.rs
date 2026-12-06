@@ -47,6 +47,13 @@ pub enum Artwork {
         inner: Box<Artwork>,
         color: String,
     },
+    /// Ready-made SVG markup (colours resolved), cached under `key`, which
+    /// must name everything that changes its pixels (the folder preview's
+    /// layers).
+    Markup {
+        key: String,
+        svg: String,
+    },
 }
 
 impl Artwork {
@@ -99,6 +106,7 @@ impl Artwork {
                 badge,
             } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}:{badge:?}"),
             Artwork::Mono { inner, color } => format!("mono:{color}:{}", inner.key()),
+            Artwork::Markup { key, .. } => format!("markup:{key}"),
         }
     }
 
@@ -127,6 +135,7 @@ impl Artwork {
                 ))
             }
             Artwork::Mono { inner, color } => inner.svg().map(|svg| silhouette(&svg, color)),
+            Artwork::Markup { svg, .. } => Some(svg.clone()),
         }
     }
 }

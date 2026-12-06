@@ -5,9 +5,11 @@
 //! the UI thread.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use base64::Engine as _;
 
+use crate::domain::folder_preview::PreviewImage;
 use crate::domain::thumbnails::TileSize;
 
 /// A decoded thumbnail, BGRA (GPUI's `RenderImage` layout).
@@ -43,6 +45,42 @@ pub fn load(path: String, size: TileSize) -> impl Future<Output = Option<Bitmap>
             .ok()
             .flatten()
     })
+}
+
+/// The images a folder tile previews (the platform's `get_folder_preview`:
+/// up to three, sorted, hidden names skipped), each with its content
+/// version for the thumbnail key. Empty when the folder has none or cannot
+/// be read.
+pub fn folder_preview(path: String) -> impl Future<Output = Arc<Vec<PreviewImage>>> {
+    let read = crate::model::platform::spawn(async move {
+        let preview = explorer_platform::thumbnails::get_folder_preview(path)
+            .await
+            .ok()?;
+        tokio::task::spawn_blocking(move || {
+            preview
+                .image_paths
+                .into_iter()
+                .filter_map(|path| {
+                    let meta = std::fs::metadata(crate::domain::wire::native(&path)).ok()?;
+                    let since = meta
+                        .modified()
+                        .ok()
+                        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok());
+                    Some(PreviewImage {
+                        path,
+                        version: (
+                            since.map(|d| d.as_secs() as i64),
+                            since.map_or(0, |d| d.subsec_nanos()),
+                            meta.len(),
+                        ),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .ok()
+    });
+    async move { Arc::new(read.await.unwrap_or_default()) }
 }
 
 /// Decodes a `data:image/...;base64,` URI into a BGRA bitmap.

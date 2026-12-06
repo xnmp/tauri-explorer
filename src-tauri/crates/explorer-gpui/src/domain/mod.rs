@@ -9,6 +9,7 @@ pub mod details_columns;
 pub mod file_icons;
 pub mod file_types;
 pub mod folder_peek;
+pub mod folder_preview;
 pub mod format;
 pub mod frontmatter;
 pub mod fuzzy;

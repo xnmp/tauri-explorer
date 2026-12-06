@@ -307,7 +307,9 @@ struct ForwardTicket {
 
 impl ForwardReservation {
     /// The reserved entry. The app's native acceptance gate
-    /// (`e2e-renderer-recovery`) names a forward by it.
+    /// (`e2e-renderer-recovery`, which enables this crate's feature) names a
+    /// forward by it.
+    #[cfg(feature = "e2e-renderer-recovery")]
     pub fn id(&self) -> EntryId {
         self.id
     }

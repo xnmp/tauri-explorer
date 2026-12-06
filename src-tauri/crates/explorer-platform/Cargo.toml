@@ -23,6 +23,14 @@ test-support = ["log/std"]
 # stays the single Rust gate: the clipboard worker can hold a publication on a
 # fixture's hidden sidecar. Release builds never enable it.
 e2e-hooks = []
+# Creates durable copy and move recovery records (Linux only), forwarded from
+# the app's feature of the same name and read only through
+# `files::recovery::Runtime::DURABLE` (ADR 0020, #880).
+durable-recovery = []
+# The Linux native crash/reload acceptance seed
+# (`files::recovery::native_probe`), forwarded from the app's feature of the
+# same name. Ordinary builds never enable it.
+e2e-renderer-recovery = []
 
 [dependencies]
 explorer-core = { path = "../explorer-core" }

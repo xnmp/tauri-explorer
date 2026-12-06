@@ -5,12 +5,7 @@ use crate::error::AppError;
 use serde::Serialize;
 use std::future::Future;
 
-pub(crate) struct MutationOutcome<T> {
-    pub result: Result<T, AppError>,
-    pub effect: ForwardEffect,
-    pub warning: Option<String>,
-    pub affected: Vec<String>,
-}
+pub(crate) use explorer_platform::file_history::MutationOutcome;
 
 #[derive(Serialize)]
 pub(crate) struct MutationReply<T> {

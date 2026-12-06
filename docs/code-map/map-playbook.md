@@ -102,7 +102,7 @@ Cross-cutting truth: most features flow **component → store (`src/lib/state`) 
 1. `src/lib/state/dialogs.svelte.ts` — active-dialog state machine (`DialogType`, `PickerConfig`).
 2. Dialog component: `DeleteDialog.svelte`, `ConflictDialog.svelte`, `ProgressDialog.svelte`, `WorkspaceDialog.svelte`, or `Modal.svelte` (shell) + `modal.css`.
 3. `src/lib/state/operations.svelte.ts` — file-op orchestration (delete/copy/move) that drives conflict/progress.
-4. `src/lib/state/jobs.svelte.ts` + `components/JobsPanel.svelte` — background job tracking; `src-tauri/src/progress.rs` + `task_registry.rs` for cancellable Rust tasks.
+4. `src/lib/state/jobs.svelte.ts` + `components/JobsPanel.svelte` — background job tracking; `src-tauri/crates/explorer-platform/src/progress.rs` + `task_registry.rs` for cancellable Rust tasks.
 - Gotchas: register a new dialog type in `dialogs.svelte.ts`. Progress needs Rust `emit` + a frontend `listen`; mirror in mock-invoke.
 
 ## 14. Selection behavior change

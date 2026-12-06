@@ -3,7 +3,7 @@ import { HOME_URL, waitForEntries } from "./helpers";
 
 // Browser contract fixture only (#795). The native refusal, the Discard that
 // keeps the edit and claim release are proven by the Rust temp-tree tests in
-// `src-tauri/test_support/recovery_move_retirement/edited_destination.rs` and
+// `src-tauri/crates/explorer-platform/test_support/recovery_move_retirement/edited_destination.rs` and
 // by `e2e-tauri/specs/move-retirement.spec.ts`; this replaces only the API
 // port with the presentation the native service returns for that record.
 const SOURCE = "/home/user/Documents/report.txt";

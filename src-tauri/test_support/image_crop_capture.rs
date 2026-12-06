@@ -1,5 +1,6 @@
 use super::*;
 use image::AnimationDecoder;
+use std::fs::File;
 
 async fn execute(plan: SavePlan, runtime: &super::super::admission::Runtime) -> Outcome {
     super::execute(plan, runtime).await

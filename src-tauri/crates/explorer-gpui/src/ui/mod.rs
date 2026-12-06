@@ -193,7 +193,8 @@ pub fn run(start: Option<String>) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            let mut state = AppState::new(crate::model::store::Store::default_path());
+            let mut state =
+                AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             state.crash_dir = crate::model::crash::default_dir();
             if let Some(dir) = state.crash_dir.clone() {

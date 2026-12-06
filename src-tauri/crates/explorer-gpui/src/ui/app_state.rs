@@ -84,6 +84,8 @@ pub struct AppState {
     pub(crate) recovery_owner: Option<explorer_platform::lifetime::Owner>,
     /// Where the recovery runtime keeps its records.
     pub recovery_storage: PathBuf,
+    /// The recovery runtime's directory-change port.
+    changed_dirs: crate::model::mutations::ChangedDirs,
     /// Running file operations (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
     pub(crate) job_controls: crate::ui::jobs::Controls,
@@ -170,19 +172,15 @@ impl AppState {
         let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
             let _ = changes_tx.unbounded_send(dirs);
         });
-        // The app shares the Tauri app's recovery storage; in-memory states
-        // (tests) get a private one each.
-        let storage = store_path
-            .as_ref()
-            .and_then(|_| crate::model::mutations::app_recovery_storage())
-            .unwrap_or_else(|| {
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                std::env::temp_dir()
-                    .join(format!("explorer-gpui-recovery-{}-{n}", std::process::id()))
-            });
-        let runtime =
-            crate::model::mutations::runtime(storage.clone(), store_path.is_some(), changed);
+        // A private recovery storage per state, and default budgets: tests
+        // (even those with a store path) never touch the user's recovery
+        // records. The app switches to the shared ones (`with_app_recovery`).
+        let storage = {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::env::temp_dir().join(format!("explorer-gpui-recovery-{}-{n}", std::process::id()))
+        };
+        let runtime = crate::model::mutations::runtime(storage.clone(), false, changed.clone());
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
@@ -216,10 +214,26 @@ impl AppState {
             recovery: Default::default(),
             recovery_owner: None,
             recovery_storage: storage,
+            changed_dirs: changed,
             jobs: Default::default(),
             job_controls: Default::default(),
             jobs_ticking: false,
         }
+    }
+
+    /// The app's file mutations: the Tauri app's recovery storage (so an
+    /// operation interrupted in either shell is listed in both, and their
+    /// admission lock arbitrates between them) and its budgets from the
+    /// shared `settings.json`. Call before `ui::init`; without a data
+    /// directory the private storage stays.
+    pub fn with_app_recovery(mut self) -> Self {
+        if let Some(storage) = crate::model::mutations::app_recovery_storage() {
+            let runtime =
+                crate::model::mutations::runtime(storage.clone(), true, self.changed_dirs.clone());
+            self.mutations = crate::model::mutations::Mutations::new(runtime);
+            self.recovery_storage = storage;
+        }
+        self
     }
 
     /// Something in this process changed the trash.

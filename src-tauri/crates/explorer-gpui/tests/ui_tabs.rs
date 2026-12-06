@@ -283,6 +283,83 @@ fn window_controls_draw_under_server_decorations(cx: &mut TestAppContext) {
     );
 }
 
+// ── Tab anatomy ────────────────────────────────────────────────────────────
+
+/// `window-tab-bar.css`: a title clipped by a 16px fade at its right edge
+/// (no ellipsis), at most 150px; an inactive tab's close button overlays
+/// the title's end instead of taking room from it; the active tab keeps
+/// its close button in flow and flares into the pane on two 14px concave
+/// fillets at its bottom corners.
+#[gpui_kit::test]
+fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(
+    cx: &mut TestAppContext,
+) {
+    // Crowded enough that inactive titles are shorter than their 150px cap.
+    let fx = fixture(cx, 1900.);
+    open_tabs(cx, &fx, 18);
+    let active = active_index(cx, &fx);
+    let inactive = (active + 1) % 18;
+
+    let tab_b = tab(cx, &fx, inactive);
+    let title = find(cx, &fx, ("tab-title", inactive)).expect("title");
+    let fade = find(cx, &fx, ("tab-fade", inactive)).expect("fade");
+    let close = find(cx, &fx, ("tab-close", inactive)).expect("close");
+    assert_eq!(fade.size.width, px(16.), "a 16px fade: {fade:?}");
+    assert_eq!(fade.right(), title.right(), "at the title's right edge");
+    assert!(title.size.width <= px(150.), "at most 150px: {title:?}");
+    // The title runs to the 5px end padding: the close button takes none.
+    assert!(
+        (title.right() - (tab_b.right() - px(5.))).abs() <= px(0.5),
+        "the title spans to the end padding: {title:?} in {tab_b:?}"
+    );
+    assert!(
+        title.right() > close.left(),
+        "the close button overlays the title's end: {title:?} / {close:?}"
+    );
+    assert!(
+        (close.right() - (tab_b.right() - px(5.))).abs() <= px(0.5),
+        "inside the 5px end padding: {close:?} in {tab_b:?}"
+    );
+    let content_mid = tab_b.top() + px(2.) + (tab_b.size.height - px(2.)) / 2.;
+    assert!(
+        (close.center().y - content_mid).abs() <= px(1.),
+        "vertically centred: {close:?} in {tab_b:?}"
+    );
+
+    let tab_a = tab(cx, &fx, active);
+    let close_a = find(cx, &fx, ("tab-close", active)).expect("active close");
+    let title_a = find(cx, &fx, ("tab-title", active)).expect("active title");
+    assert!(
+        title_a.right() <= close_a.left(),
+        "the active tab keeps its close button in flow: {title_a:?} / {close_a:?}"
+    );
+    let left = find(cx, &fx, ("tab-fillet-left", active)).expect("left fillet");
+    let right = find(cx, &fx, ("tab-fillet-right", active)).expect("right fillet");
+    for f in [left, right] {
+        assert_eq!(f.size, size(px(14.), px(14.)), "{f:?}");
+        assert_eq!(f.bottom(), tab_a.bottom(), "on the strip's floor: {f:?}");
+    }
+    assert_eq!(left.right(), tab_a.left(), "flaring out of the left edge");
+    assert_eq!(right.left(), tab_a.right(), "and the right edge");
+    assert!(
+        find(cx, &fx, ("tab-fillet-left", inactive)).is_none(),
+        "only the active tab has feet"
+    );
+}
+
+/// `tauri-tabs-overflow.png`: eighteen tabs in a 1900px window, with the
+/// window controls drawn, sit at the WebView's ~93px pitch.
+#[gpui_kit::test]
+fn a_crowded_strip_matches_the_webview_tab_pitch(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1900.);
+    open_tabs(cx, &fx, 18);
+    let lefts: Vec<Pixels> = (0..17).map(|i| tab(cx, &fx, i).left()).collect();
+    let pitches: Vec<f32> = lefts.windows(2).map(|w| f32::from(w[1] - w[0])).collect();
+    for p in &pitches {
+        assert!((92.5..=94.5).contains(p), "pitch {p} in {pitches:?}");
+    }
+}
+
 // ── Sizing and overflow ────────────────────────────────────────────────────
 
 /// `tab-overflow.spec.ts` "crowded tabs compress to icons with readable

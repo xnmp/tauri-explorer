@@ -45,6 +45,12 @@ const SCROLL_BUTTON_WIDTH: f32 = 24.;
 const EDGE_FADE: f32 = 24.;
 /// Narrowest icon-only tab that keeps the usual padding before its icon.
 const ICON_ONLY_PADDED: f32 = 40.;
+/// `.tab-title`: its widest, and its fade at rest and under the close button.
+const TITLE_MAX: f32 = 150.;
+const TITLE_FADE: f32 = 16.;
+const TITLE_FADE_HOVER: f32 = 34.;
+/// `--fillet`: the active tab's concave foot.
+const FILLET: f32 = 14.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
 
@@ -652,32 +658,49 @@ impl WorkspaceView {
                             .child(tab_icon(&label, tk)),
                     )
                     .when(!icon_only, |d| {
-                        d.child(tab_title(label, tk)).child(
-                            div()
-                                .id(("tab-close", i))
-                                .test_support()
-                                .flex_none()
-                                .size(tk.px(18.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.))
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .when(!selected, |d| {
-                                    d.invisible().group_hover("tab", |s| s.visible())
-                                })
-                                .hover(move |s| s.bg(pill).text_color(primary))
-                                .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
-                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                })
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    cx.stop_propagation();
-                                    this.run_tab(TabAction::Close(i), w, cx);
-                                }))
-                                .child(Icon::new(IconName::X).with_size(tk.px(12.))),
-                        )
+                        let close = div()
+                            .id(("tab-close", i))
+                            .test_support()
+                            .flex_none()
+                            .size(tk.px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            // An inactive tab's button overlays the end of
+                            // its title and shows on hover; it reserves no
+                            // room (`.tab:not(.active) .tab-close`).
+                            .when(!selected, |d| {
+                                d.absolute()
+                                    .right(tk.px(5.))
+                                    .top(tk.px(5.))
+                                    .invisible()
+                                    .group_hover("tab", |s| s.visible())
+                            })
+                            .hover(move |s| s.bg(pill).text_color(primary))
+                            .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.run_tab(TabAction::Close(i), w, cx);
+                            }))
+                            .child(Icon::new(IconName::X).with_size(tk.px(12.)));
+                        let fade = if selected {
+                            TitleFade::Fixed(pane_fill)
+                        } else {
+                            TitleFade::Hover { rest: strip, hover: pill }
+                        };
+                        d.child(tab_title(label, i, fade, tk)).child(close)
+                    })
+                    // Chrome-style fillets flare the active tab's base into
+                    // the pane, with hairline sides that end where they
+                    // begin (`.tab-fillet`, `.tab.active` backgrounds).
+                    .when(selected && !is_dragged, |d| {
+                        d.children(fillets(i, pane_fill, strip, tk))
                     })
                     .when(separator, |d| {
                         d.child(
@@ -998,21 +1021,62 @@ fn tab_icon(label: &TabLabel, tk: &Tokens) -> AnyElement {
 /// `.tab-title`: the repository name (dimmed, first to ellipsize), "›",
 /// then the folder; or the plain title. It takes the tab's free width, so
 /// the close button stays on the tab's right edge (#1705).
-fn tab_title(label: TabLabel, tk: &Tokens) -> Div {
+/// The colour a tab title fades into at its right edge: the tab's own
+/// fill, which for an inactive tab changes to the hover pill.
+#[derive(Clone, Copy)]
+enum TitleFade {
+    Fixed(Hsla),
+    Hover { rest: Hsla, hover: Hsla },
+}
+
+/// `.tab-title`: at most 150px, clipped with a 16px fade at its right edge
+/// instead of an ellipsis (`mask-image`), so a shrinking tab loses letters
+/// smoothly. Under an inactive tab's hovered close button the fade widens
+/// to 34px, solid from 16px. GPUI has no masks, so the fade is a gradient
+/// from transparent to the tab's fill laid over the text's end.
+fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElement {
+    let ramp = |c: Hsla, solid_from: f32| {
+        linear_gradient(
+            90.,
+            linear_color_stop(c.opacity(0.), 0.),
+            linear_color_stop(c, solid_from),
+        )
+    };
+    let (rest, hover) = match fade {
+        TitleFade::Fixed(c) => (c, None),
+        TitleFade::Hover { rest, hover } => (rest, Some(hover)),
+    };
+    let overlay = div()
+        .id(("tab-fade", i))
+        .test_support()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(tk.px(TITLE_FADE))
+        .bg(ramp(rest, 1.))
+        .when_some(hover, |d, hover| {
+            d.group_hover("tab", move |s| {
+                s.w(tk.px(TITLE_FADE_HOVER))
+                    .bg(ramp(hover, (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER))
+            })
+        });
     let title = div()
+        .id(("tab-title", i))
+        .test_support()
+        .relative()
         .flex_1()
         .min_w_0()
+        .max_w(tk.px(TITLE_MAX))
         .flex()
         .items_baseline()
         .gap(tk.px(3.))
         .overflow_hidden()
         .whitespace_nowrap();
-    match label {
+    let title = match label {
         TabLabel::Plain { title: text, .. } => title.child(
             div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
+                .flex_none()
                 .child(text.clone().test_text(text)),
         ),
         TabLabel::Git(git) => title
@@ -1035,5 +1099,55 @@ fn tab_title(label: TabLabel, tk: &Tokens) -> Div {
                     .overflow_hidden()
                     .child(git.name.clone().test_text(git.name)),
             ),
-    }
+    };
+    title.child(overlay).into_any_element()
+}
+
+/// The active tab's two concave feet and its side hairlines. Each foot is a
+/// `FILLET` square off a bottom corner in the tab's fill, with a circle of
+/// the strip's shade (ringed by the hairline) centred on its outer top
+/// corner, so the tab's edge bends out to meet the pane.
+fn fillets(i: usize, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
+    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+    let r = tk.px(FILLET);
+    let foot = |left: bool| {
+        div()
+            .id((if left { "tab-fillet-left" } else { "tab-fillet-right" }, i))
+            .test_support()
+            .absolute()
+            .bottom_0()
+            .size(r)
+            .map(|d| if left { d.left(-r) } else { d.right(-r) })
+            .overflow_hidden()
+            .bg(fill)
+            .child(
+                div()
+                    .absolute()
+                    .top(-r - px(1.))
+                    .size(r * 2. + px(2.))
+                    .map(|d| {
+                        if left {
+                            d.left(-r - px(1.))
+                        } else {
+                            d.right(-r - px(1.))
+                        }
+                    })
+                    .rounded_full()
+                    .bg(strip)
+                    .border_1()
+                    .border_color(stroke),
+            )
+            .into_any_element()
+    };
+    let side = |left: bool| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom(r)
+            .w(px(1.))
+            .map(|d| if left { d.left_0() } else { d.right_0() })
+            .bg(stroke)
+            .into_any_element()
+    };
+    vec![foot(true), foot(false), side(true), side(false)]
 }

@@ -84,7 +84,7 @@ L:1324-list-peek-full-flow	lesson	List peek overflow has explicit expansion stag
 L:1325-caretless-open-placement	lesson	Caretless Open action placement	Title wrapper pushed Open button to far edge	open button,layout,gap	N/A-WEBVIEW	-	-	folder-peek
 L:1330-list-peek-lineage	lesson	List peek lineage	Outer folder guide line missing in List cards	guide line,nested peek,list	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1332-html-preview	lesson	HTML preview needs a document boundary	Sandboxed iframe; no 200-line cap; 512KiB read cap	html preview,scripts,truncated tags,sandbox	RULE	HONOURED-UNTESTED	-	preview
-L:1351-pointer-focus-visible-ring	lesson	#1351 — clicked rows drew the keyboard ring on macOS/Windows	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-UNTESTED	-	keyboard-focus
+L:1351-pointer-focus-visible-ring	lesson	#1351 — clicked rows drew the keyboard ring on macOS/Windows	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 L:1357-list-peek-startup-budget	lesson	List peek refactor exceeded the startup budget	Gzip bundle size cap exceeded by 1 byte	bundle size,gzip,startup,budget	N/A-WEBVIEW	-	-	other
 L:1360-list-column-stage-less	lesson	#1360 — List peek column stage had no way back to the compact card	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
 L:1361-html-zoom-reflow	lesson	#1361 — HTML preview zoom reflowed instead of magnifying	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
@@ -191,7 +191,7 @@ L:1734-tab-slide-fillets	lesson	Tab slides: flex-basis, seed, fillets and bleed 
 L:1746-rename-word-punctuation	lesson	#1746 Rename word movement stopped only at a few separators	word boundary = non-letter/digit/mark, Unicode-aware	rename,ctrl+arrow,word,punctuation	RULE	UNCLEAR	-	file-ops
 L:1749-tab-drag-polish	lesson	#1749 — tab drag polish, tab context menu, close activation	closing active tab activates right neighbour, else left	close tab,activation,neighbour	RULE	HONOURED-TESTED	-	tabs-panes
 L:1752-windows-wallpaper-lint	lesson	Windows native smoke failed in Rust lint	dead-code clippy on cfg-gated fn on Windows	clippy,dead_code,windows,CI	N/A-INFRA	-	-	other
-L:1756-macos-duplicate-window-controls	lesson	1756: custom window controls beside macOS traffic lights	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-UNTESTED	-	window-chrome
+L:1756-macos-duplicate-window-controls	lesson	1756: custom window controls beside macOS traffic lights	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-TESTED	-	window-chrome
 L:1757-unified-translucency	lesson	#1757: one Translucency setting across platforms	native side picks Mica/Acrylic/vibrancy material	translucency,mica,acrylic,opacity	RULE	FEATURE-NOT-PORTED	-	window-chrome
 L:1759-macos-pdf-zoom-anchor	lesson	#1759 macOS Native UI lost its zoom anchor when #1756 hid window controls	qualification test anchored on settings-gated chrome	native test,anchor,zoom,macOS	N/A-INFRA	-	-	other
 L:1768-tab-title-fragment-ci	lesson	#1768: a stepped frame must be paused before it is inspected	pixel test needs paused CSS animations	flaky,screenshot,throttle,animation	N/A-INFRA	-	-	other
@@ -479,7 +479,7 @@ A:065	archive	fix/spurious-text-highlighting: Default `user-select: none` on UI 
 A:066	archive	feat/allow-hiding-address-bar: New setting + command	showAddressBar setting + palette command	address bar,setting,command	RULE	HONOURED-UNTESTED	-	settings
 A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target	recent entries draggable into bookmarks; dragend ordering	drag recent,bookmark,drop	RULE	FEATURE-NOT-PORTED	-	dnd
 A:068	archive	feat/remove-recent-paths: Hover-reveal remove on recent entries	frecency remove via sidebar row button	recent,remove,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	FEATURE-NOT-PORTED	-	window-chrome
+A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	HONOURED-TESTED	-	window-chrome
 A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:071	archive	feat/sidebar-removable-drives: Platform-specific volume enumeration	scan /run/media and /media; macOS /Volumes; Windows drives	usb drive,removable,sidebar,mount	RULE	HONOURED-UNTESTED	-	linux-desktop-integration
 A:072	archive	fix/quickopen-hover-selection: Don't let initial hover override keyboard selection	hover only wins after real pointer movement	quick open,hover,enter,wrong result	RULE	HONOURED-UNTESTED	-	quick-open
@@ -534,7 +534,7 @@ A:120	archive	chore/pin-dolt-port: Dolt Port Race Condition	pin dolt.port for bd
 A:121	archive	chore/add-unit-test-hook: Pre-Commit Unit Tests	run vitest in pre-commit	hook,unit tests,commit	N/A-INFRA	-	-	other
 A:122	archive	fix/undo-window-close: Cross-Window Tab Restore	re-read shared storage before restore; test hygiene	reopen tab,other window,stale,localStorage	RULE	FEATURE-NOT-PORTED	-	multi-window
 A:123	archive	fix/multi-file-drag-drop: Multi-File Drag and Drop	serialize all selected paths in drag payload	drag,multi-select,drop,single file	RULE	HONOURED-UNTESTED	-	dnd
-A:124	archive	fix/addressbar-responsive-icons: Responsive Nav Icons	CSS container query hides buttons	narrow,nav buttons,container query	N/A-WEBVIEW	-	-	breadcrumbs-address
+A:124	archive	fix/addressbar-responsive-icons: Responsive Nav Icons	CSS container query hides buttons	narrow,nav buttons,container query	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:125	archive	fix/terminal-shortcut-garbage + fix/revert-chord-prefix: Alt Chord Shortcuts	revert Ctrl+M to Alt+M; accept compose limitation	alt+m,chord,compose,garbage	N/A-WEBVIEW	-	-	keybindings
 A:126	archive	fix/quickopen-filename-scoring: Filename Match Scoring	filename weight far above path-only match	quick open,ranking,subdirectory,outranks	RULE	HONOURED-TESTED	-	quick-open
 A:127	archive	fix/addressbar-folder-only: Address Bar Folders Only	filter suggestions to directories	address bar,autocomplete,files,symlink	RULE	HONOURED-TESTED	-	breadcrumbs-address
@@ -623,7 +623,7 @@ A:209	archive	fix/tab-title-git-icon (#471): "regression" was an opt-in setting 
 A:210	archive	chore/file-list-scroll-jank-investigation (#469): residual scroll jank = Details view rendered EVERY row (virt	Missing flex min-height:0 defeated virtualization	scroll,jank,5000 rows,virtualization	RULE	HONOURED-UNTESTED	-	file-list-views
 A:211	archive	test/high-load-stress-tests (#472): mock-FS fixtures are shared test state; quantized heap metrics can't detec	Added mock entries removed empty space; heap metric quantized	fixtures,e2e,empty space,leak	N/A-INFRA	-	-	other
 A:212	archive	fix/all-view-modes-e2e-helper (#474): a geometry-based "empty space" click is a time bomb; ALL_VIEW_MODES rot 	E2E helper clicked fixed coordinates	e2e,helper,context menu,view modes	N/A-INFRA	-	-	other
-A:213	archive	fix/504-tab-titles-single-tab (#504): an extracted rule dropped a clause, and only the clause's own test would	Extraction dropped showWindowControls clause; empty title bar	tab bar,single tab,window controls	RULE	UNCLEAR	-	tabs-panes
+A:213	archive	fix/504-tab-titles-single-tab (#504): an extracted rule dropped a clause, and only the clause's own test would	Extraction dropped showWindowControls clause; empty title bar	tab bar,single tab,window controls	RULE	HONOURED-TESTED	-	tabs-panes
 A:214	archive	feat/494 preview-info toggle: settings-dialog toggles are 0×0 checkboxes — e2e must click the slider	Hidden input styled opacity 0; e2e must click slider	settings toggle,e2e,hidden checkbox	N/A-INFRA	-	-	settings
 A:215	archive	fix/481 debounce-tab-state-persistence: `localStorage.setItem` is a UI-thread fsync under WebKitGTK, and the f	Synchronous persistence on every tab interaction stalls frame	lag,fsync,tab switch,persistence	RULE	HONOURED-UNTESTED	-	startup-session
 A:216	archive	fix/506-git-repo-folder-icon (#506): flipping a default is a no-op for every existing install	Whole-object persistence pins every key; need migration	default,settings,existing users,migration	RULE	HONOURED-UNTESTED	-	settings
@@ -676,7 +676,7 @@ C:709dc9190	commit	fix: acknowledge delayed GTK drag selection before stationary
 C:3abf67bda	commit	fix: re-land Set as Wallpaper on macOS 26 displays and Spaces (#1731) (#1782)	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 C:3cbbbaf45	commit	fix: anchor macOS PDF zoom qualification on a PDF control (#1759) (#1760)	qualification test anchored on settings-gated chrome	native test,anchor,zoom,macOS	N/A-INFRA	-	-	other
 C:8aefcc39b	commit	fix: rename word movement stops at every punctuation character (#1746) (#1761)	word boundary = non-letter/digit/mark, Unicode-aware	rename,ctrl+arrow,word,punctuation	RULE	UNCLEAR	-	file-ops
-C:4b7f0bc7b	commit	fix: hide custom window controls on macOS (#1756) (#1758)	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-UNTESTED	-	window-chrome
+C:4b7f0bc7b	commit	fix: hide custom window controls on macOS (#1756) (#1758)	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-TESTED	-	window-chrome
 C:2b6288874	commit	fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745)	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 C:16f6b3cb0	commit	fix: keep selection, preview and focus ring continuous across Ctrl+T (#1729) (#1743)	WebKit focus-visible heuristic after key press	focus ring,new tab,wkwebview	N/A-WEBVIEW	-	-	keyboard-focus
 C:31fa14a9f	commit	fix: window shortcuts from text fields and Option+punctuation on macOS (#1741)	bound window chords pass through editable fields; macOS Option punctuation	ctrl-t,address bar,shortcut,option,macos	RULE	HONOURED-UNTESTED	-	keyboard-focus
@@ -739,7 +739,7 @@ C:79f29be55	commit	fix: keep open command palette live for late Git targets (#12
 C:209b126b4	commit	fix: let Less return a List peek column to its compact card (#1360) (#1364)	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
 C:91059588c	commit	fix: place caretless Details Open action at the Name column's right end (#1359) (#1362)	Details Open action placement CSS	details,open action,caret	N/A-WEBVIEW	-	-	file-list-views
 C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
-C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351)	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351)	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#1337)	list peek collapse after full expansion	peek,collapse,list	RULE	HONOURED-TESTED	-	folder-peek
 C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	FEATURE-NOT-PORTED	-	folder-peek
 C:5ea389e46	commit	fix: add hover navigation to caretless folder peeks (#1316) (#1321)	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek

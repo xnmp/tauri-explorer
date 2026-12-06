@@ -161,12 +161,65 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
+/// How a workspace window opens: its folder, and for a window opened from
+/// another one (New Window), that window's view mode and bounds.
+#[derive(Clone, Debug, Default)]
+pub struct WindowRequest {
+    pub path: String,
+    /// The opener's view mode (`52d0022ae`); `None` takes the setting.
+    pub view: Option<crate::domain::navigation::ViewMode>,
+    /// The opener's bounds; the window opens at its size, 30 px down and
+    /// right (`b4eaa1212`).
+    pub parent: Option<Bounds<Pixels>>,
+    /// Focus the address bar with the whole path selected, ready to type
+    /// over (`f39b21d6f`, #820). Only windows the user opens ask for it.
+    pub focus_address: bool,
+}
+
+/// The workspace of the window `handle`, while it is open.
+pub fn workspace_of(handle: AnyWindowHandle, cx: &App) -> Option<Entity<WorkspaceView>> {
+    AppState::get(cx)
+        .workspaces
+        .get(&handle.window_id().as_u64())
+        .and_then(|w| w.upgrade())
+}
+
+/// Where a window opened from `parent` goes: the same size, offset 30 px
+/// to the bottom right (the WebView's `cascadeOffset`).
+pub fn cascaded(parent: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds {
+        origin: point(parent.origin.x + px(30.), parent.origin.y + px(30.)),
+        size: parent.size,
+    }
+}
+
 pub fn open_main_window(start: String, cx: &mut App) {
-    let opts = window_options(cx);
-    if let Err(e) = gpui_kit::open_window(opts, cx, move |window, cx| {
-        cx.new(|cx| WorkspaceView::new(start, window, cx))
+    open_workspace_window(
+        WindowRequest {
+            path: start,
+            ..Default::default()
+        },
+        cx,
+    );
+}
+
+/// Opens a workspace window for `request`.
+pub fn open_workspace_window(
+    request: WindowRequest,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let mut opts = window_options(cx);
+    if let Some(parent) = request.parent {
+        opts.window_bounds = Some(WindowBounds::Windowed(cascaded(parent)));
+    }
+    match gpui_kit::open_window(opts, cx, move |window, cx| {
+        cx.new(|cx| WorkspaceView::opened(request, window, cx))
     }) {
-        eprintln!("explorer-gpui: failed to open window: {e}");
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("explorer-gpui: failed to open window: {e}");
+            None
+        }
     }
 }
 

@@ -211,9 +211,20 @@ impl Render for EmptyDrag {
 }
 
 /// In-app drag of entries (moves into folders/panes; promoted to an OS file
-/// drag when the pointer leaves the window).
+/// drag when the pointer leaves the window). `client` is the history client
+/// (window) it started in: a drop in another window is a cross-window drag,
+/// undoable from both (`62370dd2b`).
 #[derive(Clone, Debug)]
-pub struct EntryDrag(pub Vec<PathBuf>);
+pub struct EntryDrag {
+    pub paths: Vec<PathBuf>,
+    pub client: mutations::ClientId,
+}
+
+impl EntryDrag {
+    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId) -> Self {
+        Self { paths, client }
+    }
+}
 
 pub(super) struct DragGhost(pub(super) String);
 impl Render for DragGhost {
@@ -233,6 +244,9 @@ impl Render for DragGhost {
 pub struct PaneView {
     pub id: PaneId,
     pub state: PaneState,
+    /// The history client (window) this pane lives in; set by its
+    /// workspace. Drags carry it so a drop elsewhere knows its origin.
+    pub(crate) client: mutations::ClientId,
     focus: FocusHandle,
     rows_scroll: UniformListScrollHandle,
     /// The Details header's measured height: the rows' scrollbar starts
@@ -352,6 +366,7 @@ impl PaneView {
         let mut view = Self {
             id,
             state,
+            client: 0,
             focus: cx.focus_handle(),
             rows_scroll: UniformListScrollHandle::new(),
             details_header_h: Rc::new(Cell::new(px(0.))),
@@ -857,6 +872,7 @@ impl PaneView {
                             sources,
                             mode,
                             dest,
+                            None,
                             window,
                             cx,
                         )
@@ -989,10 +1005,31 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.transfer_from(sources, dest, mode, None, window, cx);
+    }
+
+    /// The drag's origin window when it is not this pane's: a cross-window
+    /// drop.
+    fn foreign_origin(&self, origin: mutations::ClientId) -> Option<mutations::ClientId> {
+        (origin != self.client).then_some(origin)
+    }
+
+    /// [`Self::transfer`] for a drop dragged from window `origin`: its
+    /// history entry is shared with every window (`62370dd2b`), and the
+    /// origin window hears the outcome too.
+    pub fn transfer_from(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        mode: mutations::TransferMode,
+        origin: Option<mutations::ClientId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The runner is a spawned task, so its callback into this pane
         // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();
-        crate::ui::mutations::run_transfer(pane, sources, mode, dest, window, cx).detach();
+        crate::ui::mutations::run_transfer(pane, sources, mode, dest, origin, window, cx).detach();
     }
 
     /// Called by the transfer runner when it finishes.
@@ -1022,23 +1059,10 @@ impl PaneView {
         }
         if let Some(e) = errors.first() {
             cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
-        } else if !created.is_empty() {
-            let verb = if mode == mutations::TransferMode::Copy {
-                "Copied"
-            } else {
-                "Moved"
-            };
-            let n = created.len();
-            let dest_name = dest
-                .file_name()
-                .map_or_else(|| dest.display().to_string(), |n| n.display().to_string());
-            cx.emit(PaneEvent::Toast(
-                ToastKind::Info,
-                format!(
-                    "{verb} {n} item{} to {dest_name}",
-                    if n == 1 { "" } else { "s" }
-                ),
-            ));
+        } else if let Some(message) =
+            crate::ui::mutations::transfer_message(created.len(), mode, dest)
+        {
+            cx.emit(PaneEvent::Toast(ToastKind::Info, message));
         }
         if !warnings.is_empty() {
             cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
@@ -2180,11 +2204,15 @@ impl PaneView {
             .on_click(
                 cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
             )
-            .on_drag(EntryDrag(drag_paths), move |_, _, _, cx| {
-                cx.new(|_| DragGhost(ghost.clone()))
-            })
+            .on_drag(
+                EntryDrag::new(drag_paths, self.client),
+                move |d: &EntryDrag, _, _, cx| {
+                    crate::ui::mutations::drag_started(d, cx);
+                    cx.new(|_| DragGhost(ghost.clone()))
+                },
+            )
             .external_drag_payload::<EntryDrag>(|d, _, _| {
-                let files = d.0.iter().map(|p| (p.clone(), p.is_dir()));
+                let files = d.paths.iter().map(|p| (p.clone(), p.is_dir()));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
             });
         // A folder takes drops; a file inside a peek drops into the peek's
@@ -2459,10 +2487,12 @@ impl PaneView {
         })
         .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
             let dest = native(&target);
-            let sources = mutations::drop_sources(&d.0, &dest);
+            let sources = mutations::drop_sources(&d.paths, &dest);
             cx.stop_propagation();
+            crate::ui::mutations::drag_ended(cx);
             if !sources.is_empty() {
-                this.transfer(sources, dest, drop_mode(w), w, cx);
+                let origin = this.foreign_origin(d.client);
+                this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
             }
         }))
         .on_drop(cx.listener(move |this, d: &bin::TrashDrag, w, cx| {
@@ -3178,6 +3208,21 @@ impl Render for PaneView {
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
                 let dest = native(this.state.path());
                 let sources: Vec<PathBuf> = p.paths().to_vec();
+                // An entry drag from another of this app's windows reaches
+                // this one as an OS drag (GPUI promotes a drag that leaves
+                // its window): it is still an in-app drag, so it moves and
+                // is undoable from both windows (`7880e21fc`, `62370dd2b`).
+                if let Some(origin) = crate::ui::mutations::claim_app_drag(&sources, cx) {
+                    let sources: Vec<PathBuf> = mutations::drop_sources(&sources, &dest)
+                        .into_iter()
+                        .filter(|p| p.parent() != Some(dest.as_path()))
+                        .collect();
+                    if !sources.is_empty() {
+                        let origin = this.foreign_origin(origin);
+                        this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
+                    }
+                    return;
+                }
                 // GPUI reports neither the negotiated drop action nor the
                 // keyboard state of a drag that started in another app (on
                 // Wayland the window never sees its Ctrl), so the copy
@@ -3192,13 +3237,15 @@ impl Render for PaneView {
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
                 // ancestor (a Miller column's entry) that contains it.
+                crate::ui::mutations::drag_ended(cx);
                 let dest = native(this.state.path());
-                let sources: Vec<PathBuf> = mutations::drop_sources(&d.0, &dest)
+                let sources: Vec<PathBuf> = mutations::drop_sources(&d.paths, &dest)
                     .into_iter()
                     .filter(|p| p.parent() != Some(dest.as_path()))
                     .collect();
                 if !sources.is_empty() {
-                    this.transfer(sources, dest, drop_mode(w), w, cx);
+                    let origin = this.foreign_origin(d.client);
+                    this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {

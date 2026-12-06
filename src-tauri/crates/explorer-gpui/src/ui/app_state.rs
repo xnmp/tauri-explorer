@@ -79,6 +79,9 @@ pub struct AppState {
     /// has focus (`ui::mutations::toast`).
     pub(crate) workspaces:
         std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// An entry drag in flight, as other windows may receive it
+    /// (`ui::mutations::AppDrag`).
+    pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
     /// Platform mutations in flight from this process, and how many of
@@ -277,6 +280,7 @@ impl AppState {
             crash_dir: None,
             mutations: crate::model::mutations::Mutations::new(runtime),
             sessions: Default::default(),
+            app_drag: None,
             workspaces: Default::default(),
             platform_work: Default::default(),
             platform_prompts: Default::default(),

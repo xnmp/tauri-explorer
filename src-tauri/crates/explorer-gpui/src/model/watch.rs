@@ -124,6 +124,14 @@ impl ManualWatcher {
             .filter(|(_, tx)| tx.unbounded_send(()).is_ok())
             .count()
     }
+
+    /// How many watches on `dir` are still listened to (their receiver,
+    /// which the watching task owns, alive): teardown tests check that a closed window let go of its own.
+    pub fn live(&self, dir: &Path) -> usize {
+        let mut watches = self.watches.borrow_mut();
+        watches.retain(|(_, tx)| !tx.is_closed());
+        watches.iter().filter(|(p, _)| p == dir).count()
+    }
 }
 
 impl DirWatcher for ManualWatcher {

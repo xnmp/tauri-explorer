@@ -158,6 +158,15 @@ pub struct WorkspaceView {
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(start, None, window, cx)
+    }
+
+    fn build(
+        start: String,
+        view_mode: Option<crate::domain::navigation::ViewMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // This window's file history and session lifetime end with it.
         let client = crate::ui::mutations::session(window, cx).client;
         let me = cx.entity().downgrade();
@@ -225,10 +234,45 @@ impl WorkspaceView {
             applied_themes: 0,
         };
         view.load_crash_notice(cx);
-        let state = view.initial_pane_state(&start, cx);
+        let mut state = view.initial_pane_state(&start, cx);
+        if let Some(mode) = view_mode {
+            state.view = mode;
+        }
         view.insert_pane(1, state, window, cx);
         view.focus_active(window, cx);
         view
+    }
+
+    /// A window opened for `request` (`ui::open_workspace_window`).
+    pub fn opened(
+        request: crate::ui::WindowRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build(request.path, request.view, window, cx);
+        // R:state-12: the path is known before the first listing, so the
+        // field opens with it selected now; the listing landing later
+        // never moves focus out of a field the user is typing in.
+        if request.focus_address && AppState::get(cx).settings.show_address_bar {
+            view.begin_address_edit(window, cx);
+        }
+        view
+    }
+
+    /// The address bar's text and selected byte range while it is being
+    /// edited.
+    pub fn address_field(&self, cx: &App) -> Option<(String, std::ops::Range<usize>)> {
+        self.address.as_ref().map(|(input, _)| {
+            let input = input.read(cx);
+            (input.value().to_string(), input.selected_range())
+        })
+    }
+
+    /// Whether the address field has keyboard focus.
+    pub fn address_focused(&self, window: &Window, cx: &App) -> bool {
+        self.address
+            .as_ref()
+            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     fn initial_pane_state(&self, path: &str, cx: &App) -> PaneState {
@@ -246,7 +290,12 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PaneView> {
-        let pane = cx.new(|cx| PaneView::new(id, state, cx));
+        let client = crate::ui::mutations::session(window, cx).client;
+        let pane = cx.new(|cx| {
+            let mut pane = PaneView::new(id, state, cx);
+            pane.client = client;
+            pane
+        });
         let sub = cx.subscribe_in(
             &pane,
             window,
@@ -622,8 +671,17 @@ impl WorkspaceView {
                 }
             }
             NewWindow => {
-                let path = self.active_pane().read(cx).state.path().to_string();
-                crate::ui::open_main_window(path, cx);
+                // The new window inherits this window's folder and view
+                // (`52d0022ae`) and opens over it, offset (`b4eaa1212`),
+                // with its address bar ready for typing (#820).
+                let state = &self.active_pane().read(cx).state;
+                let request = crate::ui::WindowRequest {
+                    path: state.path().to_string(),
+                    view: Some(state.view),
+                    parent: Some(window.bounds()),
+                    focus_address: true,
+                };
+                crate::ui::open_workspace_window(request, cx);
             }
             ToggleHidden => AppState::update_settings(cx, |s| s.show_hidden = !s.show_hidden),
             ToggleSidebar => AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar),
@@ -1784,6 +1842,12 @@ impl Render for WorkspaceView {
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
+            // No button held: no drag of ours is still in flight.
+            .on_mouse_move(|e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button.is_none() {
+                    crate::ui::mutations::pointer_released(cx);
+                }
+            })
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(

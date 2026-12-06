@@ -59,6 +59,70 @@ pub fn retire(client: ClientId, cx: &mut App) {
     }
 }
 
+/// An entry drag in flight from one of this app's windows, as the other
+/// windows may receive it: GPUI promotes a drag that leaves its window to an
+/// OS file drag, so another window gets plain paths (the WebView's
+/// `dragState.readCrossWindow()`).
+#[derive(Clone, Debug)]
+pub struct AppDrag {
+    pub client: ClientId,
+    pub paths: Vec<PathBuf>,
+}
+
+/// A row drag started in window `drag.client`.
+pub fn drag_started(drag: &crate::ui::pane::EntryDrag, cx: &mut App) {
+    cx.global_mut::<AppState>().app_drag = Some(AppDrag {
+        client: drag.client,
+        paths: drag.paths.clone(),
+    });
+}
+
+/// A drop landed in this app: the drag is over.
+pub fn drag_ended(cx: &mut App) {
+    cx.global_mut::<AppState>().app_drag = None;
+}
+
+/// The pointer moved with no button held in one of this app's windows: no
+/// drag of ours can still be in flight (an OS drag holds the button), so a
+/// record left by a drag that ended outside the app goes.
+pub fn pointer_released(cx: &mut App) {
+    if AppState::get(cx).app_drag.is_some() {
+        drag_ended(cx);
+    }
+}
+
+/// Whether OS-dropped `paths` are this app's own drag: the same paths as the
+/// drag in flight. Returns its origin window and ends the drag.
+pub fn claim_app_drag(paths: &[PathBuf], cx: &mut App) -> Option<ClientId> {
+    let drag = AppState::get(cx).app_drag.as_ref()?;
+    let same = drag.paths.len() == paths.len() && drag.paths.iter().all(|p| paths.contains(p));
+    let client = drag.client;
+    drag_ended(cx);
+    same.then_some(client)
+}
+
+/// "Moved 2 items to alpha" for a transfer that created `created` items.
+pub fn transfer_message(
+    created: usize,
+    mode: TransferMode,
+    dest: &std::path::Path,
+) -> Option<String> {
+    if created == 0 {
+        return None;
+    }
+    let verb = match mode {
+        TransferMode::Copy => "Copied",
+        TransferMode::Move => "Moved",
+    };
+    let dest_name = dest
+        .file_name()
+        .map_or_else(|| dest.display().to_string(), |n| n.display().to_string());
+    Some(format!(
+        "{verb} {created} item{} to {dest_name}",
+        if created == 1 { "" } else { "s" }
+    ))
+}
+
 /// Counts one unit of platform work in flight while it lives.
 struct Counted(Rc<Cell<usize>>);
 
@@ -180,11 +244,17 @@ pub fn toast(client: ClientId, kind: ToastKind, message: String, cx: &mut App) {
 /// Transfers run one at a time across all windows: each waits for the
 /// previous one, so its conflicts describe the folder as the previous one
 /// left it.
+///
+/// `origin` is the window a cross-window drag started in: the entry goes
+/// into every window's history, so either window can undo it, and the
+/// origin window shows the outcome too (`62370dd2b`).
+#[allow(clippy::too_many_arguments)]
 pub fn run_transfer(
     pane: WeakEntity<PaneView>,
     sources: Vec<PathBuf>,
     mode: TransferMode,
     dest: PathBuf,
+    origin: Option<ClientId>,
     window: &mut Window,
     cx: &mut App,
 ) -> Task<Option<TransferOutcome>> {
@@ -228,7 +298,7 @@ pub fn run_transfer(
             mode,
             sources: wire_sources.clone(),
             destination: wire_dest.clone(),
-            shared: false,
+            shared: origin.is_some(),
         };
         let work = mutations.transfer(session.client, request, control.clone(), move |event| {
             tx.unbounded_send(event).is_ok()
@@ -308,6 +378,17 @@ pub fn run_transfer(
             // Moved entries keep their Date opened (`moveOpenHistory`).
             for (from, to) in outcome.moved_sources.iter().zip(&outcome.created) {
                 crate::ui::opened::moved(from, to, cx);
+            }
+            if let Some(origin) = origin {
+                match outcome.errors.first() {
+                    Some(e) => toast(origin, ToastKind::Error, e.clone(), cx),
+                    None => {
+                        if let Some(message) = transfer_message(outcome.created.len(), mode, &dest)
+                        {
+                            toast(origin, ToastKind::Info, message, cx);
+                        }
+                    }
+                }
             }
         });
         cx.update(|_, cx| {

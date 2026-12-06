@@ -526,11 +526,15 @@ impl PaneView {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.navigate(&target, cx);
             }))
-            .on_drag(EntryDrag(vec![native(&entry.path)]), move |_, _, _, cx| {
-                cx.new(|_| super::DragGhost(ghost.clone()))
-            })
+            .on_drag(
+                EntryDrag::new(vec![native(&entry.path)], self.client),
+                move |d: &EntryDrag, _, _, cx| {
+                    crate::ui::mutations::drag_started(d, cx);
+                    cx.new(|_| super::DragGhost(ghost.clone()))
+                },
+            )
             .external_drag_payload::<EntryDrag>(|d, _, _| {
-                let files = d.0.iter().map(|p| (p.clone(), p.is_dir()));
+                let files = d.paths.iter().map(|p| (p.clone(), p.is_dir()));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
             });
         self.drop_into(row, entry.path, cx).into_any_element()

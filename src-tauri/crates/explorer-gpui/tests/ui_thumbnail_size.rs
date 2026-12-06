@@ -36,6 +36,7 @@ struct Fixture {
     config: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
 }
 
 /// The shared thumbnail service writes its disk cache under
@@ -93,11 +94,12 @@ fn fixture_with(
     prepare(&root);
     let start = wire(&root);
     let store = config.join("gpui-state.json");
+    let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(store));
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
-        state.watcher = Rc::new(ManualWatcher::default());
+        state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         state.settings.view_mode = "tiles".into();
         settings(&mut state.settings);
@@ -121,6 +123,7 @@ fn fixture_with(
         config,
         handle,
         ws,
+        watcher,
     };
     settle(cx, &fx);
     fx
@@ -536,6 +539,44 @@ fn an_imageless_folder_keeps_its_icon_at_the_preview_glyphs_size(cx: &mut TestAp
             && (plain.size.height - glyph.size.height).abs() < px(1.),
         "the same folder size: {plain:?} vs {glyph:?}"
     );
+}
+
+/// A preview follows changes inside its folder that its parent's listing
+/// never shows (`FolderThumbnail.svelte` watches each visible folder): a
+/// photo rewritten in place, and a first image added to an imageless folder.
+#[gpui_kit::test]
+fn folder_previews_follow_changes_inside_the_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the blue front photo", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    // Rewrite the photo in place; the folder's own mtime stays put, so the
+    // parent listing has nothing new to report.
+    let vacation = fx.root.join("vacation");
+    let folder_mtime = fs::metadata(&vacation).unwrap().modified().unwrap();
+    png(&vacation.join("beach.png"), 64, [20, 200, 40]);
+    fs::File::open(&vacation)
+        .unwrap()
+        .set_modified(folder_mtime)
+        .unwrap();
+    assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
+    wait_for(cx, &fx, "the green rewrite", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 200, 40]))
+    });
+    // A first image in Documents gives it a preview.
+    let documents = fx.root.join("Documents");
+    assert!(folder_part(cx, &fx, "thumb", "Documents").is_none());
+    png(&documents.join("first.png"), 64, RED);
+    fx.watcher.changed(&documents);
+    wait_for(cx, &fx, "Documents' first preview", |cx| {
+        folder_part(cx, &fx, "thumb", "Documents").is_some()
+    });
 }
 
 #[gpui_kit::test]

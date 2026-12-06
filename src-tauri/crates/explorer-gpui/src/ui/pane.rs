@@ -279,6 +279,8 @@ pub struct PaneView {
     peek: peek::PanePeek,
     /// Miller columns: ancestor listings, their watches and the width drag.
     miller: miller::PaneMiller,
+    /// Watches on the folders whose tile previews are drawn.
+    preview_watches: thumbnail::PreviewWatches,
     _app_state: Subscription,
 }
 
@@ -376,6 +378,7 @@ impl PaneView {
             bin_revision: 0,
             peek: peek::PanePeek::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
+            preview_watches: Default::default(),
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         view.state.set_capability(view.wanted_capability(cx));

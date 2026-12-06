@@ -6,6 +6,9 @@
 //! the window-wide cache's (`ui::thumbnails`), keyed by the file's content
 //! version, so a re-laid-out or re-created row finds it again.
 
+use std::cell::RefCell;
+
+use futures::StreamExt as _;
 use gpui_kit::*;
 
 use super::{PaneView, RowTexts};
@@ -14,10 +17,55 @@ use crate::domain::lazy_cache::Lookup;
 use crate::domain::row_thumbnails::{self, ROW_THUMBNAIL_TILE};
 use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{ThumbKey, TileSize};
+use crate::model::watch::WatchGuard;
+use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
 
+/// Most folder previews watched at once (one inotify watch each).
+const MAX_PREVIEW_WATCHES: usize = 64;
+
+/// Watches on folders whose tile previews are drawn
+/// (`FolderThumbnail.svelte` keeps one per visible folder tile): a photo
+/// rewritten in place, or a first image added, changes nothing the parent's
+/// listing shows, so the folder itself is watched. Bounded, oldest dropped,
+/// and only folders of the listed folder are kept.
+#[derive(Default)]
+pub(super) struct PreviewWatches {
+    entries: RefCell<Vec<(String, WatchGuard, Task<()>)>>,
+}
+
 impl PaneView {
+    /// Starts watching `folder` (a child of the listed folder) for its
+    /// preview, if not already.
+    fn watch_preview_folder(&self, folder: &str, cx: &mut Context<Self>) {
+        let listed = self.state.path().to_string();
+        let mut entries = self.preview_watches.entries.borrow_mut();
+        entries.retain(|(p, _, _)| crate::domain::paths::parent(p).as_deref() == Some(&listed));
+        if let Some(i) = entries.iter().position(|(p, _, _)| p == folder) {
+            let entry = entries.remove(i);
+            entries.push(entry);
+            return;
+        }
+        let watcher = AppState::get(cx).watcher.clone();
+        let Some((guard, mut changes)) = watcher.watch(&crate::domain::wire::native(folder)) else {
+            return;
+        };
+        let path = folder.to_string();
+        let task = cx.spawn(async move |_, cx| {
+            while changes.next().await.is_some() {
+                while changes.try_recv().is_ok() {}
+                // A new epoch for the folder: its preview is read again.
+                // Dropping the watch ends the stream, and this task with it.
+                cx.update(|cx| crate::ui::resolutions::contents_changed([path.as_str()], cx));
+            }
+        });
+        entries.push((folder.to_string(), guard, task));
+        if entries.len() > MAX_PREVIEW_WATCHES {
+            drop(entries.remove(0));
+        }
+    }
+
     /// The thumbnail of the entry at `pos`, `size.display` px square, made
     /// at `size.generate`: cropped to the square (`object-fit: cover`) with the small
     /// radius on the subtle fill, addressable as `(id, pos)`. `None` draws
@@ -95,8 +143,9 @@ impl PaneView {
             return None;
         }
         let row = self.state.row(pos)?;
-        // Read again when the folder's listed version changes, or when this
-        // app changes what is inside it.
+        self.watch_preview_folder(&texts.path, cx);
+        // Read again when the folder's listed version changes, when this
+        // app changes what is inside it, or when its watch reports a change.
         let key = crate::ui::resolutions::empty_key(
             texts.path.clone(),
             false,

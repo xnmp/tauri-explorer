@@ -456,8 +456,16 @@ impl Picker {
             s.downvote(&key, false);
             s.remove_recent(&hit.path);
         });
-        self.items.remove(ix);
-        self.selected = ranking::clamp_selection(self.selected, self.items.len());
+        let query = self.input.read(cx).value().to_string();
+        if query.trim().is_empty() {
+            // The Recent list: it leaves at once.
+            self.items.remove(ix);
+            self.selected = ranking::clamp_selection(self.selected, self.items.len());
+        } else {
+            // A typed query re-ranks with the lowered frecency
+            // (`session.rerank()`): the row moves down, it is not hidden.
+            self.publish(&query, cx);
+        }
         cx.notify();
     }
 

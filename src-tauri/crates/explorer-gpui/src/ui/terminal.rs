@@ -85,6 +85,9 @@ pub struct TerminalPanel {
     measured: Rc<Cell<(f32, f32)>>,
     /// The height being dragged, until release.
     draft: Option<f32>,
+    /// A PTY resize is running; another is due when it ends.
+    resizing: bool,
+    resize_again: bool,
     _intercept: Subscription,
     _window_closed: Subscription,
 }
@@ -156,6 +159,8 @@ impl TerminalPanel {
             pending_inserts: Vec::new(),
             measured: Rc::new(Cell::new((0., 0.))),
             draft: None,
+            resizing: false,
+            resize_again: false,
             _intercept: intercept,
             _window_closed: window_closed,
         };
@@ -496,20 +501,38 @@ impl TerminalPanel {
         }
     }
 
-    fn push_size(&mut self, _cx: &mut Context<Self>) {
+    /// Tells the PTY the grid's size. One resize is in flight at a time and
+    /// the newest size follows it, so two resizes from a drag can never
+    /// land out of order and leave the PTY a step behind the grid.
+    fn push_size(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Phase::Running) = (self.session.id, self.phase) else {
             return;
         };
+        if self.resizing {
+            self.resize_again = true;
+            return;
+        }
+        self.resizing = true;
         let size = self.session.size();
-        // Fire and forget: the next resize corrects a lost one (#929).
-        drop(crate::model::platform::spawn(
-            explorer_platform::terminal::terminal_resize(
-                self.owner.clone(),
-                id,
-                size.cols,
-                size.rows,
-            ),
+        let resize = crate::model::platform::spawn(explorer_platform::terminal::terminal_resize(
+            self.owner.clone(),
+            id,
+            size.cols,
+            size.rows,
         ));
+        cx.spawn(async move |this, cx| {
+            // A lost resize is corrected by the next one (#929).
+            let _ = resize.await;
+            this.update(cx, |t, cx| {
+                t.resizing = false;
+                // The newest size of whichever shell runs now.
+                if std::mem::take(&mut t.resize_again) {
+                    t.push_size(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn commit_height(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {

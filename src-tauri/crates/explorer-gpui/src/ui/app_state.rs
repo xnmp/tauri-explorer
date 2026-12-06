@@ -316,14 +316,16 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         state.themes_generation += 1;
         let generation = state.themes_generation;
-        let read = AppState::spawn_blocking(cx, move || read_user_themes(&dir));
+        // Reading and parsing both stay off the UI thread.
+        let read = AppState::spawn_blocking(cx, move || {
+            crate::domain::theme::ThemeCatalog::new(&read_user_themes(&dir))
+        });
         cx.spawn(async move |cx| {
-            let files = read.await;
+            let catalog = read.await;
             cx.update(|cx| {
                 if AppState::get(cx).themes_generation != generation {
                     return;
                 }
-                let catalog = crate::domain::theme::ThemeCatalog::new(&files);
                 let state = cx.global_mut::<AppState>();
                 if state.themes != catalog {
                     state.themes = catalog;

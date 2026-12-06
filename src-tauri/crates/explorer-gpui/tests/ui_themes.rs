@@ -372,3 +372,31 @@ fn the_terminal_palette_follows_previews_and_commits(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(palette(cx), previewed, "a committed theme applies");
 }
+
+/// A user-theme reload landing while the picker previews keeps the
+/// preview on screen, and Escape still returns to the saved theme.
+#[gpui_kit::test]
+fn a_theme_reload_during_a_preview_keeps_the_preview_and_the_saved_theme(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, &[("mine.css", MINE)]);
+    let saved = cx.read(|cx| Tokens::get(cx).t);
+    open_picker(cx, &fx);
+    keys(cx, &fx, "down down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("tahoe"));
+    let tahoe = cx.read(|cx| AppState::get(cx).themes.tokens("tahoe", false));
+    fs::write(
+        fx.config.join("themes/mine.css"),
+        MINE.replace("#ff8800", "#00aa55"),
+    )
+    .unwrap();
+    fx.config_watch.changed("themes/mine.css");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).themes.tokens("mine", false).accent),
+        Rgba(0x00, 0xaa, 0x55, 255),
+        "the catalog reloaded"
+    );
+    assert_eq!(cx.read(|cx| Tokens::get(cx).t), tahoe, "the preview stays");
+    keys(cx, &fx, "escape");
+    assert_eq!(cx.read(|cx| Tokens::get(cx).t), saved, "and reverts");
+}

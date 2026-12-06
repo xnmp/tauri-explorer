@@ -28,6 +28,9 @@ pub struct ThemeDef {
     pub order: i64,
     /// `color-scheme: dark`.
     pub dark: bool,
+    /// This definition set `color-scheme` itself; one that does not keeps
+    /// the scheme an earlier rule for the id gave (the cascade).
+    pub scheme_declared: bool,
     pub vars: HashMap<String, String>,
 }
 
@@ -80,7 +83,9 @@ fn rules(css: &str) -> Vec<(String, String)> {
         let rest = &css[pos..];
         let Some(brace) = rest.find('{') else { break };
         // An `@import …;` before the next block.
-        if let Some(semi) = rest.find(';').filter(|s| *s < brace) {
+        // Only the text before the block is searched: scanning the whole
+        // rest for every rule made a large file quadratic.
+        if let Some(semi) = rest[..brace].find(';') {
             if rest[..semi].trim_start().starts_with('@') {
                 pos += semi + 1;
                 continue;
@@ -221,9 +226,9 @@ pub fn parse(css: &str) -> Sheet {
         }
         let mut vars = a.base;
         vars.extend(a.off);
-        sheet
-            .themes
-            .push(theme_def(id, vars, a.dark.unwrap_or(false)));
+        let mut def = theme_def(id, vars, a.dark.unwrap_or(false));
+        def.scheme_declared = a.dark.is_some();
+        sheet.themes.push(def);
     }
     sheet
 }
@@ -247,6 +252,7 @@ fn theme_def(id: String, vars: HashMap<String, String>, dark: bool) -> ThemeDef 
         description,
         order,
         dark,
+        scheme_declared: false,
         vars,
     }
 }
@@ -265,8 +271,14 @@ pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
                     let mut vars = std::mem::take(&mut themes[i].vars);
                     vars.extend(t.vars.clone());
                     // The id moves to where its last definition stands.
-                    themes.remove(i);
-                    let mut merged = theme_def(t.id.clone(), vars, t.dark);
+                    let earlier = themes.remove(i);
+                    let (dark, declared) = if t.scheme_declared {
+                        (t.dark, true)
+                    } else {
+                        (earlier.dark, earlier.scheme_declared)
+                    };
+                    let mut merged = theme_def(t.id.clone(), vars, dark);
+                    merged.scheme_declared = declared;
                     merged.name = t.name.clone();
                     themes.push(merged);
                 }
@@ -320,6 +332,11 @@ fn alpha(v: &str) -> Option<f32> {
 }
 
 fn hex(digits: &str) -> Option<Rgba> {
+    // ASCII hex digits only: `from_str_radix` takes a leading `+`, and a
+    // byte slice through a multi-byte character would panic.
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let n = |s: &str| u8::from_str_radix(s, 16).ok();
     let d = |c: &str| n(&c.repeat(2));
     match digits.len() {
@@ -478,6 +495,11 @@ mod tests {
             None
         );
         assert_eq!(c("#zzz"), None);
+        // Hostile spellings are not colours, and never panic.
+        assert_eq!(c("#\u{e9}1"), None);
+        assert_eq!(c("#\u{e9}12"), None);
+        assert_eq!(c("#\u{ff11}\u{ff12}\u{ff13}"), None, "full-width digits");
+        assert_eq!(c("#+f+f+f"), None);
         assert_eq!(c("rgb(1, 2)"), None, "malformed");
         assert_eq!(c(""), None);
     }
@@ -579,12 +601,33 @@ mod tests {
             "and merges, as the cascade does"
         );
         assert_eq!(themes[0].id, "a", "sorted by order; missing order is 999");
+        // An override that does not restate its scheme keeps the earlier
+        // rule's (the cascaded `color-scheme`).
+        let base = parse(r#"[data-theme="d"] { color-scheme: dark; --theme-name: "D"; }"#);
+        let user = parse(r#"[data-theme="d"] { --theme-name: "My D"; --accent: #f00; }"#);
+        let (themes, _) = merge(&[base.clone(), user]);
+        assert!(themes[0].dark, "still dark");
+        let light = parse(r#"[data-theme="d"] { color-scheme: light; --theme-name: "L"; }"#);
+        let (themes, _) = merge(&[base, light]);
+        assert!(!themes[0].dark, "a declared scheme wins");
         // Two rules for one id in one sheet behave the same.
         let one = parse(
             r#"[data-theme="d"] { --theme-name: "One"; } [data-theme="d"] { --theme-name: "Two"; }"#,
         );
         assert_eq!(one.themes.len(), 1);
         assert_eq!(one.themes[0].name, "Two");
+    }
+
+    #[test]
+    fn a_large_file_parses_in_linear_time() {
+        let css = "a{}".repeat(200_000);
+        let start = std::time::Instant::now();
+        let _ = parse(&css);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

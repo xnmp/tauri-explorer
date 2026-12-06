@@ -1519,6 +1519,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/git_graph.rs` — git graph rules ported from `domain/git-graph*.ts`: lane layout (`assign_layout`) and per-row segment geometry, palette colours, branch-line stepping, ref chip grouping, detached-HEAD label, branch/remote-only filter math, uncommitted row, compact dates, palette targets (#520).
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/image_zoom.rs` — fullscreen image zoom and pan (#219/#236, `image-viewer-zoom.ts`): clamped zoom, cursor-anchored `zoom_around`, wheel and key steps, arrows pan while zoomed, drag slop, the zoom readout.
+- `src/domain/image_resolution.rs` — Details Resolution (#994): `supported` (png/jpeg/gif/webp/bmp), `format` ("W × H px" or the dash), the content-version `Key` and its lazy cache.
+- `src/domain/lazy_cache.rs` — `LazyCache`: lazily read row metadata (one read per key in flight, waiters told on finish, bounded oldest-first), shared by Resolution and empty-folder ghosting.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
 - `src/domain/marquee.rs` — marquee selection geometry: `Marquee` drag (press inside the list below the Details header, clamp, buttonless move abandons), the band, strict-overlap `covered` hit test of painted entries clipped to their scrollers, `take_hits` change detection.
@@ -1528,6 +1530,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/navigation.rs` — keyboard navigation resolution per view mode (yazi keys, column-flow List).
 - `src/domain/paths.rs` — wire-string path helpers, breadcrumbs + truncation, tab-title disambiguation, window title, autocomplete filtering.
 - `src/domain/preview.rs` — preview rules: kind classification, dock modes/auto dock and size clamps, image contain fit, text/CSV/markdown limits and truncation notes, UTF-8 decode, CSV parser, folder/ZIP listing and single-folder descent, info rows, fullscreen keys and sibling stepping.
+- `src/domain/syntax.rs` — Markdown fence highlighting: syntect grammars tokenised per line, scopes mapped to the WebView's hljs classes and GitHub light/dark palettes (`syntax.css`); unknown languages plain.
+- `src/domain/toast.rs` — toasts (`toast.svelte.ts`): kinds incl. clipboard Copy/Cut, durations, one per type, "Ctrl+V to paste" text, variant colours; the crash banner's lead text.
 - `src/domain/quick_open.rs` — Quick Open ranking on top of the platform search (port of `quick-open-ranking.ts`/`quick-open-search.ts`): frecency points and the filename bonus, `match_history` (recents then frecency, the Recycle Bin once it has frecency), the pane's own entries (#385), `rank_backend`, stable merge capped at 20, the 10-row Recent list.
 - `src/domain/refresh.rs` — `Cadence`: WHEN a watcher rescan of a pane's folder runs (port of `state/refresh-manager.ts`: 150 ms debounce fixed by the first event, 2 s minimum interval, one in flight + one pending, slow-listing backoff to 8 s).
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
@@ -1546,6 +1550,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/clipboard.rs` — `OsClipboard` seam over explorer-platform's clipboard worker (`Platform`: publish/snapshot/claim/release/compare-and-clear/rekey/image paste on the platform runtime, snapshots read through serde) and `Memory`, the in-process double with the same Cut lease rules for tests.
 - `src/model/content_search.rs` — Search in Files over explorer-platform `content_search` (ripgrep): per-search channel and cancel-on-drop stream of result batches.
+- `src/model/crash.rs` — local crash capture for this shell: its own crash folder, the panic hook publishing reports through `explorer_platform::crash_report`, and `take` for the notice banner.
 - `src/model/fs_ops.rs` — create/rename, paste planning (" - Copy", conflicts, `entry_facts` for the conflict prompt) and execution with execute-time re-validation, staged Replace and ENOTSUP-tolerant mode copy; refuses virtual (non-absolute) destinations. Trash and delete live in `model/trash.rs`.
 - `src/model/platform.rs` — the shell's Tokio runtime for `explorer-platform` work: installs it as the platform executor, `spawn`/`spawn_detached`/`spawn_blocking` futures any executor can await (#2028).
 - `src/model/trash.rs` — trash, permanent delete, Recycle Bin listing/restore/purge over the platform orchestration with `Unadmitted` (#2028); toast `Report`s (WebView `restoreSummary`/`trashIssuesMessage` texts); `RecycleBin` ticketed list state, sort and selection keyed by entry ID; `LOCATION` = `trash://`.
@@ -1574,6 +1579,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/drives.rs` — sidebar drive list from `files::drives` (Linux volume monitor wakes it; 30 s poll when live, 1.5 s otherwise) and mounting an unmounted volume.
 - `src/ui/git_graph.rs` — commit graph view: virtualized rows with canvas lanes and ref chips, header + filter bar (branches, local-only, hide remote-only, file path), detail panel, row context menu, prompt/reset/delete/undo modals, serialized operations, repository-watch reloads, F5 fetch.
 - `src/ui/icons.rs` — multi-colour SVG rasterisation (`Artwork` → `RenderImage` via `ImageSource::Custom`, cached per artwork and device px in the `IconCache` global), entry icons, sidebar/window-control glyphs.
+- `src/ui/markdown.rs` — the Markdown preview's `TextView` with block hooks: headings in `--accent-light` (h1/h2 rules) and syntax-highlighted, unwrapped code blocks drawn by the shell.
 - `src/ui/keybindings.rs` — keybinding editor dialog: grouped searchable rows, record via a window-scoped keystroke interceptor (single key or chord), conflict/Override, Reset and Reset All.
 - `src/ui/menus.rs` — file-list context menu: `file_menu_entries` (pure, per selection) and the `FileMenu` view (WebView geometry, keyboard driving, live hints), opened by the pane at the pointer or under the cursor row (Shift+F10).
 - `src/ui/pane.rs` — file-list view: Details/List/Tiles rendering, input, inline editor, drag/drop, watcher refresh.
@@ -1587,13 +1593,18 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane/tiles.rs` — Tiles view: plain grid, or panels laid out by `domain::tile_panels` with painted tab-and-page outlines (`domain::tile_outline`), stacked labels, panel scrolling, spatial keys and reveal.
 - `src/ui/picker.rs` — Quick Open + command palette modal; while the active pane shows a graph the palette also lists its live Git targets and keeps the highlight when they change.
 - `src/ui/preview.rs` — preview pane view: header/info, per-format bodies (image fit, text, `TextView` markdown/HTML, `DataTable` CSV, folder list), fullscreen, edge resize, GPUI image-cache eviction.
+- `src/ui/resolutions.rs` — window-wide lazy row metadata globals: image header sizes (`files::image_resolution`) and folder emptiness, notifying only the views that asked.
 - `src/ui/scm.rs` — Source Control panel: branch line, commit message (Enter commits, Ctrl+Enter amends) and Amend, Merge/Staged/Changes/Untracked sections with stage/unstage per row and per section, op banner; serialized mutations.
+- `src/ui/scrollbar.rs` — the thin pill scrollbar (spec § 12) laid over a scroller: gpui-base `Scrollbar`, always shown, instance-styled from `ThemeTokens::scrollbar`.
 - `src/ui/sidebar.rs` — sidebar sections (bookmarks, system folders, Recycle Bin, removable drives and cloud/remote from the platform drive list, recent).
 - `src/ui/settings.rs` — Settings dialog (Ctrl+,) and the WebView-styled modal pieces shared with the editor and cheatsheet (backdrop, card, title, section, row, switch, buttons).
 - `src/ui/tab_search.rs` — the tab strip's search popover: query input, filtered tabs by title and path with the current one checked, arrows/Enter/click/Escape, "No matching tabs".
 - `src/ui/theme.rs` — embeds and loads the Inter faces (`assets/fonts`, OFL), maps `ThemeTokens` + zoom onto gpui-component's theme (font, window radius/border, modal backdrop, title bar); resolves the `theme` setting (incl. system) against window appearance.
 - `src/ui/thumbnails.rs` — `Thumbnails` global: requests by key per viewer, loads pumped off the UI thread, evicted images dropped from every window.
+- `src/ui/translucency.rs` — `explorer_platform::translucency` material → `WindowBackgroundAppearance` (Blurred, MicaBackdrop, Opaque).
+- `src/ui/window_chrome.rs` — the title row's drag region (move, double-click maximise, window menu) and the minimise/maximise/close buttons drawn off macOS under any decoration mode.
 - `src/ui/workspace/tabs.rs` — the title bar's tab strip: measured room and `tab_strip` layout, scroller with reveal, arrows and wheel, New tab and tab search outside it, tab labels/icons, the tab menu, and drag-reorder (window-level listeners, Escape interceptor, edge scrolling, ghost).
+- `src/ui/workspace/notices.rs` — the window's pill toasts (`ShowToast`, one per type, timed retirement, entrance animation) and the crash notice banner.
 - `src/ui/workspace.rs` — window root: custom title bar (gpui-component `TitleBar`, tab strip, window controls), split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
 - `tests/ui_workspace.rs` — headless `gpui_kit::test` workspace suite over temp dirs, including visual-polish bounds (Details rows/columns, sideways scroll, palette geometry, sidebar rows and collapse, title bar).
 - `assets/fonts/` — Inter Regular/Medium/SemiBold/Bold static faces and the OFL licence, embedded by `ui/theme.rs`.

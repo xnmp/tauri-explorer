@@ -1,6 +1,6 @@
 # GPUI shell parity ledger (#2022)
 
-This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F) and 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history).
+This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F), 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history) and 2026-12-07 (content parity: previews, SCM, graph, peek, cheatsheet, sidebar).
 
 Statuses: **Ported** (behaviour exists; GPUI headless test named where one covers it), **Partial** (core exists, spec checks details the shell lacks), **Gap** (not implemented), **N/A (WebView)** (exists only because of the WebView/DOM/CSS architecture; no meaning in a native shell). Spec-level judgement: a spec with several cases takes the status of its weakest significant case. "Unverified" in a note means the behaviour may exist but no GPUI test covers it.
 
@@ -57,8 +57,9 @@ order (`ui/menus.rs`). These items stand for features the shell has not
 ported, so they are drawn disabled (tertiary text, inert) rather than left
 out: Set as Desktop Background (images), Hide (manual hiding),
 Extract Here and Extract to Folder (ZIP/JAR/WAR/EAR), Compress to ZIP,
-Create Symlink, and Open in Terminal (background menu). Not offered at all:
-the AI submenu and plugin items, file views (Git graph) in the View section,
+Create Symlink, Open in Terminal (background menu), and the AI submenu
+row (content parity, 2026-12-07). Not offered at all: plugin items, file
+views (Git graph) in the View section,
 lineage options, and the List Columns / Tiles Icon Size submenus.
 
 ## Browser specs (`e2e/*.spec.ts`)
@@ -69,7 +70,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
 | `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
-| `ai-context-menu.spec.ts` | Gap | No AI items in context menu |
+| `ai-context-menu.spec.ts` | Gap | The `AI ›` row is present but disabled (`a_file_offers_the_webview_items_in_order_with_unported_ones_disabled`); no AI plugin actions |
 | `ai-filter.spec.ts` | Gap | No AI filter |
 | `ai-generated-column.spec.ts` | Gap | No AI columns |
 | `ai-organize.spec.ts` | Gap | No AI destination suggestions |
@@ -81,7 +82,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `bug-report.spec.ts` | Partial | Report Issue (Alt+I, palette) over the platform `user_report` with this shell's version, through a recording sender in tests (tests/ui_report.rs): bug/feature, title-only reports, optimistic close with the "Submitting report…" progress toast that other toasts never replace and that retires before the outcome (a_report_closes_at_once_announces_itself_and_names_the_issue, other_toasts_never_replace_the_in_flight_indicator), uncertain submissions keep the draft and open nothing, definite failures open GitHub's form with the draft and never a truncated one (a_definite_failure_opens_github_with_the_draft, a_draft_github_cannot_take_is_kept_for_a_retry), picked images with names, removal, type/empty/size/total/magic limits without draft loss, attachments forwarded (picked_images_are_listed_checked_and_sent), attachment-failure toasts. Not ported: Attach from clipboard (the routing lives in the Tauri crate, `src-tauri/src/clipboard/report.rs`), image thumbnails in the list (a placeholder square), the clickable issue link (the toast names the issue), the themed-button pixel checks, Open Logs Folder |
 | `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
 | `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
-| `code-preview-font.spec.ts` | Partial | Markdown fences are syntax-highlighted (syntect grammars, the WebView's hljs GitHub palettes; `ui/markdown.rs`, `domain/syntax.rs`, headless-verified; pixel check pending); plain code previews are still unhighlighted monospace, and TypeScript/TOML fall back to the JavaScript grammar / plain |
+| `code-preview-font.spec.ts` | Partial | Code previews and Markdown fences are syntax-highlighted (syntect grammars in the hljs GitHub palettes; `PreviewContent::Code` for highlight.js's registered languages under 50,000 characters) and wrap like `.preview-text` (`code_and_text_wrap_inside_the_preview_and_code_is_highlighted`); grammars syntect lacks (Kotlin, Swift, SCSS, INI/TOML) render plain in the base colour |
 | `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
 | `compress-refresh.spec.ts` | Gap | No compress/extract |
 | `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
@@ -94,7 +95,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `crash-notice.spec.ts` | Partial | The shell records panics into its own crash folder (`model/crash.rs`, `explorer_platform::crash_report`) and offers the newest unseen report once in the CrashNotice banner (`a_crash_report_is_offered_once_in_the_notice_banner`, headless-verified; pixel check pending); Report… opens Report Issue with the crash attached and the draft titled after it (ui_report::the_crash_banner_reports_through_report_issue); no unclean-exit (session marker) reports |
 | `crash-notice-rejection.spec.ts` | Ported | A failure the app recovers from records no crash and the next launch shows no banner (ui_report::a_recovered_error_is_not_a_crash). Rust has no unhandled rejection; only the panic hook writes crash files |
 | `cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection |
-| `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text (DataTable, 200-row bound); wide-column horizontal reach unverified |
+| `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text; drawn as the WebView's table (no stripes, 28px rows, solid sticky header, shared column template: `csv_rows_are_plain_28px_lines_under_a_solid_header`); 200-row bound; wide-column horizontal reach unverified |
 | `custom-chord-recording.spec.ts` | Partial | Two-step chords record with the prefix shown and run after both keys (a_recorded_chord_runs_after_both_keys); explicit unbindings persist as `null`; chord labels reach the palette and cheatsheet; window blur cancels recording (unverified). No export/import, no recorder timeout or outside-click cancel, no terminal |
 | `default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons |
 | `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
@@ -135,7 +136,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `folder-peek-renderer.spec.ts` | N/A (WebView) | Lazy renderer focus ownership; the native views are not loaded lazily |
 | `folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); no List Columns submenu or Set List View Column Count command |
 | `folder-peek-spring-load.spec.ts` | Gap | Drops into permanent peeks work; temporary spring-open peeks during a drag are not ported |
-| `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); no grip, motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
+| `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); the far-edge grip drags the band's height (`a_tile_panels_grip_sits_on_its_far_edge_and_drags_its_height`; no keyboard separator); peeked repositories show their own Git statuses (`a_repository_peeked_from_outside_shows_its_entries_statuses`); no motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
 | `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
 | `folder-thumbnails.spec.ts` | Partial | At Large/Extra Large a folder with images shows up to three photos from the platform's folder preview; an imageless folder keeps a plain icon of the same glyph size; Small/Medium never preview (ui_thumbnail_size folder tests); a watched folder refreshes its preview when a photo is rewritten or a first image added (ui_thumbnail_size::folder_previews_follow_changes_inside_the_folder); no photo tilt (GPUI cannot rotate) and no emblems on the flap |
@@ -162,7 +163,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
 | `git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
 | `git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
-| `git-graph-reference-scroll.spec.ts` | Gap | No chip-scoped reference actions |
+| `git-graph-reference-scroll.spec.ts` | Gap | The `···` button on rows with refs lists them and the commit's actions (`the_graph_header_chips_and_reference_menu_follow_the_webview`); no chip-scoped reference actions or scroll-anchored dismissal |
 | `git-graph-undo.spec.ts` | Partial | deleting_an_unmerged_branch_needs_force_and_can_be_undone, deleting_a_tag_can_be_undone, merge_then_undo_restores_the_branch, undo_is_refused_when_the_branch_moved_since, undo_with_nothing_recorded_says_so. No pull (so no pull undo), no file-operation undo to retain, rename undo untested |
 | `git-network-cancellation.spec.ts` | Gap | No pull/push and no Cancel UI for graph network operations (fetch is uncancellable from the UI) |
 | `git-open-issues.spec.ts` | Gap | No git commands |
@@ -171,7 +172,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge |
 | `git-status.spec.ts` | Ported | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette or the Settings row, which share one setting |
 | `git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend |
-| `google-drive-sidebar.spec.ts` | Gap | No Google Drive support |
+| `google-drive-sidebar.spec.ts` | Partial | Cloud & Remote lists the GVfs/rclone Google Drive on every platform with the Google mark (`cloud_and_remote_lists_google_drive_on_every_platform_with_its_mark`, #2056); the spec's refresh/reload cases are unverified here |
 | `graph-gutter-resize.spec.ts` | Gap | Graph gutter width follows lane count; no manual resize |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
@@ -213,7 +214,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `macos-window-controls.spec.ts` | Gap | No custom window controls |
 | `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
-| `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link and blockquote colours stay TextView's |
+| `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link and blockquote colours stay TextView's; tables, blockquotes and task lists drawn as the WebView's (`markdown_tables_quotes_and_task_lists_draw_like_the_webview`) |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
 | `marquee-compositor-only.spec.ts` | Ported | The band frames the drag in Details, List and Tiles at 100% and 150% (`tests/ui_marquee.rs` `*_marquee*` acceptance tests assert its bounds); its transform-only layers are a WebKitGTK repaint workaround with no GPUI counterpart |
 | `marquee-compositor-only-scrollbar.spec.ts` | N/A (WebView) | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list |
@@ -310,13 +311,13 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `scm-filter.spec.ts` | Partial | Fuzzy filter with no-match versus clean under a stale query, Escape clears, Commit unaffected (ui_scm::the_filter_narrows_fuzzily_and_escape_restores_the_list, a_stale_filter_over_a_clean_folder_reads_as_clean, filtering_never_changes_what_a_commit_takes); no tree view |
 | `scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue |
 | `scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging |
-| `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified |
+| `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified; the Tree/List toggle groups rows under collapsible folders, row buttons show on hover, status letters take the WebView's mixed colours (`the_scm_panel_draws_and_groups_like_the_webview`) |
 | `scm-subfolder.spec.ts` | Ported | `the_panel_follows_the_pane_into_a_subfolder` (changes, untracked and staged rows scoped), `scm_rows_are_scoped_to_the_browsed_subfolder` |
 | `selection.spec.ts` | Ported | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; marquee drag, missed release (buttonless move), release outside the list, blur and right-press cancel (`tests/ui_marquee.rs`) |
 | `separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified |
 | `settings-search.spec.ts` | Ported | Search keeps only matching rows and hides empty sections; Escape clears, then closes (the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes) |
 | `settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported |
-| `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings, cheatsheet_rows_span_their_group); there is no first-run hint to remove |
+| `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings); the card is 80vh times the zoom, as the WebView renders it (the_cheatsheet_is_80vh_times_the_zoom_and_centred); key names as the WebView shows them (Del, Esc, arrows) |
 | `show-hidden-context-menu.spec.ts` | Ported | toggle_hidden_shows_dotfiles_in_every_pane; View menu Show hidden files |
 | `sidebar-recent.spec.ts` | Ported | Recent folders by frecency in sidebar |
 | `single-tab-window-controls.spec.ts` | Ported | Minimise, maximise and close draw in-app on Linux and Windows under any decoration mode (`ui/window_chrome.rs`, `window_controls_draw_under_server_decorations`, headless-verified; pixel check pending); the single tab shows beside them. Show Window Controls off hides the row for one tab and keeps it, without controls, for two tabs or a split tab (`domain::titlebar`, `tests/ui_chrome.rs` `the_title_row_shows_only_when_the_strip_has_something_to_show`, 2026-12-07) |

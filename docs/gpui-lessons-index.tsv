@@ -57,7 +57,7 @@ L:1239-list-column-flow	lesson	List column flow (#1239, phase 2)	Vertical column
 L:1240-folder-peek-list	lesson	List cards (#1240, folder peek phase 3)	Peek cards in List; stable header node, each-block identity	peek,card,focus lost,rename blur	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1241-folder-peek-tiles	lesson	Tiles panels (#1241, folder peek phase 4)	Tiles peek panels; row-group virtual items	peek,tiles,panel,virtualization	RULE	HONOURED-TESTED	-	folder-peek
 L:1242-folder-peek-spring-load	lesson	Spring-loaded peeks (#1242, folder peek phase 5)	Drag hover opens temporary peek, separate from expanded	drag hover,spring load,peek,watch eviction	RULE	FEATURE-NOT-PORTED	-	folder-peek
-L:1244-preview-plain-text-colour	lesson	Plain text must not guess a syntax language (#1244)	highlight.js auto-detect colored licenses/logs	preview,license,wrong colours,syntax guess	RULE	HONOURED-UNTESTED	-	preview
+L:1244-preview-plain-text-colour	lesson	Plain text must not guess a syntax language (#1244)	highlight.js auto-detect colored licenses/logs	preview,license,wrong colours,syntax guess	RULE	HONOURED-TESTED	-	preview
 L:1245-preview-font-size	lesson	Markdown descendants must follow the preview font setting (#1245)	Hardcoded px in CSS for markdown code/tables	preview font,markdown,code size,tables	N/A-WEBVIEW	-	-	preview
 L:1246-selectable-icon-packs	lesson	Selectable file icon packs	SVG icon cutout dark on dark; screenshot scale	icon,TS badge,dark tile,pixel assertion	N/A-WEBVIEW	-	-	themes-zoom
 L:1254-native-git-watch-readiness	lesson	1254 — Native Git-watch readiness uses acknowledgement identity	E2E path key normalisation on Windows	windows,flaky,git watch,lease	N/A-INFRA	-	-	git-status
@@ -210,7 +210,7 @@ L:1884-ai-generated-column	lesson	`readTextFile`'s limit refuses, it does not tr
 L:1891-islands-tab-accent	lesson	#1891 — No accent on the selected tab (Floating Islands)	layout CSS reset border removed accent	tab,accent,missing,border	N/A-WEBVIEW	-	-	tabs-panes
 L:1892-report-dialog-small-window	lesson	#1892 — Report Issue dialog overflowed small or zoomed windows	viewport units scaled by CSS zoom	dialog,overflow,zoom,small window	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1893-trash-in-sidebar-recent	lesson	#1893 — Recycle Bin listed under sidebar Recent	trash path in frecency leaked into Recent list	recent,recycle bin,duplicate,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-L:1894-windows-google-drive-sidebar	lesson	#1894: Google Drive missing from the Windows sidebar	platform-unscoped provider filter hid Windows drive	google drive,sidebar,windows,missing	RULE	FEATURE-NOT-PORTED	-	gdrive
+L:1894-windows-google-drive-sidebar	lesson	#1894: Google Drive missing from the Windows sidebar	platform-unscoped provider filter hid Windows drive	google drive,sidebar,windows,missing	RULE	HONOURED-TESTED	-	gdrive
 L:1903-windows-backdrop-inactive	lesson	#1903: Windows Acrylic/Mica went solid when the window lost focus	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
 L:1919-recycle-bin-label	lesson	#1919 — "Trash" shown on Windows instead of "Recycle Bin"	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 L:1920-thematic-scrollbars	lesson	#1920 — Thematic scrollbars	theme tokens drive ::-webkit-scrollbar; scrollbar-width disables it	scrollbar,theme,unthemed,thin	N/A-WEBVIEW	-	-	themes-zoom
@@ -314,7 +314,7 @@ L:722-clipboard-image-progress	lesson	Clipboard-image paste must own its progres
 L:728-pdf-centered-zoom	lesson	#728: PDF zoom coordinates belong to the measured viewport	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	FEATURE-NOT-PORTED	-	preview
 L:729-pdf-pan-and-link-ownership	lesson	#729: PDF pointer capture must preserve link intent	Suppress link click after drag	pdf link,pan,click	RULE	FEATURE-NOT-PORTED	-	preview
 L:730-pdf-worker-resource-lifetime	lesson	#730: Own the PDF worker and await library cleanup	PDF.js worker lifecycle	pdf worker,terminate,leak	N/A-WEBVIEW	-	-	preview
-L:731-google-drive-sidebar	lesson	#731: Google Drive sidebar presentation	Filter googledrive provider from cloud section	google drive,sidebar shortcut	RULE	FEATURE-NOT-PORTED	-	gdrive
+L:731-google-drive-sidebar	lesson	#731: Google Drive sidebar presentation	Filter googledrive provider from cloud section	google drive,sidebar shortcut	RULE	HONOURED-TESTED	-	gdrive
 L:732-linux-terminal-paste-webkit-permission	lesson	732 — Linux terminal paste denied by WebKit's Clipboard API	Read clipboard via xclip/wl-paste	terminal paste,NotAllowedError	N/A-WEBVIEW	-	-	terminal
 L:735-trash-preparation-admission	lesson	Trash admission must reserve its prepared effects	Claim trashinfo/payload names in admission	trash,admission,concurrent copy	SHARED-BACKEND	SHARED	-	trash
 L:736-durable-move-retirement	lesson	#736: Move retirement owns the inverse and both artifact roots	Retire move records after checkpoints	move retirement,undo,partial tree	SHARED-BACKEND	SHARED	-	undo-redo
@@ -429,7 +429,7 @@ A:015	archive	2026-07-05 fix/terminal-smoke-flake: PTY tests need readiness gate
 A:016	archive	2026-07-05 fix/macos-boot-glob: platform-foreign glob patterns crash Tauri at boot	Windows glob scope patterns fatal at macOS boot	macos,boot crash,glob,asset scope	N/A-WEBVIEW	-	-	macos
 A:017	archive	fix/sidebar-ux-polish (#101): Sidebar toggle, activity bar removal, X button styling	Sidebar toggle checks state; activity bar removal	toggle,sidebar,alt+m b,activity bar	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 A:018	archive	fix/git-scm-behavioral-fixes (#102): SCM badges, commit, diff toggle, race guard	SCM ops must refresh badge store too; no implicit empty-Enter amend	scm,badges stale,commit,amend,enter	RULE	HONOURED-TESTED	-	scm
-A:019	archive	feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions	SCM tree view depth guides, folder batch actions	scm,tree view,depth guides,folder stage	RULE	FEATURE-NOT-PORTED	-	scm
+A:019	archive	feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions	SCM tree view depth guides, folder batch actions	scm,tree view,depth guides,folder stage	RULE	HONOURED-UNTESTED	-	scm
 A:020	archive	feat/git-scm-own-panel (#96): SCM as independent panel instead of sidebar tab	SCM as independent panel not sidebar tab	scm,panel,activity bar,layout	N/A-WEBVIEW	-	-	scm
 A:021	archive	fix/zoom-drag-drop-marquee-broken (#88): Zoom breaks drag-drop hit detection, column resize, and marquee	CSS zoom coordinate spaces differ in WebKitGTK	zoom,drag drop,marquee,hit test	N/A-WEBVIEW	-	-	themes-zoom
 A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh	Diff view must not flash Loading on refresh	diff,blinking,loading,refresh	RULE	FEATURE-NOT-PORTED	-	scm
@@ -446,7 +446,7 @@ A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings
 A:033	archive	fix/rename-layout-shift (#86): Inline rename input shifts layout	Inline rename input must not shift row height	rename,layout shift,input	N/A-WEBVIEW	-	-	file-list-views
 A:034	archive	fix/recent-folders-stale-entries (#85): Reactive pruning of recent folders	Prune recent folders after file mutations	recent,stale,deleted folder,frecency	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:035	archive	refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands	Separate focus-files vs focus-SCM view chords	alt+m g,alt+m b,sidebar,scm focus	RULE	HONOURED-UNTESTED	-	keybindings
-A:036	archive	feat/scm-tree-view-group-files-by-folder (#76): Snippet-based recursion	SCM tree collapse state Set keyed by path	scm,tree,collapse,recursion	RULE	FEATURE-NOT-PORTED	-	scm
+A:036	archive	feat/scm-tree-view-group-files-by-folder (#76): Snippet-based recursion	SCM tree collapse state Set keyed by path	scm,tree,collapse,recursion	RULE	HONOURED-TESTED	-	scm
 A:037	archive	feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust	git_add_to_gitignore idempotent append	gitignore,ignore button,duplicate	RULE	FEATURE-NOT-PORTED	-	scm
 A:038	archive	feat/scm-commit-button-enabled-with-empty-message (#79): Affordance follow-up	Show amend affordance live in placeholder	amend,placeholder,commit,affordance	RULE	HONOURED-UNTESTED	-	scm
 A:039	archive	feat/scm-ctrl-enter-on-empty-message-does-amend-commit (and #79): Implicit amend-no-edit	Empty message with staged files amends (Ctrl+Enter)	amend,ctrl+enter,empty message,commit	RULE	HONOURED-TESTED	-	scm
@@ -660,7 +660,7 @@ C:c9248d576	commit	fix: quote PowerShell terminal paths verbatim (#1597) (#1912)
 C:57b78535b	commit	fix: label every media-thumbnail extension as media (#1597) (#1908)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
 C:1ece445ec	commit	fix: restore the selected tab's accent in Floating Islands (#1891) (#1898)	layout CSS reset border removed accent	tab,accent,missing,border	N/A-WEBVIEW	-	-	tabs-panes
 C:8132bf635	commit	fix: report issue dialog fits small and zoomed windows (#1892) (#1897)	viewport units scaled by CSS zoom	dialog,overflow,zoom,small window	N/A-WEBVIEW	-	-	reports-diagnostics
-C:3a4b60f62	commit	fix: keep Google Drive for desktop in the Windows sidebar (#1894) (#1896)	platform-unscoped provider filter hid Windows drive	google drive,sidebar,windows,missing	RULE	FEATURE-NOT-PORTED	-	gdrive
+C:3a4b60f62	commit	fix: keep Google Drive for desktop in the Windows sidebar (#1894) (#1896)	platform-unscoped provider filter hid Windows drive	google drive,sidebar,windows,missing	RULE	HONOURED-TESTED	-	gdrive
 C:c81fa0a82	commit	fix: keep the Recycle Bin out of sidebar Recent (#1893) (#1895)	trash path in frecency leaked into Recent list	recent,recycle bin,duplicate,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:bd6b75b78	commit	fix: Hairline Ledger chrome in its monospace; a rule between sidebar and pane (#1879) (#1880)	Ledger layout theme font and sidebar rule CSS	theme,font,separator	N/A-WEBVIEW	-	-	themes-zoom
 C:696c8badd	commit	fix: overlays opened inside the window cover the title bar (#1859) (#1861)	z-index stacking context confines overlays	overlay,title bar,clicks through,z-index	N/A-WEBVIEW	-	-	window-chrome
@@ -811,7 +811,7 @@ C:70f5c0b81	commit	fix: show immediate progress while pasting clipboard images (
 C:563bcad25	commit	fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959)	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
 C:7d079a119	commit	fix: downvote dismissed Recent locations without erasing history (#754) (#956)	Dismiss flag on frecency entry; re-access clears	recent, dismiss, frecency, sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:19d77d85e	commit	fix: record and execute complete custom shortcut chords (#759) (#955)	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
-C:d9a05427a	commit	fix: omit Google Drive sidebar shortcut without changing mount navigation (#952)	omit Google Drive sidebar shortcut without breaking mount nav	google drive,sidebar,mount	RULE	FEATURE-NOT-PORTED	-	gdrive
+C:d9a05427a	commit	fix: omit Google Drive sidebar shortcut without changing mount navigation (#952)	omit Google Drive sidebar shortcut without breaking mount nav	google drive,sidebar,mount	RULE	HONOURED-TESTED	-	gdrive
 C:e72dcecb7	commit	fix: replace HTML shields with web-document icons (#950)	HTML preview icon swap from shields to document icons	icon,html,focus	N/A-WEBVIEW	-	-	preview
 C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
 C:78f11845c	commit	fix: use current atomic update API for latest stable Clippy (#949) (#951)	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other

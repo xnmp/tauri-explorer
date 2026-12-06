@@ -58,12 +58,12 @@ describe("sidebarCloudDrives", () => {
   const fixed = { name: "C:", path: "C:\\", kind: "fixed" };
 
   it("keeps the Google Drive for desktop letter in the Windows sidebar (#1894)", () => {
-    expect(sidebarCloudDrives([fixed, windowsGoogle, wsl], true)).toEqual([windowsGoogle, wsl]);
+    expect(sidebarCloudDrives([fixed, windowsGoogle, wsl])).toEqual([windowsGoogle, wsl]);
   });
 
-  it("still omits the Linux Google Drive shortcut (#731)", () => {
+  it("shows the Linux GVfs and rclone Google Drive mounts (#2056)", () => {
     const gvfs = { name: "Google Drive", path: "/run/user/1000/gvfs/google-drive:host=gmail.com,user=a", kind: "cloud", provider: "googledrive" };
     const rclone = { name: "Remote", path: "/home/user/remote", kind: "cloud" };
-    expect(sidebarCloudDrives([gvfs, rclone], false)).toEqual([rclone]);
+    expect(sidebarCloudDrives([gvfs, rclone])).toEqual([gvfs, rclone]);
   });
 });

@@ -32,6 +32,7 @@ use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 
 mod diff;
+mod fit;
 
 /// Key context while the fullscreen preview has focus.
 pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
@@ -120,9 +121,9 @@ pub struct PreviewView {
     load_task: Option<Task<()>>,
     /// A rendition fetched after the load: fullscreen skipped it, then left.
     rendition_task: Option<Task<()>>,
-    /// The fullscreen picture area at exit: once the dock has measured a
-    /// different one, a skipped rendition is fetched for it.
-    rendition_after: Option<Size<Pixels>>,
+    /// Fullscreen ended while its picture had no rendition: the dock wants
+    /// one once no load is running.
+    rendition_wanted: bool,
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
@@ -133,8 +134,9 @@ pub struct PreviewView {
     folder_scroll: UniformListScrollHandle,
     /// Size while the edge is being dragged; persisted on release.
     draft: Option<f32>,
-    /// Measured box the picture is fitted into.
-    image_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
+    /// The docked picture area as last laid out: renditions are sized for
+    /// it. Fullscreen leaves it alone, so leaving fullscreen finds it.
+    docked_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
     /// The picture area's centre, for cursor-anchored wheel zoom.
     image_center: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
     /// Fullscreen zoom and pan, in unscaled pixels (#219, #236).
@@ -172,7 +174,7 @@ impl PreviewView {
             state: PreviewState::default(),
             load_task: None,
             rendition_task: None,
-            rendition_after: None,
+            rendition_wanted: false,
             generation: 0,
             csv_table: None,
             fullscreen: false,
@@ -180,7 +182,7 @@ impl PreviewView {
             text_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
             draft: None,
-            image_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
+            docked_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
             image_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             image_center: std::rc::Rc::new(std::cell::Cell::new(Point::default())),
             zoom: ZoomView::default(),
@@ -288,9 +290,9 @@ impl PreviewView {
         let job = cx
             .background_executor()
             .spawn(async move { model::load(&subject) });
-        // The rendition edge for the surface the picture was last fitted
-        // into (the default bucket before any was laid out).
-        let area = self.image_area.get();
+        // The rendition edge for the dock's picture area (the default
+        // bucket before it was laid out).
+        let area = self.docked_area.get();
         let max_edge = preview::rendition_max_edge(
             f32::from(area.width),
             f32::from(area.height),
@@ -300,7 +302,7 @@ impl PreviewView {
         // would only delay it. Leaving fullscreen fetches one.
         let fullscreen = self.fullscreen;
         self.rendition_task = None;
-        self.rendition_after = None;
+        self.rendition_wanted = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut content = job.await;
             if let PreviewContent::Image {
@@ -345,22 +347,20 @@ impl PreviewView {
             self.focus.focus(window, cx);
         } else {
             cx.emit(PreviewEvent::ExitedFullscreen);
-            // Fetched once the dock has measured its picture area (render).
-            self.rendition_after = Some(self.image_area.get());
+            self.rendition_wanted = true;
+            self.fetch_missing_rendition(cx);
         }
         cx.notify();
     }
 
     /// Fetches the docked picture's rendition when its load ran fullscreen
-    /// and so skipped one. It lands only on that image, still shown.
+    /// and so skipped one: on leaving fullscreen, or once a load still
+    /// running then lands. It lands only on that image, still shown.
     fn fetch_missing_rendition(&mut self, cx: &mut Context<Self>) {
-        if self.fullscreen || self.state.is_loading() {
+        if !self.rendition_wanted || self.fullscreen || self.state.is_loading() {
             return;
         }
-        match self.rendition_after {
-            Some(at_exit) if at_exit != self.image_area.get() => self.rendition_after = None,
-            _ => return,
-        }
+        self.rendition_wanted = false;
         let PreviewContent::Image {
             path,
             pixels,
@@ -369,7 +369,7 @@ impl PreviewView {
         else {
             return;
         };
-        let area = self.image_area.get();
+        let area = self.docked_area.get();
         let max_edge = preview::rendition_max_edge(
             f32::from(area.width),
             f32::from(area.height),
@@ -808,35 +808,93 @@ impl PreviewView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The picture gets an explicit size fitted to the measured area:
-        // an auto-sized `img` takes the image's natural size, and GPUI gives
-        // it the image's aspect ratio, which beats a percentage height, so
-        // a wide image overflowed a short bottom dock.
-        let area = self.image_area.get();
-        let area = (f32::from(area.width), f32::from(area.height));
-        let (w, h) = match pixels {
-            Some((pw, ph)) => {
-                // Natural size is in device-independent pixels at 100% zoom.
-                let scale = tk.scale;
-                preview::fit_image((pw as f32 * scale, ph as f32 * scale), area)
-            }
-            None => area,
-        };
         // Fullscreen zooms about the area's centre and pans (#236).
         let view = if self.fullscreen {
             self.zoom
         } else {
             ZoomView::default()
         };
-        let (w, h) = (w * view.zoom, h * view.zoom);
-        let (pan_x, pan_y) = (view.pan_x * tk.scale, view.pan_y * tk.scale);
-        let measured = self.image_area.clone();
+        let docked_area = self.docked_area.clone();
         let measured_scale = self.image_scale.clone();
         let measured_center = self.image_center.clone();
         // `.preview-image-container`: 20px padding docked, none fullscreen.
         let fullscreen = self.fullscreen;
         let inset = if fullscreen { px(0.) } else { tk.px(20.) };
         let scale = tk.scale;
+        // Natural size is in device-independent pixels at 100% zoom.
+        let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
+        let picture = img(wire::native(path))
+            .object_fit(ObjectFit::Contain)
+            .id("preview-image")
+            .test_support()
+            // `.preview-image`: `--radius-sm` and `--shadow-card` docked,
+            // square fullscreen.
+            .when(!fullscreen, |d| {
+                d.rounded(tk.px(crate::ui::settings::RADIUS_SM))
+                    .shadow(vec![
+                        BoxShadow {
+                            color: hsla(0., 0., 0., 0.06),
+                            offset: point(px(0.), tk.px(1.)),
+                            blur_radius: tk.px(3.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        },
+                        BoxShadow {
+                            color: hsla(0., 0., 0., 0.04),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: tk.px(1.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        },
+                    ])
+            })
+            .when(view.is_zoomed(), |d| d.cursor_grab())
+            .when(!view.is_zoomed(), |d| d.cursor_pointer())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, _| {
+                    if this.fullscreen && this.zoom.is_zoomed() {
+                        this.drag = Some((e.position, false));
+                    }
+                }),
+            )
+            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                // A drag's release, or a click while zoomed, does not
+                // toggle. One click toggles; the second of a double click
+                // must not undo it.
+                if std::mem::take(&mut this.drag_ended)
+                    || (this.fullscreen && this.zoom.is_zoomed())
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if e.click_count() == 1 {
+                    cx.stop_propagation();
+                    let on = !this.fullscreen;
+                    this.set_fullscreen(on, w, cx);
+                }
+            }));
+        // The picture is sized from the area this frame lays out, never a
+        // previous frame's (`fit.rs`): it hugs the visible picture, so only
+        // the picture takes the click (#1078).
+        let picture = fit::fit_to_bounds(move |area, window, _| {
+            measured_scale.set(window.scale_factor());
+            measured_center.set(area.center());
+            if !fullscreen {
+                docked_area.set(area.size);
+            }
+            let place = image_zoom::placement(
+                natural,
+                (f32::from(area.size.width), f32::from(area.size.height)),
+                view,
+                scale,
+            );
+            let origin = area.origin + point(px(place.x), px(place.y));
+            let picture = picture.w(px(place.width)).h(px(place.height));
+            (origin, picture.into_any_element())
+        })
+        .absolute()
+        .size_full();
         div()
             .relative()
             .flex_1()
@@ -845,15 +903,13 @@ impl PreviewView {
             .child(
                 div()
                     .id("preview-image-area")
+                    .test_support()
                     .absolute()
                     .top(inset)
                     .left(inset)
                     .right(inset)
                     .bottom(inset)
                     .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                         // Ctrl+wheel zooms at the cursor (fullscreen only).
                         if !this.fullscreen || !e.modifiers.control {
@@ -898,79 +954,7 @@ impl PreviewView {
                             }
                         }),
                     )
-                    .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                measured_scale.set(window.scale_factor());
-                                measured_center.set(bounds.center());
-                                if measured.replace(bounds.size) != bounds.size {
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .child(
-                        img(wire::native(path))
-                            .object_fit(ObjectFit::Contain)
-                            .id("preview-image")
-                            .test_support()
-                            .w(px(w))
-                            .h(px(h))
-                            .flex_none()
-                            .relative()
-                            .left(px(pan_x))
-                            .top(px(pan_y))
-                            // `.preview-image`: `--radius-sm` and
-                            // `--shadow-card` docked, square fullscreen.
-                            .when(!fullscreen, |d| {
-                                d.rounded(tk.px(crate::ui::settings::RADIUS_SM))
-                                    .shadow(vec![
-                                        BoxShadow {
-                                            color: hsla(0., 0., 0., 0.06),
-                                            offset: point(px(0.), tk.px(1.)),
-                                            blur_radius: tk.px(3.),
-                                            spread_radius: px(0.),
-                                            inset: false,
-                                        },
-                                        BoxShadow {
-                                            color: hsla(0., 0., 0., 0.04),
-                                            offset: point(px(0.), px(0.)),
-                                            blur_radius: tk.px(1.),
-                                            spread_radius: px(0.),
-                                            inset: false,
-                                        },
-                                    ])
-                            })
-                            .when(view.is_zoomed(), |d| d.cursor_grab())
-                            .when(!view.is_zoomed(), |d| d.cursor_pointer())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, e: &MouseDownEvent, _, _| {
-                                    if this.fullscreen && this.zoom.is_zoomed() {
-                                        this.drag = Some((e.position, false));
-                                    }
-                                }),
-                            )
-                            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                                // A drag's release, or a click while zoomed,
-                                // does not toggle. One click toggles; the
-                                // second of a double click must not undo it.
-                                if std::mem::take(&mut this.drag_ended)
-                                    || (this.fullscreen && this.zoom.is_zoomed())
-                                {
-                                    cx.stop_propagation();
-                                    return;
-                                }
-                                if e.click_count() == 1 {
-                                    cx.stop_propagation();
-                                    let on = !this.fullscreen;
-                                    this.set_fullscreen(on, w, cx);
-                                }
-                            })),
-                    ),
+                    .child(picture),
             )
             .when(fullscreen, |d| {
                 // `.fs-zoom-indicator`: a pill 16px above the bottom edge.
@@ -1155,7 +1139,9 @@ impl PreviewView {
         let settings = AppState::get(cx).settings.clone();
         let position = dock_position(&settings, window);
         let vertical = position.is_vertical() && !self.fullscreen;
-        let show_info = settings.show_preview_info && self.subject().is_some();
+        // Fullscreen hides the header and info rows so the content fills
+        // the window (`.preview-pane.fullscreen .preview-header`).
+        let show_info = settings.show_preview_info && self.subject().is_some() && !self.fullscreen;
         let header = show_info
             .then(|| self.render_header(!vertical, &tk))
             .flatten();
@@ -1171,7 +1157,19 @@ impl PreviewView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(tk.c(|t| t.card.over(t.background)))
+            .map(|d| {
+                if self.fullscreen {
+                    // `.preview-pane.fullscreen`: an opaque
+                    // `--background-solid` backdrop over the whole window,
+                    // translucent window or not (#391).
+                    d.bg(tk.c(|t| {
+                        let crate::domain::theme::Rgba(r, g, b, _) = t.background;
+                        crate::domain::theme::Rgba(r, g, b, 255)
+                    }))
+                } else {
+                    d.bg(tk.c(|t| t.card.over(t.background)))
+                }
+            })
             .on_key_down(cx.listener(Self::key_down));
         let root = if vertical {
             // A wide, short dock: name, badge and metadata share one row so

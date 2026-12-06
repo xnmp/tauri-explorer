@@ -1935,6 +1935,7 @@ impl Render for WorkspaceView {
                 deferred(
                     div()
                         .id("preview-overlay")
+                        .test_support()
                         .absolute()
                         .inset_0()
                         .occlude()

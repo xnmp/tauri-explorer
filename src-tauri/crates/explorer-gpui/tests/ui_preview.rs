@@ -867,7 +867,8 @@ fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppCon
 
     keys(cx, &fx, "right");
     assert_eq!(selected_name(cx, &fx), ["pic2.png"]);
-    assert!(labelled(cx, &fx, "Pixels: 4 \u{d7} 5"));
+    // The info rows are hidden fullscreen; the preview shows pic2's.
+    assert!(info(cx, &fx).contains(&("Pixels".into(), "4 \u{d7} 5".into())));
     keys(cx, &fx, "right");
     assert_eq!(
         selected_name(cx, &fx),
@@ -997,6 +998,190 @@ fn a_fullscreen_image_zooms_and_pans(cx: &mut TestAppContext) {
     with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
     settle(cx, &fx);
     assert_eq!(bounds(cx, &fx, "preview-image"), fit);
+}
+
+/// A 2000×1500 (4:3) picture, larger than the docked pane's rendition
+/// bucket, so the dock draws a rendition and fullscreen the original.
+fn landscape(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    let path = fx.root.join("landscape.png");
+    image::RgbImage::from_pixel(2000, 1500, image::Rgb([30, 120, 200]))
+        .save(&path)
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+    show_preview(cx, fx);
+    select(cx, fx, "la");
+    assert_eq!(selected_name(cx, fx), ["landscape.png"]);
+    s(&path)
+}
+
+/// Clicks `id` and returns `of`'s bounds in the frame that click drew,
+/// before the harness draws any other: the real window draws no other
+/// until something else changes.
+fn click_then_bounds(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: &'static str,
+    of: &'static str,
+) -> Bounds<gpui_kit::Pixels> {
+    with_window(cx, fx, |w, cx| {
+        w.click(id, cx);
+        w.find(of).bounds()
+    })
+}
+
+/// The window the fixture opens.
+const WINDOW: (f32, f32) = (1200., 800.);
+
+/// `.preview-pane.fullscreen` covers the window from every dock (#592);
+/// its header and info rows are hidden so the picture fills it
+/// (`PreviewPane.svelte`), while the dock slot and the panes keep their
+/// boxes (`fullscreen-preview-pane-width`). Leaving puts the dock back.
+/// The frame each click draws is checked, not one forced afterwards: the
+/// real window draws no other until something else changes.
+#[gpui_kit::test]
+fn fullscreen_covers_the_window_without_the_pane_chrome(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    let window = size(px(WINDOW.0), px(WINDOW.1));
+    for dock in [
+        CommandId::PreviewPanePositionRight,
+        CommandId::PreviewPanePositionBottom,
+        CommandId::PreviewPanePositionTop,
+    ] {
+        run(cx, &fx, dock);
+        assert!(shown(cx, &fx, "preview-info"), "{dock:?}: the info rows");
+        assert!(shown(cx, &fx, "preview-filename"), "{dock:?}: the header");
+        let docked = bounds(cx, &fx, "preview-pane");
+        let slot = bounds(cx, &fx, "preview-dock");
+        let panes = bounds(cx, &fx, "pane-column");
+
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        for id in ["preview-overlay", "preview-pane"] {
+            let b = bounds(cx, &fx, id);
+            assert_eq!(
+                (b.origin, b.size),
+                (Point::default(), window),
+                "{dock:?}: {id}"
+            );
+        }
+        assert!(!shown(cx, &fx, "preview-info"), "{dock:?}: no info rows");
+        assert!(!shown(cx, &fx, "preview-filename"), "{dock:?}: no header");
+        assert!(
+            !texts(cx, &fx).iter().any(|t| t == "2000 \u{d7} 1500"),
+            "{dock:?}: no pixel size over the picture"
+        );
+        assert_eq!(bounds(cx, &fx, "preview-dock"), slot, "{dock:?}: slot");
+        assert_eq!(bounds(cx, &fx, "pane-column"), panes, "{dock:?}: panes");
+
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        assert_eq!(bounds(cx, &fx, "preview-pane"), docked, "{dock:?}: back");
+        assert!(
+            shown(cx, &fx, "preview-info"),
+            "{dock:?}: docked again, the info rows"
+        );
+    }
+}
+
+/// Only the picture enters fullscreen (#1078): its box hugs the visible
+/// picture, so a click on the area around it does nothing.
+#[gpui_kit::test]
+fn only_the_picture_enters_fullscreen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    let area = bounds(cx, &fx, "preview-image-area");
+    let picture = bounds(cx, &fx, "preview-image");
+    // A landscape picture in the tall right dock: space above it.
+    assert!(
+        picture.origin.y - area.origin.y > px(20.),
+        "{picture:?} in {area:?}"
+    );
+    with_window(cx, &fx, |w, cx| {
+        w.click_at("preview-image-area", point(px(10.), px(10.)), cx)
+    });
+    settle(cx, &fx);
+    assert!(
+        !preview(cx, &fx, |p| p.is_fullscreen()),
+        "around the picture"
+    );
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()), "on the picture");
+}
+
+/// The fullscreen picture is fitted to the window and centred (`max-width`
+/// / `max-height: 100%`, `object-fit: contain`, flex centring) in the
+/// first frame fullscreen draws, at the original's resolution, and the
+/// readout says 100% at fit like the WebView's `fs-zoom-indicator`.
+#[gpui_kit::test]
+fn fullscreen_fits_and_centres_the_picture_in_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let original = landscape(cx, &fx);
+    let docked = bounds(cx, &fx, "preview-image");
+    assert!(docked.size.width < px(WINDOW.0 / 2.), "docked: {docked:?}");
+
+    let first = click_then_bounds(cx, &fx, "preview-image", "preview-image");
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let check = |b: Bounds<gpui_kit::Pixels>, when: &str| {
+        // 4:3 in 1200×800: the height limits it.
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+        assert!((w / h - 4. / 3.).abs() < 0.01, "{when}: keeps 4:3 ({b:?})");
+        assert!(
+            (h - WINDOW.1).abs() < 0.5,
+            "{when}: fills the height ({b:?})"
+        );
+        let c = b.center();
+        assert!(
+            (f32::from(c.x) - WINDOW.0 / 2.).abs() < 0.5
+                && (f32::from(c.y) - WINDOW.1 / 2.).abs() < 0.5,
+            "{when}: centred in the window ({b:?})"
+        );
+    };
+    check(first, "first frame");
+    assert!(texts(cx, &fx).contains(&"100%".to_string()), "fit is 100%");
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        Some(original),
+        "fullscreen draws the original, not the pane's rendition"
+    );
+    settle(cx, &fx);
+    check(bounds(cx, &fx, "preview-image"), "settled");
+}
+
+/// Leaving fullscreen puts the docked picture back exactly as it was,
+/// fitted to the pane, in the first frame: no zoom, pan or fullscreen
+/// size leaks into the dock.
+#[gpui_kit::test]
+fn leaving_fullscreen_restores_the_docked_picture_in_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    let docked = bounds(cx, &fx, "preview-image");
+    let area = bounds(cx, &fx, "preview-image-area");
+    let docked_source = preview(cx, &fx, |p| p.image_source().map(str::to_string));
+
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "=");
+    keys(cx, &fx, "right");
+    assert!(texts(cx, &fx).contains(&"125%".to_string()), "zoomed");
+
+    let first = click_then_bounds(cx, &fx, "preview-fullscreen-exit", "preview-image");
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert_eq!(first, docked, "first docked frame");
+    assert!(
+        first.origin.x >= area.origin.x && first.right() <= area.right(),
+        "inside the pane: {first:?} in {area:?}"
+    );
+    settle(cx, &fx);
+    assert_eq!(bounds(cx, &fx, "preview-image"), docked, "settled");
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        docked_source,
+        "the pane's rendition again"
+    );
 }
 
 fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {

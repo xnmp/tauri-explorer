@@ -139,6 +139,56 @@ pub fn apply_key(view: ZoomView, key: ZoomKey) -> ZoomView {
     }
 }
 
+/// Where the picture sits in its area, from the area's top-left corner,
+/// in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The picture's box in a `area` (width, height) box: fitted inside it
+/// without upscaling (`max-width`/`max-height: 100%`, `object-fit:
+/// contain`), centred, then zoomed about the centre and panned by the
+/// view (`transform: translate(pan) scale(zoom)`). `natural` is the
+/// picture's size at 100% in logical pixels; unknown, it fills the area.
+/// `pan_scale` turns the view's unscaled pan into logical pixels.
+pub fn placement(
+    natural: Option<(f32, f32)>,
+    area: (f32, f32),
+    view: ZoomView,
+    pan_scale: f32,
+) -> Placement {
+    let area = (
+        finite_or_zero(area.0).max(0.0),
+        finite_or_zero(area.1).max(0.0),
+    );
+    let (w, h) = match natural {
+        Some(natural) => crate::domain::preview::fit_image(natural, area),
+        None => area,
+    };
+    let zoom = clamp_zoom(view.zoom);
+    let (width, height) = (w * zoom, h * zoom);
+    let pan = |p: f32| finite_or_zero(p * pan_scale);
+    Placement {
+        x: (area.0 - width) / 2.0 + pan(view.pan_x),
+        y: (area.1 - height) / 2.0 + pan(view.pan_y),
+        width,
+        height,
+    }
+}
+
+/// Sizes and offsets that would place the picture nowhere become 0.
+fn finite_or_zero(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +268,86 @@ mod tests {
         assert!(wheel_zoom(2.0, -1.0) < 2.0);
         assert!(!exceeds_drag_slop(1.0, 1.0));
         assert!(exceeds_drag_slop(2.0, 1.0));
+    }
+
+    #[test]
+    fn the_picture_is_fitted_and_centred_in_its_area() {
+        // A 4000x3000 photo in a 1200x800 window: the height limits it.
+        let fit = placement(Some((4000.0, 3000.0)), (1200.0, 800.0), BASE_VIEW, 1.0);
+        let want_w = 800.0 * 4.0 / 3.0;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(
+            near(fit.width, want_w) && near(fit.height, 800.0),
+            "{fit:?}"
+        );
+        assert!(
+            near(fit.x, (1200.0 - want_w) / 2.0) && near(fit.y, 0.0),
+            "{fit:?}"
+        );
+        // A tall area: the width limits it.
+        let tall = placement(Some((4000.0, 3000.0)), (200.0, 500.0), BASE_VIEW, 1.0);
+        assert_eq!((tall.width, tall.height), (200.0, 150.0));
+        assert_eq!((tall.x, tall.y), (0.0, 175.0));
+        // Small pictures keep their size, centred.
+        let small = placement(Some((40.0, 20.0)), (200.0, 100.0), BASE_VIEW, 1.0);
+        assert_eq!(
+            small,
+            Placement {
+                x: 80.0,
+                y: 40.0,
+                width: 40.0,
+                height: 20.0
+            }
+        );
+        // Unknown size: the area.
+        let unknown = placement(None, (300.0, 200.0), BASE_VIEW, 1.0);
+        assert_eq!(
+            unknown,
+            Placement {
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: 200.0
+            }
+        );
+    }
+
+    #[test]
+    fn zoom_grows_about_the_centre_and_pan_is_scaled() {
+        let area = (1000.0, 800.0);
+        let fit = placement(Some((500.0, 400.0)), area, BASE_VIEW, 1.0);
+        let zoomed = placement(Some((500.0, 400.0)), area, view(2.0, 0.0, 0.0), 1.0);
+        assert_eq!((zoomed.width, zoomed.height), (1000.0, 800.0));
+        let centre = |p: Placement| (p.x + p.width / 2.0, p.y + p.height / 2.0);
+        assert_eq!(centre(zoomed), centre(fit));
+        let panned = placement(Some((500.0, 400.0)), area, view(2.0, 10.0, -5.0), 1.5);
+        assert_eq!((panned.x - zoomed.x, panned.y - zoomed.y), (15.0, -7.5));
+    }
+
+    #[test]
+    fn degenerate_inputs_place_nothing_off_screen() {
+        for area in [(0.0, 0.0), (-5.0, 10.0), (f32::NAN, f32::INFINITY)] {
+            let p = placement(Some((400.0, 300.0)), area, BASE_VIEW, 1.0);
+            assert!(
+                [p.x, p.y, p.width, p.height].iter().all(|v| v.is_finite()),
+                "{area:?}: {p:?}"
+            );
+            assert!(p.width <= area.0.max(0.0) || !area.0.is_finite());
+        }
+        let p = placement(Some((0.0, 300.0)), (100.0, 100.0), BASE_VIEW, 1.0);
+        assert_eq!((p.width, p.height), (0.0, 0.0), "an empty picture");
+        let p = placement(
+            Some((400.0, 300.0)),
+            (100.0, 100.0),
+            view(f32::NAN, f32::NAN, 1e30),
+            f32::INFINITY,
+        );
+        assert!(
+            [p.x, p.y, p.width, p.height].iter().all(|v| v.is_finite()),
+            "{p:?}"
+        );
+        // An enormous picture still fits.
+        let p = placement(Some((1e9, 1e9)), (100.0, 100.0), BASE_VIEW, 1.0);
+        assert_eq!((p.width, p.height), (100.0, 100.0));
     }
 }

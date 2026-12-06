@@ -99,3 +99,39 @@ pub fn gutter_watch(reserved: bool, overflows: impl Fn() -> bool + 'static) -> i
     .absolute()
     .size_0()
 }
+
+/// Which gutters a two-way scroller reserves, from its content and viewport
+/// sizes alone (CSS's scrollbar layout): vertical when the content is taller
+/// than the viewport; horizontal when it is wider than what the vertical
+/// gutter leaves; and a horizontal gutter can in turn make a nearly fitting
+/// column overflow. Computed in one pass from sizes that the gutters do not
+/// change, so the answer cannot oscillate between frames.
+pub fn gutters(content: (f32, f32), viewport: (f32, f32), gutter: f32) -> (bool, bool) {
+    let (cw, ch) = content;
+    let (vw, vh) = viewport;
+    let mut vertical = ch > vh;
+    let horizontal = cw > vw - if vertical { gutter } else { 0.0 };
+    if horizontal && !vertical {
+        vertical = ch > vh - gutter;
+    }
+    (vertical, horizontal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gutters;
+
+    #[test]
+    fn gutters_follow_css_and_settle_in_the_tight_band() {
+        assert_eq!(gutters((100., 100.), (200., 200.), 8.), (false, false));
+        assert_eq!(gutters((100., 300.), (200., 200.), 8.), (true, false));
+        assert_eq!(gutters((300., 100.), (200., 200.), 8.), (false, true));
+        // Within 8px both ways: one gutter brings on the other, once.
+        assert_eq!(gutters((196., 204.), (200., 200.), 8.), (true, true));
+        assert_eq!(gutters((204., 196.), (200., 200.), 8.), (true, true));
+        assert_eq!(gutters((196., 196.), (200., 200.), 8.), (false, false));
+        // The same inputs give the same answer: nothing to oscillate.
+        let once = gutters((199., 201.), (200., 200.), 8.);
+        assert_eq!(gutters((199., 201.), (200., 200.), 8.), once);
+    }
+}

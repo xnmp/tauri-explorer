@@ -2495,6 +2495,20 @@ impl PaneView {
         // The rows' vertical bar sits at the pane's right edge below the
         // header, outside the sideways scroller so it never scrolls away.
         let header_h = self.details_header_h.get();
+        // Both gutters from the grid's size against the measured list area
+        // (which no gutter changes), so they cannot feed back on each other.
+        let area = self.list_bounds.get().size;
+        let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
+            (
+                self.details_width(cx) * tk.scale,
+                count as f32 * DETAILS_ROW * tk.scale + 4.0 * tk.scale,
+            ),
+            (
+                f32::from(area.width),
+                f32::from(area.height - header_h),
+            ),
+            tk.t.scrollbar().gutter * tk.scale,
+        );
         let bars = div()
             .absolute()
             .inset_0()
@@ -2515,24 +2529,11 @@ impl PaneView {
                 "details-hbar",
                 &self.details_hscroll,
                 tk,
-            ))
-            .child({
-                let rows = self.rows_scroll.clone();
-                let reserved = rows.is_scrollable();
-                crate::ui::scrollbar::gutter_watch(reserved, move || rows.is_scrollable())
-            })
-            .child({
-                let h = self.details_hscroll.clone();
-                let reserved = h.max_offset().x > px(0.);
-                crate::ui::scrollbar::gutter_watch(reserved, move || h.max_offset().x > px(0.))
-            });
+            ));
         // The vertical bar's gutter comes out of the sideways scroller's
         // viewport, so rows (however wide the grid) stop short of the bar,
         // which owns the presses there.
-        let gutter = self
-            .rows_scroll
-            .is_scrollable()
-            .then(|| tk.px(tk.t.scrollbar().gutter));
+        let gutter = v_gutter.then(|| tk.px(tk.t.scrollbar().gutter));
         let grid = div()
             .id("details-scroll")
             .test_support()
@@ -2571,10 +2572,7 @@ impl PaneView {
                         .pt(tk.px(4.))
                         // `::-webkit-scrollbar` takes its gutter from the
                         // content: rows stop short of the horizontal bar.
-                        .when(
-                            self.details_hscroll.max_offset().x > px(0.),
-                            |l| l.pb(tk.px(tk.t.scrollbar().gutter)),
-                        ),
+                        .when(h_gutter, |l| l.pb(tk.px(tk.t.scrollbar().gutter))),
                     ),
             )
             .on_drag_move::<ColumnResize>(cx.listener(

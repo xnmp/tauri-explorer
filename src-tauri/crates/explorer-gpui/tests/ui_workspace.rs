@@ -2433,3 +2433,12 @@ fn a_folder_stops_looking_empty_once_the_app_copies_into_it(cx: &mut TestAppCont
         "alpha is no longer ghosted in the root's pane"
     );
 }
+
+/// A list that fits reserves no scrollbar gutter: the rows run to the edge.
+#[gpui_kit::test]
+fn a_list_that_fits_reserves_no_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bar = find_bounds(cx, &fx, "details-vbar");
+    let viewport = find_bounds(cx, &fx, "details-scroll");
+    assert_eq!(viewport.right(), bar.right(), "{viewport:?} / {bar:?}");
+}

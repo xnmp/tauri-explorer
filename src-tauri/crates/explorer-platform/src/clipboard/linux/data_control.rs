@@ -312,4 +312,4 @@ data_control_protocol!(
 
 #[cfg(test)]
 #[path = "../../../test_support/wayland_data_control_compositor.rs"]
-pub(super) mod tests;
+mod tests;

@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { FileEntry } from "$lib/domain/file";
+  import { modifiedStamp, type FileEntry } from "$lib/domain/file";
   import type { TileLayout } from "$lib/domain/tile-layout";
   import { getFileIconColor, isImageFile, isVideoFile, isVideoMediaFile } from "$lib/domain/file-types";
   import EntryNameLabel from "./EntryNameLabel.svelte";
@@ -40,7 +40,7 @@
       {#snippet fallback()}<FileIcon {entry} size="large" />{/snippet}
     </ThumbnailImage>
   {:else if entry.kind === "directory" && layout.showFolderThumbnails}
-    <FolderThumbnail {entry} path={entry.path} modified={entry.modified} size={layout.displaySize} genSize={layout.genSize} quality={layout.quality}>
+    <FolderThumbnail {entry} path={entry.path} modified={modifiedStamp(entry)} size={layout.displaySize} genSize={layout.genSize} quality={layout.quality}>
       <FileIcon {entry} size="large" />
     </FolderThumbnail>
   {:else}

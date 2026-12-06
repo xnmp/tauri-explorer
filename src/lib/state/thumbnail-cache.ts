@@ -29,13 +29,17 @@ function revokeEntry(entry: CachedThumbnail): void {
 
 /**
  * The content version of a file, as the backend's disk cache keys it: its
- * modification time and byte length (#1937). It contains no `:`, so a key's
- * path still parses. A different version means different pixels.
+ * modification time, to the nanosecond, and byte length (#1937, #2046). The
+ * listing's `modified` text has whole seconds, so `modified_nanos` keeps two
+ * writes within one second apart. It contains no `:`, so a key's path still
+ * parses. A different version means different pixels.
  */
-export function thumbnailVersion(entry: { readonly modified: string; readonly size: number }): string {
+export function thumbnailVersion(
+  entry: { readonly modified: string; readonly modified_nanos?: number; readonly size: number },
+): string {
   const time = Date.parse(entry.modified);
   const modified = Number.isNaN(time) ? entry.modified.replaceAll(":", "") : String(time);
-  return `${modified}.${entry.size}`;
+  return entry.modified_nanos ? `${modified}.${entry.modified_nanos}.${entry.size}` : `${modified}.${entry.size}`;
 }
 
 /**

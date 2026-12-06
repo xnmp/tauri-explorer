@@ -324,7 +324,8 @@ jobs:
         run: |
           # The batch worker, Windows restore paths and trash outcomes live in
           # the Tauri-free platform crate (#2024), as do the SCM untracked-trash
-          # and directory-scope contracts (#2042); the rest stay in the app.
+          # and directory-scope contracts (#2042) and the native watcher
+          # observation (#2046); the rest stay in the app.
           contract_status=0
           for package in tauri-explorer explorer-platform; do
             cargo test --manifest-path src-tauri/Cargo.toml -p "$package" --lib -- --list > "$RUNNER_TEMP/windows-rust-contracts-$package.list"
@@ -333,7 +334,7 @@ jobs:
             explorer-platform:files::batch:: explorer-platform:files::windows_paths:: \
             explorer-platform:files::restore_outcome explorer-platform:files::trash_outcome \
             tauri-explorer:files::trash_inventory:: explorer-platform:git::tests::trash_untracked \
-            explorer-platform:git::tests::directory_scope tauri-explorer:files::watch_observation:: \
+            explorer-platform:git::tests::directory_scope explorer-platform:files::watch_observation:: \
             tauri-explorer:git_watch::tests::native_observer; do
             package=${entry%%:*}
             filter=${entry#*:}

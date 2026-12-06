@@ -47,12 +47,20 @@ pub struct DeltaEntry {
     pub kind: EntryKind,
     pub size: u64,
     pub modified: String,
+    /// Nanoseconds past `modified`'s whole second, omitted when 0 (#2046):
+    /// with `size` it versions the entry's content.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub modified_nanos: u32,
     pub is_symlink: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symlink_target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_empty: Option<bool>,
     pub is_git_repo: bool,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Incremental directory update keyed by canonical wire path (ADR 0031).
@@ -286,6 +294,7 @@ impl PaneModel {
             },
             size: row.size(),
             modified: row.formatted_modified(),
+            modified_nanos: row.mtime_subsec_nanos(),
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(str::to_owned),
             is_empty: row.is_empty(),
@@ -329,6 +338,7 @@ fn entries_metadata_equal(a: &DirArena, ai: u32, b: &DirArena, bi: u32) -> bool 
         && ra.is_empty() == rb.is_empty()
         && ra.size() == rb.size()
         && ra.mtime_secs() == rb.mtime_secs()
+        && ra.mtime_subsec_nanos() == rb.mtime_subsec_nanos()
         && ra.symlink_target() == rb.symlink_target()
 }
 
@@ -348,6 +358,7 @@ fn estimate_delta_entry_bytes(entry: &DeltaEntry) -> usize {
     160 + estimate_json_string_bytes(&entry.name)
         + estimate_json_string_bytes(&entry.path)
         + entry.modified.len()
+        + if entry.modified_nanos == 0 { 0 } else { 30 }
         + entry
             .symlink_target
             .as_ref()

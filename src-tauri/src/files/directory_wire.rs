@@ -23,6 +23,7 @@
 //! | 4 × count        | u32 UTF-16 length of each modified time                   |
 //! | 4 × count        | u32 UTF-16 length of each path (only without a prefix)    |
 //! | 4 × count        | u32 UTF-16 length of each symlink target (only if any)    |
+//! | 4 × count        | u32 nanoseconds past each modified second (only if any)   |
 //! | 1 × count        | row flags, see `FLAG_*`                                   |
 //! | header.bytes[i]  | the UTF-8 string columns, in [`Header::bytes`] order      |
 //!
@@ -52,6 +53,10 @@ struct Header<'a, X: Serialize> {
     bytes: [usize; 5],
     #[serde(skip_serializing_if = "Option::is_none")]
     targets: Option<bool>,
+    /// The sub-second modified-time column is present: some row's time is not
+    /// a whole second (#2046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nanos: Option<bool>,
     #[serde(flatten)]
     extra: X,
 }
@@ -118,6 +123,7 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
     let mut modified_units = Vec::with_capacity(4 * count);
     let mut path_units = Vec::with_capacity(if prefix.is_none() { 4 * count } else { 0 });
     let mut target_units = Vec::new();
+    let mut nanos = Vec::new();
     let mut flag_column = Vec::with_capacity(count);
     let mut ascii_names = Vec::new();
     let mut wide_names = Vec::new();
@@ -151,6 +157,7 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
         } else if !target_units.is_empty() {
             target_units.extend_from_slice(&0u32.to_le_bytes());
         }
+        push_nanos(&mut nanos, index, entry.modified_nanos);
         flag_column.push(row_flags);
     }
     let has_targets = !target_units.is_empty();
@@ -167,6 +174,7 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
             targets.len(),
         ],
         targets: has_targets.then_some(true),
+        nanos: (!nanos.is_empty()).then_some(true),
         extra,
     })
     .expect("a listing header always serializes");
@@ -177,6 +185,7 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
         &modified_units,
         &path_units,
         &target_units,
+        &nanos,
         &flag_column,
         &ascii_names,
         &wide_names,
@@ -201,6 +210,17 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
     out
 }
 
+/// Append row `index`'s sub-second modified time. The column starts at the
+/// first row that has one (earlier rows get 0), like the symlink targets.
+fn push_nanos(column: &mut Vec<u8>, index: usize, nanos: u32) {
+    if nanos != 0 && column.is_empty() {
+        column.resize(4 * index, 0);
+    }
+    if nanos != 0 || !column.is_empty() {
+        column.extend_from_slice(&nanos.to_le_bytes());
+    }
+}
+
 /// No extra header fields.
 #[derive(Serialize)]
 pub(crate) struct NoExtra {}
@@ -219,6 +239,7 @@ pub(crate) fn encode_arena_slice<X: Serialize>(
     let mut name_units = Vec::with_capacity(4 * count);
     let mut modified_units = Vec::with_capacity(4 * count);
     let mut target_units = Vec::new();
+    let mut nanos = Vec::new();
     let mut flag_column = Vec::with_capacity(count);
     let mut ascii_names = Vec::with_capacity(count.saturating_mul(20));
     let mut wide_names = Vec::new();
@@ -273,6 +294,7 @@ pub(crate) fn encode_arena_slice<X: Serialize>(
             Some(false) => 1,
             Some(true) => 2,
         };
+        push_nanos(&mut nanos, pos, row.mtime_subsec_nanos());
         flag_column.push(row_flags | (empty_bits << EMPTY_SHIFT));
     }
 
@@ -289,6 +311,7 @@ pub(crate) fn encode_arena_slice<X: Serialize>(
             targets.len(),
         ],
         targets: has_targets.then_some(true),
+        nanos: (!nanos.is_empty()).then_some(true),
         extra,
     })
     .expect("an arena listing header always serializes");
@@ -298,6 +321,7 @@ pub(crate) fn encode_arena_slice<X: Serialize>(
         &name_units,
         &modified_units,
         &target_units,
+        &nanos,
         &flag_column,
         &ascii_names,
         &wide_names,
@@ -345,6 +369,7 @@ mod arena_wire_tests {
             Some(false),
             0,
             Some(1_700_000_000),
+            0,
             None,
         );
         builder.push(
@@ -356,6 +381,7 @@ mod arena_wire_tests {
             None,
             4096,
             Some(1_700_000_123),
+            250_000_000,
             None,
         );
         builder.push(
@@ -367,6 +393,7 @@ mod arena_wire_tests {
             None,
             12,
             Some(1_700_000_456),
+            0,
             Some("/etc/hosts".into()),
         );
         let arena = builder.build();
@@ -386,6 +413,7 @@ mod arena_wire_tests {
                     },
                     size: row.size(),
                     modified: row.formatted_modified(),
+                    modified_nanos: row.mtime_subsec_nanos(),
                     is_symlink: row.is_symlink(),
                     symlink_target: row.symlink_target().map(str::to_owned),
                     is_empty: row.is_empty(),

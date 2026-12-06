@@ -106,6 +106,30 @@ describe("native directory transport", () => {
     expect(decodeDirectoryListingExtra(new Uint8Array([1, 2, 3]))).toBeNull();
   });
 
+  it("carries sub-second modified times only when some row has one (#2046)", () => {
+    const whole = encodeDirectoryListing(listing([file("a"), file("b")]));
+    expect(decodeDirectoryListingExtra(whole)).toEqual({});
+    const timed = listing([file("a"), { ...file("b"), modified_nanos: 600_000_000 }]);
+    const encoded = encodeDirectoryListing(timed, { watch_lease: "L" });
+    expect(encoded.length).toBe(whole.length + 8 + JSON.stringify({ nanos: true }).length - 1
+      + JSON.stringify({ watch_lease: "L" }).length - 1);
+    const decoded = decodeDirectoryListing(encoded);
+    expect(decoded.entries.map((e) => e.modified_nanos)).toEqual([undefined, 600_000_000]);
+    // The column flag is the listing's own, not an extra header field.
+    expect(decoded.extra).toEqual({ watch_lease: "L" });
+    expect(decodeDirectoryListingExtra(encoded)).toEqual({ watch_lease: "L" });
+  });
+
+  it("rejects a sub-second time of a whole second or more", () => {
+    const encoded = encodeDirectoryListing(listing([{ ...file("a"), modified_nanos: 999_999_999 }]));
+    expect(decode(encoded).entries[0].modified_nanos).toBe(999_999_999);
+    const view = new DataView(encoded.buffer);
+    const headerEnd = 8 + view.getUint32(4, true);
+    // One row: f64 size, name units, modified units, then the nanos column.
+    view.setUint32(headerEnd + 16, 1_000_000_000, true);
+    expect(() => decodeDirectoryListing(encoded)).toThrow(INVALID);
+  });
+
   it("rejects malformed input instead of publishing partial entries", () => {
     const good = encodeDirectoryListing(listing([file("a", "/x/a"), { ...file("é", "/y/é"), symlink_target: "t", is_symlink: true }]));
     const { headerEnd, header } = layout(good);

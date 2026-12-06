@@ -245,7 +245,8 @@ mod clipboard_coordinator_x11_tests {
         // The process-wide worker selects this backend and completes a job
         // whose IPC reply was dropped (renderer cancellation).
         let (reply, received) = tokio::sync::oneshot::channel();
-        crate::clipboard::clipboard_queue()
+        crate::clipboard::FileClipboard::process()
+            .queue
             .send(crate::clipboard::FileClipboardJob::Publish {
                 entries: vec![entry("/tmp/survives.txt")],
                 operation: "copy".into(),

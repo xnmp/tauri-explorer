@@ -11,7 +11,7 @@ const seed = { ts: now, currentPath: "/root", entries: [entry], sortBy: "name", 
 
 describe("external directory seeds", () => {
   it("copies valid entries and retains presentation plus symlink/Git decorations", () => {
-    const decorated = { ...entry, is_symlink: true, symlink_target: "/elsewhere", is_git_repo: false, is_empty: false };
+    const decorated = { ...entry, modified_nanos: 600_000_000, is_symlink: true, symlink_target: "/elsewhere", is_git_repo: false, is_empty: false };
     const result = normalizeDirectorySeed({ ...seed, entries: [decorated] }, "/root", now)!;
     expect(result.entries).toEqual([decorated]);
     expect(result.viewMode).toBe("details");
@@ -25,6 +25,9 @@ describe("external directory seeds", () => {
     { ...seed, entries: [{ ...entry, path: "/other/file.txt" }] },
     { ...seed, entries: [{ ...entry, size: NaN }] },
     { ...seed, entries: [{ ...entry, is_symlink: "yes" }] },
+    { ...seed, entries: [{ ...entry, modified_nanos: 1e9 }] },
+    { ...seed, entries: [{ ...entry, modified_nanos: -1 }] },
+    { ...seed, entries: [{ ...entry, modified_nanos: "5" }] },
     { ...seed, sortBy: { toString: () => "name" } },
     { ...seed, entries: new Array(DIRECTORY_SEED_MAX_ENTRIES + 1) },
   ])("rejects an invalid optional listing", (raw) => {

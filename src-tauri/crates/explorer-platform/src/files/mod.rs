@@ -57,6 +57,7 @@ pub mod mutation;
 pub mod native_directory;
 pub mod object_id;
 pub mod open_with;
+pub mod pdf_preview;
 pub mod permanent_delete;
 // Selections are admitted on Linux; other Unix platforms prepare one native
 // permanent deletion through the same observation and budget.
@@ -68,6 +69,8 @@ pub mod recovery;
 pub mod replacement;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;
+pub mod search_observation;
+pub mod search_watch;
 pub mod trash;
 pub mod trash_artifact;
 pub mod trash_inventory;
@@ -81,6 +84,8 @@ pub mod trash_origins;
 pub mod trash_outcome;
 #[cfg(unix)]
 pub mod tree_removal;
+pub mod video_info;
+pub mod watch_observation;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]
@@ -121,6 +126,11 @@ pub struct FileEntry {
     pub kind: FileKind,
     pub size: u64,
     pub modified: String, // ISO 8601
+    /// Nanoseconds past `modified`'s whole second, omitted when 0 (#2046).
+    /// With `size` it versions the entry's content (thumbnail keys), so two
+    /// writes within one second still differ.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub modified_nanos: u32,
     #[serde(default)]
     pub is_symlink: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +142,10 @@ pub struct FileEntry {
     /// callers/fixtures that omit the field compatible.
     #[serde(default)]
     pub is_git_repo: bool,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,15 +215,12 @@ pub fn metadata_to_entry_with_git_repo_probe(
         effective.len()
     };
 
-    let modified = effective
-        .modified()
-        .ok()
-        .map(|t| {
-            DateTime::<Local>::from(t)
-                .format("%Y-%m-%dT%H:%M:%S")
-                .to_string()
-        })
+    let modified_at = effective.modified().ok().map(DateTime::<Local>::from);
+    let modified = modified_at
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string())
         .unwrap_or_default();
+    // Past the floored second, as `explorer_core`'s listings store it.
+    let modified_nanos = modified_at.map_or(0, |t| t.timestamp_subsec_nanos().min(999_999_999));
 
     let symlink_target = if is_symlink {
         fs::read_link(path)
@@ -225,6 +236,7 @@ pub fn metadata_to_entry_with_git_repo_probe(
         kind,
         size,
         modified,
+        modified_nanos,
         is_symlink,
         symlink_target,
         is_empty: None,
@@ -288,5 +300,40 @@ impl MountTable {
             crate::wire_path::lossy(&crate::wire_path::encode(&mount.filesystem)).into_owned(),
             mount.mount_point.clone(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// A single-entry result (create/rename/copy) versions a same-second
+    /// rewrite like a listing row does (#2046), and serializes the sub-second
+    /// part only when there is one.
+    #[test]
+    fn an_entry_carries_its_sub_second_modified_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        fs::write(&path, b"pixels").unwrap();
+        let second = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+
+        file.set_modified(second + Duration::from_millis(600))
+            .unwrap();
+        let entry = metadata_to_entry(&path, &fs::symlink_metadata(&path).unwrap());
+        assert_eq!(entry.modified_nanos, 600_000_000);
+        assert_eq!(
+            serde_json::to_value(&entry).unwrap()["modified_nanos"],
+            600_000_000
+        );
+
+        file.set_modified(second).unwrap();
+        let entry = metadata_to_entry(&path, &fs::symlink_metadata(&path).unwrap());
+        assert_eq!(entry.modified_nanos, 0);
+        assert!(serde_json::to_value(&entry)
+            .unwrap()
+            .get("modified_nanos")
+            .is_none());
     }
 }

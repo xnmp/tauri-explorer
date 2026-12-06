@@ -9,7 +9,7 @@ const file = (name: string, extra: Partial<FileEntry> = {}): FileEntry => ({
 describe("complete directory reconciliation", () => {
   it("publishes changes to every observable file field", () => {
     const before = [file("item")];
-    for (const extra of [{ path: "/other/item" }, { name: "new-name" }, { size: 2 }, { modified: "2026-02-01" }, { kind: "directory" as const }, { is_symlink: true }, { symlink_target: "/new-target" }, { is_empty: true }, { is_git_repo: true }]) {
+    for (const extra of [{ path: "/other/item" }, { name: "new-name" }, { size: 2 }, { modified: "2026-02-01" }, { modified_nanos: 600_000_000 }, { kind: "directory" as const }, { is_symlink: true }, { symlink_target: "/new-target" }, { is_empty: true }, { is_git_repo: true }]) {
       const incoming = [file("item", extra)];
       expect(reconcileDirectoryEntries(before, before, incoming)).toEqual({ entries: incoming, needsRefresh: false });
     }

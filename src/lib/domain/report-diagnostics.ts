@@ -8,7 +8,7 @@
  * the relay receives.
  */
 
-/** Mirrors `DiagnosticKind` in `src-tauri/src/user_report.rs`. */
+/** Mirrors `DiagnosticKind` in `src-tauri/crates/explorer-platform/src/user_report.rs`. */
 export type ReportDiagnosticKind =
   | "crash-report"
   | "slow-loads"

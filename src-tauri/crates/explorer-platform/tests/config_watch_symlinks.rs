@@ -1,9 +1,9 @@
 #![cfg(unix)]
 
+use explorer_platform::config_watch::watch_config_changes;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tauri_explorer_lib::config_watch::watch_config_changes;
 
 fn reported_name_after_external_write(config_dir: &Path, changed: &Path) -> Option<String> {
     let (sent, received) = mpsc::channel();

@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Governs: `src-tauri/src/config_watch.rs`
+Governs: `src-tauri/crates/explorer-platform/src/config_watch.rs`, `src-tauri/src/config_watch.rs`
 
 ## Context
 

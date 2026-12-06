@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use explorer_platform::config_watch::watch_config_changes;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tauri_explorer_lib::config_watch::watch_config_changes;
 
 fn has_native_watch(root: &Path) -> bool {
     let inode = std::fs::metadata(root).expect("root metadata").ino();

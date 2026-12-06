@@ -12,8 +12,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(crate) const MAX_RECORDS: usize = 20;
-pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub const MAX_RECORDS: usize = 20;
+pub const MAX_RECORD_BYTES: usize = 64 * 1024;
 const EXTENSION: &str = ".json";
 
 fn record_path(dir: &Path, id: &str) -> io::Result<PathBuf> {
@@ -43,7 +43,7 @@ fn record_ids(dir: &Path) -> Vec<String> {
     ids
 }
 
-pub(crate) fn write<T: Serialize>(dir: &Path, id: &str, record: &T) -> io::Result<()> {
+pub fn write<T: Serialize>(dir: &Path, id: &str, record: &T) -> io::Result<()> {
     let path = record_path(dir, id)?;
     let bytes = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
     if bytes.len() > MAX_RECORD_BYTES {
@@ -81,12 +81,12 @@ fn read_path<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 /// The stored record for `id`, if present and well formed.
-pub(crate) fn read_one<T: DeserializeOwned>(dir: &Path, id: &str) -> Option<T> {
+pub fn read_one<T: DeserializeOwned>(dir: &Path, id: &str) -> Option<T> {
     read_path(&record_path(dir, id).ok()?)
 }
 
 /// Newest-first records that still parse; corrupt or foreign files are skipped.
-pub(crate) fn read_recent<T: DeserializeOwned>(dir: &Path, limit: usize) -> Vec<T> {
+pub fn read_recent<T: DeserializeOwned>(dir: &Path, limit: usize) -> Vec<T> {
     record_ids(dir)
         .into_iter()
         .filter_map(|id| read_one(dir, &id))

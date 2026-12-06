@@ -45,7 +45,7 @@ explorer-core = { path = "../explorer-core" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.40.2", features = ["bundled", "limits"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "limits"] }
 sha2 = "0.11"
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 tempfile = "3"
@@ -65,9 +65,9 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "m
 trash = "5"
 # Config autoreload (config_watch) and recursive search-cache coverage
 # (files/watch_observation.rs, search_watch.rs).
-notify = "8"
+notify = "9"
 # Default-application launching (files::external_apps).
-opener = "0.8"
+opener = "0.9"
 # recently-used.xbel URI decoding (os_recent).
 percent-encoding = "2.3"
 # Quick Open (search): parallel walk and fuzzy ranking.
@@ -86,7 +86,7 @@ explorer-avif = { path = "../../vendor/explorer-avif", optional = true }
 gif = "0.14"
 png = "0.18"
 turbojpeg = { version = "1", features = ["image"], optional = true }
-lru = "0.18"
+lru = "0.19"
 # SVG crop (image_crop/svg_crop.rs); also recently-used.xbel on Linux (os_recent).
 quick-xml = "0.42"
 # File clipboard owner on X11 and file reads on macOS (clipboard/).
@@ -145,17 +145,17 @@ dispatch2 = "0.3"
 # The private Sonoma+ wallpaper store (wallpaper/macos_store.rs, #1441).
 plist = "1.8"
 # Keychain access for AI credentials (ai/credentials.rs).
-security-framework = "2.11"
+security-framework = "3.7"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # OS build for the translucency material (translucency.rs, #1757); already in
 # the tree via window-vibrancy.
-windows-version = "0.1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+windows-version = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
 # Handle-relative native directory and file-identity access, and the Shell
 # Recycle Bin COM sink (files/).
-windows-core = "0.62.2"
-windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.101.0"
+windows = { version = "0.101.0", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # `init_test_logger` (the WSL diagnostic tests' stdout sink).

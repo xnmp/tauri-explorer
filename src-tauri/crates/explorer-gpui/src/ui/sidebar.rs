@@ -67,15 +67,15 @@ const CLOUD: Rgba = Rgba::hex(0x3b82f6);
 
 /// The sidebar's drive rows, from the platform's drive list
 /// (`files::drives`, L:546): "Removable Drives" holds removable and
-/// unknown volumes, "Cloud & Remote" the cloud mounts (GVfs Google Drive
-/// only on Windows, as in `sidebarCloudDrives`).
+/// unknown volumes, "Cloud & Remote" every cloud mount on every platform
+/// (`sidebarCloudDrives`: the Windows Google Drive letter, #1894, and the
+/// Linux/macOS GVfs or rclone mount, #2056), each with its provider's mark.
 fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
     drives
         .iter()
         .filter(|d| {
             if cloud {
                 d.kind == DriveKind::Cloud
-                    && (cfg!(windows) || d.provider != Some(CloudProvider::GoogleDrive))
             } else {
                 matches!(d.kind, DriveKind::Removable | DriveKind::Unknown)
             }
@@ -84,7 +84,12 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
         .map(|d| Row {
             label: d.name.clone(),
             path: d.path.clone().unwrap_or_default(),
-            glyph: if cloud { "cloud" } else { "drive" },
+            glyph: match (cloud, &d.provider) {
+                (false, _) => "drive",
+                (true, Some(CloudProvider::GoogleDrive)) => "google-drive",
+                (true, Some(CloudProvider::Wsl)) => "tux",
+                (true, None) => "cloud",
+            },
             color: Some(if cloud { CLOUD } else { DRIVE }),
             removable: None,
             detail: match &d.path {
@@ -466,6 +471,52 @@ mod tests {
         s.home = home.into();
         s.store = Store::default();
         s
+    }
+
+    /// The parity report: the WebView's sidebar lists the machine's mounted
+    /// Google Drive under Cloud & Remote (#2056 reverted the Linux omission
+    /// of #731); GPUI left it out off Windows.
+    #[test]
+    fn cloud_and_remote_lists_google_drive_on_every_platform_with_its_mark() {
+        use explorer_platform::files::drives::CloudProvider;
+        let mut st = state("/home/me");
+        st.drives = vec![
+            Drive {
+                name: "Google Drive".into(),
+                path: Some("/run/user/1000/gvfs/google-drive:host=gdrive".into()),
+                device_id: None,
+                kind: DriveKind::Cloud,
+                detail: Some("gdrive".into()),
+                provider: Some(CloudProvider::GoogleDrive),
+            },
+            Drive {
+                name: "remote".into(),
+                path: Some("/home/me/remote".into()),
+                device_id: None,
+                kind: DriveKind::Cloud,
+                detail: None,
+                provider: None,
+            },
+        ];
+        let secs = sections(&st, 0);
+        let cloud = secs
+            .iter()
+            .find(|s| s.title == "Cloud & Remote")
+            .expect("the section");
+        let rows: Vec<(&str, &str, Option<&str>)> = cloud
+            .rows
+            .iter()
+            .map(|r| (r.label.as_str(), r.glyph, r.detail.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Google Drive", "google-drive", Some("gdrive")),
+                ("remote", "cloud", None)
+            ]
+        );
+        assert!(crate::ui::icons::glyph_svg("google-drive").is_some());
+        assert!(crate::ui::icons::glyph_svg("tux").is_some());
     }
 
     #[test]

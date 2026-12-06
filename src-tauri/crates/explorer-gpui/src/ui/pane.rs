@@ -2962,25 +2962,6 @@ struct NameDeco {
     trailing: Option<AnyElement>,
 }
 
-/// Whether `path` has no entry visible under `show_hidden` (the file list's
-/// rule, A:053); unknown when it cannot be read, which keeps the folder.
-/// Miller's "hide empty" and every view's empty-folder ghosting ask this.
-/// Like the app's `is_directory_empty` it stops at the first visible entry,
-/// so a large folder costs one directory read, not a full listing.
-pub(crate) fn has_no_visible_entries(path: &str, show_hidden: bool) -> Option<bool> {
-    let entries = std::fs::read_dir(wire::native(path)).ok()?;
-    for entry in entries.flatten() {
-        if show_hidden {
-            return Some(false);
-        }
-        let name = wire::to_wire(std::path::Path::new(&entry.file_name()));
-        if !explorer_core::is_hidden_name(name.as_bytes()) {
-            return Some(false);
-        }
-    }
-    Some(true)
-}
-
 pub struct RowTexts {
     pub path: String,
     pub name: String,

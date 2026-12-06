@@ -168,15 +168,18 @@ pub fn contents_changed<'a>(dirs: impl IntoIterator<Item = &'a str>, cx: &mut Ap
     }
 }
 
-/// Whether a folder has no entry visible under its key's hidden-file rule
-/// (`is_directory_empty`), through explorer-core's listing; an unreadable
-/// folder counts as not empty.
+/// Whether a folder has no entry visible under its key's hidden-file rule,
+/// through the platform probe the app's `is_directory_empty` runs; an
+/// unreadable folder counts as not empty.
 pub fn empty_folder(key: &EmptyKey, viewer: EntityId, cx: &mut App) -> Lookup<bool> {
     let blocking = cx.global::<AppState>().blocking;
     let executor = cx.background_executor().clone();
     request(key, viewer, cx, move |key| {
         blocking.spawn(&executor, move || {
-            crate::ui::pane::has_no_visible_entries(&key.path, key.show_hidden) == Some(true)
+            explorer_platform::files::emptiness::directory_is_empty(
+                &crate::domain::wire::native(&key.path),
+                key.show_hidden,
+            )
         })
     })
 }

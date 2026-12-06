@@ -2256,6 +2256,29 @@ fn hidden_empty_and_cut_entries_are_ghosted_in_every_view(cx: &mut TestAppContex
     );
 }
 
+/// Emptiness is the app's `is_directory_empty` rule (the platform probe,
+/// #2059): with hidden files off only dot-entries are invisible, so a folder
+/// holding just `Thumbs.db` is not ghosted, while one holding just `.cache`
+/// is.
+#[gpui_kit::test]
+fn only_dot_entries_make_a_folder_look_empty(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/Thumbs.db"), "x").unwrap();
+    fs::write(fx.root.join("beta/.cache"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let p = |name: &str| s(&fx.root.join(name));
+    assert!(
+        drawn(cx, &fx, format!("icon-{}", p("alpha"))),
+        "Thumbs.db counts"
+    );
+    assert!(
+        drawn(cx, &fx, format!("ghost-{}", p("beta"))),
+        "a dot-entry does not"
+    );
+}
+
 // ── Scrollbars ────────────────────────────────────────────────────────────
 
 /// The thin pill scrollbar (`ui::scrollbar`) lies over the right edge of

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
+use explorer_platform::files::emptiness::directory_is_empty;
 use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
 use gpui_kit::component::resize_handle;
@@ -159,7 +160,7 @@ impl PaneView {
             paths
                 .into_iter()
                 .map(|p| {
-                    let empty = super::has_no_visible_entries(&p, hidden);
+                    let empty = directory_is_empty(&native(&p), hidden);
                     (p, empty)
                 })
                 .collect::<Vec<_>>()

@@ -221,7 +221,7 @@ impl MillerListings {
     }
 
     /// Records answers that no newer question superseded.
-    pub fn apply_probe(&mut self, probe: &Probe, answers: Vec<(String, Option<bool>)>) -> bool {
+    pub fn apply_probe(&mut self, probe: &Probe, answers: Vec<(String, bool)>) -> bool {
         if probe.show_hidden != self.empty_hidden {
             return false;
         }
@@ -231,11 +231,11 @@ impl MillerListings {
                 continue;
             }
             self.probes.remove(&path);
-            // A folder that could not be read is kept, and remembered as
+            // A folder that could not be read answers "not empty" (the
+            // platform probe never ghosts on a guess) and is remembered as
             // such: otherwise every render would ask about it again. A
             // change to it forgets the answer, as for any other.
-            let empty = answer.unwrap_or(false);
-            changed |= self.empty.insert(path, empty) != Some(empty);
+            changed |= self.empty.insert(path, answer) != Some(answer);
         }
         changed
     }
@@ -361,13 +361,10 @@ mod tests {
         m.changed("/a/x");
         let fresh = m.probe("/a", false).unwrap();
         assert_eq!(fresh.paths, ["/a/x"]);
-        m.apply_probe(
-            &probe,
-            vec![("/a/x".into(), Some(true)), ("/a/y".into(), Some(false))],
-        );
+        m.apply_probe(&probe, vec![("/a/x".into(), true), ("/a/y".into(), false)]);
         assert_eq!(m.is_empty("/a/x", false), None, "superseded answer dropped");
         assert_eq!(m.is_empty("/a/y", false), Some(false));
-        m.apply_probe(&fresh, vec![("/a/x".into(), Some(false))]);
+        m.apply_probe(&fresh, vec![("/a/x".into(), false)]);
         assert_eq!(m.is_empty("/a/x", false), Some(false));
         // Turning hidden files on asks again.
         assert_eq!(m.is_empty("/a/y", true), None);
@@ -380,7 +377,7 @@ mod tests {
         let load = m.show(&["/a".into()]).remove(0);
         m.apply(&load, Ok(vec![e("/a", "locked")]));
         let probe = m.probe("/a", false).unwrap();
-        m.apply_probe(&probe, vec![("/a/locked".into(), None)]);
+        m.apply_probe(&probe, vec![("/a/locked".into(), false)]);
         assert_eq!(m.is_empty("/a/locked", false), Some(false), "kept");
         assert_eq!(m.probe("/a", false), None, "not asked again");
         // Until it changes.

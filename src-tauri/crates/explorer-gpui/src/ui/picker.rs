@@ -70,6 +70,9 @@ pub struct Picker {
     available: Availability,
     git_targets: Vec<PaletteTarget>,
     _sub: Subscription,
+    /// Ctrl+Delete: the query field binds it (delete word), and bindings
+    /// run before key listeners, so Quick Open takes it first here.
+    _downvote_key: Option<Subscription>,
 }
 
 impl EventEmitter<PickerEvent> for Picker {}
@@ -133,7 +136,28 @@ impl Picker {
             available,
             git_targets,
             _sub: sub,
+            _downvote_key: None,
         };
+        if kind == PickerKind::QuickOpen {
+            let handle = window.window_handle();
+            let this = cx.entity().downgrade();
+            picker._downvote_key = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+                let k = &ev.keystroke;
+                let m = k.modifiers;
+                if window.window_handle() != handle
+                    || k.key != "delete"
+                    || !m.control
+                    || m.shift
+                    || m.alt
+                    || m.platform
+                {
+                    return;
+                }
+                let Some(this) = this.upgrade() else { return };
+                cx.stop_propagation();
+                this.update(cx, |p, cx| p.downvote(p.selected, cx));
+            }));
+        }
         picker.query("", cx);
         picker
     }
@@ -420,7 +444,36 @@ impl Picker {
         cx.emit(PickerEvent::Dismissed);
     }
 
+    /// Downvotes Quick Open row `ix` (#438): its frecency is softly
+    /// penalised and it leaves the recent list, so it drops out of the rows
+    /// now; using it again restores its ranking.
+    pub fn downvote(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(Item::Path(hit)) = self.items.get(ix).cloned() else {
+            return;
+        };
+        let key = ranking::downvote_key(&hit);
+        AppState::update_store(cx, |s| {
+            s.downvote(&key, false);
+            s.remove_recent(&hit.path);
+        });
+        self.items.remove(ix);
+        self.selected = ranking::clamp_selection(self.selected, self.items.len());
+        cx.notify();
+    }
+
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = e.keystroke.modifiers;
+        if self.kind == PickerKind::QuickOpen
+            && e.keystroke.key == "d"
+            && m.alt
+            && !m.control
+            && !m.shift
+        {
+            AppState::update_settings(cx, |s| s.quick_open_debug = !s.quick_open_debug);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         match e.keystroke.key.as_str() {
             "escape" => self.dismiss(cx),
             "down" => self.move_selection(1, cx),
@@ -450,6 +503,7 @@ impl Picker {
         let base = div()
             .id(("picker-item", ix))
             .test_support()
+            .group("picker-row")
             .w_full()
             .h(tk.px(self.row_height()))
             .flex()
@@ -555,7 +609,22 @@ impl Picker {
                         ),
                 )
                 .map(|d| {
-                    if self.showing_recent(cx) {
+                    if AppState::get(cx).settings.quick_open_debug {
+                        // `.debug-breakdown`: the effective score, then
+                        // each part.
+                        let lines = ranking::debug_lines(hit);
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("quick-open-debug-{ix}")))
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .text_size(tk.px(10.))
+                                .font_family(crate::ui::theme::mono_font(cx))
+                                .children(lines.into_iter().map(|l| l.clone().test_text(l))),
+                        )
+                    } else if self.showing_recent(cx) {
                         d.child(pill("recent", selected, tk))
                     } else if hit.is_dir {
                         // `.result-kind`: folder-tinted.
@@ -565,6 +634,40 @@ impl Picker {
                         d.child(tag(format!("{}%", hit.score.round()), false, selected, tk))
                     }
                 })
+                // `.downvote-btn`: on the hovered or selected row.
+                .child(
+                    div()
+                        .id(("quick-open-downvote", ix))
+                        .test_support()
+                        .flex_none()
+                        .p(tk.px(4.))
+                        .rounded(tk.px(4.))
+                        .cursor_pointer()
+                        .opacity(if selected { 1.0 } else { 0.0 })
+                        .group_hover("picker-row", |s| s.opacity(1.0))
+                        .tooltip(|w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(
+                                "Downvote \u{2014} lowers this result's ranking. Not permanent: it recovers if you open it again. (Ctrl+Delete)",
+                            )
+                            .build(w, cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.downvote(ix, cx);
+                        }))
+                        .child(icons::artwork_image(
+                            icons::glyph(
+                                "downvote",
+                                if selected {
+                                    on_accent
+                                } else {
+                                    tk.t.text_tertiary
+                                },
+                            ),
+                            f32::from(tk.px(14.)),
+                        )),
+                )
                 .into_any_element()
             }
         }
@@ -701,6 +804,7 @@ impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let commands = self.kind == PickerKind::Commands;
+        let debug = AppState::get(cx).settings.quick_open_debug;
         let has_query = !self.input.read(cx).value().trim().is_empty();
         // `.no-results`: Quick Open keeps its rows while the walk runs and
         // reports "no match" only once it settled.
@@ -912,7 +1016,11 @@ impl Render for Picker {
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                             .child(hint(&["\u{2191}", "\u{2193}"], "Navigate"))
                             .child(hint(&["Enter"], if commands { "Execute" } else { "Open" }))
-                            .child(hint(&["Esc"], "Close")),
+                            .when(!commands, |d| d.child(hint(&["Ctrl+Del"], "Downvote")))
+                            .child(hint(&["Esc"], "Close"))
+                            .when(!commands, |d| {
+                                d.child(hint(&["Alt+D"], if debug { "Debug ON" } else { "Debug" }))
+                            }),
                     ),
             )
     }

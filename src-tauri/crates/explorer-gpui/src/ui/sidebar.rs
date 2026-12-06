@@ -26,6 +26,8 @@ pub enum SidebarAction {
     HideSystemFolder(String),
     /// The Bookmarks header menu's "Restore default folders".
     RestoreSystemFolders,
+    /// The Recent header menu: how many recent locations to list (#1661).
+    SetRecentCount(usize),
     /// Mount a discovered, unmounted volume by its UDisks identity, then
     /// open it (ADR 0025).
     MountDrive(String),
@@ -188,6 +190,10 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
         SidebarAction::RestoreSystemFolders => {
             AppState::update_store(cx, |s| s.hidden_system_folders.clear())
         }
+        SidebarAction::SetRecentCount(n) => {
+            let n = *n;
+            AppState::update_settings(cx, |s| s.recent_items_count = n)
+        }
         SidebarAction::MountDrive(_) => {}
     }
 }
@@ -201,6 +207,7 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
     let tertiary = tk.c(|t| t.text_tertiary);
     let count = sections.len();
     let any_hidden = !state.store.hidden_system_folders.is_empty();
+    let recent_count = state.settings.recent_items_count;
     // `.sidebar`: the pane surface (the default layout shares it), a 1px
     // divider on the right edge.
     div()
@@ -288,6 +295,25 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                                             "Restore default folders",
                                             Box::new(SidebarAction::RestoreSystemFolders),
                                             !any_hidden,
+                                        )
+                                    })
+                                    .into_any_element()
+                            } else if title == "Recent" {
+                                // "Recent items to show" (`RecentCountMenu`).
+                                header
+                                    .context_menu(move |menu: PopupMenu, _, _| {
+                                        let choices = crate::domain::settings::recent_count_choices(
+                                            recent_count,
+                                        );
+                                        choices.into_iter().fold(
+                                            menu.label("Show recent items"),
+                                            |menu, n| {
+                                                menu.menu_with_check(
+                                                    n.to_string(),
+                                                    n == recent_count,
+                                                    Box::new(SidebarAction::SetRecentCount(n)),
+                                                )
+                                            },
                                         )
                                     })
                                     .into_any_element()
@@ -380,6 +406,7 @@ fn render_row(
                 SidebarAction::DismissRecent(_) => "Remove from Recent",
                 SidebarAction::HideSystemFolder(_) => "Remove from Bookmarks",
                 SidebarAction::RestoreSystemFolders => "Restore default folders",
+                SidebarAction::SetRecentCount(_) => "Recent items to show",
                 SidebarAction::MountDrive(_) => "Mount",
             };
             row_el

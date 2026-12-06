@@ -98,6 +98,8 @@ pub struct Settings {
     /// Feature flag: the commit graph and its palette command (default off,
     /// #1675).
     pub enable_git_graph: bool,
+    /// Quick Open shows each result's score breakdown (Alt+D).
+    pub quick_open_debug: bool,
     /// Feature flag: the integrated terminal panel (default on).
     pub enable_terminal: bool,
     /// The terminal's height in px (96-800).
@@ -144,6 +146,7 @@ impl Default for Settings {
             miller_hide_empty: false,
             miller_width: crate::domain::miller::WIDTH_DEFAULT,
             enable_git_graph: false,
+            quick_open_debug: false,
             enable_terminal: true,
             terminal_panel_height: TERMINAL_HEIGHT_DEFAULT,
             terminal_follows_explorer: true,
@@ -156,6 +159,18 @@ impl Default for Settings {
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
+/// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
+/// presets, plus the current count when it is another valid one, so it can
+/// show checked.
+pub fn recent_count_choices(current: usize) -> Vec<usize> {
+    let mut out = vec![3, 5, 10, 15, 20];
+    if current > 0 && current <= RECENT_ITEMS_RANGE.1 as usize && !out.contains(&current) {
+        out.push(current);
+        out.sort_unstable();
+    }
+    out
+}
+
 /// `terminalPanelHeight`'s bounds and default.
 pub const TERMINAL_HEIGHT_RANGE: (f32, f32) = (96.0, 800.0);
 pub const TERMINAL_HEIGHT_DEFAULT: f32 = 240.0;
@@ -638,6 +653,18 @@ mod tests {
         assert_eq!(
             experimental.1.iter().map(|r| r.key).collect::<Vec<_>>(),
             [SettingKey::EnableTerminal, SettingKey::EnableGitGraph]
+        );
+    }
+
+    #[test]
+    fn recent_count_choices_keep_the_current_valid_count() {
+        assert_eq!(recent_count_choices(6), [3, 5, 6, 10, 15, 20]);
+        assert_eq!(recent_count_choices(10), [3, 5, 10, 15, 20]);
+        assert_eq!(recent_count_choices(0), [3, 5, 10, 15, 20], "hidden");
+        assert_eq!(
+            recent_count_choices(500),
+            [3, 5, 10, 15, 20],
+            "out of range"
         );
     }
 

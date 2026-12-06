@@ -106,6 +106,7 @@ pub enum CommandId {
     OpenKeybindings,
     ShortcutCheatsheet,
     FileRecovery,
+    About,
     // Terminal (#139)
     OpenTerminal,
     ToggleTerminal,
@@ -849,6 +850,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         None,
         ["recover", "interrupted", "restore", "crash"]
     ),
+    cmd!(About, "help.about", "About", General, None, []),
     cmd!(
         OpenTerminal,
         "general.openTerminal",

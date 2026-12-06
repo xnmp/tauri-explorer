@@ -33,6 +33,66 @@ pub struct Hit {
     pub name: String,
     pub is_dir: bool,
     pub score: f64,
+    /// What `score` is made of, for the debug view (Alt+D).
+    pub parts: ScoreParts,
+}
+
+/// A score's parts (`QuickOpen.svelte`'s debug breakdown): the fuzzy or
+/// backend base, the filename bonus and the frecency points. Their sum is
+/// the score; the effective score multiplies a folder's by 1.25.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ScoreParts {
+    pub base: f64,
+    pub name: f64,
+    pub frecency: f64,
+}
+
+/// The debug breakdown's lines (`.debug-breakdown`): the effective score,
+/// then each non-zero part, `recent` for an unscored Recent row, and the
+/// folder multiplier.
+pub fn debug_lines(hit: &Hit) -> Vec<String> {
+    let p = hit.parts;
+    let mut out = vec![format!("{}", effective_score(hit).round())];
+    if p.base > 0.0 {
+        out.push(format!("fuzzy:{}", p.base));
+    }
+    if p.name > 0.0 {
+        out.push(format!("name:{}", p.name));
+    }
+    if p.frecency > 0.0 {
+        out.push(format!("frec:{}", p.frecency));
+    }
+    if p.base == 0.0 && p.name == 0.0 && p.frecency == 0.0 {
+        out.push("recent".into());
+    }
+    if hit.is_dir {
+        out.push(format!("dir:\u{d7}{DIRECTORY_BONUS}"));
+    }
+    out
+}
+
+/// The access history after a downvote (`penalizeAccesses`, #438): the
+/// oldest half stays, the newest (heaviest) accesses go, so the score falls
+/// now and recovers with the next real use. A single access leaves none
+/// (the entry is dropped).
+pub fn penalize_accesses(accesses: &[i64]) -> Vec<i64> {
+    if accesses.len() <= 1 {
+        return Vec::new();
+    }
+    let mut oldest_first = accesses.to_vec();
+    oldest_first.sort_unstable();
+    oldest_first.truncate(oldest_first.len() / 2);
+    oldest_first
+}
+
+/// The frecency key a downvoted result penalises (`frecencyKeyForResult`):
+/// a folder itself, a file's folder.
+pub fn downvote_key(hit: &Hit) -> String {
+    if hit.is_dir {
+        hit.path.clone()
+    } else {
+        crate::domain::paths::parent(&hit.path).unwrap_or_else(|| hit.path.clone())
+    }
 }
 
 /// One hit as the shared backend scored it (`SearchResult`).
@@ -99,9 +159,16 @@ fn sort_best_first(hits: &mut [Hit]) {
 /// `round(fuzzy × 5) + filename bonus + frecency points`: the score of a
 /// path the user already knows (recents, frecency, the pane's entries).
 fn known_score(fuzzy: f64, name: &str, query_lower: &str, frecency: f64) -> f64 {
-    (fuzzy * 5.0).round()
-        + f64::from(filename_match_score(name, query_lower))
-        + frecency_points(frecency)
+    let p = known_parts(fuzzy, name, query_lower, frecency);
+    p.base + p.name + p.frecency
+}
+
+fn known_parts(fuzzy: f64, name: &str, query_lower: &str, frecency: f64) -> ScoreParts {
+    ScoreParts {
+        base: (fuzzy * 5.0).round(),
+        name: f64::from(filename_match_score(name, query_lower)),
+        frecency: frecency_points(frecency),
+    }
 }
 
 /// Recent and frecent paths that match `query` (`matchHistoryEntries`): recent
@@ -140,6 +207,7 @@ pub fn match_history(
                 name: name.to_string(),
                 is_dir,
                 score: known_score(fuzzy, name, &lower, frecency(path)),
+                parts: known_parts(fuzzy, name, &lower, frecency(path)),
             });
         }
     }
@@ -163,6 +231,7 @@ pub fn match_pane_entries(query: &str, entries: &[PaneEntry]) -> Vec<Hit> {
                 name: entry.name.clone(),
                 is_dir: entry.is_dir,
                 score: known_score(fuzzy, &entry.name, &lower, 0.0),
+                parts: known_parts(fuzzy, &entry.name, &lower, 0.0),
             })
         })
         .collect()
@@ -178,13 +247,19 @@ pub fn rank_backend(
     let lower = query.to_lowercase();
     let mut hits: Vec<Hit> = results
         .iter()
-        .map(|r| Hit {
-            path: r.path.clone(),
-            name: r.name.clone(),
-            is_dir: r.is_dir,
-            score: f64::from(r.score)
-                + frecency_points(frecency(&r.path))
-                + f64::from(filename_match_score(&r.name, &lower)),
+        .map(|r| {
+            let parts = ScoreParts {
+                base: f64::from(r.score),
+                name: f64::from(filename_match_score(&r.name, &lower)),
+                frecency: frecency_points(frecency(&r.path)),
+            };
+            Hit {
+                path: r.path.clone(),
+                name: r.name.clone(),
+                is_dir: r.is_dir,
+                score: parts.base + parts.frecency + parts.name,
+                parts,
+            }
         })
         .collect();
     sort_best_first(&mut hits);
@@ -222,6 +297,7 @@ pub fn recent_results(recents: &[RecentEntry], frecency: impl Fn(&str) -> f64) -
             path: e.path.clone(),
             is_dir: e.is_dir,
             score: 0.0,
+            parts: ScoreParts::default(),
         })
         .collect()
 }
@@ -261,6 +337,10 @@ mod tests {
             name: basename(path).into(),
             is_dir,
             score,
+            parts: ScoreParts {
+                base: score,
+                ..ScoreParts::default()
+            },
         }
     }
 
@@ -305,6 +385,27 @@ mod tests {
         );
         assert_eq!(ranked[0].path, "/r/a/notes", "directories rank ×1.25");
         assert_eq!(effective_score(&ranked[0]), 362.5);
+    }
+
+    #[test]
+    fn debug_lines_break_the_score_down() {
+        let ranked = rank_backend(&[backend("/r/a/notes", true, 90)], "notes", |_| 2.0);
+        let lines = debug_lines(&ranked[0]);
+        assert_eq!(
+            lines,
+            ["488", "fuzzy:90", "name:200", "frec:100", "dir:\u{d7}1.25"]
+        );
+        let recent = recent_results(&[recent("/r/x.txt", false)], |_| 0.0);
+        assert_eq!(debug_lines(&recent[0]), ["0", "recent"]);
+    }
+
+    #[test]
+    fn a_downvote_keeps_the_oldest_half_and_targets_the_folder() {
+        assert_eq!(penalize_accesses(&[5, 1, 4, 2, 3]), [1, 2]);
+        assert_eq!(penalize_accesses(&[7]), Vec::<i64>::new(), "dropped");
+        assert_eq!(penalize_accesses(&[]), Vec::<i64>::new());
+        assert_eq!(downvote_key(&hit("/a/b.txt", false, 1.0)), "/a");
+        assert_eq!(downvote_key(&hit("/a/c", true, 1.0)), "/a/c");
     }
 
     #[test]

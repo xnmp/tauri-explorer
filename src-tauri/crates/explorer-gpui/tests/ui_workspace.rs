@@ -1137,6 +1137,82 @@ fn recent_follows_file_opens_and_drops_vanished_folders(cx: &mut TestAppContext)
     assert_eq!(sidebar_recent(cx), Vec::<String>::new(), "and Recent");
 }
 
+/// Quick Open downvote (`quickopen-downvote.spec.ts`, #438): the row's
+/// button and Ctrl+Delete drop a result from the Recent list at once, other
+/// recents stay, and the folder's frecency falls without being forgotten.
+#[gpui_kit::test]
+fn quick_open_downvotes_drop_a_result_from_the_recent_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (readme, notes) = (s(&fx.root.join("notes.txt")), s(&fx.root.join("zeta.md")));
+    let alpha = s(&fx.root.join("alpha"));
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for t in 1..=4 {
+                st.record_access(&alpha, t * 1000);
+            }
+            st.add_recent(&notes, false);
+            st.add_recent(&readme, false);
+            st.add_recent(&alpha, true);
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    let labels = quick_open_labels(cx, &fx);
+    assert!(labels.contains(&"notes.txt".into()) && labels.contains(&"zeta.md".into()));
+    let row = labels.iter().position(|l| l == "notes.txt").unwrap();
+    // The button shows on the hovered row.
+    with_window(cx, &fx, |w, cx| w.hover(("picker-item", row), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click(("quick-open-downvote", row), cx));
+    settle(cx, &fx);
+    let labels = quick_open_labels(cx, &fx);
+    assert!(!labels.contains(&"notes.txt".into()), "{labels:?}");
+    assert!(labels.contains(&"zeta.md".into()), "other recents stay");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
+        "still open"
+    );
+    // Ctrl+Delete downvotes the highlighted row: exactly one fewer.
+    let before = labels.len();
+    keys(cx, &fx, "ctrl-delete");
+    assert_eq!(quick_open_labels(cx, &fx).len(), before - 1);
+    // Soft: alpha (the first row) keeps half its history.
+    let frecency = cx.read(|cx| AppState::get(cx).store.frecency_of(&alpha, 4000));
+    assert!(frecency > 0.0, "not a blacklist");
+    let recent = cx.read(|cx| {
+        AppState::get(cx)
+            .store
+            .recent
+            .iter()
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        !recent.contains(&readme) && !recent.contains(&alpha),
+        "{recent:?}"
+    );
+}
+
+/// Quick Open's footer offers Alt+D (`quickopen-debug.spec.ts`), which
+/// shows each row's score breakdown and is remembered.
+#[gpui_kit::test]
+fn quick_open_alt_d_shows_the_score_breakdown(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-p");
+    let footer = texts_in(cx, &fx, "picker-footer");
+    assert!(footer.iter().any(|t| t == "Debug"), "{footer:?}");
+    assert!(footer.iter().any(|t| t == "Downvote"), "{footer:?}");
+    type_text(cx, &fx, "alpha");
+    assert!(texts_in(cx, &fx, "quick-open-debug-0").is_empty());
+    keys(cx, &fx, "alt-d");
+    assert!(cx.read(|cx| AppState::get(cx).settings.quick_open_debug));
+    assert!(texts_in(cx, &fx, "picker-footer")
+        .iter()
+        .any(|t| t == "Debug ON"));
+    let lines = texts_in(cx, &fx, "quick-open-debug-0");
+    assert!(lines.iter().any(|l| l.starts_with("name:")), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "dir:\u{d7}1.25"), "{lines:?}");
+}
+
 /// A typed query matches recent and frecent paths outside the pane's
 /// folder at once (A:162, `45a050a3e`); the recursive walk waits for the
 /// 150 ms trailing debounce (#600).
@@ -1772,6 +1848,107 @@ fn system_folders_can_be_removed_from_bookmarks_and_restored(cx: &mut TestAppCon
         first_row(cx).as_deref(),
         Some("Downloads"),
         "Restore default folders brings it back"
+    );
+}
+
+/// "About" from the palette (`about-command.spec.ts`): the version and the
+/// environment facts as label/value pairs; Escape, Close and a click outside
+/// dismiss it, and it reopens.
+#[gpui_kit::test]
+fn about_shows_the_running_version_and_environment_and_dismisses(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let about_open =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.try_find("about").is_some());
+    let open_from_palette = |cx: &mut TestAppContext| {
+        keys(cx, &fx, "ctrl-shift-p");
+        type_text(cx, &fx, "About");
+        assert_eq!(
+            quick_open_labels(cx, &fx).first().map(String::as_str),
+            Some("About")
+        );
+        press(cx, &fx, "enter");
+    };
+    open_from_palette(cx);
+    assert!(about_open(cx));
+    let version = format!("Version {}", explorer_gpui::ui::about::VERSION);
+    assert!(texts_in(cx, &fx, "about").contains(&version));
+    let labels: Vec<String> = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(ui::workspace::Overlay::About(v)) => v
+            .read(cx)
+            .environment()
+            .map(|f| f.iter().map(|(l, _)| l.clone()).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    });
+    assert!(labels.contains(&"OS".to_string()), "{labels:?}");
+    assert!(texts_in(cx, &fx, "about-environment").contains(&"OS".to_string()));
+    press(cx, &fx, "escape");
+    assert!(!about_open(cx));
+    open_from_palette(cx);
+    with_window(cx, &fx, |w, cx| w.click("about-close", cx));
+    settle(cx, &fx);
+    assert!(!about_open(cx));
+    open_from_palette(cx);
+    with_window(cx, &fx, |w, cx| {
+        // A press and release on the backdrop, outside the card.
+        let p = point(px(300.), px(200.));
+        w.drag(p, p, cx)
+    });
+    settle(cx, &fx);
+    assert!(!about_open(cx));
+}
+
+/// Palette synonyms (`palette-synonyms.spec.ts`, #1247): "hotkeys" finds
+/// Keyboard Shortcuts.
+#[gpui_kit::test]
+fn a_palette_synonym_finds_the_keyboard_shortcuts_command(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "hotkeys");
+    assert!(
+        quick_open_labels(cx, &fx).contains(&"Keyboard Shortcuts".to_string()),
+        "{:?}",
+        quick_open_labels(cx, &fx)
+    );
+}
+
+/// The Recent header's menu chooses how many recent locations are listed
+/// (`recent-count-menu.spec.ts`, #1661) and saves the shared setting.
+#[gpui_kit::test]
+fn the_recent_header_menu_changes_how_many_recents_are_listed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dirs: Vec<String> = (0..8)
+        .map(|i| {
+            let d = fx.root.join(format!("r{i}"));
+            fs::create_dir(&d).unwrap();
+            s(&d)
+        })
+        .collect();
+    let now = AppState::now_ms();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for (i, d) in dirs.iter().enumerate() {
+                st.record_access(d, now - (i as i64 + 1) * 60_000);
+            }
+        })
+    });
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx).len(), 6, "the default count");
+    // Menu rows: the label, then 3, 5, 6 (current), 10, 15, 20.
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(1usize, cx));
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx), ["r0", "r1", "r2"], "the newest three");
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
+    settle(cx, &fx);
+    // Now 3, 5, 10, 15, 20: 10 is the fourth choice.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(3usize, cx));
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx).len(), 8, "all eight");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.recent_items_count),
+        10
     );
 }
 

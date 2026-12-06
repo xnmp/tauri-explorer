@@ -1575,6 +1575,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/watch.rs` — `DirWatcher` seam: `NotifyWatcher` (app) / `ManualWatcher` (tests); `watch_repo` recursive repository watch with `repo_change_is_relevant` (ignores `.git` lock churn).
 - `src/model/workspace.rs` — tabs + split-pane tree topology (close order, dwindle, directional focus, closed-tab stack inputs).
 - `src/ui/mod.rs` — app bootstrap (`init`, window options, `run`) and the debounced config-dir watch that reloads `settings.json`.
+- `src/ui/about.rs` — the About dialog: name, the running build's version, the platform's environment facts probed off the UI thread; Escape/Enter, Close and outside click dismiss.
 - `src/ui/actions.rs` — `Run(CommandId)` action, key contexts, bindings generated from the registry plus user overrides (`rebind` regenerates them live), `shortcut` for hints.
 - `src/ui/app_state.rs` — process globals: store, settings and their file (`update_settings`, `reload_settings`, `set_keybindings`), home, clipboard mirror and `OsClipboard` seam, watcher and launcher seams, `BlockingPool` seam (platform pool in the app, test scheduler in tests), drive list, trash revision.
 - `src/ui/cheatsheet.rs` — shortcut cheatsheet dialog (Ctrl+/): live bindings by category in balanced columns, link to the editor.

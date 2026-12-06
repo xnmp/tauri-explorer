@@ -351,6 +351,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "win-close" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#
         }
+        // Quick Open's downvote button (`QuickOpen.svelte`).
+        "downvote" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.5 2H5.2C4.6 2 4.1 2.4 4 3l-1.3 5c-.1.6.4 1.2 1 1.2H6l-.5 2.4c-.1.6.2 1.2.8 1.3.3.1.6-.1.8-.4L9.8 9.2h2.5c.6 0 1-.5 1-1V3c0-.6-.4-1-1-1z" fill="currentColor"/></svg>"#
+        }
         // `TerminalPanel.svelte`'s header icon and Hide button.
         "terminal" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4 6l2.5 2L4 10"/><path d="M8 10.5h4"/></svg>"#

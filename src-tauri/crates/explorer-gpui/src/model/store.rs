@@ -233,10 +233,32 @@ impl Store {
             .map_or(0.0, |e| frecency_score(&e.accesses, now_ms))
     }
 
+    /// Hides a sidebar Recent row (`dismissRecent`): a downvote that also
+    /// keeps it out of Recent until it is used again.
     pub fn dismiss_recent(&mut self, path: &str) {
-        if let Some(e) = self.frecency.iter_mut().find(|e| e.path == path) {
-            e.dismissed = true;
+        self.downvote(path, true);
+    }
+
+    /// Soft-downvotes `path` (`frecencyStore.downvote`, #438): it forgets the
+    /// newest half of its accesses, so its ranking falls now and recovers
+    /// with the next use; an entry left without accesses goes.
+    pub fn downvote(&mut self, path: &str, dismiss: bool) {
+        let Some(i) = self.frecency.iter().position(|e| e.path == path) else {
+            return;
+        };
+        let reduced = crate::domain::quick_open::penalize_accesses(&self.frecency[i].accesses);
+        if reduced.is_empty() {
+            self.frecency.remove(i);
+        } else {
+            let entry = &mut self.frecency[i];
+            entry.accesses = reduced;
+            entry.dismissed |= dismiss;
         }
+    }
+
+    /// Drops `path` from Quick Open's recent list (`recentFilesStore.remove`).
+    pub fn remove_recent(&mut self, path: &str) {
+        self.recent.retain(|e| e.path != path);
     }
 
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
@@ -289,6 +311,30 @@ mod tests {
     }
 
     #[test]
+    fn a_downvote_lowers_the_score_now_and_recovers_with_use() {
+        let mut s = Store::default();
+        for t in [1, 2, 3, 4] {
+            s.record_access("/a", t * HOUR);
+        }
+        s.record_access("/b", HOUR);
+        let before = s.frecency_of("/a", 4 * HOUR);
+        s.downvote("/a", false);
+        let after = s.frecency_of("/a", 4 * HOUR);
+        assert!(after < before, "{after} < {before}");
+        assert!(after > 0.0, "a soft penalty, not a blacklist");
+        s.record_access("/a", 5 * HOUR);
+        assert!(s.frecency_of("/a", 5 * HOUR) > after);
+        s.downvote("/b", false);
+        assert_eq!(s.frecency_of("/b", HOUR), 0.0, "a single access goes");
+        s.downvote("/missing", true);
+        // Dismissing from Recent also hides it until the next use.
+        s.dismiss_recent("/a");
+        assert!(s.recent_folders("/home", None, 5 * HOUR, 10).is_empty());
+        s.record_access("/a", 6 * HOUR);
+        assert_eq!(s.recent_folders("/home", None, 6 * HOUR, 10), ["/a"]);
+    }
+
+    #[test]
     fn recent_excludes_home_bookmarks_and_dismissed() {
         let mut s = Store::default();
         for p in [
@@ -305,11 +351,15 @@ mod tests {
         s.add_bookmark("/home/u/c");
         s.dismiss_recent("/home/u/a");
         assert_eq!(s.recent_folders("/home/u", None, HOUR, 6), ["/home/u/b"]);
+        // Its one access was forgotten (`dismissRecent` downvotes); the
+        // next use lists it again, tied with b's two older accesses.
         s.record_access("/home/u/a", HOUR);
+        let mut listed = s.recent_folders("/home/u", None, HOUR, 6);
+        listed.sort();
         assert_eq!(
-            s.recent_folders("/home/u", None, HOUR, 6),
+            listed,
             ["/home/u/a", "/home/u/b"],
-            "re-access un-dismisses and outranks"
+            "re-access lists it again"
         );
     }
 

@@ -17,6 +17,13 @@ pub type Changes = UnboundedReceiver<()>;
 /// Keeps a watch alive; dropping it stops notifications.
 pub struct WatchGuard(#[allow(dead_code)] Box<dyn Any>);
 
+impl WatchGuard {
+    /// Keeps `owner` (a watcher handle) alive as long as the guard.
+    pub(crate) fn new(owner: Box<dyn Any>) -> Self {
+        Self(owner)
+    }
+}
+
 pub trait DirWatcher {
     /// Watches `dir` non-recursively. `None` when the platform refuses.
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)>;

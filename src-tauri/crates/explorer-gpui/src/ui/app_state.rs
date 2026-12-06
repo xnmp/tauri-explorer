@@ -33,6 +33,9 @@ pub struct AppState {
     pub os_clipboard: Rc<dyn crate::model::clipboard::OsClipboard>,
     /// Directory change source; tests swap in `ManualWatcher`.
     pub watcher: Rc<dyn DirWatcher>,
+    /// Config autoreload's change source (the platform's config watcher);
+    /// tests swap in `ManualConfigWatcher`.
+    pub config_watcher: Rc<dyn crate::model::config_watch::ConfigWatcher>,
     /// Opens a file with its default application; tests record instead.
     pub launcher: Launcher,
     /// Open with…: the installed applications for a file and the launch of
@@ -194,6 +197,7 @@ impl AppState {
             clipboard: Default::default(),
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
             watcher: Rc::new(NotifyWatcher),
+            config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
             launcher: system_launcher(),
             open_with: crate::model::open_with::Apps::system(),
             transfers: Rc::new(futures::lock::Mutex::new(())),

@@ -2,6 +2,7 @@
 //! filesystem mutations. Views hold these and render them.
 
 pub mod clipboard;
+pub mod config_watch;
 pub mod content_search;
 pub mod crash;
 pub mod git;

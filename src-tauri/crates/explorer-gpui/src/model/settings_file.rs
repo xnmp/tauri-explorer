@@ -150,39 +150,6 @@ fn write_target(path: &Path) -> std::io::Result<PathBuf> {
     )))
 }
 
-/// The folders whose changes can change what `path` reads: its own folder,
-/// the folder of each symlink along its chain and of the chain's end
-/// (config autoreload follows link targets: #604, `config_watch.rs`). A
-/// dotfile manager edits the target, and inotify reports that only in the
-/// target's folder. Reads the filesystem; call off the UI thread.
-pub fn watch_dirs(path: &Path) -> Vec<PathBuf> {
-    const MAX_SYMLINKS: usize = 40;
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut push = |p: &Path| {
-        if let Some(dir) = p.parent() {
-            // Canonical folders: a watch on a symlinked folder path does not
-            // see writes made through its target.
-            let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            if !dirs.contains(&dir) {
-                dirs.push(dir);
-            }
-        }
-    };
-    let mut current = path.to_path_buf();
-    push(&current);
-    for _ in 0..MAX_SYMLINKS {
-        let Ok(next) = std::fs::read_link(&current) else {
-            break;
-        };
-        current = match current.parent() {
-            Some(dir) if next.is_relative() => dir.join(next),
-            _ => next,
-        };
-        push(&current);
-    }
-    dirs
-}
-
 /// Atomic write beside the target: an owner-only temp file, then rename
 /// over it. A failure removes the temp file.
 fn write_atomic(path: &Path, map: &Map<String, Value>) -> std::io::Result<()> {
@@ -318,37 +285,6 @@ impl SettingsFile {
     /// Whether `current` holds changes the file does not have yet.
     pub fn pending(&self, current: &Settings) -> bool {
         *current != self.baseline
-    }
-}
-
-#[cfg(test)]
-mod watch_dir_tests {
-    use super::watch_dirs;
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_chain_adds_each_target_folder_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(dir.path()).unwrap();
-        for d in ["config", "a", "b"] {
-            std::fs::create_dir(base.join(d)).unwrap();
-        }
-        std::fs::write(base.join("b/settings.json"), "{}").unwrap();
-        std::os::unix::fs::symlink("../b/settings.json", base.join("a/settings.json")).unwrap();
-        std::os::unix::fs::symlink(
-            base.join("a/settings.json"),
-            base.join("config/settings.json"),
-        )
-        .unwrap();
-        assert_eq!(
-            watch_dirs(&base.join("config/settings.json")),
-            [base.join("config"), base.join("a"), base.join("b")]
-        );
-        assert_eq!(
-            watch_dirs(&base.join("b/settings.json")),
-            [base.join("b")],
-            "a plain file: its folder"
-        );
     }
 }
 

@@ -9,8 +9,11 @@
 //!   path, a lost or invalidated root drops that root's listings.
 //! - [`SearchCacheWatch`] is a complete coverage for a shell without directory
 //!   leases (the GPUI shell): it owns a [`SearchObservation`] over the native
-//!   `notify` watcher and covers a root from the first search under it until
-//!   [`SearchCacheWatch::release`].
+//!   `notify` watcher and covers a root from the first search of it that is not
+//!   cancelled until [`SearchCacheWatch::release`]. Recursive watches are a
+//!   bounded OS resource (inotify's `max_user_watches` is shared with the
+//!   shell's own directory watches), so the shell must release a root when it
+//!   stops searching it, as the app does when a pane's lease ends.
 //!
 //! The Tauri app admits a root only while one of its panes' directory leases
 //! covers it, so it composes the same [`SearchObservation`] and
@@ -91,9 +94,13 @@ pub fn recursive_observation<C: CacheInvalidation>(
 }
 
 /// Recursive search-cache coverage for a shell without directory leases.
-/// A root is covered from the first search that asks for it (if the native
-/// watch installs) until [`Self::release`]; native faults withdraw coverage
-/// until the worker's recovery reinstalls it.
+/// A root is covered from the first uncancelled search of it (once the native
+/// watch installs; a failed install keeps retrying) until [`Self::release`];
+/// native faults withdraw coverage until the worker's recovery reinstalls it.
+/// Nothing is released automatically: the owner decides when a root stops
+/// being searched (for example when the Quick Open root changes) and must call
+/// [`Self::release`] then, or a searched root such as the home folder keeps a
+/// recursive watch over its whole tree.
 pub struct SearchCacheWatch<C: CacheInvalidation = GlobalSearchCache> {
     search: SearchObservation,
     cache: C,

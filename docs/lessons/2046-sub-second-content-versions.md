@@ -21,8 +21,13 @@ forward from the floor). Sorting and the displayed `modified` text stay on
 whole seconds. Row equality compares the nanoseconds, and every wire form
 carries them as `modified_nanos`, omitted when 0: `DeltaEntry`, `FileEntry`
 JSON and an optional TEL column flagged `nanos` in the header (absent when every
-row is whole, so whole-second listings keep their bytes). `thumbnailVersion`,
-`sameEntry` and window seeds read it.
+row is whole; real filesystems almost always store sub-second times, so most
+listings carry it, +4 bytes a row). `thumbnailVersion`, `sameEntry` and window
+seeds read it, and the other content-version keys (the Preview pane's load,
+image and text cache keys, the media-duration revision, folder-thumbnail
+freshness) use `modifiedStamp` (`domain/file.ts`). The AI column's persisted
+value cache stays keyed on the whole-second `modified`: re-keying it would ask
+the model again for every cached value.
 
 **Rule.** A version derived from a file's metadata needs the metadata's full
 precision at every hop, including the equality that decides whether a change is
@@ -33,4 +38,5 @@ Tests: `vfs::tests::a_same_second_same_size_rewrite_is_a_changed_row` in
 `explorer-core` (fails with whole-second rows: the rescan reports `Unchanged`),
 `files::entry_tests` in the platform, the `nanos` cases of
 `tests/fixtures/directory-wire.json` and `tests/api/directory-wire.test.ts`,
-`tests/state/thumbnail-cache.test.ts`, `tests/domain/directory-reconciliation.test.ts`.
+`tests/state/thumbnail-cache.test.ts`, `tests/state/preview-content.test.ts`,
+`tests/domain/media-duration.test.ts`, `tests/domain/directory-reconciliation.test.ts`.

@@ -27,5 +27,8 @@ describe("mediaDurationRevision (#995)", () => {
     expect(mediaDurationRevision({ size: 10, modified: "2026-01-01T00:00:00Z" })).toBe(base);
     expect(mediaDurationRevision({ size: 11, modified: "2026-01-01T00:00:00Z" })).not.toBe(base);
     expect(mediaDurationRevision({ size: 10, modified: "2026-01-01T00:00:01Z" })).not.toBe(base);
+    // A rewrite within the same second differs in its sub-second time (#2046).
+    expect(mediaDurationRevision({ size: 10, modified: "2026-01-01T00:00:00Z", modified_nanos: 5 })).not.toBe(base);
+    expect(mediaDurationRevision({ size: 10, modified: "2026-01-01T00:00:00Z", modified_nanos: 0 })).toBe(base);
   });
 });

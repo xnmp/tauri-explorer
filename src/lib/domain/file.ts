@@ -32,6 +32,15 @@ export interface FileEntry {
   readonly trash?: TrashEntryInfo;
 }
 
+/**
+ * `modified` to the nanosecond, for content-version keys: unlike the listing's
+ * whole-second `modified` text it changes when a file is rewritten within one
+ * second (#2046). Whole-second times keep their `modified` text.
+ */
+export function modifiedStamp(entry: { readonly modified: string; readonly modified_nanos?: number }): string {
+  return entry.modified_nanos ? `${entry.modified}+${entry.modified_nanos}` : entry.modified;
+}
+
 /** Where a trashed entry came from; its `path` is a `trash://` identity. */
 export interface TrashEntryInfo {
   /** Opaque native ID; restore resolves it to the captured trash artifact. */

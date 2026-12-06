@@ -20,6 +20,7 @@ use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
 use crate::domain::status::KindCounts;
+use crate::domain::thumbnails::TileLayout;
 use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
 use crate::model::preview::{PaneSelection, PreviewSubject};
 
@@ -132,6 +133,8 @@ pub struct PaneState {
     /// The Details and List row geometry, from Settings (row thumbnails,
     /// #1465): every row height, cursor reveal and List slot reads it.
     pub row_metrics: RowMetrics,
+    /// The Tiles geometry, from the Thumbnail Size setting.
+    pub tile_layout: TileLayout,
 }
 
 impl PaneState {
@@ -161,6 +164,7 @@ impl PaneState {
             settled: None,
             miller: None,
             row_metrics: RowMetrics::default(),
+            tile_layout: TileLayout::default(),
         }
     }
 
@@ -173,6 +177,7 @@ impl PaneState {
         pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
+        pane.tile_layout = source.tile_layout;
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
                 Arc::clone(listing.arena()),

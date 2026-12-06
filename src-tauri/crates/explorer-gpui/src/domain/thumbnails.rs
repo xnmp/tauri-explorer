@@ -22,12 +22,120 @@ pub struct TileSize {
     pub quality: u8,
 }
 
-/// The `small` tier, the WebView's default and the shell's tile size.
+/// The `small` tier, the WebView's default.
 pub const SMALL: TileSize = TileSize {
     display: 48,
     generate: 96,
     quality: 75,
 };
+
+/// The Tiles size setting (`thumbnailSize`, `ThumbnailSize` in
+/// `domain/tile-layout.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ThumbnailSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+    XLarge,
+}
+
+impl ThumbnailSize {
+    pub const ALL: [ThumbnailSize; 4] = [
+        ThumbnailSize::Small,
+        ThumbnailSize::Medium,
+        ThumbnailSize::Large,
+        ThumbnailSize::XLarge,
+    ];
+
+    /// The stored value (`settings.json`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThumbnailSize::Small => "small",
+            ThumbnailSize::Medium => "medium",
+            ThumbnailSize::Large => "large",
+            ThumbnailSize::XLarge => "xlarge",
+        }
+    }
+
+    /// A stored value; `None` for anything else (`isThumbnailSize`).
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == value)
+    }
+
+    /// `THUMBNAIL_SIZE_CONFIG`: the drawn size and what the backend makes.
+    pub fn tile(self) -> TileSize {
+        let (display, generate, quality) = match self {
+            ThumbnailSize::Small => return SMALL,
+            ThumbnailSize::Medium => (64, 128, 80),
+            ThumbnailSize::Large => (96, 192, 85),
+            ThumbnailSize::XLarge => (128, 256, 90),
+        };
+        TileSize {
+            display,
+            generate,
+            quality,
+        }
+    }
+}
+
+/// The reserved two-line name block (13px text at line height 1.4).
+pub const TILE_NAME_BLOCK: f32 = 37.0;
+/// The gap between a tile's icon and its name.
+pub const TILE_ICON_GAP: f32 = 4.0;
+
+/// One tile size's geometry (`tileLayout`), as the Tiles grid lays it out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileLayout {
+    pub size: ThumbnailSize,
+    /// The icon or thumbnail square and the thumbnail made for it.
+    pub tile: TileSize,
+    /// A grid column's width (`gridMinWidth`).
+    pub min_width: f32,
+    /// The gap between tiles, both axes.
+    pub gap: f32,
+    /// The tile's top padding: the icon's offset inside it.
+    pub pad_top: f32,
+    /// A tile's height: top padding, icon, gap and the name block.
+    pub height: f32,
+    /// Folders show a preview of their images (large and extra large only,
+    /// like Windows Explorer).
+    pub show_folder_thumbnails: bool,
+}
+
+impl TileLayout {
+    /// The icon square in px.
+    pub fn icon(&self) -> f32 {
+        self.tile.display as f32
+    }
+}
+
+/// `tileLayout(size)` at the default density.
+pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
+    let tile = size.tile();
+    let small = size == ThumbnailSize::Small;
+    let pad_top = if small { 6.0 } else { 12.0 };
+    TileLayout {
+        size,
+        tile,
+        min_width: match size {
+            ThumbnailSize::Small => 84.0,
+            ThumbnailSize::Medium => 108.0,
+            ThumbnailSize::Large => 140.0,
+            ThumbnailSize::XLarge => 172.0,
+        },
+        gap: if small { 2.0 } else { 6.0 },
+        pad_top,
+        height: pad_top + tile.display as f32 + TILE_ICON_GAP + TILE_NAME_BLOCK,
+        show_folder_thumbnails: matches!(size, ThumbnailSize::Large | ThumbnailSize::XLarge),
+    }
+}
+
+impl Default for TileLayout {
+    fn default() -> Self {
+        tile_layout(ThumbnailSize::default())
+    }
+}
 
 /// Decoded thumbnails kept (the platform's own LRU holds 512 data URIs).
 pub const CAPACITY: usize = 512;
@@ -274,6 +382,75 @@ mod tests {
             .into_iter()
             .flat_map(|started| cache.finish(started, Some(value), at).evicted)
             .collect()
+    }
+
+    #[test]
+    fn each_size_has_its_webview_geometry_and_only_big_tiles_preview_folders() {
+        let rows: Vec<(&str, u32, u32, u8, f32, f32, bool)> = ThumbnailSize::ALL
+            .into_iter()
+            .map(|s| {
+                let l = tile_layout(s);
+                (
+                    s.as_str(),
+                    l.tile.display,
+                    l.tile.generate,
+                    l.tile.quality,
+                    l.min_width,
+                    l.gap,
+                    l.show_folder_thumbnails,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("small", 48, 96, 75, 84.0, 2.0, false),
+                ("medium", 64, 128, 80, 108.0, 6.0, false),
+                ("large", 96, 192, 85, 140.0, 6.0, true),
+                ("xlarge", 128, 256, 90, 172.0, 6.0, true),
+            ]
+        );
+        // The backend makes twice the drawn size: a sharp HiDPI picture
+        // that still fits the square it is drawn in (`2cfaa5671`).
+        for s in ThumbnailSize::ALL {
+            assert_eq!(s.tile().generate, 2 * s.tile().display);
+            assert_eq!(ThumbnailSize::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(ThumbnailSize::parse("huge"), None);
+        assert_eq!(ThumbnailSize::parse(""), None);
+        assert_eq!(
+            ThumbnailSize::parse("Small"),
+            None,
+            "stored values are lowercase"
+        );
+        assert_eq!(
+            tile_layout(ThumbnailSize::Small).height,
+            6.0 + 48.0 + 4.0 + 37.0
+        );
+        assert_eq!(
+            tile_layout(ThumbnailSize::Large).height,
+            12.0 + 96.0 + 4.0 + 37.0
+        );
+        assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
+    }
+
+    #[test]
+    fn another_size_is_another_key_so_a_resize_loads_anew() {
+        let mut cache = ThumbCache::<u8>::default();
+        let small = key("a.png", 1);
+        cache.request(&small, (), now());
+        let k = cache.start_loads().remove(0);
+        cache.finish(k, Some(1), now());
+        let large = ThumbKey {
+            size: ThumbnailSize::Large.tile(),
+            ..small.clone()
+        };
+        assert_eq!(
+            cache.request(&large, (), now()),
+            None,
+            "made again at 192px"
+        );
+        assert_eq!(cache.request(&small, (), now()), Some(1));
     }
 
     #[test]

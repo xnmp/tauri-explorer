@@ -95,8 +95,11 @@ impl PaneView {
         // Row thumbnails change every row's height (#1465): keep the
         // cursor on screen at the new pitch.
         let metrics = AppState::get(cx).settings.row_metrics();
-        if metrics != self.state.row_metrics {
+        // So does the Tiles size.
+        let tiles = AppState::get(cx).settings.tile_layout();
+        if metrics != self.state.row_metrics || tiles != self.state.tile_layout {
             self.state.row_metrics = metrics;
+            self.state.tile_layout = tiles;
             self.reveal_cursor();
             cx.notify();
         }

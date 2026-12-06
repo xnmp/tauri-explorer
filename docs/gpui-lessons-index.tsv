@@ -1370,7 +1370,7 @@ C:e2ed5bb44	commit	fix: resolve correct xdg handler for files by extension, not 
 C:1b8c576d0	commit	fix: avoid UI flash on refresh when nothing changed	refresh reset loading state	refresh,flash,reload	RULE	HONOURED-UNTESTED	-	watcher-refresh
 C:378626121	commit	fix: resolve all 10 svelte-check type errors	type fixes and hooks	svelte-check,types	N/A-INFRA	-	-	other
 C:5de7413c2	commit	fix: post-edit hook filters type errors to edited file only	agent hook script	hook,typecheck	N/A-INFRA	-	-	other
-C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	HONOURED-UNTESTED	-	thumbnails
+C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	HONOURED-TESTED	-	thumbnails
 C:9f7f1f7c9	commit	fix: move waitForTimeout outside command filter perf measurement	e2e perf spec	e2e,perf	N/A-INFRA	-	-	other
 C:f4356f393	commit	fix: scale file icons to fill tile at medium/large sizes	CSS icon sizing	tiles,icon size	N/A-WEBVIEW	-	-	file-list-views
 C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	UNCLEAR	-	window-chrome
@@ -1378,7 +1378,7 @@ C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow 
 C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	HONOURED-TESTED	-	marquee
 C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via clean-rebuild	dev script	dev script,cache	N/A-INFRA	-	-	other
 C:444941d3e	commit	fix: sync SvelteKit before dev server start to prevent PostCSS errors	dev script	sveltekit,postcss	N/A-INFRA	-	-	other
-C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	HONOURED-UNTESTED	-	thumbnails
+C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	HONOURED-TESTED	-	thumbnails
 C:13519da66	commit	fix: pass None for quality in thumbnail test calls	test call signature	thumbnail,test	N/A-INFRA	-	-	thumbnails
 C:a3d087e8d	commit	fix: prevent type-ahead from hijacking keystrokes during inline rename	type-ahead ran while rename input focused	type-ahead,rename,keystrokes	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:40f13b2bc	commit	fix: use .targets() to actually suppress stdout logging in release	tauri log plugin config	logging,stdout,release	N/A-INFRA	-	-	other

@@ -59,12 +59,6 @@ pub use bin::BinAction;
 pub const DETAILS_ROW: f32 = crate::domain::row_thumbnails::DETAILS_ROW;
 pub const LIST_COLUMN: f32 = 260.0;
 pub const LIST_GAP: f32 = 16.0;
-/// Tiles "small" (`tile-layout.ts`).
-pub const TILE_ICON: f32 = 48.0;
-pub const TILE_MIN_WIDTH: f32 = 84.0;
-pub const TILE_GAP: f32 = 2.0;
-pub const TILE_NAME_BLOCK: f32 = 37.0;
-pub const TILE_PAD_Y: f32 = 6.0;
 
 /// Why a listing loads: it decides the vanished-folder fallback and whether
 /// the load covers pending watcher events.
@@ -386,6 +380,7 @@ impl PaneView {
         };
         view.state.set_capability(view.wanted_capability(cx));
         view.state.row_metrics = AppState::get(cx).settings.row_metrics();
+        view.state.tile_layout = AppState::get(cx).settings.tile_layout();
         let request = view.state.reload();
         view.start_load(request, cx);
         view
@@ -1796,7 +1791,8 @@ impl PaneView {
     fn tile_columns(&self) -> usize {
         let scale = 1.0;
         let width = self.viewport.get().width.to_f64() as f32 / scale;
-        (((width - 16.0 + TILE_GAP) / (TILE_MIN_WIDTH + TILE_GAP)).floor() as usize).max(1)
+        let layout = self.state.tile_layout;
+        (((width - 16.0 + layout.gap) / (layout.min_width + layout.gap)).floor() as usize).max(1)
     }
 
     fn flow_rows(&self) -> usize {

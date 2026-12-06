@@ -14,6 +14,7 @@ use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 use crate::domain::row_thumbnails::RowMetrics;
+use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TileLayout};
 
 /// `navBarButtons`: which navigation buttons the address bar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,9 @@ pub struct Settings {
     pub list_view_columns: usize,
     /// Classic List auto-column width.
     pub list_column_max_width: f32,
+    /// The Tiles size tier: `small`, `medium`, `large` or `xlarge`
+    /// ([`ThumbnailSize`]).
+    pub thumbnail_size: String,
     /// Details and List rows show 48px thumbnails in taller rows (#1465).
     pub row_thumbnails: bool,
     pub zoom_level: u32,
@@ -131,6 +135,7 @@ impl Default for Settings {
             os_recent_sources: true,
             list_view_columns: 0,
             list_column_max_width: 250.0,
+            thumbnail_size: ThumbnailSize::default().as_str().into(),
             row_thumbnails: false,
             zoom_level: 100,
             theme: "light".into(),
@@ -221,6 +226,7 @@ impl Settings {
             250.0
         };
         self.view_mode = self.view_mode().label().to_lowercase();
+        self.thumbnail_size = self.thumbnail_size().as_str().into();
         self.preview_pane_position = self.dock_mode().as_str().into();
         for (stored, position) in [
             (&mut self.preview_pane_width, DockPosition::Right),
@@ -250,6 +256,15 @@ impl Settings {
         }
     }
 
+    pub fn thumbnail_size(&self) -> ThumbnailSize {
+        ThumbnailSize::parse(&self.thumbnail_size).unwrap_or_default()
+    }
+
+    /// The Tiles geometry these settings lay out with.
+    pub fn tile_layout(&self) -> TileLayout {
+        tile_layout(self.thumbnail_size())
+    }
+
     /// The Details and List row geometry these settings lay out with.
     pub fn row_metrics(&self) -> RowMetrics {
         RowMetrics::new(self.row_thumbnails)
@@ -266,6 +281,7 @@ impl Settings {
         match key {
             Theme => Choice(self.theme.clone()),
             Zoom => Number(self.zoom_level as i64),
+            ThumbnailSize => Choice(self.thumbnail_size.clone()),
             RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
             ShowAddressBar => Bool(self.show_address_bar),
@@ -337,6 +353,7 @@ impl Settings {
                 match key {
                     Theme => next.theme = c,
                     DefaultView => next.view_mode = c,
+                    ThumbnailSize => next.thumbnail_size = c,
                     PreviewPosition => next.preview_pane_position = c,
                     _ => {}
                 }
@@ -361,6 +378,7 @@ impl Settings {
 pub enum SettingKey {
     Theme,
     Zoom,
+    ThumbnailSize,
     RowThumbnails,
     ShowSidebar,
     ShowAddressBar,
@@ -469,6 +487,7 @@ impl SettingRow {
         match self.key {
             Theme => "theme",
             Zoom => "zoom",
+            ThumbnailSize => "thumbnail-size",
             RowThumbnails => "row-thumbnails",
             ShowSidebar => "show-sidebar",
             ShowAddressBar => "show-address-bar",
@@ -503,6 +522,12 @@ pub const THEME_OPTIONS: &[(&str, &str)] =
     &[("light", "Light"), ("dark", "Dark"), ("system", "System")];
 pub const VIEW_OPTIONS: &[(&str, &str)] =
     &[("details", "Details"), ("list", "List"), ("tiles", "Tiles")];
+pub const THUMBNAIL_SIZE_OPTIONS: &[(&str, &str)] = &[
+    ("small", "Small"),
+    ("medium", "Medium"),
+    ("large", "Large"),
+    ("xlarge", "Extra Large"),
+];
 pub const DOCK_OPTIONS: &[(&str, &str)] = &[
     ("right", "Right"),
     ("bottom", "Bottom"),
@@ -524,6 +549,7 @@ const TOGGLE: Control = Control::Toggle;
 pub const ROWS: &[SettingRow] = &[
     row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
     row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
+    row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
     row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
     row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
     row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
@@ -724,6 +750,7 @@ mod tests {
             preview_pane_height: f32::NAN,
             preview_font_size: -3.0,
             theme: " ".into(),
+            thumbnail_size: "huge".into(),
             ..Settings::default()
         };
         s.sanitize();
@@ -736,6 +763,7 @@ mod tests {
         assert_eq!(s.preview_pane_height, 0.0);
         assert_eq!(s.preview_font_size, 12.0);
         assert_eq!(s.theme, "light");
+        assert_eq!(s.thumbnail_size, "small", "an unknown tile size");
         let mut z = Settings::default();
         z.zoom_by(-100);
         assert_eq!(z.zoom_level, 50);

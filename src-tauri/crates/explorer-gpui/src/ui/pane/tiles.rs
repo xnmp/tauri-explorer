@@ -9,7 +9,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts, SELECTION_BAR};
-use super::{TILE_GAP, TILE_ICON, TILE_MIN_WIDTH, TILE_NAME_BLOCK, TILE_PAD_Y};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
@@ -24,8 +23,6 @@ use crate::ui::theme::Tokens;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
-/// A tile's box: padding, icon, gap and the two-line name block.
-pub const TILE_HEIGHT: f32 = TILE_PAD_Y + TILE_ICON + 4.0 + TILE_NAME_BLOCK;
 /// The grid's side padding and top padding.
 const GRID_X: f32 = 8.0;
 const GRID_TOP: f32 = 6.0;
@@ -91,9 +88,10 @@ impl PaneView {
         let columns = self.tile_columns();
         let input = TileInput {
             columns,
-            width: columns as f32 * TILE_MIN_WIDTH + columns.saturating_sub(1) as f32 * TILE_GAP,
-            gap: TILE_GAP,
-            tile_height: TILE_HEIGHT,
+            width: columns as f32 * self.state.tile_layout.min_width
+                + columns.saturating_sub(1) as f32 * self.state.tile_layout.gap,
+            gap: self.state.tile_layout.gap,
+            tile_height: self.state.tile_layout.height,
             viewport_height: self.viewport.get().height.to_f64() as f32,
         };
         Some(tile_panels::build_model(
@@ -221,7 +219,7 @@ impl PaneView {
             div()
                 .id(SharedString::from(format!("tile-name-{}", texts.path)))
                 .test_support()
-                .h(tk.px(TILE_NAME_BLOCK))
+                .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                 .w_full()
                 .min_w_0()
                 .text_center()
@@ -240,7 +238,7 @@ impl PaneView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .pt(tk.px(TILE_PAD_Y))
+                .pt(tk.px(self.state.tile_layout.pad_top))
                 .gap(tk.px(4.))
                 // `.tile-item`: the selected edge is an underline, with the
                 // bottom corners nearly square; a tab is square and open on
@@ -268,7 +266,7 @@ impl PaneView {
                                 texts.is_dir,
                                 texts.is_git,
                                 texts.is_symlink,
-                                TILE_ICON,
+                                self.state.tile_layout.icon(),
                             )
                             .into_any_element(),
                         }),
@@ -295,7 +293,14 @@ impl PaneView {
         if texts.is_dir || !thumbnails::is_thumbnailable(&texts.name) {
             return None;
         }
-        self.thumbnail_image(pos, texts, thumbnails::SMALL, "tile-thumb", tk, cx)
+        self.thumbnail_image(
+            pos,
+            texts,
+            self.state.tile_layout.tile,
+            "tile-thumb",
+            tk,
+            cx,
+        )
     }
 
     /// `.tile-caret`: a round badge on a top-level folder's icon that opens
@@ -332,8 +337,10 @@ impl PaneView {
                 .id(SharedString::from(format!("caret-{path}")))
                 .test_support()
                 .absolute()
-                .left(tk.px(TILE_MIN_WIDTH / 2.0 + TILE_ICON / 2.0 - 14.0))
-                .top(tk.px(TILE_PAD_Y + TILE_ICON - 14.0))
+                .left(tk.px(self.state.tile_layout.min_width / 2.0
+                    + self.state.tile_layout.icon() / 2.0
+                    - 14.0))
+                .top(tk.px(self.state.tile_layout.pad_top + self.state.tile_layout.icon() - 14.0))
                 .size(tk.px(20.))
                 .flex()
                 .items_center()
@@ -397,12 +404,17 @@ impl PaneView {
                         let end = (start + columns).min(this.state.len());
                         div()
                             .flex()
-                            .gap(tk.px(TILE_GAP))
+                            .gap(tk.px(this.state.tile_layout.gap))
                             .px(tk.px(GRID_X))
-                            .pb(tk.px(TILE_GAP))
+                            .pb(tk.px(this.state.tile_layout.gap))
                             .children((start..end).filter_map(|pos| {
                                 let tile = this.tile(pos, now, &tk, cx)?;
-                                Some(div().w(tk.px(TILE_MIN_WIDTH)).flex_none().child(tile))
+                                Some(
+                                    div()
+                                        .w(tk.px(this.state.tile_layout.min_width))
+                                        .flex_none()
+                                        .child(tile),
+                                )
                             }))
                             .into_any_element()
                     })
@@ -470,7 +482,7 @@ impl PaneView {
                 }
                 // A stacked panel's tab (its ribbon is not ported).
                 let (x0, x1) = tile_panels::tab_x(b.col, &model.metrics);
-                let (y0, y1) = (row_y, row_y + TILE_HEIGHT);
+                let (y0, y1) = (row_y, row_y + self.state.tile_layout.height);
                 children.push(
                     div()
                         .absolute()
@@ -492,7 +504,7 @@ impl PaneView {
                             .left(tk.px(GRID_X + x0))
                             .top(tk.px(row_y))
                             .w(tk.px(x1 - x0))
-                            .h(tk.px(TILE_HEIGHT))
+                            .h(tk.px(self.state.tile_layout.height))
                             .child(tile)
                             .into_any_element(),
                     );
@@ -541,30 +553,30 @@ impl PaneView {
         let row_height = model.row_height;
         let first_row = ((top - pad_top) / row_height).floor().max(0.0) as usize;
         let last_row = ((top + b.height) / row_height).ceil() as usize + 1;
-        let tiles =
-            spec.entries
-                .iter()
-                .enumerate()
-                .skip(first_row * cols)
-                .take((last_row.saturating_sub(first_row)) * cols)
-                .filter_map(|(offset, &entry)| {
-                    let (row, col) = (offset / cols, offset % cols);
-                    let tile = self.tile(entry, now, tk, cx)?;
-                    Some(
-                        div()
-                            .absolute()
-                            .left(tk.px(PANEL_PAD_NEAR
-                                + inset
-                                + col as f32 * spec.track
-                                + TILE_GAP / 2.0))
-                            .top(tk.px(pad_top + row as f32 * row_height - top))
-                            .w(tk.px(spec.track - TILE_GAP))
-                            .h(tk.px(TILE_HEIGHT))
-                            .child(tile)
-                            .into_any_element(),
-                    )
-                })
-                .collect::<Vec<_>>();
+        let tiles = spec
+            .entries
+            .iter()
+            .enumerate()
+            .skip(first_row * cols)
+            .take((last_row.saturating_sub(first_row)) * cols)
+            .filter_map(|(offset, &entry)| {
+                let (row, col) = (offset / cols, offset % cols);
+                let tile = self.tile(entry, now, tk, cx)?;
+                Some(
+                    div()
+                        .absolute()
+                        .left(tk.px(PANEL_PAD_NEAR
+                            + inset
+                            + col as f32 * spec.track
+                            + self.state.tile_layout.gap / 2.0))
+                        .top(tk.px(pad_top + row as f32 * row_height - top))
+                        .w(tk.px(spec.track - self.state.tile_layout.gap))
+                        .h(tk.px(self.state.tile_layout.height))
+                        .child(tile)
+                        .into_any_element(),
+                )
+            })
+            .collect::<Vec<_>>();
         let message = spec
             .message
             .clone()

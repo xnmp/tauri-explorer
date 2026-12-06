@@ -2050,7 +2050,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `1b8c576d0` | refresh keeps old rows until new listing lands. | RULE | HONOURED-UNTESTED | model/pane.rs:158 reload() only sets pending; no loading reset. Not fingerprint-skipped. |
 | `378626121` | fix: resolve all 10 svelte-check type errors | N/A-INFRA | - | Type errors and agent hooks |
 | `5de7413c2` | fix: post-edit hook filters type errors to edited file only | N/A-INFRA | - | Agent tooling |
-| `2005daccb` | fix: reload thumbnails when size/quality changes | RULE | HONOURED-UNTESTED | The tile size is part of the key (`ThumbKey.size`), so another size or quality loads anew. |
+| `2005daccb` | fix: reload thumbnails when size/quality changes | RULE | HONOURED-TESTED | The tile size is part of the key (`ThumbKey.size`), so another size or quality loads anew: tests/ui_thumbnail_size.rs::image_thumbnails_render_at_large_and_extra_large (revert-checked: requesting the small tier at Large times out waiting for the 192px thumbnail) and domain::thumbnails another_size_is_another_key_so_a_resize_loads_anew. |
 | `9f7f1f7c9` | fix: move waitForTimeout outside command filter perf measurement | N/A-INFRA | - | Playwright spec only |
 | `f4356f393` | fix: scale file icons to fill tile at medium/large sizes | N/A-WEBVIEW | - | CSS sizing |
 | `671c1abdc` | menus stay on screen. | RULE | UNCLEAR | GPUI uses gpui_kit PopupMenu (pane.rs:1753); edge fitting unverified, open a menu at bottom-right to check. |
@@ -2058,7 +2058,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `14ebb2e0c` | fix: reduce marquee drag lag at medium/large tile sizes | RULE | HONOURED-TESTED | `Marquee::take_hits` reports only changed hit sets, so unchanged moves touch no selection; domain::marquee take_hits_reports_only_changes. |
 | `b35e26de7` | fix: dev.sh default path nukes caches directly instead of via clean-rebuild | N/A-INFRA | - | Dev script |
 | `444941d3e` | fix: sync SvelteKit before dev server start to prevent PostCSS errors | N/A-INFRA | - | Dev script |
-| `2cfaa5671` | fix: separate display size from backend genSize in ThumbnailImage | RULE | HONOURED-UNTESTED | Display size (48px) and generated size (96px, quality 75) are separate (`TileSize`). |
+| `2cfaa5671` | fix: separate display size from backend genSize in ThumbnailImage | RULE | HONOURED-TESTED | Display and generated sizes are separate (`TileSize`, per Thumbnail Size tier): tests/ui_thumbnail_size.rs::image_thumbnails_render_at_large_and_extra_large asserts a 192px bitmap in a 96px square (revert-checked: drawing at the generated size fails it). |
 | `13519da66` | fix: pass None for quality in thumbnail test calls | N/A-INFRA | - | Rust test call fix only |
 | `a3d087e8d` | rename input owns keys. | RULE | HONOURED-UNTESTED | ui/pane.rs:889 `if !self.focus.is_focused(window) { return; }` skips type-ahead; no test types into rename. |
 | `40f13b2bc` | fix: use .targets() to actually suppress stdout logging in release | N/A-INFRA | - | Tauri log plugin config |

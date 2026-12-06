@@ -436,3 +436,21 @@ fn a_folder_cannot_be_opened_with_an_application(cx: &mut TestAppContext) {
         "the disabled item leaves the menu open"
     );
 }
+
+/// "an empty catalogue explains unavailable applications and cancellation
+/// stays inert".
+#[gpui_kit::test]
+fn an_empty_catalogue_says_so_and_cancel_launches_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |state| {
+        state.open_with.list = Arc::new(|_| Box::pin(async { Ok(Vec::new()) }));
+    });
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "open-with-status"),
+        ["No installed application is registered for this file type."]
+    );
+    keys(cx, &fx, "enter");
+    assert!(!chooser_open(cx, &fx), "Enter on Cancel closes");
+    assert!(fx.launches.lock().unwrap().is_empty());
+}

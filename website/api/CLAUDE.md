@@ -2,7 +2,8 @@
 
 The relay is deployed independently of the app; deploy it alongside app changes that depend on it.
 The attachment rules below span the app too: `UserReportDialog.svelte`,
-`state/user-report-draft.svelte.ts`, `src-tauri/src/user_report*.rs` and
+`state/user-report-draft.svelte.ts`, `src-tauri/src/user_report*.rs` (the commands),
+`src-tauri/crates/explorer-platform/src/user_report*.rs` (validation, assembly and transport, #2044) and
 `src-tauri/src/clipboard/report.rs` (clipboard reads:
 `src-tauri/crates/explorer-platform/src/clipboard/content.rs`).
 

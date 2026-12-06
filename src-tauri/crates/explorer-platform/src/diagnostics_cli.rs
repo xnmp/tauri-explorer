@@ -25,14 +25,14 @@ pub const DIAGNOSTICS_FLAG: &str = "--diagnostics";
 /// generated context this mode exists to avoid depending on.
 const IDENTIFIER: &str = "io.github.xnmp.tauri-explorer";
 /// `tauri-plugin-log`'s `LogDir { file_name: None }` file: the product name.
-pub(crate) const LOG_FILE: &str = "tauri-explorer.log";
+pub const LOG_FILE: &str = "tauri-explorer.log";
 const CRASH_PREFIX: &str = "crash-";
 
 /// WARN/ERROR lines quoted from the log.
-pub(crate) const MAX_LOG_LINES: usize = 50;
+pub const MAX_LOG_LINES: usize = 50;
 /// Lines quoted from the newest crash file (header, panic and the top of the
 /// backtrace; the rest is in the file).
-pub(crate) const MAX_CRASH_LINES: usize = 40;
+pub const MAX_CRASH_LINES: usize = 40;
 /// Per-line bound: a single log line can carry a whole serialized payload.
 const MAX_LINE_CHARS: usize = 400;
 /// Only the end of the log is read; it rotates at 10 MB.
@@ -54,7 +54,7 @@ where
 
 /// One crash file in the crash folder, seen (`.seen`) or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CrashFile {
+pub struct CrashFile {
     pub name: String,
     /// Modification time, seconds since the Unix epoch.
     pub modified: Option<u64>,
@@ -62,7 +62,7 @@ pub(crate) struct CrashFile {
 
 /// Everything the report shows, gathered by `collect` or a test.
 #[derive(Debug, Default)]
-pub(crate) struct Input<'a> {
+pub struct Input<'a> {
     pub version: &'a str,
     pub environment: &'a [EnvironmentField],
     /// Display text of the log folder; `None` when it cannot be resolved.
@@ -79,7 +79,7 @@ pub(crate) struct Input<'a> {
 
 /// The newest crash file by modification time; the name breaks ties (and
 /// orders files whose time is unreadable) so the choice is deterministic.
-pub(crate) fn newest_crash(files: &[CrashFile]) -> Option<&CrashFile> {
+pub fn newest_crash(files: &[CrashFile]) -> Option<&CrashFile> {
     files
         .iter()
         .max_by(|a, b| (a.modified, &a.name).cmp(&(b.modified, &b.name)))
@@ -88,7 +88,7 @@ pub(crate) fn newest_crash(files: &[CrashFile]) -> Option<&CrashFile> {
 /// Whether a `tauri-plugin-log` line (`[date][time][LEVEL][target] message`)
 /// is a warning or an error. Only the leading bracket groups are inspected,
 /// so a message that merely mentions `[ERROR]` does not count.
-pub(crate) fn is_warn_or_error(line: &str) -> bool {
+pub fn is_warn_or_error(line: &str) -> bool {
     let mut rest = line;
     for _ in 0..4 {
         let Some(group) = rest.strip_prefix('[') else {
@@ -106,7 +106,7 @@ pub(crate) fn is_warn_or_error(line: &str) -> bool {
 }
 
 /// The last `max` WARN/ERROR lines of `text`, oldest first.
-pub(crate) fn warn_error_tail(text: &str, max: usize) -> Vec<&str> {
+pub fn warn_error_tail(text: &str, max: usize) -> Vec<&str> {
     let mut lines: Vec<&str> = text
         .lines()
         .rev()
@@ -117,7 +117,7 @@ pub(crate) fn warn_error_tail(text: &str, max: usize) -> Vec<&str> {
     lines
 }
 
-pub(crate) fn quote_line(line: &str, home: Option<&str>) -> String {
+pub fn quote_line(line: &str, home: Option<&str>) -> String {
     let line = match home.filter(|home| home.len() > 1) {
         Some(home) => line.replace(home, "~"),
         None => line.to_owned(),
@@ -141,7 +141,7 @@ fn format_time(secs: Option<u64>) -> String {
 }
 
 /// The full report as printed to stdout.
-pub(crate) fn render(input: &Input) -> String {
+pub fn render(input: &Input) -> String {
     let mut out = String::from("Tauri Explorer diagnostics\n\n");
     out.push_str(&environment::render_report_lines(
         input.version,
@@ -219,7 +219,7 @@ pub(crate) fn render(input: &Input) -> String {
     out
 }
 
-pub(crate) fn display(path: &Path) -> String {
+pub fn display(path: &Path) -> String {
     wire_path::lossy(&wire_path::encode_path(path)).into_owned()
 }
 
@@ -269,7 +269,7 @@ fn crash_files(dir: &Path) -> Vec<(CrashFile, PathBuf)> {
 }
 
 /// The current log file, or the newest rotated one when it is missing.
-pub(crate) fn log_file(dir: &Path) -> Option<(String, PathBuf)> {
+pub fn log_file(dir: &Path) -> Option<(String, PathBuf)> {
     let current = dir.join(LOG_FILE);
     if current.is_file() {
         return Some((LOG_FILE.to_owned(), current));
@@ -315,7 +315,7 @@ fn read_head(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn collect_and_render() -> String {
+fn collect_and_render(version: &str) -> String {
     let environment = environment::summary();
     let log_dir = log_dir();
     let log_dir_text = log_dir.as_deref().map(display);
@@ -337,7 +337,7 @@ fn collect_and_render() -> String {
         .and_then(|(_, path)| read_tail(path, MAX_LOG_TAIL_BYTES));
     let home = dirs::home_dir().map(|home| display(&home));
     render(&Input {
-        version: env!("CARGO_PKG_VERSION"),
+        version,
         environment,
         log_dir: log_dir_text.as_deref(),
         log_dir_exists,
@@ -350,17 +350,17 @@ fn collect_and_render() -> String {
 }
 
 #[cfg(windows)]
-use explorer_platform::windows_console::attach_parent_console;
+use crate::windows_console::attach_parent_console;
 
 /// Print the report and return the exit status when `--diagnostics` was
-/// passed; `None` lets the app start normally.
-pub fn run_if_requested() -> Option<i32> {
+/// passed; `None` lets the app start normally. `version` is the shell's own.
+pub fn run_if_requested(version: &str) -> Option<i32> {
     if !requested(std::env::args_os().skip(1)) {
         return None;
     }
     #[cfg(windows)]
     attach_parent_console();
-    let report = collect_and_render();
+    let report = collect_and_render(version);
     let mut stdout = std::io::stdout().lock();
     // A closed pipe (`| head`) must not panic the way `println!` would.
     let written = stdout

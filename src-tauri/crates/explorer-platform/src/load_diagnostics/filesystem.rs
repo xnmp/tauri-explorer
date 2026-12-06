@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Category {
+pub enum Category {
     Local,
     /// Kernel network filesystems (NFS, SMB/CIFS, 9p, AFS, WebDAV, …).
     Network,
@@ -35,7 +35,7 @@ pub(crate) enum Category {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct FilesystemInfo {
+pub struct FilesystemInfo {
     pub fs_type: Option<String>,
     pub mount_point: Option<String>,
     pub category: Category,
@@ -44,7 +44,7 @@ pub(crate) struct FilesystemInfo {
 /// Classify a mount-table filesystem type name. Pure, so the mapping is
 /// testable on every platform. Windows classifies by drive type instead.
 #[cfg_attr(windows, allow(dead_code))]
-pub(crate) fn classify_fs_type(fs_type: &str) -> Category {
+pub fn classify_fs_type(fs_type: &str) -> Category {
     let fs_type = fs_type.to_ascii_lowercase();
     let network_fuse = [
         "sshfs",
@@ -83,14 +83,14 @@ pub(crate) fn classify_fs_type(fs_type: &str) -> Category {
 
 /// Filesystem information for `path`, from the mount table and symlinks on
 /// local mounts only.
-pub(crate) fn filesystem_info(path: &str) -> Option<FilesystemInfo> {
+pub fn filesystem_info(path: &str) -> Option<FilesystemInfo> {
     platform::filesystem_info(path)
 }
 
 /// The mount holding a path, as a mount table describes it.
 #[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MountRow {
+pub struct MountRow {
     pub fs_type: String,
     pub mount_point: PathBuf,
     pub category: Category,
@@ -129,7 +129,7 @@ const MAX_SYMLINK_HOPS: usize = 40;
 /// not itself a mount point; anything else is taken as written. Relative paths and symlink loops yield `path`
 /// unchanged, so the caller falls back to the lexical lookup.
 #[cfg_attr(windows, allow(dead_code))]
-pub(crate) fn resolve_on_local_mounts(
+pub fn resolve_on_local_mounts(
     path: &Path,
     mount_for: impl Fn(&Path) -> Option<MountRow>,
     read_link: impl Fn(&Path) -> std::io::Result<PathBuf>,

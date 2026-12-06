@@ -79,8 +79,6 @@ pub mod shortcuts;
 pub mod trash;
 pub(crate) use explorer_platform::files::trash_artifact;
 pub mod trash_inventory;
-#[cfg(target_os = "linux")]
-use explorer_platform::files::trash_mounts;
 #[cfg(all(test, unix))]
 use explorer_platform::files::trash_origins;
 mod watch_observation;
@@ -99,32 +97,6 @@ pub(crate) use explorer_platform::files::{is_network_share, run_blocking};
 pub(crate) use explorer_platform::files::metadata_to_entry_with_git_repo_probe;
 pub use explorer_platform::files::{FileEntry, FileKind};
 use serde::Serialize;
-#[cfg(target_os = "linux")]
-use std::path::Path;
-
-/// The mount table, for finding the mount that holds a path by pathname
-/// alone. Lookups never stat the path, so they stay responsive while that
-/// mount is hung (slow-load diagnostics, #1022). Bind-mount and namespace
-/// subtleties that trash placement resolves by mount ID do not matter for a
-/// diagnostic.
-#[cfg(target_os = "linux")]
-pub(crate) struct MountTable(trash_mounts::MountSnapshot);
-
-#[cfg(target_os = "linux")]
-impl MountTable {
-    pub(crate) fn read() -> Option<Self> {
-        trash_mounts::MountSnapshot::read().ok().map(Self)
-    }
-
-    /// `(fs type, mount point)` of the mount whose pathname contains `path`.
-    pub(crate) fn mount_for(&self, path: &Path) -> Option<(String, std::path::PathBuf)> {
-        let mount = self.0.resolve_by_path(path)?;
-        Some((
-            crate::wire_path::lossy(&crate::wire_path::encode(&mount.filesystem)).into_owned(),
-            mount.mount_point.clone(),
-        ))
-    }
-}
 
 /// Directory listing response.
 ///

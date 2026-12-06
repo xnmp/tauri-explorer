@@ -15,7 +15,7 @@
 const MEDIA_PREFIXES: [&str; 2] = ["/run/media/", "/media/"];
 
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Redactor {
+pub struct Redactor {
     /// Longest first, so a canonical `/var/home/x` wins over its tail `/home/x`.
     forms: Vec<(String, bool)>,
 }
@@ -39,7 +39,7 @@ impl Redactor {
     /// `homes` are the displayed forms of the home directory (the as-given and
     /// canonical paths). Entries of one character or less are ignored: `/`
     /// would redact every path separator.
-    pub(crate) fn new(homes: &[String], windows: bool) -> Self {
+    pub fn new(homes: &[String], windows: bool) -> Self {
         let mut forms: Vec<(String, bool)> = Vec::new();
         let mut add = |text: String, ignore_case: bool| {
             if text.len() > 1 && !forms.iter().any(|(existing, _)| *existing == text) {
@@ -62,7 +62,7 @@ impl Redactor {
     }
 
     /// The current user's home, as displayed and canonicalized.
-    pub(crate) fn for_current_user() -> Self {
+    pub fn for_current_user() -> Self {
         let mut homes = Vec::new();
         if let Some(home) = dirs::home_dir() {
             homes.push(crate::diagnostics_cli::display(&home));
@@ -75,7 +75,7 @@ impl Redactor {
         Self::new(&homes, cfg!(windows))
     }
 
-    pub(crate) fn redact(&self, line: &str) -> String {
+    pub fn redact(&self, line: &str) -> String {
         let mut out = line.to_owned();
         for (form, ignore_case) in &self.forms {
             out = replace_at_boundary(&out, form, *ignore_case);

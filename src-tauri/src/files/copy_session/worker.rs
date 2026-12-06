@@ -3,7 +3,7 @@ use super::{Conflict, Control, Inspection, Work};
 use crate::{
     error::AppError,
     files::{self, file_ops, mutation::FileMutationReceipt, WorkerCompletion},
-    progress::ProgressTracker,
+    progress::{ProgressTracker, TauriProgress},
 };
 use std::{fs, sync::Arc};
 
@@ -125,8 +125,9 @@ struct CopyWork {
 }
 impl CopyWork {
     fn execute(&mut self) -> Result<FileMutationReceipt, AppError> {
+        let sink = self.native.app.as_ref().map(TauriProgress);
         let mut tracker = ProgressTracker::new(
-            self.native.app.as_ref(),
+            TauriProgress::sink(&sink),
             "copy-progress",
             "Copy cancelled",
             self.native.job_id,

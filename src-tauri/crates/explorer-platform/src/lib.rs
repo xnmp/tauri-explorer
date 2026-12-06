@@ -15,10 +15,15 @@ pub mod ai_rename;
 pub mod archive;
 pub mod child_env;
 pub mod clipboard;
+pub mod config;
 pub mod config_paths;
+pub mod config_watch;
 pub mod content_search;
+pub mod crash_report;
 pub mod diagnostics;
+pub mod diagnostics_cli;
 pub mod durable_dir;
+pub mod environment;
 pub mod error;
 pub mod executor;
 pub mod files;
@@ -46,6 +51,7 @@ pub mod installed_plugins;
 // ffmpeg resolution, so they share its feature gate.
 #[cfg(feature = "native-codecs")]
 pub mod media_duration;
+pub mod load_diagnostics;
 pub mod media_magic;
 pub mod native_deadline;
 pub mod open_history;
@@ -56,15 +62,21 @@ pub mod portal_mode;
 pub mod process_ext;
 #[cfg(unix)]
 pub mod process_supervisor;
+pub mod progress;
+pub mod recent_errors;
 pub(crate) mod recovery_actor;
+pub mod report_redaction;
 pub mod search;
 pub mod search_cache;
 pub mod service_state;
+pub mod session_marker;
 pub mod task_registry;
 pub mod terminal;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
 pub mod update_check;
+pub mod user_report;
+pub mod user_report_github;
 pub mod wallpaper;
 #[cfg(windows)]
 pub mod windows_console;

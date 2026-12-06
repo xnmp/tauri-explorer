@@ -3,7 +3,7 @@
  *
  * A load is an immutable trace of phase spans measured on a monotonic clock
  * (offsets from the trace start). `state/load-watchdog.ts` advances traces and
- * owns the timers; native code (`src-tauri/src/load_diagnostics/`) adds the
+ * owns the timers; native code (`src-tauri/crates/explorer-platform/src/load_diagnostics/`) adds the
  * native phase breakdown and filesystem before persisting a record.
  */
 
@@ -344,7 +344,7 @@ function slowest<T extends { durationMs: number }>(spans: readonly T[]): T | und
   return spans.reduce<T | undefined>((best, span) => (!best || span.durationMs > best.durationMs ? span : best), undefined);
 }
 
-/** Mirrors `IPC_GAP_MIN_MS` in `src-tauri/src/load_diagnostics/mod.rs`. */
+/** Mirrors `IPC_GAP_MIN_MS` in `src-tauri/crates/explorer-platform/src/load_diagnostics/mod.rs`. */
 const IPC_GAP_MIN_MS = 1000;
 
 /**
@@ -510,7 +510,7 @@ export function selectReportableSlowLoads(
 // ===================
 
 /** `<13-digit epoch ms>-<base36 suffix>`: chronological and file-name safe.
- *  Mirrors `valid_trace_id` in `src-tauri/src/load_diagnostics/trace.rs`. */
+ *  Mirrors `valid_trace_id` in `src-tauri/crates/explorer-platform/src/load_diagnostics/trace.rs`. */
 export function formatTraceId(epochMs: number, suffix: string): string {
   const whole = Number.isFinite(epochMs) ? Math.max(0, Math.floor(epochMs)) : 0;
   const millis = String(whole).padStart(13, "0").slice(-13);

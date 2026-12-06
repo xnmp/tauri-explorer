@@ -7,8 +7,7 @@ use explorer_platform::ai::{
     self as platform, AgentDescribe, AgentResult, Describe, OwnerCheck, TextResult,
 };
 pub(crate) use explorer_platform::ai::{
-    cancel_all, cancel_caller, configuration_revision, credentials, domain, image_migration,
-    migrate_summary, observe_configuration_revision, write_trace_config,
+    cancel_all, cancel_caller, configuration_revision, domain, observe_configuration_revision,
 };
 use serde_json::Value;
 use std::sync::Arc;

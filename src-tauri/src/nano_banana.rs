@@ -14,7 +14,7 @@
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
-use crate::plugin_job;
+use crate::plugin_job::{self, CommitTraced};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 

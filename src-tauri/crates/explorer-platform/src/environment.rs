@@ -32,7 +32,7 @@ pub struct EnvironmentField {
 /// How the running executable was installed, reduced to a category so the
 /// report never carries the executable's path (which contains user names).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Install {
+pub enum Install {
     AppImage,
     Flatpak,
     Snap,
@@ -70,7 +70,7 @@ impl Install {
 /// Raw platform facts gathered by `probe()`. The pure `summarize` decides how
 /// absence renders.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct Probe {
+pub struct Probe {
     pub os_name: Option<String>,
     pub os: &'static str,
     pub arch: &'static str,
@@ -85,7 +85,7 @@ pub(crate) struct Probe {
 }
 
 /// Strip control characters, collapse whitespace and bound the length.
-pub(crate) fn clean(value: &str) -> String {
+pub fn clean(value: &str) -> String {
     value
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -107,7 +107,7 @@ fn present(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-pub(crate) fn summarize(probe: &Probe) -> Vec<EnvironmentField> {
+pub fn summarize(probe: &Probe) -> Vec<EnvironmentField> {
     let os_name = present(probe.os_name.as_deref()).unwrap_or(probe.os);
     let mut fields = vec![
         field("OS", format!("{os_name} ({})", probe.arch)),
@@ -142,7 +142,7 @@ pub(crate) fn summarize(probe: &Probe) -> Vec<EnvironmentField> {
 }
 
 /// The display scale of the window the report was written in, when known.
-pub(crate) fn display_scale_field(scale: Option<f64>) -> Option<EnvironmentField> {
+pub fn display_scale_field(scale: Option<f64>) -> Option<EnvironmentField> {
     let scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0 && *scale < 100.0)?;
     let rendered = format!("{scale:.2}");
     let rendered = rendered.trim_end_matches('0').trim_end_matches('.');
@@ -152,11 +152,7 @@ pub(crate) fn display_scale_field(scale: Option<f64>) -> Option<EnvironmentField
 /// `- Label: value` lines for the issue body, version first, within
 /// `max_units` UTF-16 units (the relay's measure). A line that does not fit
 /// is dropped whole, never cut, and later shorter lines may still fit.
-pub(crate) fn render_report_lines(
-    version: &str,
-    fields: &[EnvironmentField],
-    max_units: usize,
-) -> String {
+pub fn render_report_lines(version: &str, fields: &[EnvironmentField], max_units: usize) -> String {
     let lines = std::iter::once(format!("- Tauri Explorer: v{}", clean(version))).chain(
         fields
             .iter()
@@ -176,7 +172,7 @@ pub(crate) fn render_report_lines(
 
 /// `label: value` header lines for a crash file. Lowercase labels keep the
 /// historical `os:` line, which existing tooling greps for.
-pub(crate) fn render_crash_lines(fields: &[EnvironmentField]) -> String {
+pub fn render_crash_lines(fields: &[EnvironmentField]) -> String {
     fields
         .iter()
         .map(|field| format!("{}: {}", field.label.to_ascii_lowercase(), field.value))
@@ -185,7 +181,7 @@ pub(crate) fn render_crash_lines(fields: &[EnvironmentField]) -> String {
 }
 
 /// One self-describing log line, so a pasted log names its environment.
-pub(crate) fn render_log_line(fields: &[EnvironmentField]) -> String {
+pub fn render_log_line(fields: &[EnvironmentField]) -> String {
     fields
         .iter()
         .map(|field| format!("{}={}", field.label, field.value))
@@ -195,7 +191,7 @@ pub(crate) fn render_log_line(fields: &[EnvironmentField]) -> String {
 
 /// Crash-file header for the current process. Never probes: the panic hook
 /// may run inside the probe itself, and a panicking thread must not block.
-pub(crate) fn crash_header() -> String {
+pub fn crash_header() -> String {
     cached()
         .map(render_crash_lines)
         .unwrap_or_else(|| format!("os: {} ({})", std::env::consts::OS, std::env::consts::ARCH))
@@ -203,7 +199,7 @@ pub(crate) fn crash_header() -> String {
 
 /// Parse `/etc/os-release` (freedesktop format) into a display name.
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
-pub(crate) fn parse_os_release(text: &str) -> Option<String> {
+pub fn parse_os_release(text: &str) -> Option<String> {
     let mut pretty = None;
     let mut name = None;
     let mut version = None;
@@ -258,7 +254,7 @@ fn unquote(raw: &str) -> String {
 #[cfg(any(test, windows))]
 /// Windows marketing name from the registry's build facts. Windows 11 still
 /// reports `ProductName` "Windows 10"; the build number is authoritative.
-pub(crate) fn windows_version_name(
+pub fn windows_version_name(
     build: Option<u32>,
     ubr: Option<u32>,
     display_version: Option<&str>,
@@ -280,7 +276,7 @@ pub(crate) fn windows_version_name(
 }
 
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) fn macos_product_version(bytes: &[u8]) -> Option<String> {
+pub fn macos_product_version(bytes: &[u8]) -> Option<String> {
     let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
     let version = value.as_dictionary()?.get("ProductVersion")?.as_string()?;
     present(Some(version)).map(|version| format!("macOS {}", clean(version)))
@@ -288,11 +284,7 @@ pub(crate) fn macos_product_version(bytes: &[u8]) -> Option<String> {
 
 /// Classify the install from environment markers and the executable path.
 /// `env_set` reports only presence, so no environment value is retained.
-pub(crate) fn classify_install(
-    os: &str,
-    env_set: &dyn Fn(&str) -> bool,
-    exe: Option<&str>,
-) -> Install {
+pub fn classify_install(os: &str, env_set: &dyn Fn(&str) -> bool, exe: Option<&str>) -> Install {
     let path = exe.unwrap_or_default().replace('\\', "/");
     let lower = path.to_ascii_lowercase();
     let segments: Vec<&str> = lower.split('/').filter(|s| !s.is_empty()).collect();
@@ -472,7 +464,7 @@ fn probe() -> Probe {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         webview_engine: WEBVIEW_ENGINE,
-        webview_version: tauri::webview_version().ok(),
+        webview_version: WEBVIEW_VERSION.get().and_then(|probe| probe()),
         renderer: RENDERER.get().cloned(),
         session_type,
         desktop: linux_like
@@ -490,26 +482,34 @@ fn probe() -> Probe {
 
 static SUMMARY: OnceLock<Vec<EnvironmentField>> = OnceLock::new();
 static RENDERER: OnceLock<String> = OnceLock::new();
+static WEBVIEW_VERSION: OnceLock<fn() -> Option<String>> = OnceLock::new();
+
+/// Install the shell's webview version probe (the Tauri app passes
+/// `tauri::webview_version`, #2044). It runs inside the one-time probe, off
+/// the startup path, so install it before anything can call [`summary`]; a
+/// shell without a webview installs none and the version renders as unknown.
+pub fn set_webview_version_probe(probe: fn() -> Option<String>) {
+    let _ = WEBVIEW_VERSION.set(probe);
+}
 
 /// Record the renderer mode chosen at startup (Linux WebKitGTK workarounds).
 /// Call before `spawn_startup_probe` so the summary includes it.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn record_renderer(mode: String) {
+pub fn record_renderer(mode: String) {
     let _ = RENDERER.set(mode);
 }
 
 /// The process's environment summary, probing on first use.
-pub(crate) fn summary() -> &'static [EnvironmentField] {
+pub fn summary() -> &'static [EnvironmentField] {
     SUMMARY.get_or_init(|| summarize(&probe()))
 }
 
 /// The summary if a probe has completed; never probes.
-pub(crate) fn cached() -> Option<&'static [EnvironmentField]> {
+pub fn cached() -> Option<&'static [EnvironmentField]> {
     SUMMARY.get().map(Vec::as_slice)
 }
 
 /// Probe on a background thread at startup and log the result once.
-pub(crate) fn spawn_startup_probe() {
+pub fn spawn_startup_probe() {
     let spawned = std::thread::Builder::new()
         .name("environment-probe".into())
         .spawn(|| log::info!("Environment: {}", render_log_line(summary())));

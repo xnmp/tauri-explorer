@@ -203,7 +203,7 @@ fn log_tail_starts_at_a_line_boundary_when_cut() {
 #[test]
 fn log_location_matches_tauri_configuration() {
     let config: serde_json::Value =
-        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tauri.conf.json")).unwrap();
     assert_eq!(config["identifier"], IDENTIFIER);
     // tauri-plugin-log names the file after the product.
     assert_eq!(

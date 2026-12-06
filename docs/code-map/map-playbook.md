@@ -32,7 +32,7 @@ Cross-cutting truth: most features flow **component → store (`src/lib/state`) 
 ## 4. Persist a new setting
 1. `src/lib/state/settings.svelte.ts` — add the field to the settings interface + defaults; it's the source of truth (booleans like `showHidden`, numbers like `zoomLevel`, enums like `viewMode`).
 2. `src/lib/components/SettingsDialog.svelte` — add the UI control (large file).
-3. `src/lib/api/config.ts` + `src-tauri/src/config.rs` — JSON persistence; usually automatic if you extend the settings blob, verify serialization.
+3. `src/lib/api/config.ts` + `src-tauri/src/config.rs` (commands) + `src-tauri/crates/explorer-platform/src/config.rs` — JSON persistence; usually automatic if you extend the settings blob, verify serialization.
 4. Consumers read `settingsStore.<field>` reactively.
 - Gotchas: plugin-contributed settings go through `src/lib/plugins/settings-registry.svelte.ts` instead. Add a matching command toggle via recipe 1 if it needs palette access.
 
@@ -102,7 +102,7 @@ Cross-cutting truth: most features flow **component → store (`src/lib/state`) 
 1. `src/lib/state/dialogs.svelte.ts` — active-dialog state machine (`DialogType`, `PickerConfig`).
 2. Dialog component: `DeleteDialog.svelte`, `ConflictDialog.svelte`, `ProgressDialog.svelte`, `WorkspaceDialog.svelte`, or `Modal.svelte` (shell) + `modal.css`.
 3. `src/lib/state/operations.svelte.ts` — file-op orchestration (delete/copy/move) that drives conflict/progress.
-4. `src/lib/state/jobs.svelte.ts` + `components/JobsPanel.svelte` — background job tracking; `src-tauri/crates/explorer-platform/src/progress.rs` + `task_registry.rs` for cancellable Rust tasks.
+4. `src/lib/state/jobs.svelte.ts` + `components/JobsPanel.svelte` — background job tracking; `src-tauri/crates/explorer-platform/src/progress.rs` (`ProgressTracker`, `ProgressSink`) + `task_registry.rs` for cancellable Rust tasks.
 - Gotchas: register a new dialog type in `dialogs.svelte.ts`. Progress needs Rust `emit` + a frontend `listen`; mirror in mock-invoke.
 
 ## 14. Selection behavior change

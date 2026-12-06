@@ -28,6 +28,23 @@ pub enum PickerKind {
     Commands,
 }
 
+impl PickerKind {
+    /// The empty field's prompt (`QuickOpen.svelte`, `CommandPalette.svelte`).
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            PickerKind::QuickOpen => "Search files...",
+            PickerKind::Commands => "Type a command...",
+        }
+    }
+}
+
+/// The box's distance from the window's top, as a share of its height:
+/// `topOffset="15vh"` under the WebView's CSS zoom, which scales viewport
+/// units with everything else.
+pub fn top_offset(zoom: f32) -> f32 {
+    0.15 * zoom
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PickerEvent {
     Dismissed,
@@ -103,11 +120,10 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = match kind {
-            PickerKind::QuickOpen => "Search files...",
-            PickerKind::Commands => "Type a command...",
-        };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        // The prompt is drawn by the picker in `--text-tertiary`
+        // (`.search-input::placeholder`); the input's own would take the
+        // theme's muted text, the secondary colour (#2022).
+        let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |st, cx| st.focus(window, cx));
         let sub = cx.subscribe_in(
             &input,
@@ -817,6 +833,7 @@ impl Render for Picker {
         let tk = Tokens::get(cx);
         let commands = self.kind == PickerKind::Commands;
         let debug = AppState::get(cx).settings.quick_open_debug;
+        let has_text = !self.input.read(cx).value().is_empty();
         let has_query = !self.input.read(cx).value().trim().is_empty();
         // `.no-results`: Quick Open keeps its rows while the walk runs and
         // reports "no match" only once it settled.
@@ -833,9 +850,11 @@ impl Render for Picker {
         // `.commands-container { max-height: 400px }` holds the list and its
         // 8px padding (border-box), which scroll together.
         let list_h = (count as f32 * self.row_height() + 2.0 * LIST_PADDING).min(LIST_MAX);
-        // `Modal.svelte` top-aligned: a 40% black backdrop, the box 15% of
-        // the window height from the top, opening without animation.
-        let top = window.viewport_size().height * 0.15;
+        // `Modal.svelte` top-aligned: a 40% black backdrop, the box
+        // `15vh` from the top, opening without animation. The WebView's
+        // CSS zoom scales viewport units too, so at 140% the box sits 21%
+        // of the window down (#2022: the capture measured ~210px of 1000).
+        let top = window.viewport_size().height * top_offset(tk.scale);
         let tk2 = tk;
         let shadow = BoxShadow {
             color: black().opacity(0.25),
@@ -913,21 +932,43 @@ impl Render for Picker {
                                     .into_any_element()
                             })
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    // A 16px `<input>` at CSS `normal` line
-                                    // height, not gpui-component's 32px box.
-                                    // (`Input::h` sizes only multi-line
-                                    // inputs; the style refinement wins.)
-                                    Styled::h(
-                                        Input::new(&self.input)
-                                            .appearance(false)
-                                            .cleanable(false)
-                                            .px(px(0.))
-                                            .py(px(0.))
-                                            .text_size(tk.px(16.)),
-                                        tk.px(INPUT_LINE),
-                                    ),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .relative()
+                                    .child(
+                                        // A 16px `<input>` at CSS `normal` line
+                                        // height, not gpui-component's 32px box.
+                                        // (`Input::h` sizes only multi-line
+                                        // inputs; the style refinement wins.)
+                                        Styled::h(
+                                            Input::new(&self.input)
+                                                .appearance(false)
+                                                .cleanable(false)
+                                                .px(px(0.))
+                                                .py(px(0.))
+                                                .text_size(tk.px(16.)),
+                                            tk.px(INPUT_LINE),
+                                        ),
+                                    )
+                                    .when(!has_text, |d| {
+                                        let prompt = self.kind.placeholder();
+                                        d.child(
+                                            div()
+                                                .id("picker-placeholder")
+                                                .test_support()
+                                                .absolute()
+                                                .left_0()
+                                                .top_0()
+                                                .h(tk.px(INPUT_LINE))
+                                                .flex()
+                                                .items_center()
+                                                .text_size(tk.px(16.))
+                                                .text_color(tk.c(|t| t.text_tertiary))
+                                                .whitespace_nowrap()
+                                                .child(prompt.test_text(prompt)),
+                                        )
+                                    }),
                             )
                             // `.search-status`: "N scanned" and a spinner
                             // while the recursive search runs.

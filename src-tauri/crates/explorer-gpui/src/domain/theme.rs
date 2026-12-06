@@ -121,6 +121,9 @@ pub struct ThemeTokens {
     pub address_bar_stroke: Rgba,
     pub address_bar_hover: Rgba,
     pub address_bar_stroke_hover: Rgba,
+    /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
+    /// outline, #797).
+    pub focus_stroke: Rgba,
     /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
     pub git: GitColors,
 }
@@ -238,6 +241,7 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     address_bar_stroke: Rgba::with_alpha(0x000000, 0.12),
     address_bar_hover: Rgba::with_alpha(0x000000, 0.06),
     address_bar_stroke_hover: Rgba::with_alpha(0x000000, 0.18),
+    focus_stroke: Rgba::hex(0x000000),
     git: GitColors {
         modified: Rgba::hex(0x985405),
         added: Rgba::hex(0x13773a),
@@ -276,6 +280,7 @@ pub const DARK: ThemeTokens = ThemeTokens {
     address_bar_stroke: Rgba::with_alpha(0xffffff, 0.18),
     address_bar_hover: Rgba::with_alpha(0xffffff, 0.16),
     address_bar_stroke_hover: Rgba::with_alpha(0xffffff, 0.24),
+    focus_stroke: Rgba::hex(0xffffff),
     git: GitColors {
         modified: Rgba::hex(0xe5b54a),
         added: Rgba::hex(0x4ade80),
@@ -448,6 +453,7 @@ impl ThemeTokens {
             address_bar_stroke: c("address-bar-stroke", base.address_bar_stroke),
             address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
             address_bar_stroke_hover: c("address-bar-stroke-hover", base.address_bar_stroke_hover),
+            focus_stroke: c("focus-stroke-outer", base.focus_stroke),
             git: GitColors {
                 modified: c("git-modified", base.git.modified),
                 added: c("git-added", base.git.added),

@@ -185,8 +185,22 @@ impl PaneState {
                 source.show_hidden,
                 String::new(),
             ));
+            pane.select_first_unless_chosen();
         }
         pane
+    }
+
+    /// A folder just listed selects its first displayed entry, cursor and
+    /// anchor on it, unless the user already chose something while it
+    /// loaded (`explorer.svelte.ts`: "ordinary navigation still selects the
+    /// first item"; a seeded pane does the same, `selectFirstDisplayed`).
+    /// An empty folder selects nothing.
+    fn select_first_unless_chosen(&mut self) {
+        if !self.selection.is_empty() || self.is_empty() {
+            return;
+        }
+        let first = self.path_at(0);
+        self.selection.select_only(first);
     }
 
     // ── Location & loading ────────────────────────────────────────────────
@@ -319,6 +333,9 @@ impl PaneState {
                     self.peek.prune_root(&request.path, &arena);
                 }
                 self.rebuild_tree();
+                if !same_dir {
+                    self.select_first_unless_chosen();
+                }
             }
         }
         true
@@ -1095,6 +1112,46 @@ mod tests {
         assert!(p.listing().is_none());
         load(&mut p, &v, second);
         assert_eq!(names(&p), ["readme.md"]);
+    }
+
+    #[test]
+    fn a_folder_just_listed_selects_its_first_entry() {
+        let v = vfs();
+        v.create_dir("/root/src");
+        v.create_dir("/empty");
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/docs"]);
+        assert_eq!(p.selection.cursor(), Some("/root/docs"));
+        assert_eq!(p.selection.anchor(), Some("/root/docs"));
+        // A refresh of the same folder keeps what the user chose.
+        p.selection.select_only("/root/a.txt".into());
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+        // Navigation selects the new folder's first entry.
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/docs/readme.md"]);
+        // A choice made while the folder loaded is kept.
+        let req = p.back().unwrap();
+        p.selection.select_only("/root/b.txt".into());
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/b.txt"]);
+        // An empty folder, or one that fails, selects nothing.
+        let req = p.navigate("/empty");
+        load(&mut p, &v, req);
+        assert!(p.selection.is_empty());
+        let req = p.navigate("/missing");
+        assert!(p.apply_load(req.ticket, scan(&v, "/missing")));
+        assert!(p.selection.is_empty());
+        // A split pane, seeded from this one's listing, selects too.
+        let req = p.navigate("/root");
+        load(&mut p, &v, req);
+        p.selection.select_only("/root/src".into());
+        let split = PaneState::split_from(&p);
+        assert_eq!(split.selection.ordered(&split.rows()), ["/root/docs"]);
     }
 
     #[test]

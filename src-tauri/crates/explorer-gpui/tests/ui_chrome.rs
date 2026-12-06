@@ -610,3 +610,288 @@ fn the_chrome_stays_flush_across_widths_zooms_and_docks(cx: &mut TestAppContext)
         }
     }
 }
+
+// ── Selection and the focus ring ────────────────────────────────────────────
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    })
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, scope: &'static str) -> Vec<String> {
+    let bounds = get(cx, fx, scope);
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && bounds.contains(&t.bounds().center()))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn entry_id(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> gpui_kit::SharedString {
+    let path = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .path()
+            .trim_end_matches('/')
+            .to_string()
+    });
+    format!("entry-{path}/{name}").into()
+}
+
+fn row_of(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
+    let id = entry_id(cx, fx, name);
+    find(cx, fx, id).unwrap_or_else(|| panic!("row {name}"))
+}
+
+/// `explorer.svelte.ts`: a folder that just listed selects its first entry
+/// ("1 selected" in the status bar), and the focused pane's cursor row
+/// draws the 2px `--focus-stroke-outer` ring at `-2px` (`FileList.svelte`)
+/// until a pointer press; the next key press brings it back. The selected
+/// row's bar is the 3px `--selection-indicator-width` at the zoom.
+#[gpui_kit::test]
+fn the_first_entry_starts_selected_with_the_keyboard_focus_ring(cx: &mut TestAppContext) {
+    // The user's settings: Folder Peek off, so the bar is the row's edge.
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.zoom_level = 140;
+        s.folder_peek = false;
+    });
+    let t = tokens(cx);
+    assert_eq!(selected(cx, &fx), ["Documents"]);
+    assert!(
+        texts_in(cx, &fx, "status-bar").contains(&"1 selected".to_string()),
+        "{:?}",
+        texts_in(cx, &fx, "status-bar")
+    );
+    let row = row_of(cx, &fx, "Documents");
+    let ring = find(cx, &fx, "focus-ring").expect("the ring on the first row");
+    assert_eq!(ring, row, "the ring covers the row's outer edge");
+    let mid = f32::from(row.center().x);
+    let paints = top(cx, &fx, point(mid, f32::from(row.top()) + 1.5));
+    assert!(
+        is(paints.first(), c(t.focus_stroke)),
+        "2px ring on the top edge: {}",
+        describe(&paints)
+    );
+    let inside = top(cx, &fx, point(mid, f32::from(row.top()) + 3.5));
+    assert!(
+        !is(inside.first(), c(t.focus_stroke)),
+        "not wider than 2px: {}",
+        describe(&inside)
+    );
+
+    // A pointer press hides it; the bar shows its accent, 3px at 140%.
+    let notes = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(notes, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["notes.md"]);
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "no ring after a click"
+    );
+    let row = row_of(cx, &fx, "notes.md");
+    let y = f32::from(row.center().y);
+    let bar = top(cx, &fx, point(f32::from(row.left()) + 3.5, y));
+    assert!(is(bar.first(), c(t.accent)), "bar {}", describe(&bar));
+    let past = top(cx, &fx, point(f32::from(row.left()) + 4.5, y));
+    assert!(
+        !is(past.first(), c(t.accent)),
+        "4px bar: {}",
+        describe(&past)
+    );
+
+    // A key press brings it back, on the new cursor.
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let ring = find(cx, &fx, "focus-ring").expect("ring after a key");
+    let cursor = selected(cx, &fx)[0].clone();
+    assert_eq!(ring, row_of(cx, &fx, &cursor));
+}
+
+// ── Command palette and Quick Open ─────────────────────────────────────────
+
+fn picker_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.read_entity(&fx.ws, |ws, cx| {
+        ws.picker().expect("picker open").read(cx).item_labels()
+    })
+}
+
+/// `Modal.svelte` top-aligned: `15vh` under the WebView's CSS zoom, so the
+/// box sits 0.15 × zoom of the window down (the capture: ~210px of 1000 at
+/// 140%); the empty field's prompt is `--text-tertiary`.
+#[gpui_kit::test]
+fn the_palette_and_quick_open_open_where_the_webview_puts_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        for (open, prompt) in [
+            (CommandId::CommandPalette, "Type a command..."),
+            (CommandId::QuickOpen, "Search files..."),
+        ] {
+            run(cx, &fx, open);
+            let picker = get(cx, &fx, "picker");
+            let want = 720.0 * 0.15 * zoom as f32 / 100.0;
+            assert!(
+                (f32::from(picker.top()) - want).abs() <= 1.0,
+                "{open:?} at {zoom}%: {picker:?}, want top {want}"
+            );
+            // The prompt is the picker's own (drawn in `--text-tertiary`);
+            // the field paints none of its own, which would take the
+            // theme's muted (secondary) colour.
+            assert_eq!(
+                texts_in(cx, &fx, "picker-input-row")
+                    .iter()
+                    .filter(|t| *t == prompt)
+                    .count(),
+                1,
+                "{open:?}: one prompt"
+            );
+            assert!(texts_in(cx, &fx, "picker-placeholder").contains(&prompt.to_string()));
+            cx.simulate_input(fx.handle, "x");
+            settle(cx, &fx);
+            assert!(
+                find(cx, &fx, "picker-placeholder").is_none(),
+                "typed: no prompt"
+            );
+            cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+                .unwrap();
+            settle(cx, &fx);
+        }
+    }
+}
+
+/// `navigation-commands.ts` and friends: the palette leaves out commands
+/// that cannot run (`when`), such as Go Back and Go Forward with no
+/// history; they appear once they can.
+#[gpui_kit::test]
+fn the_palette_offers_only_commands_that_can_run(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    run(cx, &fx, CommandId::CommandPalette);
+    let labels = picker_labels(cx, &fx);
+    for gone in ["Go Back", "Go Forward", "Next Tab", "Reopen Closed Tab"] {
+        assert!(!labels.iter().any(|l| l == gone), "{gone} in {labels:?}");
+    }
+    assert!(labels.iter().any(|l| l == "Go Up"), "{labels:?}");
+    cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let docs = cx.read_entity(&fx.ws, |ws, cx| {
+        format!(
+            "{}/Documents",
+            ws.active_pane().read(cx).state.path().trim_end_matches('/')
+        )
+    });
+    cx.dispatch_action(fx.handle, explorer_gpui::ui::workspace::NavigateTo(docs));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::CommandPalette);
+    let labels = picker_labels(cx, &fx);
+    assert!(labels.iter().any(|l| l == "Go Back"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "Go Forward"), "{labels:?}");
+}
+
+// ── Narrow windows and List columns ─────────────────────────────────────────
+
+/// `NavigationBar.svelte`: `@container (max-width: 400px)` hides the
+/// navigation buttons. At 900px and 140% the bar's content is ~383px wide.
+#[gpui_kit::test]
+fn a_narrow_navigation_bar_drops_its_buttons(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1600., |s| s.zoom_level = 140);
+    assert!(find(cx, &fx, "nav-controls").is_some(), "1600px: shown");
+    assert!(find(cx, &fx, "back").is_some());
+    cx.simulate_window_resize(fx.handle, size(px(900.), px(700.)));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "nav-controls").is_none(), "900px: hidden");
+    assert!(find(cx, &fx, "back").is_none());
+    cx.simulate_window_resize(fx.handle, size(px(1600.), px(700.)));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "nav-controls").is_some(), "back again");
+}
+
+/// At 900px and 140% the WebView shows the Resolution header whole; the
+/// inset card cost GPUI 12px and cut it mid-glyph.
+#[gpui_kit::test]
+fn a_narrow_details_view_shows_the_resolution_header_whole(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 900., |s| {
+        s.zoom_level = 140;
+        s.view_mode = "details".into();
+        s.column_visibility.resolution = true;
+        s.column_visibility.date = false;
+        s.column_visibility.kind = false;
+        s.column_visibility.size = false;
+        s.column_visibility.length = false;
+        s.column_visibility.opened = false;
+    });
+    // Enough rows for the vertical scrollbar, whose gutter the grid's
+    // viewport gives up, as in the capture.
+    let dir = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    for i in 0..30 {
+        fs::write(
+            std::path::Path::new(&dir).join(format!("file-{i:02}.txt")),
+            "x",
+        )
+        .unwrap();
+    }
+    run(cx, &fx, CommandId::Refresh);
+    cx.simulate_window_resize(fx.handle, size(px(900.), px(700.)));
+    settle(cx, &fx);
+    let port = get(cx, &fx, "details-scroll");
+    let label = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == "RESOLUTION")
+                .map(|t| t.bounds())
+        })
+        .unwrap()
+        .expect("the Resolution header");
+    assert!(
+        label.right() <= port.right(),
+        "{label:?} inside the visible grid {port:?}"
+    );
+}
+
+/// `ListView.svelte`: `floor(contentWidth / listColumnMaxWidth)` columns, in
+/// CSS pixels. At 1600px and 140% the pane is ~900 design pixels: three
+/// columns, as the WebView shows (the capture showed GPUI with four).
+#[gpui_kit::test]
+fn classic_list_columns_follow_the_webview_at_the_users_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1600., |s| {
+        s.zoom_level = 140;
+        s.folder_peek = false;
+        s.view_mode = "list".into();
+        s.list_view_columns = 0;
+        s.list_column_max_width = 250.0;
+    });
+    cx.simulate_window_resize(fx.handle, size(px(1600.), px(1000.)));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewList);
+    let first = row_of(cx, &fx, "Documents");
+    let mut in_row = 0;
+    for name in [
+        "Documents",
+        "Pictures",
+        "notes.md",
+        "report.pdf",
+        "totals.py",
+    ] {
+        if row_of(cx, &fx, name).top() == first.top() {
+            in_row += 1;
+        }
+    }
+    assert_eq!(in_row, 3, "three columns");
+}

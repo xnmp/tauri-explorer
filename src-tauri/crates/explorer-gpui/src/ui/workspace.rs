@@ -132,6 +132,9 @@ pub struct WorkspaceView {
     picker: Option<(Entity<Picker>, Subscription)>,
     /// Measured breadcrumb strip width (truncation input).
     crumb_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The navigation bar's measured width in design pixels: its buttons
+    /// hide in a narrow bar (`paths::nav_controls_fit`).
+    nav_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -226,6 +229,7 @@ impl WorkspaceView {
             filter: None,
             picker: None,
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            nav_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -882,19 +886,22 @@ impl WorkspaceView {
     }
 
     fn availability(&self, cx: &App) -> Availability {
+        let pane = self.active_pane().read(cx);
         Availability {
-            graph_active: self.active_pane().read(cx).graph().is_some(),
+            graph_active: pane.graph().is_some(),
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
-            peek_enabled: self.active_pane().read(cx).state.capability()
+            peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
-            peek_target: self
-                .active_pane()
-                .read(cx)
-                .state
-                .peek_command_target()
-                .is_some(),
+            peek_target: pane.state.peek_command_target().is_some(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
+            can_go_back: pane.state.can_go_back(),
+            can_go_forward: pane.state.can_go_forward(),
+            can_go_up: pane.state.can_go_up(),
+            has_selection: !pane.state.selection.is_empty(),
+            several_tabs: self.model.tabs().len() > 1,
+            can_restore_tab: !self.closed.is_empty(),
+            split: self.model.active_tab().panes().len() > 1,
         }
     }
 
@@ -1632,9 +1639,25 @@ impl WorkspaceView {
                 }))
                 .into_any_element()
         };
+        let measured = self.nav_width.clone();
+        let scale = tk.scale;
         div()
             .id("nav-bar")
             .test_support()
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let width = f32::from(bounds.size.width) / scale;
+                        if measured.replace(width) != width {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .flex()
             .flex_none()
             .items_center()
@@ -1647,38 +1670,51 @@ impl WorkspaceView {
             .bg(tk.c(|t| t.card.over(t.background)))
             .border_b_1()
             .border_color(tk.c(|t| t.divider.over(t.card.over(t.background))))
-            .when(shown.back, |d| {
-                d.child(button(
-                    "back",
-                    "nav-back",
-                    can_back,
-                    back_tip,
-                    CommandId::GoBack,
-                    cx,
-                ))
-            })
-            .when(shown.forward, |d| {
-                d.child(button(
-                    "forward",
-                    "nav-forward",
-                    can_fwd,
-                    fwd_tip,
-                    CommandId::GoForward,
-                    cx,
-                ))
-            })
-            .when(shown.up, |d| {
-                d.child(button("up", "nav-up", can_up, up_tip, CommandId::GoUp, cx))
-            })
-            .when(shown.refresh, |d| {
-                d.child(button(
-                    "refresh",
-                    "nav-refresh",
-                    true,
-                    refresh_tip,
-                    CommandId::Refresh,
-                    cx,
-                ))
+            // `.nav-controls`: the buttons 2px apart, hidden while the bar's
+            // content box is 400px or narrower (a container query).
+            .when(paths::nav_controls_fit(self.nav_width.get()), |d| {
+                d.child(
+                    div()
+                        .id("nav-controls")
+                        .test_support()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(tk.px(2.))
+                        .when(shown.back, |d| {
+                            d.child(button(
+                                "back",
+                                "nav-back",
+                                can_back,
+                                back_tip,
+                                CommandId::GoBack,
+                                cx,
+                            ))
+                        })
+                        .when(shown.forward, |d| {
+                            d.child(button(
+                                "forward",
+                                "nav-forward",
+                                can_fwd,
+                                fwd_tip,
+                                CommandId::GoForward,
+                                cx,
+                            ))
+                        })
+                        .when(shown.up, |d| {
+                            d.child(button("up", "nav-up", can_up, up_tip, CommandId::GoUp, cx))
+                        })
+                        .when(shown.refresh, |d| {
+                            d.child(button(
+                                "refresh",
+                                "nav-refresh",
+                                true,
+                                refresh_tip,
+                                CommandId::Refresh,
+                                cx,
+                            ))
+                        }),
+                )
             })
             .child(center)
             .into_any_element()
@@ -1744,7 +1780,11 @@ impl WorkspaceView {
                                     .opacity(0.5)
                                     .child("|"),
                             )
-                            .child(div().text_color(tk.c(|t| t.accent)).child(sel))
+                            .child(
+                                div()
+                                    .text_color(tk.c(|t| t.accent))
+                                    .child(sel.clone().test_text(sel)),
+                            )
                     }))
                     // `FileRecoveryNotice.svelte`: opens File recovery.
                     .children(recovery.map(|notice| {
@@ -1932,6 +1972,12 @@ impl Render for WorkspaceView {
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
+            // `:focus-visible` modality for the file rows' focus ring: a
+            // key press shows it, a pointer press hides it.
+            .capture_key_down(|_, window, cx| crate::ui::pane::FocusRing::input(true, window, cx))
+            .capture_any_mouse_down(|_, window, cx| {
+                crate::ui::pane::FocusRing::input(false, window, cx)
+            })
             // No button held: no drag of ours is still in flight.
             .on_mouse_move(|e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button.is_none() {

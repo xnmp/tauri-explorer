@@ -119,6 +119,18 @@ pub fn breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
     (anchor, crumbs)
 }
 
+/// The navigation bar's horizontal padding (`.navigation-bar`: 10px each
+/// side) and the content width at or below which its back / forward / up /
+/// refresh buttons hide (`@container (max-width: 400px)`), design pixels.
+pub const NAV_BAR_PADDING: f32 = 10.0;
+pub const NAV_CONTROLS_MIN: f32 = 400.0;
+
+/// Whether the navigation buttons show in a bar `bar_width` design pixels
+/// wide: its content box must be wider than 400px.
+pub fn nav_controls_fit(bar_width: f32) -> bool {
+    bar_width - 2.0 * NAV_BAR_PADDING > NAV_CONTROLS_MIN
+}
+
 /// Keeps the first crumb plus as many tail crumbs as fit, inserting `None`
 /// for the "…" gap (`breadcrumb-truncation.ts`). `widths[i]` is the measured
 /// width of crumb `i` including its separator.
@@ -251,6 +263,23 @@ pub fn filter_suggestions<'a>(
     out.sort_by_key(|n| n.to_lowercase());
     out.truncate(MAX_SUGGESTIONS);
     out
+}
+
+#[cfg(test)]
+mod nav_bar_tests {
+    use super::*;
+
+    #[test]
+    fn nav_buttons_hide_once_the_bar_content_is_400px_or_less() {
+        assert!(nav_controls_fit(421.0));
+        assert!(!nav_controls_fit(420.0), "a 400px content box hides them");
+        assert!(!nav_controls_fit(300.0));
+        assert!(
+            !nav_controls_fit(f32::NAN),
+            "an unmeasured junk width hides"
+        );
+        assert!(nav_controls_fit(f32::MAX), "unmeasured: shown");
+    }
 }
 
 #[cfg(test)]

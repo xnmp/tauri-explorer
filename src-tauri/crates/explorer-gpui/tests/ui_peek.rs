@@ -537,7 +537,8 @@ fn folder_peek_off_lays_list_out_row_major(cx: &mut TestAppContext) {
     let alpha = bounds(cx, &fx, id("entry", &fx.root.join("alpha")));
     let beta = bounds(cx, &fx, id("entry", &fx.root.join("beta")));
     assert!(beta.top() >= alpha.bottom(), "{alpha:?} {beta:?}");
-    keys(cx, &fx, "down");
+    // The listing selected its first entry; Down moves to the next.
+    assert_eq!(selected(cx, &fx), ["alpha"]);
     keys(cx, &fx, "down");
     assert_eq!(selected(cx, &fx), ["beta"]);
 }
@@ -687,6 +688,7 @@ fn a_tile_panels_grip_sits_on_its_far_edge_and_drags_its_height(cx: &mut TestApp
     let panel = bounds(cx, &fx, id("tile-panel", &big));
     let grip = bounds(cx, &fx, id("tile-panel-grip", &big));
     let pill = bounds(cx, &fx, id("tile-panel-grip-pill", &big));
+    let before = selected(cx, &fx);
     assert!(near(grip.size.width, px(52.), 0.5) && near(grip.size.height, px(14.), 0.5));
     assert!(near(pill.size.width, px(38.), 0.5) && near(pill.size.height, px(4.), 0.5));
     assert!(
@@ -713,8 +715,8 @@ fn a_tile_panels_grip_sits_on_its_far_edge_and_drags_its_height(cx: &mut TestApp
         least.size.height > px(60.) && least.size.height < shorter.size.height,
         "clamped at one row: {least:?}"
     );
-    // A press on the grip is not a tile press: nothing gets selected.
-    assert!(selected(cx, &fx).is_empty(), "{:?}", selected(cx, &fx));
+    // A press on the grip is not a tile press: the selection stays.
+    assert_eq!(selected(cx, &fx), before);
 }
 
 /// Any way the tree shrinks under the cursor (here the setting going off)

@@ -336,7 +336,7 @@ impl PaneView {
             .py(tk.px(6.))
             // Row inset + row padding + selection bar, so header and row
             // cells share their left edges.
-            .pl(tk.px(16.) + px(SELECTION_BAR))
+            .pl(tk.px(16.) + tk.px(SELECTION_BAR))
             .pr(tk.px(16.))
             .border_b_1()
             .border_color(tk.c(|t| t.divider.over(t.background)))
@@ -399,7 +399,7 @@ impl PaneView {
                     .px(tk.px(8.))
                     .flex()
                     .items_center()
-                    .border_l(px(SELECTION_BAR))
+                    .border_l(tk.px(SELECTION_BAR))
                     .when(selected, |d| {
                         d.bg(tk.c(|t| t.selection()))
                             .border_color(tk.c(|t| t.accent))

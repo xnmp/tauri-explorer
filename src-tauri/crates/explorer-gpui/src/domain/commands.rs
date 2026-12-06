@@ -950,6 +950,21 @@ pub struct Availability {
     pub peek_target: bool,
     /// The `enableTerminal` feature flag (default on).
     pub terminal_enabled: bool,
+    /// The active pane's history and location: Go Back, Go Forward and Go
+    /// Up are offered only when they can move (`navigation-commands.ts`).
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub can_go_up: bool,
+    /// The active pane has a selection (`file-commands.ts`: rename,
+    /// delete, open, copy, cut need one).
+    pub has_selection: bool,
+    /// The window has more than one tab (next / previous tab).
+    pub several_tabs: bool,
+    /// A closed tab can be reopened.
+    pub can_restore_tab: bool,
+    /// The active tab is split (switch, focus, close and cross-pane
+    /// commands need a second pane).
+    pub split: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -975,6 +990,41 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.terminal_enabled
     } else if id == CommandId::FocusAddressBar {
         !ctx.address_bar_hidden
+    } else if id == CommandId::GoBack {
+        ctx.can_go_back
+    } else if id == CommandId::GoForward {
+        ctx.can_go_forward
+    } else if id == CommandId::GoUp {
+        ctx.can_go_up
+    } else if matches!(
+        id,
+        CommandId::Rename
+            | CommandId::Delete
+            | CommandId::PermanentDelete
+            | CommandId::OpenSelected
+            | CommandId::Copy
+            | CommandId::Cut
+    ) {
+        ctx.has_selection
+    } else if id == CommandId::ClearSelection {
+        // `canEscapePeek`: Escape also closes the cursor's peek.
+        ctx.has_selection || ctx.peek_target
+    } else if matches!(id, CommandId::NextTab | CommandId::PrevTab) {
+        ctx.several_tabs
+    } else if id == CommandId::RestoreClosedTab {
+        ctx.can_restore_tab
+    } else if matches!(
+        id,
+        CommandId::FocusNextPane
+            | CommandId::FocusPaneLeft
+            | CommandId::FocusPaneRight
+            | CommandId::FocusPaneUp
+            | CommandId::FocusPaneDown
+            | CommandId::ClosePane
+            | CommandId::CopyToOtherPane
+            | CommandId::MoveToOtherPane
+    ) {
+        ctx.split
     } else if id == CommandId::PeekFolder {
         ctx.peek_target
     } else if id == CommandId::CollapseAllPeeks {
@@ -1260,6 +1310,61 @@ mod tests {
         };
         assert!(!available(CommandId::FocusAddressBar, hidden));
         assert!(available(CommandId::QuickOpen, hidden));
+    }
+
+    #[test]
+    fn commands_that_cannot_run_are_not_offered() {
+        let fresh = Availability::default();
+        for id in [
+            CommandId::GoBack,
+            CommandId::GoForward,
+            CommandId::GoUp,
+            CommandId::Rename,
+            CommandId::Delete,
+            CommandId::Copy,
+            CommandId::ClearSelection,
+            CommandId::NextTab,
+            CommandId::RestoreClosedTab,
+            CommandId::FocusNextPane,
+            CommandId::CopyToOtherPane,
+        ] {
+            assert!(!available(id, fresh), "{id:?} with nothing to act on");
+        }
+        let able = Availability {
+            can_go_back: true,
+            can_go_forward: true,
+            can_go_up: true,
+            has_selection: true,
+            several_tabs: true,
+            can_restore_tab: true,
+            split: true,
+            ..fresh
+        };
+        for id in [
+            CommandId::GoBack,
+            CommandId::GoForward,
+            CommandId::GoUp,
+            CommandId::Rename,
+            CommandId::Delete,
+            CommandId::Copy,
+            CommandId::ClearSelection,
+            CommandId::NextTab,
+            CommandId::RestoreClosedTab,
+            CommandId::FocusNextPane,
+            CommandId::CopyToOtherPane,
+        ] {
+            assert!(available(id, able), "{id:?}");
+        }
+        // Always offered.
+        for id in [CommandId::NewFolder, CommandId::QuickOpen, CommandId::Paste] {
+            assert!(available(id, fresh), "{id:?}");
+        }
+        // Escape closing a peek counts as clearing.
+        let peek = Availability {
+            peek_target: true,
+            ..fresh
+        };
+        assert!(available(CommandId::ClearSelection, peek));
     }
 
     #[test]

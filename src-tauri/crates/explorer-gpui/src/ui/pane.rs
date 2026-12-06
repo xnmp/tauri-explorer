@@ -179,6 +179,38 @@ impl Column {
 pub const DETAILS_INSET: f32 = 16.0;
 pub const SELECTION_BAR: f32 = 3.0;
 
+/// Whether a focused pane's cursor row shows the keyboard focus ring
+/// (`:focus-visible`, `row-focus-ring.ts`, #1729): window-wide, on until a
+/// pointer press and back with the next key press, as the browser's
+/// heuristic has it. The window's first focus is not a pointer's, so a
+/// fresh window shows it. The workspace updates it from its capture
+/// listeners ([`FocusRing::input`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusRing(pub bool);
+
+impl Default for FocusRing {
+    fn default() -> Self {
+        FocusRing(true)
+    }
+}
+
+impl Global for FocusRing {}
+
+impl FocusRing {
+    pub fn shown(cx: &App) -> bool {
+        cx.try_global::<FocusRing>().copied().unwrap_or_default().0
+    }
+
+    /// A key press shows the ring, a pointer press hides it. Redraws only
+    /// when that changes.
+    pub fn input(keyboard: bool, window: &mut Window, cx: &mut App) {
+        if Self::shown(cx) != keyboard {
+            cx.set_global(FocusRing(keyboard));
+            window.refresh();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum PaneEvent {
     /// The pane took focus (click, keyboard).
@@ -270,6 +302,9 @@ pub struct PaneView {
     resize_origin: Option<(usize, f32, f32)>,
     edit_input: Option<(Entity<InputState>, Subscription)>,
     pending_select: Vec<String>,
+    /// The row drawing the keyboard focus ring this frame: the cursor's,
+    /// while this pane has focus and the ring shows ([`FocusRing`]).
+    ring_row: Option<String>,
     load_task: Option<Task<()>>,
     /// Watcher refresh cadence for the folder it names.
     cadence: (String, Cadence),
@@ -389,6 +424,7 @@ impl PaneView {
             resize_origin: None,
             edit_input: None,
             pending_select: Vec::new(),
+            ring_row: None,
             load_task: None,
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
@@ -2298,18 +2334,28 @@ impl PaneView {
         let pressed = tk.c(|t| t.pressed);
         // `.file-item.selected`: accent 8% with a 3px accent bar and square
         // left corners; at rest every corner is rounded.
+        let ring = self.ring_row.as_deref() == Some(path.as_str());
         el = if selected {
             el.bg(tk.c(|t| t.selection()))
-                .border_l(px(SELECTION_BAR))
-                .border_color(tk.c(|t| t.accent))
+                .border_l(tk.px(SELECTION_BAR))
+                // Under the ring the bar's strip joins it
+                // (`border-left-color: var(--focus-stroke-outer)`).
+                .border_color(if ring {
+                    tk.c(|t| t.focus_stroke)
+                } else {
+                    tk.c(|t| t.accent)
+                })
                 .rounded_r(px(8.))
                 .when(!marquee, |el| el.hover(move |s| s.bg(pressed)))
         } else {
-            el.border_l(px(SELECTION_BAR))
+            el.border_l(tk.px(SELECTION_BAR))
                 .border_color(transparent_black())
                 .rounded(px(8.))
                 .when(!marquee, |el| el.hover(move |s| s.bg(hover)))
         };
+        if ring {
+            el = el.child(self.focus_ring(selected, tk));
+        }
         // Where this entry was painted, for marquee hit testing.
         let hits = self.marquee.hits.clone();
         let hit_path = path.clone();
@@ -2321,6 +2367,38 @@ impl PaneView {
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
         el
+    }
+
+    /// The keyboard focus ring (`.entry-item:focus-visible`: a 2px
+    /// `--focus-stroke-outer` outline at `-2px`, so it covers the row's
+    /// outer 2px and follows its corners). Tiles keep their own corners;
+    /// the selected underline takes the ring's colour there.
+    fn focus_ring(&self, selected: bool, tk: &Tokens) -> AnyElement {
+        // Absolute offsets start inside the border; the outline covers the
+        // border box, so it reaches back over the selection edge.
+        let ring = div()
+            .id("focus-ring")
+            .test_support()
+            .absolute()
+            .top_0()
+            .right_0()
+            .border(tk.px(2.))
+            .border_color(tk.c(|t| t.focus_stroke));
+        match self.state.view {
+            ViewMode::Tiles => ring
+                .left_0()
+                .bottom(-tk.px(crate::domain::thumbnails::TILE_SELECTION_BAR))
+                .rounded(tk.px(12.))
+                .when(selected, |d| d.rounded_b(tk.px(2.))),
+            _ => ring.bottom_0().left(-tk.px(SELECTION_BAR)).map(|d| {
+                if selected {
+                    d.rounded_r(px(8.))
+                } else {
+                    d.rounded(px(8.))
+                }
+            }),
+        }
+        .into_any_element()
     }
 
     /// Details rows: the peek tree's rows (entries and status rows) when
@@ -2483,7 +2561,7 @@ impl PaneView {
                     .pr(tk.px(DETAILS_INSET))
                     .when(focused_cursor && !selected, |s| {
                         s.border_1()
-                            .border_l(px(SELECTION_BAR))
+                            .border_l(tk.px(SELECTION_BAR))
                             .border_color(tk.c(|t| t.accent.mix_transparent(50.0)))
                     })
                     // A tree row's selection bar sits at its indent.
@@ -2494,7 +2572,7 @@ impl PaneView {
                                 .top_0()
                                 .bottom_0()
                                 .left(tk.px(DETAILS_INSET + indent - SELECTION_BAR))
-                                .w(px(SELECTION_BAR))
+                                .w(tk.px(SELECTION_BAR))
                                 .bg(tk.c(|t| t.accent)),
                         )
                     })
@@ -3231,6 +3309,9 @@ impl Render for PaneView {
         // out of view leaves none. Likewise every painted entry and the
         // Details header, for the marquee.
         self.cursor_row.set(None);
+        self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(cx))
+            .then(|| self.state.selection.cursor().map(str::to_string))
+            .flatten();
         self.marquee.hits.borrow_mut().clear();
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);

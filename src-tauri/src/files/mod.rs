@@ -7,14 +7,8 @@
 // allowance is scoped to these modules so macOS still reports dead code
 // everywhere else (#870).
 pub(crate) mod admission;
-#[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
-mod anchored_copy;
-pub(crate) mod archive_plan;
+pub(crate) use explorer_platform::files::archive_plan;
 pub use explorer_platform::files::batch;
-#[cfg(test)]
-#[path = "../../test_support/case_only_rename.rs"]
-mod case_only_rename_tests;
 pub(crate) mod copy_session;
 pub mod dir_listing;
 mod directory_cache;
@@ -22,11 +16,8 @@ mod directory_identity;
 mod directory_watches;
 mod directory_wire;
 pub mod drives;
-pub(crate) mod entry_execution;
-pub(crate) mod entry_plan;
-// Only the Unix copy engine names entry versions directly.
-#[cfg_attr(windows, allow(unused_imports))]
-use explorer_platform::files::entry_version;
+pub(crate) use explorer_platform::files::entry_execution;
+pub(crate) use explorer_platform::files::entry_plan;
 pub mod external_apps;
 #[cfg(any(unix, windows, test))]
 #[cfg_attr(any(target_os = "macos", windows), allow(unused_imports))]
@@ -49,11 +40,9 @@ pub use explorer_platform::files::linux_volume_monitor;
 pub mod linux_volumes;
 mod listing_reaper;
 pub mod media_preview;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use explorer_platform::files::mount_namespace;
-pub(crate) mod move_execution;
-pub(crate) mod move_plan;
-pub(crate) mod move_session;
+pub(crate) use explorer_platform::files::move_execution;
+pub(crate) use explorer_platform::files::move_plan;
+pub(crate) use explorer_platform::files::move_session;
 pub(crate) use explorer_platform::files::mutation;
 #[cfg(any(unix, windows, test))]
 // Recovery-only operations are currently exercised by tests on these platforms;
@@ -70,10 +59,10 @@ pub mod pdf_preview;
 #[cfg(test)]
 #[cfg_attr(windows, allow(unused_imports))]
 use explorer_platform::files::permanent_delete;
-pub(crate) mod publication;
+pub(crate) use explorer_platform::files::publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub(crate) mod recovery;
-mod replacement;
+use explorer_platform::files::replacement;
 mod search_observation;
 pub mod shortcuts;
 pub mod trash;
@@ -84,9 +73,6 @@ use explorer_platform::files::trash_mounts;
 #[cfg(all(test, unix))]
 use explorer_platform::files::trash_origins;
 mod watch_observation;
-// Only the recovery lock/storage adapters, compiled for tests on Windows.
-#[cfg(all(windows, test))]
-use explorer_platform::files::windows_io;
 // The trash inventory's native Windows tests reach the Recycle Bin adapter here.
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_restore;
@@ -94,9 +80,8 @@ pub(crate) use explorer_platform::files::worker;
 pub(crate) use explorer_platform::files::worker::{
     run_blocking_context, Completion as WorkerCompletion,
 };
-pub(crate) use explorer_platform::files::{is_network_share, run_blocking};
 
-pub(crate) use explorer_platform::files::metadata_to_entry_with_git_repo_probe;
+pub(crate) use explorer_platform::files::run_blocking;
 pub use explorer_platform::files::{FileEntry, FileKind};
 use serde::Serialize;
 #[cfg(target_os = "linux")]

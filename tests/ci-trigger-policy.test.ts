@@ -266,8 +266,8 @@ describe("dev-push path filters (#1801)", () => {
       "e2e/tiles-scroll-perf.spec.ts", "e2e/helpers.ts", "perf-baseline.json", "scripts/perf-check.ts",
       "vitest.perf.config.ts", "playwright.config.ts", "package.json", "bun.lock"],
     "windows-installer.yml": ["windows_install.ps1", "README.md", "tests/windows-install-script.test.ts", "package.json", "bun.lock"],
-    "image-crop.yml": ["src-tauri/crates/explorer-platform/src/image_crop.rs", "src-tauri/src/files/image_crop.rs", "src-tauri/src/files/recovery/runtime.rs",
-      "src-tauri/src/files/replacement.rs", "src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs", "src-tauri/vendor/wry/src/lib.rs",
+    "image-crop.yml": ["src-tauri/crates/explorer-platform/src/image_crop.rs", "src-tauri/src/files/image_crop.rs", "src-tauri/crates/explorer-platform/src/files/recovery/runtime.rs",
+      "src-tauri/crates/explorer-platform/src/files/replacement.rs", "src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs", "src-tauri/vendor/wry/src/lib.rs",
       "src-tauri/vendor/explorer-avif/src/lib.rs", "src-tauri/Cargo.lock", "e2e-tauri/fixtures/image-crop/quadrants.png"],
   };
 

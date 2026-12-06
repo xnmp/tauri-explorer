@@ -214,7 +214,11 @@ async fn execute(
     let affected = plan.affected_dirs();
     let flag = Arc::clone(&cancelled);
     let mut task = Box::pin(tokio::task::spawn_blocking(move || {
-        let result = run_plan(&plan, app.as_ref(), job_id.unwrap_or(0), &flag);
+        let events = app.map(crate::progress::AppEvents);
+        let sink = events
+            .as_ref()
+            .map(|events| events as &dyn crate::progress::ProgressSink);
+        let result = run_plan(&plan, sink, job_id.unwrap_or(0), &flag);
         // The admission's claim lives as long as this worker, not only the
         // supervising future: dropping the supervisor must not release
         // ownership while the blocking job is still writing.
@@ -267,7 +271,7 @@ async fn execute(
 /// left visible changes behind (so the caller knows to publish a refresh).
 fn run_plan(
     plan: &ArchivePlan,
-    app: Option<&tauri::AppHandle>,
+    app: Option<&dyn crate::progress::ProgressSink>,
     job_id: u64,
     cancelled: &AtomicBool,
 ) -> (Result<String, AppError>, bool) {
@@ -471,7 +475,7 @@ fn ensure_within(canon_root: &Path, path: &Path) -> Result<(), AppError> {
 }
 
 fn extract_entries(
-    app: Option<&tauri::AppHandle>,
+    app: Option<&dyn crate::progress::ProgressSink>,
     archive: &Path,
     dest: &Path,
     extract_here: bool,
@@ -743,7 +747,7 @@ pub async fn list_archive_contents(archive_path: String) -> Result<ArchiveListin
 /// filesystem effect, cancellation and cleanup contract.
 #[cfg(test)]
 fn run_job_sync(
-    app: Option<&tauri::AppHandle>,
+    app: Option<&dyn crate::progress::ProgressSink>,
     job: Job,
     job_id: Option<u64>,
 ) -> (Result<String, AppError>, bool) {
@@ -764,7 +768,7 @@ fn run_job_sync(
 
 #[cfg(test)]
 fn compress_to_zip_sync(
-    app: Option<&tauri::AppHandle>,
+    app: Option<&dyn crate::progress::ProgressSink>,
     paths: Vec<String>,
     job_id: Option<u64>,
 ) -> Result<String, AppError> {
@@ -773,7 +777,7 @@ fn compress_to_zip_sync(
 
 #[cfg(test)]
 fn extract_archive_sync(
-    app: Option<&tauri::AppHandle>,
+    app: Option<&dyn crate::progress::ProgressSink>,
     archive_path: String,
     extract_here: bool,
     job_id: Option<u64>,

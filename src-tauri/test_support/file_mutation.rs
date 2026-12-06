@@ -47,7 +47,7 @@ fn case_only_rename_records_the_actual_committed_path() {
     assert_eq!(result.result.unwrap().path, target.to_string_lossy());
     assert_eq!(fs::read_to_string(target).unwrap(), "retained bytes");
     assert!(
-        matches!(result.effect, ForwardEffect::Changed(Some(super::Action::Rename { old_name, new_name, .. })) if old_name == "report.txt" && new_name == "Report.txt")
+        matches!(result.effect, ForwardEffect::Changed(Some(crate::file_history::Action::Rename { old_name, new_name, .. })) if old_name == "report.txt" && new_name == "Report.txt")
     );
     assert_eq!(result.affected, directories);
 }

@@ -90,10 +90,9 @@ Events cross the boundary as a sink or closure: Quick Open publishes through
 shell's recursive watch covers it; the app passes `files::fs_watcher` as
 `search::SearchCacheCoverage`, and the streaming, #651 and #1404 tests that
 need that real watcher stay in `src-tauri/test_support/`. The preview
-renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`), ZIP
-compress/extract (`archive.rs`: admission, file history and Tauri progress
-events through `progress::AppEvents`) and report-attachment routing (`clipboard/report.rs`, built from
-`user_report`) stay in the app; only the archive listing moved. `thumbnails`
+renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`) and
+report-attachment routing (`clipboard/report.rs`, built from `user_report`)
+stay in the app. `thumbnails`
 and `image_crop` sit behind the default `native-codecs` feature, because
 libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
 of `-p explorer-platform` from a host without a target C toolchain
@@ -180,6 +179,18 @@ app keeps their Tauri commands, the `WindowEffect` mapping, the init scripts
 and `url_material`. Listing rows carry their sub-second modification time
 (`modified_nanos`) so content versions see same-second rewrites
 (`docs/lessons/2046-sub-second-content-versions.md`).
+
+ZIP compress/extract and image palette extraction moved too (#2068).
+`archive::run` selects the output, admits it through the recovery `Runtime`
+(`files::admission::admitted_execute`), registers the job for
+`cancel_compress`/`cancel_extract`, cancels when the shell's `lifetime::Owner`
+retires and reports progress through an optional `archive::ProgressEvents`
+sink; it returns the forward `MutationOutcome`. The app's `archive.rs` keeps
+the commands and runs the job under `file_history::run_forward` with the
+renderer owner and `progress::AppEvents`; its two run-path tests need that
+history service and stay in `src-tauri/test_support/archive_admission.rs`.
+The listing is `archive/listing.rs`. `palette` (median cut) sits behind
+`native-codecs` with `thumbnails`, whose decode limits it uses.
 
 ## Crate and test layout
 

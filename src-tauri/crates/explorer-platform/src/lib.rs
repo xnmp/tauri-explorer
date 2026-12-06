@@ -59,6 +59,10 @@ pub mod media_magic;
 pub mod native_deadline;
 pub mod open_history;
 pub mod os_recent;
+// Palette extraction decodes through the thumbnail module's image limits, so
+// it shares its feature gate.
+#[cfg(feature = "native-codecs")]
+pub mod palette;
 pub mod platform;
 pub mod plugin_job;
 pub mod portal_mode;

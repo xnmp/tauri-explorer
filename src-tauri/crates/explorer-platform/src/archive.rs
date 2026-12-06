@@ -1,20 +1,30 @@
-//! Archive operations (compress/extract) for Tauri commands.
+//! ZIP compress/extract (#2068) and the read-only preview listing.
+//!
+//! Compress and extract are admitted mutations: a shell supplies the
+//! lifetime [`Owner`] that cancels the job when it retires, the recovery
+//! [`admission::Runtime`] that claims the output and inputs, and an optional
+//! [`ProgressSink`] for `zip-progress` / `unzip-progress`. [`run`] returns the
+//! forward [`MutationOutcome`] the shell's file history settles; the Tauri
+//! app keeps the commands, the renderer owner and its history service.
 //! Issue: tauri-explorer-0xr, tauri-explorer-kez
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
-use crate::file_history::{self, ForwardEffect, MutationOutcome, MutationReply};
+use crate::file_history::{ForwardEffect, MutationOutcome};
 use crate::files::admission;
 use crate::files::archive_plan::{ArchivePlan, CompressRequest, ExtractRequest, Request};
-use crate::renderer_owner::{self, Owner};
+use crate::lifetime::Owner;
+use crate::progress::ProgressSink;
 use crate::task_registry::TaskRegistry;
-pub use explorer_platform::archive::ArchiveListing;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zip::write::FileOptions;
+
+mod listing;
+pub use listing::{list_archive_contents, list_archive_contents_sync, ArchiveListing};
 
 /// Cancellable compression jobs, keyed by client-generated job id so the
 /// frontend can cancel while the compress_to_zip invoke is still pending.
@@ -40,45 +50,34 @@ const MAX_EXTRACT_TOTAL_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 /// job id, running byte count, and current file.
 use crate::progress::ProgressTracker as ZipTracker;
 
-/// Compress files/directories into a ZIP archive.
-///
-/// Creates a ZIP file in the same directory as the first source path.
-/// If a single directory is selected, names the ZIP after that directory.
-/// If multiple items, names it "Archive.zip" (with dedup).
-///
-/// `job_id` (client-generated) keys `zip-progress` events and cancellation
-/// via `cancel_compress`. The blocking work runs off the async runtime.
-#[tauri::command]
-pub(crate) async fn compress_to_zip(
-    window: tauri::Window,
-    session_id: String,
-    paths: Vec<String>,
-    job_id: Option<u64>,
-) -> Result<MutationReply<String>, AppError> {
-    // Validation is pure and precedes admission: an invalid selection must not
-    // acquire native ownership or reserve a history position.
-    let request = CompressRequest::new(paths)?;
-    let directories = vec![request.parent().to_string_lossy().into_owned()];
-    run_archive(
-        &window,
-        session_id,
-        directories,
-        job_id,
-        Job::Compress(request),
-    )
-    .await
-}
+/// Where a job's `zip-progress` / `unzip-progress` events go: the shell's
+/// event bus (the Tauri app passes its `progress::AppEvents`). `None` emits
+/// nothing.
+pub type ProgressEvents = Box<dyn ProgressSink + Send>;
 
 /// Cancel a running compression job. The job fails with "Compression
 /// cancelled" and the partial archive is removed.
-#[tauri::command]
-pub async fn cancel_compress(job_id: u64) {
+pub fn cancel_compress(job_id: u64) {
     COMPRESS_TASKS.cancel(job_id);
 }
 
-/// Which registry owns a job's cancellation, and which progress event it emits.
-enum Job {
+/// Cancel a running extraction job. The job fails with "Extraction
+/// cancelled" and the partial output is removed.
+pub fn cancel_extract(job_id: u64) {
+    EXTRACT_TASKS.cancel(job_id);
+}
+
+/// One archive operation: which registry owns its cancellation, and which
+/// progress event it emits.
+pub enum Job {
+    /// Compress files/directories into a ZIP archive in the same directory as
+    /// the first source path. A single directory names the ZIP after itself;
+    /// several items name it "Archive.zip" (with dedup).
     Compress(CompressRequest),
+    /// Extract a ZIP archive. `here` extracts directly into the archive's
+    /// parent directory, failing before writing anything if any entry would
+    /// overwrite an existing file. Otherwise it extracts into a new
+    /// uniquely-named folder (named after the archive) beside the archive.
     Extract { request: ExtractRequest, here: bool },
 }
 
@@ -107,59 +106,31 @@ impl Job {
     }
 }
 
-/// One admission path for both archive families.
+/// One admission path for both archive families: the forward work a shell's
+/// file history settles (the Tauri app runs it under `run_forward`).
 ///
-/// Ownership is bounded by construction: the renderer owner is acquired before
-/// any effect, its retirement cancels the running job, and the recovery
-/// reservation is retired after the blocking worker joins on every exit —
-/// success, ordinary failure, cancellation and panic alike.
-async fn run_archive(
-    window: &tauri::Window,
-    session_id: String,
-    potential_directories: Vec<String>,
-    job_id: Option<u64>,
-    job: Job,
-) -> Result<MutationReply<String>, AppError> {
-    let owner = renderer_owner::acquire_owner(window, &session_id)?;
-    let app = {
-        use tauri::Manager;
-        window.app_handle().clone()
-    };
-    let runtime = admission::runtime(window)?;
-    run_admitted(
-        owner,
-        runtime,
-        Some(app),
-        potential_directories,
-        job_id,
-        job,
-    )
-    .await
-}
-
-/// The window-free body of [`run_archive`]: every archive effect runs through
-/// `admitted_execute`. Tests enter here with a bare `Runtime`.
-async fn run_admitted(
-    owner: Owner,
+/// Ownership is bounded by construction: the shell acquires `supervisor`
+/// before any effect, its retirement cancels the running job, and the
+/// recovery reservation is retired after the blocking worker joins on every
+/// exit — success, ordinary failure, cancellation and panic alike. `job_id`
+/// (client-generated) keys progress events and [`cancel_compress`] /
+/// [`cancel_extract`]. Every archive effect runs through `admitted_execute`.
+pub async fn run(
+    supervisor: Owner,
     runtime: admission::Runtime,
-    app: Option<tauri::AppHandle>,
-    potential_directories: Vec<String>,
+    events: Option<ProgressEvents>,
     job_id: Option<u64>,
     job: Job,
-) -> Result<MutationReply<String>, AppError> {
-    let supervisor = owner.clone();
-    file_history::run_forward(owner, false, potential_directories, async move {
-        let plan = match crate::files::run_blocking(move || Ok(job.select())).await {
-            Ok(plan) => plan,
-            Err(error) => return rejected(error),
-        };
-        admission::admitted_execute(plan, &runtime, |plan, admitted| async move {
-            Archived(execute(plan, app, job_id, supervisor, admitted).await)
-        })
-        .await
-        .0
+) -> MutationOutcome<String> {
+    let plan = match crate::files::run_blocking(move || Ok(job.select())).await {
+        Ok(plan) => plan,
+        Err(error) => return rejected(error),
+    };
+    admission::admitted_execute(plan, &runtime, |plan, admitted| async move {
+        Archived(execute(plan, events, job_id, supervisor, admitted).await)
     })
     .await
+    .0
 }
 
 /// Nothing was dispatched, so there is no filesystem effect to publish.
@@ -195,7 +166,7 @@ fn registry_for(request: &Request) -> &'static TaskRegistry {
 
 async fn execute(
     plan: ArchivePlan,
-    app: Option<tauri::AppHandle>,
+    events: Option<ProgressEvents>,
     job_id: Option<u64>,
     supervisor: Owner,
     admitted: admission::Owner,
@@ -213,11 +184,8 @@ async fn execute(
         .unwrap_or_default();
     let affected = plan.affected_dirs();
     let flag = Arc::clone(&cancelled);
-    let mut task = Box::pin(tokio::task::spawn_blocking(move || {
-        let events = app.map(crate::progress::AppEvents);
-        let sink = events
-            .as_ref()
-            .map(|events| events as &dyn crate::progress::ProgressSink);
+    let mut task = Box::pin(crate::executor::spawn_blocking(move || {
+        let sink = events.as_deref().map(|events| events as &dyn ProgressSink);
         let result = run_plan(&plan, sink, job_id.unwrap_or(0), &flag);
         // The admission's claim lives as long as this worker, not only the
         // supervising future: dropping the supervisor must not release
@@ -271,7 +239,7 @@ async fn execute(
 /// left visible changes behind (so the caller knows to publish a refresh).
 fn run_plan(
     plan: &ArchivePlan,
-    app: Option<&dyn crate::progress::ProgressSink>,
+    app: Option<&dyn ProgressSink>,
     job_id: u64,
     cancelled: &AtomicBool,
 ) -> (Result<String, AppError>, bool) {
@@ -422,45 +390,6 @@ fn write_zip(file: fs::File, paths: &[PathBuf], tracker: &mut ZipTracker) -> Res
     Ok(())
 }
 
-/// Extract a ZIP archive.
-///
-/// If `extract_here` is true, extracts directly into the archive's parent
-/// directory, failing before writing anything if any archive entry would
-/// overwrite an existing file. Otherwise extracts into a new uniquely-named
-/// folder (named after the archive) in the archive's parent directory.
-///
-/// `job_id` (client-generated) keys `unzip-progress` events and cancellation
-/// via `cancel_extract`. The blocking work runs off the async runtime.
-#[tauri::command]
-pub(crate) async fn extract_archive(
-    window: tauri::Window,
-    session_id: String,
-    archive_path: String,
-    extract_here: bool,
-    job_id: Option<u64>,
-) -> Result<MutationReply<String>, AppError> {
-    let request = ExtractRequest::new(archive_path)?;
-    let directories = vec![request.parent().to_string_lossy().into_owned()];
-    run_archive(
-        &window,
-        session_id,
-        directories,
-        job_id,
-        Job::Extract {
-            request,
-            here: extract_here,
-        },
-    )
-    .await
-}
-
-/// Cancel a running extraction job. The job fails with "Extraction
-/// cancelled" and the partial output is removed.
-#[tauri::command]
-pub async fn cancel_extract(job_id: u64) {
-    EXTRACT_TASKS.cancel(job_id);
-}
-
 /// Verify that an existing path resolves inside `canon_root` after following
 /// symlinks. Catches symlinked directory components that a lexical
 /// `starts_with` on the unresolved path cannot see.
@@ -475,7 +404,7 @@ fn ensure_within(canon_root: &Path, path: &Path) -> Result<(), AppError> {
 }
 
 fn extract_entries(
-    app: Option<&dyn crate::progress::ProgressSink>,
+    app: Option<&dyn ProgressSink>,
     archive: &Path,
     dest: &Path,
     extract_here: bool,
@@ -735,19 +664,12 @@ fn find_unique_path(dir: &Path, base_name: &str, extension: &str) -> PathBuf {
     make_path(" (overflow)")
 }
 
-/// List the contents of a ZIP archive (one level deep) for the preview pane.
-/// The listing lives in the platform crate (`explorer_platform::archive`).
-#[tauri::command]
-pub async fn list_archive_contents(archive_path: String) -> Result<ArchiveListing, AppError> {
-    explorer_platform::archive::list_archive_contents(archive_path).await
-}
-
-/// Drive one archive job through the exact plan/execute path the commands use,
-/// without a Tauri window. Tests own admission separately; this covers the
+/// Drive one archive job through the exact plan/execute path [`run`] uses,
+/// without a lifetime owner. Tests own admission separately; this covers the
 /// filesystem effect, cancellation and cleanup contract.
 #[cfg(test)]
 fn run_job_sync(
-    app: Option<&dyn crate::progress::ProgressSink>,
+    app: Option<&dyn ProgressSink>,
     job: Job,
     job_id: Option<u64>,
 ) -> (Result<String, AppError>, bool) {
@@ -768,7 +690,7 @@ fn run_job_sync(
 
 #[cfg(test)]
 fn compress_to_zip_sync(
-    app: Option<&dyn crate::progress::ProgressSink>,
+    app: Option<&dyn ProgressSink>,
     paths: Vec<String>,
     job_id: Option<u64>,
 ) -> Result<String, AppError> {
@@ -777,7 +699,7 @@ fn compress_to_zip_sync(
 
 #[cfg(test)]
 fn extract_archive_sync(
-    app: Option<&dyn crate::progress::ProgressSink>,
+    app: Option<&dyn ProgressSink>,
     archive_path: String,
     extract_here: bool,
     job_id: Option<u64>,
@@ -801,7 +723,6 @@ mod admission_tests;
 mod tests {
     use super::*;
     use crate::files::FileKind;
-    use explorer_platform::archive::list_archive_contents_sync;
     use std::sync::atomic::Ordering;
     use tempfile::tempdir;
 

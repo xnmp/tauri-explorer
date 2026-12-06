@@ -1,7 +1,5 @@
 //! Read-only ZIP archive listing for the Preview pane. Compress and extract
-//! stay in the app (`src-tauri/src/archive.rs`): they run under mutation
-//! admission, file history and renderer ownership, and report progress
-//! through the app's Tauri progress tracker.
+//! are the parent module's admitted mutations (`archive::run`).
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;

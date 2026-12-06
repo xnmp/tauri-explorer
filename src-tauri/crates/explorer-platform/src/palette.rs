@@ -3,7 +3,9 @@
 //! Median-cut quantization over a downscaled copy of the image: repeatedly
 //! split the color box with the widest channel range at its median until
 //! `count` boxes remain, then average each box. Deterministic, no deps
-//! beyond the `image` crate already used by thumbnails.
+//! beyond the `image` crate already used by thumbnails. Lives in the platform
+//! crate behind `native-codecs` with `thumbnails`, whose decode limits it
+//! shares (#2068); the app keeps the `extract_palette` command.
 
 use crate::error::AppError;
 use image::imageops::FilterType;
@@ -73,11 +75,11 @@ fn to_hex(c: [u8; 3]) -> String {
 }
 
 /// Extract the `count` dominant colors of the image at `path` as hex strings,
-/// dominant first.
-#[tauri::command]
+/// dominant first. `count` is clamped to 2..=12; the decode runs on the
+/// platform executor under the thumbnail decode limits.
 pub async fn extract_palette(path: String, count: u8) -> Result<Vec<String>, AppError> {
     let count = count.clamp(2, 12) as usize;
-    tokio::task::spawn_blocking(move || {
+    crate::executor::spawn_blocking(move || {
         let path = crate::wire_path::decode(&path)?;
         crate::thumbnails::check_image_file_size(&path)?;
         let mut reader = image::ImageReader::open(&path)

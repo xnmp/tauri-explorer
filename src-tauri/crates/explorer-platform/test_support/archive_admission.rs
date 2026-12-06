@@ -9,7 +9,6 @@
 use super::*;
 use crate::files::admission::Plan;
 use crate::files::recovery::{Access, MutationAdmission, ResourceRequest, Runtime, Scope};
-use crate::renderer_owner::Owner;
 use std::io::Write as _;
 
 fn claim(path: &Path, access: Access) -> Vec<ResourceRequest> {
@@ -45,7 +44,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn request(&self, requests: Vec<ResourceRequest>) -> Result<MutationAdmission, AppError> {
-        tauri::async_runtime::block_on(self.runtime.admit(requests))
+        crate::executor::block_on(self.runtime.admit(requests))
     }
 
     /// A separate managed operation holding `path`, as a move or copy session
@@ -256,12 +255,12 @@ fn a_retired_renderer_cancels_the_job_and_releases_its_claim() {
         .unwrap();
 
     let owner = Owner::default();
-    let outcome = tauri::async_runtime::block_on(async {
+    let outcome = crate::executor::block_on(async {
         let supervisor = owner.clone();
         // Retire the renderer as the blocking worker starts: the supervisor
         // must stop the job rather than leave it writing into a dead window's
         // directory.
-        tauri::async_runtime::spawn(async move {
+        crate::executor::spawn(async move {
             supervisor.retire();
         });
         execute(plan, None, Some(686_001), owner, admission.context()).await
@@ -290,7 +289,7 @@ fn a_cleanup_failure_warns_without_discarding_the_committed_result() {
     // when a blocking worker outlives its supervisor.
     let outstanding = std::sync::Arc::new(std::sync::Mutex::new(None));
     let keep = outstanding.clone();
-    let Archived(outcome) = tauri::async_runtime::block_on(admission::admitted_execute(
+    let Archived(outcome) = crate::executor::block_on(admission::admitted_execute(
         plan,
         &fixture.runtime,
         |_plan, owner| async move {
@@ -429,72 +428,6 @@ fn an_extraction_folder_taken_after_selection_is_never_merged_into_or_deleted() 
     assert_eq!(fs::read(output.join("keep.txt")).unwrap(), b"keep");
 }
 
-fn registered_renderer() -> Owner {
-    let owner = Owner::default();
-    file_history::register(owner.clone(), tauri::ipc::Channel::new(|_| Ok(()))).unwrap();
-    owner
-}
-
-fn compress_job(source: &Path) -> Job {
-    Job::Compress(CompressRequest::new(vec![source.to_string_lossy().into_owned()]).unwrap())
-}
-
-fn directories(fixture: &Fixture) -> Vec<String> {
-    vec![fixture.base.to_string_lossy().into_owned()]
-}
-
-#[test]
-fn the_run_path_refuses_conflicting_ownership_before_any_filesystem_work() {
-    let fixture = fixture();
-    let source = fixture.base.join("docs");
-    fs::create_dir(&source).unwrap();
-    fs::write(source.join("a.txt"), b"a").unwrap();
-    // Another managed operation owns the source; only `admitted_execute`
-    // consults ownership, so a run path that bypasses it would archive anyway.
-    let held = fixture.competitor(&source, Access::Write);
-
-    let error = tauri::async_runtime::block_on(run_admitted(
-        registered_renderer(),
-        fixture.runtime.clone(),
-        None,
-        directories(&fixture),
-        None,
-        compress_job(&source),
-    ))
-    .err()
-    .expect("a conflicting owner must refuse the archive");
-    assert!(error.to_string().contains("owns these files"), "{error}");
-    assert!(
-        !fixture.base.join("docs.zip").exists(),
-        "a refused archive must not touch the filesystem"
-    );
-    held.finish().unwrap();
-}
-
-#[test]
-fn a_successful_run_completes_and_retires_its_journal_row() {
-    let fixture = fixture();
-    let source = fixture.base.join("docs");
-    fs::create_dir(&source).unwrap();
-    fs::write(source.join("a.txt"), b"a").unwrap();
-
-    let reply = tauri::async_runtime::block_on(run_admitted(
-        registered_renderer(),
-        fixture.runtime.clone(),
-        None,
-        directories(&fixture),
-        None,
-        compress_job(&source),
-    ))
-    .expect("archive");
-    let output = fixture.base.join("docs.zip");
-    assert_eq!(reply.result, output.to_string_lossy());
-    assert!(output.exists());
-    assert!(reply.warning.is_none(), "{:?}", reply.warning);
-    assert_eq!(fixture.runtime.unretired_reservations().unwrap(), 0);
-    assert!(fixture.claims(&output, Access::Write));
-}
-
 #[test]
 fn the_blocking_worker_keeps_the_claim_after_its_supervisor_is_dropped() {
     use std::process::Command;
@@ -517,7 +450,7 @@ fn the_blocking_worker_keeps_the_claim_after_its_supervisor_is_dropped() {
     let context = admission.context();
     drop(admission);
 
-    tauri::async_runtime::block_on(async {
+    crate::executor::block_on(async {
         let supervised = execute(plan, None, None, Owner::default(), context);
         // The supervisor is abandoned while the worker is parked on the pipe.
         assert!(

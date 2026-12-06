@@ -28,6 +28,7 @@ use crate::model::preview::{
 };
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
+use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 
 /// Key context while the fullscreen preview has focus.
@@ -521,31 +522,63 @@ impl PreviewView {
         )
     }
 
+    /// `.preview-info`: 11px rows, label in `--text-tertiary` and value in
+    /// `--text-secondary` at the right. Docked right, each row has 8px/16px
+    /// padding over a divider (none under the last: a 34px pitch); a top or
+    /// bottom dock stacks them unruled, 2px apart, inside 8px/12px.
     fn render_info(&self, vertical: bool, tk: &Tokens) -> AnyElement {
+        let rows = self.info();
+        let last = rows.len().saturating_sub(1);
         div()
+            .id("preview-info")
+            .test_support()
             .flex()
-            .when(vertical, |d| d.flex_row().flex_wrap().gap(tk.px(12.)))
-            .when(!vertical, |d| d.flex_col().gap(tk.px(4.)))
-            .px(tk.px(if vertical { 12. } else { 16. }))
-            .py(tk.px(8.))
+            .flex_col()
+            .flex_none()
+            .when(vertical, |d| {
+                d.gap(tk.px(2.))
+                    .px(tk.px(12.))
+                    .py(tk.px(8.))
+                    .border_b_1()
+                    .border_color(tk.c(|t| t.divider))
+            })
             .when(!vertical, |d| {
                 d.border_t_1().border_color(tk.c(|t| t.divider))
             })
-            .text_size(tk.px(12.))
-            .children(self.info().into_iter().map(|row| {
+            .text_size(tk.px(11.))
+            .line_height(relative(1.5))
+            .whitespace_nowrap()
+            .children(rows.into_iter().enumerate().map(|(i, row)| {
                 div()
                     .id(SharedString::from(format!("preview-info-{}", row.label)))
                     .test_support()
                     .aria_label(format!("{}: {}", row.label, row.value))
                     .flex()
+                    .items_center()
                     .justify_between()
                     .gap(tk.px(8.))
+                    .min_w_0()
+                    .when(!vertical, |d| {
+                        d.px(tk.px(16.))
+                            .py(tk.px(8.))
+                            .when(i < last, |d| {
+                                d.border_b_1().border_color(tk.c(|t| t.divider))
+                            })
+                    })
                     .child(
                         div()
-                            .text_color(tk.c(|t| t.text_secondary))
+                            .flex_none()
+                            .text_color(tk.c(|t| t.text_tertiary))
                             .child(row.label),
                     )
-                    .child(div().child(row.value))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(row.value.clone().test_text(row.value)),
+                    )
             }))
             .into_any_element()
     }
@@ -579,6 +612,12 @@ impl PreviewView {
         font: f32,
         tk: &Tokens,
     ) -> AnyElement {
+        // `.preview-markdown`: secondary text at a 1.65 line height.
+        let view = div()
+            .w_full()
+            .text_color(tk.c(|t| t.text_secondary))
+            .line_height(relative(markdown::LINE_HEIGHT))
+            .child(view.selectable(true));
         if properties.is_empty() {
             return self.render_document(view, font, tk);
         }
@@ -647,23 +686,23 @@ impl PreviewView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
-            .p(tk.px(12.))
+            .p(tk.px(16.))
             .text_size(tk.px(font))
             .child(panel)
-            .child(view.selectable(true))
+            .child(view)
             .into_any_element()
     }
 
-    fn render_document(&self, view: TextView, font: f32, tk: &Tokens) -> AnyElement {
+    fn render_document(&self, view: impl IntoElement, font: f32, tk: &Tokens) -> AnyElement {
         div()
             .id("preview-document")
             .test_support()
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
-            .p(tk.px(12.))
+            .p(tk.px(16.))
             .text_size(tk.px(font))
-            .child(view.selectable(true))
+            .child(view)
             .into_any_element()
     }
 
@@ -1041,9 +1080,14 @@ impl PreviewView {
             }
             PreviewContent::Markdown {
                 properties, source, ..
-            } => self.render_markdown(properties, TextView::markdown(id, source.clone()), font, tk),
+            } => self.render_markdown(
+                properties,
+                markdown::view(id, source.clone(), font, cx),
+                font,
+                tk,
+            ),
             PreviewContent::Html { source } => {
-                self.render_document(TextView::html(id, source.clone()), font, tk)
+                self.render_document(TextView::html(id, source.clone()).selectable(true), font, tk)
             }
             PreviewContent::Text { text, .. } => self.render_text(text, font, tk, cx),
         };

@@ -572,6 +572,126 @@ fn markdown_frontmatter_shows_as_a_properties_panel(cx: &mut TestAppContext) {
     }
 }
 
+/// `PreviewTextDocument.svelte`: headings in `--accent-light` (h1 at
+/// 1.4167em of the 12px body, 1.3 line height, a 4px pad over a divider),
+/// and a fenced block that keeps each line on one row and scrolls sideways
+/// inside the pane, with no language label.
+#[gpui_kit::test]
+fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = format!("let s = \"{}\";", "x".repeat(400));
+    let source = format!("# Title\n\nBody\n\n```rust\nfn main() {{}}\n{long}\n```\n");
+    fs::write(fx.root.join("zz-code.md"), &source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-c");
+    let heading = with_window(cx, &fx, |w, _| w.find(("md-heading", 0usize)).bounds());
+    // 17px x 1.3 line, 4px padding, 1px rule.
+    assert!(
+        (f32::from(heading.size.height) - (17. * 1.3 + 5.)).abs() <= 1.,
+        "h1 box: {heading:?}"
+    );
+    let offset = source.find("```").unwrap();
+    let code = with_window(cx, &fx, |w, _| w.find(("md-code", offset)).bounds());
+    let pane = bounds(cx, &fx, "preview-pane");
+    assert!(
+        code.left() >= pane.left() && code.right() <= pane.right(),
+        "the block stays inside the pane: {code:?} in {pane:?}"
+    );
+    assert!(
+        (heading.left() - code.left()).abs() <= px(0.5)
+            && (heading.right() - code.right()).abs() <= px(0.5),
+        "heading and block span the same column: {heading:?} / {code:?}"
+    );
+    let lines: Vec<_> = (0..2usize)
+        .map(|i| {
+            with_window(cx, &fx, |w, _| {
+                w.within(gpui_kit::ElementId::from(("md-code", offset)))
+                    .find(("md-code-line", i))
+                    .bounds()
+            })
+        })
+        .collect();
+    for line in &lines {
+        assert!(
+            (f32::from(line.size.height) - 12. * 1.65).abs() <= 0.5,
+            "one unwrapped row per line: {line:?}"
+        );
+    }
+    assert_eq!(lines[0].top() + lines[0].size.height, lines[1].top());
+    // 2 lines x 19.8 + 20px padding + 2px border: the long line did not wrap.
+    assert!(
+        (f32::from(code.size.height) - (2. * 12. * 1.65 + 22.)).abs() <= 1.,
+        "no wrapping: {code:?}"
+    );
+    let drawn = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| {
+                t.visible() && (code.contains(&t.bounds().center()) || t.text().contains("xxxx"))
+            })
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        drawn.iter().all(|(t, _)| t == "fn main() {}" || t == &long),
+        "only the code, no language label: {drawn:?}"
+    );
+    let wide = drawn.iter().find(|(t, _)| t == &long).expect("long line drawn");
+    assert!(
+        wide.1.size.width > code.size.width,
+        "the long line overflows into the scroller: {wide:?}"
+    );
+}
+
+/// `.preview-info` docked right: 11px rows with 8px/16px padding, a
+/// divider under each but the last (a 34px pitch), spanning the pane, with
+/// labels at the left and values flush right.
+#[gpui_kit::test]
+fn preview_info_rows_span_the_pane_at_the_webview_pitch(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    let pane = bounds(cx, &fx, "preview-pane");
+    let info = bounds(cx, &fx, "preview-info");
+    let rows: Vec<_> = ["Size", "Pixels", "Modified"]
+        .into_iter()
+        .map(|label| {
+            let id = gpui_kit::SharedString::from(format!("preview-info-{label}"));
+            with_window(cx, &fx, |w, _| w.find(id).bounds())
+        })
+        .collect();
+    for row in &rows {
+        assert_eq!(row.left(), info.left(), "rows span the info section");
+        assert_eq!(row.right(), info.right());
+        assert!(info.right() <= pane.right() && info.left() >= pane.left());
+    }
+    // 11px x 1.5 + 16px padding + the 1px divider.
+    for pair in rows.windows(2) {
+        let pitch = pair[1].top() - pair[0].top();
+        assert!((f32::from(pitch) - 33.5).abs() <= 0.5, "pitch {pitch:?}");
+    }
+    assert!(
+        (f32::from(rows[2].size.height) - 32.5).abs() <= 0.5,
+        "the last row has no divider: {:?}",
+        rows[2]
+    );
+    assert_eq!(info.bottom(), rows[2].bottom(), "pinned to the bottom");
+    let value = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == "1500 \u{d7} 1000")
+            .map(|t| t.bounds())
+    })
+    .expect("pixel size shown");
+    assert!(
+        (value.right() - (rows[1].right() - px(16.))).abs() <= px(1.),
+        "values sit flush right inside the 16px inset: {value:?}"
+    );
+}
+
 fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
     with_window(cx, fx, |w, _| {
         gpui_kit::base::test_support::texts(w)

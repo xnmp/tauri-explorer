@@ -11,6 +11,7 @@ pub mod drives;
 pub mod git_graph;
 pub mod icons;
 pub mod keybindings;
+pub mod markdown;
 pub mod menus;
 pub mod pane;
 pub mod picker;

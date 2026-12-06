@@ -40,6 +40,9 @@ same-file = "1"
 # in GPUI's dependency graph. ZIP listings come from explorer-platform.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }
 usvg = { version = "0.49", default-features = false }
+# Fenced code blocks: Sublime syntaxes with the pure-Rust regex engine,
+# coloured with the WebView's highlight.js GitHub palettes (`syntax.css`).
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 # Tile thumbnails arrive from explorer-platform as JPEG data URIs.
 base64 = "0.23"
 
@@ -51,6 +54,9 @@ libc = "0.2"
 explorer-platform = { path = "../explorer-platform", features = ["test-support"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 tempfile = "3"
+# Parses fixtures into the mdast gpui-component's TextView hands the
+# Markdown preview's block hooks (ui::markdown tests).
+markdown = "1"
 # Writes ZIP fixtures for the preview tests.
 zip = { version = "2", default-features = false }
 

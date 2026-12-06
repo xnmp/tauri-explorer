@@ -127,6 +127,12 @@ async function chooseOption(trigger: ChainablePromiseElement, value: string): Pr
   await trigger.click();
   await $(`[role="listbox"] [role="option"][data-value="${value}"]`).click();
 }
+/** Trace's image form button (TraceExplorer #82 shortened its text to "Configure"). */
+const CONFIGURE_IMAGE_CONNECTIONS = '[aria-label="Configure image connections"]';
+/** The chosen value of a native <select> or a plugin select-only combobox. */
+async function selectedValue(trigger: ChainablePromiseElement): Promise<string> {
+  return (await trigger.getTagName()) === "select" ? trigger.getValue() : (await trigger.getAttribute("data-value")) ?? "";
+}
 async function field(label: string, value: string): Promise<void> {
   await $(".connections").$(`label*=${label}`).$("input").setValue(value);
 }
@@ -452,13 +458,13 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     await $(entryPathSelector(source)).click();
     await command("AI: Generate Image…");
     await $("textarea").setValue("Keep the native caller draft");
-    await $("button=Configure connections").click();
+    await $(CONFIGURE_IMAGE_CONNECTIONS).click();
     await $(".connections").waitForDisplayed();
     connectionA = await addConnection("Native connection A");
     await $(".connections").$("button=Close").click();
     await $(".connections").waitForDisplayed({ reverse: true });
     await chooseOption($('[aria-label="Image connection"]'), connectionA);
-    await $("button=Configure connections").click();
+    await $(CONFIGURE_IMAGE_CONNECTIONS).click();
     await $(".connections").waitForDisplayed();
     await addConnection("Native connection B");
     await field("Name", "Unsaved child draft");
@@ -470,8 +476,14 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     await $("button=Discard edits and close").click();
     await $(".connections").waitForDisplayed({ reverse: true });
     expect(await $("textarea").getValue()).toBe("Keep the native caller draft");
-    expect(await $('[aria-label="Image connection"]').getValue()).toBe(connectionA);
-    expect(await browser.execute(() => document.activeElement?.textContent)).toContain("Configure connections");
+    expect(await selectedValue($('[aria-label="Image connection"]'))).toBe(connectionA);
+    // Focus returns to the caller's dialog. Not to the Configure button itself:
+    // TraceExplorer (since its #82) disables that button until the closed
+    // child's connections reload, so it cannot take focus back (#2045).
+    await browser.waitUntil(() => browser.execute(() => {
+      const caller = document.querySelector("textarea")?.closest(".modal-overlay");
+      return !!caller && caller.contains(document.activeElement);
+    })).catch(async () => { throw new Error(`focus did not return to the caller dialog: ${await activeDescription()}`); });
     expect(requests.length).toBe(0);
     const saved = await backend("xnmp.image-generation", "settings.read");
     expect(saved.profiles.length).toBe(2);

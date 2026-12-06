@@ -5648,7 +5648,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-explorer"
-version = "0.37.4"
+version = "0.37.5"
 dependencies = [
  "base64 0.23.1",
  "bytes",

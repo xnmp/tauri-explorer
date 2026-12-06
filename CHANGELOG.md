@@ -2,6 +2,23 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.5 — 2026-12-06
+
+### Fixed
+
+- A mounted Google Drive (rclone or GVfs) now appears under **Cloud &
+  Remote** in the sidebar on Linux and macOS, and clicking it opens the
+  mount (#2056).
+- With row thumbnails on, the new-folder editor in Details and List looks
+  like the other rows: same icon size, position and text size (#2054).
+
+### Changed
+
+- More backend services (AI and plugins, terminal, Git, file history and
+  recovery, settings and diagnostics) moved into the shared, Tauri-free
+  crate, with no change in behaviour (#2036, #2040, #2042, #2043, #2044,
+  #2046, #2059).
+
 ## v0.37.4 — 2026-12-05
 
 ### Fixed

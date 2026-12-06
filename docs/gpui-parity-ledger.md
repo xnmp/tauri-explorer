@@ -1,0 +1,451 @@
+# GPUI shell parity ledger (#2022)
+
+This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05.
+
+Statuses: **Ported** (behaviour exists; GPUI headless test named where one covers it), **Partial** (core exists, spec checks details the shell lacks), **Gap** (not implemented), **N/A (WebView)** (exists only because of the WebView/DOM/CSS architecture; no meaning in a native shell). Spec-level judgement: a spec with several cases takes the status of its weakest significant case. "Unverified" in a note means the behaviour may exist but no GPUI test covers it.
+
+## Summary
+
+| Suite | Total | Ported | Partial | Gap | N/A (WebView) |
+|---|---|---|---|---|---|
+| Browser (`e2e/`) | 320 | 56 | 110 | 116 | 38 |
+| Native (`e2e-tauri/specs/`) | 65 | 7 | 21 | 33 | 4 |
+
+## Verified outside the spec triage
+
+- **Command registry:** every command present in both shells has the same id and default shortcut (scripted diff of `src/lib/state/commands/*.ts` against `domain/commands.rs`). The git graph commands (`git.showGraph`, `git.fetch`, `gitGraph.refresh`, `gitGraph.selectOlderOnLine`/`selectNewerOnLine`, `gitGraph.undo`) are ported with their ids and defaults; graph-scoped ones bind in a `GitGraph` key context so F5/Ctrl+Z keep their file-list meaning elsewhere. Shortcut-bearing WebView commands absent from GPUI all belong to unported features (undo/redo, terminal, content search, report issue, paste image); the Miller column commands (`view.toggleMillerColumns` Alt+M E, `view.millerLayers0`-`3`, `view.toggleMillerHideEmpty`) are ported. The Settings (`general.openSettings`, Ctrl+,), Keyboard Shortcuts (`general.openKeybindings`) and cheatsheet (`help.shortcuts`, Ctrl+/) commands are ported, and user overrides regenerate the GPUI keymap, so every shortcut hint shows the effective binding.
+- **Release binary on a real compositor** (Hyprland, NVIDIA Vulkan and lavapipe software Vulkan): listing, Details view, type-ahead, inline rename, Shift+F10 context menu with live shortcut hints, tabs, dual pane and measured breadcrumbs render as in `screenshots/feat/gpui-migration/`.
+- **Headless suite:** 117 `gpui_kit::test` integration tests (`ui_git_graph.rs` 33, `ui_workspace.rs` 30, `ui_settings.rs` 23, `ui_preview.rs` 16, `ui_git.rs` 15) plus 218 unit tests (`cd src-tauri/crates/explorer-gpui && cargo test`). The git graph tests drive real temp repositories (git CLI) and assert refs, HEAD and files afterwards.
+- **Paste, move and Replace safety:** two independent adversarial reviews tried to break these paths, and every confirmed finding has a regression test that fails without its fix. Rules and remaining limits are in `docs/lessons/2022-gpui-paste-replace-safety.md` and the crate README.
+
+## Biggest gaps
+
+Gap specs grouped by feature area (grouped by keyword in the notes column; the remainder is listed as Other).
+
+Browser specs:
+
+- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 21 specs
+- Plugins: 16 specs
+- Folder Peek: 2 specs (spring-open during drags; lineage guides)
+- Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
+- Bug/crash reports and diagnostics: 10 specs
+- Extra Details columns: 2 specs (Date opened OS sources, sort by Length; values are blocked on extracting `media_duration`, `image_resolution` and `open_history` from the Tauri crate into `explorer-platform` (#2023); five more are Partial for the same reason)
+- AI features: 9 specs
+- Git status, palette and badges: 4 specs
+- Previews (PDF, video, syntax highlighting, math): 8 specs
+- Thumbnails: 3 specs (folder and row thumbnails, the size setting)
+- Image editor and clipboard images: 4 specs
+- Themes and layouts: 6 specs
+- Undo/redo and recovery: 4 specs
+- Multiple windows and window chrome: 4 specs
+- Updater: 3 specs
+- SCM panel: 3 specs
+- Google Drive: 2 specs
+- Terminal: 2 specs
+
+Native specs:
+
+- Undo/redo and recovery: 7 specs
+- Multiple windows and window chrome: 5 specs
+- Other (breadcrumb drop, Open with, trash view/restore, jobs panel, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 5 specs
+- Previews (PDF, video): 4 specs
+- Terminal: 4 specs
+- Plugins: 3 specs
+- Git graph: 3 specs
+- Image editor and clipboard images: 1 spec
+- Git status, palette and badges: 1 spec
+
+## Browser specs (`e2e/*.spec.ts`)
+
+| Spec | Status | GPUI coverage / notes |
+|---|---|---|
+| `about-command.spec.ts` | Gap | No About dialog or version display |
+| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
+| `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
+| `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
+| `ai-context-menu.spec.ts` | Gap | No AI items in context menu |
+| `ai-filter.spec.ts` | Gap | No AI filter |
+| `ai-generated-column.spec.ts` | Gap | No AI columns |
+| `ai-organize.spec.ts` | Gap | No AI destination suggestions |
+| `ai-rename.spec.ts` | Gap | No AI rename plugin |
+| `audit-frontend-batch.spec.ts` | Partial | Context-menu hints come from the live keymap, which rebinding regenerates (unverified by a test); the failed-unstage toast and SCM hover checks are absent |
+| `auto-update.spec.ts` | Gap | No updater |
+| `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
+| `breadcrumb-truncation.spec.ts` | Ported | Truncates to the measured strip width with home anchor (verified in release binary) |
+| `bug-report.spec.ts` | Gap | No bug/crash reporting |
+| `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
+| `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
+| `code-preview-font.spec.ts` | Gap | No syntax highlighting (text is monospace at the preview font size) |
+| `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
+| `compress-refresh.spec.ts` | Gap | No compress/extract |
+| `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
+| `content-search.spec.ts` | Ported | tests/ui_search.rs: typing_searches_file_contents_after_the_pause, the_filter_narrows_received_results, match_case_narrows_the_results, arrows_move_the_highlight_and_wrap, enter_opens_the_highlighted_match_at_its_line_and_closes, escape_closes_and_stops_the_search, a_busy_file_collapses_behind_a_more_row_that_expands; regex via an_invalid_regex_reports_its_error and the model tests |
+| `context-menu-actions.spec.ts` | Gap | No Compress/Extract menu actions |
+| `context-menu-island-position.spec.ts` | N/A (WebView) | Island layout/material CSS stacking |
+| `context-menu-single-open.spec.ts` | Ported | Context menu opens on right-click in all views |
+| `context-menu-zoom-placement.spec.ts` | Partial | Context menu and zoom exist; pointer-placement clamping at zoom unverified |
+| `copy-path-context-menu.spec.ts` | Ported | context_menu_copy_path_writes_the_clipboard |
+| `crash-notice.spec.ts` | Gap | No crash notice |
+| `crash-notice-rejection.spec.ts` | Gap | No crash notice |
+| `cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection |
+| `csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text (DataTable, 200-row bound); wide-column horizontal reach unverified |
+| `custom-chord-recording.spec.ts` | Partial | Two-step chords record with the prefix shown and run after both keys (a_recorded_chord_runs_after_both_keys); explicit unbindings persist as `null`; chord labels reach the palette and cheatsheet; window blur cancels recording (unverified). No export/import, no recorder timeout or outside-click cancel, no terminal |
+| `default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons |
+| `delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered |
+| `delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI |
+| `details-column-menu-zoom.spec.ts` | Ported | the_column_menu_opens_at_the_pointer_at_any_zoom (at 80/100/130% zoom), the_menu_stays_onscreen_and_toggles_each_column |
+| `details-column-separators.spec.ts` | Partial | Details headers with resizable columns, including Length/Resolution/Date opened; separator styling unverified |
+| `details-length-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles, length_resizes_through_its_own_separator (column, menu toggle, persisted visibility, own resize); durations blank: media_duration is still Tauri-only (#2023) |
+| `details-opened-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles (hidden by default, toggled from the menu); values blank: open_history is still Tauri-only (#2023) |
+| `details-opened-os-sources.spec.ts` | Gap | Date opened column exists but has no values; `os_recent` is in explorer-platform but needs open_history to merge with (#2023) |
+| `details-resize-contract.spec.ts` | Partial | Column resize exists; blur/queued-sample drag contract unverified |
+| `details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; the `1920 × 1080 px` cell text is blank: image_resolution is still Tauri-only (#2023) |
+| `details-resolution-ring.spec.ts` | Ported | focusing_a_wide_grid_keeps_the_name_and_ring_in_view (focus ring and name inside the pane after a sideways scroll) |
+| `details-resolution-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (horizontal offset kept across moves; a sideways wheel no longer scrolls rows vertically); resolution text blocked on #2023 |
+| `details-resolution-virtual-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (Ctrl+End/Ctrl+Home across a 300-row virtual list keep the offset); resolution text blocked on #2023 |
+| `details-sort-by-length.spec.ts` | Gap | Length column has no values to sort by (media_duration, #2023) |
+| `details-virtualization.spec.ts` | N/A (WebView) | DOM row windowing contract |
+| `directory-snapshot-navigation.spec.ts` | Ported | lists_folders_first_and_hides_dotfiles; navigation tests |
+| `dual-pane.spec.ts` | Ported | dual_pane_split_focus_and_transfer; Ctrl+Shift+D, F6 move, Ctrl+Shift+F5 copy |
+| `empty-folder-markers.spec.ts` | Partial | Empty folders dimmed; no manual Hide/Unhide items |
+| `empty-folder-move.spec.ts` | Partial | Dimming exists; marker clearing after move in all views unverified |
+| `file-drag-carrier.spec.ts` | Partial | Drag-out carries paths; carrier mechanics are WebView-specific |
+| `file-list-backward-focus.spec.ts` | N/A (WebView) | DOM Shift+Tab focus traversal engine |
+| `file-list-focus.spec.ts` | N/A (WebView) | DOM composite focus and tabindex model |
+| `file-operations.spec.ts` | Partial | Rename/copy/cut/delete covered by ui_workspace tests; no clipboard banner or undo |
+| `file-picker.spec.ts` | Gap | No file picker mode |
+| `file-recovery.spec.ts` | Gap | No file recovery |
+| `file-recovery-edited-move.spec.ts` | Gap | No file recovery |
+| `filelist.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; no view-switch clipboard styling checks |
+| `filelist-ctrl-home-end.spec.ts` | Ported | Ctrl+Home/End covered in all views; arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave |
+| `filter-auto-select.spec.ts` | Ported | filter_selection_follows_the_query; clearing or no match clears selection |
+| `floating-islands.spec.ts` | Gap | No layout themes |
+| `folder-peek-caret-option.spec.ts` | Partial | Caretless click toggles and selects, refused double-click notice with 60s cooldown, carets setting and palette toggle live, hover Open action, restored tabs keep peeks (`tests/ui_peek.rs` `caretless_rows_toggle_on_click_and_refuse_double_click`, `a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none`); Open placement under Name-column resize unverified |
+| `folder-peek-details.spec.ts` | Ported | `tests/ui_peek.rs` `a_caret_opens_a_folder_in_place_indented_under_it`, `nested_peeks_are_remembered_and_empty_folders_say_so`; per-level sort in `model::peek` unit tests |
+| `folder-peek-filter.spec.ts` | Partial | Filter keeps folders with a match up to 3 levels deep (bounded walk, `domain::folder_peek::filter_keeps` unit tests); no UI test |
+| `folder-peek-interactions.spec.ts` | Partial | Ctrl+A root-only, two-step Escape, collapse pruning, operation roots, drop on nested rows (a folder dropped into itself or below is skipped, the rest proceed, as on Linux: `drops_into_an_items_own_folder_or_below_itself_follow_the_webview`), type-ahead at root, split pane independent (`tests/ui_peek.rs`); marquee takes nested rows and skips status rows (`tests/ui_marquee.rs` `details_band_takes_peeked_rows_and_skips_status_rows`); no Tab-order or compress checks |
+| `folder-peek-list.spec.ts` | Partial | Cards in the column flow with scroll, guides, +N more, grip resize (remembered), keyboard through cards (`tests/ui_peek.rs` `list_cards_scroll_under_their_folder_and_more_spills_then_less_returns`, `list_arrows_walk_into_a_card_and_stop_at_the_column_end`), fade masks on scrolled edges (`list_card_edges_fade_only_where_rows_are_scrolled_past`; the pane surface fades in over the rows, since GPUI has no alpha mask); no assistive tree, grip untested |
+| `folder-peek-loading.spec.ts` | Partial | Loading only after 150ms, remembered listing while revalidating (`model::peek` unit tests); no UI test |
+| `folder-peek-renderer.spec.ts` | N/A (WebView) | Lazy renderer focus ownership; the native views are not loaded lazily |
+| `folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); no List Columns submenu or Set List View Column Count command |
+| `folder-peek-spring-load.spec.ts` | Gap | Drops into permanent peeks work; temporary spring-open peeks during a drag are not ported |
+| `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); no grip, motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
+| `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
+| `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
+| `folder-thumbnails.spec.ts` | Gap | No folder thumbnails |
+| `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
+| `git-command-palette.spec.ts` | Ported | the_palette_offers_live_git_targets_only_with_a_graph (branch checkout/merge, commit checkout/cherry-pick/rebase/jump, stash targets from the shown graph) |
+| `git-graph.spec.ts` | Partial | ui_git_graph.rs: palette/Ctrl+Alt+G open with refs, toggle off, per-pane, outside-repo toast, branch filter, F5 fetch with feedback, remote-only tracking checkout, detail files, uncommitted row, merge muting, compact dates, row menu, create branch, checkout, copy hash. Missing: PR badges/CI logs (out of scope), F5 local-branch sync setting, author checkboxes, column resize/parent column, lineage tracing, inline expansion and per-file diffs (details are a bottom panel), instant cached re-show |
+| `git-graph-author-avatars.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-base-update-merges.spec.ts` | Gap | No base-update merge muting preference |
+| `git-graph-branch-line-jump.spec.ts` | Partial | ctrl_up_and_down_follow_the_selected_line; graph-only palette availability unit-tested (commands::available). Stash-row skip, end-of-line no-op and leaving the pane untested |
+| `git-graph-branch-status.spec.ts` | Gap | Git graph: no branch-status badges |
+| `git-graph-cache-remount.spec.ts` | Partial | long_histories_load_in_pages_as_the_list_scrolls paginates to the oldest commit; no graph cache, re-show reloads |
+| `git-graph-changed-files-font.spec.ts` | Partial | Detail files render in the app font (selecting_a_row_lists_its_changed_files); no inline diff |
+| `git-graph-changed-files-overflow.spec.ts` | Partial | Detail panel is a fixed-height scroll area; scrolling to the last file untested |
+| `git-graph-commit-panel.spec.ts` | Partial | SCM panel stays beside the graph and the graph reloads on repo changes; commit-then-row-appears and Ctrl+Enter not tested together |
+| `git-graph-detached-head.spec.ts` | Ported | a_detached_head_is_flagged; checkout_switches_to_the_rows_branch (badge stands until HEAD is reattached) |
+| `git-graph-detail-layout.spec.ts` | N/A (WebView) | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel |
+| `git-graph-file-path-filter.spec.ts` | Ported | a_file_path_filter_keeps_only_commits_touching_it |
+| `git-graph-flag.spec.ts` | Ported | Off on a fresh profile; the Settings row offers the graph command and persists `enableGitGraph` (the_git_graph_flag_gates_its_command) |
+| `git-graph-header-layout.spec.ts` | Gap | No zoom-aware header, horizontal scroll, column hiding or reference disclosure |
+| `git-graph-hide-remote-only.spec.ts` | Ported | local_only_and_hide_remote_only_drop_remote_lines |
+| `git-graph-long-file-names.spec.ts` | Partial | One file per row; directory-prefix elision rule not ported |
+| `git-graph-merge-base.spec.ts` | Gap | No merge-base / fork-point jump |
+| `git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port |
+| `git-graph-reference-scroll.spec.ts` | Gap | No chip-scoped reference actions |
+| `git-graph-undo.spec.ts` | Partial | deleting_an_unmerged_branch_needs_force_and_can_be_undone, deleting_a_tag_can_be_undone, merge_then_undo_restores_the_branch, undo_is_refused_when_the_branch_moved_since, undo_with_nothing_recorded_says_so. No pull (so no pull undo), no file-operation undo to retain, rename undo untested |
+| `git-network-cancellation.spec.ts` | Gap | No pull/push and no Cancel UI for graph network operations (fetch is uncancellable from the UI) |
+| `git-open-issues.spec.ts` | Gap | No git commands |
+| `git-palette-live-targets.spec.ts` | Ported | an_open_palette_updates_its_targets_and_keeps_the_highlight |
+| `git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked |
+| `git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge |
+| `git-status.spec.ts` | Ported | Badges in a repo, folder roll-up and none outside a repo (`badges_show_status_letters_and_folder_rollup_in_every_view`, `no_badges_outside_a_repository`); toggled from the palette or the Settings row, which share one setting |
+| `git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend |
+| `google-drive-sidebar.spec.ts` | Gap | No Google Drive support |
+| `graph-gutter-resize.spec.ts` | Gap | Graph gutter width follows lane count; no manual resize |
+| `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
+| `html-document-icons.spec.ts` | Gap | No per-type document icons |
+| `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
+| `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
+| `image-crop.spec.ts` | Gap | No image editor |
+| `image-editor.spec.ts` | Gap | No image editor |
+| `image-generation-progress.spec.ts` | Gap | No AI features |
+| `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
+| `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified |
+| `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
+| `image-resolution.spec.ts` | Partial | Resolution column, menu toggle and persisted visibility (length_resolution_and_date_opened_follow_their_toggles); dimensions blank: image_resolution is still Tauri-only (#2023) |
+| `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
+| `inline-new-file.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
+| `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
+| `integrated-titlebar.spec.ts` | Gap | No integrated title bar |
+| `interaction-theme-controls.spec.ts` | Gap | No custom theme controls |
+| `island-panel-layout.spec.ts` | Gap | No layout themes (island chrome) |
+| `jobs-panel.spec.ts` | Gap | No jobs panel or progress dialog |
+| `keybindings-settings.spec.ts` | Ported | Dedicated editor from the palette, grouped commands, search and no-results, click to record, Escape and Cancel end recording, conflicts block until Override, per-row Reset and Reset All, customized rows offer Reset, persistence across restart (`ui_settings.rs`: a_rebound_key_runs_the_command_and_the_old_key_no_longer_does, a_conflict_is_reported_and_override_displaces_the_other_command, escape_cancels_recording_and_reset_restores_defaults, the_editor_search_filters_and_reports_no_results) |
+| `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
+| `keyboard-traversal.spec.ts` | N/A (WebView) | DOM Tab order across regions |
+| `language-models-settings.spec.ts` | Gap | No AI settings |
+| `layout-themes.spec.ts` | Gap | No layout themes |
+| `lazy-dialog-failure.spec.ts` | N/A (WebView) | Lazy JS chunk load failure |
+| `lazy-dialog-lifetime.spec.ts` | N/A (WebView) | Lazy JS chunk dialog teardown |
+| `lazy-git-graph.spec.ts` | N/A (WebView) | Lazy JS chunk loading of graph |
+| `lineage-peek.spec.ts` | Gap | No lineage peek |
+| `lineage-prompt-labels.spec.ts` | Gap | No lineage or AI prompt labels |
+| `linked-folder-tile-size.spec.ts` | Partial | Symlink indicator exists; tile-size icon parity unverified |
+| `linux-removable-volumes.spec.ts` | Partial | Removable Drives listed; no mount/unmount or polkit flow |
+| `linux-volume-review-evidence.spec.ts` | Partial | Removable Drives listed; no mount flow or UDisks handling |
+| `list-column-flow.spec.ts` | Partial | List is column-major with horizontal scroll; no windowing or wheel mapping |
+| `list-layout-stable.spec.ts` | Partial | List renders; rename layout-shift behaviour unverified |
+| `list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); marquee clips card rows to their card (`tests/ui_marquee.rs`); marquee across the spill's column break untested |
+| `list-peek-lineage.spec.ts` | Gap | Folder Peek not implemented |
+| `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
+| `macos-vibrancy.spec.ts` | Gap | No macOS vibrancy |
+| `macos-window-controls.spec.ts` | Gap | No custom window controls |
+| `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
+| `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
+| `markdown-preview-colours.spec.ts` | Partial | TextView uses theme colours; heading/link accent colours unverified |
+| `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
+| `marquee-compositor-only.spec.ts` | Ported | The band frames the drag in Details, List and Tiles at 100% and 150% (`tests/ui_marquee.rs` `*_marquee*` acceptance tests assert its bounds); its transform-only layers are a WebKitGTK repaint workaround with no GPUI counterpart |
+| `marquee-compositor-only-scrollbar.spec.ts` | N/A (WebView) | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list |
+| `marquee-preview-settle.spec.ts` | Ported | `tests/ui_marquee.rs` `the_preview_waits_for_the_drag_to_settle` (live selection, preview keeps its pre-drag subject until release); rows take no hover highlight during the drag (untested) |
+| `marquee-selection-acceptance.spec.ts` | Ported | `tests/ui_marquee.rs`: forward and reverse drags in Details, List and Tiles at 100%/150% select exactly the entries the band overlaps, and a release with no move since the press commits at the release point |
+| `miller-columns.spec.ts` | Ported | tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list (appear, hidden at 0, header contiguous with entries, bounds), drops_move_into_entries_and_column_folders (background drop) |
+| `miller-columns-mutations.spec.ts` | Partial | A moved sibling leaves its source column at once (tests/ui_miller.rs drops_move_into_entries_and_column_folders, via drag). Column entries have no context menu, so Delete/Cut from one is not ported |
+| `miller-resize.spec.ts` | Ported | tests/ui_miller.rs dragging_the_edge_resizes_within_bounds_and_persists |
+| `miller-to-bookmarks.spec.ts` | Ported | Column entries are drag sources (tests/ui_miller.rs drops_move_into_entries_and_column_folders drags one); the sidebar itself takes no drops (see file-drag) |
+| `modal-focus-trap.spec.ts` | N/A (WebView) | DOM focus trap primitive |
+| `modal-hidden-tab-ownership.spec.ts` | N/A (WebView) | WebView modal-ownership across hidden tabs |
+| `modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable |
+| `modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect |
+| `modal-opening.spec.ts` | N/A (WebView) | Composited CSS entrance animations |
+| `multi-item-dnd-undo.spec.ts` | Gap | No undo |
+| `nano-banana.spec.ts` | Gap | No plugins or AI |
+| `native-ai-presentation.spec.ts` | Gap | No AI or jobs |
+| `navigation.spec.ts` | Ported | type_ahead_enter_and_up_round_trip; Back/Forward/Up; F5 Refresh bound (untested) |
+| `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
+| `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test |
+| `new-features.spec.ts` | Partial | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); themes are light/dark/system only and there is no reset-all-settings |
+| `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; no syntax highlighting |
+| `new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified |
+| `new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified |
+| `new-window-address-bar-focus.spec.ts` | Gap | No multiple windows |
+| `non-utf8-names.spec.ts` | Ported | non_utf8_names_keep_their_identity_through_copy_and_delete |
+| `numeric-settings.spec.ts` | Partial | Number rows clamp to their bounds (recent_items_stepper_clamps_to_its_bounds) and malformed preview widths normalize (preview_settings_persist_and_malformed_values_are_repaired); no List column-count setting |
+| `open-with.spec.ts` | Gap | No Open with |
+| `overlay-stacking.spec.ts` | N/A (WebView) | DOM layering over title bar |
+| `palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands |
+| `palette-page-keys.spec.ts` | Partial | PageUp/PageDown supported; spec's 10-row jump and clamp unverified |
+| `palette-synonyms.spec.ts` | Gap | No palette synonym search |
+| `pane-creation-motion.spec.ts` | N/A (WebView) | Animated reveal coordination in the DOM |
+| `pane-creation-perf.spec.ts` | N/A (WebView) | DOM layout settling during animated pane creation |
+| `pane-dialogs.spec.ts` | N/A (WebView) | Window child dialog lifetime per pane |
+| `pane-focus-direction.spec.ts` | Ported | Alt+L/'/P/; directional focus, Cmd+Alt splits; dual_pane_split_focus_and_transfer |
+| `pane-materialization.spec.ts` | N/A (WebView) | DOM initial-paint bounding of 64 panes |
+| `pane-resize-lifetime.spec.ts` | Partial | Resizable splits exist; ratio persistence unverified |
+| `pane-session-lifecycle.spec.ts` | Partial | Persisted store; per-tab restore of split panes unverified |
+| `pane-tabs.spec.ts` | Partial | Tabs, panes, Ctrl+W order covered; no tab renaming |
+| `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
+| `panel-resize-contract.spec.ts` | Partial | Sidebar not resizable; pane splits resizable |
+| `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
+| `pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
+| `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
+| `plugin-failure-isolation.spec.ts` | Gap | No plugins |
+| `plugin-file-drop.spec.ts` | Gap | No plugins |
+| `plugin-file-icons-columns.spec.ts` | Gap | No plugins |
+| `plugin-file-tile.spec.ts` | Gap | No plugins |
+| `plugin-file-tiles.spec.ts` | Gap | No plugins |
+| `plugin-file-view-eligibility.spec.ts` | Gap | No plugins |
+| `plugin-file-views.spec.ts` | Gap | No plugins |
+| `plugin-job-retry.spec.ts` | Gap | No plugins |
+| `plugin-preview-target-fullscreen.spec.ts` | Gap | No plugins |
+| `plugin-system.spec.ts` | Gap | No plugins |
+| `plugins-installed-packages.spec.ts` | Gap | No plugins |
+| `plugins-settings-menu.spec.ts` | Gap | No plugins |
+| `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
+| `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
+| `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |
+| `preview-containment.spec.ts` | Partial | Image fit, bounded text and the frontmatter panel (markdown_frontmatter_shows_as_a_properties_panel); narrow-dock frontmatter stacking, zoom levels and SCM diffs unverified |
+| `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
+| `preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested |
+| `preview-image-resolution.spec.ts` | Ported | images_show_with_their_pixel_size (Pixels row from the file header) |
+| `preview-image-revisit.spec.ts` | Partial | A changed file reloads (an_edited_file_reloads_after_the_folder_refreshes); no revisit cache, so a revisit re-reads |
+| `preview-image-stable-info.spec.ts` | Partial | Info sits beside the header in vertical docks; identical image rect and scrollable long info unverified |
+| `preview-info-vertical-dock.spec.ts` | Partial | Info is one row beside the header in Top/Bottom docks; plugin target and too-small-dock cases unported |
+| `preview-lifetime.spec.ts` | Ported | a_stale_load_never_replaces_the_current_selection (unit), images_leave_the_cache_when_the_preview_moves_on; drag listeners are a DOM concern |
+| `preview-pane-position.spec.ts` | Partial | dock_commands_move_the_pane_and_show_it (cycle and direct docks), bottom height drag persists; auto re-dock on window resize untested |
+| `preview-resize-contract.spec.ts` | Partial | Drag commits once on release; keyboard resize, blur/scroll retirement and dock-switch drafts unported |
+| `preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner |
+| `quick-open-large-directory.spec.ts` | Partial | Walk is explorer-platform streaming search, capped at 20 rows; latency unmeasured |
+| `quick-open-search-debounce.spec.ts` | Ported | tests/ui_workspace.rs quick_open_matches_history_now_and_walks_after_the_debounce, quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk |
+| `quickopen-debug.spec.ts` | Gap | No Quick Open debug view |
+| `quickopen-downvote.spec.ts` | Gap | No Quick Open downvote |
+| `recent-count-menu.spec.ts` | Gap | No Recent header menu or count setting |
+| `recent-location-downvote.spec.ts` | Gap | No recent-location downvote |
+| `recycle-bin-feedback.spec.ts` | Partial | Recycle Bin opens trash dir; no distinct icon or launcher-failure toast |
+| `recycle-bin-sidebar.spec.ts` | Ported | Recycle Bin sidebar entry opens XDG trash |
+| `redo.spec.ts` | Gap | No undo/redo |
+| `rename-ai-autocomplete.spec.ts` | Gap | No AI rename |
+| `rename-click-away.spec.ts` | Ported | In-window blur commits a changed name; app switch keeps the editor (inline_edits_survive_the_window_losing_focus) |
+| `rename-per-pane.spec.ts` | Partial | f2_renames_selecting_only_the_stem; same-folder-two-pane ownership unverified |
+| `report-fallback-opacity.spec.ts` | Gap | No bug reports |
+| `report-trails.spec.ts` | Gap | No bug reports |
+| `resizable-preview.spec.ts` | Ported | dragging_the_edge_resizes_within_bounds_and_persists (drag, min 160, max 600, persisted) |
+| `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
+| `row-thumbnails.spec.ts` | Gap | Thumbnails only in Tiles; no Details/List row thumbnails |
+| `scm-diff-view.spec.ts` | Gap | No SCM diff viewer |
+| `scm-file-history.spec.ts` | Gap | No SCM file-history entry point (the graph has a file path filter) |
+| `scm-filter.spec.ts` | Gap | No SCM filter |
+| `scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue |
+| `scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging |
+| `scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); no row selection or arrow keys, diff, tree view or Initialize Repository; the loading state is unverified |
+| `scm-subfolder.spec.ts` | Ported | `the_panel_follows_the_pane_into_a_subfolder` (changes, untracked and staged rows scoped), `scm_rows_are_scoped_to_the_browsed_subfolder` |
+| `selection.spec.ts` | Ported | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; marquee drag, missed release (buttonless move), release outside the list, blur and right-press cancel (`tests/ui_marquee.rs`) |
+| `separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified |
+| `settings-search.spec.ts` | Ported | Search keeps only matching rows and hides empty sections; Escape clears, then closes (the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes) |
+| `settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported |
+| `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings, cheatsheet_rows_span_their_group); there is no first-run hint to remove |
+| `show-hidden-context-menu.spec.ts` | Ported | toggle_hidden_shows_dotfiles_in_every_pane; View menu Show hidden files |
+| `sidebar-recent.spec.ts` | Ported | Recent folders by frecency in sidebar |
+| `single-tab-window-controls.spec.ts` | Gap | No custom window controls |
+| `slow-load-diagnostics.spec.ts` | Gap | No diagnostics reporting |
+| `sorting.spec.ts` | Partial | Name/Size/Modified header sort; no Type sort or palette sort commands |
+| `special-folder-badges.spec.ts` | Gap | No special-folder badges |
+| `special-folder-icons.spec.ts` | Partial | System-folder colours exist; no per-pack special-folder icons |
+| `special-folder-icons-everywhere.spec.ts` | Partial | Home and system folders coloured; no pack-native special icons |
+| `split-tab-title.spec.ts` | Partial | Disambiguated titles; focus-following pane highlight unverified |
+| `startup-phase-ready.spec.ts` | N/A (WebView) | JS startup phase markers |
+| `startup-ready.spec.ts` | N/A (WebView) | JS startup readiness reporting |
+| `statusbar-selection.spec.ts` | Ported | Status bar counts, breakdown, total size, selection summary |
+| `tab-outline-matrix-compact.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
+| `tab-outline-matrix-default.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
+| `tab-outline-matrix-islands.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
+| `tab-outline-matrix-ledger.spec.ts` | N/A (WebView) | CSS tab outline rendering matrix |
+| `tab-overflow.spec.ts` | Partial | tests/ui_tabs.rs crowded_tabs_shrink_to_icons_and_keep_the_controls_reachable, tab_search_appears_only_once_tabs_crowd, an_overflowing_strip_reveals_the_active_tab_through_every_change, arrows_and_the_wheel_browse_tabs_without_activating_them, tab_search_filters_by_path_and_activates_an_offscreen_tab, tab_search_keys_pointer_dismissal_and_placement, holding_a_dragged_tab_at_an_edge_scrolls_to_distant_tabs; the tab slide-in animation, active-tab fillets and the edge fade are not ported |
+| `tab-state-write-coalescing.spec.ts` | N/A (WebView) | localStorage write coalescing |
+| `tab-switch-retained.spec.ts` | Partial | Tabs switch; scroll offset and row reuse retention unverified |
+| `tab-title-git-root.spec.ts` | Gap | No git repo tab title |
+| `tab-title-git-root-legacy-settings.spec.ts` | Gap | No git repo tab icon or settings migration |
+| `terminal-panel.spec.ts` | Gap | No terminal |
+| `terminal-resize-contract.spec.ts` | Gap | No terminal |
+| `test-ctrlp.spec.ts` | Ported | quick_open_navigates_to_a_nested_folder |
+| `test-paste-select.spec.ts` | Ported | Pasted items get selected; copy_paste_duplicates_in_place_and_into_folders |
+| `text-preview-fullscreen.spec.ts` | Partial | double_clicking_text_goes_fullscreen_and_the_close_button_exits; Up/Down scroll in fullscreen; no wheel zoom |
+| `theme-accessibility.spec.ts` | Partial | Light/Dark exist; WCAG contrast of the other themes not applicable |
+| `theme-duplicate-id.spec.ts` | Gap | No theme picker |
+| `theme-from-image.spec.ts` | Gap | No theme-from-image |
+| `theme-from-image-selection.spec.ts` | Gap | No theme-from-image |
+| `theme-no-flash.spec.ts` | N/A (WebView) | Pre-paint theme application in WebView |
+| `theme-picker.spec.ts` | Partial | Light/Dark toggle only; no picker |
+| `themed-scrollbars.spec.ts` | N/A (WebView) | CSS scrollbar styling |
+| `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
+| `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
+| `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
+| `thumbnail-loads.spec.ts` | Partial | A queued key is requested once, waiters leave with keys that fail or drop out of the queue, and on-screen bitmaps are never evicted past capacity (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
+| `thumbnail-size.spec.ts` | Gap | Tiles thumbnails are fixed at 48px; no Thumbnail Size setting |
+| `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
+| `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |
+| `tiles-perf-logging.spec.ts` | N/A (WebView) | DOM onscroll handler wiring |
+| `tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified |
+| `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
+| `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
+| `translucency-opacity.spec.ts` | Gap | No translucency settings |
+| `trash-drag-restore.spec.ts` | Gap | No trash restore UI |
+| `trash-view.spec.ts` | Gap | No in-app trash view or restore |
+| `update-notice.spec.ts` | Gap | No updater |
+| `update-notice-theme.spec.ts` | Gap | No updater |
+| `upscale.spec.ts` | Gap | No plugins or AI |
+| `user-report-draft-persistence.spec.ts` | Gap | No bug reports |
+| `user-report-small-window.spec.ts` | Gap | No bug reports |
+| `user-report-video.spec.ts` | Gap | No bug reports |
+| `user-theme-stylesheet.spec.ts` | Gap | No user CSS themes |
+| `video-click-fullscreen.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-indicators.spec.ts` | Gap | No video markers |
+| `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `virtualization-windowing.spec.ts` | N/A (WebView) | DOM virtualization contract |
+| `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; no terminal ownership or terminal-conflict rules |
+| `window-material.spec.ts` | Gap | No window material or translucency |
+| `window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified |
+| `window-tab-drag-lifetime.spec.ts` | Ported | tests/ui_tabs.rs a_release_reorders_and_a_still_press_is_a_click, escape_cancels_a_drag_and_the_later_release_does_nothing, a_new_press_replaces_the_drag_and_another_button_cancels, closing_tabs_under_a_drag_ends_it (the strip's unmount: a changed tab count or a hidden row ends the drag) |
+| `window-tab-drag-polish.spec.ts` | Ported | tests/ui_tabs.rs dragging_a_tab_moves_the_others_aside_then_drops_it_there (live displacement, dimmed placeholder, ghost with icon), escape_cancels_a_drag_and_the_later_release_does_nothing, the_tab_menu_closes_others_to_the_right_duplicates_and_reopens, closing_the_active_middle_tab_activates_its_right_neighbour; the drop glide is not animated |
+| `window-title.spec.ts` | Ported | Title is "{folder} - Tauri Explorer" |
+| `windows-fixes.spec.ts` | Partial | Back/Forward exist; no history popup menu; List sort rule unverified |
+| `zip-preview.spec.ts` | Ported | folders_and_zips_list_children_under_a_collapsed_root (folder-list format, single-root and chain descent) |
+| `zoom-positioning.spec.ts` | Partial | Zoom exists; overlay positioning under zoom unverified |
+
+## Native specs (`e2e-tauri/specs/*.ts`)
+
+| Spec | Status | GPUI coverage / notes |
+|---|---|---|
+| `clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) |
+| `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
+| `config-autoreload.spec.ts` | Gap | No external config watch; store not shared |
+| `content-search.spec.ts` | Ported | tests/ui_search.rs runs real ripgrep over temp files: typing_searches_file_contents_after_the_pause (recursive), a_busy_file_collapses_behind_a_more_row_that_expands, enter_reruns_a_changed_query_instead_of_opening_a_stale_result |
+| `context-clipboard.spec.ts` | Ported | tests/ui_clipboard.rs (on the in-process clipboard double): a_cut_dims_its_items_and_one_paste_moves_them, files_another_program_copied_paste_as_a_copy, a_replaced_cut_is_never_moved; tests/clipboard_interop.rs drives the real worker on a private X11 clipboard |
+| `cross-device-move-history.spec.ts` | Gap | No undo history |
+| `directory-identity.spec.ts` | Partial | Wire-path identity covered; shared pane identity/watch registration not |
+| `directory-listing-errors.spec.ts` | Partial | "Unable to access folder" state with Go back; untested in GPUI suite |
+| `directory-listing-handoff.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; first-scan handoff not covered |
+| `directory-watch-lifetime.spec.ts` | Partial | Directory watcher exists; lease reclamation across windows not applicable |
+| `directory-watch-recovery.spec.ts` | Partial | Watcher refresh exists; recreated-directory reattach unverified |
+| `empty-folder-move.spec.ts` | Partial | Empty-folder dimming exists; move cue refresh unverified |
+| `external-job-timeout.spec.ts` | Gap | No plugins or external jobs |
+| `file-batch-outcome.spec.ts` | Gap | No undo/redo |
+| `file-drag.spec.ts` | Partial | Drag to folders/panes and Miller entries/columns; no peek drop targets in the spec sense, no cancel-retry coverage |
+| `file-forward-history.spec.ts` | Gap | No undo/redo history |
+| `file-history-lifetime.spec.ts` | Gap | No undo/redo history |
+| `file-list-focus.spec.ts` | Partial | Keyboard navigation and F2 exist; DOM Tab focus model not applicable |
+| `file-move-recovery.spec.ts` | Gap | No undo or move recovery |
+| `file-ops.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter; f2_renames_selecting_only_the_stem; trash delete |
+| `file-recovery.spec.ts` | Gap | No file recovery |
+| `folder-peek-watch.spec.ts` | Partial | Open peeks are watched (16 newest) and rescanned after a 150ms debounce; no native or UI test |
+| `gated-describe.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
+| `git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) |
+| `git-cache-lifetime.spec.ts` | Gap | Git graph: no graph cache (re-show reloads) |
+| `git-graph-pull.spec.ts` | Gap | Git graph: no pull (out of scope) |
+| `git-watch-renderer-crash.spec.ts` | N/A (WebView) | Renderer crash lease reclaim; no renderer process |
+| `git-watch-window-lifetime.spec.ts` | Gap | No git observation or multi-window |
+| `helpers.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
+| `hostile-filenames.spec.ts` | Partial | Non-UTF-8 identity covered; quoted/emoji/URL-hostile names untested |
+| `image-crop.spec.ts` | Gap | No image editor |
+| `installed-plugin-file-view.spec.ts` | Gap | No plugins |
+| `linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered |
+| `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |
+| `local-mutation-lifetime.spec.ts` | Partial | Create/watch exist; navigation-lifetime of mutation unverified |
+| `miller-column-freshness.spec.ts` | Ported | tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (ManualWatcher; the real watcher has its own test in model/watch.rs) |
+| `move-retirement.spec.ts` | Gap | No move recovery or Discard |
+| `new-window-address-selection.spec.ts` | Gap | No multiple windows |
+| `open-with.spec.ts` | Gap | No Open with |
+| `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
+| `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
+| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
+| `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
+| `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
+| `search-watch-isolation.spec.ts` | Partial | Quick Open passes `Unwatched` coverage, so it registers no recursive watch that could block a listing; the cached-listing path it guards is not used |
+| `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
+| `shared-ai-services.spec.ts` | Gap | No AI or plugins |
+| `smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check |
+| `terminal-input-order.spec.ts` | Gap | No terminal |
+| `terminal-key-ownership.spec.ts` | Gap | No terminal |
+| `terminal-resize.spec.ts` | Gap | No terminal |
+| `terminal.spec.ts` | Gap | No terminal |
+| `theme-switch.spec.ts` | Ported | The first palette toggle flips the theme and the second flips it back (the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings) |
+| `trash-view.spec.ts` | Gap | No trash restore UI |
+| `video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
+| `warm-window-lifetime.spec.ts` | Gap | No warm window pool |
+| `warm-window.spec.ts` | Gap | No warm window pool |
+| `watcher-refresh-coalescing.spec.ts` | Partial | 150 ms debounce exists; slow-listing backoff untested |
+| `watcher-refresh.spec.ts` | Ported | watched_folder_refreshes_after_a_debounced_change |
+| `window-chrome.spec.ts` | Partial | Native window; maximize/restore not tested |
+| `window-transfer-lifetime.spec.ts` | Gap | No tab detach or window transfer |
+| `window-transfer-rejection.spec.ts` | Gap | No tab detach or window transfer |

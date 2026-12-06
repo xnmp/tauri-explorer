@@ -1,0 +1,543 @@
+//! The Recycle Bin location (`trash://`, L:863). The sidebar's Recycle Bin
+//! row opens it in the pane. It lists the real trash through the platform
+//! (`model::trash`) with each item's original location, and restores or
+//! permanently deletes selected items by their opaque IDs. It replaces the
+//! file list while shown, so no file command (rename, paste, new folder,
+//! drop) can act on trash payloads. The trash has no watcher: anything that
+//! changes it bumps `AppState::trash_revision`, and a pane showing the bin
+//! lists it again.
+
+use explorer_core::DirArena;
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{PaneEvent, PaneView, ToastKind, DETAILS_ROW, SELECTION_BAR};
+use crate::domain::commands::CommandId;
+use crate::domain::format::format_size;
+use crate::domain::navigation::NavKey;
+use crate::domain::selection::{ClickModifiers, SelectionChange};
+use crate::domain::status::KindCounts;
+use crate::model::trash::{self, Column, Report, TrashEntry};
+use crate::ui::app_state::AppState;
+use crate::ui::theme::Tokens;
+
+/// Bin row and toolbar actions (also its context menu).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub enum BinAction {
+    Restore,
+    DeletePermanently,
+}
+
+const COLUMNS: [(Column, &str); 4] = [
+    (Column::Name, "Name"),
+    (Column::OriginalLocation, "Original location"),
+    (Column::Deleted, "Date deleted"),
+    (Column::Size, "Size"),
+];
+
+impl PaneView {
+    /// Whether the pane shows the Recycle Bin.
+    pub fn in_bin(&self) -> bool {
+        trash::is_location(self.state.path())
+    }
+
+    /// The listed bin entries in display order (for tests and the status
+    /// bar).
+    pub fn bin_entries(&self) -> Vec<TrashEntry> {
+        self.bin.rows().cloned().collect()
+    }
+
+    /// Status-bar counts while the bin is shown: (listed, selected).
+    pub fn bin_counts(&self) -> (KindCounts, KindCounts) {
+        (
+            trash::counts(self.bin.rows()),
+            trash::counts(self.bin.selected().iter()),
+        )
+    }
+
+    /// Lists the trash for load `ticket`. The pane's own listing becomes an
+    /// empty one for `trash://`, so history, tabs and Back work unchanged.
+    pub(super) fn load_bin(&mut self, ticket: u64, path: String, cx: &mut Context<Self>) {
+        self._watch = None;
+        self.refresh_timer = None;
+        let bin_ticket = self.bin.begin_load();
+        self.bin_revision = AppState::get(cx).trash_revision;
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let listed = trash::list().await;
+            this.update(cx, |this, cx| {
+                if !this.state.apply_load(ticket, Ok(DirArena::empty(path))) {
+                    return;
+                }
+                this.follow_graph(None, cx);
+                this.repo_root = None;
+                let entries = match listed {
+                    Ok(listing) => {
+                        if let Some(message) = trash::issues_message(&listing.issues) {
+                            cx.emit(PaneEvent::Toast(ToastKind::Error, message));
+                        }
+                        Ok(listing.entries)
+                    }
+                    Err(e) => Err(format!("Could not read the trash: {e}")),
+                };
+                this.bin.apply(bin_ticket, entries);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Lists the bin again when something changed the trash.
+    pub(super) fn on_app_state(&mut self, cx: &mut Context<Self>) {
+        // The Folder Peek setting applies live (#1238).
+        let classic = !AppState::get(cx).settings.folder_peek;
+        if self.wanted_capability(cx) != self.state.capability()
+            || classic != self.peek.classic_columns.is_some()
+        {
+            self.sync_peek(cx);
+            self.reveal_cursor();
+            cx.notify();
+        }
+        if AppState::dir_change_seq(cx) != self.miller_changes_seen() {
+            self.apply_dir_changes(cx);
+        }
+        // Settings (layers, hidden files, hide empty) change the columns.
+        self.sync_miller(cx);
+        let revision = AppState::get(cx).trash_revision;
+        if revision != self.bin_revision {
+            self.bin_revision = revision;
+            if self.in_bin() {
+                self.refresh(cx);
+            }
+        }
+    }
+
+    /// Commands while the bin is shown. Returns whether it handled `id`;
+    /// navigation and view commands fall through to the file list.
+    pub(super) fn run_in_bin(
+        &mut self,
+        id: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use CommandId::*;
+        match id {
+            SelectAll => {
+                let order = self.bin.order().to_vec();
+                self.bin.selection.select_all(order.as_slice());
+            }
+            ClearSelection => self.bin.selection.clear(),
+            Delete | PermanentDelete => self.request_purge(window, cx),
+            OpenSelected => {
+                if let Some(entry) = self.bin.selected().into_iter().next() {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Info,
+                        format!(
+                            "Restore {} to open it. Right-click it and choose Restore.",
+                            entry.name
+                        ),
+                    ));
+                }
+            }
+            SortByName => self.bin.click_sort(Column::Name),
+            SortByModified => self.bin.click_sort(Column::Deleted),
+            SortBySize => self.bin.click_sort(Column::Size),
+            // Nothing can be created in, pasted into or renamed in the trash.
+            Rename | NewFolder | NewFile | Copy | Cut | Paste | CopyToOtherPane
+            | MoveToOtherPane | GoUp | SortByType => {}
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Arrow keys move the bin's cursor (Shift extends).
+    pub(super) fn bin_nav(&mut self, key: NavKey, shift: bool) -> bool {
+        let order = self.bin.order().to_vec();
+        if order.is_empty() {
+            return false;
+        }
+        let at = self.bin.selection.cursor_index(order.as_slice());
+        let last = order.len() - 1;
+        let target = match (key, at) {
+            (NavKey::Up, Some(i)) => i.saturating_sub(1),
+            (NavKey::Down, Some(i)) => (i + 1).min(last),
+            (NavKey::Up | NavKey::Down, None) | (NavKey::Home, _) => 0,
+            (NavKey::End, _) => last,
+            _ => return false,
+        };
+        let change = if shift {
+            SelectionChange::Extend
+        } else {
+            SelectionChange::Replace
+        };
+        self.bin.selection.move_to(order.as_slice(), target, change);
+        self.rows_scroll
+            .scroll_to_item(target, ScrollStrategy::Nearest);
+        true
+    }
+
+    fn bin_action(&mut self, action: &BinAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            BinAction::Restore => self.restore_selected(window, cx),
+            BinAction::DeletePermanently => self.request_purge(window, cx),
+        }
+    }
+
+    /// Restores the selected items to their original folders. The platform
+    /// refuses an occupied destination or a missing original folder per
+    /// item, leaving that item in the trash.
+    pub fn restore_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.bin.selected();
+        if entries.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let turn = AppState::get(cx).transfers.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = {
+                let _turn = turn.lock().await;
+                trash::restore(ids).await
+            };
+            this.update(cx, |_, cx| {
+                let report = match &result {
+                    Ok(outcome) => trash::restore_report(outcome, &entries),
+                    Err(e) => failed(format!("Could not restore from the trash: {e}")),
+                };
+                emit_report(report, cx);
+                AppState::trash_changed(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks before permanently deleting the selected items.
+    pub fn request_purge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.bin.selected();
+        if entries.is_empty() {
+            return;
+        }
+        crate::ui::dialogs::confirm_purge(cx.entity().downgrade(), entries, window, cx);
+    }
+
+    /// Permanently deletes `entries` from the trash, by ID.
+    pub fn purge(&mut self, entries: Vec<TrashEntry>, cx: &mut Context<Self>) {
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let turn = AppState::get(cx).transfers.clone();
+        cx.spawn(async move |this, cx| {
+            let result = {
+                let _turn = turn.lock().await;
+                trash::purge(ids).await
+            };
+            this.update(cx, |_, cx| {
+                let report = match &result {
+                    Ok(outcome) => trash::purge_report(outcome, &entries),
+                    Err(e) => failed(format!("Delete failed: {e}")),
+                };
+                emit_report(report, cx);
+                AppState::trash_changed(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn render_bin(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if !self.bin.is_loaded() {
+            return placeholder("Loading...", tk);
+        }
+        if let Some(e) = self.bin.error() {
+            return placeholder(e, tk);
+        }
+        let selected = self.bin.selected();
+        let can_restore =
+            !selected.is_empty() && selected.iter().all(|e| e.original_path.is_some());
+        let toolbar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(tk.px(8.))
+            .px(tk.px(16.))
+            .py(tk.px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(tk.px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child("Recycle Bin"),
+            )
+            .child(bin_button(
+                "bin-restore",
+                "Restore",
+                can_restore,
+                BinAction::Restore,
+                tk,
+                cx,
+            ))
+            .child(bin_button(
+                "bin-delete",
+                "Delete Permanently…",
+                !selected.is_empty(),
+                BinAction::DeletePermanently,
+                tk,
+                cx,
+            ));
+        let body = if self.bin.is_empty() {
+            placeholder("The Recycle Bin is empty", tk)
+        } else {
+            uniform_list(
+                "bin-rows",
+                self.bin.len(),
+                cx.processor(|this, range, _, cx| this.render_bin_rows(range, cx)),
+            )
+            .track_scroll(&self.rows_scroll)
+            .w_full()
+            .flex_1()
+            .pt(tk.px(4.))
+            .into_any_element()
+        };
+        div()
+            .id("bin")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
+            .child(toolbar)
+            .child(self.render_bin_header(tk, cx))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_bin_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let sort = self.bin.sort();
+        div()
+            .id("bin-header")
+            .test_support()
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .py(tk.px(6.))
+            // Row inset + row padding + selection bar, so header and row
+            // cells share their left edges.
+            .pl(tk.px(16.) + px(SELECTION_BAR))
+            .pr(tk.px(16.))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider.over(t.background)))
+            .children(COLUMNS.iter().map(|&(column, label)| {
+                let active = sort.is_some_and(|(c, _)| c == column);
+                let text = label.to_uppercase();
+                column_cell(column, tk)
+                    .id(SharedString::from(format!("bin-col-{label}")))
+                    .test_support()
+                    .px(tk.px(8.))
+                    .py(tk.px(4.))
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .text_size(tk.px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if active {
+                        tk.c(|t| t.text_primary)
+                    } else {
+                        tk.c(|t| t.text_tertiary)
+                    })
+                    .hover(|s| s.bg(Tokens::get(cx).c(|t| t.hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.bin.click_sort(column);
+                        cx.notify();
+                    }))
+                    .child(text.clone().test_text(text))
+            }))
+    }
+
+    fn render_bin_rows(
+        &mut self,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let tk = Tokens::get(cx);
+        let order = self.bin.order().to_vec();
+        range
+            .filter_map(|ix| {
+                let id = order.get(ix)?.clone();
+                let entry = self.bin.entry(&id)?.clone();
+                let selected = self.bin.selection.is_selected(&id);
+                let location = trash::location_text(&entry);
+                let deleted = entry
+                    .deleted_at
+                    .as_deref()
+                    .map(deleted_text)
+                    .unwrap_or_default();
+                let size = if entry.kind == "directory" {
+                    super::EMPTY_CELL.to_string()
+                } else {
+                    format_size(entry.size)
+                };
+                let cells = [entry.name.clone(), location, deleted, size];
+                let hover = tk.c(|t| t.hover);
+                let row = div()
+                    .id(SharedString::from(format!("bin-row-{id}")))
+                    .test_support()
+                    .w_full()
+                    .h(tk.px(DETAILS_ROW))
+                    .px(tk.px(8.))
+                    .flex()
+                    .items_center()
+                    .border_l(px(SELECTION_BAR))
+                    .when(selected, |d| {
+                        d.bg(tk.c(|t| t.selection()))
+                            .border_color(tk.c(|t| t.accent))
+                            .rounded_r(px(8.))
+                    })
+                    .when(!selected, |d| {
+                        d.border_color(transparent_black())
+                            .rounded(px(8.))
+                            .hover(move |s| s.bg(hover))
+                    })
+                    .children(COLUMNS.iter().zip(cells).map(|(&(column, label), text)| {
+                        column_cell(column, &tk)
+                            .id(SharedString::from(format!("bin-cell-{label}-{id}")))
+                            .test_support()
+                            .px(tk.px(8.))
+                            .text_size(tk.px(if column == Column::Name { 14. } else { 11. }))
+                            .text_color(if column == Column::Name {
+                                tk.c(|t| t.text_primary)
+                            } else {
+                                tk.c(|t| t.text_tertiary)
+                            })
+                            .child(text.clone().test_text(text))
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            cx.emit(PaneEvent::Activated);
+                            this.focus.focus(window, cx);
+                            let order = this.bin.order().to_vec();
+                            let mods = ClickModifiers {
+                                toggle: e.modifiers.control || e.modifiers.platform,
+                                range: e.modifiers.shift,
+                            };
+                            this.bin.selection.click(order.as_slice(), ix, mods);
+                            if e.click_count == 2 {
+                                this.run_in_bin(CommandId::OpenSelected, window, cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            let id = this.bin.order().get(ix).cloned();
+                            if let Some(id) = id {
+                                if !this.bin.selection.is_selected(&id) {
+                                    this.bin.selection.select_only(id);
+                                }
+                            }
+                            cx.notify();
+                        }),
+                    );
+                let restorable = entry.original_path.is_some();
+                let row = row.context_menu(move |menu: PopupMenu, _, _| {
+                    menu.menu_with_disabled("Restore", Box::new(BinAction::Restore), !restorable)
+                        .separator()
+                        .menu(
+                            "Permanently Delete…",
+                            Box::new(BinAction::DeletePermanently),
+                        )
+                });
+                // The inset sits outside the row, so the row (and its
+                // selection) spans the list as a Details row does.
+                Some(div().w_full().px(tk.px(8.)).child(row).into_any_element())
+            })
+            .collect()
+    }
+}
+
+fn failed(message: String) -> Report {
+    Report {
+        success: None,
+        error: Some(message),
+        trash_unavailable: Vec::new(),
+    }
+}
+
+fn emit_report(report: Report, cx: &mut Context<PaneView>) {
+    if let Some(message) = report.success {
+        cx.emit(PaneEvent::Toast(ToastKind::Success, message));
+    }
+    if let Some(message) = report.error {
+        cx.emit(PaneEvent::Toast(ToastKind::Error, message));
+    }
+}
+
+/// Each column's share of the row: Name and Original location flex, the
+/// date and size are fixed, as in Details.
+fn column_cell(column: Column, tk: &Tokens) -> Div {
+    let cell = div()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis();
+    match column {
+        Column::Name => cell.flex_1().min_w_0(),
+        Column::OriginalLocation => cell.flex_1().min_w_0(),
+        Column::Deleted => cell.w(tk.px(150.)).flex_none(),
+        Column::Size => cell.w(tk.px(90.)).flex_none().justify_end(),
+    }
+}
+
+/// "2026-12-06 14:03" from the RFC 3339 deletion time.
+fn deleted_text(at: &str) -> String {
+    let local = at.replacen('T', " ", 1);
+    local.chars().take(16).collect()
+}
+
+fn bin_button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    action: BinAction,
+    tk: &Tokens,
+    cx: &mut Context<PaneView>,
+) -> impl IntoElement {
+    let hover = tk.c(|t| t.hover);
+    div()
+        .id(id)
+        .test_support()
+        .px(tk.px(10.))
+        .py(tk.px(4.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(tk.c(|t| t.divider.over(t.background)))
+        .text_size(tk.px(12.))
+        .text_color(if enabled {
+            tk.c(|t| t.text_primary)
+        } else {
+            tk.c(|t| t.text_tertiary)
+        })
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
+                cx.listener(move |this, _, window, cx| this.bin_action(&action, window, cx)),
+            )
+        })
+        .child(label)
+}
+
+fn placeholder(text: &str, tk: &Tokens) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(tk.px(13.))
+        .text_color(tk.c(|t| t.text_secondary))
+        .child(text.to_string().test_text(text.to_string()))
+        .into_any_element()
+}

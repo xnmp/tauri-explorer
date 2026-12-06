@@ -1,0 +1,907 @@
+//! Preview pane rules. Ports of `src/lib/domain/preview-kind.ts`
+//! (classification), `csv-preview.ts`, `preview-pane-position.ts`,
+//! `preview-size.ts`, the text bounds in `state/preview-content.ts`, the
+//! info rows in `components/PreviewPane.svelte`, the fullscreen keys in
+//! `image-viewer-zoom.ts::fullscreenKeyAction` and
+//! `file-list-navigation.ts::siblingFileIndex`.
+
+use crate::domain::file_types::{self, extension, IconCategory};
+use crate::domain::format::format_size;
+
+// ── Classification ────────────────────────────────────────────────────────
+
+/// What the preview shows for a file, by precedence (`classifyPreview`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKind {
+    Directory,
+    Zip,
+    Pdf,
+    Video,
+    Image,
+    /// Audio with embedded cover art (the WebView extracts a frame).
+    AudioCover,
+    Csv,
+    Html,
+    Markdown,
+    Code,
+    Text,
+    Unsupported,
+}
+
+impl PreviewKind {
+    /// Shows a picture with pixel dimensions in the info rows.
+    pub fn is_image(self) -> bool {
+        matches!(self, PreviewKind::Image | PreviewKind::AudioCover)
+    }
+
+    /// Reflowing text: fullscreen scrolls it with Up/Down.
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            PreviewKind::Markdown | PreviewKind::Code | PreviewKind::Text
+        )
+    }
+
+    /// Read through the bounded text reader.
+    pub fn reads_text(self) -> bool {
+        self.is_text() || matches!(self, PreviewKind::Csv | PreviewKind::Html)
+    }
+}
+
+pub fn classify(name: &str, is_dir: bool) -> PreviewKind {
+    if is_dir {
+        return PreviewKind::Directory;
+    }
+    let ext = extension(name);
+    match ext.as_str() {
+        "zip" => return PreviewKind::Zip,
+        "pdf" => return PreviewKind::Pdf,
+        _ => {}
+    }
+    if file_types::is_video(&ext) {
+        return PreviewKind::Video;
+    }
+    if file_types::is_thumbnail_image(&ext) || ext == "svg" {
+        return PreviewKind::Image;
+    }
+    if file_types::is_audio(&ext) {
+        return PreviewKind::AudioCover;
+    }
+    if file_types::is_text_file(name, false) {
+        return match ext.as_str() {
+            "html" | "htm" => PreviewKind::Html,
+            "csv" => PreviewKind::Csv,
+            "md" | "markdown" => PreviewKind::Markdown,
+            _ if file_types::icon_category(name, false) == IconCategory::Code => PreviewKind::Code,
+            _ => PreviewKind::Text,
+        };
+    }
+    PreviewKind::Unsupported
+}
+
+// ── Dock position and size ────────────────────────────────────────────────
+
+/// The edge the preview docks to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockPosition {
+    Right,
+    Bottom,
+    Top,
+}
+
+impl DockPosition {
+    pub fn is_vertical(self) -> bool {
+        self != DockPosition::Right
+    }
+}
+
+/// The persisted dock setting: an edge, or Auto (picked from window shape).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockMode {
+    Right,
+    Bottom,
+    Top,
+    Auto,
+}
+
+impl DockMode {
+    /// Malformed values fall back to Right (`normalizePreviewPanePositionMode`).
+    pub fn parse(value: &str) -> DockMode {
+        match value {
+            "bottom" => DockMode::Bottom,
+            "top" => DockMode::Top,
+            "auto" => DockMode::Auto,
+            _ => DockMode::Right,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DockMode::Right => "right",
+            DockMode::Bottom => "bottom",
+            DockMode::Top => "top",
+            DockMode::Auto => "auto",
+        }
+    }
+
+    /// right → bottom → top → auto → right.
+    pub fn cycle(self) -> DockMode {
+        match self {
+            DockMode::Right => DockMode::Bottom,
+            DockMode::Bottom => DockMode::Top,
+            DockMode::Top => DockMode::Auto,
+            DockMode::Auto => DockMode::Right,
+        }
+    }
+
+    /// The concrete edge for a window of this size.
+    pub fn resolve(self, window_width: f32, window_height: f32) -> DockPosition {
+        match self {
+            DockMode::Right => DockPosition::Right,
+            DockMode::Bottom => DockPosition::Bottom,
+            DockMode::Top => DockPosition::Top,
+            DockMode::Auto => auto_dock(window_width, window_height),
+        }
+    }
+}
+
+/// Auto dock: wide → right, tall and narrow → top, otherwise bottom.
+/// Unlaid-out (non-positive or non-finite) sizes give Right.
+pub fn auto_dock(width: f32, height: f32) -> DockPosition {
+    if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
+        return DockPosition::Right;
+    }
+    let aspect = width / height;
+    if aspect >= 1.3 {
+        DockPosition::Right
+    } else if aspect <= 0.6 {
+        DockPosition::Top
+    } else {
+        DockPosition::Bottom
+    }
+}
+
+pub const DEFAULT_DOCK_WIDTH: f32 = 280.0;
+pub const DEFAULT_DOCK_HEIGHT: f32 = 240.0;
+const WIDTH_RANGE: (f32, f32) = (160.0, 600.0);
+const HEIGHT_RANGE: (f32, f32) = (120.0, 600.0);
+
+/// Clamps a size for the dimension `position` resizes (width at the right,
+/// height at top/bottom). Non-finite input gives the default.
+pub fn clamp_dock_size(position: DockPosition, value: f32) -> f32 {
+    let ((min, max), default) = if position.is_vertical() {
+        (HEIGHT_RANGE, DEFAULT_DOCK_HEIGHT)
+    } else {
+        (WIDTH_RANGE, DEFAULT_DOCK_WIDTH)
+    };
+    if !value.is_finite() {
+        return default;
+    }
+    value.clamp(min, max)
+}
+
+/// The docked size from the stored settings; zero means the default.
+pub fn dock_size(position: DockPosition, stored_width: f32, stored_height: f32) -> f32 {
+    let (stored, default) = if position.is_vertical() {
+        (stored_height, DEFAULT_DOCK_HEIGHT)
+    } else {
+        (stored_width, DEFAULT_DOCK_WIDTH)
+    };
+    if stored == 0.0 {
+        default
+    } else {
+        clamp_dock_size(position, stored)
+    }
+}
+
+/// The size that puts the dock's resize edge under `pointer`. `anchor` is
+/// the dock's fixed edge on the same axis: its right edge for a right dock,
+/// its bottom edge for a bottom dock, its top edge for a top dock.
+pub fn dock_size_at(position: DockPosition, anchor: f32, pointer: f32) -> f32 {
+    let size = match position {
+        DockPosition::Right | DockPosition::Bottom => anchor - pointer,
+        DockPosition::Top => pointer - anchor,
+    };
+    clamp_dock_size(position, size)
+}
+
+/// The displayed size of an image in `area` (`max-width/max-height: 100%;
+/// object-fit: contain`): scaled down to fit, never up. Degenerate input
+/// gives zero.
+pub fn fit_image(image: (f32, f32), area: (f32, f32)) -> (f32, f32) {
+    let (iw, ih) = image;
+    let (aw, ah) = (area.0.max(0.0), area.1.max(0.0));
+    if !(iw > 0.0 && ih > 0.0 && iw.is_finite() && ih.is_finite()) {
+        return (0.0, 0.0);
+    }
+    let scale = (aw / iw).min(ah / ih).min(1.0);
+    (iw * scale, ih * scale)
+}
+
+// ── Image renditions (#1054, `domain/preview-rendition.ts`) ─────────────────
+
+/// Rendition edges the pane requests, smallest first (the backend clamps to
+/// 256–4096). Quantised so resizing the pane does not keep making new ones.
+pub const RENDITION_EDGE_BUCKETS: [u32; 3] = [1024, 2048, 3072];
+/// Used before the surface has been laid out (or reports nonsense).
+pub const DEFAULT_RENDITION_EDGE: u32 = 2048;
+
+/// The longest rendition edge, in device pixels, worth requesting for a
+/// `width`×`height` surface (logical pixels) at `scale` device pixels per
+/// logical pixel: the smallest bucket covering its longest edge, capped at
+/// the largest bucket (`renditionMaxEdge`).
+pub fn rendition_max_edge(width: f32, height: f32, scale: f32) -> u32 {
+    let positive = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let needed = positive(width).max(positive(height)) * scale;
+    if needed <= 0.0 {
+        return DEFAULT_RENDITION_EDGE;
+    }
+    let largest = RENDITION_EDGE_BUCKETS[RENDITION_EDGE_BUCKETS.len() - 1];
+    RENDITION_EDGE_BUCKETS
+        .into_iter()
+        .find(|&edge| edge as f32 >= needed)
+        .unwrap_or(largest)
+}
+
+/// Whether the backend can ever make a rendition of `path` (its
+/// `RENDITION_EXTENSIONS`; `mayHaveRendition`). GIF, SVG, AVIF and the rest
+/// are always their own original, and virtual paths have no file.
+pub fn may_have_rendition(path: &str) -> bool {
+    if path.contains("://") {
+        return false;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => matches!(
+            name[dot + 1..].to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "bmp"
+        ),
+        _ => false,
+    }
+}
+
+/// Whether asking for a rendition can pay off: a supported format whose
+/// header (when known) is larger than `max_edge`. A smaller image is its own
+/// original, so the request is skipped rather than queued behind a decode.
+pub fn wants_rendition(path: &str, pixels: Option<(u32, u32)>, max_edge: u32) -> bool {
+    may_have_rendition(path) && pixels.is_none_or(|(w, h)| w.max(h) > max_edge)
+}
+
+// ── Text bounds ───────────────────────────────────────────────────────────
+
+/// Bytes the preview reads from a text file (512 KB).
+pub const TEXT_READ_LIMIT: u64 = 524_288;
+/// Lines shown for text/code/markdown.
+pub const LINE_LIMIT: usize = 200;
+/// CSV data rows shown.
+pub const CSV_ROW_LIMIT: usize = 200;
+/// Markdown at or above this many characters shows as plain text.
+pub const MARKDOWN_RENDER_LIMIT: usize = 200_000;
+
+/// A preview that shows only the first part of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Truncated {
+    pub total: usize,
+    pub unit: &'static str,
+}
+
+impl Truncated {
+    /// "Showing first 200 of 1,234 lines".
+    pub fn note(&self) -> String {
+        format!(
+            "Showing first {LINE_LIMIT} of {} {}",
+            group_thousands(self.total),
+            self.unit
+        )
+    }
+}
+
+/// "1234567" → "1,234,567" (`toLocaleString` in en-US).
+pub fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The first [`LINE_LIMIT`] lines of `text`, and the total when it had more.
+pub fn preview_lines(text: &str) -> (String, Option<Truncated>) {
+    let total = text.split('\n').count();
+    if total <= LINE_LIMIT {
+        return (text.to_string(), None);
+    }
+    let shown: Vec<&str> = text.split('\n').take(LINE_LIMIT).collect();
+    (
+        shown.join("\n"),
+        Some(Truncated {
+            total,
+            unit: "lines",
+        }),
+    )
+}
+
+/// The text of a file read for preview, or the WebView's error for bytes
+/// that are not UTF-8.
+pub fn decode_text(bytes: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(bytes).map_err(|_| "File contains invalid UTF-8 (likely binary)".to_string())
+}
+
+// ── CSV ───────────────────────────────────────────────────────────────────
+
+/// A CSV table ready for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CsvPreview {
+    pub header: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    /// Data rows in the file (rows beyond `max_rows` are not kept).
+    pub total_rows: usize,
+}
+
+impl CsvPreview {
+    pub fn truncated(&self) -> Option<Truncated> {
+        (self.total_rows > self.rows.len()).then_some(Truncated {
+            total: self.total_rows,
+            unit: "rows",
+        })
+    }
+
+    /// One width per column, shared by the header and every row: the
+    /// longest cell at 8px per character plus padding, at least 128px.
+    pub fn column_widths(&self) -> Vec<f32> {
+        (0..self.header.len())
+            .map(|col| {
+                let longest = self
+                    .rows
+                    .iter()
+                    .map(|r| r.get(col).map_or(0, |c| c.chars().count()))
+                    .chain(std::iter::once(self.header[col].chars().count()))
+                    .max()
+                    .unwrap_or(0);
+                (longest as f32 * 8.0 + 20.0).max(128.0)
+            })
+            .collect()
+    }
+}
+
+/// Parses quoted CSV. `None` means the preview keeps the plain-text view
+/// (unterminated quote, stray text after a closing quote, ragged rows).
+pub fn parse_csv(source: &str, max_rows: usize) -> Option<CsvPreview> {
+    let chars: Vec<char> = source
+        .strip_prefix('\u{FEFF}')
+        .unwrap_or(source)
+        .chars()
+        .collect();
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut record: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut quote_closed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if quoted {
+            if c == '"' {
+                if next == Some('"') {
+                    field.push('"');
+                    i += 1;
+                } else {
+                    quoted = false;
+                    quote_closed = true;
+                }
+            } else if c == '\r' && next == Some('\n') {
+                field.push('\n');
+                i += 1;
+            } else {
+                field.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        if quote_closed && !matches!(c, ',' | '\n' | '\r') {
+            return None;
+        }
+        match c {
+            '"' => {
+                if !field.is_empty() {
+                    return None;
+                }
+                quoted = true;
+                quote_closed = false;
+            }
+            ',' => {
+                record.push(std::mem::take(&mut field));
+                quote_closed = false;
+            }
+            '\n' | '\r' => {
+                if c == '\r' && next == Some('\n') {
+                    i += 1;
+                }
+                record.push(std::mem::take(&mut field));
+                records.push(std::mem::take(&mut record));
+                quote_closed = false;
+            }
+            _ => field.push(c),
+        }
+        i += 1;
+    }
+    if quoted {
+        return None;
+    }
+    let ends_with_newline = matches!(chars.last(), Some('\n' | '\r'));
+    if !field.is_empty() || !record.is_empty() || (!chars.is_empty() && !ends_with_newline) {
+        record.push(field);
+        records.push(record);
+    }
+    let mut records = records.into_iter();
+    let header = records.next()?;
+    let data: Vec<Vec<String>> = records.collect();
+    if data.iter().any(|row| row.len() != header.len()) {
+        return None;
+    }
+    let total_rows = data.len();
+    Some(CsvPreview {
+        header,
+        rows: data.into_iter().take(max_rows).collect(),
+        total_rows,
+    })
+}
+
+// ── Folder and archive listings ───────────────────────────────────────────
+
+/// One child shown in a folder or ZIP preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderChild {
+    /// Wire name (ADR 0031).
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Folders first, then by case-insensitive name.
+pub fn sort_children(children: &mut [FolderChild]) {
+    children.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+}
+
+/// Children the preview lists under the hidden-files setting.
+pub fn visible_children(children: &[FolderChild], show_hidden: bool) -> Vec<&FolderChild> {
+    children
+        .iter()
+        .filter(|c| show_hidden || !explorer_core::dir_arena::is_hidden_name(c.name.as_bytes()))
+        .collect()
+}
+
+/// The note beside a folder preview that descended through `depth` single
+/// subfolders.
+pub fn folder_chain_note(depth: usize) -> Option<&'static str> {
+    match depth {
+        0 => None,
+        1 => Some("single subfolder"),
+        _ => Some("single-folder chain"),
+    }
+}
+
+pub const ARCHIVE_ROOT_NOTE: &str = "single top-level folder";
+
+/// The deepest single folder chain the folder preview descends (symlink
+/// cycles included).
+pub const MAX_FOLDER_DESCENT: usize = 40;
+
+// ── Info rows ─────────────────────────────────────────────────────────────
+
+/// Pixel dimensions as the info row shows them ("1920 × 1080"); empty for
+/// a non-positive size.
+pub fn format_resolution(width: u32, height: u32) -> String {
+    if width == 0 || height == 0 {
+        return String::new();
+    }
+    format!("{width} \u{d7} {height}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InfoRow {
+    pub label: &'static str,
+    pub value: String,
+}
+
+/// The metadata rows under the preview: Size (files), Pixels (images; "—"
+/// while unknown), Modified.
+pub fn info_rows(
+    kind: PreviewKind,
+    size: u64,
+    pixels: Option<(u32, u32)>,
+    modified: String,
+) -> Vec<InfoRow> {
+    let mut rows = Vec::with_capacity(3);
+    if kind != PreviewKind::Directory {
+        rows.push(InfoRow {
+            label: "Size",
+            value: format_size(size),
+        });
+    }
+    if kind.is_image() {
+        let value = pixels
+            .map(|(w, h)| format_resolution(w, h))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "\u{2014}".into());
+        rows.push(InfoRow {
+            label: "Pixels",
+            value,
+        });
+    }
+    rows.push(InfoRow {
+        label: "Modified",
+        value: modified,
+    });
+    rows
+}
+
+// ── Fullscreen ────────────────────────────────────────────────────────────
+
+/// Pixels one Up/Down press scrolls fullscreen text (`KEY_PAN_STEP`).
+pub const KEY_SCROLL_STEP: f32 = 60.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FullscreenKey {
+    Exit,
+    /// Previous (-1) / next (+1) sibling file.
+    Step(i32),
+    /// Scroll text by this many pixels.
+    Scroll(f32),
+}
+
+/// What a key does in fullscreen (`fullscreenKeyAction` at base zoom).
+pub fn fullscreen_key(key: &str, kind: PreviewKind) -> Option<FullscreenKey> {
+    match key {
+        "escape" => Some(FullscreenKey::Exit),
+        "left" => Some(FullscreenKey::Step(-1)),
+        "right" => Some(FullscreenKey::Step(1)),
+        "up" if kind.is_text() => Some(FullscreenKey::Scroll(-KEY_SCROLL_STEP)),
+        "down" if kind.is_text() => Some(FullscreenKey::Scroll(KEY_SCROLL_STEP)),
+        _ => None,
+    }
+}
+
+/// The previous/next file (never a folder) from `from`, wrapping around.
+/// `is_dir` lists the rows in display order.
+pub fn sibling_file_index(is_dir: &[bool], from: usize, delta: i32) -> Option<usize> {
+    let files: Vec<usize> = (0..is_dir.len()).filter(|&i| !is_dir[i]).collect();
+    let at = files.iter().position(|&i| i == from)? as i64;
+    let n = files.len() as i64;
+    Some(files[(at + delta as i64).rem_euclid(n) as usize])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendition_edges_take_the_smallest_covering_bucket() {
+        assert_eq!(rendition_max_edge(400.0, 300.0, 1.0), 1024);
+        assert_eq!(rendition_max_edge(400.0, 600.0, 2.0), 2048, "device pixels");
+        assert_eq!(rendition_max_edge(1024.0, 10.0, 1.0), 1024, "an exact fit");
+        assert_eq!(rendition_max_edge(2000.0, 10.0, 2.0), 3072, "capped");
+        assert_eq!(rendition_max_edge(0.0, 0.0, 1.0), DEFAULT_RENDITION_EDGE);
+        assert_eq!(
+            rendition_max_edge(f32::NAN, -5.0, 1.0),
+            DEFAULT_RENDITION_EDGE
+        );
+        assert_eq!(
+            rendition_max_edge(500.0, 0.0, f32::NAN),
+            1024,
+            "bad scale is 1"
+        );
+        assert_eq!(rendition_max_edge(f32::MAX, 1.0, 4.0), 3072, "overflow");
+    }
+
+    #[test]
+    fn only_large_raster_files_ask_for_a_rendition() {
+        for path in [
+            "/a/b.jpg",
+            "/a/B.JPEG",
+            "C:\\x\\y.png",
+            "/a.webp",
+            "/p/q.bmp",
+        ] {
+            assert!(may_have_rendition(path), "{path}");
+        }
+        for path in [
+            "/a/b.gif",
+            "/a/b.svg",
+            "/a/b.avif",
+            "/a/.png",
+            "/a/png",
+            "trash://x.png",
+            "",
+        ] {
+            assert!(!may_have_rendition(path), "{path}");
+        }
+        assert!(wants_rendition("/a.png", Some((4000, 10)), 2048));
+        assert!(
+            !wants_rendition("/a.png", Some((2048, 2048)), 2048),
+            "fits already"
+        );
+        assert!(wants_rendition("/a.png", None, 2048), "unknown size: ask");
+        assert!(!wants_rendition("/a.gif", Some((9000, 9000)), 1024));
+    }
+
+    #[test]
+    fn classification_follows_the_webview_precedence() {
+        let cases = [
+            ("docs", true, PreviewKind::Directory),
+            ("a.zip", false, PreviewKind::Zip),
+            ("a.pdf", false, PreviewKind::Pdf),
+            ("a.mkv", false, PreviewKind::Video),
+            ("a.PNG", false, PreviewKind::Image),
+            ("a.svg", false, PreviewKind::Image),
+            ("a.mp3", false, PreviewKind::AudioCover),
+            ("a.csv", false, PreviewKind::Csv),
+            ("a.htm", false, PreviewKind::Html),
+            ("a.md", false, PreviewKind::Markdown),
+            ("a.rs", false, PreviewKind::Code),
+            ("a.txt", false, PreviewKind::Text),
+            ("Makefile", false, PreviewKind::Text),
+            ("a.docx", false, PreviewKind::Unsupported),
+            ("a.bin", false, PreviewKind::Unsupported),
+        ];
+        for (name, is_dir, kind) in cases {
+            assert_eq!(classify(name, is_dir), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn dock_modes_parse_cycle_and_resolve() {
+        assert_eq!(DockMode::parse("garbage"), DockMode::Right);
+        assert_eq!(DockMode::parse(""), DockMode::Right);
+        let mut mode = DockMode::Right;
+        let mut seen = vec![];
+        for _ in 0..4 {
+            mode = mode.cycle();
+            seen.push(mode.as_str());
+        }
+        assert_eq!(seen, ["bottom", "top", "auto", "right"]);
+        assert_eq!(DockMode::Auto.resolve(1600., 900.), DockPosition::Right);
+        assert_eq!(DockMode::Auto.resolve(900., 900.), DockPosition::Bottom);
+        assert_eq!(DockMode::Auto.resolve(500., 1000.), DockPosition::Top);
+        assert_eq!(DockMode::Auto.resolve(0., 900.), DockPosition::Right);
+        assert_eq!(DockMode::Auto.resolve(f32::NAN, 900.), DockPosition::Right);
+        assert_eq!(DockMode::Top.resolve(1600., 900.), DockPosition::Top);
+    }
+
+    #[test]
+    fn dock_size_defaults_and_clamps_per_axis() {
+        assert_eq!(dock_size(DockPosition::Right, 0.0, 0.0), 280.0);
+        assert_eq!(dock_size(DockPosition::Bottom, 0.0, 0.0), 240.0);
+        assert_eq!(dock_size(DockPosition::Right, 9999.0, 0.0), 600.0);
+        assert_eq!(dock_size(DockPosition::Top, 0.0, 50.0), 120.0);
+        assert_eq!(dock_size(DockPosition::Right, 10.0, 0.0), 160.0);
+        assert_eq!(clamp_dock_size(DockPosition::Right, f32::INFINITY), 280.0);
+    }
+
+    #[test]
+    fn dragging_the_edge_sizes_the_dock_from_its_fixed_edge() {
+        // Right dock anchored at x=1200: the pointer at 820 leaves 380.
+        assert_eq!(dock_size_at(DockPosition::Right, 1200., 820.), 380.);
+        // Bottom dock anchored at y=800.
+        assert_eq!(dock_size_at(DockPosition::Bottom, 800., 510.), 290.);
+        // Top dock anchored at y=40; its edge is below.
+        assert_eq!(dock_size_at(DockPosition::Top, 40., 330.), 290.);
+        assert_eq!(dock_size_at(DockPosition::Right, 1200., 0.), 600., "max");
+        assert_eq!(dock_size_at(DockPosition::Right, 1200., 1300.), 160., "min");
+        assert_eq!(dock_size_at(DockPosition::Top, 40., 0.), 120., "min height");
+    }
+
+    #[test]
+    fn images_scale_down_to_fit_and_never_up() {
+        assert_eq!(
+            fit_image((320., 200.), (1600., 180.)),
+            (288., 180.),
+            "short dock"
+        );
+        assert_eq!(
+            fit_image((200., 1000.), (260., 500.)),
+            (100., 500.),
+            "tall image"
+        );
+        assert_eq!(
+            fit_image((16., 16.), (260., 500.)),
+            (16., 16.),
+            "no upscaling"
+        );
+        assert_eq!(fit_image((0., 10.), (260., 500.)), (0., 0.));
+        assert_eq!(fit_image((10., 10.), (-5., 500.)), (0., 0.));
+    }
+
+    #[test]
+    fn text_is_cut_at_200_lines_with_a_grouped_total() {
+        let short = "a\nb";
+        assert_eq!(preview_lines(short), (short.to_string(), None));
+        let long: String = (0..1500).map(|i| format!("line {i}\n")).collect();
+        let (shown, truncated) = preview_lines(&long);
+        assert_eq!(shown.lines().count(), 200);
+        assert!(shown.starts_with("line 0\n") && shown.ends_with("line 199"));
+        assert_eq!(
+            truncated.unwrap().note(),
+            "Showing first 200 of 1,501 lines"
+        );
+        assert_eq!(group_thousands(0), "0");
+        assert_eq!(group_thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn invalid_utf8_is_reported_not_mangled() {
+        assert_eq!(decode_text(b"ok".to_vec()).as_deref(), Ok("ok"));
+        assert_eq!(
+            decode_text(vec![0xff, 0xfe, 0x00]),
+            Err("File contains invalid UTF-8 (likely binary)".into())
+        );
+    }
+
+    #[test]
+    fn csv_parses_quotes_newlines_and_bom() {
+        let csv = parse_csv(
+            "\u{FEFF}name,note\r\nAda,\"says \"\"hi\"\"\"\nBob,\"two\r\nlines\"\n",
+            200,
+        )
+        .unwrap();
+        assert_eq!(csv.header, ["name", "note"]);
+        assert_eq!(
+            csv.rows,
+            [
+                vec!["Ada".to_string(), "says \"hi\"".into()],
+                vec!["Bob".into(), "two\nlines".into()]
+            ]
+        );
+        assert_eq!(csv.truncated(), None);
+    }
+
+    #[test]
+    fn malformed_csv_keeps_the_text_view() {
+        assert_eq!(parse_csv("a,b\n1,2,3\n", 200), None, "ragged row");
+        assert_eq!(
+            parse_csv("a,b\n\"open,2\n", 200),
+            None,
+            "unterminated quote"
+        );
+        assert_eq!(parse_csv("a,b\n\"x\"y,2\n", 200), None, "text after quote");
+        assert_eq!(parse_csv("a,b\nx\"y\",2\n", 200), None, "quote mid-field");
+        assert_eq!(parse_csv("", 200), None, "empty");
+    }
+
+    #[test]
+    fn csv_rows_are_capped_and_the_total_is_reported() {
+        let source: String = std::iter::once("n\n".to_string())
+            .chain((0..450).map(|i| format!("{i}\n")))
+            .collect();
+        let csv = parse_csv(&source, 200).unwrap();
+        assert_eq!(csv.rows.len(), 200);
+        assert_eq!(csv.total_rows, 450);
+        assert_eq!(
+            csv.truncated().unwrap().note(),
+            "Showing first 200 of 450 rows"
+        );
+    }
+
+    #[test]
+    fn csv_columns_fit_their_longest_cell() {
+        let csv = parse_csv(&format!("a,b\nx,{}\n", "w".repeat(35)), 200).unwrap();
+        let widths = csv.column_widths();
+        assert_eq!(widths[0], 128.0);
+        assert_eq!(widths[1], 35.0 * 8.0 + 20.0);
+    }
+
+    #[test]
+    fn hidden_children_follow_the_setting() {
+        let mut children = vec![
+            FolderChild {
+                name: "z.txt".into(),
+                is_dir: false,
+                size: 1,
+            },
+            FolderChild {
+                name: ".git".into(),
+                is_dir: true,
+                size: 0,
+            },
+            FolderChild {
+                name: "B".into(),
+                is_dir: true,
+                size: 0,
+            },
+        ];
+        sort_children(&mut children);
+        let names = |show| {
+            visible_children(&children, show)
+                .iter()
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["B", "z.txt"]);
+        assert_eq!(names(true), [".git", "B", "z.txt"]);
+        assert_eq!(folder_chain_note(0), None);
+        assert_eq!(folder_chain_note(1), Some("single subfolder"));
+        assert_eq!(folder_chain_note(3), Some("single-folder chain"));
+    }
+
+    #[test]
+    fn info_rows_match_the_webview_labels() {
+        let labels = |rows: Vec<InfoRow>| {
+            rows.into_iter()
+                .map(|r| (r.label, r.value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(info_rows(
+                PreviewKind::Image,
+                2048,
+                Some((1920, 1080)),
+                "3h".into()
+            )),
+            [
+                ("Size", "2 KB".into()),
+                ("Pixels", "1920 \u{d7} 1080".into()),
+                ("Modified", "3h".into())
+            ]
+        );
+        assert_eq!(
+            labels(info_rows(PreviewKind::Image, 1, None, "now".into()))[1],
+            ("Pixels", "\u{2014}".to_string())
+        );
+        assert_eq!(
+            labels(info_rows(PreviewKind::Directory, 0, None, "2d".into())),
+            [("Modified", "2d".to_string())]
+        );
+        assert_eq!(
+            info_rows(PreviewKind::Text, 5, Some((1, 1)), "".into()).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn fullscreen_keys_step_files_and_scroll_text() {
+        assert_eq!(
+            fullscreen_key("escape", PreviewKind::Image),
+            Some(FullscreenKey::Exit)
+        );
+        assert_eq!(
+            fullscreen_key("right", PreviewKind::Image),
+            Some(FullscreenKey::Step(1))
+        );
+        assert_eq!(
+            fullscreen_key("left", PreviewKind::Text),
+            Some(FullscreenKey::Step(-1))
+        );
+        assert_eq!(fullscreen_key("down", PreviewKind::Image), None);
+        assert_eq!(
+            fullscreen_key("down", PreviewKind::Markdown),
+            Some(FullscreenKey::Scroll(KEY_SCROLL_STEP))
+        );
+        assert_eq!(fullscreen_key("a", PreviewKind::Text), None);
+    }
+
+    #[test]
+    fn siblings_skip_folders_and_wrap() {
+        // dir, file, dir, file, file
+        let rows = [true, false, true, false, false];
+        assert_eq!(sibling_file_index(&rows, 1, 1), Some(3));
+        assert_eq!(sibling_file_index(&rows, 4, 1), Some(1), "wraps forward");
+        assert_eq!(sibling_file_index(&rows, 1, -1), Some(4), "wraps back");
+        assert_eq!(sibling_file_index(&rows, 0, 1), None, "from a folder");
+        assert_eq!(sibling_file_index(&[], 0, 1), None);
+    }
+}

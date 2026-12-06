@@ -1,0 +1,45 @@
+//! Stateful, GPUI-free application model: panes, window topology and
+//! filesystem mutations. Views hold these and render them.
+
+pub mod clipboard;
+pub mod content_search;
+pub mod fs_ops;
+pub mod git;
+pub mod git_graph;
+pub mod git_graph_ops;
+pub mod launch;
+/// The Tauri shell's own command-line parser (#1478), compiled here from its
+/// source: it is pure `std`, and both shells must read `[--new-tab] [PATH]`
+/// identically. Retire-when: it moves into `explorer-platform` (#2023).
+#[path = "../../../../src/launch_args.rs"]
+pub mod launch_args;
+pub mod miller;
+pub mod pane;
+pub mod peek;
+pub mod platform;
+pub mod preview;
+pub mod quick_open;
+pub mod settings_file;
+pub mod store;
+pub mod thumbnails;
+pub mod transfer;
+pub mod trash;
+pub mod watch;
+pub mod workspace;
+
+/// A private `XDG_CACHE_HOME` for every lib test that reaches the shared
+/// thumbnail and rendition caches, so tests never write to the user's.
+#[cfg(test)]
+pub(crate) mod test_cache {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    pub fn private_cache_home() -> &'static PathBuf {
+        static HOME: OnceLock<PathBuf> = OnceLock::new();
+        HOME.get_or_init(|| {
+            let dir = tempfile::tempdir().expect("temp cache").keep();
+            std::env::set_var("XDG_CACHE_HOME", &dir);
+            dir
+        })
+    }
+}

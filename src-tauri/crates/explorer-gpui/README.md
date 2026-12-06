@@ -1,0 +1,207 @@
+# explorer-gpui
+
+The native GPUI shell for tauri-explorer (#2022, [ADR 0032](../../../docs/adr/0032-gpui-native-shell.md)).
+It lives only on the `feat/gpui-migration` branch for user testing. It is
+not merged to `dev` and not released. The Tauri shell remains the product.
+
+## Run it
+
+```sh
+cd src-tauri/crates/explorer-gpui
+cargo run --release -- [FOLDER]        # opens FOLDER, or $HOME
+```
+
+Toolchain: Rust 1.100.0, pinned by `rust-toolchain.toml`. `gpui-pre` macros
+need it, so rustup installs it on first build. Linux needs Vulkan; a GPU-less
+machine works on lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`).
+
+Settings live in `$XDG_CONFIG_HOME/tauri-explorer/settings.json`, the file the
+Tauri app uses. Both shells share it on purpose: a setting changed in either
+applies in the other, and an external edit applies live (the config folder is
+watched, and when `settings.json` is a symlink so is the folder of each link
+target; debounced 150 ms). Saves write only the keys this shell changed since
+it last read the file (a per-key three-way merge), so the WebView's own keys
+and its concurrent edits survive. A file that is unreadable, not a JSON object
+or over 4 MiB is never overwritten: the dialog shows the error, and the change
+stays pending (a reload keeps it) until the file is usable again. An empty
+file counts as `{}`. Writes go through a symlinked `settings.json`, even a
+dangling one, to its final target, by an owner-only (0600) temp file and
+rename, as the Tauri app writes it.
+Bookmarks, recent folders and keybinding overrides persist to
+`gpui-state.json` beside it. Keybindings stay there because the WebView keeps
+its own in browser storage. Settings that older builds wrote into
+`gpui-state.json` seed `settings.json` once, when that file does not exist yet.
+
+## What works
+
+This shell is a file manager core, not the whole app. The authoritative
+spec-by-spec status is [docs/gpui-parity-ledger.md](../../../docs/gpui-parity-ledger.md).
+In short:
+
+- **Views:** Details, List and Tiles. Tiles shows image thumbnails from `explorer-platform`'s `thumbnails` service (its disk cache under `$XDG_CACHE_HOME`), decoded off the UI thread four at a time, newest request first, and keyed by modification time and size, so an edited image gets a fresh one. The decoded-bitmap cache holds 512, but never evicts a thumbnail drawn in the last two seconds, so a window showing more tiles than that does not reload them in a loop.
+- **Folder Peek** (setting, on by default; "Toggle Folder Peek", "Toggle Folder Peek Carets", "Peek into Folder", "Collapse All Peeks"): carets open folders in place. Details nests them with 22px levels and guide lines; List flows into sideways-scrolling columns where an open folder becomes a scrolling card under its header (edges with rows scrolled past fade), with a row grip, "+N more" (spill, then every row across columns) and Less; Tiles shows top-level folders in panels below, above or stacked under their row, an open folder's tile joined to its panel as one tab-and-page outline with a fading accent, with spatial arrow keys. A drop onto a folder skips only items that are that folder or contain it; Ctrl-dropping into an item's own folder duplicates it. Loading/Empty/error rows, peeks watched and rescanned, filter matches inside peeks (#1510), Ctrl+A and type-ahead at the top level, two-step Escape, caret-less mode (a click toggles, double-click advises Enter once a minute, hover Open), and Ctrl+Shift+T restoring a tab's peeks. Off restores the flat Details/Tiles and the classic row-major List (List View Columns / max width settings). Expansion is session-only. Logic: `domain/folder_peek.rs`, `domain/list_flow.rs`, `domain/tile_panels.rs`, `domain/tile_outline.rs`, `model/peek.rs`.
+- **Miller columns** ("Toggle Miller Columns" Alt+M E, "Miller Columns: Off/1/2/3 Layers", "Miller Columns: Toggle Hide Empty Folders"): the folder's nearest ancestors as columns left of the list (never the root), each listing its folders with the path's folder highlighted. The count is per pane (Settings `millerLayers` for panes without a choice) and splits and new tabs inherit it (#1964). Hidden folders follow the hidden-files setting; Hide Empty leaves out folders with no visible entries except the one on the path. A click navigates; entries drag out, and drops on an entry or a column's background move into it (Ctrl copies). Shown columns are watched, and this app's own transfers, deletes, renames and creates re-read them at once (#598); a slow read can never overwrite a newer one (#1642). The right edge resizes the panel (120-600 px, saved). Logic: `domain/miller.rs`, `model/miller.rs`, `ui/pane/miller.rs`.
+- **Details columns:** right-click the header for the column menu (Date modified, Type, Size, Length, Resolution, Date opened), opened at the pointer and kept onscreen at any zoom. The choice is the shared `columnVisibility` setting (WebView keys; files saved before a column existed show it with its default, and Date opened starts hidden). Each column resizes on its own. Length, Resolution and Date opened are blank: their values need `media_duration`, `image_resolution` and `open_history` in `explorer-platform` (#2023). A sideways scroll of a wide grid survives keyboard moves, including Ctrl+End/Home across the virtual list. Logic: `domain/details_columns.rs`, `ui/pane/columns.rs`.
+- **Selection:** click, Ctrl-click and Shift-click, keyboard navigation (with yazi keys), type-ahead, and marquee (rubber-band) selection in Details, List and Tiles. A press on the list's background starts the band; it selects the entries it overlaps as painted, Folder Peek rows, List card rows and Tiles panel tiles included (clipped to their card or panel), and skips status rows. Ctrl/Cmd adds to the selection; cursor and anchor stay put. The preview waits for the release (#1169). A release anywhere ends the drag; a move without the button, a window blur, a right press or a navigation cancels it. Logic: `domain/marquee.rs`, `ui/pane/marquee.rs`.
+- **File operations:** inline rename and new file/folder, trash and permanent delete with confirmation (through `explorer-platform`: identity-checked, never crossing a mount, ADR 0019 trash placement, and a confirmed permanent delete offered where a volume has no usable trash), copy/cut/paste with conflict prompts that compare size and age, drag and drop. Copy and Cut go to the OS clipboard through `explorer-platform`'s clipboard worker (on Wayland the binary also serves as its owner helper, `run_owner_mode`), so other programs paste them and files another program copied paste here as a Copy. A Cut dims its items; a paste claims it first, so two pastes never move it twice, and a Cut another program replaced is never moved (#835, #871). With no files on the clipboard, a copied image pastes as a file.
+- **Recycle Bin:** the sidebar's Recycle Bin opens `trash://` in the pane (tab "Recycle Bin"; the status bar counts its items). It lists every trash the platform reads, with original location, date deleted and size (sortable). Restore puts items back and refuses an occupied destination or a missing folder. Delete Permanently asks first and removes by entry ID. File commands do nothing there.
+- **Tabs and panes:** split panes with directional focus, copy/move to the other pane. Tabs size like Chrome's (#1705): up to 220px, the active one never under 120px, inactive ones shrinking to a 32px icon target (icon only under 64px); past that the strip scrolls (wheel, the ‹ › arrows) and reveals the active tab on every activation, new tab, close, resize and zoom, while New tab and the tab search stay outside the scroller. The search (shown once tabs crowd, #1881) filters by title and every pane's path; arrows, Enter or a click activate. Drag a tab to reorder it (#1749): past 5px the others move aside live around a dimmed placeholder with a ghost at the pointer, holding it at either end scrolls the strip, the release drops it there, and Escape, another button or a changed tab count cancels. The tab menu offers Close, Close Others, Close to the Right, Duplicate and Reopen Closed Tab. Logic: `domain/tab_strip.rs`, `domain/tab_reorder.rs`, `ui/workspace/tabs.rs`, `ui/tab_search.rs`.
+- **Chrome:** sidebar (bookmarks, removable drives and cloud/remote volumes from the platform's drive list, updated live on Linux; unmounted volumes mount on click; recent), breadcrumbs with path editing and autocomplete, filter bar, status bar.
+- **Search:** Quick Open (Ctrl+P) runs `explorer-platform`'s streaming search, the WebView's walk, skip rules and backend score, with the WebView's ranking on top (`domain/quick_open.rs`): frecency and the filename bonus, recent and frecent paths anywhere, the pane's own entries, a 150 ms debounce, 20 rows, and the 10-row Recent list for an empty query. Search in Files (Ctrl+Shift+F) runs the platform's ripgrep content search: a 200 ms typing pause, match case / regex / filenames only (Alt+C/R/F), five matches per file behind a "more" row, a filter, and Enter to open the match at its line. Command palette (Ctrl+Shift+P).
+- **Preview pane:** Space toggles it (Space still types in inputs and type-ahead). It docks right, bottom, top or auto (Alt+Shift+P cycles), resizes by dragging its edge, and persists its position and size. Formats: images (contained fit with the card radius and shadow, pixel size; a large JPEG, PNG, WebP or BMP shows the platform's cached rendition at 1024/2048/3072px, fullscreen the original), text and code (monospace, the first 200 lines of files up to 512 KB, binary detection), Markdown (with frontmatter as a properties panel) and HTML (gpui-component `TextView`), CSV tables, folders and ZIPs (the platform's archive listing, with single-folder descent), and an info section (Size, Pixels, Modified) that can be hidden. Click an image or double-click text for fullscreen, where the arrows step through sibling files and Escape exits. A fullscreen image zooms with + / - / 0 or Ctrl+wheel at the cursor, pans by drag or the arrows while zoomed, and shows its zoom.
+- **Git status:** "Toggle Git Status Indicators" (off by default, as in the WebView) shows a status letter chip and a tinted name in all three views, with folders rolled up from their contents. Edits anywhere in the repository, and staging or commits from outside, refresh them.
+- **Source Control panel:** Alt+M G or "Toggle Source Control Panel", per pane. It shows the branch, Staged / Changes / Untracked (and Merge) groups scoped to the browsed folder, stage and unstage per file and per group, and commit or amend (Enter commits). A merge or rebase in progress shows a banner, and conflicts block the commit.
+- **Git graph:** Ctrl+Alt+G or "Git: Toggle Commit Graph" shows the history of the browsed repository in place of the pane's file list (per pane; the SCM panel stays beside it). It draws lanes, merge edges, branch/remote/tag/stash/HEAD chips, a detached-HEAD badge and an uncommitted-changes row. Long histories load 300 commits at a time as the list scrolls. Selecting a row (click or arrows, Ctrl+Up/Down along its line) lists its changed files in a bottom panel. The row menu creates, renames and deletes branches and tags, checks out (including a tracking branch for a remote-only ref), cherry-picks, reverts, merges, rebases, resets (soft/mixed/hard, confirmed), applies or pops stashes, and copies the hash or subject. Deletes are confirmed and Ctrl+Z undoes graph operations after re-checking that refs still match. F5 fetches every remote, and the filter bar narrows by branch, local-only, hide remote-only and file path. Repository changes reload the graph, and while it is shown the palette offers live "Git: Checkout Branch …", merge, commit checkout/cherry-pick/rebase/jump and stash targets.
+- **Settings (Ctrl+, or "Settings"):** the WebView's dialog, sections, labels and search. Every row drives behaviour that is already ported: theme (light, dark, system), zoom, sidebar/address bar/status bar visibility, nav-bar buttons (including Refresh), yazi keys, hidden files, hide empty folders in Miller view, delete confirmation, default view, recent-items count, Recycle Bin, preview pane options and font size, Git status indicators and the Git Commit Graph flag (off by default, as in the WebView). Other WebView themes are drawn light or dark by their colour scheme.
+- **Keyboard Shortcuts ("Keyboard Shortcuts" or Settings → Open Keyboard Shortcuts):** every command grouped by category with search. Click a shortcut to record a key, or the chord button for a two-step chord. Escape or Cancel stops recording. A conflicting key is reported, and Override unbinds the other command. Reset restores one command or all of them. Changes apply at once to the keymap, menus, tooltips, palette and cheatsheet, in WebView spelling (`Ctrl+Shift+P`). As in the WebView, a text field keeps plain, Shift- and Alt-only keys (and Ctrl+Alt): bindings that start with one never fire while a field has focus.
+- **Shortcut cheatsheet (Ctrl+/):** the live bindings grouped by category, with a link to the editor.
+- **Look:** the WebView's visual language (`docs/gpui-polish-spec.md`, gallery in `screenshots/feat/gpui-migration/gallery.html`). Inter is embedded. Linux and Windows get a custom 38px title bar holding the tab strip and window controls, with client-side decorations and a 10px window radius; macOS keeps its native title bar. File icons are the WebView's Material two-tone SVGs, rasterised once per size and scale. Special folders (src, docs, assets and the rest of the WebView's table) carry their corner badge. Details has uppercase headers, resizable columns and full-row selection. The file list's context menu is our own (`ui/menus.rs`). A tab inside a Git repository reads "repo › folder" with a branch glyph. The palette, Quick Open, sidebar, address pill, status bar and preview header follow the WebView, and every dialog sits on a modal backdrop.
+- **Other:** zoom, directory watching.
+
+Not ported yet:
+
+- **Developer tools:** terminal. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), and chip-scoped menus.
+- **SCM:** discard and remove (the safety logic is shared in `explorer_platform::git_discard`; the shell has no UI for it yet), diffs and hunk staging, the filter, tree view, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
+- **Content views:** thumbnails outside Tiles (Details/List row thumbnails, video frames, folder thumbnails), the context menu and keyboard focus on Miller column entries, and Miller island hoisting. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (their backends are not in `explorer-platform` yet), no syntax highlighting (gpui-kit's `syntect` feature would add the `two-face` crate) and no math rendering.
+- **Selection and history:** undo/redo. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
+- **Extensions and integrations:** plugins, AI features, themes beyond light/dark, Quick Open downvote (Ctrl+Delete) and its score debug view, and progress for a slow image paste.
+- **Settings and shortcuts:** Settings rows for unported features (terminal, thumbnails, columns, translucency and so on), keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
+- **Windowing:** multiple windows sharing a session.
+
+Shortcuts are generated from the same command ids and defaults as the WebView
+registry (`src/lib/state/commands/*.ts`). Every command present in both
+shells has the same default.
+
+## Layout
+
+| Layer | Rule |
+|---|---|
+| `src/domain/` | Pure rules ported from `src/lib/domain` (formatting, naming, fuzzy ranking, navigation resolution, selection, command registry, theme tokens, Git presentation and SCM rules, git graph lane layout / ref chips / branch filters / palette targets, the wire-path boundary). No GPUI. |
+| `src/model/` | Stateful, GPUI-free models: `PaneState` (over `explorer-core`'s `PaneModel`), `Workspace` tab/split topology, fs operations, the persisted store, the Quick Open and Search in Files streams over `explorer-platform`, thumbnail loads, the OS clipboard seam, directory and repository watchers, Git badge and SCM loads, the git graph's ticketed history/page/detail state and its operations with the undo ledger (over `explorer-platform`'s `git_history` and `git_graph_ops`, shared with the Tauri commands). Unit tested against real temp repositories. |
+| `src/ui/` | GPUI views that render the model and turn input into model calls. Window-level routing lives in `workspace.rs`, and each file list is a `pane.rs` entity. |
+
+Seams that tests depend on (in `ui/app_state.rs`):
+
+- `AppState::watcher` holds a `DirWatcher`. It is `NotifyWatcher` in the app and `ManualWatcher` in tests, because GPUI's deterministic test scheduler panics on wakeups from inotify's thread. `watch_repo` is its recursive repository watch (one per pane with indicators on); changes to `.git/*.lock` are ignored so our own reads never feed back.
+- `AppState::os_clipboard` is the `OsClipboard` seam: `Platform` (the shared clipboard worker) in the app, and the in-process `Memory` double, with the same Cut lease rules, everywhere else. Tests never touch a real clipboard. `tests/clipboard_interop.rs` checks `Platform` against a real X11 clipboard and `xclip`; it is ignored by default and refuses to run outside a private X server (`env -u WAYLAND_DISPLAY PRIVATE_X11_CLIPBOARD=1 xvfb-run -a cargo test --test clipboard_interop -- --ignored`).
+- `AppState::launcher` opens files with the default app through `explorer-platform`'s `external_apps::open_file`. Tests record the calls instead, so a test can never run `xdg-open`.
+- `AppState::blocking` chooses where blocking filesystem work (listings, probes, transfer steps) runs: `BlockingPool::Platform` (the app: `model::platform`'s Tokio blocking pool, which grows, so a hung mount cannot starve it) or `BlockingPool::Executor` (tests: GPUI's scheduler, deterministic under fake time).
+
+Trash, delete, restore, the Recycle Bin listing and drives are `explorer-platform` services. They run on the Tokio runtime in `model/platform.rs`, which the shell installs as the platform executor at startup. Tests that drive them (`tests/ui_trash.rs`) use a private `XDG_DATA_HOME`, `allow_parking`, and a bounded real-time wait.
+
+Paths are wire strings end to end (ADR 0031). Filesystem calls go through
+`domain::wire::native`, text goes through `wire::display`, and native paths
+come back only through `wire::to_wire`. The repo's `clippy.toml` bans lossy
+conversions, so this stays enforced.
+
+## Test it
+
+```sh
+cargo test                                   # 425 unit + 258 headless UI tests
+cargo clippy --all-targets -- -D warnings
+```
+
+The UI tests in `tests/ui_workspace.rs`, `tests/ui_preview.rs`, `tests/ui_settings.rs`, `tests/ui_git.rs`, `tests/ui_git_graph.rs`, `tests/ui_trash.rs`, `tests/ui_peek.rs`, `tests/ui_marquee.rs`, `tests/ui_miller.rs`, `tests/ui_details.rs`, `tests/ui_tabs.rs`, `tests/ui_search.rs`, `tests/ui_thumbnails.rs` and `tests/ui_clipboard.rs` open the
+real workspace over temp directories (real git repositories, driven with the git CLI, for the two git suites) and drive
+it with simulated keys and clicks. They assert results on disk, in git and in the listing. No display is needed.
+
+Paste and drop safety (`model/fs_ops.rs`, `model/transfer.rs`): each item
+is checked again when it runs, because the plan can be stale by then (the
+conflict dialog was open, or the clipboard is old). The checks:
+
+- A missing source, a target that is the source, or a target folder that
+  contains the source is refused.
+- A target that appeared after planning is never overwritten.
+- Replace copies or moves the new entry into a hidden sibling first, then
+  swaps it in. A failure leaves the old entry in place.
+- Nothing is created in or pasted into a location that is not an absolute
+  folder (the Recycle Bin's `trash://`).
+- Copies keep file and folder modes, except on filesystems that answer
+  ENOTSUP/EOPNOTSUPP to chmod (GVfs, some FUSE mounts), where the copy
+  goes ahead without them (L:1507).
+
+Transfers run one at a time, across all windows. Each one plans only
+when its turn comes, and its items run off the UI thread. Moves and the
+Replace swap rename with `RENAME_NOREPLACE` on Linux. Elsewhere they
+check first, which leaves a window of a few instructions against other
+processes. Pipes, sockets and devices are refused rather than opened.
+Dismissing the conflict dialog in any way counts as Cancel. A Cut
+clipboard keeps only the items that did not move. A cross-device move that
+cannot remove its source reports this as a warning.
+
+Known limitations:
+
+- `domain/paths.rs` handles only Unix path spelling (`/` separators and a
+  `/` root), so the address bar and Up are not Windows-ready.
+- If the app quits during a Replace, hidden `.explorer-incoming-*` or
+  `.explorer-replaced-*` entries can be left in the destination. Nothing
+  recovers them yet.
+- A transfer's result toast goes to the pane that started it. If that pane
+  closes first, errors are not shown. The clipboard is still trimmed.
+- A cross-device move of a folder that contains a mount point copies and
+  then removes the mounted contents. Copy, move and paste still run on the
+  shell's own `model/fs_ops.rs`: the app's copier and move sessions stay in
+  the Tauri crate because they are bound to its recovery runtime (#2028).
+- Trash, restore and Recycle Bin deletes run through the platform with
+  `Unadmitted`: each selection is prepared once and, on Linux, its claim set
+  is validated, and the shell runs its own mutations one at a time. The
+  app's admission coordinator is not shared, so a Tauri window and this
+  shell acting on the same entries at the same moment are not serialised
+  against each other.
+- The Recycle Bin view is Details-only (no List or Tiles), and the trash has
+  no watcher: items trashed by another program appear on the next visit or
+  F5.
+- Git: if the recursive repository watch cannot register (inotify limit),
+  badges stop auto-refreshing for that repository until the pane leaves it.
+  Closing the Source Control panel during a stage or commit drops that
+  operation's error toast. After navigating within a repository, the panel
+  shows the previous folder's rows until the new status lands.
+- Keybindings: as in the WebView, resetting a command whose default another
+  command took with Override gives both the key; the editor flags both rows
+  "Conflict" and the later-registered one wins.
+- Git graph: a graph operation and F5's fetch cannot be cancelled from the
+  UI. Operations run one at a time per graph view (two panes on one
+  repository each have their own queue; git's own locks still apply). The
+  undo ledger is per repository and lasts for the session (not persisted);
+  a refused undo consumes its receipt, as in the WebView. Stash rows act on
+  their `stash@{n}` position from the last reload, and an open delete/reset
+  confirmation is not re-checked if the repository changes underneath it
+  (the WebView behaves the same).
+
+GPUI facts that cost time:
+
+- Key bindings dispatch before `on_key_down` listeners. Input's Enter and Escape propagate after it handles them, so the inline editor wrapper must own them, or the list's OpenSelected and ClearSelection also fire.
+- On Wayland, deactivating the window blurs the focused input. Blur handlers check `window.is_window_active()`.
+- Test modules must not `use gpui_kit::*`, because it shadows `#[test]` and the build fails with a recursion-limit error.
+- `.test_support()` makes an element addressable by `window.find(id)`. It needs an `.id()` and must come before `.track_focus()`.
+- `TextareaState::set_value` and `set_placeholder` need the `Window`. Subscribe with `cx.subscribe_in` and spawn with `cx.spawn_in` / `update_in` to have one.
+- Assert on rendered text by tagging it with `gpui_kit::base::TestTextExt::test_text` and reading `gpui_kit::base::test_support::texts(window)`. A `Textarea` is focused in tests by clicking `("input", entity_id)`.
+- Bindings resolve in the deepest key context first, so graph-only commands (F5 fetch, Ctrl+Z undo, Ctrl+Up/Down) bind in a `GitGraph` context on the graph's root and shadow the Workspace's F5/Ctrl+Z only while it has focus.
+- A focus handle that is not rendered swallows keys: when the graph replaces the list, focus must go to the graph's handle (`PaneView::focus`), never the list's.
+- `InputState::set_value` does not emit `InputEvent::Change`; tests that need a change listener type into the focused input instead.
+- Popup-menu labels and toasts are not recorded by `test_support::texts`; tests pick menu items by index (separators count) and subscribe to `PaneEvent::Toast`.
+- A binding predicate's `!Context` checks the whole focus stack, so `Workspace && !Input` keeps a binding out of every gpui-base text field (`Input` is their key context).
+- User keybindings: `KeyBinding::load(keystrokes, action, context_predicate, …)` builds a binding at run time. `cx.clear_key_bindings()` drops every binding, gpui-component's included, so `actions::rebind` keeps the non-`Run` ones (`cx.key_bindings()`) and re-adds them before ours.
+- Recording keys: `cx.intercept_keystrokes` runs before binding dispatch, and `cx.stop_propagation()` there stops the action. GPUI still delivers that key to `on_key_down` listeners, so the dialog marks it consumed and its own Escape handling skips it.
+- Several windows: settings change in one global; each workspace applies the difference in its `cx.observe_global_in::<AppState>` callback. `window.appearance()` with `observe_window_appearance` resolves the "system" theme.
+- `.test_support()` changes the element's type in test builds, so helpers that return `Stateful<Div>` leave it off and callers add it.
+- `window.click(id)` fails on an element scrolled out of view; filter long lists in tests before clicking a row.
+- A plain `Dialog` renders no buttons from `button_props` (they only wire Enter/Escape). Give it a `.footer(...)` (`dialogs::confirm_danger`), or the user cannot click Cancel or Delete.
+- Confirming a dialog with Enter closes it with an exit animation, and focus comes back only when that ends. Under fake time, advance the clock after pressing Enter (`confirm` in `tests/ui_trash.rs`), or later keys and actions go nowhere.
+- Toasts stack bottom-right (`theme.notification.placement`), as in the WebView. At gpui-component's default, top-right, they cover the toolbars at the top right and swallow clicks.
+- `uniform_list` items are not hit-testable through `window.find`. Measure the container that holds the list instead (the bin's `bin`).
+- Keep text inputs outside the `FILE_LIST` key context (the SCM panel is a sibling of the list, not a child), or Enter also fires OpenSelected.
+- `svg()` paints a one-colour alpha mask. Multi-colour icons go through `cx.svg_renderer().render_parsed(..)` into a `RenderImage`, drawn with `img(ImageSource::Custom(..))`, which is told the window's scale factor. Cache by artwork and device pixels (`ui/icons.rs`). usvg cannot read CSS `var()`, so the Material SVGs are rewritten to their fallbacks first.
+- GPUI clips to rectangles: a rounded parent does not round its children. The workspace root takes `window_corner_radii`, and the picker footer takes `rounded_b`.
+- An `overflow_x_scroll` container turns vertical wheel events sideways unless it also has `.restrict_scroll_to_axis()`. Details needs that, or the wheel scrolls the grid instead of the rows. The reverse holds for a y-only `uniform_list`: GPUI turns a sideways wheel into a vertical scroll unless `list.style().restrict_scroll_to_axis = Some(true)` (`axis_locked` in `ui/pane.rs`; `uniform_list` has no builder method for it).
+- gpui-component's `TitleBar` hides its window controls unless `window.window_decorations()` is `Client`. Hyprland and other tiling compositors grant server-side decorations, so the controls do not appear there. Tabs inside the bar call `window.prevent_default()` on mouse down, so the press does not start a window move, and `cx.stop_propagation()` on click, so a double click does not maximise. The title bar's row cannot shrink below its content (`flex_shrink_0`), so the tab strip lays its tabs out in an absolutely positioned layer: in flow, the strip's own width fed back into the room it measured and pushed New tab off a narrow window. Window-level key listeners (`on_key_event`) only fire on the focus path, and key bindings run before `capture_key_down`, so Escape during a tab drag goes through `intercept_keystrokes`.
+- Mouse events dispatch against the last drawn frame's listeners, without drawing first (only key events draw first). Window-level gesture listeners (`window.on_mouse_event` in a canvas paint) must therefore be registered in every frame and stay idle without a gesture: registered only while a drag exists, they miss a release that arrives before the next frame, leaving a band on screen or a tab press alive. Tests that call `render_frame` between events cannot see this; `tests/ui_marquee.rs` and `tests/ui_tabs.rs` dispatch a press and its release in one update.
+- Style an `Input` through refinement: `.appearance(false)` drops the border and fill, `.text_size(..)` sizes the text, and `.px(0).py(0)` removes the padding.
+- `PopupMenu` fixes item height near 28px and uses `theme.radius`, and Shift+F10 opens it at its trigger's bottom-left. The file list therefore draws its own menu: a `deferred(anchored())` child of the pane, holding focus in the `PopupMenu` key context to reuse gpui-component's Up/Down/Enter/Escape bindings, and handling `ShowContextMenu` itself to anchor under the cursor row. `ElementExt::on_prepaint` records that row's bounds. `TextView` has no hook for heading colour. Dialogs draw their backdrop from `theme.overlay`.
+- GPUI has no letter-spacing.
+- Element ids built from tuples (`("picker-item", ix)`) are `NamedInteger`s, so `find_all("picker-item")` does not match them; probe `try_find((name, i))` instead.
+- To prove a handler leaves the UI thread, dispatch in one `update_window` and paint in the next without `run_until_parked`. `Window::dispatch_action` is deferred until its update ends, and `TestAppContext::dispatch_action` (like the `run`/`keys` helpers) parks the executor, which runs background tasks too, so a synchronous and an off-thread handler look the same there.
+- `on_mouse_move` fires only while its element is hovered. A gesture that must follow the pointer anywhere (the marquee) registers `window.on_mouse_event` listeners for `MouseMoveEvent`/`MouseUpEvent` from a `canvas` paint closure each frame while it runs, in the Capture phase so no child can swallow them.
+- `window.content_mask()` read in an element's prepaint is the visible area of every scroller around it; `on_prepaint` plus the mask gives a painted, clipped hit rect (the marquee's `record_hit`).
+- Pointer gestures on the release build: `cargo build --release --example capture_pointer`, then run it with `CAPTURE_POINTER="wait:2500;down:900,500;drag:600,255"` (window-logical pixels). The script plays through GPUI's own dispatch, so captures on the hidden output never move the real cursor. `key:ctrl-p` and `type:text` steps go through `Window::dispatch_keystroke`, so keyboard flows need no compositor input either. Let the screenshot wait longer than the script: a capture taken while steps are still pending shows the state before them. Thumbnail and rendition tests and captures need a private `XDG_CACHE_HOME`, or they write to the user's thumbnail cache.
+- Advance the fake clock with `cx.executor().advance_clock(..)` to pass debounces (`SUGGEST_DEBOUNCE`, `SEARCH_DEBOUNCE`, the refresh cadence); `background_executor().now()` is that clock, so `Instant` arithmetic in the model stays deterministic.

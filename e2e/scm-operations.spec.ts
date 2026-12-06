@@ -2,9 +2,10 @@
  * SCM panel operations (#156).
  *
  * Outcome-based coverage of the Source Control panel against the stateful
- * mock-invoke git backend (which mirrors src-tauri/src/git.rs: staging moves
- * an entry from Changes/Untracked into Staged, commit clears the index, the
- * watcher event re-fetches on external edits, etc.). Every test asserts a
+ * mock-invoke git backend (which mirrors
+ * src-tauri/crates/explorer-platform/src/git.rs: staging moves an entry from
+ * Changes/Untracked into Staged, commit clears the index, the watcher event
+ * re-fetches on external edits, etc.). Every test asserts a
  * user-visible result — a row changing section, a badge count, the commit
  * input clearing, the recorded commit message — not just that a node rendered.
  */

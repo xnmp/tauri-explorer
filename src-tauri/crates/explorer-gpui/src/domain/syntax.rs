@@ -133,8 +133,11 @@ fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
         return None;
     }
     let alias = match lang.as_str() {
-        "ts" | "typescript" | "tsx" | "jsx" | "mjs" | "cjs" | "javascript" => "js",
-        "shell" | "zsh" | "console" => "sh",
+        "ts" | "typescript" | "tsx" | "jsx" | "mjs" | "cjs" | "javascript" | "mts" | "cts" => "js",
+        "shell" | "zsh" | "console" | "bash" | "fish" => "sh",
+        "csharp" => "cs",
+        "makefile" | "mk" => "make",
+        "html" | "htm" | "svg" | "svelte" | "vue" => "xml",
         "py" => "python",
         "rs" => "rust",
         "yml" => "yaml",
@@ -144,6 +147,45 @@ fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
         other => other,
     };
     syntaxes().find_syntax_by_token(alias)
+}
+
+/// The highlight.js language a preview highlights `name` in
+/// (`syntax-highlight.ts::hasLanguageSupport`): the text after the last
+/// dot, lowercased, when it names a registered language or alias, so
+/// `Makefile` (no dot) is `makefile` and `notes.txt` has none.
+pub fn language_for_file(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let lang = match ext.as_str() {
+        "bash" | "sh" | "zsh" | "fish" => "bash",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => "cpp",
+        "csharp" | "cs" => "csharp",
+        "css" => "css",
+        "diff" | "patch" => "diff",
+        "go" => "go",
+        "xml" | "htm" | "html" | "svg" | "svelte" | "vue" | "jsx" | "tsx" => "xml",
+        "ini" | "toml" | "cfg" | "conf" | "env" | "properties" => "ini",
+        "java" => "java",
+        "javascript" | "js" | "mjs" | "cjs" => "javascript",
+        "json" | "jsonc" | "json5" => "json",
+        "kotlin" | "kt" | "kts" => "kotlin",
+        "lua" => "lua",
+        "makefile" | "mk" => "makefile",
+        "markdown" | "md" | "mdx" => "markdown",
+        "perl" | "pl" | "pm" => "perl",
+        "php" => "php",
+        "python" | "py" | "pyw" | "pyi" => "python",
+        "ruby" | "rb" | "gemspec" | "rake" => "ruby",
+        "rust" | "rs" => "rust",
+        "scss" | "sass" => "scss",
+        "shell" => "shell",
+        "sql" => "sql",
+        "swift" => "swift",
+        "typescript" | "ts" | "mts" | "cts" => "typescript",
+        "yaml" | "yml" => "yaml",
+        _ => return None,
+    };
+    Some(lang)
 }
 
 /// One line's tokens: byte ranges into that line, contiguous and covering
@@ -264,6 +306,43 @@ mod tests {
         assert_eq!(TokenKind::String.color(false), Rgba::hex(0x032f62));
         assert_eq!(TokenKind::Comment.color(true), Rgba::hex(0x8b949e));
         assert!(TokenKind::Section.bold() && !TokenKind::Title.bold());
+    }
+
+    #[test]
+    fn files_take_the_webviews_registered_languages_by_extension() {
+        for (name, lang) in [
+            ("main.rs", Some("rust")),
+            ("App.TSX", Some("xml")),
+            ("Makefile", Some("makefile")),
+            ("Cargo.toml", Some("ini")),
+            ("script.sh", Some("bash")),
+            ("notes.txt", None),
+            ("README", None),
+            ("archive.tar.gz", None),
+            ("", None),
+        ] {
+            assert_eq!(language_for_file(name), lang, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_preview_languages_syntect_carries_are_highlighted() {
+        for (name, code) in [
+            ("a.rs", "fn main() {}"),
+            ("a.py", "def f(): pass"),
+            ("a.ts", "const a = 1"),
+            ("a.json", "{\"a\": 1}"),
+            ("a.sh", "echo hi"),
+            ("a.go", "package main"),
+            ("a.c", "int main() {}"),
+            ("a.cs", "class A {}"),
+            ("a.html", "<p>x</p>"),
+            ("a.yml", "a: 1"),
+            ("Makefile", "all:\n\techo hi"),
+        ] {
+            let lang = language_for_file(name).unwrap();
+            assert!(highlight(code, Some(lang)).is_some(), "{name} ({lang})");
+        }
     }
 
     #[test]

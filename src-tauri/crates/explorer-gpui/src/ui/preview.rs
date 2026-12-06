@@ -34,6 +34,9 @@ use crate::ui::theme::Tokens;
 mod diff;
 mod fit;
 
+/// `.preview-text { line-height: 1.6 }`.
+const TEXT_LINE_HEIGHT: f32 = 1.6;
+
 /// Key context while the fullscreen preview has focus.
 pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
 
@@ -588,22 +591,52 @@ impl PreviewView {
             .into_any_element()
     }
 
-    fn render_text(&self, text: &str, font: f32, tk: &Tokens, cx: &App) -> AnyElement {
-        let line_h = tk.px(font * 1.5);
+    /// `pre.preview-text` (and `.preview-code`): 16px padding, the preview
+    /// font at a 1.6 line height, `white-space: pre-wrap` with
+    /// `word-break: break-all`, so a long line wraps inside the pane
+    /// instead of running past it. Plain text is `--text-secondary`; code
+    /// is the highlighter's base colour with its token runs on top
+    /// (`themes/syntax.css`, GitHub Dark or Light by the theme's scheme).
+    fn render_text(
+        &self,
+        text: &str,
+        tokens: Option<&[crate::domain::syntax::LineTokens]>,
+        code: bool,
+        font: f32,
+        tk: &Tokens,
+        cx: &App,
+    ) -> AnyElement {
+        let dark = tk.t.dark;
+        let color = if code {
+            crate::ui::theme::hsla(crate::domain::syntax::TokenKind::Plain.color(dark))
+        } else {
+            tk.c(|t| t.text_secondary)
+        };
+        let line_h = tk.px(font * TEXT_LINE_HEIGHT);
         div()
-            .id("preview-text")
+            .id(if code { "preview-code" } else { "preview-text" })
             .test_support()
             .size_full()
-            .overflow_scroll()
+            .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
-            .p(tk.px(12.))
-            .font_family(cx.theme().mono_font_family.clone())
+            .p(tk.px(16.))
+            .font_family(crate::ui::theme::mono_font(cx))
             .text_size(tk.px(font))
-            .children(text.split('\n').map(|line| {
+            .line_height(line_h)
+            .text_color(color)
+            .children(text.split('\n').enumerate().map(|(i, line)| {
+                let styled = StyledText::new(SharedString::from(line.to_string()));
+                let styled = match tokens.and_then(|t| t.get(i)) {
+                    Some(runs) => styled.with_highlights(markdown::line_highlights(runs, dark)),
+                    None => styled,
+                };
                 div()
-                    .h(line_h)
-                    .whitespace_nowrap()
-                    .child(SharedString::from(line.to_string()))
+                    .id(("preview-line", i))
+                    .test_support()
+                    .w_full()
+                    .min_h(line_h)
+                    .whitespace_normal()
+                    .child(styled.test_text(line.to_string()))
             }))
             .into_any_element()
     }
@@ -1080,7 +1113,10 @@ impl PreviewView {
                 font,
                 tk,
             ),
-            PreviewContent::Text { text, .. } => self.render_text(text, font, tk, cx),
+            PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),
+            PreviewContent::Code { text, tokens, .. } => {
+                self.render_text(text, tokens.as_deref(), true, font, tk, cx)
+            }
         };
         let truncated = content.truncated().map(|t| t.note());
         let fullscreen_text = self.fullscreen && kind.is_some_and(|k| k.is_text());

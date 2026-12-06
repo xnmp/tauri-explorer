@@ -731,11 +731,74 @@ fn long_code_is_cut_at_200_lines_with_a_note(cx: &mut TestAppContext) {
     show_preview(cx, &fx);
     select(cx, &fx, "lo");
     match content(cx, &fx) {
-        PreviewContent::Text { text, .. } => assert_eq!(text.lines().count(), 200),
+        PreviewContent::Code { text, .. } => assert_eq!(text.lines().count(), 200),
         other => panic!("{other:?}"),
     }
     assert!(labelled(cx, &fx, "Showing first 200 of 301 lines"));
     assert!(labelled(cx, &fx, "Rust Source File"));
+}
+
+/// `.preview-code` / `.preview-text`: `white-space: pre-wrap` and
+/// `word-break: break-all`. The parity report found GPUI's code cut at the
+/// pane edge (`-> HashMap`, `the quick b`), unwrapped and unhighlighted,
+/// where the WebView wraps and colours it. Every line stays inside the
+/// document's 16px padding, and the long one takes several lines.
+#[gpui_kit::test]
+fn code_and_text_wrap_inside_the_preview_and_code_is_highlighted(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = format!(
+        "fn tally(words: &[&str]) -> usize {{ {} }}",
+        "the quick brown fox jumps over the lazy dog ".repeat(8)
+    );
+    fs::write(fx.root.join("wide.rs"), format!("// tally\n{long}\n")).unwrap();
+    fs::write(fx.root.join("wider.txt"), format!("{}\n", "x".repeat(600))).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    for (prefix, id, wrapped) in [
+        ("wide", "preview-code", long.clone()),
+        ("wider", "preview-text", "x".repeat(600)),
+    ] {
+        select(cx, &fx, prefix);
+        let doc = bounds(cx, &fx, id);
+        let texts = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible())
+                .map(|t| (t.text().to_string(), t.bounds()))
+                .collect::<Vec<_>>()
+        });
+        let (_, line) = texts
+            .iter()
+            .find(|(t, _)| *t == wrapped)
+            .unwrap_or_else(|| panic!("{prefix}: the long line is drawn"));
+        assert!(
+            line.left() >= doc.left() + px(15.5) && line.right() <= doc.right() - px(15.5),
+            "{prefix}: wrapped inside the 16px padding: {line:?} in {doc:?}"
+        );
+        assert!(
+            line.size.height > px(2. * 12. * 1.6 - 0.5),
+            "{prefix}: the long line wraps onto several lines: {line:?}"
+        );
+    }
+    select(cx, &fx, "wide");
+    match content(cx, &fx) {
+        PreviewContent::Code {
+            language, tokens, ..
+        } => {
+            assert_eq!(language, "rust");
+            let tokens = tokens.expect("highlighted");
+            let kinds: Vec<_> = tokens[1].iter().map(|(_, k)| *k).collect();
+            use explorer_gpui::domain::syntax::TokenKind;
+            assert!(
+                kinds.contains(&TokenKind::Keyword) && kinds.contains(&TokenKind::Title),
+                "`fn tally` is a keyword and a title: {kinds:?}"
+            );
+            assert_eq!(tokens[0][0].1, TokenKind::Comment);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[gpui_kit::test]

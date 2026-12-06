@@ -73,9 +73,19 @@ pub enum PreviewContent {
     Html {
         source: String,
     },
-    /// Plain text or code, monospace.
+    /// Plain text, monospace.
     Text {
         text: String,
+        truncated: Option<Truncated>,
+    },
+    /// Source code in a language the WebView highlights
+    /// (`preview-content.ts`: `kind: "code"`), monospace in the
+    /// highlighter's palette. `tokens` is one entry per line of `text`,
+    /// `None` when syntect has no grammar for `language`.
+    Code {
+        text: String,
+        language: &'static str,
+        tokens: Option<Vec<crate::domain::syntax::LineTokens>>,
         truncated: Option<Truncated>,
     },
 }
@@ -84,9 +94,9 @@ impl PreviewContent {
     pub fn truncated(&self) -> Option<Truncated> {
         match self {
             PreviewContent::Csv { table } => table.truncated(),
-            PreviewContent::Markdown { truncated, .. } | PreviewContent::Text { truncated, .. } => {
-                *truncated
-            }
+            PreviewContent::Markdown { truncated, .. }
+            | PreviewContent::Text { truncated, .. }
+            | PreviewContent::Code { truncated, .. } => *truncated,
             _ => None,
         }
     }
@@ -242,7 +252,7 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
             Err(()) => PreviewContent::Error("Cannot preview image".into()),
         },
         kind if kind.reads_text() => match read_text(&path) {
-            Ok(text) => text_content(kind, text),
+            Ok(text) => text_content(kind, &subject.name, text),
             Err(message) => PreviewContent::Error(message),
         },
         _ => PreviewContent::Unsupported,
@@ -266,7 +276,11 @@ pub fn rendition(path: String, max_edge: u32) -> impl Future<Output = Option<Str
     }
 }
 
-fn text_content(kind: PreviewKind, text: String) -> PreviewContent {
+/// Code is highlighted below this many characters (`preview-content.ts`);
+/// longer text shows plain.
+pub const CODE_HIGHLIGHT_LIMIT: usize = 50_000;
+
+fn text_content(kind: PreviewKind, name: &str, text: String) -> PreviewContent {
     match kind {
         PreviewKind::Html => return PreviewContent::Html { source: text },
         PreviewKind::Csv => {
@@ -285,6 +299,15 @@ fn text_content(kind: PreviewKind, text: String) -> PreviewContent {
         PreviewContent::Markdown {
             properties,
             source,
+            truncated,
+        }
+    } else if let Some(language) = crate::domain::syntax::language_for_file(name)
+        .filter(|_| kind != PreviewKind::Markdown && shown.chars().count() < CODE_HIGHLIGHT_LIMIT)
+    {
+        PreviewContent::Code {
+            tokens: crate::domain::syntax::highlight(&shown, Some(language)),
+            text: shown,
+            language,
             truncated,
         }
     } else {
@@ -593,6 +616,56 @@ mod tests {
         assert_eq!(
             load(&subject(&p("bin.txt"), false)),
             PreviewContent::Error("File contains invalid UTF-8 (likely binary)".into())
+        );
+    }
+
+    /// `preview-content.ts`: a file in a registered language under 50,000
+    /// characters is code, highlighted; anything else stays plain text.
+    #[test]
+    fn code_files_are_highlighted_and_huge_or_unknown_ones_stay_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        fs::write(p("main.rs"), "fn main() {\n    let s = \"x\";\n}").unwrap();
+        fs::write(p("Makefile"), "all:\n\techo hi").unwrap();
+        fs::write(p("notes.txt"), "fn main() {}").unwrap();
+        let wide = format!("{}\n", "x".repeat(400));
+        fs::write(p("huge.rs"), wide.repeat(150)).unwrap();
+        match load(&subject(&p("main.rs"), false)) {
+            PreviewContent::Code {
+                text,
+                language,
+                tokens,
+                ..
+            } => {
+                assert_eq!(language, "rust");
+                let tokens = tokens.expect("rust has a grammar");
+                assert_eq!(tokens.len(), text.split('\n').count(), "a line each");
+                assert!(
+                    tokens[0]
+                        .iter()
+                        .any(|(_, k)| *k == crate::domain::syntax::TokenKind::Keyword),
+                    "`fn` is a keyword: {tokens:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            load(&subject(&p("Makefile"), false)),
+            PreviewContent::Code {
+                language: "makefile",
+                ..
+            }
+        ));
+        assert!(matches!(
+            load(&subject(&p("notes.txt"), false)),
+            PreviewContent::Text { .. }
+        ));
+        assert!(
+            matches!(
+                load(&subject(&p("huge.rs"), false)),
+                PreviewContent::Text { .. }
+            ),
+            "60,000 characters is past the highlighter's limit"
         );
     }
 

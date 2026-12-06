@@ -82,9 +82,9 @@ Manual recovery for a development profile: inspect or remove
 `file-recovery/catalog/<id>.intent`. Parked artifacts remain in the
 `.tauri-explorer-recovery-*` directories beside the moved entries.
 
-Governs: `src-tauri/src/files/replacement.rs`,
-`src-tauri/src/files/publication.rs`, `src-tauri/src/files/file_ops.rs`,
-`src-tauri/src/file_history/`, `src-tauri/src/file_mutation.rs`,
+Governs: `src-tauri/crates/explorer-platform/src/files/replacement.rs`,
+`src-tauri/crates/explorer-platform/src/files/publication.rs`, `src-tauri/crates/explorer-platform/src/files/file_ops.rs`,
+`src-tauri/src/file_history/`, `src-tauri/crates/explorer-platform/src/file_history/`, `src-tauri/src/file_mutation.rs`,
 `src/lib/state/window-session.ts`.
 
 ## Problem

@@ -4,12 +4,26 @@
 //! `crate::files::<name>` path; shells call these directly.
 
 pub mod admission;
+// Unix copy engine; only Linux production paths call it until a macOS adapter
+// is connected (#772), so macOS keeps its dead-code allowance here (#870).
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+pub mod anchored_copy;
+pub mod archive_plan;
 pub mod batch;
+// Case-only renames through the production rename and move paths (#798).
+#[cfg(test)]
+#[path = "../../test_support/case_only_rename.rs"]
+mod case_only_rename_tests;
 #[cfg(unix)]
 pub mod contained_removal;
+pub mod copy_session;
 pub mod drives;
+pub mod entry_execution;
+pub mod entry_plan;
 pub mod entry_version;
 pub mod external_apps;
+pub mod file_ops;
 pub mod image_resolution;
 // The Unix file-identity and handle-relative directory modules compile and
 // run their unit tests on macOS, but only Linux production paths call some of
@@ -20,6 +34,7 @@ pub mod image_resolution;
 pub mod file_identity;
 #[cfg(target_os = "linux")]
 pub mod freedesktop_trash;
+pub mod image_crop;
 #[cfg(target_os = "linux")]
 pub mod linux_gvfs_watch;
 #[cfg(target_os = "linux")]
@@ -31,6 +46,9 @@ pub mod linux_volumes;
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 #[path = "../../test_support/mount_namespace.rs"]
 pub mod mount_namespace;
+pub mod move_execution;
+pub mod move_plan;
+pub mod move_session;
 pub mod mutation;
 #[cfg(any(unix, windows, test))]
 // Recovery-only operations are currently exercised by tests on these platforms;
@@ -44,8 +62,10 @@ pub mod permanent_delete;
 // permanent deletion through the same observation and budget.
 #[cfg(unix)]
 pub mod prepared_selection;
+pub mod publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub mod recovery;
+pub mod replacement;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;
 pub mod trash;
@@ -68,6 +88,7 @@ pub mod windows_paths;
 #[cfg(target_os = "windows")]
 pub mod windows_restore;
 pub mod worker;
+pub use worker::{run_blocking_context, Completion as WorkerCompletion};
 
 /// Native path prefixes distinguish remote shares from extended local paths.
 /// On Unix, even a double leading slash has no Windows prefix.

@@ -16,6 +16,13 @@ if [ "${RUST_SUITE:?}" = default ]; then
   cargo clippy --manifest-path "$manifest" -p explorer-platform --all-targets -- -D warnings
 fi
 cargo clippy --manifest-path "$manifest" --all-targets --features "${RUST_CLIPPY_FEATURES:?}" -- -D warnings
+if [ "$RUST_SUITE" != default ]; then
+  # The root package's --all-targets lints only the platform's lib. Its
+  # feature-gated tests (durable copy/move sessions, the recovery seed) moved
+  # there with the recovery runtime (#2043); lint them with the features they
+  # need. The platform defines no `avif`, so name its features explicitly.
+  cargo clippy --manifest-path "$manifest" -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings
+fi
 case "$RUST_SELECTION" in
   ALL)
     # The root package alone would skip explorer-platform's tests (#2024).

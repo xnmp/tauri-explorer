@@ -2,7 +2,7 @@
 
 Status: Proposed — implementation in progress; native acceptance and transaction boundaries remain open.
 
-Governs: `src-tauri/src/file_history/`, `src-tauri/src/files/mutation.rs`,
+Governs: `src-tauri/src/file_history/`, `src-tauri/crates/explorer-platform/src/file_history/`, `src-tauri/src/files/mutation.rs`,
 `src/lib/domain/file-history.ts`, `src/lib/api/file-history.ts`,
 `src/lib/api/native-resource-session.ts`, `src/lib/api/file-mutations.ts`,
 `src-tauri/src/file_mutation.rs`, `src/lib/state/undo.svelte.ts`.

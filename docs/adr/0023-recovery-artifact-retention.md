@@ -4,10 +4,10 @@ Status: Proposed — Linux only; Windows/macOS adapters and native acceptance
 outstanding.
 
 Governs: `src-tauri/src/files/recovery/retention.rs`,
-`src-tauri/src/files/recovery/retirement.rs` (amended by
+`src-tauri/crates/explorer-platform/src/files/recovery/retirement.rs` (amended by
 [ADR 0026](0026-durable-recovery-checkpoint-engine.md)),
-`src-tauri/src/files/recovery/replacement_retire.rs`,
-`src-tauri/src/files/recovery/coordinator/retirement.rs`,
+`src-tauri/crates/explorer-platform/src/files/recovery/replacement_retire.rs`,
+`src-tauri/crates/explorer-platform/src/files/recovery/coordinator/retirement.rs`,
 `src-tauri/src/files/recovery/commands.rs`,
 `src/lib/domain/file-recovery.ts`, `src/lib/state/file-recovery.svelte.ts`.
 

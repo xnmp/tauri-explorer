@@ -1,7 +1,6 @@
 //! Durable history shared by ordinary and portal processes.
 use crate::error::AppError;
-mod model;
-mod store;
+use explorer_platform::shared_history::{model, store};
 use model::{Mutation, Seed, Snapshot};
 async fn access(seed: Option<Seed>, operation: Option<Mutation>) -> Result<Snapshot, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -23,7 +22,3 @@ pub async fn shared_history_read(seed: Seed) -> Result<Snapshot, AppError> {
 pub async fn shared_history_mutate(operation: Mutation) -> Result<(), AppError> {
     access(None, Some(operation)).await.map(|_| ())
 }
-
-#[cfg(test)]
-#[path = "../../test_support/shared_history.rs"]
-mod tests;

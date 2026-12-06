@@ -7,7 +7,7 @@ execution and reservation policy into the native application. Its acceptance
 is still pending; this record describes the preceding verified checkpoint.
 
 Governs: `src-tauri/src/files/trash.rs`, `src/lib/domain/file-batch-outcome.ts`,
-`src-tauri/src/file_history/execution.rs`, `src/lib/state/pane-mutations.ts`,
+`src-tauri/crates/explorer-platform/src/file_history/execution.rs`, `src/lib/state/pane-mutations.ts`,
 `src/lib/state/undo.svelte.ts`, `src/lib/api/files.ts`.
 
 ## Context

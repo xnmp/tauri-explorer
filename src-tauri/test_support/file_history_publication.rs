@@ -224,7 +224,6 @@ fn mixed_copy_session_history_fixture() {
     )
     .unwrap();
     let work = copy_session::NativeWork {
-        app: None,
         job_id: 41,
         runtime,
     };

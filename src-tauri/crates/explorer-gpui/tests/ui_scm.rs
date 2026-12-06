@@ -211,14 +211,17 @@ fn filter(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 fn painted_rows(cx: &mut TestAppContext, fx: &Fixture) -> usize {
     cx.update_window(fx.handle, |_, w, cx| {
         w.render_frame(cx);
+        // Rows with painted text (a name and a status letter each).
         gpui_kit::base::test_support::texts(w)
             .into_iter()
-            .filter(|t| {
-                t.path()
-                    .iter()
-                    .any(|id| matches!(id, ElementId::Name(n) if n.starts_with("scm-row-")))
+            .filter_map(|t| {
+                t.path().iter().find_map(|id| match id {
+                    ElementId::Name(n) if n.starts_with("scm-row-") => Some(n.to_string()),
+                    _ => None,
+                })
             })
-            .count()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
     })
     .unwrap()
 }
@@ -421,4 +424,137 @@ fn closing_the_panel_closes_its_diff(cx: &mut TestAppContext) {
     keys(cx, &fx, "alt-m g");
     assert!(!exists(cx, &fx, "scm-panel"));
     assert_eq!(preview_diff(cx, &fx).0, None, "no diff outlives its panel");
+}
+
+fn bounds_of(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Option<Bounds<gpui_kit::Pixels>> {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn hover(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>) {
+    use gpui_kit::InputEvent as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// The parity report's SCM findings, as `ScmCommitPanel.svelte` and
+/// `ScmSection.svelte` draw them: a full-width Commit button under Amend,
+/// the filter as a filled field with its icon, status letters in the
+/// status colour mixed with the text (not the file list's chip colours),
+/// row buttons only while the row is hovered, and the Tree toggle grouping
+/// rows under collapsible folders.
+#[gpui_kit::test]
+fn the_scm_panel_draws_and_groups_like_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let panel_box = bounds_of(cx, &fx, "scm-panel").expect("panel");
+    let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
+    let amend = bounds_of(cx, &fx, "scm-amend").expect("amend");
+    assert!(
+        (commit.size.width - (panel_box.size.width - px(17.))).abs() < px(1.5),
+        "Commit spans the panel inside its 8px padding: {commit:?} in {panel_box:?}"
+    );
+    assert!(
+        commit.top() >= amend.bottom(),
+        "under Amend: {commit:?} / {amend:?}"
+    );
+    assert!((commit.size.height - px(26.)).abs() < px(0.5));
+    let filter = bounds_of(cx, &fx, "scm-filter").expect("filter");
+    assert!((filter.size.height - px(26.)).abs() < px(0.5), "{filter:?}");
+    // The status letter sits at the row's right end; its colour is
+    // `scm_letter_color` (domain test), not the file list's chip colour.
+    let row = bounds_of(cx, &fx, "scm-row-changes-README.md").expect("row");
+    let letter = bounds_of(cx, &fx, "scm-letter-changes-README.md").expect("M letter");
+    assert!(
+        (letter.size.width - px(14.)).abs() < px(0.5) && row.right() - letter.right() < px(9.),
+        "a 14px letter at the row's end: {letter:?} in {row:?}"
+    );
+    // Row buttons: invisible at rest, shown under the pointer (their
+    // fade-in backdrop paints only while the row is hovered).
+    let actions = bounds_of(cx, &fx, "scm-actions-changes-README.md").expect("actions");
+    let probe = gpui_kit::point(
+        f32::from(actions.right()) - 2.,
+        f32::from(actions.center().y),
+    );
+    let gradient_at = |cx: &mut TestAppContext| {
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .filter_map(|q| common::paint::paint_at(q, scale, probe))
+            .any(|p| p == common::paint::Paint::Gradient)
+    };
+    hover(
+        cx,
+        &fx,
+        gpui_kit::point(panel_box.right() + px(200.), panel_box.top() + px(200.)),
+    );
+    assert!(!gradient_at(cx), "no buttons at rest");
+    hover(cx, &fx, row.center());
+    assert!(gradient_at(cx), "the buttons show while the row is hovered");
+    // Tree view: src/App.tsx (staged) sits under a "src" folder, indented.
+    assert!(!exists(cx, &fx, "scm-folder-staged-src"));
+    click(cx, &fx, "scm-view-toggle");
+    assert!(fx
+        .ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.scm_tree_view));
+    assert_eq!(texts_in(cx, &fx, "scm-view-toggle"), ["Tree"]);
+    let folder = bounds_of(cx, &fx, "scm-folder-staged-src").expect("src folder");
+    let file = bounds_of(cx, &fx, "scm-row-staged-src/App.tsx").expect("App.tsx row");
+    assert!(
+        file.top() >= folder.bottom() - px(0.5),
+        "the file follows its folder"
+    );
+    assert!(
+        texts_in(cx, &fx, "scm-row-staged-src/App.tsx").contains(&"App.tsx".to_string()),
+        "the tree row names the file alone"
+    );
+    // Layout invariants over the panel, flat and tree: rows and headers
+    // inside it and apart, letters and buttons inside their rows.
+    use common::layout::{self, Axis, Rect, Role};
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            layout::collect(
+                w,
+                "scm",
+                &["scm-panel"],
+                Rect::of(panel_box),
+                Axis::Y,
+                |id| {
+                    if ["scm-row-", "scm-folder-", "scm-section-"]
+                        .iter()
+                        .any(|p| id.starts_with(p))
+                    {
+                        Some(Role::Item)
+                    } else if id.starts_with("scm-letter-") || id.starts_with("scm-actions-") {
+                        Some(Role::Part)
+                    } else {
+                        None
+                    }
+                },
+            )
+        })
+        .unwrap();
+    assert!(surface.nodes.len() > 10, "{}", surface.nodes.len());
+    layout::assert_clean(&surface, "scm tree view");
+    click(cx, &fx, "scm-folder-staged-src");
+    assert!(!exists(cx, &fx, "scm-row-staged-src/App.tsx"), "collapsed");
+    click(cx, &fx, "scm-folder-staged-src");
+    assert!(
+        exists(cx, &fx, "scm-row-staged-src/App.tsx"),
+        "expanded again"
+    );
+    click(cx, &fx, "scm-view-toggle");
+    assert_eq!(texts_in(cx, &fx, "scm-view-toggle"), ["List"]);
+    assert!(!exists(cx, &fx, "scm-folder-staged-src"));
 }

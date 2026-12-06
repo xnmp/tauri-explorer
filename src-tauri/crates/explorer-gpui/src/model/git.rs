@@ -246,6 +246,9 @@ pub struct ScmState {
     snapshot: Option<ScmSnapshot>,
     tickets: Tickets,
     collapsed: Vec<Section>,
+    /// Tree view: collapsed folders, per repository root, so switching
+    /// repositories never mixes them.
+    collapsed_folders: std::collections::HashMap<String, std::collections::HashSet<String>>,
     /// Commit mode: amend the previous commit.
     pub amend: bool,
     /// The last commit refusal or failure, shown under the message box.
@@ -341,6 +344,29 @@ impl ScmState {
         } else {
             self.collapsed.push(section);
         }
+    }
+
+    /// The tree view's collapsed folders in this repository.
+    pub fn collapsed_folders(&self) -> std::collections::HashSet<String> {
+        self.collapsed_folders
+            .get(self.repo_root().unwrap_or_default())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Collapses or expands tree folder `dir` (repo-relative). While a
+    /// filter is active every folder shows open, so a toggle would change
+    /// nothing visible and is refused.
+    pub fn toggle_folder(&mut self, dir: &str) -> bool {
+        if crate::domain::git::scm_filter_active(&self.filter) {
+            return false;
+        }
+        let root = self.repo_root().unwrap_or_default().to_string();
+        let set = self.collapsed_folders.entry(root).or_default();
+        if !set.remove(dir) {
+            set.insert(dir.to_string());
+        }
+        true
     }
 }
 

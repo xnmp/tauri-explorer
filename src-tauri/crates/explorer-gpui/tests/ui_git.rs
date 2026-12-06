@@ -385,13 +385,21 @@ fn open_scm(cx: &mut TestAppContext, fx: &Fixture) {
 fn scm_panel_lists_changes_by_section_with_the_branch(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_scm(cx, &fx);
-    assert_eq!(texts_in(cx, &fx, "scm-branch"), ["main"]);
+    // The branch, then the Tree/List view toggle at the line's end.
+    assert_eq!(texts_in(cx, &fx, "scm-branch"), ["main", "List"]);
     assert!(exists(cx, &fx, &scm_row("changes", "tracked.txt")));
     assert!(exists(cx, &fx, &scm_row("changes", "sub/inner.txt")));
     assert!(exists(cx, &fx, &scm_row("untracked", "new.txt")));
     assert!(!exists(cx, &fx, &scm_row("changes", "clean.txt")));
-    assert_eq!(texts_in(cx, &fx, &scm_row("changes", "tracked.txt")), ["M"]);
-    assert_eq!(texts_in(cx, &fx, &scm_row("untracked", "new.txt")), ["U"]);
+    // The name, then the status letter.
+    assert_eq!(
+        texts_in(cx, &fx, &scm_row("changes", "tracked.txt")),
+        ["tracked.txt", "M"]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &scm_row("untracked", "new.txt")),
+        ["new.txt", "U"]
+    );
     // Toggling again closes it.
     keys(cx, &fx, "alt-m g");
     assert!(!exists(cx, &fx, "scm-panel"));
@@ -420,7 +428,10 @@ fn staging_moves_rows_between_sections_and_changes_the_index(cx: &mut TestAppCon
     // An untracked file stages as an addition.
     click(cx, &fx, "scm-stage-untracked-new.txt");
     assert_eq!(staged(&fx.root), "new.txt\ntracked.txt\n");
-    assert_eq!(texts_in(cx, &fx, &scm_row("staged", "new.txt")), ["A"]);
+    assert_eq!(
+        texts_in(cx, &fx, &scm_row("staged", "new.txt")),
+        ["new.txt", "A"]
+    );
     // Unstaging returns it to Untracked.
     click(cx, &fx, "scm-unstage-staged-new.txt");
     assert_eq!(staged(&fx.root), "tracked.txt\n");
@@ -620,7 +631,10 @@ fn a_merge_conflict_shows_the_banner_and_blocks_the_commit(cx: &mut TestAppConte
     let fx = open(cx, dir, root.clone(), true);
     assert_eq!(chip(cx, &fx, &root, "clean.txt").as_deref(), Some("!"));
     open_scm(cx, &fx);
-    assert_eq!(texts_in(cx, &fx, &scm_row("merge", "clean.txt")), ["!"]);
+    assert_eq!(
+        texts_in(cx, &fx, &scm_row("merge", "clean.txt")),
+        ["clean.txt", "!"]
+    );
     assert!(exists(cx, &fx, "scm-op-banner"));
     type_message(cx, &fx, "finish merge");
     press(cx, &fx, "enter");

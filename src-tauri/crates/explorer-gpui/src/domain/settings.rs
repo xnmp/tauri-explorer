@@ -94,6 +94,8 @@ pub struct Settings {
     pub preview_font_size: f32,
     /// Git status chips and tinted names in the file list (default off).
     pub show_git_status: bool,
+    /// The SCM panel groups its rows by folder (`scmTreeView`, #283).
+    pub scm_tree_view: bool,
     /// A tab inside a repository reads "repo › folder" with the branch
     /// glyph (default on, #471).
     pub tab_title_git_root: bool,
@@ -156,6 +158,7 @@ impl Default for Settings {
             preview_pane_height: 0.0,
             preview_font_size: 12.0,
             show_git_status: false,
+            scm_tree_view: false,
             tab_title_git_root: true,
             column_visibility: ColumnVisibility::default(),
             miller_layers: 0,

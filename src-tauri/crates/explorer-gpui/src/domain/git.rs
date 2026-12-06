@@ -337,6 +337,214 @@ pub fn show_scm_filter(pending_before: usize, query: &str) -> bool {
     pending_before > 0 || scm_filter_active(query)
 }
 
+/// `statusClass` and its colours (`ScmSection.svelte`): the SCM panel's
+/// status letter is the status colour mixed 75/25 with the primary text,
+/// so it reads on dark and light alike; untracked reads as an addition and
+/// ignored is tertiary text. The file list's chips keep the `--git-*`
+/// colours instead.
+pub fn scm_letter_color(
+    status: GitStatusCode,
+    t: &crate::domain::theme::ThemeTokens,
+) -> crate::domain::theme::Rgba {
+    let base = match status {
+        GitStatusCode::Modified | GitStatusCode::TypeChange => t.caution,
+        GitStatusCode::Added | GitStatusCode::Untracked => t.success,
+        GitStatusCode::Deleted | GitStatusCode::Conflicted => t.critical,
+        GitStatusCode::Renamed | GitStatusCode::Copied => t.accent,
+        GitStatusCode::Ignored => return t.text_tertiary,
+    };
+    base.mix(t.text_primary, 75.0)
+}
+
+/// One line of the SCM panel's tree view (`buildTree` + `treeNode`): a
+/// folder or a file, at its depth.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScmTreeRow {
+    Folder {
+        depth: usize,
+        name: String,
+        /// Repo-relative directory: its collapse key.
+        dir: String,
+        /// Every file under it, for the folder's actions.
+        paths: Vec<String>,
+        expanded: bool,
+    },
+    File {
+        depth: usize,
+        entry: GitFileEntry,
+    },
+}
+
+#[derive(Default)]
+struct TreeNode {
+    name: String,
+    dir: String,
+    children: Vec<TreeNode>,
+    files: Vec<GitFileEntry>,
+}
+
+impl TreeNode {
+    fn paths(&self, out: &mut Vec<String>) {
+        out.extend(self.files.iter().map(|f| f.path.clone()));
+        for c in &self.children {
+            c.paths(out);
+        }
+    }
+
+    fn flatten(
+        &self,
+        depth: usize,
+        collapsed: &std::collections::HashSet<String>,
+        filter_active: bool,
+        out: &mut Vec<ScmTreeRow>,
+    ) {
+        for child in &self.children {
+            // While filtering every folder shows expanded, so no match
+            // hides inside a collapsed one.
+            let expanded = filter_active || !collapsed.contains(&child.dir);
+            let mut paths = Vec::new();
+            child.paths(&mut paths);
+            out.push(ScmTreeRow::Folder {
+                depth,
+                name: child.name.clone(),
+                dir: child.dir.clone(),
+                paths,
+                expanded,
+            });
+            if expanded {
+                child.flatten(depth + 1, collapsed, filter_active, out);
+            }
+        }
+        out.extend(self.files.iter().map(|f| ScmTreeRow::File {
+            depth,
+            entry: f.clone(),
+        }));
+    }
+}
+
+/// A section's rows grouped by folder, folders before files at each level
+/// and both in the rows' order; `collapsed` folders hide what is in them.
+pub fn scm_tree_rows(
+    rows: &[GitFileEntry],
+    collapsed: &std::collections::HashSet<String>,
+    filter_active: bool,
+) -> Vec<ScmTreeRow> {
+    let mut root = TreeNode::default();
+    for row in rows {
+        let parts: Vec<&str> = row.path.split('/').filter(|p| !p.is_empty()).collect();
+        let mut cursor = &mut root;
+        for segment in parts.iter().take(parts.len().saturating_sub(1)) {
+            let ix = match cursor.children.iter().position(|c| c.name == *segment) {
+                Some(ix) => ix,
+                None => {
+                    let dir = if cursor.dir.is_empty() {
+                        segment.to_string()
+                    } else {
+                        format!("{}/{segment}", cursor.dir)
+                    };
+                    cursor.children.push(TreeNode {
+                        name: segment.to_string(),
+                        dir,
+                        ..TreeNode::default()
+                    });
+                    cursor.children.len() - 1
+                }
+            };
+            cursor = &mut cursor.children[ix];
+        }
+        cursor.files.push(row.clone());
+    }
+    let mut out = Vec::new();
+    root.flatten(0, collapsed, filter_active, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod scm_tree_tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::domain::theme::{Rgba, DARK};
+
+    fn entry(path: &str) -> GitFileEntry {
+        GitFileEntry {
+            path: path.into(),
+            old_path: None,
+            status: GitStatusCode::Modified,
+        }
+    }
+
+    fn shape(rows: &[ScmTreeRow]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                ScmTreeRow::Folder {
+                    depth,
+                    name,
+                    expanded,
+                    ..
+                } => format!("{depth}:{name}/{}", if *expanded { "" } else { "+" }),
+                ScmTreeRow::File { depth, entry } => format!("{depth}:{}", entry.path),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rows_group_by_folder_folders_first_and_collapse() {
+        let rows = [
+            entry("README.md"),
+            entry("src/util.rs"),
+            entry("src/ui/view.rs"),
+            entry("docs/a.md"),
+        ];
+        let tree = scm_tree_rows(&rows, &HashSet::new(), false);
+        assert_eq!(
+            shape(&tree),
+            [
+                "0:src/",
+                "1:ui/",
+                "2:src/ui/view.rs",
+                "1:src/util.rs",
+                "0:docs/",
+                "1:docs/a.md",
+                "0:README.md"
+            ]
+        );
+        match &tree[0] {
+            ScmTreeRow::Folder { dir, paths, .. } => {
+                assert_eq!(dir, "src");
+                assert_eq!(paths, &["src/util.rs", "src/ui/view.rs"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        let collapsed = HashSet::from(["src".to_string()]);
+        assert_eq!(
+            shape(&scm_tree_rows(&rows, &collapsed, false)),
+            ["0:src/+", "0:docs/", "1:docs/a.md", "0:README.md"]
+        );
+        // A filter shows every folder open.
+        assert_eq!(scm_tree_rows(&rows, &collapsed, true).len(), 7);
+        assert!(scm_tree_rows(&[], &HashSet::new(), false).is_empty());
+    }
+
+    #[test]
+    fn status_letters_mix_the_status_colour_with_the_text() {
+        let t = DARK;
+        let m = scm_letter_color(GitStatusCode::Modified, &t);
+        assert_eq!(m, t.caution.mix(t.text_primary, 75.0));
+        assert_eq!(
+            scm_letter_color(GitStatusCode::Untracked, &t),
+            scm_letter_color(GitStatusCode::Added, &t),
+            "untracked reads as an addition"
+        );
+        assert_eq!(
+            scm_letter_color(GitStatusCode::Ignored, &t),
+            t.text_tertiary
+        );
+        assert_ne!(m, t.git.modified, "not the file list's chip colour");
+        let _: Rgba = m;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

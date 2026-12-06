@@ -18,8 +18,21 @@
 - **`native_unreadable_ai_storage_keeps_legacy_backends_and_retries`: stale test.** The test expected `backend::ensure(LEGACY)` to fail once an interrupted package change appeared. LEGACY was already running at that point. Since #1103, `ensure` returns an active broker without startup admission, so its controls stay usable while an idle fence is held. The degraded-mode gate therefore holds only starts. The test now checks the gate on a legacy package that has not started (`fixture.cold-legacy`), and checks that the running one keeps serving. A mid-session journal cannot appear for a running broker in production: this process writes one only after draining that package.
 - **`native_consumer_kill_while_provider_runs_settles_each_gate_order_once` (flaky): a race between two settlers (product).** With `CancelBeforeSuccess`, the provider's confirmed cancel lets two actors settle the job. One is the restarted consumer's own report (`Cancelled`). The other is the automatic sweep, through `reconcile_terminal_job`. The sweep presented every terminal operation with no output as `Discarded` ("ended without a recoverable output"), so the outcome depended on which settler ran first. `settle_dismissed_job_in` now presents a provider-confirmed cancellation as `Cancelled` on every host path, so both orders agree. It keeps the `stopped` observation fence, and the unit test `host_settlement_presents_a_confirmed_cancellation_as_cancelled` covers it.
 
+## End-to-end spec (`e2e-tauri/specs/shared-ai-services.spec.ts`)
+
+Once the fixtures passed, the workflow's real-app steps failed on drift from TraceExplorer at `plugin_revision` 6d9f9cc (Trace 0.4.6, Image Generation 0.1.1). The spec had been written against Trace 0.2.x/0.3.0. All of these were test updates:
+- **Stylesheet count.** The spec counted every loaded stylesheet whose href contains "plugin", so the host's own `plugin-dialog.*.css` chunk counted too. It now counts each package's sheet by package id.
+- **Configure button.** TraceExplorer #82 renamed the form's "Configure connections" button to "Configure". The spec finds it by its aria-label, "Configure image connections".
+- **Connection select.** The native `<select>` became a select-only combobox, which carries its value in `data-value`.
+- **Focus return.** Trace disables Configure while it reloads connections after the child closes, so focus cannot land on that button. It lands in the caller's dialog instead, and the spec asserts that. Returning focus to the opener would be a TraceExplorer change.
+
 ## Reproducing locally
 
-The fixtures need no TraceExplorer build: they script their own Python payloads. Run each one by exact name, in a fresh private XDG root under `/tmp/te-lifecycle-native.*` (or `te-service-native.*`), with `env -u DISPLAY -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- cargo test -p explorer-platform --lib <path> -- --ignored --exact`. The runner in the workflow shows the exact setup. Under zsh, `$var` does not word-split. A loop that passes `"name log"` as one variable runs zero tests and still exits 0.
+The Rust fixtures need no TraceExplorer build: they script their own Python payloads. Run each one by exact name, in a fresh private XDG root under `/tmp/te-lifecycle-native.*` (or `te-service-native.*`), with `env -u DISPLAY -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- cargo test -p explorer-platform --lib <path> -- --ignored --exact`. The runner in the workflow shows the exact setup. Under zsh, `$var` does not word-split. A loop that passes `"name log"` as one variable runs zero tests and still exits 0.
 
 The recovery fixture's 500 ms bound after the ledger is released is sensitive to fsync latency. On a loaded desktop it can fail when the recovery actor's post-release commits are slow. Judge it on CI.
+
+The spec runs locally too, against a private clone of TraceExplorer (never the user's checkout) built as in the workflow:
+1. Build the host binary with `VITE_E2E_HOOKS=1 bun run tauri build --debug --no-bundle --features e2e-hooks`.
+2. Run `env -u DISPLAY -u WAYLAND_DISPLAY TAURI_NATIVE_DRIVER_PORT=<free> TAURI_NATIVE_BACKEND_PORT=<free> bash e2e-tauri/run-shared-ai-services.sh <binary> <trace.teplugin> [<image.teplugin>]`. Everything runs under the script's own Xvfb.
+3. The run rewrites `evidence/shared-ai-native/*.png`. Restore those files with `git checkout -- evidence/` unless you mean to update the evidence.

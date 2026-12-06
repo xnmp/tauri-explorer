@@ -105,7 +105,7 @@ conversions, so this stays enforced.
 ## Test it
 
 ```sh
-cargo test                                   # 465 unit + 317 headless UI tests
+cargo test                                   # 466 unit + 321 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 

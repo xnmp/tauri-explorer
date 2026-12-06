@@ -551,7 +551,7 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
 }
 
 impl Render for KeybindingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let ov = overrides(cx);
         let flagged = conflicted(&ov);
@@ -639,7 +639,7 @@ impl Render for KeybindingsView {
                                 .flex_none()
                                 .items_center()
                                 .gap(tk.px(8.))
-                                .child(search_field(&self.search, None, &tk))
+                                .child(search_field(&self.search, None, &tk, window, cx))
                                 .child(
                                     text_button("kb-reset-all", "Reset All", &tk)
             .test_support()

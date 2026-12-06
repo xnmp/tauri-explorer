@@ -153,14 +153,43 @@ pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
         .child(title.test_text(title))
 }
 
-/// An input in the WebView's control chrome (`.settings-search`,
-/// `.search-input`): the component's own field, sized by its wrapper.
-pub(crate) fn search_field(input: &Entity<InputState>, width: Option<f32>, tk: &Tokens) -> Div {
+/// A filter field in the WebView's control chrome (`.settings-search`):
+/// 5px/10px padding, a 1px `--control-stroke` border that turns accent on
+/// focus, the `--control-fill` ground, 13px text and no focus ring
+/// (`outline: none`). The input draws nothing of its own.
+pub(crate) fn search_field(
+    input: &Entity<InputState>,
+    width: Option<f32>,
+    tk: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |d, w| d.w(tk.px(w)))
         .when(width.is_none(), |d| d.flex_1().min_w(tk.px(120.)))
-        .child(Input::new(input).small())
+        .px(tk.px(10.))
+        .py(tk.px(5.))
+        .rounded(tk.px(8.))
+        .border_1()
+        .border_color(if focused {
+            tk.c(|t| t.accent)
+        } else {
+            tk.c(|t| t.control_stroke.over(t.acrylic.over(t.background)))
+        })
+        .bg(tk.c(|t| t.control_fill.over(t.acrylic.over(t.background))))
+        .child(Styled::h(
+            Input::new(input)
+                .appearance(false)
+                .px(px(0.))
+                .py(px(0.))
+                .text_size(tk.px(13.)),
+            tk.px(SEARCH_LINE),
+        ))
 }
+
+/// A 13px input's `line-height: normal` in Inter (about 1.21).
+const SEARCH_LINE: f32 = 15.75;
 
 pub struct SettingsView {
     focus: FocusHandle,
@@ -513,6 +542,29 @@ pub(crate) fn setting_row(
         )
 }
 
+/// A switch's (fill, stroke, knob): off, the translucent secondary control
+/// fill and stroke as they composite over the dialog card they sit on, with
+/// a `--text-secondary` knob; on, accent with an on-accent knob.
+pub fn toggle_colors(
+    on: bool,
+    t: &crate::domain::theme::ThemeTokens,
+) -> (
+    crate::domain::theme::Rgba,
+    crate::domain::theme::Rgba,
+    crate::domain::theme::Rgba,
+) {
+    if on {
+        (t.accent, t.accent, t.text_on_accent)
+    } else {
+        let card = t.acrylic.over(t.background);
+        (
+            t.control_fill_secondary.over(card),
+            t.control_stroke.over(card),
+            t.text_secondary,
+        )
+    }
+}
+
 /// `SettingToggle.svelte`: a 44×24 switch; off is the secondary control
 /// fill with an 18px secondary-text knob at the left, on is accent with an
 /// on-accent knob at the right.
@@ -534,18 +586,20 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
                 .border_color(tk.c(|t| t.accent))
         })
         .when(!on, |d| {
-            d.bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
-                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+            let (fill, stroke, _) = toggle_colors(false, &tk.t);
+            d.bg(crate::ui::theme::hsla(fill))
+                .border_color(crate::ui::theme::hsla(stroke))
         })
-        .child(div().size(tk.px(18.)).rounded_full().bg(if on {
-            tk.c(|t| t.text_on_accent)
-        } else {
-            tk.c(|t| t.text_secondary)
-        }))
+        .child(
+            div()
+                .size(tk.px(18.))
+                .rounded_full()
+                .bg(crate::ui::theme::hsla(toggle_colors(on, &tk.t).2)),
+        )
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let sections = visible_sections(&self.query);
         let error = AppState::get(cx).settings_error.clone();
@@ -586,7 +640,18 @@ impl Render for SettingsView {
                                 .flex()
                                 .justify_end()
                                 .mx(tk.px(12.))
-                                .child(search_field(&self.search, Some(200.), &tk)),
+                                .child(
+                                    div()
+                                        .id("settings-filter")
+                                        .test_support()
+                                        .child(search_field(
+                                            &self.search,
+                                            Some(200.),
+                                            &tk,
+                                            window,
+                                            cx,
+                                        )),
+                                ),
                         )
                         .child(
                             close_button(
@@ -644,5 +709,25 @@ impl Render for SettingsView {
                         )),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::toggle_colors;
+    use crate::domain::theme::{DARK, LIGHT};
+
+    /// Off, the switch is visible on its dialog card in both themes: its
+    /// stroke and knob differ from the card it sits on.
+    #[test]
+    fn an_off_switch_reads_on_its_card_in_both_themes() {
+        for t in [LIGHT, DARK] {
+            let card = t.acrylic.over(t.background);
+            let (fill, stroke, knob) = toggle_colors(false, &t);
+            assert_eq!(fill.3, 255, "{}: composited, opaque", t.name);
+            assert!(stroke.contrast(card) > 1.05, "{}: a visible outline", t.name);
+            assert!(knob.contrast(fill) > 3.0, "{}: a legible knob", t.name);
+            assert_eq!(toggle_colors(true, &t), (t.accent, t.accent, t.text_on_accent));
+        }
     }
 }

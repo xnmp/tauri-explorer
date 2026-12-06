@@ -1500,7 +1500,10 @@ impl WorkspaceView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_start()
-                            .child(wire::display(&path)),
+                            .child({
+                                let shown = crate::domain::status::rtl_path(&wire::display(&path));
+                                shown.clone().test_text(shown)
+                            }),
                     ),
             )
             .into_any_element()

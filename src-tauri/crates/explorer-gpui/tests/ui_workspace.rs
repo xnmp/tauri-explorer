@@ -2332,3 +2332,69 @@ fn the_navigation_bar_is_40px_with_28px_buttons_and_a_14px_anchor(cx: &mut TestA
     // 14px glyph inside 3px/4px padding.
     assert!(near(anchor.size.width, px(14. + 8.), 0.5), "{anchor:?}");
 }
+
+/// `.search-container`: 16px padding around the 16px input (CSS `normal`
+/// line height, ~19.4px for Inter) and a divider: the palette's row is held
+/// open by its 18px ">" at the body's 1.5 line height (60px), Quick Open's
+/// by the input (~52px).
+#[gpui_kit::test]
+fn picker_input_rows_match_the_webview_heights(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let palette = find_bounds(cx, &fx, "picker-input-row");
+    press(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-p");
+    let quick = find_bounds(cx, &fx, "picker-input-row");
+    assert!(near(palette.size.height, px(60.), 1.0), "palette {palette:?}");
+    assert!(near(quick.size.height, px(52.4), 1.0), "Quick Open {quick:?}");
+}
+
+/// `QuickOpen.svelte`: the selected row's icon turns white on the accent
+/// fill; other rows keep their colours.
+#[gpui_kit::test]
+fn quick_open_whitens_the_selected_rows_icon(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    fs::write(fx.root.join("needle-a.txt"), "").unwrap();
+    fs::write(fx.root.join("needle-b.txt"), "").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| quick_open_labels(cx, fx).len() >= 2);
+    let white = |cx: &mut TestAppContext, i: usize| {
+        with_window(cx, &fx, |w, _| w.try_find(("quick-open-icon-white", i)).is_some())
+    };
+    assert!(white(cx, 0), "the selected row's icon is white");
+    assert!(!white(cx, 1), "the others keep their colours");
+    press(cx, &fx, "down");
+    assert!(white(cx, 1) && !white(cx, 0), "it follows the selection");
+}
+
+/// `StatusBar.svelte`'s path is `direction: rtl; text-align: right`: flush
+/// right inside the 16px inset, with the leading "/" drawn at the end.
+#[gpui_kit::test]
+fn the_status_path_reads_right_to_left(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let want = format!("{}/", s(&fx.root).trim_start_matches('/'));
+    let bar = find_bounds(cx, &fx, "status-bar");
+    let text = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == want.as_str())
+            .map(|t| t.bounds())
+    })
+    .unwrap_or_else(|| panic!("{want} shown"));
+    assert!(near(text.right(), bar.right() - px(16.), 1.0), "flush right: {text:?}");
+}
+
+/// `.settings-search`: 200px wide, 5px/10px padding around a 13px input
+/// at CSS `normal` line height, inside a 1px border (about 27.75px), not
+/// gpui-component's taller ringed field.
+#[gpui_kit::test]
+fn the_settings_filter_field_has_the_webview_box(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    let field = find_bounds(cx, &fx, "settings-filter");
+    assert!(near(field.size.width, px(200.), 0.5), "{field:?}");
+    assert!(near(field.size.height, px(27.75), 0.5), "{field:?}");
+}

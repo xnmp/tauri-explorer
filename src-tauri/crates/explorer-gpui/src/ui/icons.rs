@@ -41,6 +41,12 @@ pub enum Artwork {
         /// A special-folder badge kind and its ink (`#rrggbb`).
         badge: Option<(SpecialFolderKind, String)>,
     },
+    /// Another artwork as a one-colour silhouette (`filter: brightness(0)
+    /// invert(1)` makes a Quick Open icon white on its accent row).
+    Mono {
+        inner: Box<Artwork>,
+        color: String,
+    },
 }
 
 impl Artwork {
@@ -92,6 +98,7 @@ impl Artwork {
                 knockout,
                 badge,
             } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}:{badge:?}"),
+            Artwork::Mono { inner, color } => format!("mono:{color}:{}", inner.key()),
         }
     }
 
@@ -119,8 +126,52 @@ impl Artwork {
                     badge.as_deref(),
                 ))
             }
+            Artwork::Mono { inner, color } => inner.svg().map(|svg| silhouette(&svg, color)),
         }
     }
+}
+
+/// Every colour in `svg` (`#rgb` / `#rrggbb` and `white` / `black`) replaced
+/// by `color`; `none` and opacities are kept, so shapes keep their outline.
+pub fn silhouette(svg: &str, color: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find('#') {
+        out.push_str(&rest[..i]);
+        let hex = rest[i + 1..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .count();
+        if hex == 3 || hex == 6 {
+            out.push_str(color);
+            rest = &rest[i + 1 + hex..];
+        } else {
+            out.push('#');
+            rest = &rest[i + 1..];
+        }
+    }
+    out.push_str(rest);
+    out.replace("\"white\"", &format!("\"{color}\""))
+        .replace("\"black\"", &format!("\"{color}\""))
+}
+
+/// An entry's icon as a one-colour silhouette in `color`.
+pub fn entry_silhouette(
+    tokens: &Tokens,
+    name: &str,
+    is_dir: bool,
+    color: Rgba,
+    size: f32,
+) -> impl IntoElement {
+    let logical = (size * tokens.scale).round();
+    let inner = Artwork::for_entry(tokens, name, is_dir, false, false, size);
+    artwork_image(
+        Artwork::Mono {
+            inner: Box::new(inner),
+            color: rgb_hex(color),
+        },
+        logical,
+    )
 }
 
 /// A glyph in `color`.
@@ -284,6 +335,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "anchor-root" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3.5C3 2.67 3.67 2 4.5 2H7L8.5 3.5H12.5C13.33 3.5 14 4.17 14 5V12C14 12.83 13.33 13.5 12.5 13.5H4.5C3.67 13.5 3 12.83 3 12V3.5Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>"#
         }
+        // `MillerColumns.svelte`'s `.col-chevron` (a 7-unit box).
+        "miller-chevron" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" fill="none"><path d="M2 1L5 3.5L2 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
         "win-minimize" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M0 5H10" stroke="currentColor" stroke-width="1"/></svg>"#
         }
@@ -355,7 +410,16 @@ pub fn artwork_image(art: Artwork, logical: f32) -> impl IntoElement {
 
 #[cfg(test)]
 mod glyph_tests {
-    use super::glyph_svg;
+    use super::{glyph_svg, silhouette};
+
+    #[test]
+    fn a_silhouette_recolours_every_colour_and_keeps_none() {
+        let svg = r##"<path fill="#14773f" stroke="#FFF"/><path fill="none" stroke="white"/><g id="#a"/>"##;
+        assert_eq!(
+            silhouette(svg, "#ffffff"),
+            r##"<path fill="#ffffff" stroke="#ffffff"/><path fill="none" stroke="#ffffff"/><g id="#a"/>"##
+        );
+    }
 
     /// Every glyph the WebView-parity surfaces draw parses: a broken SVG
     /// would rasterise to nothing, silently.
@@ -368,7 +432,7 @@ mod glyph_tests {
             "menu-paste", "menu-new-folder", "menu-new-file", "menu-terminal", "menu-details",
             "menu-list", "menu-tiles", "menu-eye", "toast-cut", "toast-copy", "toast-error",
             "toast-done", "nav-back", "nav-forward", "nav-up", "nav-refresh", "anchor-home",
-            "anchor-root", "check", "win-minimize", "win-maximize", "win-restore", "win-close",
+            "anchor-root", "miller-chevron", "check", "win-minimize", "win-maximize", "win-restore", "win-close",
         ];
         for name in names {
             let svg = glyph_svg(name).unwrap_or_else(|| panic!("{name} is a glyph"));

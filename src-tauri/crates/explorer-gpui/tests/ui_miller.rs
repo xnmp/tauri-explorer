@@ -481,3 +481,20 @@ fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext)
     assert_eq!(wide.size.width, px(600.), "capped at the maximum");
     assert_eq!(stored(cx), 600.);
 }
+
+/// `.col-chevron`: each entry ends in the WebView's 7px chevron, centred
+/// in its row at the row's right padding.
+#[gpui_kit::test]
+fn miller_entries_end_in_the_7px_chevron(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    for name in ["a/b", "a/Beta"] {
+        let path = fx.root.join(name);
+        let row = find(cx, &fx, entry_id(&path)).expect("entry");
+        let chevron = find(cx, &fx, id(format!("miller-chevron-{}", s(&path))))
+            .unwrap_or_else(|| panic!("{name} chevron"));
+        assert_eq!(chevron.size, gpui_kit::size(px(7.), px(7.)), "{chevron:?}");
+        assert!(near(chevron.center().y, row.center().y, 0.5), "centred: {chevron:?}");
+        assert!(near(chevron.right(), row.right() - px(9.), 0.5), "8px padding + border: {chevron:?} in {row:?}");
+    }
+}

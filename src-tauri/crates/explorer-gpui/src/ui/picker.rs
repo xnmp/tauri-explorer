@@ -514,9 +514,24 @@ impl Picker {
                         .border_color(tk.c(|t| t.folder))
                         .pl(tk.px(10.))
                 })
-                .child(icons::entry_icon(
-                    tk, &hit.name, hit.is_dir, false, false, 16.,
-                ))
+                // A selected row's icon turns white (`filter: brightness(0)
+                // invert(1)`), whatever the theme.
+                .child(if selected {
+                    div()
+                        .id(("quick-open-icon-white", ix))
+                        .test_support()
+                        .child(icons::entry_silhouette(
+                            tk,
+                            &hit.name,
+                            hit.is_dir,
+                            crate::domain::theme::Rgba::hex(0xffffff),
+                            16.,
+                        ))
+                        .into_any_element()
+                } else {
+                    icons::entry_icon(tk, &hit.name, hit.is_dir, false, false, 16.)
+                        .into_any_element()
+                })
                 .child(
                     div()
                         .flex_1()
@@ -566,6 +581,8 @@ pub const PALETTE_ROW: f32 = 41.0;
 pub const QUICK_OPEN_ROW: f32 = 60.0;
 /// `.command-list` / `.results-list` cap.
 pub const LIST_MAX: f32 = 400.0;
+/// A 16px input's `line-height: normal` in Inter (about 1.21).
+const INPUT_LINE: f32 = 19.4;
 /// `.commands-list { padding: 8px }`.
 const LIST_PADDING: f32 = 8.0;
 
@@ -756,6 +773,8 @@ impl Render for Picker {
                     // magnifier, then a borderless 16px field.
                     .child(
                         div()
+                            .id("picker-input-row")
+                            .test_support()
                             .flex()
                             .items_center()
                             .gap(tk.px(if commands { 8. } else { 12. }))
@@ -778,12 +797,19 @@ impl Render for Picker {
                             })
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&self.input)
-                                        .appearance(false)
-                                        .cleanable(false)
-                                        .px(px(0.))
-                                        .py(px(0.))
-                                        .text_size(tk.px(16.)),
+                                    // A 16px `<input>` at CSS `normal` line
+                                    // height, not gpui-component's 32px box.
+                                    // (`Input::h` sizes only multi-line
+                                    // inputs; the style refinement wins.)
+                                    Styled::h(
+                                        Input::new(&self.input)
+                                            .appearance(false)
+                                            .cleanable(false)
+                                            .px(px(0.))
+                                            .py(px(0.))
+                                            .text_size(tk.px(16.)),
+                                        tk.px(INPUT_LINE),
+                                    ),
                                 ),
                             )
                             // `.search-status`: "N scanned" and a spinner

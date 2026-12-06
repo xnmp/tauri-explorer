@@ -1049,6 +1049,17 @@ fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
         .filter_map(|i| bounds(cx, &fx, &format!("cheat-column-{i}")))
         .collect();
     assert_eq!(columns.len(), 1, "one column");
+    // `li`: 3px padding around the 11px kbd chip (16.5px line, 1px padding
+    // and border each side): a 26.5px pitch.
+    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
+    let rows: Vec<Bounds<Pixels>> = (0..3)
+        .filter_map(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
+        .collect();
+    assert!(rows.len() >= 2, "{rows:?}");
+    for pair in rows.windows(2) {
+        let pitch = pair[1].top() - pair[0].top();
+        assert!((pitch - px(26.5)).abs() <= px(0.25), "pitch {pitch:?}");
+    }
     assert!(
         (columns[0].size.width - (card.size.width - px(50.))).abs() < px(1.),
         "the column spans the card inside 24px padding and the 1px stroke: {columns:?}"

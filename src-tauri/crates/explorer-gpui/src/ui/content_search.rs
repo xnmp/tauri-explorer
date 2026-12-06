@@ -350,8 +350,9 @@ impl ContentSearchView {
         let on_accent = hsla(tk.t.text_on_accent);
         let hover = tk.c(|t| t.hover.over(t.background));
         let height = row_height(&row);
-        // `.result-item`: 8px side padding, the small radius, the accent
-        // fill when selected.
+        // `.result-item`: 8px side padding, `--radius-sm` (8px), the accent
+        // fill when selected. The list has no side padding of its own, so a
+        // row (and its selection) runs the dialog's full width.
         let item = div()
             .id(("content-search-row", ix))
             .test_support()
@@ -361,7 +362,7 @@ impl ContentSearchView {
             .flex()
             .flex_col()
             .justify_center()
-            .rounded(tk.px(4.))
+            .rounded(tk.px(8.))
             .overflow_hidden()
             .map(|d| {
                 if selected {
@@ -858,7 +859,6 @@ impl Render for ContentSearchView {
                                             )
                                             .flex_1()
                                             .w_full()
-                                            .px(tk.px(8.))
                                             .py(tk.px(LIST_PAD_Y)),
                                         )
                                         .child(crate::ui::scrollbar::vertical(

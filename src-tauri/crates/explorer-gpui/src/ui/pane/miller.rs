@@ -7,10 +7,9 @@ use std::collections::HashMap;
 
 use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
 use futures::StreamExt as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{resize_handle, Icon, Sizable as _};
+use gpui_kit::component::resize_handle;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -441,7 +440,6 @@ impl PaneView {
                 == Some(true),
             AppState::get(cx).clipboard.is_cut(&entry.path),
         );
-        let accent = tk.c(|t| t.accent);
         let hover = tk.c(|t| t.hover);
         let ghost = entry.name.clone();
         let target = entry.path.clone();
@@ -489,16 +487,21 @@ impl PaneView {
                     .when(look.quiet_name, |d| d.text_color(tk.c(|t| t.text_secondary)))
                     .child(entry.name.clone().test_text(entry.name.clone())),
             )
+            // `.col-chevron`: the WebView's thin 7px chevron, tertiary at
+            // half strength, the accent at full on the path.
             .child(
                 div()
+                    .id(SharedString::from(format!("miller-chevron-{}", entry.path)))
+                    .test_support()
                     .flex_none()
                     .opacity(if active { 1.0 } else { 0.5 })
-                    .text_color(if active {
-                        accent
-                    } else {
-                        tk.c(|t| t.text_tertiary)
-                    })
-                    .child(Icon::new(IconName::ChevronRight).with_size(tk.px(7.))),
+                    .child(crate::ui::icons::artwork_image(
+                        crate::ui::icons::glyph(
+                            "miller-chevron",
+                            if active { tk.t.accent } else { tk.t.text_tertiary },
+                        ),
+                        f32::from(tk.px(7.)),
+                    )),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.navigate(&target, cx);

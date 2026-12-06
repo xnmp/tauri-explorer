@@ -60,8 +60,37 @@ pub fn selection_summary(selected: &KindCounts) -> Option<String> {
     Some(text)
 }
 
+/// The status bar's path as `direction: rtl` shows it (`StatusBar.svelte`):
+/// the bidi algorithm resolves a leading run of neutral characters (a path's
+/// `/`) to the right-to-left paragraph direction, so it is drawn at the
+/// right end ("/home/u" reads "home/u/"). The start then truncates first
+/// (the caller ellipsises at the start), keeping the folder's tail.
+pub fn rtl_path(path: &str) -> String {
+    let lead = path
+        .char_indices()
+        .find(|(_, c)| c.is_alphanumeric())
+        .map_or(path.len(), |(i, _)| i);
+    if lead == 0 || lead == path.len() {
+        return path.to_string();
+    }
+    let mut out = path[lead..].to_string();
+    out.extend(path[..lead].chars().rev());
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_rtl_path_moves_its_leading_slash_to_the_end() {
+        use super::rtl_path;
+        assert_eq!(rtl_path("/home/u/proj"), "home/u/proj/");
+        assert_eq!(rtl_path("/"), "/", "nothing to reorder");
+        assert_eq!(rtl_path(""), "");
+        assert_eq!(rtl_path("C:\\Users\\u"), "C:\\Users\\u", "starts strong");
+        assert_eq!(rtl_path("/.config/x"), "config/x./");
+        assert_eq!(rtl_path("/données/été"), "données/été/");
+    }
+
     use super::*;
 
     #[test]

@@ -39,7 +39,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::domain::image_resolution;
 use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark, ToggleColumn};
-use crate::ui::theme::Tokens;
+use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
 
 mod bin;
@@ -2420,12 +2420,23 @@ impl PaneView {
                             .top_0()
                             .h_full()
                             .w(px(8.))
-                            .flex()
-                            .justify_center()
-                            .py(relative(0.2))
                             .cursor(CursorStyle::ResizeLeftRight)
                             .hover(move |s| s.bg(accent))
-                            .child(div().w(px(1.)).h_full().bg(tk.c(|t| t.divider)))
+                            // The hairline, inset 20% top and bottom. A
+                            // percentage padding here resolved against the
+                            // column's width (CSS rules), which squeezed the
+                            // line to nothing; insets resolve against height.
+                            .child(
+                                div()
+                                    .id(("col-sep", i))
+                                    .test_support()
+                                    .absolute()
+                                    .left(px(4.))
+                                    .top(relative(0.2))
+                                    .bottom(relative(0.2))
+                                    .w(px(1.))
+                                    .bg(hsla(header_separator(&tk.t))),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -2752,6 +2763,13 @@ pub(crate) fn ghost_icon(path: &str, ghost: Ghost, lit: bool) -> Stateful<Div> {
         .opacity(ghost.opacity(lit))
 }
 
+/// The Details header's column separators (`.column-resize-handle::after`):
+/// `--divider` (default layout: no `--layout-hairline`) over the header's
+/// `--background-solid`, opaque so it never compounds over the hover tint.
+pub fn header_separator(t: &crate::domain::theme::ThemeTokens) -> crate::domain::theme::Rgba {
+    t.divider.over(t.background)
+}
+
 /// The entry name's colour: its Git tone (ignored entries dim), else dimmed
 /// for hidden and empty entries.
 fn name_color(texts: &RowTexts, tk: &Tokens) -> Hsla {
@@ -2976,7 +2994,23 @@ impl Render for PaneView {
 
 #[cfg(test)]
 mod ghost_tests {
-    use super::Ghost;
+    use super::{header_separator, Ghost};
+    use crate::domain::theme::{Rgba, DARK, LIGHT};
+
+    /// `--divider` over `--background-solid`: a visible hairline in both
+    /// themes (light #e7e7e8, dark #29292b).
+    #[test]
+    fn header_separators_are_the_divider_over_the_header() {
+        assert_eq!(header_separator(&LIGHT), Rgba(231, 231, 232, 255));
+        assert_eq!(header_separator(&DARK), Rgba(41, 41, 43, 255));
+        for t in [LIGHT, DARK] {
+            assert!(
+                header_separator(&t).contrast(t.background) > 1.1,
+                "{}: distinguishable from the header",
+                t.name
+            );
+        }
+    }
 
     /// `FileItem.svelte`: hidden and empty icons at 0.55 (0.8 hovered or
     /// selected), cut at 0.5 throughout; all three quiet their name.

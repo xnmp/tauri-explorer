@@ -549,3 +549,25 @@ fn details_names_are_13px_on_a_1_5_line_with_greyscale_glyphs(cx: &mut TestAppCo
     let mode = cx.update(|cx| cx.text_rendering_mode());
     assert_eq!(mode, gpui_kit::TextRenderingMode::Grayscale);
 }
+
+/// `.column-resize-handle::after`: each column boundary draws a 1px hairline
+/// inset 20% top and bottom, at the column's right edge. It used to have
+/// zero height (a percentage padding resolved against the column's width).
+#[gpui_kit::test]
+fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    for (i, label) in ["Name", "Date modified", "Type", "Size"].into_iter().enumerate() {
+        let cell = find(cx, &fx, id(format!("col-cell-{i}"))).unwrap();
+        let sep = find(cx, &fx, ("col-sep", i)).unwrap_or_else(|| panic!("{label} separator"));
+        assert_eq!(sep.size.width, px(1.), "{label}: {sep:?}");
+        assert!(
+            (sep.size.height - cell.size.height * 0.6).abs() <= px(0.5),
+            "{label}: 60% of the header's height: {sep:?} in {cell:?}"
+        );
+        assert!(
+            (sep.top() - (cell.top() + cell.size.height * 0.2)).abs() <= px(0.5),
+            "{label}: inset 20%: {sep:?}"
+        );
+        assert_eq!(sep.left(), cell.right(), "{label}: on the column edge");
+    }
+}

@@ -924,6 +924,107 @@ fn csv_shows_a_table_and_malformed_csv_stays_text(cx: &mut TestAppContext) {
     );
 }
 
+/// `PreviewCsvTable.svelte` as the parity report compared it: no row
+/// stripes, the preview font (12px, 16px lines, `6px 10px` padding, 28px
+/// rows), a header row on the solid background over a divider, and one
+/// column width (`csvColumnTemplate`: 8px a character plus 20, at least
+/// 128) shared by the header and every row.
+#[gpui_kit::test]
+fn csv_rows_are_plain_28px_lines_under_a_solid_header(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "da");
+    let header = bounds(cx, &fx, "csv-header");
+    let rows: Vec<_> = (0..2usize)
+        .map(|i| with_window(cx, &fx, |w, _| w.find(("csv-row", i)).bounds()))
+        .collect();
+    assert!((header.size.height - px(28.)).abs() < px(0.5), "{header:?}");
+    for r in &rows {
+        assert!((r.size.height - px(28.)).abs() < px(0.5), "{r:?}");
+        assert_eq!(r.left(), header.left());
+        assert_eq!(
+            r.size.width, header.size.width,
+            "rows share the header's columns"
+        );
+    }
+    assert_eq!(rows[0].top(), header.bottom());
+    assert_eq!(rows[1].top(), rows[0].bottom());
+    // 'Lovelace, A' is the longest name: 11 x 8 + 20 = 108, so 128.
+    let name = with_window(cx, &fx, |w, _| {
+        w.within(gpui_kit::ElementId::from(("csv-row", 0usize)))
+            .find(("csv-cell", 0usize))
+            .bounds()
+    });
+    assert!((name.size.width - px(128.)).abs() < px(0.5), "{name:?}");
+    // No stripes: both data rows paint the same (no fill of their own).
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let fill_at = |b: gpui_kit::Bounds<gpui_kit::Pixels>| {
+        let p = gpui_kit::point(f32::from(b.left()) + 3., f32::from(b.center().y));
+        quads
+            .iter()
+            .rev()
+            .filter_map(|q| common::paint::paint_at(q, scale, p))
+            .next()
+    };
+    assert_eq!(fill_at(rows[0]), fill_at(rows[1]), "no stripes");
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    match fill_at(header) {
+        Some(common::paint::Paint::Solid(c)) => assert!(
+            common::paint::same(c, explorer_gpui::ui::theme::hsla(t.background)),
+            "the header is on the solid background: {c:?}"
+        ),
+        other => panic!("header fill {other:?}"),
+    }
+}
+
+/// `.preview-image-container`: the picture sits on a 6px checkerboard of
+/// 3% white squares over the whole media area (transparency shows), where
+/// GPUI drew a flat fill (parity report). Alternate squares are painted,
+/// their neighbours not.
+#[gpui_kit::test]
+fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    let area = bounds(cx, &fx, "preview-checker");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let white = gpui_kit::Rgba {
+        r: 1.,
+        g: 1.,
+        b: 1.,
+        a: 0.03,
+    }
+    .into();
+    let checker_at = |x: f32, y: f32| {
+        quads.iter().any(|q| {
+            matches!(
+                common::paint::paint_at(q, scale, gpui_kit::point(x, y)),
+                Some(common::paint::Paint::Solid(c)) if common::paint::same(c, white)
+            )
+        })
+    };
+    // The 12px tile centred in the area: its top-right quarter is filled,
+    // its top-left is not (sampled near the area's top-left corner, in the
+    // padding, clear of the picture).
+    let squares = explorer_gpui::domain::preview::checker_squares(
+        f32::from(area.size.width),
+        f32::from(area.size.height),
+    );
+    assert!(!squares.is_empty());
+    let (x, y) = squares
+        .iter()
+        .copied()
+        .find(|(x, y)| *x >= 0. && *y >= 0.)
+        .unwrap();
+    let (ox, oy) = (f32::from(area.left()), f32::from(area.top()));
+    assert!(checker_at(ox + x + 3., oy + y + 3.), "a filled square");
+    let neighbour = if x >= 6. { x - 3. } else { x + 9. };
+    assert!(
+        !checker_at(ox + neighbour, oy + y + 3.),
+        "its neighbour is not"
+    );
+}
+
 #[gpui_kit::test]
 fn binary_and_unsupported_files_say_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);

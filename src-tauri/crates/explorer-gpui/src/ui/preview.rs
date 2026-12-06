@@ -7,7 +7,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{resize_handle, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,6 +32,11 @@ use crate::ui::theme::Tokens;
 
 mod diff;
 mod fit;
+
+/// The zoom as a scale factor, never zero.
+fn tk_scale(scale: f32) -> f32 {
+    scale.max(0.01)
+}
 
 /// `.preview-text { line-height: 1.6 }`.
 const TEXT_LINE_HEIGHT: f32 = 1.6;
@@ -70,55 +74,6 @@ impl Render for EmptyDrag {
     }
 }
 
-/// CSV rows for gpui-component's virtualized table.
-pub struct CsvTable {
-    csv: CsvPreview,
-    widths: Vec<f32>,
-}
-
-impl TableDelegate for CsvTable {
-    fn columns_count(&self, _: &App) -> usize {
-        self.csv.header.len()
-    }
-
-    fn rows_count(&self, _: &App) -> usize {
-        self.csv.rows.len()
-    }
-
-    fn column(&self, col_ix: usize, _: &App) -> Column {
-        Column::new(
-            SharedString::from(format!("c{col_ix}")),
-            self.csv.header[col_ix].clone(),
-        )
-        .width(px(self.widths[col_ix]))
-    }
-
-    fn render_td(
-        &mut self,
-        row_ix: usize,
-        col_ix: usize,
-        _: &mut Window,
-        _: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        div().child(self.cell_text(row_ix, col_ix))
-    }
-
-    fn cell_label(&self, row_ix: usize, col_ix: usize, _: &App) -> Option<SharedString> {
-        Some(self.cell_text(row_ix, col_ix).into())
-    }
-}
-
-impl CsvTable {
-    fn cell_text(&self, row_ix: usize, col_ix: usize) -> String {
-        self.csv
-            .rows
-            .get(row_ix)
-            .and_then(|r| r.get(col_ix))
-            .cloned()
-            .unwrap_or_default()
-    }
-}
-
 pub struct PreviewView {
     state: PreviewState,
     load_task: Option<Task<()>>,
@@ -130,7 +85,6 @@ pub struct PreviewView {
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
-    csv_table: Option<(u64, Entity<TableState<CsvTable>>)>,
     fullscreen: bool,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
@@ -179,7 +133,6 @@ impl PreviewView {
             rendition_task: None,
             rendition_wanted: false,
             generation: 0,
-            csv_table: None,
             fullscreen: false,
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
@@ -928,11 +881,47 @@ impl PreviewView {
         })
         .absolute()
         .size_full();
+        // The checkerboard behind the picture (transparency shows through),
+        // over the whole media area, padding included.
+        let checker = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let s = tk_scale(scale);
+                let fill: Hsla = gpui_kit::Rgba {
+                    r: 1.,
+                    g: 1.,
+                    b: 1.,
+                    a: 0.03,
+                }
+                .into();
+                let (w, h) = (
+                    f32::from(bounds.size.width) / s,
+                    f32::from(bounds.size.height) / s,
+                );
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    for (x, y) in preview::checker_squares(w, h) {
+                        let side = preview::CHECKER_TILE / 2.0;
+                        window.paint_quad(gpui_kit::fill(
+                            Bounds::new(
+                                bounds.origin + point(px(x * s), px(y * s)),
+                                size(px(side * s), px(side * s)),
+                            ),
+                            fill,
+                        ));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full();
         div()
+            .id("preview-checker")
+            .test_support()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .child(checker)
             .child(
                 div()
                     .id("preview-image-area")
@@ -1016,36 +1005,90 @@ impl PreviewView {
             .into_any_element()
     }
 
-    fn csv_table(
-        &mut self,
-        table: &CsvPreview,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TableState<CsvTable>> {
-        match &self.csv_table {
-            Some((generation, state)) if *generation == self.generation => state.clone(),
-            _ => {
-                let delegate = CsvTable {
-                    widths: table.column_widths(),
-                    csv: table.clone(),
-                };
-                let state = cx.new(|cx| {
-                    TableState::new(delegate, window, cx)
-                        .row_selectable(false)
-                        .col_movable(false)
-                        .sortable(false)
-                });
-                self.csv_table = Some((self.generation, state.clone()));
-                state
-            }
-        }
+    /// `PreviewCsvTable.svelte`: the header row (sticky, on the solid
+    /// background over a divider, semibold) above the data rows, both on
+    /// one column template (`CsvPreview::column_widths`); no stripes.
+    /// Cells are `6px 10px` with 16px lines in the preview font, divided by
+    /// a right border and a 65% bottom one. The table scrolls sideways as
+    /// a whole; the rows scroll down under the header.
+    fn render_csv(&self, table: &CsvPreview, font: f32, tk: &Tokens) -> AnyElement {
+        let widths = table.column_widths();
+        let total: f32 = widths.iter().sum();
+        let row = |cells: &[String], height: f32, header: bool| {
+            div()
+                .flex()
+                .flex_none()
+                .w(tk.px(total))
+                .h(tk.px(height))
+                .children(cells.iter().enumerate().map(|(c, text)| {
+                    div()
+                        .id((if header { "csv-head-cell" } else { "csv-cell" }, c))
+                        .test_support()
+                        .flex_none()
+                        .w(tk.px(widths.get(c).copied().unwrap_or(128.)))
+                        .h_full()
+                        .px(tk.px(10.))
+                        .py(tk.px(6.))
+                        .overflow_hidden()
+                        .border_r_1()
+                        .border_color(tk.c(|t| t.divider))
+                        .when(!header, |d| {
+                            d.border_b_1()
+                                .border_color(tk.c(|t| t.divider.mix_transparent(65.0)))
+                        })
+                        .children(text.split('\n').map(|line| {
+                            div()
+                                .h(tk.px(16.))
+                                .whitespace_nowrap()
+                                .child(line.to_string().test_text(line.to_string()))
+                        }))
+                }))
+        };
+        let header = row(&table.header, preview::csv_row_height(&table.header), true)
+            .id("csv-header")
+            .test_support()
+            .bg(tk.c(|t| t.background))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider))
+            .font_weight(FontWeight::SEMIBOLD);
+        div()
+            .id("preview-csv")
+            .test_support()
+            .size_full()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .text_size(tk.px(font))
+            .line_height(tk.px(16.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_full()
+                    .w(tk.px(total))
+                    .h_full()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("csv-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.text_scroll)
+                            .children(table.rows.iter().enumerate().map(|(i, cells)| {
+                                row(cells, preview::csv_row_height(cells), false)
+                                    .id(("csv-row", i))
+                                    .test_support()
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_body(
         &mut self,
         settings: &Settings,
         tk: &Tokens,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font = settings.preview_font_size;
@@ -1090,16 +1133,7 @@ impl PreviewView {
                 settings.show_hidden,
                 tk,
             ),
-            PreviewContent::Csv { table } => {
-                let state = self.csv_table(table, window, cx);
-                div()
-                    .id("preview-csv")
-                    .test_support()
-                    .size_full()
-                    .text_size(tk.px(font))
-                    .child(DataTable::new(&state).stripe(true).bordered(false))
-                    .into_any_element()
-            }
+            PreviewContent::Csv { table } => self.render_csv(table, font, tk),
             PreviewContent::Markdown {
                 properties, source, ..
             } => self.render_markdown(
@@ -1182,7 +1216,7 @@ impl PreviewView {
             .then(|| self.render_header(!vertical, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
-        let body = self.render_body(&settings, &tk, window, cx);
+        let body = self.render_body(&settings, &tk, cx);
         let root = div()
             .id("preview-pane")
             .test_support()

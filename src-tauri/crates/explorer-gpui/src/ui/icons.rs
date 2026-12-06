@@ -351,6 +351,13 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "win-close" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#
         }
+        // `TerminalPanel.svelte`'s header icon and Hide button.
+        "terminal" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4 6l2.5 2L4 10"/><path d="M8 10.5h4"/></svg>"#
+        }
+        "terminal-hide" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 3.5l9 9m0-9l-9 9"/></svg>"#
+        }
         _ => return None,
     })
 }

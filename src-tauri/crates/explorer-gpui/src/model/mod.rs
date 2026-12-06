@@ -27,6 +27,7 @@ pub mod quick_open;
 pub mod recovery;
 pub mod settings_file;
 pub mod store;
+pub mod terminal;
 pub mod thumbnails;
 pub mod trash;
 pub mod watch;

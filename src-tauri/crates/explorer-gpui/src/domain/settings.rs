@@ -98,6 +98,14 @@ pub struct Settings {
     /// Feature flag: the commit graph and its palette command (default off,
     /// #1675).
     pub enable_git_graph: bool,
+    /// Feature flag: the integrated terminal panel (default on).
+    pub enable_terminal: bool,
+    /// The terminal's height in px (96-800).
+    pub terminal_panel_height: f32,
+    /// Auto-cd the terminal when the active pane navigates (#149).
+    pub terminal_follows_explorer: bool,
+    /// Navigate the active pane when the shell changes directory (OSC 7).
+    pub explorer_follows_terminal: bool,
 }
 
 impl Default for Settings {
@@ -136,6 +144,10 @@ impl Default for Settings {
             miller_hide_empty: false,
             miller_width: crate::domain::miller::WIDTH_DEFAULT,
             enable_git_graph: false,
+            enable_terminal: true,
+            terminal_panel_height: TERMINAL_HEIGHT_DEFAULT,
+            terminal_follows_explorer: true,
+            explorer_follows_terminal: true,
         }
     }
 }
@@ -144,6 +156,19 @@ impl Default for Settings {
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
+/// `terminalPanelHeight`'s bounds and default.
+pub const TERMINAL_HEIGHT_RANGE: (f32, f32) = (96.0, 800.0);
+pub const TERMINAL_HEIGHT_DEFAULT: f32 = 240.0;
+
+/// A terminal height within bounds, whole pixels; the default for junk.
+pub fn clamp_terminal_height(h: f32) -> f32 {
+    if h.is_finite() {
+        h.round()
+            .clamp(TERMINAL_HEIGHT_RANGE.0, TERMINAL_HEIGHT_RANGE.1)
+    } else {
+        TERMINAL_HEIGHT_DEFAULT
+    }
+}
 
 impl Settings {
     pub fn view_mode(&self) -> ViewMode {
@@ -191,6 +216,7 @@ impl Settings {
         if !(8.0..=28.0).contains(&self.preview_font_size) {
             self.preview_font_size = 12.0;
         }
+        self.terminal_panel_height = clamp_terminal_height(self.terminal_panel_height);
         if self.theme.trim().is_empty() {
             self.theme = "light".into();
         }
@@ -238,6 +264,9 @@ impl Settings {
             ShowPreviewInfo => Bool(self.show_preview_info),
             PreviewPosition => Choice(self.preview_pane_position.clone()),
             EnableGitGraph => Bool(self.enable_git_graph),
+            EnableTerminal => Bool(self.enable_terminal),
+            TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
+            ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
         }
     }
 
@@ -268,6 +297,9 @@ impl Settings {
                     ConfirmDelete => &mut next.confirm_delete,
                     ShowPreviewInfo => &mut next.show_preview_info,
                     EnableGitGraph => &mut next.enable_git_graph,
+                    EnableTerminal => &mut next.enable_terminal,
+                    TerminalFollowsExplorer => &mut next.terminal_follows_explorer,
+                    ExplorerFollowsTerminal => &mut next.explorer_follows_terminal,
                     _ => return next,
                 };
                 *slot = b;
@@ -325,6 +357,9 @@ pub enum SettingKey {
     ShowPreviewInfo,
     PreviewPosition,
     EnableGitGraph,
+    EnableTerminal,
+    TerminalFollowsExplorer,
+    ExplorerFollowsTerminal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,15 +386,17 @@ pub enum Section {
     Appearance,
     NavBar,
     Behavior,
+    Terminal,
     Experimental,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Appearance,
         Section::NavBar,
         Section::Behavior,
+        Section::Terminal,
         Section::Experimental,
         Section::Shortcuts,
     ];
@@ -369,6 +406,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::NavBar => "Navigation Bar Buttons",
             Section::Behavior => "Behavior",
+            Section::Terminal => "Terminal",
             Section::Experimental => "Experimental",
             Section::Shortcuts => "Keyboard Shortcuts",
         }
@@ -379,6 +417,7 @@ impl Section {
             Section::Appearance => "appearance",
             Section::NavBar => "nav-bar",
             Section::Behavior => "behavior",
+            Section::Terminal => "terminal",
             Section::Experimental => "experimental",
             Section::Shortcuts => "shortcuts",
         }
@@ -425,6 +464,9 @@ impl SettingRow {
             ShowPreviewInfo => "preview-info",
             PreviewPosition => "preview-position",
             EnableGitGraph => "enable-git-graph",
+            EnableTerminal => "enable-terminal",
+            TerminalFollowsExplorer => "terminal-follows-explorer",
+            ExplorerFollowsTerminal => "explorer-follows-terminal",
         }
     }
 }
@@ -475,6 +517,9 @@ pub const ROWS: &[SettingRow] = &[
     row!(PreviewFontSize, Behavior, "Preview Font Size", "Font size for text, code and markdown previews", [], Control::Number { min: PREVIEW_FONT_RANGE.0, max: PREVIEW_FONT_RANGE.1, step: 1 }),
     row!(ShowPreviewInfo, Behavior, "Preview Info", "Show the file name, type badge, size and modified date in the preview pane (off = content only)", ["preview", "metadata", "auxiliary", "minimal"], TOGGLE),
     row!(PreviewPosition, Behavior, "Preview Pane Position", "Where the preview pane docks (Auto picks the edge from the window's shape)", ["preview", "dock", "right", "bottom", "top"], Control::Select(DOCK_OPTIONS)),
+    row!(TerminalFollowsExplorer, Terminal, "Terminal Follows Explorer", "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)", ["terminal", "cwd", "sync"], TOGGLE),
+    row!(ExplorerFollowsTerminal, Terminal, "Explorer Follows Terminal", "Navigate the active pane when the terminal's shell changes directory (OSC 7)", ["terminal", "cwd", "sync"], TOGGLE),
+    row!(EnableTerminal, Experimental, "Integrated Terminal", "Feature flag: the embedded terminal panel and its Alt+M T shortcut", ["experimental", "feature flag"], TOGGLE),
     row!(EnableGitGraph, Experimental, "Git Commit Graph", "Feature flag: the git graph tab and its palette command", ["experimental", "feature flag", "git graph"], TOGGLE),
 ];
 
@@ -585,9 +630,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Section::Shortcuts]
         );
+        let flags = visible_sections("feature flag");
+        let experimental = flags
+            .iter()
+            .find(|(s, _)| *s == Section::Experimental)
+            .expect("the flags' section");
         assert_eq!(
-            visible_sections("feature flag")[0].1[0].key,
-            SettingKey::EnableGitGraph
+            experimental.1.iter().map(|r| r.key).collect::<Vec<_>>(),
+            [SettingKey::EnableTerminal, SettingKey::EnableGitGraph]
         );
     }
 

@@ -84,6 +84,7 @@ impl Picker {
             graph_active: false,
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
+            terminal_enabled: AppState::get(cx).settings.enable_terminal,
             ..Availability::default()
         };
         Self::with_git(kind, cwd, available, Vec::new(), window, cx)

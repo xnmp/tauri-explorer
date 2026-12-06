@@ -105,6 +105,10 @@ pub enum CommandId {
     OpenKeybindings,
     ShortcutCheatsheet,
     FileRecovery,
+    // Terminal (#139)
+    OpenTerminal,
+    ToggleTerminal,
+    InsertPathsIntoTerminal,
     // Bookmarks
     BookmarkCurrent,
     RemoveCurrentBookmark,
@@ -837,6 +841,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["recover", "interrupted", "restore", "crash"]
     ),
     cmd!(
+        OpenTerminal,
+        "general.openTerminal",
+        "Terminal Here",
+        General,
+        Some("alt-m t"),
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        ToggleTerminal,
+        "view.toggleTerminal",
+        "Toggle Terminal",
+        View,
+        None,
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        InsertPathsIntoTerminal,
+        "general.insertPathsIntoTerminal",
+        "Insert Selected Paths into Terminal",
+        General,
+        Some("alt-t"),
+        []
+    ),
+    cmd!(
         BookmarkCurrent,
         "bookmarks.addCurrent",
         "Bookmark Current Folder",
@@ -891,6 +919,8 @@ pub struct Availability {
     pub peek_enabled: bool,
     /// The active pane's cursor has a folder to peek or a peek to close.
     pub peek_target: bool,
+    /// The `enableTerminal` feature flag (default on).
+    pub terminal_enabled: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -907,6 +937,13 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         !ctx.graph_active
     } else if id == CommandId::GitShowGraph {
         ctx.git_graph_enabled
+    } else if matches!(
+        id,
+        CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal
+    ) {
+        // `when: settingsStore.enableTerminal`. "Terminal Here" stays: with
+        // the panel off the WebView opens the external terminal app.
+        ctx.terminal_enabled
     } else if id == CommandId::FocusAddressBar {
         !ctx.address_bar_hidden
     } else if id == CommandId::PeekFolder {

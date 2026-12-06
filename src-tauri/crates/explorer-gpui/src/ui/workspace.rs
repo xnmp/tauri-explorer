@@ -38,6 +38,7 @@ use crate::ui::theme::{self, Tokens};
 
 mod notices;
 mod tabs;
+mod terminal_dock;
 
 pub use notices::ShowToast;
 
@@ -145,6 +146,8 @@ pub struct WorkspaceView {
     toasts: crate::domain::toast::Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
+    /// The integrated terminal (one per window).
+    terminal: terminal_dock::TerminalDock,
 }
 
 impl WorkspaceView {
@@ -211,6 +214,7 @@ impl WorkspaceView {
             tabs: Default::default(),
             toasts: Default::default(),
             notice: None,
+            terminal: terminal_dock::TerminalDock::default(),
         };
         view.load_crash_notice(cx);
         let state = view.initial_pane_state(&start, cx);
@@ -320,6 +324,9 @@ impl WorkspaceView {
             theme::apply_settings(&now, window, cx);
             window.refresh();
         }
+        if before.enable_terminal != now.enable_terminal {
+            self.terminal_setting_changed(window, cx);
+        }
         if before.translucency != now.translucency {
             window
                 .set_background_appearance(crate::ui::translucency::for_platform(now.translucency));
@@ -345,6 +352,7 @@ impl WorkspaceView {
             None
         };
         self.preview.update(cx, |p, cx| p.show(subject, cx));
+        self.follow_terminal(cx);
     }
 
     fn on_preview_event(
@@ -520,6 +528,12 @@ impl WorkspaceView {
     pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         use CommandId::*;
         match id {
+            OpenTerminal | ToggleTerminal => self.toggle_terminal(window, cx),
+            InsertPathsIntoTerminal => {
+                if AppState::get(cx).settings.enable_terminal {
+                    self.insert_paths_into_terminal(window, cx);
+                }
+            }
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
@@ -726,6 +740,7 @@ impl WorkspaceView {
                 .state
                 .peek_command_target()
                 .is_some(),
+            terminal_enabled: AppState::get(cx).settings.enable_terminal,
         }
     }
 
@@ -1701,6 +1716,7 @@ impl Render for WorkspaceView {
             .child(div().flex_1().min_h_0().min_w_0().p(tk.px(4.)).child(tree))
             .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
+        let terminal = self.render_terminal();
         // GPUI clips to rectangles, so the root rounds itself to the
         // client-side frame's corners (zero when tiled or server-decorated).
         let radii = gpui_kit::component::window_corner_radii(window, cx);
@@ -1735,12 +1751,15 @@ impl Render for WorkspaceView {
             }))
             .children(tabs)
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .children(sidebar_el)
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
+                div().flex().flex_1().min_h_0().children(sidebar_el).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(body)
+                        .children(terminal),
+                ),
             )
             .children(status)
             .children(fullscreen.map(|p| {

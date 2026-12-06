@@ -27,6 +27,7 @@ pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
 pub mod tab_search;
+pub mod terminal;
 pub mod theme;
 pub mod thumbnails;
 pub mod translucency;

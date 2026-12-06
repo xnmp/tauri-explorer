@@ -42,6 +42,28 @@ pub fn record(path: &str, cx: &mut App) {
     );
 }
 
+/// An in-app rename or move: the entry, and a folder's descendants, keep
+/// their Date opened (`moveOpenHistory`, #1525).
+pub fn moved(from: &str, to: &str, cx: &mut App) {
+    if from != to {
+        change(
+            Op::Move {
+                from: from.to_string(),
+                to: to.to_string(),
+            },
+            cx,
+        );
+    }
+}
+
+/// Deleted or trashed paths leave the history (`forgetOpenHistory`), so a
+/// new file at the same path never inherits an old Date opened.
+pub fn forgotten(paths: Vec<String>, cx: &mut App) {
+    if !paths.is_empty() {
+        change(Op::Forget { paths }, cx);
+    }
+}
+
 fn change(op: Op, cx: &mut App) {
     ensure_loaded(cx);
     cx.global_mut::<AppState>().open_history.change(op);

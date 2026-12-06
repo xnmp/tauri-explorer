@@ -151,6 +151,8 @@ impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // This window's file history and session lifetime end with it.
         let client = crate::ui::mutations::session(window, cx).client;
+        let me = cx.entity().downgrade();
+        cx.global_mut::<AppState>().workspaces.insert(client, me);
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
         let preview = cx.new(PreviewView::new);

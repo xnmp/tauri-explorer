@@ -75,6 +75,10 @@ pub struct AppState {
     /// by every window; each window is one history client
     /// (`ui::mutations::session`).
     pub mutations: Arc<crate::model::mutations::Mutations>,
+    /// Window id -> its workspace, for toasts that must reach it whatever
+    /// has focus (`ui::mutations::toast`).
+    pub(crate) workspaces:
+        std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
     /// Platform mutations in flight from this process, and how many of
@@ -93,10 +97,55 @@ pub struct AppState {
     pub recovery_storage: PathBuf,
     /// The recovery runtime's directory-change port.
     changed_dirs: crate::model::mutations::ChangedDirs,
+    /// The private recovery storage, removed with the state.
+    private_storage: Option<PrivateStorage>,
     /// Running file operations (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
+}
+
+/// A recovery storage folder of this process's own, under the temp
+/// directory, removed when its state drops. The first one a process makes
+/// also removes those of processes that have exited (Linux).
+struct PrivateStorage(PathBuf);
+
+impl PrivateStorage {
+    const PREFIX: &'static str = "explorer-gpui-recovery-";
+
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SWEEP: std::sync::Once = std::sync::Once::new();
+        let tmp = std::env::temp_dir();
+        SWEEP.call_once(|| Self::sweep(&tmp));
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(tmp.join(format!("{}{}-{n}", Self::PREFIX, std::process::id())))
+    }
+
+    /// Removes storage folders whose process is gone.
+    fn sweep(tmp: &Path) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        for entry in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(Self::PREFIX)) else {
+                continue;
+            };
+            let Some(pid) = rest.split('-').next().filter(|p| p.parse::<u32>().is_ok()) else {
+                continue;
+            };
+            if !Path::new("/proc").join(pid).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+impl Drop for PrivateStorage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -182,11 +231,8 @@ impl AppState {
         // A private recovery storage per state, and default budgets: tests
         // (even those with a store path) never touch the user's recovery
         // records. The app switches to the shared ones (`with_app_recovery`).
-        let storage = {
-            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            std::env::temp_dir().join(format!("explorer-gpui-recovery-{}-{n}", std::process::id()))
-        };
+        let private_storage = PrivateStorage::new();
+        let storage = private_storage.0.clone();
         let runtime = crate::model::mutations::runtime(storage.clone(), false, changed.clone());
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
@@ -218,6 +264,7 @@ impl AppState {
             crash_dir: None,
             mutations: crate::model::mutations::Mutations::new(runtime),
             sessions: Default::default(),
+            workspaces: Default::default(),
             platform_work: Default::default(),
             platform_prompts: Default::default(),
             runtime_changes: Some(changes_rx),
@@ -225,6 +272,7 @@ impl AppState {
             recovery_owner: None,
             recovery_storage: storage,
             changed_dirs: changed,
+            private_storage: Some(private_storage),
             jobs: Default::default(),
             job_controls: Default::default(),
             jobs_ticking: false,
@@ -242,6 +290,7 @@ impl AppState {
                 crate::model::mutations::runtime(storage.clone(), true, self.changed_dirs.clone());
             self.mutations = crate::model::mutations::Mutations::new(runtime);
             self.recovery_storage = storage;
+            self.private_storage = None;
         }
         self
     }

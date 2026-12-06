@@ -479,3 +479,37 @@ fn sorting_by_date_opened_keeps_never_opened_files_last(cx: &mut TestAppContext)
         ],
     );
 }
+
+/// A rename keeps the entry's Date opened (`moveOpenHistory`, #1525), and a
+/// delete forgets it, so a new file at the old path never inherits it.
+#[gpui_kit::test]
+fn date_opened_follows_a_rename_and_a_delete_forgets_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |s| s.os_recent_sources = false);
+    open(cx, &fx, "notes");
+    await_cell(cx, &fx, "opened", "notes.txt", "now");
+    keys(cx, &fx, "f2");
+    cx.update_window(fx.handle, |_, w, cx| {
+        gpui_kit::test::TestWindowExt::input(w, "renamed", cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        gpui_kit::test::TestWindowExt::press(w, "enter", cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(fx.root.join("renamed.txt").is_file());
+    await_cell(cx, &fx, "opened", "renamed.txt", "now");
+
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let target = s(&fx.root.join("renamed.txt"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| p.delete(vec![(target, false)], true, w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!fx.root.join("renamed.txt").exists());
+    fs::write(fx.root.join("renamed.txt"), "brand new").unwrap();
+    keys(cx, &fx, "f5");
+    await_cell(cx, &fx, "opened", "renamed.txt", "");
+}

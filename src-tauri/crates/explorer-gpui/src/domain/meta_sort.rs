@@ -15,13 +15,14 @@ pub enum MetaField {
     Opened,
 }
 
-/// One row to order: its listing index, whether it is a folder, its
-/// lower-cased name (the tie-break) and its value, if known.
+/// One row to order: its listing index, whether it is a folder, its place
+/// in the listing's name order (the tie-break, so ties follow the same name
+/// collation as the Name sort) and its value, if known.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub index: u32,
     pub is_dir: bool,
-    pub name: String,
+    pub name_rank: usize,
     pub value: Option<f64>,
 }
 
@@ -44,7 +45,7 @@ pub fn order(mut rows: Vec<Row>, field: MetaField, direction: SortDirection) -> 
             MetaField::Length if a.is_dir => (None, None),
             _ => (known(a.value), known(b.value)),
         };
-        let by_name = || a.name.cmp(&b.name);
+        let by_name = || a.name_rank.cmp(&b.name_rank);
         let comparison = match (field, va, vb) {
             (MetaField::Opened, Some(_), None) => return Ordering::Less,
             (MetaField::Opened, None, Some(_)) => return Ordering::Greater,
@@ -72,7 +73,16 @@ mod tests {
             .map(|(i, (name, is_dir, value))| Row {
                 index: i as u32,
                 is_dir: *is_dir,
-                name: name.to_lowercase(),
+                // Plain lower-cased order stands in for the listing's.
+                name_rank: {
+                    let mut sorted: Vec<String> =
+                        spec.iter().map(|(n, _, _)| n.to_lowercase()).collect();
+                    sorted.sort();
+                    sorted
+                        .iter()
+                        .position(|n| *n == name.to_lowercase())
+                        .unwrap()
+                },
                 value: *value,
             })
             .collect()
@@ -165,5 +175,30 @@ mod tests {
             names(&odd, MetaField::Length, SortDirection::Asc),
             ["c", "a", "b"]
         );
+    }
+
+    /// Ties keep the listing's name order (the Name sort's collation, as
+    /// the WebView's `Intl.Collator`), not code-point order: "é" before "f".
+    #[test]
+    fn ties_follow_the_listing_name_order() {
+        let tied = vec![
+            Row {
+                index: 0,
+                is_dir: false,
+                name_rank: 1,
+                value: None,
+            },
+            Row {
+                index: 1,
+                is_dir: false,
+                name_rank: 0,
+                value: None,
+            },
+        ];
+        assert_eq!(
+            order(tied.clone(), MetaField::Length, SortDirection::Asc),
+            [1, 0]
+        );
+        assert_eq!(order(tied, MetaField::Opened, SortDirection::Asc), [1, 0]);
     }
 }

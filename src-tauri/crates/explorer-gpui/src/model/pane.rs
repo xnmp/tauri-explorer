@@ -426,12 +426,15 @@ impl PaneState {
         let rows: Vec<MetaRow> = listing
             .visible_order()
             .iter()
-            .filter_map(|&index| {
+            .enumerate()
+            // The listing is in name order while a metadata sort is on
+            // (`sort`): its position is the tie-break.
+            .filter_map(|(name_rank, &index)| {
                 let row = arena.row(index)?;
                 Some(MetaRow {
                     index,
                     is_dir: row.is_dir(),
-                    name: crate::domain::wire::display(&row.name_wire()).to_lowercase(),
+                    name_rank,
                     value: value(&row),
                 })
             })

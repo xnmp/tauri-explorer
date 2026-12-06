@@ -52,6 +52,7 @@ pub fn retire(client: ClientId, cx: &mut App) {
         return;
     }
     let state = cx.global_mut::<AppState>();
+    state.workspaces.remove(&client);
     if let Some(owner) = state.sessions.remove(&client) {
         owner.retire();
         state.mutations.retire(client);
@@ -124,45 +125,50 @@ pub fn run_history(direction: Direction, window: &mut Window, cx: &mut App) {
         .mutations
         .execute(session.client, direction);
     let work = tracked(work, cx);
-    window
-        .spawn(cx, async move |cx| {
-            let reply: HistoryReply = work.await;
-            cx.update(|window, cx| {
-                AppState::trash_changed(cx);
-                AppState::request_prune(cx);
-                publish(reply.affected, cx);
-                let warnings = reply.warnings.join("\n");
-                let toast = |kind, message: String, window: &mut Window, cx: &mut App| {
-                    window.dispatch_action(
-                        Box::new(crate::ui::workspace::ShowToast(kind, message)),
-                        cx,
-                    );
-                };
-                if let Some(action) = &reply.action {
-                    if reply.error.is_none() {
-                        let verb = match direction {
-                            Direction::Undo => "Undo",
-                            Direction::Redo => "Redo",
-                        };
-                        let done = format!("{verb}: {}", mutations::action_label(action));
-                        let message = if warnings.is_empty() {
-                            done
-                        } else {
-                            format!("{done}\n{warnings}")
-                        };
-                        toast(ToastKind::Info, message, window, cx);
-                    }
+    // App-level: the listings refresh even if this window closes meanwhile.
+    cx.spawn(async move |cx| {
+        let reply: HistoryReply = work.await;
+        cx.update(|cx| {
+            AppState::trash_changed(cx);
+            AppState::request_prune(cx);
+            publish(reply.affected, cx);
+            let warnings = reply.warnings.join("\n");
+            let client = session.client;
+            if let Some(action) = &reply.action {
+                if reply.error.is_none() {
+                    let verb = match direction {
+                        Direction::Undo => "Undo",
+                        Direction::Redo => "Redo",
+                    };
+                    let done = format!("{verb}: {}", mutations::action_label(action));
+                    let message = if warnings.is_empty() {
+                        done
+                    } else {
+                        format!("{done}\n{warnings}")
+                    };
+                    toast(client, ToastKind::Info, message, cx);
                 }
-                if let Some(error) = reply.error {
-                    if !warnings.is_empty() {
-                        toast(ToastKind::Info, warnings, window, cx);
-                    }
-                    toast(ToastKind::Error, error, window, cx);
+            }
+            if let Some(error) = reply.error {
+                if !warnings.is_empty() {
+                    toast(client, ToastKind::Info, warnings, cx);
                 }
-            })
+                toast(client, ToastKind::Error, error, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Shows a toast in the window of history client `client`, whatever has
+/// focus there (a conflict prompt would swallow a dispatched action).
+pub fn toast(client: ClientId, kind: ToastKind, message: String, cx: &mut App) {
+    let workspace = AppState::get(cx).workspaces.get(&client).cloned();
+    if let Some(workspace) = workspace {
+        workspace
+            .update(cx, |ws, cx| ws.show_toast(kind, message, cx))
             .ok();
-        })
-        .detach();
+    }
 }
 
 /// Copies or moves `sources` into `dest` through the platform's ordered
@@ -189,6 +195,7 @@ pub fn run_transfer(
     let work_count = AppState::get(cx).platform_work.clone();
     let wire_sources: Vec<String> = sources.iter().map(|p| wire::to_wire(p)).collect();
     let wire_dest = wire::to_wire(&dest);
+    let app = cx.to_async();
     window.spawn(cx, async move |cx| {
         let _turn = turn.lock().await;
         // Counted from its turn: a transfer queued behind a prompt waits on
@@ -290,13 +297,20 @@ pub fn run_transfer(
             handler.await;
         }
         let outcome = mutations::transfer_outcome(forward, &wire_sources, mode);
-        cx.update(|_, cx| {
+        // App-level, so it happens even if this window closed meanwhile.
+        app.update(|cx| {
             let result = match outcome.errors.first() {
                 Some(e) => Err(e.clone()),
                 None => Ok(()),
             };
             crate::ui::jobs::finish(job, result, outcome.cancelled, cx);
             publish(outcome.affected.clone(), cx);
+            // Moved entries keep their Date opened (`moveOpenHistory`).
+            for (from, to) in outcome.moved_sources.iter().zip(&outcome.created) {
+                crate::ui::opened::moved(from, to, cx);
+            }
+        });
+        cx.update(|_, cx| {
             pane.update(cx, |p, cx| {
                 p.finish_transfer(outcome.clone(), &dest, mode, cx)
             })

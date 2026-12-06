@@ -1088,25 +1088,37 @@ impl PaneView {
         let work = AppState::get(cx)
             .mutations
             .delete(session.client, wire_paths, permanent);
-        let job_label = label.clone();
+        let job = crate::ui::jobs::start(
+            crate::model::jobs::JobKind::Delete,
+            label.clone(),
+            None,
+            None,
+            cx,
+        );
         let work = crate::ui::mutations::in_turn(work, cx);
+        let app = cx.to_async();
+        let parents: Vec<String> = entries
+            .iter()
+            .filter_map(|(p, _)| crate::domain::paths::parent(p))
+            .collect();
         cx.spawn_in(window, async move |this, cx| {
-            let job = cx
-                .update(|_, cx| {
-                    crate::ui::jobs::start(crate::model::jobs::JobKind::Delete, job_label, None, None, cx)
-                })
-                .unwrap_or_default();
             let forward = work.await;
-            cx.update(|_, cx| {
+            // App-level, so it happens even if this pane or window closed.
+            app.update(|cx| {
                 let result = forward.result.as_ref().map(|_| ()).map_err(Clone::clone);
-                crate::ui::jobs::finish(job, result, false, cx)
-            })
-            .ok();
+                crate::ui::jobs::finish(job, result, false, cx);
+                crate::ui::mutations::publish(forward.affected.clone(), cx);
+                // Deleted folders leave the history (A:034).
+                AppState::request_prune(cx);
+                AppState::trash_changed(cx);
+                AppState::dirs_changed(cx, parents);
+                if let Ok(outcome) = &forward.result {
+                    crate::ui::opened::forgotten(outcome.succeeded.clone(), cx);
+                }
+            });
             let result = forward.result;
             let warning = forward.warning;
-            let affected = forward.affected;
             this.update_in(cx, |this, window, cx| {
-                crate::ui::mutations::publish(affected, cx);
                 if let Some(warning) = warning {
                     cx.emit(PaneEvent::Toast(ToastKind::Info, warning));
                 }
@@ -1124,15 +1136,6 @@ impl PaneView {
                 if let Some(message) = report.error {
                     cx.emit(PaneEvent::Toast(ToastKind::Error, message));
                 }
-                // Deleted folders leave the history (A:034).
-                AppState::request_prune(cx);
-                AppState::trash_changed(cx);
-                AppState::dirs_changed(
-                    cx,
-                    entries
-                        .iter()
-                        .filter_map(|(p, _)| crate::domain::paths::parent(p)),
-                );
                 this.refresh(cx);
                 let refused: Vec<(String, bool)> = entries
                     .into_iter()
@@ -1363,13 +1366,25 @@ impl PaneView {
                 };
                 let listed_dir = self.state.path().to_string();
                 self.committing = Some(editor);
+                let app = cx.to_async();
                 cx.spawn_in(window, async move |this, cx| {
                     let forward = task.await;
                     let warning = forward.warning;
                     let affected = forward.affected;
                     let outcome = forward.result.map(|receipt| native(&receipt.path));
-                    this.update_in(cx, |this, window, cx| {
+                    // App-level, so it happens even if this pane closed.
+                    app.update(|cx| {
                         crate::ui::mutations::publish(affected, cx);
+                        if let (Ok(new), InlineEdit::Rename { path: old, .. }) = (&outcome, &edit) {
+                            let new = wire::to_wire(new);
+                            // A renamed folder leaves the history (A:034).
+                            AppState::request_prune(cx);
+                            // A copied or cut entry follows its new name.
+                            crate::ui::clipboard::rekey(old.clone(), new.clone(), cx);
+                            crate::ui::opened::moved(old, &new, cx);
+                        }
+                    });
+                    this.update_in(cx, |this, window, cx| {
                         if let Some(warning) = warning {
                             cx.emit(PaneEvent::Toast(ToastKind::Info, warning));
                         }
@@ -1381,12 +1396,6 @@ impl PaneView {
                         // result then only refreshes, or reports a failure.
                         let current = this.editor_id() == Some(editor);
                         let here = this.state.path() == listed_dir;
-                        if let (Ok(new), InlineEdit::Rename { path: old, .. }) = (&outcome, &edit) {
-                            // A renamed folder leaves the history (A:034).
-                            AppState::request_prune(cx);
-                            // A copied or cut entry follows its new name.
-                            crate::ui::clipboard::rekey(old.clone(), wire::to_wire(new), cx);
-                        }
                         match outcome {
                             Ok(path) if current => this.finish_edit(Some(path), window, cx),
                             Ok(_) if here => this.refresh(cx),

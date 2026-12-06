@@ -624,3 +624,107 @@ fn a_move_across_filesystems_is_undone(cx: &mut TestAppContext) {
     );
     assert!(!other_root.join("notes.txt").exists());
 }
+
+/// Work outlives the window that started it (native
+/// `file-history-lifetime.spec.ts`): a transfer paused on its prompt when
+/// its window closes still settles, another window showing the folder
+/// re-reads it, and its job leaves every jobs panel.
+#[gpui_kit::test]
+fn closing_the_window_mid_transfer_still_refreshes_and_ends_the_job(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("notes.txt"), "old").unwrap();
+    let (other, other_ws) = open_workspace(cx, s(&alpha));
+    common::settle(cx, other, 3);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sources = vec![
+        fx.root.join("a.md"),
+        fx.root.join("notes.txt"),
+        fx.root.join("zeta.md"),
+    ];
+    let dest = alpha.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(
+                sources,
+                dest,
+                explorer_gpui::model::mutations::TransferMode::Copy,
+                w,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    common::settle(cx, other, 3);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    common::settle(cx, other, 3);
+    assert!(alpha.join("a.md").exists(), "the prefix landed");
+    assert!(
+        names_in(cx, &other_ws).contains(&"a.md".to_string()),
+        "the other window re-read the folder: {:?}",
+        names_in(cx, &other_ws)
+    );
+    let panel = cx
+        .update_window(other, |_, w, _| w.try_find("jobs-panel").is_some())
+        .unwrap();
+    assert!(!panel, "the job left the panel");
+}
+
+/// A delete whose window closes at once still refreshes other windows.
+#[gpui_kit::test]
+fn closing_the_window_right_after_a_delete_still_refreshes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (other, other_ws) = open_workspace(cx, s(&fx.root));
+    common::settle(cx, other, 3);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let target = s(&fx.root.join("notes.txt"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| p.delete(vec![(target, false)], false, w, cx));
+        w.remove_window();
+    })
+    .unwrap();
+    common::settle(cx, other, 3);
+    assert!(!fx.root.join("notes.txt").exists());
+    assert!(
+        !names_in(cx, &other_ws).contains(&"notes.txt".to_string()),
+        "{:?}",
+        names_in(cx, &other_ws)
+    );
+}
+
+/// Undo refused while a transfer waits on its conflict prompt (from the
+/// palette's handler, as a key would be swallowed by the modal prompt)
+/// still says why, though the prompt has focus.
+#[gpui_kit::test]
+fn a_refused_undo_reports_even_while_a_prompt_has_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("zeta.md"), "omega");
+    paused_copy(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        explorer_gpui::ui::mutations::run_history(
+            explorer_gpui::model::mutations::Direction::Undo,
+            w,
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(fx.root.join("omega.md").is_file(), "nothing was undone");
+    assert!(
+        has_toast(
+            cx,
+            &fx.ws,
+            ToastKind::Error,
+            "File operations are still in progress"
+        ),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+}

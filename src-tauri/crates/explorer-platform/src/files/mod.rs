@@ -49,6 +49,8 @@ pub mod prepared_selection;
 pub mod recovery;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;
+pub mod search_observation;
+pub mod search_watch;
 pub mod trash;
 pub mod trash_artifact;
 pub mod trash_inventory;
@@ -63,6 +65,7 @@ pub mod trash_outcome;
 #[cfg(unix)]
 pub mod tree_removal;
 pub mod video_info;
+pub mod watch_observation;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]

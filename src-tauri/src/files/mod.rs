@@ -74,7 +74,6 @@ pub(crate) mod publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub(crate) mod recovery;
 mod replacement;
-mod search_observation;
 pub mod shortcuts;
 pub mod trash;
 pub(crate) use explorer_platform::files::trash_artifact;
@@ -83,7 +82,6 @@ pub mod trash_inventory;
 use explorer_platform::files::trash_mounts;
 #[cfg(all(test, unix))]
 use explorer_platform::files::trash_origins;
-mod watch_observation;
 // Only the recovery lock/storage adapters, compiled for tests on Windows.
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_io;

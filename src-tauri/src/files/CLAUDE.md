@@ -25,6 +25,15 @@ rebuild one another. Successful cache coverage remains pane-owned. Test this
 through the real streaming command as well as the injected native watcher seam
 (#1007, ADR 0013 and ADR 0014).
 
+The recursive observation (`watch_observation.rs`, `search_observation.rs`)
+and its cache invalidation (`search_watch.rs`) live in the platform crate
+(#2046). The app's `fs_watcher.rs` admits recursive coverage only while a
+directory lease covers the root; a shell without leases uses
+`search_watch::SearchCacheWatch`, which covers a searched root until it
+releases it. App tests reach the injected watcher (`NativeHarness`), change
+receipts and the registration gate through the platform's `test-support`
+feature.
+
 Recursive recovery must also check live demand before each individual root's
 native registration: checking only around a multi-root recovery lets a blocked
 first root hide cancellation of later roots. Preserve the captured demand

@@ -129,9 +129,11 @@ fn read_sample(path: &str) -> std::io::Result<Vec<u8>> {
 
 pub async fn probe_video_codec(path: String) -> VideoCodecInfo {
     // Probing failure is not an error: the UI falls back to an unknown codec.
-    crate::executor::spawn_blocking(move || read_sample(&path).map(|s| sniff(&s)).unwrap_or_default())
-        .await
-        .unwrap_or_default()
+    crate::executor::spawn_blocking(move || {
+        read_sample(&path).map(|s| sniff(&s)).unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Copies `source` to the user-chosen `destination` with the platform copy

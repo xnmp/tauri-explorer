@@ -19,8 +19,14 @@ import {
   withWindowMaterial,
 } from "$lib/domain/translucency";
 
-// Literal path so the unit-test selector's text scan finds this input.
+// Literal paths so the unit-test selector's text scan finds these inputs. The
+// app module maps materials onto Tauri's window effects; the platform crate
+// owns the material policy and names (#2046).
 const TRANSLUCENCY_RS = new URL("../../src-tauri/src/translucency.rs", import.meta.url);
+const PLATFORM_TRANSLUCENCY_RS = new URL(
+  "../../src-tauri/crates/explorer-platform/src/translucency.rs",
+  import.meta.url,
+);
 
 const MAC = { isMac: true, isWindows: false };
 const WINDOWS = { isMac: false, isWindows: true };
@@ -116,6 +122,7 @@ describe("legacyTranslucency", () => {
 
 describe("parity with the native side", () => {
   const source = readFileSync(TRANSLUCENCY_RS, "utf8");
+  const policy = readFileSync(PLATFORM_TRANSLUCENCY_RS, "utf8");
 
   it("names the same macOS material as src-tauri/src/translucency.rs", () => {
     const match = /const MACOS_VIBRANCY_MATERIAL:[^=]*=\s*WindowEffect::(\w+)\s*;/.exec(source);
@@ -127,7 +134,7 @@ describe("parity with the native side", () => {
 
   it("publishes the material names this module accepts", () => {
     for (const name of ["vibrancy", "acrylic", "mica"]) {
-      expect(source).toContain(`=> "${name}"`);
+      expect(policy).toContain(`=> "${name}"`);
       expect(isTranslucencyMaterial(name)).toBe(true);
     }
     expect(source).toContain("__TRANSLUCENCY_MATERIAL__");

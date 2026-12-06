@@ -12,6 +12,7 @@ fn entries(count: usize) -> Arc<Vec<FileEntry>> {
                 kind: FileKind::File,
                 size: i as u64,
                 modified: "2026-01-01T00:00:00".into(),
+                modified_nanos: 0,
                 is_symlink: false,
                 symlink_target: None,
                 is_empty: None,

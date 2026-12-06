@@ -18,7 +18,7 @@
   import PreviewImageSurface from "./PreviewImageSurface.svelte";
   import { getFileType, formatDate } from "$lib/domain/file-types";
   import VideoIndicator from "./VideoIndicator.svelte";
-  import { formatResolution, formatSize, isSystemHidden, type FileEntry } from "$lib/domain/file";
+  import { formatResolution, formatSize, isSystemHidden, modifiedStamp, type FileEntry } from "$lib/domain/file";
   import { settingsStore } from "$lib/state/settings.svelte";
   import { frecencyStore } from "$lib/state/frecency.svelte";
   import { getScmStore } from "$lib/state/scm.svelte";
@@ -136,7 +136,7 @@
     return "fit";
   });
   const previewKey = $derived(
-    selectedFile ? `${selectedFile.path}|${selectedFile.modified}|${selectedFile.size}|${localPreviewRevision}` : null,
+    selectedFile ? `${selectedFile.path}|${modifiedStamp(selectedFile)}|${selectedFile.size}|${localPreviewRevision}` : null,
   );
 
   // One replacement owns all format data, loading/held state and errors.

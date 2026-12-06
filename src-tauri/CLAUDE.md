@@ -165,6 +165,22 @@ listing), since `env!("CARGO_PKG_VERSION")` in the platform is the platform's.
 Progress and plugin-job events cross as `progress::ProgressSink` and
 `plugin_job::PluginJobEvents` (the app's `AppEvents` from #2043, and `TauriJobEvents`).
 
+The shell seams the GPUI shell's batch C needed moved too (#2046). Quick
+Open's recursive cache watch is the platform's `files::watch_observation`,
+`files::search_observation` and `files::search_watch`: the app's
+`files/fs_watcher.rs` keeps the directory leases and admits recursive coverage
+per lease through `recursive_observation`, and a shell without leases uses
+`search_watch::SearchCacheWatch` as its `SearchCacheCoverage`. The clipboard
+exposes `FileClipboardSnapshot` accessors and a `FileClipboard` worker handle;
+`fake_backend::FakeOs`, the injected `NativeHarness` watcher, change receipts,
+the registration gate and the Wayland data-control test compositor are
+`cfg(test)` or `test-support` only. `files::video_info`, `files::pdf_preview`
+and the translucency material policy (`translucency`) are platform cores; the
+app keeps their Tauri commands, the `WindowEffect` mapping, the init scripts
+and `url_material`. Listing rows carry their sub-second modification time
+(`modified_nanos`) so content versions see same-second rewrites
+(`docs/lessons/2046-sub-second-content-versions.md`).
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

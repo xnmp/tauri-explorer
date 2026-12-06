@@ -10,6 +10,8 @@
 //! (#835, #877, #927).
 
 mod data_control;
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::clipboard) mod test_compositor;
 mod wayland;
 mod x11;
 

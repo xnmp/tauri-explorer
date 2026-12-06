@@ -36,6 +36,7 @@ fn build_fixture(count: usize) -> Vec<FileEntry> {
                 kind,
                 size: (shuffled as u64) * 137,
                 modified: "2024-01-01T00:00:00Z".to_string(),
+                modified_nanos: 0,
                 is_symlink: false,
                 symlink_target: None,
                 is_empty: None,

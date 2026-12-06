@@ -18,6 +18,11 @@ export interface FileEntry {
   readonly kind: FileKind;
   readonly size: number;
   readonly modified: string; // ISO 8601
+  /**
+   * Nanoseconds past `modified`'s whole second; absent when 0 (#2046). With
+   * `size` it versions the content, so two writes within one second differ.
+   */
+  readonly modified_nanos?: number;
   readonly is_symlink?: boolean;
   readonly symlink_target?: string;
   readonly is_empty?: boolean;
@@ -25,6 +30,15 @@ export interface FileEntry {
   readonly is_git_repo?: boolean;
   /** Present only on entries of the in-app Trash location (#863). */
   readonly trash?: TrashEntryInfo;
+}
+
+/**
+ * `modified` to the nanosecond, for content-version keys: unlike the listing's
+ * whole-second `modified` text it changes when a file is rewritten within one
+ * second (#2046). Whole-second times keep their `modified` text.
+ */
+export function modifiedStamp(entry: { readonly modified: string; readonly modified_nanos?: number }): string {
+  return entry.modified_nanos ? `${entry.modified}+${entry.modified_nanos}` : entry.modified;
 }
 
 /** Where a trashed entry came from; its `path` is a `trash://` identity. */

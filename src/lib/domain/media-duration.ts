@@ -2,7 +2,7 @@
  * Playback length for the Details view's Length column (#995). Pure: the
  * resolver in `state/media-durations.svelte.ts` owns probing and caching.
  */
-import type { FileEntry } from "./file";
+import { modifiedStamp, type FileEntry } from "./file";
 import { mediaTime } from "./video-preview";
 
 /** Resolved playback length in seconds, or `null` when it cannot be read. */
@@ -16,6 +16,6 @@ export function formatMediaDuration(seconds: MediaDuration | undefined): string 
 }
 
 /** Cache identity: a duration stays valid while the file's size and mtime do. */
-export function mediaDurationRevision(entry: Pick<FileEntry, "size" | "modified">): string {
-  return `${entry.size}:${entry.modified}`;
+export function mediaDurationRevision(entry: Pick<FileEntry, "size" | "modified" | "modified_nanos">): string {
+  return `${entry.size}:${modifiedStamp(entry)}`;
 }

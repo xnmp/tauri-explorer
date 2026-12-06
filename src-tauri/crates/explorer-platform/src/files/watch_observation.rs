@@ -1,5 +1,7 @@
-//! Shared native registration and recovery. Lease ownership lives separately in
-//! directory_watches; callbacks never lock that registry or the filesystem service.
+//! Shared native registration and recovery (`notify`). Lease ownership lives
+//! separately (the app's `files/directory_watches.rs`); callbacks never lock
+//! that registry or the filesystem service. Moved from the app with the
+//! recursive search-cache coverage that uses it (#2046).
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,17 +11,17 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-pub(super) type Callback = Box<dyn Fn(notify::Result<Event>) + Send + 'static>;
-pub(super) type Factory = Box<dyn Fn(Callback) -> notify::Result<Box<dyn Watcher + Send>> + Send>;
-pub(super) type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
+pub type Callback = Box<dyn Fn(notify::Result<Event>) + Send + 'static>;
+pub type Factory = Box<dyn Fn(Callback) -> notify::Result<Box<dyn Watcher + Send>> + Send>;
+pub type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mode {
+pub enum Mode {
     Direct,
     Recursive,
 }
 
-pub(super) enum Notice {
+pub enum Notice {
     Changed { path: PathBuf, names: bool },
     Lost(Vec<PathBuf>),
     Invalidated(Vec<PathBuf>),
@@ -122,7 +124,7 @@ impl Source {
         self.event_received(result, self.state.load(Ordering::Acquire));
     }
     fn event_received(&self, result: notify::Result<Event>, received_state: u8) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let observed_at = Instant::now();
         if received_state & RETIRED != 0 {
             return;
@@ -214,10 +216,10 @@ impl Source {
             if !self.healthy() {
                 break;
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let delivered_path = path.clone();
             (self.notify)(Notice::Changed { path, names });
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if names {
                 let paths = match self.mode {
                     Mode::Recursive => vec![delivered_path],
@@ -228,7 +230,7 @@ impl Source {
                         .cloned()
                         .collect(),
                 };
-                tests::record_change(self.mode, &paths, observed_at);
+                test_doubles::record_change(self.mode, &paths, observed_at);
             }
         }
     }
@@ -251,7 +253,7 @@ impl Retry {
 
 /// Read-only health retains the callback's live fault/retirement state, so
 /// publishing a snapshot never hides a native error that arrives afterward.
-pub(super) struct Coverage {
+pub struct Coverage {
     source: Arc<Source>,
     covered: HashSet<PathBuf>,
 }
@@ -262,7 +264,7 @@ impl Coverage {
     }
 }
 
-pub(super) struct Observation {
+pub struct Observation {
     mode: Mode,
     factory: Factory,
     notify: Notify,
@@ -306,7 +308,7 @@ impl Observation {
     pub fn healthy(&self, path: &Path) -> bool {
         self.source.healthy() && self.covered.contains(path)
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn needs_work(&self) -> bool {
         self.next_work_at(Instant::now()).is_some()
     }
@@ -649,6 +651,9 @@ fn unavailable(path: &Path) -> notify::Error {
     notify::Error::generic(&format!("Observation unavailable for {}", path.display()))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_doubles;
+
 #[cfg(test)]
 #[path = "../../test_support/watch_observation.rs"]
-pub(super) mod tests;
+mod tests;

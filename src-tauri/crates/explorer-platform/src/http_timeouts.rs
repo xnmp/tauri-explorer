@@ -6,14 +6,14 @@
 
 use std::time::Duration;
 
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(crate) fn bounded_agent() -> ureq::Agent {
+pub fn bounded_agent() -> ureq::Agent {
     bounded_agent_with(CONNECT_TIMEOUT, OVERALL_TIMEOUT)
 }
 
-pub(crate) fn bounded_agent_with(connect: Duration, overall: Duration) -> ureq::Agent {
+pub fn bounded_agent_with(connect: Duration, overall: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(connect))
         .timeout_global(Some(overall))
@@ -21,20 +21,21 @@ pub(crate) fn bounded_agent_with(connect: Duration, overall: Duration) -> ureq::
         .into()
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
+/// A stalled-server fixture for the platform's and the app's tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::thread::JoinHandle;
 
     /// A server that accepts connections and never answers. Dropping the
     /// guard stops it and releases the held sockets.
-    pub(crate) struct StalledServer {
-        pub(crate) addr: SocketAddr,
+    pub struct StalledServer {
+        pub addr: SocketAddr,
         _thread: JoinHandle<()>,
         _stop: std::sync::mpsc::Sender<()>,
     }
 
-    pub(crate) fn stalled_server() -> StalledServer {
+    pub fn stalled_server() -> StalledServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = std::sync::mpsc::channel::<()>();

@@ -3,7 +3,7 @@
 use crate::error::AppError;
 use explorer_platform::thumbnails as platform;
 pub use platform::FolderPreview;
-pub(crate) use platform::{check_image_file_size, decode_limits, ffmpeg_path, is_supported_video};
+pub(crate) use platform::{check_image_file_size, decode_limits, ffmpeg_path};
 
 pub(crate) mod preview_rendition;
 

@@ -2,7 +2,8 @@
 
 Status: Accepted.
 
-Governs: `src-tauri/src/media_duration.rs`,
+Governs: `src-tauri/crates/explorer-platform/src/media_duration.rs` (the
+probe; #2040), `src-tauri/src/media_duration.rs` (its Tauri command),
 `src/lib/state/media-durations.svelte.ts`.
 
 ## Problem

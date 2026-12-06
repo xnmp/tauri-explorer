@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn shared_release_order_vectors() {
         let vectors: Vec<(String, String, bool)> = serde_json::from_str(include_str!(
-            "../../test_support/release-order-vectors.json"
+            "../../../../test_support/release-order-vectors.json"
         ))
         .unwrap();
         assert!(vectors.len() > 30, "{} vectors", vectors.len());

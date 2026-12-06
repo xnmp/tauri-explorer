@@ -242,6 +242,13 @@ fn typed_keys_run_in_the_shell_and_its_output_is_painted(cx: &mut TestAppContext
         lines.iter().any(|l| l == "abc-123"),
         "and its output follows"
     );
+    // The shell started in the pane's folder.
+    run_command(cx, &fx, "pwd");
+    assert!(
+        painted(cx, &fx).contains(&s(&fx.root)),
+        "{:?}",
+        painted(cx, &fx)
+    );
 }
 
 #[gpui_kit::test]

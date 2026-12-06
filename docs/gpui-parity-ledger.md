@@ -1,6 +1,6 @@
 # GPUI shell parity ledger (#2022)
 
-This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05.
+This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F).
 
 Statuses: **Ported** (behaviour exists; GPUI headless test named where one covers it), **Partial** (core exists, spec checks details the shell lacks), **Gap** (not implemented), **N/A (WebView)** (exists only because of the WebView/DOM/CSS architecture; no meaning in a native shell). Spec-level judgement: a spec with several cases takes the status of its weakest significant case. "Unverified" in a note means the behaviour may exist but no GPUI test covers it.
 
@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 61 | 119 | 103 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 9 | 28 | 24 | 4 |
+| Browser (`e2e/`) | 320 | 71 | 124 | 88 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 12 | 29 | 20 | 4 |
 
 ## Verified outside the spec triage
 
@@ -24,7 +24,7 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 17 specs
+- Other (breadcrumb drop, file picker, legacy tab-title settings, etc.): 3 specs
 - Plugins: 16 specs
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
@@ -32,15 +32,13 @@ Browser specs:
 - AI features: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
-- Thumbnails: 3 specs (folder and row thumbnails, the size setting)
 - Image editor and clipboard images: 4 specs
-- Themes and layouts: 6 specs
+- Themes and layouts: 6 specs (layout themes, theme from image, interaction theme controls)
 - Undo/redo and recovery: 1 spec (an edited durable move record, which needs the opt-in `durable-recovery` feature)
 - Multiple windows and window chrome: 4 specs
 - Updater: 3 specs
 - SCM panel: 3 specs
 - Google Drive: 2 specs
-- Terminal: 2 specs
 
 Native specs:
 
@@ -48,7 +46,6 @@ Native specs:
 - Multiple windows and window chrome: 5 specs
 - Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 2 specs
 - Previews (PDF, video): 4 specs
-- Terminal: 4 specs
 - Plugins: 3 specs
 - Git graph: 3 specs
 - Image editor and clipboard images: 1 spec
@@ -69,7 +66,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
-| `about-command.spec.ts` | Gap | No About dialog or version display |
+| `about-command.spec.ts` | Ported | About from the palette shows the running build's version and the platform's environment facts; Escape, Close and a click outside dismiss it, and it reopens (ui_workspace::about_shows_the_running_version_and_environment_and_dismisses). The version is this shell's own crate version |
 | `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
 | `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
@@ -129,7 +126,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `filelist.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; no view-switch clipboard styling checks |
 | `filelist-ctrl-home-end.spec.ts` | Ported | Ctrl+Home/End covered in all views; arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave |
 | `filter-auto-select.spec.ts` | Ported | filter_selection_follows_the_query; clearing or no match clears selection |
-| `floating-islands.spec.ts` | Gap | No layout themes |
+| `floating-islands.spec.ts` | Gap | No layout themes: layouts are stylesheets over the WebView's DOM, each needing a native implementation |
 | `folder-peek-caret-option.spec.ts` | Partial | Caretless click toggles and selects, refused double-click notice with 60s cooldown, carets setting and palette toggle live, hover Open action, restored tabs keep peeks (`tests/ui_peek.rs` `caretless_rows_toggle_on_click_and_refuse_double_click`, `a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none`); Open placement under Name-column resize unverified |
 | `folder-peek-details.spec.ts` | Ported | `tests/ui_peek.rs` `a_caret_opens_a_folder_in_place_indented_under_it`, `nested_peeks_are_remembered_and_empty_folders_say_so`; per-level sort in `model::peek` unit tests |
 | `folder-peek-filter.spec.ts` | Partial | Filter keeps folders with a match up to 3 levels deep (bounded walk, `domain::folder_peek::filter_keeps` unit tests); no UI test |
@@ -142,7 +139,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); no grip, motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
 | `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
 | `folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test |
-| `folder-thumbnails.spec.ts` | Gap | No folder thumbnails |
+| `folder-thumbnails.spec.ts` | Partial | At Large/Extra Large a folder with images shows up to three photos from the platform's folder preview; an imageless folder keeps a plain icon of the same glyph size; Small/Medium never preview (ui_thumbnail_size folder tests); no photo tilt (GPUI cannot rotate), no emblems on the flap, and a preview refreshes only with its parent listing |
 | `gdrive-folder-icon.spec.ts` | Gap | No Google Drive support |
 | `git-command-palette.spec.ts` | Ported | the_palette_offers_live_git_targets_only_with_a_graph (branch checkout/merge, commit checkout/cherry-pick/rebase/jump, stash targets from the shown graph) |
 | `git-graph.spec.ts` | Partial | ui_git_graph.rs: palette/Ctrl+Alt+G open with refs, toggle off, per-pane, outside-repo toast, branch filter, F5 fetch with feedback, remote-only tracking checkout, detail files, uncommitted row, merge muting, compact dates, row menu, create branch, checkout, copy hash. Missing: PR badges/CI logs (out of scope), F5 local-branch sync setting, author checkboxes, column resize/parent column, lineage tracing, inline expansion and per-file diffs (details are a bottom panel), instant cached re-show |
@@ -199,7 +196,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
 | `keyboard-traversal.spec.ts` | N/A (WebView) | DOM Tab order across regions |
 | `language-models-settings.spec.ts` | Gap | No AI settings |
-| `layout-themes.spec.ts` | Gap | No layout themes |
+| `layout-themes.spec.ts` | Gap | No layout themes or Switch Layout...; Compact density also unported |
 | `lazy-dialog-failure.spec.ts` | N/A (WebView) | Lazy JS chunk load failure |
 | `lazy-dialog-lifetime.spec.ts` | N/A (WebView) | Lazy JS chunk dialog teardown |
 | `lazy-git-graph.spec.ts` | N/A (WebView) | Lazy JS chunk loading of graph |
@@ -249,7 +246,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `overlay-stacking.spec.ts` | N/A (WebView) | DOM layering over title bar |
 | `palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands |
 | `palette-page-keys.spec.ts` | Partial | PageUp/PageDown supported; spec's 10-row jump and clamp unverified |
-| `palette-synonyms.spec.ts` | Gap | No palette synonym search |
+| `palette-synonyms.spec.ts` | Ported | "hotkeys" lists Keyboard Shortcuts (ui_workspace::a_palette_synonym_finds_the_keyboard_shortcuts_command); keywords are the WebView's |
 | `pane-creation-motion.spec.ts` | N/A (WebView) | Animated reveal coordination in the DOM |
 | `pane-creation-perf.spec.ts` | N/A (WebView) | DOM layout settling during animated pane creation |
 | `pane-dialogs.spec.ts` | N/A (WebView) | Window child dialog lifetime per pane |
@@ -294,10 +291,10 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner |
 | `quick-open-large-directory.spec.ts` | Partial | Walk is explorer-platform streaming search, capped at 20 rows; latency unmeasured |
 | `quick-open-search-debounce.spec.ts` | Ported | tests/ui_workspace.rs quick_open_matches_history_now_and_walks_after_the_debounce, quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk |
-| `quickopen-debug.spec.ts` | Gap | No Quick Open debug view |
-| `quickopen-downvote.spec.ts` | Gap | No Quick Open downvote |
-| `recent-count-menu.spec.ts` | Gap | No Recent header menu or count setting |
-| `recent-location-downvote.spec.ts` | Gap | No recent-location downvote |
+| `quickopen-debug.spec.ts` | Ported | Footer shows Alt+D; Alt+D toggles the saved quickOpenDebug and each row's score breakdown (ui_workspace::quick_open_alt_d_shows_the_score_breakdown) |
+| `quickopen-downvote.spec.ts` | Ported | Row button (shown on the hovered or selected row, with the WebView's tooltip) and Ctrl+Delete soft-downvote a result: it leaves the Recent list at once, others stay, frecency falls but is kept (ui_workspace::quick_open_downvotes_drop_a_result_from_the_recent_list; store::a_downvote_lowers_the_score_now_and_recovers_with_use) |
+| `recent-count-menu.spec.ts` | Partial | The Recent header menu lists 3/5/10/15/20 plus the current count, checks the current one, and changes and saves recentItemsCount (ui_workspace::the_recent_header_menu_changes_how_many_recents_are_listed); the Bookmarks header menu's Restore exists; menu placement at zoom unverified |
+| `recent-location-downvote.spec.ts` | Partial | Dismissing a Recent row downvotes it with dismissal, persisted, and the next file action restores it (store::a_downvote_lowers_the_score_now_and_recovers_with_use); recovery after a file preview and the per-view browse/reload cases unverified |
 | `recycle-bin-feedback.spec.ts` | Partial | Recycle Bin opens trash dir; no distinct icon or launcher-failure toast |
 | `recycle-bin-sidebar.spec.ts` | Ported | Recycle Bin sidebar entry opens XDG trash |
 | `redo.spec.ts` | Ported | ui_history::ctrl_z_reverts_a_rename_and_ctrl_y_reapplies_it (Ctrl+Y and Ctrl+Shift+Z, on disk and listed, "Undo: Renamed …" toast) |
@@ -308,7 +305,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `report-trails.spec.ts` | Gap | No bug reports |
 | `resizable-preview.spec.ts` | Ported | dragging_the_edge_resizes_within_bounds_and_persists (drag, min 160, max 600, persisted) |
 | `resize-handle.spec.ts` | N/A (WebView) | CSS resize-handle hit-area contract |
-| `row-thumbnails.spec.ts` | Gap | Thumbnails only in Tiles; no Details/List row thumbnails |
+| `row-thumbnails.spec.ts` | Ported | rowThumbnails: 58px Details rows, 62px List slots (58px entries) in column flow and classic List, 48px thumbnails with icon fallbacks, the Date cell under its header, the cursor on the pitch, and off restores 32/30px (tests/ui_row_thumbnails.rs); videos keep their icon (no video frames in this shell) |
 | `scm-diff-view.spec.ts` | Gap | No SCM diff viewer |
 | `scm-file-history.spec.ts` | Gap | No SCM file-history entry point (the graph has a file path filter) |
 | `scm-filter.spec.ts` | Gap | No SCM filter |
@@ -326,7 +323,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `single-tab-window-controls.spec.ts` | Ported | Minimise, maximise and close draw in-app on Linux and Windows under any decoration mode (`ui/window_chrome.rs`, `window_controls_draw_under_server_decorations`, headless-verified; pixel check pending); the single tab shows beside them |
 | `slow-load-diagnostics.spec.ts` | Gap | No diagnostics reporting |
 | `sorting.spec.ts` | Partial | Name/Size/Modified header sort; no Type sort or palette sort commands |
-| `special-folder-badges.spec.ts` | Gap | No special-folder badges |
+| `special-folder-badges.spec.ts` | Partial | Special folders carry their kind badge bottom-left in every view through the shared icon renderer (domain::special_folders badge geometry tests); clearance from the caret and the Git chip, and per-pack variants, unverified headlessly |
 | `special-folder-icons.spec.ts` | Partial | System-folder colours exist; no per-pack special-folder icons |
 | `special-folder-icons-everywhere.spec.ts` | Partial | Home and system folders coloured; no pack-native special icons |
 | `split-tab-title.spec.ts` | Partial | Disambiguated titles; focus-following pane highlight unverified |
@@ -340,25 +337,25 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `tab-overflow.spec.ts` | Partial | tests/ui_tabs.rs crowded_tabs_shrink_to_icons_and_keep_the_controls_reachable, tab_search_appears_only_once_tabs_crowd, an_overflowing_strip_reveals_the_active_tab_through_every_change, arrows_and_the_wheel_browse_tabs_without_activating_them, tab_search_filters_by_path_and_activates_an_offscreen_tab, tab_search_keys_pointer_dismissal_and_placement, holding_a_dragged_tab_at_an_edge_scrolls_to_distant_tabs; the tab slide-in animation, active-tab fillets and the edge fade are not ported |
 | `tab-state-write-coalescing.spec.ts` | N/A (WebView) | localStorage write coalescing |
 | `tab-switch-retained.spec.ts` | Partial | Tabs switch; scroll offset and row reuse retention unverified |
-| `tab-title-git-root.spec.ts` | Gap | No git repo tab title |
+| `tab-title-git-root.spec.ts` | Partial | Default-on behaviour: branch glyph and repo › folder, just the repo at its root (ui_git::a_tab_inside_a_repository_shows_the_repo_then_the_folder); the tabTitleGitRoot off setting is not ported |
 | `tab-title-git-root-legacy-settings.spec.ts` | Gap | No git repo tab icon or settings migration |
-| `terminal-panel.spec.ts` | Gap | No terminal |
-| `terminal-resize-contract.spec.ts` | Gap | No terminal |
+| `terminal-panel.spec.ts` | Ported | Alt+M T opens a live shell and toggles it without ending it, also from a focused terminal; only Quick Open, the palette, Ctrl+PageUp/Down and the toggle chord leave a focused terminal (Ctrl+C/F, Alt+M B stay); the palette follows theme previews and commits; Alt+T inserts quoted paths and focuses it; Hide; cwd-sync rows default on (tests/ui_terminal.rs, ui_themes::the_terminal_palette_follows_previews_and_commits, domain::terminal_keys). xterm DOM checks are N/A |
+| `terminal-resize-contract.spec.ts` | Partial | The top edge follows the pointer, commits terminalPanelHeight on release and the grid and PTY follow (ui_terminal::the_grid_fits_the_panel_and_the_shell_sees_the_size); turning the flag off ends the shell; keyboard resizing of the separator and zoom variants not ported |
 | `test-ctrlp.spec.ts` | Ported | quick_open_navigates_to_a_nested_folder |
 | `test-paste-select.spec.ts` | Ported | Pasted items get selected; copy_paste_duplicates_in_place_and_into_folders |
 | `text-preview-fullscreen.spec.ts` | Partial | double_clicking_text_goes_fullscreen_and_the_close_button_exits; Up/Down scroll in fullscreen; no wheel zoom |
-| `theme-accessibility.spec.ts` | Partial | Light/Dark exist; WCAG contrast of the other themes not applicable |
-| `theme-duplicate-id.spec.ts` | Gap | No theme picker |
-| `theme-from-image.spec.ts` | Gap | No theme-from-image |
-| `theme-from-image-selection.spec.ts` | Gap | No theme-from-image |
+| `theme-accessibility.spec.ts` | Partial | Every WebView theme is drawn from its own CSS; the WCAG gate (domain::theme text_meets_wcag_aa_on_every_surface) covers light and dark only |
+| `theme-duplicate-id.spec.ts` | Ported | Two user files defining one id list once with the last definition winning and painting; no soft-lock (ui_themes::a_duplicated_theme_id_lists_once_with_the_last_definition_winning) |
+| `theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in the Tauri crate (src-tauri/src/palette.rs), not explorer-platform; needs that extraction first |
+| `theme-from-image-selection.spec.ts` | Gap | No theme-from-image (see theme-from-image.spec.ts) |
 | `theme-no-flash.spec.ts` | N/A (WebView) | Pre-paint theme application in WebView |
-| `theme-picker.spec.ts` | Partial | Light/Dark toggle only; no picker |
+| `theme-picker.spec.ts` | Ported | Switch Theme... over every bundled and user theme: commit applies first time and saves, Escape reverts an arrowed preview, Page Up/Down move five and clamp, filtering pages within matches and an empty result stays usable (tests/ui_themes.rs) |
 | `themed-scrollbars.spec.ts` | Partial | The thin pill scrollbar (`ui/scrollbar.rs`, spec § 12) sits on the file lists, palette, Quick Open, Search in Files, Settings, keybinding editor and cheatsheet (`every_scroller_carries_the_thin_scrollbar`, headless-verified; pixel check pending); peek cards and panels, Miller columns, the sidebar and the preview have none; no "hover of the scroller" thumb state (gpui-base only distinguishes bar and thumb hover) |
 | `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
 | `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
 | `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
 | `thumbnail-loads.spec.ts` | Partial | A queued key is requested once, waiters leave with keys that fail or drop out of the queue, and on-screen bitmaps are never evicted past capacity (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
-| `thumbnail-size.spec.ts` | Gap | Tiles thumbnails are fixed at 48px; no Thumbnail Size setting |
+| `thumbnail-size.spec.ts` | Ported | thumbnailSize Small/Medium/Large/Extra Large drives icon size, column width and columns per row, saved and kept across a restart; Large/Extra Large draw 192/256px thumbnails; a thumbnail landing during a press keeps the selection and preview (tests/ui_thumbnail_size.rs); the per-folder size override is not ported |
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
 | `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |
 | `tiles-perf-logging.spec.ts` | N/A (WebView) | DOM onscroll handler wiring |
@@ -374,13 +371,13 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `user-report-draft-persistence.spec.ts` | Gap | No bug reports |
 | `user-report-small-window.spec.ts` | Gap | No bug reports |
 | `user-report-video.spec.ts` | Gap | No bug reports |
-| `user-theme-stylesheet.spec.ts` | Gap | No user CSS themes |
+| `user-theme-stylesheet.spec.ts` | Ported | A user theme in <config>/themes paints, is listed, and draws before the first frame after a restart; edits and removal redraw live (ui_themes::a_user_theme_paints_is_listed_and_persists_across_a_restart, editing_or_removing_the_active_user_theme_redraws_live) |
 | `video-click-fullscreen.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-indicators.spec.ts` | Gap | No video markers |
 | `video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) |
 | `virtualization-windowing.spec.ts` | N/A (WebView) | DOM virtualization contract |
-| `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; no terminal ownership or terminal-conflict rules |
+| `window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; a focused terminal owns its keys (ui_terminal); terminal-conflict rules for user bindings unverified |
 | `window-material.spec.ts` | Partial | `explorer_platform::translucency`'s material maps onto `WindowBackgroundAppearance` (vibrancy/acrylic → Blurred, Mica → MicaBackdrop, off or none → Opaque) at window creation and on change (unit-tested; no window opened). Surfaces are painted opaque, so the material is not visible until they adopt the 0.82 coverage |
 | `window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified |
 | `window-tab-drag-lifetime.spec.ts` | Ported | tests/ui_tabs.rs a_release_reorders_and_a_still_press_is_a_click, escape_cancels_a_drag_and_the_later_release_does_nothing, a_new_press_replaces_the_drag_and_another_button_cancels, closing_tabs_under_a_drag_ends_it (the strip's unmount: a changed tab count or a hidden row ends the drag) |
@@ -443,10 +440,10 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
 | `shared-ai-services.spec.ts` | Gap | No AI or plugins |
 | `smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check |
-| `terminal-input-order.spec.ts` | Gap | No terminal |
-| `terminal-key-ownership.spec.ts` | Gap | No terminal |
-| `terminal-resize.spec.ts` | Gap | No terminal |
-| `terminal.spec.ts` | Gap | No terminal |
+| `terminal-input-order.spec.ts` | Ported | Real PTY: typed key bursts and pastes reach the shell in order through the platform's sequencer (ui_terminal::typed_keys_run_in_the_shell_and_its_output_is_painted, ctrl_v_pastes_clipboard_text_into_the_shell_not_files) |
+| `terminal-key-ownership.spec.ts` | Ported | Ctrl+Q and other Explorer keys go to the terminal application (domain::terminal_keys only_core_navigation_leaves_a_focused_terminal; ui_terminal::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation) |
+| `terminal-resize.spec.ts` | Partial | A drag resizes the grid and the PTY (stty size matches) with the shell usable afterwards; zoomed drags and keyboard resizing unverified |
+| `terminal.spec.ts` | Ported | Real PTY: Alt+M T opens a live shell in the explorer's folder, typed commands run and print, Alt+M T from inside hides it and keeps the session, exit offers Restart, closing the window ends the shell (tests/ui_terminal.rs) |
 | `theme-switch.spec.ts` | Ported | The first palette toggle flips the theme and the second flips it back (the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings) |
 | `trash-view.spec.ts` | Ported | ui_trash::delete_trashes_the_item_and_the_bin_lists_and_restores_it (exact name and bytes, destination refreshed) |
 | `video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) |

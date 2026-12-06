@@ -130,7 +130,7 @@ L:1552-horizon-git-folder-red	lesson	#1552 — Horizon repository folders read a
 L:1553-filled-tau-app-icon	lesson	#1553 — Windows app icon read oversized; tau was see-through	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
 L:1554-drag-out-of-trash	lesson	Dragging out of the Trash (#1554)	trash:// entries fed into native drop pipeline	drag,trash,restore,nothing happens	RULE	HONOURED-TESTED	-	trash
 L:1579-content-search-late-cancel	lesson	#1579 — a superseded content search's late cancel removed its replacement's listener	shared listener slot torn down by late await	search stuck loading,typing fast	N/A-WEBVIEW	-	-	content-search
-L:1580-terminal-restart-navigation	lesson	#1580 — a shell (re)started during navigation stayed in the old folder	effect gated on non-reactive readiness	terminal,cwd,restart,stale folder	RULE	FEATURE-NOT-PORTED	-	terminal
+L:1580-terminal-restart-navigation	lesson	#1580 — a shell (re)started during navigation stayed in the old folder	effect gated on non-reactive readiness	terminal,cwd,restart,stale folder	RULE	HONOURED-TESTED	-	terminal
 L:1581-quick-open-search-id-adoption	lesson	#1581 — a window could adopt another search's stream events	broadcast events adopted by first-seen id	wrong results,quick open,multi window	N/A-WEBVIEW	-	-	quick-open
 L:1582-file-recovery-retire-loading	lesson	#1582 — reclaiming retained space could leave recovery loading forever	busy flag fenced by wrong counter	loading stuck,recovery,reclaim	RULE	HONOURED-TESTED	-	undo-redo
 L:1583-pdf-preview-controls-wrap	lesson	#1583 — PDF preview controls wrapped in a narrow preview pane	flex-wrap and CSS container query zoom	pdf,toolbar wrap,narrow preview	N/A-WEBVIEW	-	-	preview
@@ -141,11 +141,11 @@ L:1591-gitignore-entry-escaping	lesson	.gitignore entries must be escaped and an
 L:1592-non-utf8-filenames	lesson	Non-UTF-8 file names (#1592)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
 L:1593-watcher-debounce-starvation	lesson	Watcher debounce needs a maximum wait (#1593)	trailing debounce starved by continuous writes	stale listing,continuous writes,debounce,never refreshes	RULE	HONOURED-UNTESTED	-	watcher-refresh
 L:1594-symlink-into-own-target	lesson	Moving a symlink into its own target is not "into itself" (#1594)	guard canonicalised symlink source and rejected valid move	symlink,paste rejected,into itself,move	RULE	HONOURED-UNTESTED	-	file-ops
-L:1595-user-theme-listing-skips-bad-files	lesson	One bad theme file must not hide all user themes (#1595)	per-file error aborted whole user theme listing	theme list empty,bad css,fifo,non-utf8	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+L:1595-user-theme-listing-skips-bad-files	lesson	One bad theme file must not hide all user themes (#1595)	per-file error aborted whole user theme listing	theme list empty,bad css,fifo,non-utf8	SHARED-BACKEND	SHARED	-	themes-zoom
 L:1596-git-log-stale-cursor	lesson	git_log cursor: stale or malformed is an error, not an empty page (#1596)	build_log returns stale_cursor error; client reloads	rebase,history end,duplicate rows,stale cursor	SHARED-BACKEND	SHARED	-	git-graph
 L:1597-media-extension-tables	lesson	Media extension tables disagreed (#1597)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
 L:1597-plugin-stale-start-failure	lesson	Plugin start failures outlive the install they describe (#1597)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	FEATURE-NOT-PORTED	-	plugins
-L:1597-powershell-terminal-quoting	lesson	PowerShell terminal paths were double-quoted (#1597)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	FEATURE-NOT-PORTED	-	terminal
+L:1597-powershell-terminal-quoting	lesson	PowerShell terminal paths were double-quoted (#1597)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	HONOURED-TESTED	-	terminal
 L:1597-undeclared-dev-imports	lesson	#1597 — undeclared test imports and an unfrozen CI install	undeclared deps and non-frozen bun install	missing module,lockfile,ci install	N/A-INFRA	-	-	other
 L:1597-windows-autocomplete-and-remote-branch-suffix	lesson	#1597: Windows address-bar autocomplete and remote-branch suffix matching	backslash split only for drive/UNC paths; exact remote prefix	backslash,autocomplete,breadcrumb,remote branch	RULE	HONOURED-TESTED	-	breadcrumbs-address
 L:1599-windows-native-contract-regression	lesson	Windows native contract regression	test fixture used non-absolute Windows paths	windows ci,fixture,tempdir,batch plan	N/A-INFRA	-	-	other
@@ -161,7 +161,7 @@ L:1626-pr-cli-fixture-text-busy	lesson	PR CLI fixtures must not execute freshly 
 L:1637-filtered-discard-status-oracle	lesson	Filtered discard needs a filter-aware status oracle	libgit2 status test oracle ignored clean filter	ci failure,filter,status oracle	N/A-INFRA	-	-	other
 L:1642-miller-stale-listing	lesson	Miller columns: a slow listing overwrote a newer one	last-finished read published; needed request slot	stale column,slow listing,overwrite	RULE	HONOURED-TESTED	-	miller-columns
 L:1647-apt-mirror-fallback	lesson	#1647 — hosted runners' Ubuntu mirror outage	apt mirror fallback in CI scripts	apt,mirror,ci timeout	N/A-INFRA	-	-	other
-L:1651-terminal-theme-and-island	lesson	#1651 — Terminal didn't match the theme, and wasn't an island	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	FEATURE-NOT-PORTED	-	terminal
+L:1651-terminal-theme-and-island	lesson	#1651 — Terminal didn't match the theme, and wasn't an island	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	HONOURED-TESTED	-	terminal
 L:1656-external-drop-html-marker	lesson	#1656: external apps pasted the drag session URN	WebKitGTK offers text/html marker to external drop targets	drag to obsidian,urn pasted,text/html	N/A-WEBVIEW	-	-	dnd
 L:1658-settings-native-controls	lesson	#1658 — Language models settings rendered native widgets	component CSS lacked shared appearance:none chrome	gtk dropdown,native select,checkbox	N/A-WEBVIEW	-	-	settings
 L:1659-avif-thumbnails	lesson	#1659 — AVIF thumbnails missing in release builds	thumbnail decoder gated on optional cargo feature	avif,generic icon,tiles,release build	SHARED-BACKEND	SHARED	-	thumbnails
@@ -232,7 +232,7 @@ L:1980-readme-portal-contract	lesson	#1980 — README simplification broke the p
 L:1983-pane-click-reveal-scroll	lesson	#1983 — clicking a pane scrolled an overflowing workspace	activation reveal scrolled workspace on click	click,pane,scroll,jump,reveal	RULE	HONOURED-UNTESTED	-	tabs-panes
 L:1986-settings-write-before-load	lesson	#1986 — a settings write before settings.json loaded replaced it with defaults	early write overwrote file with defaults	settings,reset,defaults,theme lost	RULE	HONOURED-TESTED	-	settings
 L:1995-portal-login-deadlock	lesson	Portal backend must own its name before GTK starts	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-L:1996-user-themes-as-stylesheet	lesson	#1996 — user themes vanished when one IPC load failed	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+L:1996-user-themes-as-stylesheet	lesson	#1996 — user themes vanished when one IPC load failed	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	HONOURED-TESTED	-	themes-zoom
 L:2005-split-panes-shrink-to-fit	lesson	#2005 — Split panes shrink to fit; the workspace never scrolls	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-UNTESTED	-	tabs-panes
 L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscreen video leaves fullscreen	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	FEATURE-NOT-PORTED	-	preview
 L:2011-webkit-narrow-window-containment	lesson	#2011 — Preview containment asserted a pane floor #2005 removed	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
@@ -247,7 +247,7 @@ L:480-slow-mount-git-repo-probes	lesson	Issue 480: Keep optional Git folder deco
 L:482-adaptive-watcher-refresh-backoff	lesson	#482: adaptive watcher refresh backoff	slow listing under churn re-scanned repeatedly	watcher,slow,cpu,refresh storm	RULE	HONOURED-TESTED	-	watcher-refresh
 L:493-macos-context-menu-zoom	lesson	Context-menu coordinates under macOS zoom	CSS zoom fixed-position coordinate conversion	context menu,zoom,macos,position	N/A-WEBVIEW	-	-	themes-zoom
 L:495-preview-image-fit	lesson	Preview image flex sizing (#495)	flex min-height on tall image	image,tall,overflow,preview scroll	N/A-WEBVIEW	-	-	preview
-L:496-terminal-app-keybindings	lesson	#496: Terminal applications own non-core Explorer shortcuts	terminal key ownership allowlist	terminal,shortcut,keys swallowed	RULE	FEATURE-NOT-PORTED	-	terminal
+L:496-terminal-app-keybindings	lesson	#496: Terminal applications own non-core Explorer shortcuts	terminal key ownership allowlist	terminal,shortcut,keys swallowed	RULE	HONOURED-TESTED	-	terminal
 L:497-preview-navigation-diagnostics	lesson	Preview and navigation diagnostics	log failures with path/op/error/elapsed	logging,diagnostics,navigation failure	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:502-crash-report-popup-opaque	lesson	Issue 502: Keep crash notices readable	translucent token on crash notice	crash notice,unreadable,translucent	N/A-WEBVIEW	-	-	reports-diagnostics
 L:503-hover-feedback-latency	lesson	#503: CSS transition time is hover latency	80-150ms CSS hover transitions	hover,lag,transition,sluggish	N/A-WEBVIEW	-	-	file-list-views
@@ -261,7 +261,7 @@ L:554-report-dialog-button-style	lesson	#554: Keep report dialog actions in the 
 L:555-solid-report-fallback-toast	lesson	#555: Opaque fallback notification surfaces	translucent toast background	toast,unreadable,acrylic	N/A-WEBVIEW	-	-	reports-diagnostics
 L:564-filechooser-portal-enable	lesson	FileChooser portal enablement	portals.conf backend selection	portal,filechooser,dialog,portals.conf	N/A-INFRA	-	-	linux-desktop-integration
 L:584-lazy-dialog-import-softlock	lesson	#584 — Unguarded lazy dialog import soft-locks all hotkeys	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
-L:585-duplicate-theme-id-mount-crash	lesson	#585 — Duplicate theme id crashes ThemePicker; mount crashes soft-lock hotkeys	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+L:585-duplicate-theme-id-mount-crash	lesson	#585 — Duplicate theme id crashes ThemePicker; mount crashes soft-lock hotkeys	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	HONOURED-TESTED	-	themes-zoom
 L:592-fullscreen-preview-vertical-docks	lesson	Fullscreen preview in vertical docks (#592)	inline dock height overrides fullscreen	fullscreen,preview,top dock,bottom dock	RULE	HONOURED-UNTESTED	-	preview
 L:593-thumbnail-scroll-jank	lesson	#593 — Scrolling in a directory full of image thumbnails is laggy	sync decode and spinner animation per tile	thumbnails,scroll,jank,lag	RULE	HONOURED-TESTED	-	thumbnails
 L:595-remove-recent-logs-from-user-reports	lesson	#595 — "Recent logs" made every in-app report worse	submit-time log tail unrelated to bug	report,logs,noise	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
@@ -275,7 +275,7 @@ L:604-config-autoreload-symlinks	lesson	#604 — config autoreload follows indiv
 L:605-config-autoreload-writer-ownership	lesson	#605: config autoreload needs end-to-end ownership and watcher coverage	queued same-writer write vs delayed watcher read	autoreload,revert,interleave,watcher	RULE	HONOURED-UNTESTED	-	settings
 L:606-copy-path-in-context-menu	lesson	Copy path context-menu action	path text to system clipboard, not file clipboard	copy path,clipboard,context menu	RULE	HONOURED-TESTED	-	clipboard
 L:607-video-preview-frame	lesson	Video preview frame (#607)	video frame keyed by path+mtime+size	video,preview,stale frame	RULE	FEATURE-NOT-PORTED	-	preview
-L:608-terminal-toggle-from-focused-terminal	lesson	#608: Terminal toggle remains reachable from terminal focus	terminal chord exception in key ownership	terminal,toggle chord,stuck	RULE	FEATURE-NOT-PORTED	-	terminal
+L:608-terminal-toggle-from-focused-terminal	lesson	#608: Terminal toggle remains reachable from terminal focus	terminal chord exception in key ownership	terminal,toggle chord,stuck	RULE	HONOURED-TESTED	-	terminal
 L:609-validate-git-folder-markers	lesson	Validate Git folder markers	Validate .git via libgit2, not existence	stale .git file,false repo badge	RULE	HONOURED-TESTED	-	git-status
 L:611-scm-dispose-teardown-race	lesson	#611 — teardown must own every async pane lifecycle	Vitest teardown awaits manager dispose	vitest,teardown error,worker RPC	N/A-INFRA	-	-	other
 L:624-file-list-boundary-shortcuts	lesson	#624: Boundary shortcuts must own selection and virtualization together	scrollToEntry after Ctrl+Home/End selection	ctrl+end,offscreen,selection,scroll	RULE	HONOURED-UNTESTED	-	keyboard-focus
@@ -304,7 +304,7 @@ L:701-preview-live-allocation	lesson	#701 — Preserve live preview sizing when 
 L:702-browser-load-qualification	lesson	702 — browser load qualification: what four workers actually exposed	Playwright flakes under four workers	flaky,workers,fast click	N/A-INFRA	-	-	other
 L:703-native-webdriver-session-loss	lesson	#703 — A lost native session leaves no evidence unless it was recorded first	WebDriver crash evidence capture	webdriver,invalid session	N/A-INFRA	-	-	other
 L:704-native-error-visibility	lesson	#704 — Navigation completion does not imply final visual visibility	isDisplayed during 300ms animation	isDisplayed,opacity,animation	N/A-INFRA	-	-	other
-L:709-terminal-input-order	lesson	#709 — Terminal input reached the PTY out of order	Serialize PTY writes per terminal	swapped characters,pty,typing	RULE	FEATURE-NOT-PORTED	-	terminal
+L:709-terminal-input-order	lesson	#709 — Terminal input reached the PTY out of order	Serialize PTY writes per terminal	swapped characters,pty,typing	SHARED-BACKEND	SHARED	-	terminal
 L:710-window-transfer-webview2-polling	lesson	#710 — Keep native transfer observation off the synchronous driver loop	WebDriver polling contention	window transfer,webview2,flaky	N/A-INFRA	-	-	multi-window
 L:711-address-bar-enter-prefers-typed-path	lesson	711: Enter must confirm the typed address-bar path	Suggestions unselected by default	enter,autocomplete,first suggestion	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 L:715-windows-native-clipboard-diagnostics	lesson	#715 — Distinguish paste failure from delayed listing publication	Diagnostics for Windows clipboard smoke	paste timeout,powershell,diagnostics	N/A-INFRA	-	-	clipboard
@@ -334,10 +334,10 @@ L:761-native-fixture-lifetime	lesson	761 — Keep every native fixture until app
 L:772-cross-platform-rust-tests	lesson	772 — The Rust suite had never run on macOS or Windows	CI platform matrix for Rust tests	macOS, Windows, tmpdir, autocrlf	N/A-INFRA	-	-	other
 L:774-native-recovery-suites	lesson	774 — Gated native recovery suites never ran	Skipped WDIO suites counted as passed	skipped spec, gated, WDIO, recovery	N/A-INFRA	-	-	other
 L:776-copy-session-convergence	lesson	776 — One production copy path	Retire legacy copy_entry IPC command	copy, IPC, dead branch, mock	N/A-WEBVIEW	-	-	file-ops
-L:779-zsh-shim-race	lesson	779 — Concurrent terminal spawns deleted the shared zsh shim	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
+L:779-zsh-shim-race	lesson	779 — Concurrent terminal spawns deleted the shared zsh shim	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	SHARED-BACKEND	SHARED	-	terminal
 L:781-fresh-window-selection-diagnostics	lesson	#781: Sample before native window retirement and fresh selection	WebDriver window-switch diagnostics sampler	WebDriver, fresh window, invalid session	N/A-INFRA	-	-	other
 L:782-plugin-failure-isolation	lesson	782 — Plugin failures must stay with their plugin	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
-L:784-zsh-shim-history-path	lesson	784 — zsh history followed the injected ZDOTDIR	HISTFILE restored before user zshrc	terminal, zsh, history, macOS	RULE	FEATURE-NOT-PORTED	-	terminal
+L:784-zsh-shim-history-path	lesson	784 — zsh history followed the injected ZDOTDIR	HISTFILE restored before user zshrc	terminal, zsh, history, macOS	SHARED-BACKEND	SHARED	-	terminal
 L:785-theme-contrast-accessibility	lesson	785 — Theme contrast: measure what axe can see, and fix tokens at the source	WCAG AA contrast across built-in themes	contrast, WCAG, theme, text	RULE	HONOURED-TESTED	-	themes-zoom
 L:788-stale-alias-identity-rejects-artifact-root	lesson	788 — A recorded identity is only evidence while its object is alive	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
 L:791-generated-theme-contrast	lesson	791 — Generated-theme text contrast	Theme-from-image text solved vs composited surfaces	theme from image, contrast, tertiary	RULE	FEATURE-NOT-PORTED	-	themes-zoom
@@ -372,12 +372,12 @@ L:871-atomic-cross-window-cut-claim	lesson	#871 — a Cut must be claimed before
 L:876-clipboard-backend-seam	lesson	#876 — Clipboard platform code behind a backend seam	backend trait; coordinator verifies ownership token	cut fails closed,clipboard ownership,untestable coordinator	SHARED-BACKEND	SHARED	-	clipboard
 L:877-native-cut-ownership	lesson	#877 — Native Cut ownership on Wayland, Windows and macOS	wl-copy held owner proves ownership	cut lost,wayland clipboard,external replacement	SHARED-BACKEND	SHARED	-	clipboard
 L:881-plugin-move-ordered-session	lesson	#881: Plugin moves must preserve admission and worker cancellation	plugin move uses ordered session with admission	plugin move,cancel race,claims	RULE	FEATURE-NOT-PORTED	-	plugins
-L:882-terminal-input-queue	lesson	#882 — One terminal input queue, ordered by the backend	single ordered PTY write queue	dropped keys,terminal startup,ordering	RULE	FEATURE-NOT-PORTED	-	terminal
+L:882-terminal-input-queue	lesson	#882 — One terminal input queue, ordered by the backend	single ordered PTY write queue	dropped keys,terminal startup,ordering	SHARED-BACKEND	SHARED	-	terminal
 L:888-linux-volume-dbus-subscription	lesson	Subscribe to UDisks2 once; do not reconnect per poll (#888)	one D-Bus subscription with cached snapshot	drives polling,udisks,dbus connections	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:912-windows-clipboard-powershell-chain	lesson	#912 — Keep process starts off the ordered file-clipboard path	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
 L:913-config-watch-lock-across-watcher-calls	lesson	Never hold a lock the notify callback takes across `watch`/`unwatch` (#913)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	SHARED-BACKEND	SHARED	-	watcher-refresh
 L:927-wayland-cut-per-write-identity	lesson	#927 — Wayland Cut needs per-write identity, not matching bytes	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	HONOURED-UNTESTED	-	clipboard
-L:929-pty-resize-readline-race	lesson	#929 — A PTY resize lost to readline's prompt preparation	resize raced readline winsize rewrite	flaky resize,stty size,macOS CI	RULE	FEATURE-NOT-PORTED	-	terminal
+L:929-pty-resize-readline-race	lesson	#929 — A PTY resize lost to readline's prompt preparation	resize raced readline winsize rewrite	flaky resize,stty size,macOS CI	RULE	HONOURED-TESTED	-	terminal
 L:931-parked-warm-window-wedge	lesson	#931 — Never script a parked warm window; a parked page runs no foreground work	harness scripted hidden warm webview	session deleted,webdriver hang,CI flake	N/A-INFRA	-	-	other
 L:936-macos-main-webview-startup-stall	lesson	#936 — A macOS startup timeout hid two different failures	launch qualifier parser and WebContent crash	startup markers missing,launch-smoke flake	N/A-WEBVIEW	-	-	macos
 L:938-config-watch-nested-root-retarget	lesson	Config symlink retargets can remove surviving inotify watches	inotify drops nested watches on root unwatch	config reload stops,symlink retarget,nested watch	SHARED-BACKEND	SHARED	-	settings
@@ -419,10 +419,10 @@ A:007	archive	2026-07-14 fix/copy-paste-snappier: never gate an operation's star
 A:008	archive	2026-07-13 fix/windows-fullscreen-preview-edges: backdrop-filter creates a fixed-position containing block on 	backdrop-filter makes fixed overlay containing block	fullscreen,preview,clipped,windows	N/A-WEBVIEW	-	-	preview
 A:009	archive	2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths	git2 forward-slash paths vs Windows backslash compare	windows,scm,no changes,path compare	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:010	archive	2026-07-27 fix/530 git-graph branch-line jump: "same branch line" has no single source of truth	Branch-line stepping not derivable from {oid,parents}	git graph,ctrl+up,branch line,jump	RULE	HONOURED-TESTED	-	git-graph
-A:011	archive	2026-07-13 fix/fast-tab-switch-terminal-races: dedup guards for event echoes must COUNT, not set-membership	Echo-dedup guards must count, not Set	terminal,cd,osc7,tab switch,stale path	RULE	FEATURE-NOT-PORTED	-	terminal
+A:011	archive	2026-07-13 fix/fast-tab-switch-terminal-races: dedup guards for event echoes must COUNT, not set-membership	Echo-dedup guards must count, not Set	terminal,cd,osc7,tab switch,stale path	RULE	HONOURED-TESTED	-	terminal
 A:012	archive	2026-07-13 fix/git-graph-path-color-switches-midway: first-parent edges belong to the child's branch	First-parent edge takes child branch colour	git graph,colour,flip,mid-path,tip	RULE	HONOURED-TESTED	-	git-graph
 A:013	archive	2026-07-13 fix/git-graph-slow-startup-large-repos: don't gate first paint on a status scan	Don't gate graph first paint on git status scan	graph,slow,startup,large repo,status	RULE	HONOURED-TESTED	-	git-graph
-A:014	archive	2026-07-05 fix/terminal-output-race: reserve event ids before spawning emitters	Reserve event id before spawning emitter	terminal,blank,first output,listener race	RULE	FEATURE-NOT-PORTED	-	terminal
+A:014	archive	2026-07-05 fix/terminal-output-race: reserve event ids before spawning emitters	Reserve event id before spawning emitter	terminal,blank,first output,listener race	RULE	HONOURED-UNTESTED	-	terminal
 A:015	archive	2026-07-05 fix/terminal-smoke-flake: PTY tests need readiness gates, not tighter timeouts	PTY tests need readiness gates	pty,flake,ci,conpty,timeout	N/A-INFRA	-	-	terminal
 A:016	archive	2026-07-05 fix/macos-boot-glob: platform-foreign glob patterns crash Tauri at boot	Windows glob scope patterns fatal at macOS boot	macos,boot crash,glob,asset scope	N/A-WEBVIEW	-	-	macos
 A:017	archive	fix/sidebar-ux-polish (#101): Sidebar toggle, activity bar removal, X button styling	Sidebar toggle checks state; activity bar removal	toggle,sidebar,alt+m b,activity bar	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
@@ -472,7 +472,7 @@ A:060	archive	perf/marquee-selection-raf-throttle: Coalesce high-frequency point
 A:061	archive	fix/reenable-native-drag-drop: External drops need Tauri's native handler	OS file drop must not navigate webview	drop file,navigates,full-screen image	RULE	HONOURED-UNTESTED	-	dnd
 A:062	archive	fix/address-bar-hides-nav-buttons: Hide the whole navigation bar, not just the address portion	hidden setting unmounts entire nav bar	address bar,hide,nav buttons	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 A:063	archive	design/saturate-app-icon-colours: Bump chroma from the rendered PNG, not the SVG	icon asset regeneration workflow	icon,colour,saturation	N/A-INFRA	-	-	other
-A:064	archive	feat/switch-theme-command: Preview vs. commit on the theme store	arrow-key live theme preview, Escape reverts	theme picker,preview,revert	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+A:064	archive	feat/switch-theme-command: Preview vs. commit on the theme store	arrow-key live theme preview, Escape reverts	theme picker,preview,revert	RULE	HONOURED-TESTED	-	themes-zoom
 A:065	archive	fix/spurious-text-highlighting: Default `user-select: none` on UI chrome	CSS user-select on body	text selection,shift-click,highlight	N/A-WEBVIEW	-	-	file-list-views
 A:066	archive	feat/allow-hiding-address-bar: New setting + command	showAddressBar setting + palette command	address bar,setting,command	RULE	HONOURED-UNTESTED	-	settings
 A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target	recent entries draggable into bookmarks; dragend ordering	drag recent,bookmark,drop	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -519,7 +519,7 @@ A:107	archive	fix/settings-ctrlf: Ctrl+F in Settings	search filter dialog focuse
 A:108	archive	fix/recent-frecency-sort: Recent Folders Sorting	sort by frecency score, exclude bookmarked/system	recent,order,duplicates	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:109	archive	fix/drag-to-bookmarks: Drag to Bookmarks Race Condition	element dragend clears state before document listener	drag bookmark,race,dragend	N/A-WEBVIEW	-	-	dnd
 A:110	archive	fix/quickopen-debug-fuzzy: Fuzzy Scoring for Frecency Results	frecency entries scored with same fuzzy scorer	quick open,ranking,recent folders	RULE	HONOURED-TESTED	-	quick-open
-A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug score display derivation; debug as setting	score breakdown,debug	N/A-WEBVIEW	-	-	quick-open
+A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug score display derivation; debug as setting	score breakdown,debug	RULE	HONOURED-TESTED	-	quick-open
 A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
 A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	HONOURED-TESTED	-	undo-redo
 A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
@@ -693,7 +693,7 @@ C:e31c7f706	commit	fix: Settings Language models chrome (#1658); CI on Ubuntu 26
 C:09939b5fa	commit	fix(ci): Windows clippy needless_bool in ai::cli::executable_file (#1664)	Windows clippy lint in ai cli	ci,flake,build,test	N/A-INFRA	-	-	other
 C:c3511258e	commit	fix: unblock dev Rust CI, AVIF thumbnails in every build, Recent count menu (#1662)	Rust CI clippy, AVIF thumbnail decoder, Recent count menu	ci,flake,build,test	N/A-INFRA	-	-	thumbnails
 C:1fe36672a	commit	fix(test): ai-operations model expects acquisition release to cancel a pending bound spool writer (#1655)	ai-operations test model expectation	ci,flake,build,test	N/A-INFRA	-	-	other
-C:1f571d601	commit	fix: terminal matches theme colours and floats on its own island (#1651) (#1652)	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	FEATURE-NOT-PORTED	-	terminal
+C:1f571d601	commit	fix: terminal matches theme colours and floats on its own island (#1651) (#1652)	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	HONOURED-TESTED	-	terminal
 C:326b4ce76	commit	fix: show hairline column separators in Details headers (#1644) (#1646)	Details header hairline separators CSS	header,separator,column	N/A-WEBVIEW	-	-	file-list-views
 C:4e693f37e	commit	fix(ci): fall back to other Ubuntu mirrors when the runner mirror is down (#1647) (#1648)	apt mirror fallback in CI scripts	apt,mirror,ci timeout	N/A-INFRA	-	-	other
 C:fd186cb3c	commit	fix: carry non-UTF-8 file names exactly through a canonical wire path (#1592) (#1641)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
@@ -826,7 +826,7 @@ C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admissi
 C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
 C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
-C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	RULE	FEATURE-NOT-PORTED	-	terminal
+C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	SHARED-BACKEND	SHARED	-	terminal
 C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
 C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	HONOURED-UNTESTED	-	undo-redo
 C:db0bf7ac5	commit	fix: admit exact native Trash Undo and Redo effects (#750)	admit exact native Trash undo and redo effects	trash,undo,redo	RULE	HONOURED-UNTESTED	-	undo-redo
@@ -1574,7 +1574,7 @@ R:domain-01	rule	Domain-layer rules: `domain/` is pure logic with no framework d
 R:domain-02	rule	Domain-layer rules: - `zoom.ts` (`fixedFromClient`, `fixedFromRect`, `fixedMenuPosition`), `marquee-rect.ts`, 	pointer	pointer	N/A-INFRA	-	-	other
 R:domain-03	rule	Domain-layer rules: - `git-graph*.ts` (lineage from `assignLayout`) → `src/lib/components/git-graph/CLAUDE.md`	pointer	pointer	N/A-INFRA	-	-	git-graph
 R:domain-04	rule	Domain-layer rules: - `quick-open-ranking.ts` → `src/lib/state/CLAUDE.md` § Quick Open	pointer	pointer	N/A-INFRA	-	-	quick-open
-R:domain-05	rule	Terminal key ownership: Terminal focus gives terminal-hosted applications ownership of every key except the sm	terminal owns keys except core allowlist	terminal,keys,chord,focus	RULE	FEATURE-NOT-PORTED	-	terminal
+R:domain-05	rule	Terminal key ownership: Terminal focus gives terminal-hosted applications ownership of every key except the sm	terminal owns keys except core allowlist	terminal,keys,chord,focus	RULE	HONOURED-TESTED	-	terminal
 R:domain-06	rule	List peek stages (#1365): List peek stages never move a folder's header (#1365): every open header uses the `S	SPRING_CARD_FIT, +N more spill	list peek,folder header,more rows	RULE	HONOURED-TESTED	-	folder-peek
 R:domain-07	rule	Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al	dirs say Drop to pin, files Move to bookmark	drop feedback,pin,bookmark	RULE	FEATURE-NOT-PORTED	-	dnd
 R:domain-08	rule	Markdown frontmatter (ADR 0007): Markdown frontmatter is parsed in `domain/markdown.ts` before Marked renders 	only non-empty scalar YAML maps shown	frontmatter,yaml,markdown preview	RULE	HONOURED-TESTED	-	preview

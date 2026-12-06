@@ -613,10 +613,24 @@ impl WorkspaceView {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(primary)
                         } else {
+                            // `.tab:hover::before`: a pill inset 4/2/3/2px,
+                            // so the active tab's foot beside it stays clear.
                             d.border_color(transparent_black())
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tk.c(|t| t.text_secondary))
-                                .hover(move |s| s.bg(pill).text_color(primary))
+                                .hover(move |s| s.text_color(primary))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(tk.px(2.))
+                                        .left(tk.px(2.))
+                                        .right(tk.px(2.))
+                                        .bottom(tk.px(3.))
+                                        .rounded(tk.px(8.))
+                                        .bg(pill)
+                                        .invisible()
+                                        .group_hover("tab", |s| s.visible()),
+                                )
                         }
                     })
                     // The dragged tab stands, dimmed and outlined, where it
@@ -700,7 +714,17 @@ impl WorkspaceView {
                     // the pane, with hairline sides that end where they
                     // begin (`.tab-fillet`, `.tab.active` backgrounds).
                     .when(selected && !is_dragged, |d| {
-                        d.children(fillets(i, pane_fill, strip, tk))
+                        d.children(fillets(i, i + 1 == count, pane_fill, strip, tk))
+                    })
+                    // The active tab's right foot lies over this tab: drawn
+                    // here, after this tab's hover pill, it stays on top
+                    // (`.tab-fillet { z-index: 3 }`).
+                    .when(i == active + 1 && dragged.is_none(), |d| {
+                        d.child(
+                            fillet_foot(active, false, pane_fill, strip, tk)
+                                .left(-px(1.))
+                                .test_support(),
+                        )
                     })
                     .when(separator, |d| {
                         d.child(
@@ -1103,42 +1127,45 @@ fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElem
     title.child(overlay).into_any_element()
 }
 
-/// The active tab's two concave feet and its side hairlines. Each foot is a
-/// `FILLET` square off a bottom corner in the tab's fill, with a circle of
-/// the strip's shade (ringed by the hairline) centred on its outer top
-/// corner, so the tab's edge bends out to meet the pane.
-fn fillets(i: usize, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
+/// One concave foot of the active tab `i`: a `FILLET` square in the tab's
+/// fill, with a circle of the strip's shade (ringed by the hairline) centred
+/// on its outer top corner, so the tab's edge bends out to meet the pane.
+/// The caller places it beside the tab's bottom corner.
+fn fillet_foot(i: usize, left: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Stateful<Div> {
     let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
     let r = tk.px(FILLET);
-    let foot = |left: bool| {
-        div()
-            .id((if left { "tab-fillet-left" } else { "tab-fillet-right" }, i))
-            .test_support()
-            .absolute()
-            .bottom_0()
-            .size(r)
-            .map(|d| if left { d.left(-r) } else { d.right(-r) })
-            .overflow_hidden()
-            .bg(fill)
-            .child(
-                div()
-                    .absolute()
-                    .top(-r - px(1.))
-                    .size(r * 2. + px(2.))
-                    .map(|d| {
-                        if left {
-                            d.left(-r - px(1.))
-                        } else {
-                            d.right(-r - px(1.))
-                        }
-                    })
-                    .rounded_full()
-                    .bg(strip)
-                    .border_1()
-                    .border_color(stroke),
-            )
-            .into_any_element()
-    };
+    div()
+        .id((if left { "tab-fillet-left" } else { "tab-fillet-right" }, i))
+        .absolute()
+        .bottom_0()
+        .size(r)
+        .overflow_hidden()
+        .bg(fill)
+        .child(
+            div()
+                .absolute()
+                .top(-r - px(1.))
+                .size(r * 2. + px(2.))
+                .map(|d| {
+                    if left {
+                        d.left(-r - px(1.))
+                    } else {
+                        d.right(-r - px(1.))
+                    }
+                })
+                .rounded_full()
+                .bg(strip)
+                .border_1()
+                .border_color(stroke),
+        )
+}
+
+/// The active tab's feet and side hairlines. Its left foot lies over the
+/// previous tab, which is drawn before it; its right foot over the next
+/// one, which draws it itself (see the tab), unless this is the last tab.
+fn fillets(i: usize, last: bool, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
+    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
+    let r = tk.px(FILLET);
     let side = |left: bool| {
         div()
             .absolute()
@@ -1149,5 +1176,21 @@ fn fillets(i: usize, fill: Hsla, strip: Hsla, tk: &Tokens) -> Vec<AnyElement> {
             .bg(stroke)
             .into_any_element()
     };
-    vec![foot(true), foot(false), side(true), side(false)]
+    let mut out = vec![
+        fillet_foot(i, true, fill, strip, tk)
+            .left(-r)
+            .test_support()
+            .into_any_element(),
+        side(true),
+        side(false),
+    ];
+    if last {
+        out.push(
+            fillet_foot(i, false, fill, strip, tk)
+                .right(-r)
+                .test_support()
+                .into_any_element(),
+        );
+    }
+    out
 }

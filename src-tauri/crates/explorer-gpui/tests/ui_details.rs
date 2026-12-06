@@ -571,3 +571,41 @@ fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext
         assert_eq!(sep.left(), cell.right(), "{label}: on the column edge");
     }
 }
+
+/// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,
+/// rows stop short of the vertical bar, so a press at a row's right end
+/// selects it instead of landing on the bar.
+#[gpui_kit::test]
+fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let bar = find(cx, &fx, "details-vbar").expect("the bar");
+    let row = find(cx, &fx, entry(&fx, "notes.txt")).expect("row");
+    let viewport = find(cx, &fx, "details-scroll").expect("the grid's viewport");
+    assert!(
+        viewport.right() <= bar.right() - px(8.),
+        "the rows' viewport stops at the 8px gutter: {viewport:?}, bar {bar:?}"
+    );
+    // The row's visible right end (the grid may be wider than the pane).
+    let at = point(row.right().min(viewport.right()) - px(2.), row.center().y);
+    press(cx, &fx, at, MouseButton::Left);
+    settle(cx, &fx);
+    let selected = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(selected, [s(&fx.root.join("notes.txt"))], "the press reached the row");
+    // Tiles reserve the gutter inside their list too.
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::ViewTiles),
+    );
+    settle(cx, &fx);
+    let bar = find(cx, &fx, "tiles-vbar").expect("the bar");
+    let tile = find(cx, &fx, entry(&fx, "notes.txt")).expect("tile");
+    assert!(tile.right() <= bar.right() - px(8.), "{tile:?} / {bar:?}");
+}

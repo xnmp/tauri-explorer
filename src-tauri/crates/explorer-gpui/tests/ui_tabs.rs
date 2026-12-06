@@ -297,7 +297,11 @@ fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(
     // Crowded enough that inactive titles are shorter than their 150px cap.
     let fx = fixture(cx, 1900.);
     open_tabs(cx, &fx, 18);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 5usize), cx))
+        .unwrap();
+    settle(cx, &fx);
     let active = active_index(cx, &fx);
+    assert_eq!(active, 5);
     let inactive = (active + 1) % 18;
 
     let tab_b = tab(cx, &fx, inactive);
@@ -341,6 +345,19 @@ fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(
     }
     assert_eq!(left.right(), tab_a.left(), "flaring out of the left edge");
     assert_eq!(right.left(), tab_a.right(), "and the right edge");
+    // The right foot is drawn by the next tab, after its hover pill, so the
+    // neighbour's hover never paints over it.
+    let next = active + 1;
+    {
+        let in_next = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.within(("tab", next))
+                    .try_find(("tab-fillet-right", active))
+                    .is_some()
+            })
+            .unwrap();
+        assert!(in_next, "the right foot paints with the following tab");
+    }
     assert!(
         find(cx, &fx, ("tab-fillet-left", inactive)).is_none(),
         "only the active tab has feet"

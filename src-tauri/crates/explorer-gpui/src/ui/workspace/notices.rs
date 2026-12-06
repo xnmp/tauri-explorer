@@ -137,14 +137,13 @@ impl WorkspaceView {
 
     /// `.crash-notice`: centred 40px above the window's bottom, at most
     /// 720px wide, 13px text with the file name in mono, and Report… /
-    /// Dismiss buttons. Report… opens the report file (the WebView's
-    /// GitHub report dialog is not ported).
+    /// Dismiss buttons. Report… opens a plain-text copy of the report (the
+    /// WebView's Report Issue dialog is not ported).
     pub(super) fn render_notice(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offered = self.notice.clone()?;
         let Offered {
-            file_name,
-            path,
-            kind,
-        } = self.notice.clone()?;
+            file_name, kind, ..
+        } = offered.clone();
         let lead = toast::crash_lead(kind);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
@@ -223,7 +222,10 @@ impl WorkspaceView {
                             button("crash-report", "Report\u{2026}", true).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     let launcher = AppState::get(cx).launcher.clone();
-                                    if let Err(e) = launcher(&path, None) {
+                                    let opened = crate::model::crash::readable_copy(&offered)
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|copy| launcher(&copy, None));
+                                    if let Err(e) = opened {
                                         this.show_toast(ToastKind::Error, e, cx);
                                     }
                                 },

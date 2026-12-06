@@ -61,15 +61,32 @@ impl<C: CacheInvalidation> Coverage<C> {
     }
 }
 
+impl<C: CacheInvalidation> Coverage<C> {
+    /// A watch installed for `root` after another root took over (two
+    /// windows searching at once) is released at once: it would otherwise
+    /// never be released.
+    fn settle(&self, root: &Path, covered: bool) -> bool {
+        let current = self.root.lock().unwrap_or_else(|p| p.into_inner());
+        if current.as_deref() == Some(root) {
+            covered
+        } else {
+            self.watch.release(root);
+            false
+        }
+    }
+}
+
 impl<C: CacheInvalidation> SearchCacheCoverage for Coverage<C> {
     fn ensure_watched(&self, root: &Path) -> bool {
         self.retarget(root);
-        self.watch.ensure_watched(root)
+        let covered = self.watch.ensure_watched(root);
+        self.settle(root, covered)
     }
 
     fn ensure_watched_cancellable(&self, root: &Path, cancelled: Arc<AtomicBool>) -> bool {
         self.retarget(root);
-        self.watch.ensure_watched_cancellable(root, cancelled)
+        let covered = self.watch.ensure_watched_cancellable(root, cancelled);
+        self.settle(root, covered)
     }
 
     fn is_watched(&self, root: &Path) -> bool {
@@ -224,6 +241,23 @@ mod tests {
                 "another program's change reached the cache"
             );
             assert_eq!(walks.get(), 2);
+        }
+
+        /// Two windows searching at once: a watch that finishes installing
+        /// for a root another search has already replaced is released, not
+        /// leaked.
+        #[test]
+        fn a_watch_installed_for_a_replaced_root_is_released() {
+            use explorer_platform::search::SearchCacheCoverage as _;
+            let a = tempfile::tempdir().unwrap();
+            let b = tempfile::tempdir().unwrap();
+            let (coverage, _cache, _native) = coverage();
+            coverage.retarget(a.path());
+            coverage.retarget(b.path());
+            let covered = coverage.watch.ensure_watched(a.path());
+            assert!(covered, "the late install for a went through");
+            assert!(!coverage.settle(a.path(), covered), "a is no longer the root");
+            assert!(!coverage.is_watched(a.path()), "and its watch was released");
         }
 
         /// Searching another root releases the previous one: its watch ends

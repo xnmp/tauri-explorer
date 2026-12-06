@@ -1797,7 +1797,7 @@ impl PaneView {
             // ([`Self::ask_empty`]) and read the answer here.
             empty_dir: is_dir
                 && (row.is_empty() == Some(true)
-                    || crate::ui::resolutions::known_empty(&self.empty_key(pos)?, cx)
+                    || crate::ui::resolutions::known_empty(&self.empty_key(pos, cx)?, cx)
                         == Some(true)),
             cut: AppState::get(cx).clipboard.is_cut(&row.path_wire()),
             is_dir,
@@ -1810,19 +1810,22 @@ impl PaneView {
     }
 
     /// The emptiness key of the folder at `pos` (`None` for a file).
-    fn empty_key(&self, pos: usize) -> Option<crate::ui::resolutions::EmptyKey> {
+    fn empty_key(&self, pos: usize, cx: &App) -> Option<crate::ui::resolutions::EmptyKey> {
         let row = self.state.row(pos)?;
-        row.is_dir().then(|| crate::ui::resolutions::EmptyKey {
-            path: row.path_wire(),
-            show_hidden: self.state.show_hidden(),
-            version: (row.mtime_secs(), row.mtime_subsec_nanos()),
+        row.is_dir().then(|| {
+            crate::ui::resolutions::empty_key(
+                row.path_wire(),
+                self.state.show_hidden(),
+                (row.mtime_secs(), row.mtime_subsec_nanos()),
+                cx,
+            )
         })
     }
 
     /// Asks whether the folder at `pos` is empty, so it can be ghosted
     /// (`emptyFolderResolver.request`); this view repaints when it is known.
     pub(super) fn ask_empty(&self, pos: usize, cx: &mut Context<Self>) {
-        if let Some(key) = self.empty_key(pos) {
+        if let Some(key) = self.empty_key(pos, cx) {
             crate::ui::resolutions::empty_folder(&key, cx.entity_id(), cx);
         }
     }
@@ -2513,10 +2516,21 @@ impl PaneView {
                 &self.details_hscroll,
                 tk,
             ));
+        // The vertical bar's gutter comes out of the sideways scroller's
+        // viewport, so rows (however wide the grid) stop short of the bar,
+        // which owns the presses there.
+        let gutter = self
+            .rows_scroll
+            .is_scrollable()
+            .then(|| tk.px(tk.t.scrollbar().gutter));
         let grid = div()
             .id("details-scroll")
             .test_support()
-            .size_full()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right(gutter.unwrap_or(px(0.)))
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.details_hscroll)
@@ -2544,7 +2558,13 @@ impl PaneView {
                         .track_scroll(&self.rows_scroll)
                         .w_full()
                         .flex_1()
-                        .pt(tk.px(4.)),
+                        .pt(tk.px(4.))
+                        // `::-webkit-scrollbar` takes its gutter from the
+                        // content: rows stop short of the horizontal bar.
+                        .when(
+                            self.details_hscroll.max_offset().x > px(0.),
+                            |l| l.pb(tk.px(tk.t.scrollbar().gutter)),
+                        ),
                     ),
             )
             .on_drag_move::<ColumnResize>(cx.listener(
@@ -2715,14 +2735,20 @@ struct NameDeco {
 /// Whether `path` has no entry visible under `show_hidden` (the file list's
 /// rule, A:053); unknown when it cannot be read, which keeps the folder.
 /// Miller's "hide empty" and every view's empty-folder ghosting ask this.
+/// Like the app's `is_directory_empty` it stops at the first visible entry,
+/// so a large folder costs one directory read, not a full listing.
 pub(crate) fn has_no_visible_entries(path: &str, show_hidden: bool) -> Option<bool> {
-    let options = explorer_core::ScanOptions {
-        mode: explorer_core::ScanMode::LazyName,
-        probe_git_repos: false,
-        ..explorer_core::ScanOptions::default()
-    };
-    let (arena, _) = explorer_core::OsVfs.scan_dir(path, &options).ok()?;
-    Some(arena.filter_indices(show_hidden, "").is_empty())
+    let entries = std::fs::read_dir(wire::native(path)).ok()?;
+    for entry in entries.flatten() {
+        if show_hidden {
+            return Some(false);
+        }
+        let name = wire::to_wire(std::path::Path::new(&entry.file_name()));
+        if !explorer_core::is_hidden_name(name.as_bytes()) {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 pub struct RowTexts {

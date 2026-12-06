@@ -102,23 +102,25 @@ pub fn controls(tk: &Tokens, window: &Window) -> Option<AnyElement> {
             .justify_center()
             .rounded(tk.px(8.))
             .hover(move |s| s.bg(hover_bg))
-            // Windows hit-tests these areas natively (snap layouts on the
-            // maximise button); Linux clicks them.
+            // Windows hit-tests these areas natively (HTMIN / HTMAX /
+            // HTCLOSE, snap layouts on maximise). It hands the non-client
+            // press to GPUI first, and a press GPUI handles never reaches
+            // the native action, so only Linux listens for the click
+            // (gpui-component's `TitleBar` does the same).
             .window_control_area(control.area())
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                if cfg!(target_os = "windows") {
-                    return; // the native hit test already acted
-                }
-                match control {
-                    Control::Minimize => window.minimize_window(),
-                    Control::Maximize => window.zoom_window(),
-                    Control::Close => window.remove_window(),
-                }
+            .when(cfg!(target_os = "linux"), |d| {
+                d.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    match control {
+                        Control::Minimize => window.minimize_window(),
+                        Control::Maximize => window.zoom_window(),
+                        Control::Close => window.remove_window(),
+                    }
+                })
             })
             .child(
                 div()
@@ -197,12 +199,13 @@ pub fn title_row(height: Pixels, bg: Hsla, window: &mut Window, cx: &mut App) ->
             moved.update(cx, |m, _| *m = false);
             window.start_window_move();
         })
-        .on_double_click(|_, window, _| {
-            if cfg!(target_os = "macos") {
-                window.titlebar_double_click();
-            } else {
-                window.zoom_window();
-            }
+        // Windows maximises on a caption double click natively; handling it
+        // here too would toggle twice.
+        .when(cfg!(target_os = "linux"), |d| {
+            d.on_double_click(|_, window, _| window.zoom_window())
+        })
+        .when(cfg!(target_os = "macos"), |d| {
+            d.on_double_click(|_, window, _| window.titlebar_double_click())
         })
         .when(client && cfg!(target_os = "linux"), |d| {
             d.on_mouse_down(MouseButton::Right, |e, window, _| {

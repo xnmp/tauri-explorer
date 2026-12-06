@@ -280,7 +280,10 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pt(tk.px(PADDING_Y));
+        .pt(tk.px(PADDING_Y))
+        .when(self.rows_scroll.is_scrollable(), |l| {
+            l.pr(tk.px(tk.t.scrollbar().gutter))
+        });
         crate::ui::scrollbar::with_vertical(list, "list-vbar", &self.rows_scroll, tk)
     }
 

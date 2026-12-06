@@ -65,6 +65,48 @@ pub struct EmptyKey {
     pub path: String,
     pub show_hidden: bool,
     pub version: (Option<i64>, u32),
+    /// Bumped when this app changes the folder's contents (#678): the
+    /// listing that shows the folder need not change, so its modified time
+    /// there can be stale.
+    pub epoch: u64,
+}
+
+/// Per-folder emptiness epochs ([`EmptyKey::epoch`]).
+#[derive(Default)]
+struct EmptyEpochs(std::collections::HashMap<String, u64>);
+
+impl Global for EmptyEpochs {}
+
+/// The key for `path` at its listed `version` under `show_hidden`.
+pub fn empty_key(path: String, show_hidden: bool, version: (Option<i64>, u32), cx: &App) -> EmptyKey {
+    let epoch = cx
+        .try_global::<EmptyEpochs>()
+        .and_then(|e| e.0.get(&path).copied())
+        .unwrap_or(0);
+    EmptyKey {
+        path,
+        show_hidden,
+        version,
+        epoch,
+    }
+}
+
+/// This app changed the contents of `dirs`: ask about their emptiness
+/// again, and repaint so the views that show them do.
+pub fn contents_changed<'a>(dirs: impl IntoIterator<Item = &'a str>, cx: &mut App) {
+    let epochs = &mut cx.default_global::<EmptyEpochs>().0;
+    let mut any = false;
+    for dir in dirs {
+        *epochs.entry(dir.to_string()).or_default() += 1;
+        any = true;
+    }
+    // Bounded like the change log: an old epoch only costs a re-read.
+    if epochs.len() > 4096 {
+        epochs.clear();
+    }
+    if any {
+        cx.refresh_windows();
+    }
 }
 
 /// Whether a folder has no entry visible under its key's hidden-file rule

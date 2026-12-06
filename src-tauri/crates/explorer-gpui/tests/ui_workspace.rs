@@ -2129,7 +2129,16 @@ fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) 
     with_window(cx, &fx, |w, cx| w.click("crash-report", cx));
     settle(cx, &fx);
     let opened = fx.launched.lock().unwrap().clone();
-    assert_eq!(opened, [dir.join(format!("{name}.seen"))], "Report… opens it");
+    assert_eq!(
+        opened,
+        [dir.join(format!("report-{name}"))],
+        "Report… opens a plain .txt copy"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join(format!("report-{name}"))).unwrap(),
+        report,
+        "with the report's contents"
+    );
     with_window(cx, &fx, |w, cx| w.click("crash-dismiss", cx));
     settle(cx, &fx);
     assert!(with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()));
@@ -2397,4 +2406,30 @@ fn the_settings_filter_field_has_the_webview_box(cx: &mut TestAppContext) {
     let field = find_bounds(cx, &fx, "settings-filter");
     assert!(near(field.size.width, px(200.), 0.5), "{field:?}");
     assert!(near(field.size.height, px(27.75), 0.5), "{field:?}");
+}
+
+/// `docs/lessons/678`: an empty folder's ghost clears when this app moves
+/// something into it, even though the pane showing it lists another folder
+/// whose own contents did not change.
+#[gpui_kit::test]
+fn a_folder_stops_looking_empty_once_the_app_copies_into_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = s(&fx.root.join("alpha"));
+    keys(cx, &fx, "ctrl-shift-d");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root), "the first pane shows the root");
+    assert!(
+        drawn(cx, &fx, format!("ghost-{alpha}")),
+        "alpha starts empty and ghosted"
+    );
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-shift-f5");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    settle(cx, &fx);
+    assert!(
+        drawn(cx, &fx, format!("icon-{alpha}")),
+        "alpha is no longer ghosted in the root's pane"
+    );
 }

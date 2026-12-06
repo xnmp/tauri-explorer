@@ -82,6 +82,8 @@ fn classify(stack: &[Scope]) -> TokenKind {
             TokenKind::Comment
         } else if has("string") {
             TokenKind::String
+        } else if has("constant.other.symbol") {
+            TokenKind::BuiltIn
         } else if has("constant.numeric")
             || has("constant.language")
             || has("constant.character")
@@ -103,7 +105,6 @@ fn classify(stack: &[Scope]) -> TokenKind {
             || has("support.type")
             || has("support.class")
             || has("support.constant")
-            || has("constant.other.symbol")
         {
             TokenKind::BuiltIn
         } else if has("markup.list") || has("punctuation.definition.list") {
@@ -223,6 +224,12 @@ mod tests {
         assert_eq!(kind(&tokens, "// hi"), TokenKind::Comment);
         assert_eq!(kind(&tokens, "\"x\""), TokenKind::String);
         assert_eq!(kind(&tokens, "42"), TokenKind::Literal);
+    }
+
+    #[test]
+    fn symbols_take_the_built_in_colour() {
+        let tokens = kinds_of("x = :sym", "ruby");
+        assert_eq!(kind(&tokens, ":sym"), TokenKind::BuiltIn, "{tokens:?}");
     }
 
     #[test]

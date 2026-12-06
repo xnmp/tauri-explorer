@@ -80,10 +80,17 @@ pub struct Offered {
 }
 
 pub async fn take(dir: PathBuf) -> Option<Offered> {
-    use explorer_platform::crash_report::{take_crash_report, CrashKind};
+    use explorer_platform::crash_report::{prune_consumed_reports, take_crash_report, CrashKind};
     let report = crate::model::platform::spawn(take_crash_report(dir.clone()))
         .await
-        .ok()??;
+        .ok()?;
+    // Bound the folder (#1597), as the app does at startup.
+    let prune_dir = dir.clone();
+    crate::model::platform::spawn_blocking(move || {
+        prune_consumed_reports(&prune_dir, std::time::SystemTime::now())
+    })
+    .await;
+    let report = report?;
     Some(Offered {
         path: dir.join(format!("{}.seen", report.file_name)),
         kind: match report.kind {
@@ -92,6 +99,30 @@ pub async fn take(dir: PathBuf) -> Option<Offered> {
         },
         file_name: report.file_name,
     })
+}
+
+/// The prefix of the readable copy "Report…" opens. A consumed report is
+/// `crash-N.txt.seen`, which no application is associated with; the copy
+/// is a plain `.txt` that the next launch does not offer again (it does not
+/// start with `crash-`). Only the latest copy is kept.
+const READABLE_PREFIX: &str = "report-";
+
+/// Writes the offered report's contents to `report-<name>` beside it and
+/// returns that path, replacing any earlier copy.
+pub fn readable_copy(offered: &Offered) -> std::io::Result<PathBuf> {
+    let dir = offered
+        .path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("the report has no folder"))?;
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(READABLE_PREFIX)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let copy = dir.join(format!("{READABLE_PREFIX}{}", offered.file_name));
+    std::fs::copy(&offered.path, &copy)?;
+    Ok(copy)
 }
 
 #[cfg(test)]
@@ -108,6 +139,24 @@ mod tests {
             explorer_platform::crash_report::crash_kind(&r),
             explorer_platform::crash_report::CrashKind::Crash
         );
+    }
+
+    #[test]
+    fn report_opens_a_plain_txt_copy_that_is_not_offered_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("crash-1.txt.seen");
+        std::fs::write(&seen, "boom").unwrap();
+        std::fs::write(dir.path().join("report-crash-0.txt"), "old").unwrap();
+        let offered = Offered {
+            file_name: "crash-1.txt".into(),
+            path: seen,
+            kind: crate::domain::toast::CrashKind::Crash,
+        };
+        let copy = readable_copy(&offered).unwrap();
+        assert_eq!(copy, dir.path().join("report-crash-1.txt"));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "boom");
+        assert!(!dir.path().join("report-crash-0.txt").exists(), "one copy kept");
+        assert!(!copy.file_name().unwrap().to_str().unwrap().starts_with("crash-"));
     }
 
     #[test]

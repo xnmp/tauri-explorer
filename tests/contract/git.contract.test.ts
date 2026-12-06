@@ -2,8 +2,8 @@
  * Mock-side git contract tests.
  *
  * Drives src/lib/api/mock-invoke.ts through the same scenarios the mirrored
- * Rust #[test]s in src-tauri/src/git.rs drive the real git2 backend through,
- * asserting both agree with the shared JSON fixtures in ./fixtures.
+ * Rust #[test]s in src-tauri/crates/explorer-platform/src/git.rs drive the
+ * real git2 backend through, asserting both agree with the shared JSON fixtures in ./fixtures.
  *
  * If the mock's git_status classification, git_commit conflict guard, or
  * git_discard conflict guard drift from the real backend, one side fails.

@@ -40,15 +40,17 @@ pub mod git_actions;
 mod git_avatar;
 pub mod git_branch_status;
 pub(crate) use explorer_platform::git_common;
+// Only the discard contracts in `test_support/git_discard.rs` reach the
+// discard core now that the SCM commands' bodies live in explorer-platform.
+#[cfg(test)]
 pub(crate) use explorer_platform::git_discard;
 #[cfg(test)]
 #[path = "../test_support/git_discard.rs"]
 mod git_discard_tests;
-// Only the git tests reach the index-lock leftovers oracle now that
+// Only the discard contracts reach the index-lock leftovers oracle now that
 // `git_discard` lives in explorer-platform.
 #[cfg(test)]
 pub(crate) use explorer_platform::git_index_lock;
-pub(crate) use explorer_platform::git_index_reset;
 pub mod git_log;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/git_observation_probe.rs"]
@@ -155,10 +157,6 @@ fn e2e_webview2_browser_args() -> String {
     )
 }
 pub mod translucency;
-// Git's WSL delegation (Windows) and its tests; the terminal's WSL shell
-// launch reads `wsl` inside the platform crate.
-#[cfg(any(windows, test))]
-pub(crate) use explorer_platform::wsl;
 
 use system::{
     get_log_dir, log_startup_progress, log_startup_timing, open_recycle_bin, set_window_theme,
@@ -187,27 +185,10 @@ fn window_title(path: &std::path::Path, home: &std::path::Path) -> String {
     format!("{display} - Tauri Explorer")
 }
 
-/// Minimal stdout logger for `#[ignore]`d diagnostic tests (git_status.rs,
-/// git.rs) run manually against a live WSL distro: `cargo test` normally has
-/// no `log` sink installed, so `gitstat:` lines would otherwise be silently
-/// dropped. Shared here so both test modules can install it.
+/// Stdout logger for the `#[ignore]`d WSL diagnostic tests; it lives in the
+/// platform crate with the SCM status diagnostic (#2042).
 #[cfg(test)]
-pub(crate) fn init_test_logger() {
-    struct StdoutLog;
-    impl log::Log for StdoutLog {
-        fn enabled(&self, _metadata: &log::Metadata) -> bool {
-            true
-        }
-        fn log(&self, record: &log::Record) {
-            println!("[{}] {}", record.level(), record.args());
-        }
-        fn flush(&self) {}
-    }
-    // Multiple diagnostic tests may call this; a second install attempt is
-    // expected to fail and is intentionally ignored.
-    let _ = log::set_boxed_logger(Box::new(StdoutLog));
-    log::set_max_level(log::LevelFilter::Debug);
-}
+pub(crate) use explorer_platform::init_test_logger;
 
 /// Process-exit cleanup: cancel AI CLI children and settle installed-plugin
 /// mutations. Runs on `RunEvent::Exit`, and from the updater's Windows

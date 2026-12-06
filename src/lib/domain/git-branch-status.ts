@@ -7,7 +7,7 @@
  */
 
 /** Trunk-aware branch classification (#1081). Mirrors
- *  `src-tauri/src/git_branch_status.rs`; branches with no status are omitted. */
+ *  `src-tauri/crates/explorer-platform/src/git_branch_status.rs`; branches with no status are omitted. */
 export type BranchStatus = "merged" | "squash_merged" | "stale" | "unknown";
 
 export interface BranchStatusEntry {

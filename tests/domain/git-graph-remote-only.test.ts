@@ -11,7 +11,7 @@
  * the backend ignores `local_only` and skips `push_head()` whenever `branches`
  * is set, so spelling "everything except the remote-only refs" as an explicit
  * list would make a HIDE toggle reveal remote-ahead commits and drop a
- * detached HEAD's history. `src-tauri/src/git_log.rs` pins the backend half.
+ * detached HEAD's history. `src-tauri/crates/explorer-platform/src/git_log.rs` pins the backend half.
  */
 import { describe, it, expect } from "vitest";
 import {

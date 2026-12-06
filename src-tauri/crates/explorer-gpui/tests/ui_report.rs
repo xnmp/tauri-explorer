@@ -796,3 +796,70 @@ fn the_dialog_fits_a_small_window(cx: &mut TestAppContext) {
     assert!(body.top() >= header.bottom() && body.bottom() <= footer.top());
     assert!(body.size.height > px(0.), "the body keeps room to scroll");
 }
+
+/// Review finding: draft writes ran as independent blocking tasks, so an
+/// older keystroke's write could land after the clear a successful send
+/// wrote, bringing the sent report back on the next launch. Writes are
+/// serial and the newest text wins.
+#[gpui_kit::test]
+fn the_draft_on_disk_is_always_the_newest_text(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("gpui-report-draft.json");
+    cx.update(|cx| {
+        let mut st = AppState::new(None);
+        // Real threads: the order writes land in is the OS's.
+        st.blocking = BlockingPool::Platform;
+        st.report_draft_file = Some(file.clone());
+        ui::init(st, cx);
+    });
+    for trial in 0..60 {
+        cx.update(|cx| {
+            for i in 0..12 {
+                AppState::update_report(cx, |d| {
+                    d.update(|t| t.title = format!("typed {trial}-{i}"));
+                });
+            }
+            AppState::update_report(cx, |d| d.clear());
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cx.update(|cx| AppState::get(cx).report_draft_idle()) {
+            assert!(std::time::Instant::now() < deadline, "writes never settled");
+            std::thread::sleep(Duration::from_millis(2));
+            cx.run_until_parked();
+        }
+        let on_disk = explorer_gpui::model::user_report::Drafts::load(Some(&file));
+        assert_eq!(on_disk.text().title, "", "trial {trial}: a stale write won");
+    }
+}
+
+/// Review finding: a read of picked files that finished after the dialog
+/// closed never settled, so Submit stayed refused for the session. The
+/// read belongs to the draft, which outlives the dialog.
+#[gpui_kit::test]
+fn closing_during_an_attachment_read_keeps_submit_working(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let view = open(cx, &fx);
+    type_text(cx, &fx, "Read then close");
+    let png = write(&fx, "shot.png", PNG);
+    cx.update_window(fx.handle, |_, w, cx| {
+        view.update(cx, |v, cx| v.add_files(vec![png.clone()], cx));
+        w.press("escape", cx);
+    })
+    .unwrap();
+    drop(view);
+    settle(cx, &fx);
+    assert!(dialog(cx, &fx).is_none());
+    assert!(
+        !cx.update(|cx| AppState::get(cx).report.reading()),
+        "the read settled"
+    );
+    open(cx, &fx);
+    assert!(
+        texts(cx, &fx).contains(&"shot.png".to_string()),
+        "and landed in the draft"
+    );
+    keys(cx, &fx, "ctrl-enter");
+    assert_eq!(sent(&fx).len(), 1);
+    assert_eq!(sent(&fx)[0].attachments.clone().unwrap().len(), 1);
+}

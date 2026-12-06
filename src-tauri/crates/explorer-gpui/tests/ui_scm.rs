@@ -409,3 +409,16 @@ fn show_history_filters_the_graph_to_the_file(cx: &mut TestAppContext) {
         settle(cx, &fx);
     }
 }
+
+/// Review finding: with the Source Control panel closed nothing re-checked
+/// the diff, so an outside edit left it stale. The diff belongs to the
+/// panel: closing the panel closes it.
+#[gpui_kit::test]
+fn closing_the_panel_closes_its_diff(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, "scm-row-changes-src/index.css");
+    assert!(preview_diff(cx, &fx).0.is_some());
+    keys(cx, &fx, "alt-m g");
+    assert!(!exists(cx, &fx, "scm-panel"));
+    assert_eq!(preview_diff(cx, &fx).0, None, "no diff outlives its panel");
+}

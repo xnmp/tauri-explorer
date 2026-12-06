@@ -419,13 +419,21 @@ impl WorkspaceView {
     }
 
     fn sync_preview(&self, cx: &mut Context<Self>) {
-        // "selecting a file in the explorer clears the diff".
+        // "selecting a file in the explorer clears the diff". The diff
+        // also belongs to its Source Control panel, whose reloads keep it
+        // current: closing the panel (or turning Git status off) closes it,
+        // so it can never go stale (review of batch G).
         let stale = self
             .diff_anchor
             .borrow()
             .as_ref()
             .is_some_and(|(id, selected)| {
-                *id != self.model.active_pane() || self.selected_path(*id, cx) != *selected
+                *id != self.model.active_pane()
+                    || self.selected_path(*id, cx) != *selected
+                    || self
+                        .panes
+                        .get(id)
+                        .is_none_or(|p| p.read(cx).scm_panel(cx).is_none())
             });
         if stale {
             self.diff_anchor.replace(None);

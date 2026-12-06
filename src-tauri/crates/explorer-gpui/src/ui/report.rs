@@ -355,10 +355,20 @@ impl ReportView {
                 .into_iter()
                 .zip(paths)
                 .map(|(file, path)| {
-                    let bytes = std::fs::read(&path).map_err(|_| {
+                    // Bounded (L:1059): a file that grew since it was sized
+                    // is read only to one byte past the cap, then refused.
+                    use std::io::Read as _;
+                    let failed = || {
                         "Could not read the selected attachments. Try selecting them again."
                             .to_string()
-                    })?;
+                    };
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(&path)
+                        .and_then(|f| {
+                            f.take(rules::MAX_ATTACHMENT_BYTES as u64 + 1)
+                                .read_to_end(&mut bytes)
+                        })
+                        .map_err(|_| failed())?;
                     Ok((file.name, file.media_type.unwrap_or_default(), bytes))
                 })
                 .collect::<Result<Vec<_>, String>>()
@@ -366,8 +376,10 @@ impl ReportView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let read = read.await;
+            // The read belongs to the draft, which outlives this dialog: it
+            // settles even if the dialog closed meanwhile (review of batch G).
+            let error = cx.update(|cx| cx.global_mut::<AppState>().report.finish_read(token, read));
             this.update(cx, |this, cx| {
-                let error = cx.global_mut::<AppState>().report.finish_read(token, read);
                 this.error = error;
                 cx.notify();
             })
@@ -406,6 +418,22 @@ struct Diagnostics {
     plan: Vec<rules::Planned>,
 }
 
+/// One draft write at a time, and the newest text last: a write started
+/// while another runs waits in `next`, replacing any older waiting one.
+/// Writes in parallel landed in any order, and an older keystroke could
+/// overwrite the clear a successful send wrote (review of batch G).
+#[derive(Debug, Default)]
+pub struct DraftWriter {
+    busy: bool,
+    next: Option<String>,
+}
+
+impl DraftWriter {
+    pub fn idle(&self) -> bool {
+        !self.busy && self.next.is_none()
+    }
+}
+
 /// Writes the draft's text if it changed, off the UI thread.
 pub fn persist_draft(cx: &mut App) {
     let Some(file) = AppState::get(cx).report_draft_file.clone() else {
@@ -415,8 +443,29 @@ pub fn persist_draft(cx: &mut App) {
     let Some(json) = cx.global_mut::<AppState>().report.take_unsaved() else {
         return;
     };
-    AppState::spawn_blocking(cx, move || {
-        let _ = crate::model::user_report::write(&file, &json);
+    let writer = &mut cx.global_mut::<AppState>().report_writer;
+    if writer.busy {
+        writer.next = Some(json);
+        return;
+    }
+    writer.busy = true;
+    write_draft(file, json, cx);
+}
+
+fn write_draft(file: std::path::PathBuf, json: String, cx: &mut App) {
+    let target = file.clone();
+    let write = AppState::spawn_blocking(cx, move || {
+        let _ = crate::model::user_report::write(&target, &json);
+    });
+    cx.spawn(async move |cx| {
+        write.await;
+        cx.update(|cx| {
+            let writer = &mut cx.global_mut::<AppState>().report_writer;
+            match writer.next.take() {
+                Some(json) => write_draft(file, json, cx),
+                None => writer.busy = false,
+            }
+        });
     })
     .detach();
 }

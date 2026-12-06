@@ -475,13 +475,13 @@ fn a_drag_between_windows_moves_and_either_window_undoes_it(cx: &mut TestAppCont
 }
 
 /// The same drag reaching the other window as an OS file drop (GPUI
-/// promotes a drag that leaves its window) is still this app's own: it
-/// moves and is undoable from the destination. A drop of the same paths
-/// from another app after the drag ended copies, as every external drop
-/// does.
+/// promotes a drag that leaves its window) copies, as every OS drop does
+/// (a path match cannot prove it is ours, #1283), but it is recognised as
+/// this app's drag: the window it came from can undo it. A drop of the same
+/// paths after the drag ended is an ordinary external copy.
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
-fn an_os_drop_of_our_own_drag_moves_and_a_foreign_one_copies(cx: &mut TestAppContext) {
+fn an_os_drop_of_our_own_drag_is_shared_with_its_window(cx: &mut TestAppContext) {
     use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
     let fx = fixture(cx);
     let (child, child_ws) = two_windows(cx, &fx);
@@ -523,10 +523,18 @@ fn an_os_drop_of_our_own_drag_moves_and_a_foreign_one_copies(cx: &mut TestAppCon
     // ...and arrives in the other as plain paths.
     drop_files(cx, vec![source.clone()]);
     assert!(fx.root.join("beta/zeta.md").is_file());
-    assert!(!source.exists(), "an in-app drag moves");
-    keys(cx, child, "ctrl-z");
-    assert!(source.is_file(), "the destination window undoes it");
-    assert!(!fx.root.join("beta/zeta.md").exists());
+    assert!(source.is_file(), "an OS drop never moves the original");
+    assert!(
+        toasts(cx, &fx.ws).contains(&(ToastKind::Info, "Copied 1 item to beta".into())),
+        "the window it came from hears the outcome: {:?}",
+        toasts(cx, &fx.ws)
+    );
+    keys(cx, fx.handle, "ctrl-z");
+    assert!(
+        !fx.root.join("beta/zeta.md").exists(),
+        "undone from the source window"
+    );
+    assert!(source.is_file());
 
     // The drag is over: a later drop of the same file is another app's.
     cx.update_window(fx.handle, |_, w, cx| w.pointer_move(start, None, cx))
@@ -538,4 +546,91 @@ fn an_os_drop_of_our_own_drag_moves_and_a_foreign_one_copies(cx: &mut TestAppCon
     );
     assert!(fx.root.join("beta/zeta.md").is_file(), "it copied");
     assert_eq!(names_in(cx, &child_ws), ["zeta.md"]);
+    keys(cx, fx.handle, "ctrl-z");
+    assert!(
+        fx.root.join("beta/zeta.md").is_file(),
+        "another app's drop is not the first window's to undo"
+    );
+}
+
+/// Starts a row drag of `source` in window `from` and lets GPUI hand it to
+/// the OS (see `an_os_drop_of_our_own_drag_is_shared_with_its_window`).
+fn drag_out(cx: &mut TestAppContext, from: AnyWindowHandle, source: &Path) {
+    use gpui_kit::{FileDropEvent, PlatformInput};
+    let start = centre(cx, from, entry_id(source));
+    cx.update_window(from, |_, w, cx| {
+        w.pointer_move(start, None, cx);
+        w.pointer_down(start, MouseButton::Left, cx);
+        w.pointer_move(
+            point(start.x + px(20.), start.y),
+            Some(MouseButton::Left),
+            cx,
+        );
+        w.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Exited), cx);
+    })
+    .unwrap();
+}
+
+/// Drops `files` from the OS at `target` in window `to`.
+fn os_drop(
+    cx: &mut TestAppContext,
+    to: AnyWindowHandle,
+    target: Point<Pixels>,
+    files: Vec<PathBuf>,
+) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    cx.update_window(to, |_, w, cx| {
+        w.pointer_move(target, Some(MouseButton::Left), cx)
+    })
+    .unwrap();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(to, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: target,
+        paths: ExternalPaths(files.into_iter().collect()),
+    });
+    vcx.simulate_event(FileDropEvent::Submit { position: target });
+}
+
+/// Review finding (the WebView's #1283 in another form): a drag of ours
+/// that ended outside the app leaves no proof it ended, so a later drop of
+/// the same files from another app matched it by path and moved the
+/// original. Paths alone never grant a move.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_path_match_never_turns_a_foreign_drop_into_a_move(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (child, _child_ws) = two_windows(cx, &fx);
+    let source = fx.root.join("zeta.md");
+    drag_out(cx, fx.handle, &source);
+    // The drag ended on the desktop; the same file now comes from another
+    // app with the button held throughout.
+    let target = centre(cx, child, "pane-1".to_string());
+    os_drop(cx, child, target, vec![source.clone()]);
+    settle(cx, child);
+    settle(cx, fx.handle);
+    assert!(source.is_file(), "the original stays");
+    assert!(fx.root.join("beta/zeta.md").is_file(), "copied");
+}
+
+/// Review finding: an OS drop on a folder row went to the pane's folder.
+/// It goes into the folder under the pointer, as an in-window drop does.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn an_os_drop_on_a_folder_row_goes_into_that_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    let outside = tempfile::tempdir().unwrap();
+    let file = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    fs::write(&file, "x").unwrap();
+    let beta = centre(cx, child, entry_id(&fx.root.join("beta")));
+    os_drop(cx, child, beta, vec![file.clone()]);
+    settle(cx, child);
+    assert!(
+        fx.root.join("beta/ext.txt").is_file(),
+        "into the row's folder"
+    );
+    assert!(!fx.root.join("ext.txt").exists());
 }

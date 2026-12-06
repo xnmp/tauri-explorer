@@ -1012,6 +1012,37 @@ impl PaneView {
         self.transfer_from(sources, dest, mode, None, window, cx);
     }
 
+    /// Files dropped from the OS into `dest`. GPUI reports neither the
+    /// negotiated drop action nor the keyboard state of a drag that started
+    /// in another app (on Wayland the window never sees its Ctrl), so the
+    /// copy intent cannot be read: copy, which never loses the original.
+    ///
+    /// A drag of this app's rows that left its window arrives here too
+    /// (GPUI hands it to the OS). Recognised by its paths, it is shared
+    /// with the window it came from (either can undo it) but still copies:
+    /// a path match proves nothing about where the drag came from (a drag
+    /// of ours that ended on the desktop leaves no trace), and the WebView
+    /// grants no move by path set either (#1283). An item already in
+    /// `dest` or containing it is left out.
+    fn drop_external(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = crate::ui::mutations::claim_app_drag(&sources, cx)
+            .and_then(|origin| self.foreign_origin(origin));
+        let sources: Vec<PathBuf> = mutations::drop_sources(&sources, &dest)
+            .into_iter()
+            .filter(|p| origin.is_none() || p.parent() != Some(dest.as_path()))
+            .collect();
+        if !sources.is_empty() {
+            let mode = mutations::TransferMode::Copy;
+            self.transfer_from(sources, dest, mode, origin, window, cx);
+        }
+    }
+
     /// The drag's origin window when it is not this pane's: a cross-window
     /// drop.
     fn foreign_origin(&self, origin: mutations::ClientId) -> Option<mutations::ClientId> {
@@ -2483,6 +2514,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> E {
         let restore_target = target.clone();
+        let external_target = target.clone();
         el.drag_over::<EntryDrag>(|s, _, _, cx| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
@@ -2502,6 +2534,14 @@ impl PaneView {
         .on_drop(cx.listener(move |this, d: &bin::TrashDrag, w, cx| {
             cx.stop_propagation();
             this.restore_dropped(d, restore_target.clone(), w, cx);
+        }))
+        .drag_over::<ExternalPaths>(|s, _, _, cx| {
+            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        })
+        .on_drop(cx.listener(move |this, p: &ExternalPaths, w, cx| {
+            // An OS drop on a folder goes into it, as an in-window drop does.
+            cx.stop_propagation();
+            this.drop_external(p.paths().to_vec(), native(&external_target), w, cx);
         }))
     }
 
@@ -3211,27 +3251,7 @@ impl Render for PaneView {
             })
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
                 let dest = native(this.state.path());
-                let sources: Vec<PathBuf> = p.paths().to_vec();
-                // An entry drag from another of this app's windows reaches
-                // this one as an OS drag (GPUI promotes a drag that leaves
-                // its window): it is still an in-app drag, so it moves and
-                // is undoable from both windows (`7880e21fc`, `62370dd2b`).
-                if let Some(origin) = crate::ui::mutations::claim_app_drag(&sources, cx) {
-                    let sources: Vec<PathBuf> = mutations::drop_sources(&sources, &dest)
-                        .into_iter()
-                        .filter(|p| p.parent() != Some(dest.as_path()))
-                        .collect();
-                    if !sources.is_empty() {
-                        let origin = this.foreign_origin(origin);
-                        this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
-                    }
-                    return;
-                }
-                // GPUI reports neither the negotiated drop action nor the
-                // keyboard state of a drag that started in another app (on
-                // Wayland the window never sees its Ctrl), so the copy
-                // intent cannot be read. Copy: it never loses the original.
-                this.transfer(sources, dest, mutations::TransferMode::Copy, w, cx);
+                this.drop_external(p.paths().to_vec(), dest, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &bin::TrashDrag, w, cx| {
                 // Bin rows dropped on the listed folder restore into it.

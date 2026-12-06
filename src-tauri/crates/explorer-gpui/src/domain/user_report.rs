@@ -296,9 +296,11 @@ fn fallback_block(kind: DiagnosticKind, text: &str) -> String {
 /// draft, diagnostics while they fit, or `None` when even the reporter's own
 /// words do not fit (never truncated).
 pub fn fallback_url(draft: &FallbackDraft<'_>) -> Option<String> {
+    // `\s*\r?\n\s*` → one space: blank lines collapse too.
     let title = strip_controls(draft.title)
         .lines()
         .map(str::trim)
+        .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
         .trim()
@@ -578,7 +580,7 @@ mod tests {
     #[test]
     fn the_fallback_url_carries_the_draft_and_refuses_to_truncate() {
         let url = fallback_url(&FallbackDraft {
-            title: "Keep my\nfeature title",
+            title: "Keep my\n\n  feature title",
             body: "Keep my typed description \u{1F41B}",
             contact: "@me",
             kind: Kind::Feature,

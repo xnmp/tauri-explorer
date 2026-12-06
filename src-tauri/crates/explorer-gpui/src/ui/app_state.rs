@@ -83,6 +83,8 @@ pub struct AppState {
     pub report: crate::model::user_report::Drafts,
     /// Where the draft's text persists; `None` keeps it in memory.
     pub report_draft_file: Option<PathBuf>,
+    /// Draft writes, one at a time (`ui::report::persist_draft`).
+    pub(crate) report_writer: crate::ui::report::DraftWriter,
     /// Sends reports: the relay in the app, never in tests.
     pub report_sender: crate::ui::report::ReportSender,
     /// Opens the GitHub fallback in a browser.
@@ -295,6 +297,7 @@ impl AppState {
             app_drag: None,
             report: Default::default(),
             report_draft_file: None,
+            report_writer: Default::default(),
             report_sender: crate::ui::report::refusing_sender(),
             url_opener: crate::ui::report::refusing_opener(),
             recent_errors: crate::ui::report::no_errors(),
@@ -428,6 +431,11 @@ impl AppState {
                 eprintln!("explorer-gpui: failed to save state: {e}");
             }
         }
+    }
+
+    /// No draft write is running or waiting (tests).
+    pub fn report_draft_idle(&self) -> bool {
+        self.report_writer.idle()
     }
 
     /// Changes the Report Issue draft and saves its text if it changed.

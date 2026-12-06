@@ -75,18 +75,6 @@ fn read_folders(path: &str) -> Result<Vec<ColumnEntry>, String> {
         .collect())
 }
 
-/// Whether `path` has no entry visible under `show_hidden` (the file list's
-/// rule, A:053); unknown when it cannot be read, which keeps the folder.
-fn has_no_visible_entries(path: &str, show_hidden: bool) -> Option<bool> {
-    let options = ScanOptions {
-        mode: ScanMode::LazyName,
-        probe_git_repos: false,
-        ..ScanOptions::default()
-    };
-    let (arena, _) = OsVfs.scan_dir(path, &options).ok()?;
-    Some(arena.filter_indices(show_hidden, "").is_empty())
-}
-
 impl PaneView {
     /// The layer count this pane shows.
     pub fn miller_layers(&self, cx: &App) -> u8 {
@@ -153,13 +141,10 @@ impl PaneView {
         .detach();
     }
 
-    /// With "hide empty" on, asks which folders of each shown column are
-    /// empty under the current hidden-file setting.
+    /// Asks which folders of each shown column are empty under the current
+    /// hidden-file setting: "hide empty" leaves them out, and otherwise
+    /// they are ghosted like an empty folder in the file list.
     fn probe_miller(&mut self, cx: &mut Context<Self>) {
-        let settings = &AppState::get(cx).settings;
-        if !settings.miller_hide_empty {
-            return;
-        }
         let show_hidden = self.state.show_hidden();
         let columns = self.miller.listings.shown().to_vec();
         for column in columns {
@@ -175,7 +160,7 @@ impl PaneView {
             paths
                 .into_iter()
                 .map(|p| {
-                    let empty = has_no_visible_entries(&p, hidden);
+                    let empty = super::has_no_visible_entries(&p, hidden);
                     (p, empty)
                 })
                 .collect::<Vec<_>>()
@@ -447,6 +432,15 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = entry.path == active_child;
+        // Ghosted as in the file list: hidden, known empty, or cut.
+        let look = super::Ghost::of(
+            miller::is_hidden(&entry.name),
+            self.miller
+                .listings
+                .is_empty(&entry.path, self.state.show_hidden())
+                == Some(true),
+            AppState::get(cx).clipboard.is_cut(&entry.path),
+        );
         let accent = tk.c(|t| t.accent);
         let hover = tk.c(|t| t.hover);
         let ghost = entry.name.clone();
@@ -477,7 +471,8 @@ impl PaneView {
                 }
             })
             .child(
-                div()
+                super::ghost_icon(&entry.path, look, active)
+                    .test_support()
                     .flex_none()
                     .size(tk.px(16.))
                     .flex()
@@ -491,6 +486,7 @@ impl PaneView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .when(look.quiet_name, |d| d.text_color(tk.c(|t| t.text_secondary)))
                     .child(entry.name.clone().test_text(entry.name.clone())),
             )
             .child(

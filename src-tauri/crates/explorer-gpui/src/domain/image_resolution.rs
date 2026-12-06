@@ -4,8 +4,6 @@
 //! header read. The read itself is `explorer_platform::files::image_resolution`
 //! (header-only, four shared slots, at most 1 MiB), never a thumbnail size.
 
-use std::collections::{HashMap, VecDeque};
-
 /// `supportsImageResolution`: the formats the platform reads headers of.
 pub fn supported(name: &str) -> bool {
     matches!(
@@ -30,80 +28,10 @@ pub struct Key {
     pub version: (Option<i64>, u32, u64),
 }
 
-enum Slot<W> {
-    Pending(Vec<W>),
-    Ready(Option<(u32, u32)>),
-}
+pub use crate::domain::lazy_cache::Lookup;
 
-/// What a row shows now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lookup {
-    /// Read, with its answer (`None`: not a readable image).
-    Ready(Option<(u32, u32)>),
-    /// Being read; the asker is told when it lands.
-    Pending,
-}
-
-/// Answers by key, at most `capacity` of them (oldest first out). Reads in
-/// flight are never evicted, so a waiter is always told.
-pub struct Cache<W> {
-    slots: HashMap<Key, Slot<W>>,
-    ready: VecDeque<Key>,
-    capacity: usize,
-}
-
-impl<W: PartialEq> Cache<W> {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            slots: HashMap::new(),
-            ready: VecDeque::new(),
-            capacity: capacity.max(1),
-        }
-    }
-
-    /// The answer for `key`, or `Pending` with `waiter` recorded. The flag
-    /// is true when this call started the read: the caller must run it and
-    /// then call [`Self::finish`].
-    pub fn request(&mut self, key: &Key, waiter: W) -> (Lookup, bool) {
-        match self.slots.get_mut(key) {
-            Some(Slot::Ready(value)) => (Lookup::Ready(*value), false),
-            Some(Slot::Pending(waiters)) => {
-                if !waiters.contains(&waiter) {
-                    waiters.push(waiter);
-                }
-                (Lookup::Pending, false)
-            }
-            None => {
-                self.slots.insert(key.clone(), Slot::Pending(vec![waiter]));
-                (Lookup::Pending, true)
-            }
-        }
-    }
-
-    /// Records a finished read and returns whom to tell.
-    pub fn finish(&mut self, key: Key, value: Option<(u32, u32)>) -> Vec<W> {
-        let waiters = match self.slots.insert(key.clone(), Slot::Ready(value)) {
-            Some(Slot::Pending(w)) => w,
-            _ => Vec::new(),
-        };
-        self.ready.retain(|k| *k != key);
-        self.ready.push_back(key);
-        while self.ready.len() > self.capacity {
-            if let Some(old) = self.ready.pop_front() {
-                self.slots.remove(&old);
-            }
-        }
-        waiters
-    }
-
-    pub fn len(&self) -> usize {
-        self.slots.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
-    }
-}
+/// Header sizes by [`Key`]; `None` answers "not a readable image".
+pub type Cache<W> = crate::domain::lazy_cache::LazyCache<Key, Option<(u32, u32)>, W>;
 
 #[cfg(test)]
 mod tests {

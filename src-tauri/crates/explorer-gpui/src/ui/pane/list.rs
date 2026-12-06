@@ -213,6 +213,7 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.ask_empty(pos, cx);
         let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);

@@ -2142,3 +2142,73 @@ fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) 
         "offered once"
     );
 }
+
+// ── Ghosting ──────────────────────────────────────────────────────────────
+
+fn drawn(cx: &mut TestAppContext, fx: &Fixture, id: String) -> bool {
+    with_window(cx, fx, |w, _| {
+        w.try_find(SharedString::from(id))
+            .is_some_and(|e| e.bounds().size.width > px(0.))
+    })
+}
+
+/// Hidden entries, empty folders and cut entries draw their icon faded
+/// (`ghost-<path>`) in Details, List and Tiles, and so do hidden, empty and
+/// cut folders in the Miller columns; other entries draw theirs at full
+/// strength (`icon-<path>`).
+#[gpui_kit::test]
+fn hidden_empty_and_cut_entries_are_ghosted_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join(".cfg")).unwrap();
+    fs::create_dir(fx.root.join("alpha/inner")).unwrap();
+    fs::write(fx.root.join("alpha/inner/x.txt"), "x").unwrap();
+    run(cx, &fx, CommandId::ToggleHidden);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-x");
+    let p = |name: &str| s(&fx.root.join(name));
+    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+        run(cx, &fx, view);
+        settle(cx, &fx);
+        for ghosted in [".hidden", ".cfg", "beta", "notes.txt"] {
+            assert!(
+                drawn(cx, &fx, format!("ghost-{}", p(ghosted))),
+                "{view:?}: {ghosted} ghosted"
+            );
+        }
+        for plain in ["zeta.md", "alpha"] {
+            assert!(
+                drawn(cx, &fx, format!("icon-{}", p(plain))),
+                "{view:?}: {plain} at full strength"
+            );
+        }
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::MillerLayers1);
+    cx.dispatch_action(fx.handle, ui::workspace::NavigateTo(p("alpha/inner")));
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    }
+    // The one column lists alpha's folders: inner (on the path).
+    // Go up one so the column is the root's: .cfg, alpha, beta.
+    cx.dispatch_action(fx.handle, ui::workspace::NavigateTo(p("alpha")));
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    }
+    for ghosted in [".cfg", "beta"] {
+        assert!(
+            drawn(cx, &fx, format!("ghost-{}", p(ghosted))),
+            "Miller: {ghosted} ghosted"
+        );
+    }
+    assert!(
+        with_window(cx, &fx, |w, _| w
+            .try_find(SharedString::from(format!("miller-entry-{}", p("alpha"))))
+            .is_some()),
+        "the root's column is shown"
+    );
+}

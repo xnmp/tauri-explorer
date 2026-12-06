@@ -1789,7 +1789,12 @@ impl PaneView {
                 format_size(row.size())
             },
             hidden: explorer_core::is_hidden_name(row.name_bytes()),
-            empty_dir: is_dir && row.is_empty() == Some(true),
+            // Listings carry no emptiness (#129): views ask for it lazily
+            // ([`Self::ask_empty`]) and read the answer here.
+            empty_dir: is_dir
+                && (row.is_empty() == Some(true)
+                    || crate::ui::resolutions::known_empty(&self.empty_key(pos)?, cx)
+                        == Some(true)),
             cut: AppState::get(cx).clipboard.is_cut(&row.path_wire()),
             is_dir,
             is_git: row.is_git_repo(),
@@ -1798,6 +1803,24 @@ impl PaneView {
             name,
             git,
         })
+    }
+
+    /// The emptiness key of the folder at `pos` (`None` for a file).
+    fn empty_key(&self, pos: usize) -> Option<crate::ui::resolutions::EmptyKey> {
+        let row = self.state.row(pos)?;
+        row.is_dir().then(|| crate::ui::resolutions::EmptyKey {
+            path: row.path_wire(),
+            show_hidden: self.state.show_hidden(),
+            version: (row.mtime_secs(), row.mtime_subsec_nanos()),
+        })
+    }
+
+    /// Asks whether the folder at `pos` is empty, so it can be ghosted
+    /// (`emptyFolderResolver.request`); this view repaints when it is known.
+    pub(super) fn ask_empty(&self, pos: usize, cx: &mut Context<Self>) {
+        if let Some(key) = self.empty_key(pos) {
+            crate::ui::resolutions::empty_folder(&key, cx.entity_id(), cx);
+        }
     }
 
     /// The Resolution cell's text for the row at `pos`: the image's header
@@ -1811,7 +1834,7 @@ impl PaneView {
             path: texts.path.clone(),
             version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
         };
-        match crate::ui::resolutions::request(&key, cx.entity_id(), cx) {
+        match crate::ui::resolutions::resolution(&key, cx.entity_id(), cx) {
             image_resolution::Lookup::Ready(value) => Some(image_resolution::format(value)),
             image_resolution::Lookup::Pending => None,
         }
@@ -1855,13 +1878,17 @@ impl PaneView {
             })
             .child(
                 // `.icon`: a 22px box with the 16px glyph centred.
-                div()
+                ghost_icon(
+                    &texts.path,
+                    texts.ghost(),
+                    self.state.selection.is_selected(&texts.path),
+                )
+                .test_support()
                     .flex_none()
                     .size(tk.px(22.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(texts.ghost().icon_opacity)
                     .child(entry_icon(
                         tk,
                         &texts.name,
@@ -2154,6 +2181,7 @@ impl PaneView {
                     }) => return self.state_row(vix, &parent, depth, &message, &tk, cx),
                     None => return div().into_any_element(),
                 };
+                self.ask_empty(pos, cx);
                 let Some(texts) = self.entry_texts(pos, now_ms, cx) else {
                     return div().into_any_element();
                 };
@@ -2633,6 +2661,19 @@ struct NameDeco {
     trailing: Option<AnyElement>,
 }
 
+/// Whether `path` has no entry visible under `show_hidden` (the file list's
+/// rule, A:053); unknown when it cannot be read, which keeps the folder.
+/// Miller's "hide empty" and every view's empty-folder ghosting ask this.
+pub(crate) fn has_no_visible_entries(path: &str, show_hidden: bool) -> Option<bool> {
+    let options = explorer_core::ScanOptions {
+        mode: explorer_core::ScanMode::LazyName,
+        probe_git_repos: false,
+        ..explorer_core::ScanOptions::default()
+    };
+    let (arena, _) = explorer_core::OsVfs.scan_dir(path, &options).ok()?;
+    Some(arena.filter_indices(show_hidden, "").is_empty())
+}
+
 pub struct RowTexts {
     pub path: String,
     pub name: String,
@@ -2658,23 +2699,57 @@ pub struct RowTexts {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ghost {
     pub icon_opacity: f32,
+    /// The icon on a hovered or selected row: a hidden or empty entry's
+    /// lifts to 0.8 (`:is(:hover, .selected) [data-drag-icon]`); a cut one
+    /// stays at 0.5.
+    pub icon_opacity_lit: f32,
     pub quiet_name: bool,
+}
+
+impl Ghost {
+    /// `.file-item:is(.hidden-entry, .empty-folder, .cut)`.
+    pub fn of(hidden: bool, empty_dir: bool, cut: bool) -> Ghost {
+        let (rest, lit) = if cut {
+            (0.5, 0.5)
+        } else if hidden || empty_dir {
+            (0.55, 0.8)
+        } else {
+            (1.0, 1.0)
+        };
+        Ghost {
+            icon_opacity: rest,
+            icon_opacity_lit: lit,
+            quiet_name: cut || hidden || empty_dir,
+        }
+    }
+
+    pub fn opacity(&self, lit: bool) -> f32 {
+        if lit {
+            self.icon_opacity_lit
+        } else {
+            self.icon_opacity
+        }
+    }
 }
 
 impl RowTexts {
     pub fn ghost(&self) -> Ghost {
-        let icon_opacity = if self.cut {
-            0.5
-        } else if self.hidden || self.empty_dir {
-            0.55
-        } else {
-            1.0
-        };
-        Ghost {
-            icon_opacity,
-            quiet_name: self.cut || self.hidden || self.empty_dir,
-        }
+        Ghost::of(self.hidden, self.empty_dir, self.cut)
     }
+}
+
+/// An entry icon's box at its ghosted opacity (`lit` when the row is
+/// selected). A ghosted icon is addressable as `ghost-<path>` in tests,
+/// since element snapshots carry no opacity.
+pub(crate) fn ghost_icon(path: &str, ghost: Ghost, lit: bool) -> Stateful<Div> {
+    let id = if ghost.quiet_name {
+        format!("ghost-{path}")
+    } else {
+        format!("icon-{path}")
+    };
+    div()
+        .id(SharedString::from(id))
+        .opacity(ghost.opacity(lit))
 }
 
 /// The entry name's colour: its Git tone (ignored entries dim), else dimmed
@@ -2896,5 +2971,24 @@ impl Render for PaneView {
             .children(miller)
             .children(scm)
             .child(div().flex_1().min_w_0().h_full().child(main))
+    }
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    use super::Ghost;
+
+    /// `FileItem.svelte`: hidden and empty icons at 0.55 (0.8 hovered or
+    /// selected), cut at 0.5 throughout; all three quiet their name.
+    #[test]
+    fn ghosts_fade_like_the_webview() {
+        let hidden = Ghost::of(true, false, false);
+        assert_eq!((hidden.opacity(false), hidden.opacity(true)), (0.55, 0.8));
+        assert!(hidden.quiet_name);
+        assert_eq!(Ghost::of(false, true, false), hidden, "empty folders too");
+        let cut = Ghost::of(true, true, true);
+        assert_eq!((cut.opacity(false), cut.opacity(true)), (0.5, 0.5));
+        let plain = Ghost::of(false, false, false);
+        assert_eq!((plain.opacity(true), plain.quiet_name), (1.0, false));
     }
 }

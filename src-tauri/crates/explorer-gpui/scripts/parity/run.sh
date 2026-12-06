@@ -45,8 +45,13 @@ mkdir -p "$out"
 # The harness itself needs the caller's environment for exactly one thing:
 # the read-only `hyprctl clients -j` leak monitor. Every child it starts gets
 # an allow-listed environment instead (sandbox.py).
+status=0
 uv run --no-project --with pillow --with numpy \
-  python3 "$here/run_parity.py" --webview "$webview" --gpui "$gpui" --out "$out" "${args[@]}"
+  python3 "$here/run_parity.py" --webview "$webview" --gpui "$gpui" --out "$out" "${args[@]}" || status=$?
+# 3 = safety abort: stop here. 1 = some scenes failed: still build the report.
+if [[ $status -ne 0 && $status -ne 1 ]]; then
+  exit "$status"
+fi
 
 if [[ " ${args[*]} " != *" --dry-run "* ]]; then
   findings=()
@@ -58,3 +63,5 @@ fi
 if [[ "${PARITY_CLEAN:-0}" == 1 ]]; then
   rm -rf "$target"
 fi
+
+exit "$status"

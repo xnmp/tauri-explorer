@@ -44,6 +44,7 @@ FORBIDDEN_ENV = (
 ALLOWED_FROM_PARENT = ("PATH", "LANG", "USER")
 LEAK_CLASSES = re.compile(r"^(tauri-explorer-gpui|tauri-explorer|tauri-pr.*|cage)$", re.I)
 PR_SET_CHILD_SUBREAPER = 36
+PR_SET_PDEATHSIG = 1
 
 
 class SafetyAbort(RuntimeError):
@@ -67,8 +68,15 @@ def _ppid_map() -> dict[int, int]:
             continue
         # The comm field may contain spaces; ppid follows the closing paren.
         rest = stat[stat.rfind(")") + 2 :].split()
-        out[int(entry)] = int(rest[1])
+        if len(rest) > 1:
+            out[int(entry)] = int(rest[1])
     return out
+
+
+def _hyprland_running() -> bool:
+    """Whether a Hyprland instance of this user is up, whatever this shell's env says."""
+    runtime = Path(f"/run/user/{os.getuid()}/hypr")
+    return runtime.is_dir() and any(runtime.iterdir())
 
 
 def descendants(root: int) -> list[int]:
@@ -117,7 +125,7 @@ def kill_pids(collect, grace: float = 2.0) -> None:
         for pid in pids:
             try:
                 os.kill(pid, sig)
-            except ProcessLookupError:
+            except OSError:
                 pass
         deadline = time.time() + grace
         while time.time() < deadline:
@@ -186,6 +194,14 @@ def _reap(pids) -> None:
             os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
             pass
+
+
+def _die_with_parent() -> None:
+    """preexec_fn: SIGKILL this child if the orchestrator dies (an OOM kill
+    or SIGKILL skips every cleanup path). Grandchildren that fork away
+    still carry the env tokens for the next run's sweep."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
 
 
 def assert_private_env(env: dict[str, str], runtime_dir: Path, socket: str | None) -> None:
@@ -306,6 +322,7 @@ class Sandbox:
             stderr=subprocess.STDOUT,
             start_new_session=True,
             close_fds=True,
+            preexec_fn=_die_with_parent,
         )
 
 
@@ -320,7 +337,18 @@ class Compositor:
         self.socket: str | None = None
 
     def __enter__(self) -> "Compositor":
-        before = {p.name for p in self.sb.run.glob("wayland-*")}
+        try:
+            return self._start()
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def _start(self) -> "Compositor":
+        # A cage killed hard leaves its socket and lock; clear them so the
+        # new cage's socket is the only one.
+        for stale in self.sb.run.glob("wayland-*"):
+            stale.unlink(missing_ok=True)
+        before: set[str] = set()
         self.launch = uuid.uuid4().hex
         env = self.sb.child_env(
             None,
@@ -374,7 +402,7 @@ class Compositor:
         return out.read_bytes()
 
     def __exit__(self, *exc) -> None:
-        if self.proc is not None:
+        if getattr(self, "launch", None) and self.proc is not None:
             kill_launch(self.launch, self.proc.pid)
             self.proc = None
 
@@ -390,7 +418,8 @@ class LeakMonitor(threading.Thread):
     `hyprctl clients -j`, run with the caller's real environment.
     """
 
-    def __init__(self, root_pid: int, token: str, markers: list[str], log: Path, interval: float = 1.0):
+    def __init__(self, root_pid: int, token: str, markers: list[str], log: Path, interval: float = 1.0,
+                 allow_unmonitored: bool = False):
         super().__init__(daemon=True, name="leak-monitor")
         self.root_pid = root_pid
         self.token = token
@@ -399,6 +428,11 @@ class LeakMonitor(threading.Thread):
         self.interval = interval
         self.stop_event = threading.Event()
         self.enabled = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+        if not self.enabled and not allow_unmonitored and _hyprland_running():
+            raise SafetyAbort(
+                "Hyprland is running but HYPRLAND_INSTANCE_SIGNATURE is not set in this shell, so the leak "
+                "monitor cannot read the client list. Run from a Hyprland shell, or pass --no-leak-monitor."
+            )
         self.checks = 0
         self.baseline = self._clients() if self.enabled else []
         self.baseline_addresses = {c.get("address") for c in self.baseline}
@@ -420,6 +454,12 @@ class LeakMonitor(threading.Thread):
     def check(self) -> None:
         if not self.enabled:
             return
+        try:
+            self._check()
+        except Exception as exc:  # any failure leaves the run unverified: fail closed
+            self._abort(f"leak monitor check failed: {exc!r}", None)
+
+    def _check(self) -> None:
         try:
             clients = self._clients()
         except Exception as exc:  # cannot verify safety -> abort
@@ -446,11 +486,16 @@ class LeakMonitor(threading.Thread):
         with open(self.log, "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} ABORT {message}\n")
         print(f"\n!!! {message}\n!!! killing the harness process tree and aborting", flush=True)
-        for pid in set(descendants(self.root_pid)) | set(tagged("PARITY_HARNESS", self.token)):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        for _ in range(20):
+            pids = (set(descendants(self.root_pid)) | set(tagged("PARITY_HARNESS", self.token))) - {os.getpid()}
+            if not pids:
+                break
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            time.sleep(0.1)
         os._exit(3)
 
     def run(self) -> None:
@@ -459,4 +504,4 @@ class LeakMonitor(threading.Thread):
 
     def stop(self) -> None:
         self.stop_event.set()
-        self.join(timeout=5)
+        self.join(timeout=15)

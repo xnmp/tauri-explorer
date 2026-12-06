@@ -46,15 +46,16 @@ USER_CONFIG = Path.home() / ".config" / "tauri-explorer"
 def build_parityctl(sb: Sandbox) -> Path:
     out = sb.root / "tools"
     out.mkdir(exist_ok=True)
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(sb.home), "LANG": "C"}
     sources = []
     for proto in sorted((HERE / "protocols").glob("*.xml")):
         stem = proto.stem
-        subprocess.run(["wayland-scanner", "client-header", str(proto), str(out / f"{stem}-client-protocol.h")], check=True)
-        subprocess.run(["wayland-scanner", "private-code", str(proto), str(out / f"{stem}-protocol.c")], check=True)
+        subprocess.run(["wayland-scanner", "client-header", str(proto), str(out / f"{stem}-client-protocol.h")], check=True, env=env)
+        subprocess.run(["wayland-scanner", "private-code", str(proto), str(out / f"{stem}-protocol.c")], check=True, env=env)
         sources.append(str(out / f"{stem}-protocol.c"))
-    flags = subprocess.run(["pkg-config", "--cflags", "--libs", "wayland-client"], capture_output=True, text=True, check=True).stdout.split()
+    flags = subprocess.run(["pkg-config", "--cflags", "--libs", "wayland-client"], capture_output=True, text=True, check=True, env=env).stdout.split()
     binary = out / "parityctl"
-    subprocess.run(["gcc", "-O2", f"-I{out}", "-o", str(binary), str(HERE / "parityctl.c"), *sources, *flags], check=True)
+    subprocess.run(["gcc", "-O2", f"-I{out}", "-o", str(binary), str(HERE / "parityctl.c"), *sources, *flags], check=True, env=env)
     return binary
 
 
@@ -103,8 +104,11 @@ def is_blank(png: Path) -> bool:
     return max(h - l for l, h in zip(lo, hi)) < 8
 
 
-def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float, interval: float = 0.6) -> Path:
-    """Capture until two captures in a row match (and are not blank)."""
+def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float,
+                interval: float = 0.6) -> tuple[Path, bool]:
+    """Capture until two captures in a row match and are not blank.
+
+    Returns the last capture and whether it settled before the timeout."""
     start = time.time()
     time.sleep(min_wait)
     prev = None
@@ -115,11 +119,21 @@ def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float
         comp.capture(shot)
         digest = capture_digest(shot)
         if digest == prev and not is_blank(shot):
-            return shot
+            return shot, True
         prev = digest
         if time.time() - start > timeout:
-            return shot
+            return shot, False
         time.sleep(interval)
+
+
+APP_COMMS = {"tauri-explorer", "explorer-gpui"}
+
+
+def _comm(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/comm").read_text().strip()
+    except OSError:
+        return ""
 
 
 def key_args(chord: str) -> list[str]:
@@ -171,12 +185,19 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
         launch = uuid.uuid4().hex
         proc = sb.spawn(argv, comp.env(extra, launch), f"{app}-{scene['name']}.log")
         try:
-            wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
+            _, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
             monitor.check()
             for step in steps:
                 run_step(comp, step, scratch)
-            shot = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12)
+            shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12)
             monitor.check()
+            # dbus-run-session outlives a crashed app (its shell waits on a
+            # sleep), so ask whether any process of this launch is the app.
+            alive = any(_comm(pid) in APP_COMMS for pid in tagged("PARITY_LAUNCH", launch))
+            problems = [m for m, ok in (("never settled after launch", booted), ("capture unstable", settled),
+                                        ("blank capture", not is_blank(shot)), ("app not running", alive)) if not ok]
+            if problems:
+                raise RuntimeError("; ".join(problems))
             out = out_dir / f"{scene['name']}--{app}.png"
             shutil.copyfile(shot, out)
             result["capture"] = out.name
@@ -213,6 +234,8 @@ def main() -> int:
     ap.add_argument("--apps", default="webview,gpui")
     ap.add_argument("--dry-run", action="store_true", help="safety dry run only")
     ap.add_argument("--keep-tmp", action="store_true")
+    ap.add_argument("--no-leak-monitor", action="store_true",
+                    help="allow a run with Hyprland up but unreadable from this shell (not recommended)")
     args = ap.parse_args()
 
     become_subreaper()
@@ -227,7 +250,13 @@ def main() -> int:
     out_dir = args.out / "raw"
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"sandbox: {root}\noutput:  {args.out}")
-    monitor = LeakMonitor(os.getpid(), sb.token, fixtures.TITLE_MARKERS, args.out / "leak-monitor.log")
+    try:
+        monitor = LeakMonitor(os.getpid(), sb.token, fixtures.TITLE_MARKERS, args.out / "leak-monitor.log",
+                              allow_unmonitored=args.no_leak_monitor)
+    except SafetyAbort as exc:
+        print(f"SAFETY ABORT: {exc}")
+        shutil.rmtree(root, ignore_errors=True)
+        return 3
     if not monitor.enabled:
         print("note: no Hyprland session in this environment; the leak monitor is idle")
     baseline = LeakMonitor.summary(monitor.baseline)
@@ -247,6 +276,8 @@ def main() -> int:
                 if wanted and scene["name"] not in wanted:
                     continue
                 for app in args.apps.split(","):
+                    if monitor.enabled and not monitor.is_alive():
+                        raise SafetyAbort("leak monitor thread died")
                     binary = args.webview if app == "webview" else args.gpui
                     t0 = time.time()
                     try:
@@ -260,15 +291,28 @@ def main() -> int:
                     results.append(r)
             meta = {"scenes": scene_defs.describe(), "results": results}
             prev = args.out / "runs.json"
-            if prev.exists() and wanted:
+            if prev.exists():
+                # Merge with the earlier run by (scene, app), so a partial
+                # rerun (--only, --apps) keeps the other results.
+                fresh = {(r["scene"], r["app"]) for r in results}
                 old = json.loads(prev.read_text())
-                keep = [r for r in old.get("results", []) if r["scene"] not in wanted]
+                keep = [r for r in old.get("results", []) if (r["scene"], r["app"]) not in fresh]
                 meta["results"] = keep + results
+            # A capture this run failed to make must not fall back to an old image.
+            for r in results:
+                if "capture" not in r:
+                    for kind in (r["app"], "diff"):
+                        (args.out / "img" / f"{r['scene']}--{kind}.png").unlink(missing_ok=True)
+            if any("error" in r for r in results):
+                rc = 1
             prev.write_text(json.dumps(meta, indent=1))
     except SafetyAbort as exc:
         print(f"SAFETY ABORT: {exc}")
         rc = 3
     finally:
+        # A second signal must not interrupt the cleanup.
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
         # Stop polling first so the final sweep cannot kill a hyprctl call.
         monitor.stop()
         kill_tree(os.getpid(), include_root=False)

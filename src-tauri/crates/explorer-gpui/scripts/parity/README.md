@@ -115,5 +115,14 @@ How the code meets them:
 - Rule 6: `--dry-run` (GPUI for 5 s, a grim capture, the monitor on). Do it
   before the first real run on a machine.
 
+Hardening beyond the rules: if Hyprland is running for this user but the
+launching shell lacks `HYPRLAND_INSTANCE_SIGNATURE` (tmux, ssh, an agent
+shell), the run refuses to start (exit 3) unless `--no-leak-monitor` is
+passed; any exception inside a monitor check aborts the run, and the main
+loop aborts if the monitor thread has died. Every spawned child gets
+`PR_SET_PDEATHSIG` (SIGKILL), so an OOM-killed orchestrator takes its cage
+and apps with it; a second signal during cleanup is ignored. A scene whose
+app crashed, never settled, or captured blank is recorded as an error
+(exit 1, report still built) and its old images are removed, never reused.
 On a machine without Hyprland the monitor has nothing to read and says so;
 the environment rules still keep every child off the user's display.

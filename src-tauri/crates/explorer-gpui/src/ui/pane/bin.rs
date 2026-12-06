@@ -92,6 +92,14 @@ impl PaneView {
 
     /// Lists the bin again when something changed the trash.
     pub(super) fn on_app_state(&mut self, cx: &mut Context<Self>) {
+        // Row thumbnails change every row's height (#1465): keep the
+        // cursor on screen at the new pitch.
+        let metrics = AppState::get(cx).settings.row_metrics();
+        if metrics != self.state.row_metrics {
+            self.state.row_metrics = metrics;
+            self.reveal_cursor();
+            cx.notify();
+        }
         // The Folder Peek setting applies live (#1238).
         let classic = !AppState::get(cx).settings.folder_peek;
         if self.wanted_capability(cx) != self.state.capability()

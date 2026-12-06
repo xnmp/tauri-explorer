@@ -33,6 +33,7 @@ pub mod paths;
 pub mod preview;
 pub mod quick_open;
 pub mod refresh;
+pub mod row_thumbnails;
 pub mod selection;
 pub mod settings;
 pub mod special_folders;

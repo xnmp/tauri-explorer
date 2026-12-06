@@ -49,14 +49,14 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod thumbnail;
 mod tiles;
 
 pub use bin::BinAction;
 
-/// Details row height (`layout.svelte.ts` default).
-pub const DETAILS_ROW: f32 = 32.0;
-/// List column-flow slot (`list-column-flow.ts`).
-pub const LIST_SLOT: f32 = 30.0;
+/// Details row height without row thumbnails (the Recycle Bin's rows);
+/// file lists read [`PaneState::row_metrics`].
+pub const DETAILS_ROW: f32 = crate::domain::row_thumbnails::DETAILS_ROW;
 pub const LIST_COLUMN: f32 = 260.0;
 pub const LIST_GAP: f32 = 16.0;
 /// Tiles "small" (`tile-layout.ts`).
@@ -385,6 +385,7 @@ impl PaneView {
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         view.state.set_capability(view.wanted_capability(cx));
+        view.state.row_metrics = AppState::get(cx).settings.row_metrics();
         let request = view.state.reload();
         view.start_load(request, cx);
         view
@@ -1800,7 +1801,7 @@ impl PaneView {
 
     fn flow_rows(&self) -> usize {
         let height = self.viewport.get().height.to_f64() as f32 - 12.0;
-        ((height / LIST_SLOT).floor() as usize).max(4)
+        crate::domain::list_flow::rows_for_height(height, self.state.row_metrics.list_slot)
     }
 
     fn reveal_flow_column(&mut self, col: usize) {
@@ -2003,13 +2004,27 @@ impl PaneView {
 
     fn name_cell_with(
         &self,
+        pos: usize,
         texts: &RowTexts,
         editing: bool,
         tk: &Tokens,
-        icon: f32,
         deco: NameDeco,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let metrics = self.state.row_metrics;
+        // With row thumbnails (#1465) the box is 48px: an image's thumbnail
+        // once it lands, else the entry's icon filling the box.
+        let picture = self.row_thumbnail(pos, texts, tk, cx).unwrap_or_else(|| {
+            entry_icon(
+                tk,
+                &texts.name,
+                texts.is_dir,
+                texts.is_git,
+                texts.is_symlink,
+                metrics.icon_glyph,
+            )
+            .into_any_element()
+        });
         let NameDeco {
             indent,
             slot,
@@ -2046,18 +2061,11 @@ impl PaneView {
                 )
                 .test_support()
                 .flex_none()
-                .size(tk.px(22.))
+                .size(tk.px(metrics.icon_box))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(entry_icon(
-                    tk,
-                    &texts.name,
-                    texts.is_dir,
-                    texts.is_git,
-                    texts.is_symlink,
-                    icon,
-                )),
+                .child(picture),
             );
         if editing {
             if let Some((input, _)) = &self.edit_input {
@@ -2321,6 +2329,7 @@ impl PaneView {
         let cursor = self.state.selection.cursor().map(str::to_string);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
+        let row_h = self.state.row_metrics.details_row;
         let shows = |column| shown.iter().any(|&(_, c)| c == column);
         let (shows_resolution, shows_length, shows_opened) = (
             shows(Column::Resolution),
@@ -2365,18 +2374,19 @@ impl PaneView {
                     cx,
                 );
                 let indent = deco.indent;
-                let name = self.name_cell_with(&texts, editing, &tk, 16., deco, cx);
+                let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
-                    self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, DETAILS_ROW, &tk)
+                    self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
                 } else {
                     Vec::new()
                 };
                 let row = self
                     .row_shell(pos, selected, &tk, cx)
-                    // `.file-item`: the whole list width, 32px, 16px insets
-                    // after the 3px selection border.
+                    // `.file-item`: the whole list width, 32px (58px with
+                    // row thumbnails), 16px insets after the 3px selection
+                    // border.
                     .w_full()
-                    .h(tk.px(DETAILS_ROW))
+                    .h(tk.px(row_h))
                     .flex()
                     .items_center()
                     .pl(tk.px(DETAILS_INSET))
@@ -2476,7 +2486,7 @@ impl PaneView {
         div()
             .id("create-row")
             .test_support()
-            .h(tk.px(DETAILS_ROW))
+            .h(tk.px(self.state.row_metrics.details_row))
             .flex()
             .items_center()
             .gap(tk.px(10.))
@@ -2690,7 +2700,7 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                count as f32 * DETAILS_ROW * tk.scale + 4.0 * tk.scale,
+                count as f32 * self.state.row_metrics.details_row * tk.scale + 4.0 * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.t.scrollbar().gutter * tk.scale,

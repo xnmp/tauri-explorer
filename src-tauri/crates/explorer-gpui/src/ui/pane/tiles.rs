@@ -283,10 +283,8 @@ impl PaneView {
         )
     }
 
-    /// An image tile's thumbnail (`ThumbnailImage.svelte`): the backend's
-    /// thumbnail cropped to the icon square (`object-fit: cover`) with the
-    /// small radius on the subtle fill. `None` draws the file icon: not an
-    /// image, still loading, or no thumbnail could be made.
+    /// An image tile's thumbnail in the icon square; `None` draws the file
+    /// icon (not an image, still loading, or none could be made).
     fn tile_thumbnail(
         &self,
         pos: usize,
@@ -297,32 +295,7 @@ impl PaneView {
         if texts.is_dir || !thumbnails::is_thumbnailable(&texts.name) {
             return None;
         }
-        let row = self.state.row(pos)?;
-        let key = thumbnails::ThumbKey {
-            path: texts.path.clone(),
-            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
-            size: thumbnails::SMALL,
-        };
-        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
-        Some(
-            div()
-                .id(("tile-thumb", pos))
-                .test_support()
-                .size(tk.px(TILE_ICON))
-                .flex_none()
-                // `.thumbnail-container`: `border-radius: var(--radius-sm)`.
-                // A div's content mask is rectangular, so the image rounds
-                // its own corners.
-                .rounded(tk.px(crate::ui::settings::RADIUS_SM))
-                .bg(tk.c(|t| t.hover.over(t.card)))
-                .child(
-                    img(ImageSource::Render(image))
-                        .size_full()
-                        .rounded(tk.px(crate::ui::settings::RADIUS_SM))
-                        .object_fit(ObjectFit::Cover),
-                )
-                .into_any_element(),
-        )
+        self.thumbnail_image(pos, texts, thumbnails::SMALL, "tile-thumb", tk, cx)
     }
 
     /// `.tile-caret`: a round badge on a top-level folder's icon that opens

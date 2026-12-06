@@ -17,6 +17,7 @@ use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
+use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
 use crate::domain::status::KindCounts;
 use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
@@ -128,6 +129,9 @@ pub struct PaneState {
     /// This pane's Miller layer count, or `None` while it follows Settings
     /// (`millerLayersOverride`, #229, #1964).
     pub miller: Option<u8>,
+    /// The Details and List row geometry, from Settings (row thumbnails,
+    /// #1465): every row height, cursor reveal and List slot reads it.
+    pub row_metrics: RowMetrics,
 }
 
 impl PaneState {
@@ -156,6 +160,7 @@ impl PaneState {
             peek_now: Instant::now(),
             settled: None,
             miller: None,
+            row_metrics: RowMetrics::default(),
         }
     }
 
@@ -167,6 +172,7 @@ impl PaneState {
         pane.sort_by_dir = source.sort_by_dir.clone();
         pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
         pane.miller = source.miller;
+        pane.row_metrics = source.row_metrics;
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
                 Arc::clone(listing.arena()),

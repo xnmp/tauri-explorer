@@ -13,15 +13,13 @@ use super::{InlineEdit, PaneView};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::{
     self, Card, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement, COLUMN_STRIDE,
-    COLUMN_WIDTH, PADDING_X, PADDING_Y, SLOT,
+    COLUMN_WIDTH, PADDING_X, PADDING_Y,
 };
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
-/// `.list-entry`: 26px tall inside its 30px slot.
-const ENTRY_HEIGHT: f32 = 26.0;
 /// Classic List: 4px between columns.
 const CLASSIC_GAP: f32 = 4.0;
 
@@ -78,8 +76,10 @@ impl PaneView {
         };
         let width = self.viewport.get().width.to_f64() as f32;
         let scroll_of = |p: &str| self.card_top(p);
-        match list_flow::resolve_move(key, mods.shift, mods.ctrl, model, cursor, width, &scroll_of)?
-        {
+        let slot = self.state.row_metrics.list_slot;
+        match list_flow::resolve_move(
+            key, mods.shift, mods.ctrl, model, cursor, width, slot, &scroll_of,
+        )? {
             ListMove::Handled => Some(None),
             ListMove::Focus {
                 index,
@@ -110,8 +110,12 @@ impl PaneView {
         };
         self.reveal_flow_column(model.layout.by_index[item].column);
         if let (Some(card), Some(offset)) = (&model.items[item].card, model.entry_offset[pos]) {
-            let top =
-                list_flow::card_reveal_top(offset, card.visible_rows, self.card_top(&card.path));
+            let top = list_flow::card_reveal_top(
+                offset,
+                card.visible_rows,
+                self.card_top(&card.path),
+                self.state.row_metrics.list_slot,
+            );
             self.peek.card_scroll.insert(card.path.clone(), top);
         }
     }
@@ -178,6 +182,7 @@ impl PaneView {
                         grip.content,
                         this.flow_rows(),
                         grip.limit,
+                        this.state.row_metrics.list_slot,
                     );
                     if rows != grip.rows {
                         // Heights persist per folder (`rememberCardRows`).
@@ -226,16 +231,19 @@ impl PaneView {
             tk,
             cx,
         );
+        let metrics = self.state.row_metrics;
         Some(
             self.row_shell(pos, selected, tk, cx)
+                // `.list-entry`: 26px tall in its 30px slot (58 in 62 with
+                // row thumbnails).
                 .w_full()
-                .h(tk.px(ENTRY_HEIGHT))
-                .my(tk.px((SLOT - ENTRY_HEIGHT) / 2.0))
+                .h(tk.px(metrics.list_entry))
+                .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
                 .flex()
                 .items_center()
                 .px(tk.px(8.))
                 .text_size(tk.px(13.))
-                .child(self.name_cell_with(&texts, editing, tk, 16., deco, cx))
+                .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx))
                 .into_any_element(),
         )
     }
@@ -245,6 +253,7 @@ impl PaneView {
         let columns = self.classic_list_columns(cx);
         self.peek.classic_columns = Some(columns);
         let rows = self.state.len().div_ceil(columns);
+        let slot_h = self.state.row_metrics.list_slot;
         let list = uniform_list(
             "list-rows",
             rows,
@@ -268,7 +277,7 @@ impl PaneView {
                         div()
                             .id(("list-row", r))
                             .w_full()
-                            .h(tk.px(list_flow::CLASSIC_ROW))
+                            .h(tk.px(slot_h))
                             .flex()
                             .gap(tk.px(CLASSIC_GAP))
                             .px(tk.px(PADDING_X))
@@ -331,7 +340,7 @@ impl PaneView {
         div()
             .absolute()
             .left(tk.px(PADDING_X + column as f32 * COLUMN_STRIDE))
-            .top(tk.px(PADDING_Y + row as f32 * SLOT))
+            .top(tk.px(PADDING_Y + row as f32 * self.state.row_metrics.list_slot))
             .w(tk.px(COLUMN_WIDTH))
     }
 
@@ -394,7 +403,7 @@ impl PaneView {
                 let pad = (if carets { 27.0 } else { 11.0 }) + folder_peek::LIST_INDENT;
                 let surface = div()
                     .id(SharedString::from(format!("list-spill-more-{path}")))
-                    .h(tk.px(SLOT))
+                    .h(tk.px(self.state.row_metrics.list_slot))
                     .flex()
                     .items_center()
                     .pl(tk.px(pad))
@@ -526,7 +535,12 @@ impl PaneView {
                 .on_drag(CardGripDrag, |_, _, _, cx| cx.new(|_| CardGripDrag))
                 .into_any_element(),
         );
-        let more = list_flow::card_more_count(content, card.visible_rows, top);
+        let more = list_flow::card_more_count(
+            content,
+            card.visible_rows,
+            top,
+            self.state.row_metrics.list_slot,
+        );
         if more > 0 {
             let target = card.path.clone();
             let stage = list_flow::more_expansion(self.state.peek.list.stage(&card.path));
@@ -565,10 +579,11 @@ impl PaneView {
         };
         let content = card.content();
         let visible = card.visible_rows;
-        let max = content.saturating_sub(visible) as f32 * SLOT;
+        let slot = self.state.row_metrics.list_slot;
+        let max = content.saturating_sub(visible) as f32 * slot;
         let top = self.card_top(&card.path).clamp(0.0, max);
-        let first = (top / SLOT).floor() as usize;
-        let last = (((top + visible as f32 * SLOT) / SLOT).ceil() as usize).min(content);
+        let first = (top / slot).floor() as usize;
+        let last = (((top + visible as f32 * slot) / slot).ceil() as usize).min(content);
         let guides = tree
             .rows
             .groups
@@ -577,11 +592,11 @@ impl PaneView {
                 g.start_row >= card.start && g.end_row <= card.end && g.end_row > g.start_row
             })
             .map(|g| {
-                let height = (g.end_row - g.start_row) as f32 * SLOT - 5.0;
+                let height = (g.end_row - g.start_row) as f32 * slot - 5.0;
                 let fade = (height * 0.6).min(64.0) / height.max(1.0);
                 div()
                     .absolute()
-                    .top(tk.px((g.start_row - card.start) as f32 * SLOT - 3.0 - top))
+                    .top(tk.px((g.start_row - card.start) as f32 * slot - 3.0 - top))
                     .h(tk.px(height))
                     .left(tk.px((if carets { 17.25 } else { 18.25 })
                         + g.depth as f32 * folder_peek::LIST_INDENT))
@@ -614,8 +629,8 @@ impl PaneView {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(tk.px(offset as f32 * SLOT - top))
-                        .h(tk.px(SLOT))
+                        .top(tk.px(offset as f32 * slot - top))
+                        .h(tk.px(slot))
                         .child(el)
                         .into_any_element(),
                 )
@@ -624,7 +639,7 @@ impl PaneView {
         // `.list-card-scroll`'s mask: an edge with content scrolled past it
         // fades out. GPUI has no alpha mask, so the pane's surface fades in
         // over the content instead (the surface is opaque).
-        let (fade_top, fade_bottom) = list_flow::card_fades(content, visible, top);
+        let (fade_top, fade_bottom) = list_flow::card_fades(content, visible, top, slot);
         let surface = tk.c(|t| t.card.over(t.background));
         let fade = |edge: &str, bottom: bool| {
             div()
@@ -655,7 +670,7 @@ impl PaneView {
             .test_support()
             .relative()
             .w_full()
-            .h(tk.px(visible as f32 * SLOT))
+            .h(tk.px(visible as f32 * slot))
             .overflow_hidden()
             .rounded_b(px(8.))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
@@ -693,12 +708,13 @@ impl PaneView {
     ) -> AnyElement {
         let pad = (if carets { 27.0 } else { 11.0 }) + depth as f32 * folder_peek::LIST_INDENT;
         let message = message.to_string();
+        let metrics = self.state.row_metrics;
         let row = div()
             .id(SharedString::from(format!("peek-state-{parent}")))
             .test_support()
             .w_full()
-            .h(tk.px(ENTRY_HEIGHT))
-            .my(tk.px((SLOT - ENTRY_HEIGHT) / 2.0))
+            .h(tk.px(metrics.list_entry))
+            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
             .flex()
             .items_center()
             .pl(tk.px(pad))

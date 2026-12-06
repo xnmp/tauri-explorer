@@ -13,6 +13,7 @@ use crate::domain::details_columns::ColumnVisibility;
 use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
+use crate::domain::row_thumbnails::RowMetrics;
 
 /// `navBarButtons`: which navigation buttons the address bar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +64,8 @@ pub struct Settings {
     pub list_view_columns: usize,
     /// Classic List auto-column width.
     pub list_column_max_width: f32,
+    /// Details and List rows show 48px thumbnails in taller rows (#1465).
+    pub row_thumbnails: bool,
     pub zoom_level: u32,
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
@@ -128,6 +131,7 @@ impl Default for Settings {
             os_recent_sources: true,
             list_view_columns: 0,
             list_column_max_width: 250.0,
+            row_thumbnails: false,
             zoom_level: 100,
             theme: "light".into(),
             sidebar_width: 240.0,
@@ -246,6 +250,11 @@ impl Settings {
         }
     }
 
+    /// The Details and List row geometry these settings lay out with.
+    pub fn row_metrics(&self) -> RowMetrics {
+        RowMetrics::new(self.row_thumbnails)
+    }
+
     pub fn dock_mode(&self) -> DockMode {
         DockMode::parse(&self.preview_pane_position)
     }
@@ -257,6 +266,7 @@ impl Settings {
         match key {
             Theme => Choice(self.theme.clone()),
             Zoom => Number(self.zoom_level as i64),
+            RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
             ShowAddressBar => Bool(self.show_address_bar),
             ShowStatusBar => Bool(self.show_status_bar),
@@ -294,6 +304,7 @@ impl Settings {
         match (row.control, value) {
             (Control::Toggle, SettingValue::Bool(b)) => {
                 let slot = match key {
+                    RowThumbnails => &mut next.row_thumbnails,
                     ShowSidebar => &mut next.show_sidebar,
                     ShowAddressBar => &mut next.show_address_bar,
                     ShowStatusBar => &mut next.show_status_bar,
@@ -350,6 +361,7 @@ impl Settings {
 pub enum SettingKey {
     Theme,
     Zoom,
+    RowThumbnails,
     ShowSidebar,
     ShowAddressBar,
     ShowStatusBar,
@@ -457,6 +469,7 @@ impl SettingRow {
         match self.key {
             Theme => "theme",
             Zoom => "zoom",
+            RowThumbnails => "row-thumbnails",
             ShowSidebar => "show-sidebar",
             ShowAddressBar => "show-address-bar",
             ShowStatusBar => "show-status-bar",
@@ -511,6 +524,7 @@ const TOGGLE: Control = Control::Toggle;
 pub const ROWS: &[SettingRow] = &[
     row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
     row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
+    row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
     row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
     row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
     row!(ShowStatusBar, Appearance, "Show Status Bar", "Display file info bar at the bottom (Alt+M U)", [], TOGGLE),

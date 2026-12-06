@@ -474,7 +474,7 @@ impl PaneView {
             .test_support()
             .relative()
             .w_full()
-            .h(tk.px(super::DETAILS_ROW))
+            .h(tk.px(self.state.row_metrics.details_row))
             .flex()
             .items_center()
             .pl(tk.px(pad))
@@ -484,7 +484,7 @@ impl PaneView {
                 row,
                 if carets { 30.0 } else { 26.0 },
                 folder_peek::DETAILS_INDENT,
-                super::DETAILS_ROW,
+                self.state.row_metrics.details_row,
                 tk,
             ))
             .child(message.clone().test_text(message))

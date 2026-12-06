@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::domain::folder_peek::{PeekRow, PeekRows};
 
-/// Slot height, column width and gap (CSS px at 100%).
+/// The default slot height, column width and gap (CSS px at 100%). Row
+/// thumbnails make slots taller (`domain::row_thumbnails::RowMetrics`), so
+/// every slot-height policy below takes the slot height it lays out with
+/// (`setListSlotHeight`).
 pub const SLOT: f32 = 30.0;
 pub const COLUMN_WIDTH: f32 = 260.0;
 pub const COLUMN_GAP: f32 = 16.0;
@@ -25,14 +28,14 @@ pub const CARD_ROWS_CAP: usize = 500;
 pub const SPRING_CARD_FIT: usize = 3;
 /// Classic List: the default auto-column width and its bounds.
 pub const CLASSIC_MAX_WIDTH_DEFAULT: f32 = 250.0;
-pub const CLASSIC_ROW: f32 = 30.0;
 
-/// Rows per column for a scrollport `height` (at least 4).
-pub fn rows_for_height(height: f32) -> usize {
-    if !height.is_finite() {
+/// Rows per column for a scrollport `height` of `slot`-tall slots (at
+/// least 4).
+pub fn rows_for_height(height: f32, slot: f32) -> usize {
+    if !height.is_finite() || slot.is_nan() || slot <= 0.0 {
         return 4;
     }
-    ((height / SLOT).floor().max(0.0) as usize).max(4)
+    ((height / slot).floor().max(0.0) as usize).max(4)
 }
 
 /// Whole columns a page key moves.
@@ -537,8 +540,8 @@ pub fn build_model<I>(
 }
 
 /// The scroll range of a card's content.
-fn scroll_range(content: usize, visible: usize, scroll_top: f32) -> (f32, f32) {
-    let max = (content.saturating_sub(visible)) as f32 * SLOT;
+fn scroll_range(content: usize, visible: usize, scroll_top: f32, slot: f32) -> (f32, f32) {
+    let max = (content.saturating_sub(visible)) as f32 * slot;
     let top = if scroll_top.is_finite() {
         scroll_top.clamp(0.0, max)
     } else {
@@ -548,27 +551,27 @@ fn scroll_range(content: usize, visible: usize, scroll_top: f32) -> (f32, f32) {
 }
 
 /// `cardMoreCount`: content rows whose centre lies below the visible area.
-pub fn card_more_count(content: usize, visible: usize, scroll_top: f32) -> usize {
-    let (max, top) = scroll_range(content, visible, scroll_top);
+pub fn card_more_count(content: usize, visible: usize, scroll_top: f32, slot: f32) -> usize {
+    let (max, top) = scroll_range(content, visible, scroll_top, slot);
     if max - top <= 1.0 {
         return 0;
     }
-    let bottom = top + visible as f32 * SLOT;
-    let first_below = (bottom / SLOT - 0.5).floor() as usize + 1;
+    let bottom = top + visible as f32 * slot;
+    let first_below = (bottom / slot - 0.5).floor() as usize + 1;
     content.saturating_sub(first_below)
 }
 
 /// `cardFades`: which edges have content scrolled out of view.
-pub fn card_fades(content: usize, visible: usize, scroll_top: f32) -> (bool, bool) {
-    let (max, top) = scroll_range(content, visible, scroll_top);
+pub fn card_fades(content: usize, visible: usize, scroll_top: f32, slot: f32) -> (bool, bool) {
+    let (max, top) = scroll_range(content, visible, scroll_top, slot);
     (top > 1.0, max - top > 1.0)
 }
 
 /// `cardRevealTop`: the scroll that shows content row `offset`, moving
 /// minimally.
-pub fn card_reveal_top(offset: usize, visible: usize, scroll_top: f32) -> f32 {
-    let top = offset as f32 * SLOT;
-    let view = visible as f32 * SLOT;
+pub fn card_reveal_top(offset: usize, visible: usize, scroll_top: f32, slot: f32) -> f32 {
+    let top = offset as f32 * slot;
+    let view = visible as f32 * slot;
     let current = if scroll_top.is_finite() {
         scroll_top.max(0.0)
     } else {
@@ -576,8 +579,8 @@ pub fn card_reveal_top(offset: usize, visible: usize, scroll_top: f32) -> f32 {
     };
     if top < current {
         top
-    } else if top + SLOT > current + view {
-        (top + SLOT - view).max(0.0)
+    } else if top + slot > current + view {
+        (top + slot - view).max(0.0)
     } else {
         current
     }
@@ -598,8 +601,15 @@ pub fn card_wheel_consumes(dx: f32, dy: f32, ctrl: bool, scroll_top: f32, max_sc
 
 /// Grip drag: start rows plus pointer travel in whole rows, within the rows
 /// left below the header in its column (`limit`).
-pub fn grip_rows(start_rows: usize, delta: f32, content: usize, r: usize, limit: usize) -> usize {
-    let wanted = (start_rows as f32 + if delta.is_finite() { delta } else { 0.0 } / SLOT).round();
+pub fn grip_rows(
+    start_rows: usize,
+    delta: f32,
+    content: usize,
+    r: usize,
+    limit: usize,
+    slot: f32,
+) -> usize {
+    let wanted = (start_rows as f32 + if delta.is_finite() { delta } else { 0.0 } / slot).round();
     let rows = card_visible_rows(content, wanted.max(1.0) as usize, r);
     rows.min(limit.max(1))
 }
@@ -627,13 +637,18 @@ pub enum ListKey {
     End,
 }
 
-fn visual_row(model: &ListModel, entry: usize, scroll_of: &dyn Fn(&str) -> f32) -> Option<usize> {
+fn visual_row(
+    model: &ListModel,
+    entry: usize,
+    slot_h: f32,
+    scroll_of: &dyn Fn(&str) -> f32,
+) -> Option<usize> {
     let item = model.entry_item[entry]?;
     let placement = model.layout.by_index[item];
     let (Some(card), Some(offset)) = (&model.items[item].card, model.entry_offset[entry]) else {
         return Some(placement.row);
     };
-    let slot = ((offset as f32 * SLOT - scroll_of(&card.path) + SLOT / 2.0) / SLOT).floor();
+    let slot = ((offset as f32 * slot_h - scroll_of(&card.path) + slot_h / 2.0) / slot_h).floor();
     let slot = (slot.max(0.0) as usize).min(card.visible_rows.saturating_sub(1));
     Some(placement.row + 1 + slot)
 }
@@ -642,6 +657,7 @@ fn entry_at_slot(
     model: &ListModel,
     column: usize,
     row: usize,
+    slot: f32,
     scroll_of: &dyn Fn(&str) -> f32,
 ) -> Option<usize> {
     let spans = model.layout.columns.get(column)?;
@@ -667,7 +683,7 @@ fn entry_at_slot(
         return Some(entry);
     }
     let content = card.content();
-    let k = (((clamped - owner.row - 1) as f32 * SLOT + SLOT / 2.0 + scroll_of(&card.path)) / SLOT)
+    let k = (((clamped - owner.row - 1) as f32 * slot + slot / 2.0 + scroll_of(&card.path)) / slot)
         .floor()
         .max(0.0) as usize;
     let k = k.min(content.saturating_sub(1)) as isize;
@@ -694,6 +710,7 @@ pub fn resolve_move(
     model: &ListModel,
     cursor: Option<usize>,
     width: f32,
+    slot: f32,
     scroll_of: &dyn Fn(&str) -> f32,
 ) -> Option<ListMove> {
     let count = model.entry_item.len();
@@ -757,8 +774,8 @@ pub fn resolve_move(
                     if next == column {
                         return Some(ListMove::Handled);
                     }
-                    let row = visual_row(model, c, scroll_of).unwrap_or(0);
-                    entry_at_slot(model, next, row, scroll_of).unwrap_or(c)
+                    let row = visual_row(model, c, slot, scroll_of).unwrap_or(0);
+                    entry_at_slot(model, next, row, slot, scroll_of).unwrap_or(c)
                 }
             }
         }
@@ -960,13 +977,13 @@ mod tests {
 
     #[test]
     fn card_scroll_policies() {
-        assert_eq!(card_more_count(10, 4, 0.0), 6);
-        assert_eq!(card_more_count(10, 4, 6.0 * SLOT), 0);
-        assert_eq!(card_more_count(3, 4, 0.0), 0);
-        assert_eq!(card_fades(10, 4, 0.0), (false, true));
-        assert_eq!(card_fades(10, 4, 90.0), (true, true));
-        assert_eq!(card_reveal_top(6, 4, 0.0), 3.0 * SLOT);
-        assert_eq!(card_reveal_top(1, 4, 90.0), 30.0);
+        assert_eq!(card_more_count(10, 4, 0.0, SLOT), 6);
+        assert_eq!(card_more_count(10, 4, 6.0 * SLOT, SLOT), 0);
+        assert_eq!(card_more_count(3, 4, 0.0, SLOT), 0);
+        assert_eq!(card_fades(10, 4, 0.0, SLOT), (false, true));
+        assert_eq!(card_fades(10, 4, 90.0, SLOT), (true, true));
+        assert_eq!(card_reveal_top(6, 4, 0.0, SLOT), 3.0 * SLOT);
+        assert_eq!(card_reveal_top(1, 4, 90.0, SLOT), 30.0);
         assert!(card_wheel_consumes(0.0, 10.0, false, 0.0, 60.0));
         assert!(
             !card_wheel_consumes(0.0, 10.0, false, 60.0, 60.0),
@@ -977,21 +994,44 @@ mod tests {
             !card_wheel_consumes(0.0, 10.0, true, 0.0, 60.0),
             "ctrl zooms"
         );
-        assert_eq!(grip_rows(4, 2.0 * SLOT, 20, 10, 9), 6);
+        assert_eq!(grip_rows(4, 2.0 * SLOT, 20, 10, 9, SLOT), 6);
         assert_eq!(
-            grip_rows(4, 50.0 * SLOT, 20, 10, 5),
+            grip_rows(4, 50.0 * SLOT, 20, 10, 5, SLOT),
             5,
             "never past the column"
         );
-        assert_eq!(grip_rows(4, -50.0 * SLOT, 20, 10, 9), 1);
+        assert_eq!(grip_rows(4, -50.0 * SLOT, 20, 10, 9, SLOT), 1);
         assert_eq!(spill_cap(5, 4), 5);
         assert_eq!(spill_cut(4, 5), (4, 0));
         assert_eq!(classic_columns(2, 1000.0, 250.0), 2);
         assert_eq!(classic_columns(0, 1000.0, 250.0), 4);
         assert_eq!(classic_columns(0, 3000.0, 250.0), 6);
         assert_eq!(classic_columns(0, 0.0, 250.0), 1);
-        assert_eq!(rows_for_height(f32::NAN), 4);
-        assert_eq!(rows_for_height(310.0), 10);
+        assert_eq!(rows_for_height(f32::NAN, SLOT), 4);
+        assert_eq!(rows_for_height(310.0, SLOT), 10);
+    }
+
+    /// Taller slots (row thumbnails, #1465) scale every card policy: the
+    /// same pixel scroll is fewer rows, and a column holds fewer slots.
+    #[test]
+    fn card_policies_follow_the_slot_height() {
+        let tall = 62.0;
+        assert_eq!(rows_for_height(620.0, tall), 10);
+        assert_eq!(rows_for_height(620.0, SLOT), 20);
+        assert_eq!(
+            rows_for_height(100.0, 0.0),
+            4,
+            "a zero slot is not a division"
+        );
+        assert_eq!(card_reveal_top(6, 4, 0.0, tall), 3.0 * tall);
+        assert_eq!(card_more_count(10, 4, 2.0 * tall, tall), 4);
+        assert_eq!(
+            card_more_count(10, 4, 2.0 * tall, SLOT),
+            2,
+            "the same pixels are more 30px rows"
+        );
+        assert_eq!(grip_rows(4, 2.0 * tall, 20, 10, 9, tall), 6);
+        assert_eq!(card_fades(10, 4, 6.0 * tall - 0.5, tall), (true, false));
     }
 
     #[test]
@@ -1001,7 +1041,8 @@ mod tests {
         memory.remember_rows("/r/000", 4);
         let model = build_model(&rows(4, &[(0, 5)]), false, 6, &memory);
         let none = |_: &str| 0.0;
-        let mv = |key, cursor| resolve_move(key, false, false, &model, Some(cursor), 600.0, &none);
+        let mv =
+            |key, cursor| resolve_move(key, false, false, &model, Some(cursor), 600.0, SLOT, &none);
         assert_eq!(
             mv(ListKey::Down, 0),
             Some(ListMove::Focus {
@@ -1031,7 +1072,16 @@ mod tests {
             })
         );
         assert_eq!(
-            resolve_move(ListKey::End, true, false, &model, Some(0), 600.0, &none),
+            resolve_move(
+                ListKey::End,
+                true,
+                false,
+                &model,
+                Some(0),
+                600.0,
+                SLOT,
+                &none
+            ),
             Some(ListMove::Focus {
                 index: 8,
                 extend: true,
@@ -1039,7 +1089,16 @@ mod tests {
             })
         );
         assert_eq!(
-            resolve_move(ListKey::Down, false, true, &model, Some(0), 600.0, &none),
+            resolve_move(
+                ListKey::Down,
+                false,
+                true,
+                &model,
+                Some(0),
+                600.0,
+                SLOT,
+                &none
+            ),
             Some(ListMove::Focus {
                 index: 1,
                 extend: false,
@@ -1048,7 +1107,16 @@ mod tests {
         );
         let empty = build_model(&rows(0, &[]), false, 6, &memory);
         assert_eq!(
-            resolve_move(ListKey::Down, false, false, &empty, None, 600.0, &none),
+            resolve_move(
+                ListKey::Down,
+                false,
+                false,
+                &empty,
+                None,
+                600.0,
+                SLOT,
+                &none
+            ),
             Some(ListMove::Handled)
         );
     }
@@ -1082,7 +1150,16 @@ mod tests {
         assert_eq!((card.content(), card.visible_rows), (1, 1));
         let none = |_: &str| 0.0;
         assert_eq!(
-            resolve_move(ListKey::Down, false, false, &model, Some(0), 600.0, &none),
+            resolve_move(
+                ListKey::Down,
+                false,
+                false,
+                &model,
+                Some(0),
+                600.0,
+                SLOT,
+                &none
+            ),
             Some(ListMove::Focus {
                 index: 1,
                 extend: false,

@@ -1,8 +1,8 @@
 //! Which installs may replace themselves (#1679).
 //!
-//! Pure policy over facts the caller gathers (`gather_install_facts`). The
-//! bundle type the Tauri bundler patches into the binary is not enough on its
-//! own: the AUR `-bin` package repacks the official `.deb`, so an Arch binary
+//! Pure policy over facts the shell gathers (the Tauri app's
+//! `gather_install_facts`). The bundle type the Tauri bundler patches into the
+//! binary is not enough on its own: the AUR `-bin` package repacks the official `.deb`, so an Arch binary
 //! still reports `Deb`, and a `--no-bundle` distro build reports nothing.
 //!
 //! Self-update is granted only to installs the app owns end to end: Windows
@@ -13,7 +13,6 @@
 //! in a terminal `sudo` that can block forever when launched from a shell.
 
 use std::path::Path;
-use tauri::utils::config::BundleType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -38,7 +37,8 @@ impl Os {
 }
 
 /// The bundle kinds the policy distinguishes (a `Copy` view of Tauri's
-/// `BundleType`, which the bundler patches into each packaged binary).
+/// `BundleType`, which the bundler patches into each packaged binary; the
+/// Tauri app maps it in `gather_install_facts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bundle {
     AppImage,
@@ -48,20 +48,6 @@ pub enum Bundle {
     Msi,
     Nsis,
     Other,
-}
-
-impl From<&BundleType> for Bundle {
-    fn from(bundle: &BundleType) -> Self {
-        match bundle {
-            BundleType::AppImage => Bundle::AppImage,
-            BundleType::Deb => Bundle::Deb,
-            BundleType::Rpm => Bundle::Rpm,
-            BundleType::App => Bundle::App,
-            BundleType::Msi => Bundle::Msi,
-            BundleType::Nsis => Bundle::Nsis,
-            _ => Bundle::Other,
-        }
-    }
 }
 
 /// Everything the policy needs to know about this running copy.

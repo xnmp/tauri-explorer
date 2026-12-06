@@ -802,7 +802,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## src-tauri/src/ — Rust backend. Tauri commands; all commands are `async fn`.
 
-- `files/image_resolution.rs` — bounded header-only intrinsic raster dimensions, no directory-listing overhead.
+- `files/image_resolution.rs` — `get_image_resolution` Tauri command over `src-tauri/crates/explorer-platform/src/files/image_resolution.rs` (#2040).
 
 - `main.rs` — binary entry (console-window guard).
 - `launch_args.rs` — `tauri-explorer [--new-tab] [PATH]` parsing shared by `main.rs` and the Linux single-instance handoff; flags in any position, unknown `--flags` ignored, `--` terminator (#1478).
@@ -814,15 +814,14 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `content_search.rs` — content-search Tauri commands emitting `content-search-results`; the engine is `src-tauri/crates/explorer-platform/src/content_search.rs` (#2027).
 - `thumbnails.rs` — thumbnail Tauri commands over `src-tauri/crates/explorer-platform/src/thumbnails.rs`, re-exporting the decode helpers other app modules use (#2027).
 - `thumbnails/preview_rendition.rs` — `get_preview_image` command and the asset-protocol scope for the rendition cache directory (`allow_rendition_directory`); renditions are made by `src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs`; scope tests in `src-tauri/test_support/preview_rendition_scope.rs` (#1054, #2027).
-- `media_duration.rs` — `get_media_durations`: native MP4 `mvhd` / Matroska `Info/Duration` header parsing with bounded sibling scans, ffmpeg `Duration:` fallback via `thumbnails::ffmpeg_path` with a kill deadline and capped stderr; bounds per ADR 0028 (#995).
+- `media_duration.rs` — `get_media_durations` Tauri command over `src-tauri/crates/explorer-platform/src/media_duration.rs` (#995, #2040).
 - `memory_release.rs` — after a large listing reply is encoded (and once more at the next listing), returns glibc arenas' freed pages with `malloc_trim` on Linux/glibc; a no-op elsewhere (#1416).
 - `palette.rs` — dominant-color extraction for themes (#203).
 - `wallpaper.rs` — `set_as_wallpaper` Tauri command over `src-tauri/crates/explorer-platform/src/wallpaper/mod.rs` (#2027).
 - `archive.rs` — zip compress/extract; both commands are admitted mutations (renderer owner, Linux recovery claim on the output, forward history position) whose blocking job is cancelled when its renderer retires. `list_archive_contents` forwards to `src-tauri/crates/explorer-platform/src/archive.rs` (#2027).
 - `clipboard/` — clipboard Tauri commands over `src-tauri/crates/explorer-platform/src/clipboard/`; see the `src-tauri/src/clipboard/` section below.
 - `progress.rs` — byte-level progress + cooperative cancellation for streaming file ops.
-- `terminal.rs` — embedded terminal (PTY) backend (#139).
-- `terminal/input.rs` — per-terminal input sequencer: admits `terminal_write` in sequence-number order (early arrivals held, repeats ignored), holds 64 KiB of pre-start typeahead (an overflow discards all of it), and feeds one writer thread per PTY through a channel (#882).
+- `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
 - `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
 - `translucency.rs` — the window material for the Translucency setting (#1757): macOS vibrancy, Windows acrylic (22H2+) or Mica by OS build, none elsewhere; legacy-key fallback for an unmigrated settings.json, the main window's effects, and the `__TRANSLUCENCY_MATERIAL__` init script every page reads; reads a JS-created window's material from its `material=` URL parameter.
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
@@ -831,7 +830,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `portal/parent_identifier.rs` — pure, bounded validation of X11 XIDs and Wayland exported handles.
 - `portal/parent.rs` — validates portal window identifiers and attaches GTK picker surfaces to native Wayland/X11 parents before mapping.
 - `shared_history/mod.rs`, `shared_history/model.rs`, `shared_history/store.rs` — async IPC, pure bounded history policy and cross-process SQLite transactions.
-- `open_history.rs` — opaque app-data `open-history.json` read (missing/oversized → empty) and atomic write for the Details "Date opened" column (#1525).
+- `open_history.rs` — `read_open_history` / `write_open_history` Tauri commands over `src-tauri/crates/explorer-platform/src/open_history.rs` (#1525, #2040).
 - `os_recent/mod.rs` — `os_opened_times` Tauri command over `explorer-platform/src/os_recent/mod.rs` (#2024).
 - `portal.rs` — xdg-desktop-portal FileChooser backend (Linux); holds the process per request and executes the idle policy's timers, bus-name release and exit (#1427).
 - `portal/idle.rs` — pure idle-exit policy for the D-Bus-activated portal: request holds, generation-checked idle timers, open-window postponement, release-name-then-exit, replaced-executable fast exit (#1427).
@@ -850,11 +849,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `load_diagnostics/filesystem.rs` — filesystem type/category for a path from the mount table (Linux mountinfo, macOS `getfsstat(MNT_NOWAIT)`, Windows UNC/`GetDriveTypeW`), after resolving symlinks that live on local mounts only; never stats the possibly hung directory.
 - `load_diagnostics/store.rs` — bounded rotating JSON records under `<app log dir>/slow-loads/` (newest 20, replace by trace ID).
 - `load_diagnostics/persist.rs` — record precedence (frontend beats native fallback; within a source settled beats late pending; re-checked against the file on disk), bounded in-memory session records, and one dedicated writer thread that also fills in the filesystem (time-bounded probe); `recent_slow_loads` reads disk on one reusable reader thread with a timeout.
-- `update_check.rs` — `prepare_update` / `install_update` (#185, #1679): signed self-update when `autoUpdate` is on and the install is eligible, falling back to the GitHub-releases notify-only notice. Runbook: `docs/auto-update.md`.
-- `update_check/eligibility.rs` — pure policy: which installs may replace themselves (Windows NSIS/MSI, installed macOS `.app`, an AppImage running from its own writable image); deb/rpm, unbundled, Arch and Nix installs stay notify-only.
-- `update_check/self_update.rs` — one process-wide `SelfUpdateJob` (managed state): check + download + verify via `tauri-plugin-updater` (read timeout; Windows `on_before_exit` runs `release_process_resources`), hold the bytes until restart, install off the async runtime, then `request_restart`; gathers the install facts (bundle type, own writable AppImage, `.app` location).
-- `update_check/release_order.rs` — pure release chronology across the 1.28 → 0.28 version reset (#1783): era first (0.0–0.27, 1.0–1.28, then 0.28+ in version order); the updater's `version_comparator` and the notify-only comparison. Its order vectors (`src-tauri/test_support/release-order-vectors.json`, `[candidate, current, expected]`) are shared with `isReleasedAfter`'s tests in `tests/update-channel.test.ts` (#1803). `update_check.rs` reads the newest version from the `update-channel` manifest, not `releases/latest`.
-- `update_check/restart_fds.rs` — Linux: marks every descriptor above stderr close-on-exec before the update relaunch, so the new process does not inherit (and pin) the old AppImage's FUSE mount.
+- `update_check.rs` — `prepare_update` / `install_update` (#185, #1679): signed self-update when `autoUpdate` is on and the install is eligible, falling back to the notify-only notice from `src-tauri/crates/explorer-platform/src/update_check.rs` (#2040); keeps the `tauri.conf.json` endpoint-pin test. Runbook: `docs/auto-update.md`.
+- `update_check/self_update.rs` — one process-wide `SelfUpdateJob` (managed state): check + download + verify via `tauri-plugin-updater` (read timeout; Windows `on_before_exit` runs `release_process_resources`), hold the bytes until restart, install off the async runtime, then `request_restart`; gathers the install facts (Tauri bundle type mapped to the platform `Bundle`, own writable AppImage, `.app` location).
 - `warm_pool.rs` — native warm registry with label-scoped spawn reservations, bounded claims and committed activation.
 - `tab_transfer.rs` — atomic single-mutex cross-window tab transfer registry (`Pending -> Adopted` vs `Pending -> Cancelled`, TTL pruning) eliminating the timeout duplicate-tab race (#2007).
 - `files/pane_sessions.rs` — Tauri IPC adapter for per-pane `explorer_core::PaneModel` sessions, sub-8 KiB `Channel` delta pushes, raw `TEL1` range pulls, and anti-race open/rescan sequencing (#2007).
@@ -890,7 +886,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
 - `git_actions.rs` — mutating git action commands for commit-graph tab (VSCode parity); local mutations and undo are thin `spawn_blocking` wrappers over `explorer-platform/src/git_graph_ops.rs`, pull/sync/remote-delete stay here; returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
 - `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055).
-- `http_timeouts.rs` — shared bounded `ureq` agent (10 s connect, 30 s overall) for the update manifest and GitHub PR lookups (#1827); the report relay keeps its own deliberate no-timeout policy.
 
 ## website/ — static Vercel site and serverless functions.
 
@@ -1387,6 +1382,19 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/archive.rs` — read-only ZIP listing (`list_archive_contents`, one directory level of entries); compress/extract stay in the app with mutation admission (#2027).
 - `src-tauri/crates/explorer-platform/src/media_magic.rs` — image magic-byte checks shared by clipboard report images and `user_report.rs` attachments.
 
+### src-tauri/crates/explorer-platform/src/ — services moved in #2040 (the app keeps their Tauri commands).
+
+- `src-tauri/crates/explorer-platform/src/terminal.rs` — embedded terminal (PTY) core (#139): shell spawn, the window-label-owned registry (reserve → start → running, cancellation tokens), owner checks, OSC 7 cwd scanning, busy detection, zsh shim, `on_window_destroyed`; output/exit/cwd leave through callbacks. Shell entry points `terminal_reserve_id`/`spawn`/`write`/`resize`/`kill`/`status` take the owner label.
+- `src-tauri/crates/explorer-platform/src/terminal/input.rs` — per-terminal input sequencer: admits `terminal_write` in sequence-number order (early arrivals held, repeats ignored), holds 64 KiB of pre-start typeahead (an overflow discards all of it), and feeds one writer thread per PTY through a channel (#882).
+- `src-tauri/crates/explorer-platform/src/update_check.rs` — update-channel policy: `channel_notice` (plain-SemVer guard), `fetch_manifest`, `latest_release_notice(current_version)`, `UpdateOffer`, `is_github_url`, and the channel manifest/release URLs. Reads the `update-channel` manifest, not `releases/latest`.
+- `src-tauri/crates/explorer-platform/src/update_check/eligibility.rs` — pure policy: which installs may replace themselves (Windows NSIS/MSI, installed macOS `.app`, an AppImage running from its own writable image); deb/rpm, unbundled, Arch and Nix installs stay notify-only. `Bundle` is the platform's view of Tauri's bundle type.
+- `src-tauri/crates/explorer-platform/src/update_check/release_order.rs` — pure release chronology across the 1.28 → 0.28 version reset (#1783): era first (0.0–0.27, 1.0–1.28, then 0.28+ in version order); the updater's `version_comparator` and the notify-only comparison. Its order vectors (`src-tauri/test_support/release-order-vectors.json`, `[candidate, current, expected]`) are shared with `isReleasedAfter`'s tests in `tests/update-channel.test.ts` (#1803).
+- `src-tauri/crates/explorer-platform/src/update_check/restart_fds.rs` — Linux: marks every descriptor above stderr close-on-exec before the update relaunch, so the new process does not inherit (and pin) the old AppImage's FUSE mount.
+- `src-tauri/crates/explorer-platform/src/http_timeouts.rs` — shared bounded `ureq` agent (10 s connect, 30 s overall) for the update manifest and GitHub PR lookups (#1827), plus a stalled-server test fixture (`test-support`); the report relay keeps its own deliberate no-timeout policy.
+- `src-tauri/crates/explorer-platform/src/media_duration.rs` — video length for the Details Length column (#995): native MP4 `mvhd` / Matroska `Info/Duration` header parsing with bounded sibling scans, ffmpeg `Duration:` fallback via `thumbnails::ffmpeg_path` with a kill deadline and capped stderr; bounds per ADR 0028. Behind `native-codecs` with `thumbnails`.
+- `src-tauri/crates/explorer-platform/src/files/image_resolution.rs` — bounded header-only intrinsic raster dimensions (PNG/JPEG/GIF/WebP/BMP, 1 MiB read, 4 concurrent reads), no directory-listing overhead.
+- `src-tauri/crates/explorer-platform/src/open_history.rs` — opaque app-data `open-history.json` read (missing/oversized → empty) and atomic write for the Details "Date opened" column (#1525).
+
 ### src-tauri/crates/explorer-platform/src/clipboard/ — OS clipboard backends and the ordered file-clipboard worker (#2027).
 
 - `src-tauri/crates/explorer-platform/src/clipboard/mod.rs` — async clipboard API (`clipboard_publish`/`snapshot`/`claim_cut`/…, text/image reads, `paste_image`), the process-wide ordered `file-clipboard` worker (jobs queued before awaiting, so cancelled IPC cannot drop accepted writes) and one-time platform backend selection; publication notifies through a closure.
@@ -1418,6 +1426,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `diagnostics.rs` — bounded ordered completion-diagnostics contracts for `diagnostics.rs`.
 - `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).
+- `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
+- `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
+- `src-tauri/crates/explorer-platform/test_support/image_resolution.rs` — header dimensions per raster format, replaced files re-read, and unavailable inputs yielding `None`.
 - `src-tauri/crates/explorer-platform/test_support/native_directory_contract.rs` — cross-platform real filesystem contracts for retained anchors, exclusive creation/rename, removal kinds, existence and invalid-name rejection.
 - `src-tauri/crates/explorer-platform/test_support/prepared_selection.rs` — protocol contracts with an inert fake item: ordering, refused keys consume nothing, per-item failures stay aligned, mid-selection refusal, budget accounting, alias/overlap/container claims and artifact claims.
 - `src-tauri/crates/explorer-platform/test_support/tree_removal.rs` — real-directory contracts: links and special files, admission order, depth/entry limits, swap-before-entry, moved-out and replaced-while-emptied directories, concurrently vanished names and the bounded fruitless-pass rule, fence decisions (including a root with its own device, as a btrfs subvolume has), a subprocess under a lowered descriptor limit, and ignored bind-mount namespace tests.

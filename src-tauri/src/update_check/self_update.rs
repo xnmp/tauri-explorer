@@ -16,6 +16,7 @@ use super::eligibility::{self, Bundle, Eligibility, InstallFacts, Os};
 use crate::error::AppError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tauri::utils::config::BundleType;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
@@ -111,12 +112,25 @@ impl SelfUpdateJob {
     }
 }
 
+/// The policy's `Copy` view of the bundle type Tauri's bundler patched in.
+fn bundle_of(bundle: &BundleType) -> Bundle {
+    match bundle {
+        BundleType::AppImage => Bundle::AppImage,
+        BundleType::Deb => Bundle::Deb,
+        BundleType::Rpm => Bundle::Rpm,
+        BundleType::App => Bundle::App,
+        BundleType::Msi => Bundle::Msi,
+        BundleType::Nsis => Bundle::Nsis,
+        _ => Bundle::Other,
+    }
+}
+
 /// Inspect this running copy.
 pub fn gather_install_facts() -> InstallFacts {
     let os = Os::current();
     let bundle = tauri::utils::platform::bundle_type()
         .as_ref()
-        .map(Bundle::from);
+        .map(bundle_of);
     let exe = tauri::utils::platform::current_exe().ok();
     let env_path = |name: &str| {
         std::env::var_os(name)

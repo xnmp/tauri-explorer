@@ -105,6 +105,19 @@ the `installed_plugins::PluginHost` sink the app installs at startup over its
 initialize it with a recording `test_host::TestHost` instead of a Wry app, so
 `shared-ai-services.yml` runs them with `-p explorer-platform`.
 
+The terminal PTY core, the update-channel policy and the Details-column
+metadata cores live in the platform crate too (#2040): `terminal` (registry,
+owner checks, input sequencer, `on_window_destroyed`), `update_check`
+(`eligibility` with its own `Bundle` enum, `release_order`, `restart_fds`, the
+notify-only notice), `http_timeouts`, `media_duration` (behind `native-codecs`
+with `thumbnails`, whose video detection and ffmpeg path it reuses),
+`files::image_resolution` and `open_history`. The app's `terminal.rs` passes
+`window.label()` as the owner and emit closures; `update_check.rs` keeps the
+signed self-update (`self_update.rs`: `tauri-plugin-updater`,
+`release_process_resources` on the Windows exit path), `gather_install_facts`
+(it maps Tauri's `BundleType`), both commands, the `tauri.conf.json`
+endpoint-pin test, and passes its own `CARGO_PKG_VERSION` to the notice.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.
@@ -138,7 +151,7 @@ Use private XDG config/data/cache directories for the native library suite:
 rename completion consults installed provenance plugins, so an inherited host
 profile can change its warning result.
 
-## PTY tests (`terminal.rs`)
+## PTY tests (`crates/explorer-platform/src/terminal.rs`)
 
 PTY output and exit notifications come from independent threads. Native tests
 that inspect the complete transcript must wait for the output channel to close

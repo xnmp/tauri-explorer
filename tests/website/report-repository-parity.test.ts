@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // Rust include_str! so the Rust test cache need not hash website/.
 describe("report repository parity", () => {
   it("native token submission and the relay create issues in the same repository", () => {
-    const native = readFileSync("src-tauri/src/user_report_github.rs", "utf8");
+    const native = readFileSync("src-tauri/crates/explorer-platform/src/user_report_github.rs", "utf8");
     const relay = readFileSync("website/api/report.js", "utf8");
     const url = native.match(/"(https:\/\/api\.github\.com\/repos\/[^"]+\/issues)"/)?.[1];
     expect(url).toBeDefined();

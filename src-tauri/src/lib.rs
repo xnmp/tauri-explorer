@@ -16,9 +16,9 @@ pub mod config_watch;
 mod content_search;
 mod crash_report;
 pub(crate) use explorer_platform::diagnostics;
-mod diagnostics_cli;
+pub(crate) use explorer_platform::diagnostics_cli;
+pub(crate) use explorer_platform::environment;
 pub use explorer_platform::error;
-mod environment;
 mod fal;
 mod file_history;
 mod file_mutation;
@@ -27,7 +27,6 @@ mod open_history;
 mod os_recent;
 mod recent_actions;
 mod recent_errors;
-mod report_redaction;
 mod session_marker;
 mod shared_history;
 mod tab_transfer;
@@ -72,7 +71,14 @@ mod termination_signals;
 /// newest crash and WARN/ERROR tail, then exit before any window, webview or
 /// single-instance lock exists.
 pub fn run_diagnostics_cli() -> Option<i32> {
-    diagnostics_cli::run_if_requested()
+    environment::set_webview_version_probe(webview_version);
+    diagnostics_cli::run_if_requested(env!("CARGO_PKG_VERSION"))
+}
+
+/// The webview engine's version for the environment summary (#1683), probed
+/// lazily by `environment::summary` off the startup path.
+fn webview_version() -> Option<String> {
+    tauri::webview_version().ok()
 }
 
 /// Install one local plugin package without starting the app.
@@ -236,6 +242,10 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
     // first job, so this starts no runtime threads before the environment
     // writes below (explorer_platform::executor).
     explorer_platform::executor::install(|| tauri::async_runtime::handle().inner().clone());
+    // Before anything can probe the environment summary or trace a listing
+    // (#2044).
+    environment::set_webview_version_probe(webview_version);
+    load_diagnostics::set_app_version(env!("CARGO_PKG_VERSION"));
     let t_start_epoch_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64() * 1000.0)
@@ -792,7 +802,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                     }
                 }
                 if let Ok(log_dir) = tauri::Manager::path(app).app_log_dir() {
-                    session_marker::start(log_dir);
+                    session_marker::start(log_dir, env!("CARGO_PKG_VERSION"));
                 }
             }
 

@@ -38,7 +38,7 @@ const MAX_EXTRACT_TOTAL_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 /// Byte-level progress + cancellation, threaded through the zip walk. Emits
 /// `zip-progress` (compress) or `unzip-progress` (extract) events with the
 /// job id, running byte count, and current file.
-use crate::progress::ProgressTracker as ZipTracker;
+use crate::progress::{ProgressTracker as ZipTracker, TauriProgress};
 
 /// Compress files/directories into a ZIP archive.
 ///
@@ -288,8 +288,9 @@ fn run_plan(
                 Err(error) => return (Err(occupied(output, error)), false),
             };
             let total = estimate_total_bytes(sources);
+            let sink = app.map(TauriProgress);
             let mut tracker = ZipTracker::new(
-                app,
+                TauriProgress::sink(&sink),
                 "zip-progress",
                 "Compression cancelled",
                 job_id,
@@ -547,8 +548,9 @@ fn extract_entries(
         zip.len(),
         extract_here
     );
+    let sink = app.map(TauriProgress);
     let mut tracker = ZipTracker::new(
-        app,
+        TauriProgress::sink(&sink),
         "unzip-progress",
         "Extraction cancelled",
         job_id,

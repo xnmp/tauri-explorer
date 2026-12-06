@@ -244,3 +244,27 @@ pub(crate) fn model_file_identity(path: &std::path::Path) -> std::io::Result<Str
     let file = std::fs::File::open(path)?;
     serde_json::to_string(&self::file_identity::of_file(&file)?).map_err(std::io::Error::other)
 }
+
+/// The mount table, for finding the mount that holds a path by pathname
+/// alone. Lookups never stat the path, so they stay responsive while that
+/// mount is hung (slow-load diagnostics, #1022). Bind-mount and namespace
+/// subtleties that trash placement resolves by mount ID do not matter for a
+/// diagnostic.
+#[cfg(target_os = "linux")]
+pub struct MountTable(trash_mounts::MountSnapshot);
+
+#[cfg(target_os = "linux")]
+impl MountTable {
+    pub fn read() -> Option<Self> {
+        trash_mounts::MountSnapshot::read().ok().map(Self)
+    }
+
+    /// `(fs type, mount point)` of the mount whose pathname contains `path`.
+    pub fn mount_for(&self, path: &std::path::Path) -> Option<(String, std::path::PathBuf)> {
+        let mount = self.0.resolve_by_path(path)?;
+        Some((
+            crate::wire_path::lossy(&crate::wire_path::encode(&mount.filesystem)).into_owned(),
+            mount.mount_point.clone(),
+        ))
+    }
+}

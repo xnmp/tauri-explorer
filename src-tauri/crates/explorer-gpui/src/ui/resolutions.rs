@@ -32,7 +32,9 @@ where
     let (lookup, start) = cx.global_mut::<Lazy<K, V>>().0.request(key, viewer);
     if start {
         let key = key.clone();
-        let work = read(key.clone());
+        // Counted as platform work in flight, so headless tests settle
+        // until it lands.
+        let work = crate::ui::mutations::tracked(read(key.clone()), cx);
         cx.spawn(async move |cx| {
             let value = work.await;
             cx.update(|cx| {
@@ -54,6 +56,52 @@ pub fn resolution(key: &Key, viewer: EntityId, cx: &mut App) -> Lookup<Option<(u
             explorer_platform::files::image_resolution::get_image_resolution(key.path),
         );
         async move { read.await.map(|r| (r.width, r.height)) }
+    })
+}
+
+/// A video's playback length in seconds through the platform's
+/// `media_duration` (the Details Length column, #995), per content version:
+/// a rewrite (modified time to the nanosecond, or size) asks again.
+pub fn media_length(key: &Key, viewer: EntityId, cx: &mut App) -> Lookup<Option<f64>> {
+    request(key, viewer, cx, |key| {
+        let read = crate::model::platform::spawn(
+            explorer_platform::media_duration::get_media_durations(vec![key.path]),
+        );
+        async move {
+            read.await
+                .ok()
+                .and_then(|lengths| lengths.into_iter().next().flatten())
+        }
+    })
+}
+
+/// How long an OS recent-files answer stands before a read asks again
+/// (`OS_TTL_MS`): an open made in another application shows up later.
+const OS_TTL_MS: i64 = 60_000;
+
+/// One path's OS answer within one TTL window.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct OsKey {
+    path: String,
+    window: i64,
+}
+
+/// When the OS last saw `path` opened (#1526, `os_recent`, read-only and
+/// local), epoch ms.
+pub fn os_opened(path: &str, viewer: EntityId, cx: &mut App) -> Lookup<Option<i64>> {
+    let key = OsKey {
+        path: path.to_string(),
+        window: AppState::now_ms().div_euclid(OS_TTL_MS),
+    };
+    request(&key, viewer, cx, |key| {
+        let read = crate::model::platform::spawn(explorer_platform::os_recent::opened_times(
+            vec![key.path.clone()],
+        ));
+        async move {
+            read.await
+                .ok()
+                .and_then(|times| times.get(&key.path).copied())
+        }
     })
 }
 

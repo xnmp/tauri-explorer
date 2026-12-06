@@ -17,6 +17,7 @@ pub mod launch;
 pub mod launch_args;
 pub mod miller;
 pub mod mutations;
+pub mod open_history;
 pub mod open_with;
 pub mod pane;
 pub mod peek;

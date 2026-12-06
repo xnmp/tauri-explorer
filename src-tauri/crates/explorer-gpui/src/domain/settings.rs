@@ -57,6 +57,8 @@ pub struct Settings {
     pub translucency: bool,
     /// Expand carets beside folders; off, a plain click toggles a peek.
     pub folder_peek_carets: bool,
+    /// Date opened also reads the OS's own recent-files record (#1526).
+    pub os_recent_sources: bool,
     /// Classic List column count (0 = auto, 1-6); only while Folder Peek is off.
     pub list_view_columns: usize,
     /// Classic List auto-column width.
@@ -113,6 +115,7 @@ impl Default for Settings {
             yazi_navigation: true,
             folder_peek: true,
             folder_peek_carets: true,
+            os_recent_sources: true,
             list_view_columns: 0,
             list_column_max_width: 250.0,
             zoom_level: 100,
@@ -225,6 +228,7 @@ impl Settings {
             YaziNavigation => Bool(self.yazi_navigation),
             FolderPeek => Bool(self.folder_peek),
             FolderPeekCarets => Bool(self.folder_peek_carets),
+            OsRecentSources => Bool(self.os_recent_sources),
             DefaultView => Choice(self.view_mode.clone()),
             GitStatus => Bool(self.show_git_status),
             RecentItems => Number(self.recent_items_count as i64),
@@ -258,6 +262,7 @@ impl Settings {
                     YaziNavigation => &mut next.yazi_navigation,
                     FolderPeek => &mut next.folder_peek,
                     FolderPeekCarets => &mut next.folder_peek_carets,
+                    OsRecentSources => &mut next.os_recent_sources,
                     GitStatus => &mut next.show_git_status,
                     RecycleBin => &mut next.show_recycle_bin,
                     ConfirmDelete => &mut next.confirm_delete,
@@ -310,6 +315,7 @@ pub enum SettingKey {
     YaziNavigation,
     FolderPeek,
     FolderPeekCarets,
+    OsRecentSources,
     DefaultView,
     GitStatus,
     RecentItems,
@@ -409,6 +415,7 @@ impl SettingRow {
             YaziNavigation => "yazi-navigation",
             FolderPeek => "folder-peek",
             FolderPeekCarets => "folder-peek-carets",
+            OsRecentSources => "os-recent-sources",
             DefaultView => "default-view",
             GitStatus => "git-status",
             RecentItems => "recent-items",
@@ -459,6 +466,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(YaziNavigation, Behavior, "Yazi-style Navigation", "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)", [], TOGGLE),
     row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
     row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
+    row!(OsRecentSources, Behavior, "Use OS Recent Files for Date Opened", "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer", [], TOGGLE),
     row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
     row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
     row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),

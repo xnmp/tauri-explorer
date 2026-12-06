@@ -15,6 +15,7 @@ pub mod keybindings;
 pub mod markdown;
 pub mod menus;
 pub mod mutations;
+pub mod opened;
 pub mod open_with;
 pub mod pane;
 pub mod picker;
@@ -168,6 +169,7 @@ pub fn run(start: Option<String>) {
             let mut state =
                 AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
+            state.open_history_file = crate::model::open_history::Persistence::platform();
             state.crash_dir = crate::model::crash::default_dir();
             if let Some(dir) = state.crash_dir.clone() {
                 crate::model::crash::install_panic_hook(dir);

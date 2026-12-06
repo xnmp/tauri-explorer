@@ -41,6 +41,10 @@ pub struct AppState {
     /// Open with…: the installed applications for a file and the launch of
     /// one; tests record launches instead (`model::open_with`).
     pub open_with: crate::model::open_with::Apps,
+    /// The Date opened history (`model::open_history`) and where it is kept:
+    /// in memory here, the shared `open-history.json` in the app (`ui::run`).
+    pub open_history: crate::model::open_history::OpenHistory,
+    pub open_history_file: crate::model::open_history::Persistence,
     /// Held by the running paste/move; the next one waits for it.
     pub transfers: Rc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
@@ -200,6 +204,8 @@ impl AppState {
             config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
             launcher: system_launcher(),
             open_with: crate::model::open_with::Apps::system(),
+            open_history: Default::default(),
+            open_history_file: crate::model::open_history::Persistence::memory().0,
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             listing_latency: std::time::Duration::ZERO,

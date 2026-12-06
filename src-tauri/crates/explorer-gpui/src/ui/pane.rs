@@ -80,8 +80,8 @@ enum LoadOrigin {
 }
 
 /// Details columns (`detail-columns.ts`), in the WebView's default set and
-/// order. Length and Resolution have no data source in this shell yet, so
-/// their cells show the WebView's empty-cell dash.
+/// order. Length, Resolution and Date opened read their values lazily as
+/// rows draw (`ui::resolutions`, `ui::opened`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
@@ -619,8 +619,10 @@ impl PaneView {
             let path = path.clone();
             move || launch(&native(&path), None)
         });
-        cx.spawn(async move |this, cx| {
-            if let Err(e) = task.await {
+        cx.spawn(async move |this, cx| match task.await {
+            // A successful launch is an open (`onFileLaunched`, #1525).
+            Ok(()) => cx.update(|cx| crate::ui::opened::record(&path, cx)),
+            Err(e) => {
                 this.update(cx, |_, cx| {
                     cx.emit(PaneEvent::Toast(
                         ToastKind::Error,
@@ -1891,6 +1893,38 @@ impl PaneView {
         }
     }
 
+    /// The Length cell's text: a video's playback length once probed
+    /// (`formatMediaDuration`), else empty.
+    fn length_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> String {
+        if texts.is_dir || !crate::domain::media_length::eligible(&texts.name) {
+            return String::new();
+        }
+        let Some(row) = self.state.row(pos) else {
+            return String::new();
+        };
+        let key = image_resolution::Key {
+            path: texts.path.clone(),
+            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
+        };
+        match crate::ui::resolutions::media_length(&key, cx.entity_id(), cx) {
+            image_resolution::Lookup::Ready(seconds) => crate::domain::media_length::format(seconds),
+            image_resolution::Lookup::Pending => String::new(),
+        }
+    }
+
+    /// The Date opened cell's (text, title) for a file opened before
+    /// (`.opened-cell`); folders and never-opened files are blank.
+    fn opened_of(&self, texts: &RowTexts, now_ms: i64, cx: &mut Context<Self>) -> Option<(String, String)> {
+        if texts.is_dir {
+            return None;
+        }
+        let at = crate::ui::opened::last_opened(&texts.path, cx.entity_id(), cx)?;
+        Some((
+            compact_relative_time(now_ms - at),
+            explorer_core::format_local_iso(at.div_euclid(1000)),
+        ))
+    }
+
     fn name_cell_with(
         &self,
         texts: &RowTexts,
@@ -2211,7 +2245,12 @@ impl PaneView {
         let cursor = self.state.selection.cursor().map(str::to_string);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
-        let shows_resolution = shown.iter().any(|&(_, c)| c == Column::Resolution);
+        let shows = |column| shown.iter().any(|&(_, c)| c == column);
+        let (shows_resolution, shows_length, shows_opened) = (
+            shows(Column::Resolution),
+            shows(Column::Length),
+            shows(Column::Opened),
+        );
         range
             .map(|ix| {
                 if creating && ix == 0 {
@@ -2294,14 +2333,24 @@ impl PaneView {
                             .text_size(tk.px(13.))
                             .child(name),
                     );
-                let resolution = shows_resolution
-                    .then(|| self.resolution_of(pos, &texts, cx))
-                    .flatten();
+                let lazy = LazyCells {
+                    resolution: shows_resolution
+                        .then(|| self.resolution_of(pos, &texts, cx))
+                        .flatten(),
+                    length: if shows_length {
+                        self.length_of(pos, &texts, cx)
+                    } else {
+                        String::new()
+                    },
+                    opened: shows_opened
+                        .then(|| self.opened_of(&texts, now_ms, cx))
+                        .flatten(),
+                };
                 shown
                     .iter()
                     .skip(1)
                     .fold(row, |row, &(i, col)| {
-                        row.child(detail_cell(col, &texts, resolution.as_deref(), widths[i], &tk))
+                        row.child(detail_cell(col, &texts, &lazy, widths[i], &tk))
                     })
                     .into_any_element()
             })
@@ -2714,7 +2763,7 @@ impl PaneView {
 fn detail_cell(
     col: Column,
     texts: &RowTexts,
-    resolution: Option<&str>,
+    lazy: &LazyCells,
     width: f32,
     tk: &Tokens,
 ) -> AnyElement {
@@ -2722,9 +2771,11 @@ fn detail_cell(
         Column::Date => (texts.date.clone(), false),
         Column::Type => (texts.kind.clone(), false),
         Column::Size => (texts.size.clone(), texts.is_dir),
-        Column::Resolution => (resolution.unwrap_or(EMPTY_CELL).to_string(), false),
+        Column::Resolution => (lazy.resolution.as_deref().unwrap_or(EMPTY_CELL).to_string(), false),
+        Column::Length => (lazy.length.clone(), false),
         // Date opened is blank for a file never opened (`.opened-cell`).
-        Column::Name | Column::Length | Column::Opened => (String::new(), false),
+        Column::Opened => (lazy.opened.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), false),
+        Column::Name => (String::new(), false),
     };
     let cell = div()
         .w(tk.px(width))
@@ -2744,15 +2795,40 @@ fn detail_cell(
                 .when(faded, |d| d.opacity(0.3))
                 .child(shown.clone().test_text(shown)),
         );
-    if col == Column::Date {
-        let title: SharedString = texts.date_title.clone().into();
-        cell.id(SharedString::from(format!("date-{}", texts.path)))
-            .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+    let title = match col {
+        Column::Date => Some(texts.date_title.clone()),
+        Column::Opened => lazy.opened.as_ref().map(|(_, title)| title.clone()),
+        _ => None,
+    };
+    let id = match col {
+        Column::Date => Some("date"),
+        Column::Length => Some("length"),
+        Column::Opened => Some("opened"),
+        _ => None,
+    };
+    match (id, title) {
+        (Some(id), Some(title)) => {
+            let title: SharedString = title.into();
+            cell.id(SharedString::from(format!("{id}-{}", texts.path)))
+                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                .test_support()
+                .into_any_element()
+        }
+        (Some(id), None) => cell
+            .id(SharedString::from(format!("{id}-{}", texts.path)))
             .test_support()
-            .into_any_element()
-    } else {
-        cell.into_any_element()
+            .into_any_element(),
+        _ => cell.into_any_element(),
     }
+}
+
+/// The lazily read Details cells of one row: Resolution's text (`None`:
+/// the dash), Length's (empty when unknown) and Date opened's (text, title).
+#[derive(Default)]
+struct LazyCells {
+    resolution: Option<String>,
+    length: String,
+    opened: Option<(String, String)>,
 }
 
 /// The WebView's empty-cell glyph.

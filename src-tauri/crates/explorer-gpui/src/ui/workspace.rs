@@ -803,8 +803,13 @@ impl WorkspaceView {
                 move || launch(&native, line)
             });
             let pane = this.active_pane().downgrade();
+            let opened = path.clone();
             cx.spawn(async move |_, cx| {
-                if task.await.is_err() {
+                let result = task.await;
+                if result.is_ok() {
+                    cx.update(|cx| crate::ui::opened::record(&opened, cx));
+                }
+                if result.is_err() {
                     if let Some(parent) = crate::domain::paths::parent(&path) {
                         pane.update(cx, |p, cx| p.navigate(&parent, cx)).ok();
                     }
@@ -827,6 +832,11 @@ impl WorkspaceView {
             this.focus_active(window, cx);
             cx.notify();
         });
+        // A successful launch is an open (`onFileLaunched`, #1525).
+        cx.subscribe(&view, |_, _, launched: &crate::ui::open_with::Launched, cx| {
+            crate::ui::opened::record(&launched.0, cx)
+        })
+        .detach();
         self.picker = None;
         self.overlay = Some((Overlay::OpenWith(view), close));
         cx.notify();

@@ -349,7 +349,7 @@ describe("auto-enter and report budget", () => {
 describe("record wire contract", () => {
   it("produces exactly the record the native side deserializes", () => {
     // Shared with `the_frontend_record_shape_deserializes_losslessly` in
-    // src-tauri/src/load_diagnostics/mod.rs.
+    // src-tauri/crates/explorer-platform/src/load_diagnostics/mod.rs.
     const fixture = JSON.parse(
       readFileSync(new URL("../../src-tauri/test_support/fixtures/slow-load-frontend-record.json", import.meta.url), "utf8"),
     );

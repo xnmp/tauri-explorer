@@ -17,7 +17,7 @@ Window creation paths (Rust main, fresh child, parked warm window: `main.rs`,
 visibility; the page's reactive `window-title` sync then follows the active
 explorer path (`src/lib/state/CLAUDE.md`).
 
-## Unclean-exit marker (`session_marker.rs`, #1686)
+## Unclean-exit marker (`crates/explorer-platform/src/session_marker.rs`, #1686)
 
 Every orderly exit path must run `release_process_resources` (it disarms the
 session marker first): `RunEvent::Exit`, the updater's Windows `on_before_exit`,
@@ -32,7 +32,10 @@ Liveness is the OS file lock, never a PID; markers also record the installation
 (`build`), so two installs of one version never judge each other. Only
 foreground windows take the crash report (`claimLaunchCrash`). In-process tests
 release a marker with `abandon`, not `drop`: a sibling test's fork can share
-the descriptor, and so the lock, until it execs.
+the descriptor, and so the lock, until it execs. The marker lives in the
+platform crate, but the exit paths that disarm it, `release_process_resources`
+and its real-process signal test (`src-tauri/test_support/session_marker_test.rs`)
+are the app's.
 
 ## Shared platform crate (`crates/explorer-platform`, #2023)
 
@@ -105,6 +108,24 @@ the `installed_plugins::PluginHost` sink the app installs at startup over its
 initialize it with a recording `test_host::TestHost` instead of a Wry app, so
 `shared-ai-services.yml` runs them with `-p explorer-platform`.
 
+Settings, config watch, reports and load diagnostics moved too (#2044):
+`config` (persistence, theme and layout listing), `config_watch` (watcher,
+symlink handover, debounce; `start_config_watcher` calls back with each settled
+name), `crash_report`, `user_report`, `user_report_github`, `report_redaction`,
+`environment`, `recent_errors` (with `RingLog`), `diagnostics_cli`,
+`session_marker`, the `load_diagnostics` cores, `progress` and the plugin-job
+scaffolding. The app keeps the commands, the `<app log dir>` folders
+(`crashes`, `slow-loads`), the panic hook, `report_window_scale`, the
+`tauri_plugin_log` chaining, `release_process_resources`, the emitters and the
+traced reply (`load_diagnostics/reply.rs`). Version-stamped output takes the
+shell's version: `session_marker::start`, `crash_report::record_frontend_crash`,
+`user_report::submit_user_report` and `diagnostics_cli::run_if_requested` as
+an argument, `load_diagnostics::set_app_version` and
+`environment::set_webview_version_probe` once at startup (before any summary or
+listing), since `env!("CARGO_PKG_VERSION")` in the platform is the platform's.
+Progress and plugin-job events cross as `progress::ProgressSink` and
+`plugin_job::PluginJobEvents` (the app's `TauriProgress`, `TauriJobEvents`).
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.
@@ -158,7 +179,7 @@ Git. libgit2 does not run external clean filters, so its status can report a
 restored smudged file as modified when metadata forces a rehash. Force a stat
 cache miss in the fixture rather than relying on checkout timing (#1637).
 
-## Config watch (`config_watch.rs`; #938, ADR 0004)
+## Config watch (`crates/explorer-platform/src/config_watch.rs`; #938, ADR 0004)
 
 Config autoreload tests must write through the canonical target of any symlinked config file or theme directory; watching the link itself does not prove inotify observes the target.
 
@@ -170,11 +191,11 @@ can leak native callback owners. Keep obsolete descendant cleanup obligations
 until each removal succeeds, including after partial ancestor failures.
 Include the permanent config-directory
 watch when it is nested under that ancestor, and retain failed restorations for
-retry. The Linux contracts in `src-tauri/test_support/config_watch_nested_roots_test.rs`
+retry. The Linux contracts in `src-tauri/crates/explorer-platform/test_support/config_watch_nested_roots_test.rs`
 drive the production handover synchronously before writing canonical targets;
 a receipt before ancestor removal can otherwise hide lost coverage (#938,
 ADR 0004).
-The public integration regression in `src-tauri/tests/config_watch_nested_root_test.rs`
+The public integration regression in `src-tauri/crates/explorer-platform/tests/config_watch_nested_root_test.rs`
 also runs against the real refresh worker. It waits for native ancestor retirement
 through `/proc/self/fdinfo`, then uses a first-ever bookmarks callback as an
 inotify event-loop barrier before probing the canonical nested settings target.
@@ -193,7 +214,9 @@ again; otherwise an unregister error after native removal can leave that root
 permanently unwatched, or an error before removal can duplicate native owners.
 If cleaning the returning root removes the previous plan's descendants, restore
 their coverage on registration rollback. The return/failure contracts live in
-`src-tauri/test_support/config_watch_cleanup_return_test.rs` (#938, ADR 0004).
+`src-tauri/crates/explorer-platform/test_support/config_watch_cleanup_return_test.rs` (#938, ADR 0004).
+The app's `src-tauri/src/config_watch.rs` only starts the watcher and emits
+`config-file-changed`; `bun run test:config-watch` runs both crates' tests.
 
 ## GTK drag receiver acknowledgement
 

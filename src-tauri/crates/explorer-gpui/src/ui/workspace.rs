@@ -144,6 +144,8 @@ pub struct WorkspaceView {
     _settings_subs: [Subscription; 3],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
+    /// The sidebar's resize handle: its drag, hover delay and focus.
+    pub(crate) sidebar_resize: sidebar::SidebarResize,
     /// Tab strip measurements, scroll, search and the tab drag.
     tabs: tabs::TabStrip,
     /// The toasts on screen (`ToastOverlay.svelte`).
@@ -231,6 +233,7 @@ impl WorkspaceView {
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
+            sidebar_resize: sidebar::SidebarResize::new(cx),
             tabs: Default::default(),
             toasts: Default::default(),
             notice: None,
@@ -739,6 +742,9 @@ impl WorkspaceView {
             }
             ToggleStatusBar => {
                 AppState::update_settings(cx, |s| s.show_status_bar = !s.show_status_bar)
+            }
+            ToggleWindowControls => {
+                AppState::update_settings(cx, |s| s.show_window_controls = !s.show_window_controls)
             }
             TogglePreviewPane => {
                 AppState::update_settings(cx, |s| s.show_preview_pane = !s.show_preview_pane);
@@ -1328,14 +1334,29 @@ impl WorkspaceView {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
                 let pane = self.panes[id].clone();
+                // `.explorer-pane`: square, flush with the window, a 1px
+                // border that only a split colours (the active pane in the
+                // accent, the others in the divider). Its top edge lies
+                // above the navigation bar in the WebView, so a lone pane
+                // here, under the shared bar, has none: drawn, it showed as
+                // a stray line across the Details header.
                 div()
+                    .id(SharedString::from(format!("pane-frame-{id}")))
+                    .test_support()
                     .size_full()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(if split && active {
-                        tk.c(|t| t.accent)
-                    } else {
-                        transparent_black()
+                    .map(|d| {
+                        if split {
+                            d.border_1().border_color(if active {
+                                tk.c(|t| t.accent)
+                            } else {
+                                tk.c(|t| t.divider.over(t.card.over(t.background)))
+                            })
+                        } else {
+                            d.border_l_1()
+                                .border_r_1()
+                                .border_b_1()
+                                .border_color(transparent_black())
+                        }
                     })
                     .bg(tk.c(|t| t.card.over(t.background)))
                     .overflow_hidden()
@@ -1625,7 +1646,7 @@ impl WorkspaceView {
             .py(tk.px(4.))
             .bg(tk.c(|t| t.card.over(t.background)))
             .border_b_1()
-            .border_color(tk.c(|t| t.divider.over(t.background)))
+            .border_color(tk.c(|t| t.divider.over(t.card.over(t.background))))
             .when(shown.back, |d| {
                 d.child(button(
                     "back",
@@ -1690,9 +1711,22 @@ impl WorkspaceView {
             .gap(tk.px(16.))
             .text_size(tk.px(11.))
             .text_color(tk.c(|t| t.text_secondary))
+            .relative()
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
-            .border_t_1()
-            .border_color(tk.c(|t| t.divider.over(t.background)))
+            // `box-shadow: 0 -1px 0 var(--divider)`: a hairline above the
+            // bar, over whatever ends there (the file list or the
+            // terminal), outside the bar's own height.
+            .child(
+                div()
+                    .id("status-bar-rule")
+                    .test_support()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(-tk.px(1.))
+                    .h(tk.px(1.))
+                    .bg(tk.c(|t| t.divider)),
+            )
             .child(
                 div()
                     .flex()
@@ -1847,7 +1881,7 @@ impl Render for WorkspaceView {
         let tree = self.render_node(&tab.root, "r".into(), &tk, split);
         let sidebar_el = settings
             .show_sidebar
-            .then(|| sidebar::render(self, &tk, cx));
+            .then(|| sidebar::render(self, &tk, window, cx));
         let nav = settings
             .show_address_bar
             .then(|| self.render_nav_bar(&tk, cx));
@@ -1874,7 +1908,7 @@ impl Render for WorkspaceView {
             .min_h_0()
             .min_w_0()
             .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().p(tk.px(4.)).child(tree))
+            .child(div().flex_1().min_h_0().min_w_0().child(tree))
             .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
         let terminal = self.render_terminal();
@@ -1917,17 +1951,20 @@ impl Render for WorkspaceView {
                 this.focus_active(w, cx);
             }))
             .children(tabs)
+            // `.main-content`: the sidebar beside the panes; the terminal
+            // runs the window's full width under both, as in the WebView
+            // (`TerminalPanel` is a sibling of `.main-content`).
             .child(
-                div().flex().flex_1().min_h_0().children(sidebar_el).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(body)
-                        .children(terminal),
-                ),
+                div()
+                    .id("main-content")
+                    .test_support()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar_el)
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
             )
+            .children(terminal)
             .children(status)
             .children(fullscreen.map(|p| {
                 // The overlay owns the pointer: a press must never fall

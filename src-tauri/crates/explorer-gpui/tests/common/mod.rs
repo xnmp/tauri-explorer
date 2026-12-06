@@ -1,6 +1,7 @@
 //! Helpers shared by the headless UI suites.
 
 pub mod layout;
+pub mod paint;
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 /// (off GPUI's test scheduler, `ui::mutations::settled`), keeps doing so
 /// for up to 20 s of real time. A conflict prompt waiting on the test
 /// counts as settled.
+#[allow(dead_code)] // Not every suite that shares `common` settles through it.
 pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
     // Platform workers wake GPUI's scheduler from their own threads.
     cx.executor().allow_parking();

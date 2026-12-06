@@ -1,0 +1,612 @@
+//! The window's chrome against the WebView's (#2022, parity report
+//! 2026-12-07): when the title row shows, the tab strip's base line, the
+//! flush file list and the rules around it (sidebar edge, navigation bar,
+//! status bar), the full-width terminal and the sidebar's resize handle.
+//! Colours are read from the painted quads (`common::paint`), so these test
+//! what is on screen rather than which elements exist.
+#![cfg(not(target_os = "macos"))]
+
+mod common;
+
+use std::fs;
+use std::rc::Rc;
+use std::time::Duration;
+
+use common::paint::{f32_bounds, paint_at, painted_quads, pixels, same, Paint};
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::theme::ThemeTokens;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::theme::Tokens;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Quad, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+/// A `width` x 720 window over a folder of a few files and folders, with
+/// `settings` applied before it opens.
+fn fixture(
+    cx: &mut TestAppContext,
+    width: f32,
+    settings: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for d in ["Documents", "Pictures"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    for f in ["notes.md", "report.pdf", "totals.py"] {
+        fs::write(root.join(f), "x").unwrap();
+    }
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(width), px(720.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn get(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> Bounds<Pixels> {
+    find(cx, fx, id).unwrap_or_else(|| panic!("{id} drawn"))
+}
+
+fn window_size(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::Size<Pixels> {
+    cx.update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap()
+}
+
+fn tokens(cx: &mut TestAppContext) -> ThemeTokens {
+    cx.read(|cx| Tokens::get(cx).t)
+}
+
+fn c(rgba: explorer_gpui::domain::theme::Rgba) -> Hsla {
+    hsla_of(rgba)
+}
+
+fn hsla_of(rgba: explorer_gpui::domain::theme::Rgba) -> Hsla {
+    gpui_kit::Rgba {
+        r: rgba.0 as f32 / 255.0,
+        g: rgba.1 as f32 / 255.0,
+        b: rgba.2 as f32 / 255.0,
+        a: rgba.3 as f32 / 255.0,
+    }
+    .into()
+}
+
+/// Every quad paint at `p`, topmost first.
+fn paints_at(quads: &[Quad], scale: f32, p: Point<f32>) -> Vec<Paint> {
+    quads
+        .iter()
+        .rev()
+        .filter_map(|q| paint_at(q, scale, p))
+        .collect()
+}
+
+fn top(cx: &mut TestAppContext, fx: &Fixture, p: Point<f32>) -> Vec<Paint> {
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    paints_at(&quads, scale, p)
+}
+
+fn is(paint: Option<&Paint>, colour: Hsla) -> bool {
+    matches!(paint, Some(Paint::Solid(c)) if same(*c, colour))
+}
+
+fn describe(paints: &[Paint]) -> String {
+    paints
+        .iter()
+        .take(3)
+        .map(|p| match p {
+            Paint::Solid(c) => format!("{:?}", c.to_rgb()),
+            Paint::Gradient => "gradient".into(),
+        })
+        .collect::<Vec<_>>()
+        .join(" over ")
+}
+
+fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn mouse_move(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, held: bool) {
+    input(
+        cx,
+        fx,
+        MouseMoveEvent {
+            position: at,
+            pressed_button: held.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+}
+
+/// A left-button drag from `from` to `to` in six moves.
+fn drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    mouse_move(cx, fx, from, false);
+    input(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        mouse_move(
+            cx,
+            fx,
+            point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
+            true,
+        );
+    }
+    input(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    settle(cx, fx);
+}
+
+fn sidebar_width_setting(cx: &mut TestAppContext) -> f32 {
+    cx.read(|cx| AppState::get(cx).settings.sidebar_width)
+}
+
+// ── The title row ──────────────────────────────────────────────────────────
+
+/// `titlebar.ts`: with Show Window Controls off, one tab of one pane hides
+/// the whole row, so the sidebar and panes start at the window's top. A
+/// second tab, or a second pane (a renameable tab), brings it back, without
+/// controls. With the setting on (the default) the row shows for one tab.
+#[gpui_kit::test]
+fn the_title_row_shows_only_when_the_strip_has_something_to_show(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000., |s| s.show_window_controls = false);
+    assert!(
+        find(cx, &fx, "title-bar").is_none(),
+        "one tab, no controls: no title row"
+    );
+    assert_eq!(get(cx, &fx, "sidebar-container").top(), px(0.));
+    assert_eq!(get(cx, &fx, "nav-bar").top(), px(0.));
+
+    run(cx, &fx, CommandId::NewTab);
+    assert!(
+        find(cx, &fx, "title-bar").is_some(),
+        "two tabs show the strip"
+    );
+    assert!(
+        find(cx, &fx, "window-close").is_none(),
+        "the setting is off: no controls"
+    );
+    run(cx, &fx, CommandId::CloseTab);
+    assert!(find(cx, &fx, "title-bar").is_none());
+
+    run(cx, &fx, CommandId::ToggleDualPane);
+    assert!(
+        find(cx, &fx, "title-bar").is_some(),
+        "a split tab is renameable, so its label stays"
+    );
+    run(cx, &fx, CommandId::ToggleDualPane);
+    assert!(find(cx, &fx, "title-bar").is_none());
+
+    run(cx, &fx, CommandId::ToggleWindowControls);
+    assert!(
+        find(cx, &fx, "title-bar").is_some() && find(cx, &fx, "window-close").is_some(),
+        "the controls hold the row open for one tab"
+    );
+    assert!(cx.read(|cx| AppState::get(cx).settings.show_window_controls));
+}
+
+/// `default.css`: the strip ends a pixel above the bar's base, which is the
+/// pane's surface with the tab outline (the ink at 10%) running edge to
+/// edge, except under the active tab and its feet, which open onto the pane.
+#[gpui_kit::test]
+fn the_strip_base_line_runs_edge_to_edge_and_opens_under_the_active_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000., |_| {});
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::NewTab);
+    let t = tokens(cx);
+    let pane = c(t.card.over(t.background));
+    let edge = c(t.default_tab_edge().over(t.card.over(t.background)));
+    let bar = get(cx, &fx, "title-bar");
+    let y = f32::from(bar.bottom()) - 0.5;
+    let active = cx.read_entity(&fx.ws, |ws, _| ws.workspace().active_index());
+    let tab = find(cx, &fx, ("tab", active)).expect("active tab");
+    assert_eq!(
+        tab.bottom(),
+        bar.bottom() - px(1.),
+        "tabs end above the base row"
+    );
+    let width = f32::from(window_size(cx, &fx).width);
+    for x in [
+        1.5,
+        f32::from(get(cx, &fx, "new-tab").center().x),
+        width - 1.5,
+    ] {
+        let paints = top(cx, &fx, point(x, y));
+        assert!(
+            is(paints.first(), edge),
+            "the base line at x={x}: {}",
+            describe(&paints)
+        );
+    }
+    let tab = f32_bounds(tab);
+    for x in [tab.left() - 10., tab.center().x, tab.right() + 10.] {
+        let paints = top(cx, &fx, point(x, y));
+        assert!(
+            is(paints.first(), pane),
+            "the active tab's gap at x={x}: {}",
+            describe(&paints)
+        );
+    }
+}
+
+// ── The file list and the rules around it ──────────────────────────────────
+
+/// `default.css`, `ExplorerPane.svelte`, `NavigationBar.svelte`,
+/// `StatusBar.svelte`: the file pane is flush, square and one surface with
+/// the sidebar; a 1px rule inside the sidebar's edge (the ink at 18%, under
+/// the resize handle's divider) keeps them apart; the navigation bar has a
+/// divider under it on the pane's surface, and the Details header starts
+/// right below it; the status bar has a divider above it and no border of
+/// its own. The parity capture showed a 6px gutter, a 1px border and
+/// rounded corners round the list, and a pane-coloured line across the
+/// header.
+#[gpui_kit::test]
+fn the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| s.view_mode = "details".into());
+    for zoom in [100, 140] {
+        set_zoom(cx, &fx, zoom);
+        let ctx = format!("zoom {zoom}");
+        let t = tokens(cx);
+        let pane = c(t.card.over(t.background));
+        let win = window_size(cx, &fx);
+        let sidebar = get(cx, &fx, "sidebar-container");
+        let frame = find(cx, &fx, "pane-frame-1").expect("pane frame");
+        let nav = get(cx, &fx, "nav-bar");
+        let status = get(cx, &fx, "status-bar");
+        let header = get(cx, &fx, "details-header");
+
+        assert_eq!(
+            frame.left(),
+            sidebar.right(),
+            "{ctx}: no gap after the sidebar"
+        );
+        assert_eq!(frame.right(), win.width, "{ctx}: to the window's edge");
+        assert_eq!(
+            frame.bottom(),
+            status.top(),
+            "{ctx}: down to the status bar"
+        );
+        assert_eq!(nav.left(), sidebar.right(), "{ctx}: the bar spans the pane");
+        assert_eq!(frame.top(), nav.bottom(), "{ctx}: the pane follows the bar");
+        assert_eq!(
+            header.top(),
+            nav.bottom(),
+            "{ctx}: the header follows the bar"
+        );
+
+        // The sidebar's edge: the handle's divider over the 18% rule.
+        let mid = f32::from(sidebar.center().y);
+        let edge_x = f32::from(sidebar.right()) - 0.5;
+        let paints = top(cx, &fx, point(edge_x, mid));
+        assert!(
+            is(paints.first(), c(t.divider)) && is(paints.get(1), c(ui::sidebar::sidebar_edge(&t))),
+            "{ctx}: sidebar edge {}",
+            describe(&paints)
+        );
+        let inside = top(cx, &fx, point(edge_x - 1.0, mid));
+        assert!(
+            is(inside.first(), pane),
+            "{ctx}: one surface {}",
+            describe(&inside)
+        );
+        // Below the rows, the list is the pane's surface right from the
+        // sidebar's edge to the window's.
+        let y = f32::from(status.top()) - 4.0;
+        for x in [f32::from(sidebar.right()) + 0.5, f32::from(win.width) - 0.5] {
+            let paints = top(cx, &fx, point(x, y));
+            assert!(
+                is(paints.first(), pane),
+                "{ctx}: flush pane at x={x}: {}",
+                describe(&paints)
+            );
+        }
+
+        // The navigation bar's rule, on the pane's surface.
+        let x = f32::from(nav.center().x);
+        let paints = top(cx, &fx, point(x, f32::from(nav.bottom()) - 0.5));
+        assert!(
+            is(paints.first(), c(t.divider.over(t.card.over(t.background)))),
+            "{ctx}: nav rule {}",
+            describe(&paints)
+        );
+        // The header is one colour from its top to its rule.
+        let header_f = f32_bounds(header);
+        for p in pixels(Bounds::new(
+            point(x, header_f.top()),
+            size(1.0, header_f.size.height - 1.0),
+        )) {
+            let paints = top(cx, &fx, p);
+            assert!(
+                is(paints.first(), c(t.background)),
+                "{ctx}: header at y={}: {}",
+                p.y,
+                describe(&paints)
+            );
+        }
+        // The status bar: a divider above it, its own fill below.
+        let s = f32::from(status.top());
+        let above = top(cx, &fx, point(x, s - 0.5));
+        assert!(
+            is(above.first(), c(t.divider)) && is(above.get(1), pane),
+            "{ctx}: status rule {}",
+            describe(&above)
+        );
+        let below = top(cx, &fx, point(x, s + 0.5));
+        assert!(
+            is(below.first(), c(t.card_secondary.over(t.background))),
+            "{ctx}: status bar has no border of its own {}",
+            describe(&below)
+        );
+    }
+}
+
+/// `+page.svelte`: the terminal is a sibling of `.main-content`, so it runs
+/// the window's full width under the sidebar, which ends above it.
+#[gpui_kit::test]
+fn the_terminal_spans_the_window_under_the_sidebar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000., |_| {});
+    run(cx, &fx, CommandId::ToggleTerminal);
+    let terminal = get(cx, &fx, "terminal-panel");
+    let sidebar = get(cx, &fx, "sidebar-container");
+    let status = get(cx, &fx, "status-bar");
+    assert_eq!(terminal.left(), px(0.));
+    assert_eq!(terminal.size.width, window_size(cx, &fx).width);
+    assert_eq!(
+        sidebar.bottom(),
+        terminal.top(),
+        "the sidebar ends above it"
+    );
+    assert_eq!(terminal.bottom(), status.top());
+    run(cx, &fx, CommandId::ToggleTerminal);
+}
+
+// ── The sidebar's resize handle ─────────────────────────────────────────────
+
+/// `ResizeHandle.svelte`: a 10px strip reaching 3px past the sidebar's
+/// edge. A drag follows the pointer in design pixels and saves its width
+/// once it ends; the bounds are 180..400 (`panel-resize-contract.spec.ts`).
+#[gpui_kit::test]
+fn dragging_the_sidebar_edge_resizes_it_and_saves_the_width(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    for zoom in [100u32, 150] {
+        set_zoom(cx, &fx, zoom);
+        cx.update(|cx| AppState::update_settings(cx, |s| s.sidebar_width = 240.0));
+        settle(cx, &fx);
+        let scale = zoom as f32 / 100.0;
+        let sidebar = get(cx, &fx, "sidebar-container");
+        assert_eq!(f32::from(sidebar.size.width), 240.0 * scale, "zoom {zoom}");
+        let handle = get(cx, &fx, "sidebar-resize");
+        assert!(
+            (f32::from(handle.right() - sidebar.right()) - 3.0 * scale).abs() <= 0.5
+                && (f32::from(handle.size.width) - 10.0 * scale).abs() <= 0.5,
+            "zoom {zoom}: {handle:?} vs {sidebar:?}"
+        );
+        let from = handle.center();
+        drag(cx, &fx, from, point(from.x + px(60.), from.y));
+        let after = get(cx, &fx, "sidebar-container");
+        assert!(
+            (f32::from(after.size.width - sidebar.size.width) - 60.0).abs() < 0.5,
+            "zoom {zoom}: follows the pointer ({sidebar:?} -> {after:?})"
+        );
+        assert!(
+            (sidebar_width_setting(cx) - (240.0 + 60.0 / scale)).abs() < 0.5,
+            "zoom {zoom}: saved in design pixels: {}",
+            sidebar_width_setting(cx)
+        );
+        // Far past either bound, the width stops there.
+        let from = get(cx, &fx, "sidebar-resize").center();
+        drag(cx, &fx, from, point(from.x - px(800.), from.y));
+        assert_eq!(sidebar_width_setting(cx), 180.0);
+        let from = get(cx, &fx, "sidebar-resize").center();
+        drag(cx, &fx, from, point(from.x + px(1100.), from.y));
+        assert_eq!(sidebar_width_setting(cx), 400.0);
+    }
+}
+
+/// A press on the part of the handle that reaches over the file list
+/// resizes the sidebar; it does not start a marquee in the list.
+#[gpui_kit::test]
+fn the_handle_owns_the_strip_it_reaches_over_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    let sidebar = get(cx, &fx, "sidebar-container");
+    let at = point(sidebar.right() + px(2.), sidebar.center().y);
+    drag(cx, &fx, at, point(at.x + px(30.), at.y));
+    assert!((sidebar_width_setting(cx) - 270.0).abs() < 0.5);
+}
+
+/// The separator takes the keyboard once focused: arrows step 10px, Home
+/// and End jump to the bounds, and the file selection stays put.
+#[gpui_kit::test]
+fn the_sidebar_handle_resizes_from_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    let selected = || {
+        |ws: &WorkspaceView, cx: &gpui_kit::App| ws.active_pane().read(cx).state.selected_entries()
+    };
+    let before = cx.read_entity(&fx.ws, selected());
+    cx.update_window(fx.handle, |_, w, cx| w.click("sidebar-resize", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+            .unwrap();
+        settle(cx, &fx);
+    };
+    press(cx, "right");
+    assert_eq!(sidebar_width_setting(cx), 250.0);
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(sidebar_width_setting(cx), 230.0);
+    press(cx, "home");
+    assert_eq!(sidebar_width_setting(cx), 180.0);
+    press(cx, "end");
+    assert_eq!(sidebar_width_setting(cx), 400.0);
+    assert_eq!(
+        cx.read_entity(&fx.ws, selected()),
+        before,
+        "the keys moved the handle, not the file selection"
+    );
+}
+
+/// At rest the handle draws a 1px divider on the sidebar's last pixel; after
+/// 250ms of hover it is a 3px accent bar centred there.
+#[gpui_kit::test]
+fn the_handle_grows_into_an_accent_bar_after_the_hover_delay(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    let t = tokens(cx);
+    let sidebar = get(cx, &fx, "sidebar-container");
+    let line = get(cx, &fx, "sidebar-resize-line");
+    assert_eq!(line.size.width, px(1.));
+    assert_eq!(line.right(), sidebar.right());
+    let at = get(cx, &fx, "sidebar-resize").center();
+    mouse_move(cx, &fx, at, false);
+    assert_eq!(
+        get(cx, &fx, "sidebar-resize-line").size.width,
+        px(1.),
+        "not before the delay"
+    );
+    cx.executor().advance_clock(Duration::from_millis(300));
+    settle(cx, &fx);
+    let line = get(cx, &fx, "sidebar-resize-line");
+    assert_eq!(line.size.width, px(3.));
+    assert_eq!(line.center().x, sidebar.right() - px(0.5));
+    let paints = top(
+        cx,
+        &fx,
+        point(f32::from(line.center().x), f32::from(line.center().y)),
+    );
+    assert!(is(paints.first(), c(t.accent)), "{}", describe(&paints));
+    // Leaving drops it at once.
+    mouse_move(cx, &fx, point(px(600.), px(400.)), false);
+    assert_eq!(get(cx, &fx, "sidebar-resize-line").size.width, px(1.));
+}
+
+/// The chrome's layout invariants across window widths, zooms, the preview
+/// dock and the status bar: the file area starts at the sidebar's edge with
+/// no gap and reaches the window's right edge (or the preview dock); the
+/// navigation bar sits on top of it; the status bar, when shown, follows it
+/// with no gap; nothing is inset or rounded.
+#[gpui_kit::test]
+fn the_chrome_stays_flush_across_widths_zooms_and_docks(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    for width in [900., 1600.] {
+        cx.simulate_window_resize(fx.handle, size(px(width), px(720.)));
+        for zoom in [100, 140] {
+            for preview in [false, true] {
+                for status in [true, false] {
+                    cx.update(|cx| {
+                        AppState::update_settings(cx, |s| {
+                            s.zoom_level = zoom;
+                            s.show_preview_pane = preview;
+                            s.preview_pane_position = "right".into();
+                            s.show_status_bar = status;
+                        })
+                    });
+                    settle(cx, &fx);
+                    let ctx = format!("{width}px, zoom {zoom}, preview {preview}, status {status}");
+                    let win = window_size(cx, &fx);
+                    let sidebar = get(cx, &fx, "sidebar-container");
+                    let column = get(cx, &fx, "pane-column");
+                    let frame = find(cx, &fx, "pane-frame-1").expect("pane frame");
+                    let nav = get(cx, &fx, "nav-bar");
+                    assert_eq!(column.left(), sidebar.right(), "{ctx}: no gap");
+                    assert_eq!(frame.left(), sidebar.right(), "{ctx}: no inset");
+                    assert_eq!(frame.right(), column.right(), "{ctx}: no inset");
+                    assert_eq!(frame.top(), nav.bottom(), "{ctx}");
+                    let right = if preview {
+                        get(cx, &fx, "preview-dock").left()
+                    } else {
+                        win.width
+                    };
+                    assert_eq!(column.right(), right, "{ctx}: to the edge");
+                    let bottom = if status {
+                        get(cx, &fx, "status-bar").top()
+                    } else {
+                        assert!(find(cx, &fx, "status-bar").is_none());
+                        win.height
+                    };
+                    assert_eq!(frame.bottom(), bottom, "{ctx}: down to the bottom");
+                    assert_eq!(sidebar.bottom(), bottom, "{ctx}: the sidebar too");
+                }
+            }
+        }
+    }
+}

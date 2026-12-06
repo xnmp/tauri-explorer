@@ -16,6 +16,9 @@ use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
+mod resize;
+pub use resize::{SidebarDrag, SidebarResize};
+
 /// Sidebar row actions.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
@@ -198,9 +201,14 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
     }
 }
 
-pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) -> AnyElement {
+pub fn render(
+    ws: &WorkspaceView,
+    tk: &Tokens,
+    window: &Window,
+    cx: &mut Context<WorkspaceView>,
+) -> AnyElement {
     let state = AppState::get(cx);
-    let width = state.settings.sidebar_width;
+    let width = ws.sidebar_resize.width(state.settings.sidebar_width);
     let sections = sections(state, AppState::now_ms());
     let hover = tk.c(|t| t.hover.over(t.card.over(t.background)));
     let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
@@ -208,20 +216,16 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
     let count = sections.len();
     let any_hidden = !state.store.hidden_system_folders.is_empty();
     let recent_count = state.settings.recent_items_count;
-    // `.sidebar`: the pane surface (the default layout shares it), a 1px
-    // divider on the right edge.
-    div()
+    // `.sidebar`: the pane surface (the default layout shares it). Its
+    // edge is drawn by the container below, outside this scroller.
+    let body = div()
         .id("sidebar")
         .test_support()
-        .flex_none()
-        .w(tk.px(width))
-        .h_full()
+        .size_full()
         .flex()
         .flex_col()
         .overflow_y_scroll()
         .bg(tk.c(|t| t.card.over(t.background)))
-        .border_r_1()
-        .border_color(tk.c(|t| t.divider.over(t.background)))
         .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
             match a {
                 SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
@@ -335,8 +339,41 @@ pub fn render(ws: &WorkspaceView, tk: &Tokens, cx: &mut Context<WorkspaceView>) 
                         }),
                 )
                 .when(si + 1 == count, |d| d.pb(tk.px(4.)))
-        }))
+        }));
+    // `.sidebar-container`: the sidebar at its width, its edge hairline and
+    // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
+    div()
+        .id("sidebar-container")
+        .test_support()
+        .relative()
+        .flex_none()
+        .w(tk.px(width))
+        .h_full()
+        .child(body)
+        .child(
+            // `default.css`: the sidebar and the file pane are one surface,
+            // so a rule inside the sidebar's edge keeps them apart: the
+            // theme's ink at 18% (#1879).
+            div()
+                .id("sidebar-edge")
+                .test_support()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(1.))
+                .bg(tk.c(sidebar_edge)),
+        )
+        .child(ws.sidebar_resize.handle(tk, window, cx))
         .into_any_element()
+}
+
+/// The sidebar's edge rule: `default.css`'s inset hairline (the ink at 18%
+/// over the shared surface).
+pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
+    t.text_primary
+        .mix_transparent(18.0)
+        .over(t.card.over(t.background))
 }
 
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text.

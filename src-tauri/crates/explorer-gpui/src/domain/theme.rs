@@ -174,6 +174,12 @@ impl ThemeTokens {
         }
     }
 
+    /// `--default-tab-edge` (`default.css`): the tab outline and the strip's
+    /// base line, the theme's ink at 10%.
+    pub fn default_tab_edge(&self) -> Rgba {
+        self.text_primary.mix_transparent(10.0)
+    }
+
     /// Selected row fill: accent at 8%.
     pub fn selection(&self) -> Rgba {
         self.accent.mix_transparent(8.0)

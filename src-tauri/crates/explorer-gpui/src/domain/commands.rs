@@ -45,6 +45,7 @@ pub enum CommandId {
     ToggleSidebar,
     ToggleAddressBar,
     ToggleStatusBar,
+    ToggleWindowControls,
     TogglePreviewPane,
     TogglePreviewInfo,
     ToggleGitStatus,
@@ -389,6 +390,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Toggle Sidebar",
         View,
         Some("alt-m b"),
+        []
+    ),
+    cmd!(
+        ToggleWindowControls,
+        "view.toggleWindowControls",
+        "Toggle Window Controls",
+        View,
+        None,
         []
     ),
     cmd!(

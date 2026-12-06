@@ -1748,10 +1748,12 @@ fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
         (first.left(), first.size.width),
         (second.left(), second.size.width)
     );
-    // Section padding (4px), list indent (4px) and the 1px right divider.
+    // Section padding (4px) and list indent (4px). The edge rule is drawn
+    // over the sidebar's last pixel (`default.css`: an inset shadow), so it
+    // takes no room.
     assert!(
         near(first.left(), sidebar.left() + px(8.), 0.5)
-            && near(first.right(), sidebar.right() - px(5.), 0.5),
+            && near(first.right(), sidebar.right() - px(4.), 0.5),
         "rows span the sidebar: {first:?} in {sidebar:?}"
     );
     // Opening a file lists its folder under Recent.
@@ -1794,8 +1796,8 @@ fn the_title_bar_holds_the_tab_strip_above_the_navigation(cx: &mut TestAppContex
     );
     assert!(near(tab.size.height, px(30.), 0.5), "30px tabs: {tab:?}");
     assert!(
-        near(tab.bottom(), row.bottom(), 0.5),
-        "tabs sit on the strip's floor"
+        near(tab.bottom(), row.bottom() - px(1.), 0.5),
+        "tabs sit on the strip's floor, a row above the bar's base line"
     );
     let nav = find_bounds(cx, &fx, "sidebar");
     assert!(

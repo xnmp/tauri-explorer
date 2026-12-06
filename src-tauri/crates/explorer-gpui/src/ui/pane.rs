@@ -2669,7 +2669,9 @@ impl PaneView {
                     .py(tk.px(4.))
                     .rounded(px(3.))
                     .text_size(tk.px(11.))
-                    .line_height(relative(1.2))
+                    // The body's 1.5 (the WebView header measures 52px at
+                    // 140%: 6 + 4 + 16.5 + 4 + 6 + the 1px rule).
+                    .line_height(relative(1.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if active {
                         primary

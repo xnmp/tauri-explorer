@@ -48,6 +48,9 @@ pub struct Settings {
     pub show_sidebar: bool,
     pub show_address_bar: bool,
     pub show_status_bar: bool,
+    /// Minimise / maximise / close in the title row (off macOS). Off, a
+    /// lone single-pane tab hides the whole row (`domain::titlebar`).
+    pub show_window_controls: bool,
     pub nav_bar_buttons: NavBarButtons,
     pub yazi_navigation: bool,
     /// Folder Peek (#1238): folders expand in place; List flows into
@@ -131,6 +134,7 @@ impl Default for Settings {
             show_sidebar: true,
             show_address_bar: true,
             show_status_bar: true,
+            show_window_controls: true,
             nav_bar_buttons: NavBarButtons::default(),
             yazi_navigation: true,
             folder_peek: true,
@@ -290,6 +294,7 @@ impl Settings {
             ShowSidebar => Bool(self.show_sidebar),
             ShowAddressBar => Bool(self.show_address_bar),
             ShowStatusBar => Bool(self.show_status_bar),
+            ShowWindowControls => Bool(self.show_window_controls),
             NavBack => Bool(self.nav_bar_buttons.back),
             NavForward => Bool(self.nav_bar_buttons.forward),
             NavUp => Bool(self.nav_bar_buttons.up),
@@ -329,6 +334,7 @@ impl Settings {
                     ShowSidebar => &mut next.show_sidebar,
                     ShowAddressBar => &mut next.show_address_bar,
                     ShowStatusBar => &mut next.show_status_bar,
+                    ShowWindowControls => &mut next.show_window_controls,
                     NavBack => &mut next.nav_bar_buttons.back,
                     NavForward => &mut next.nav_bar_buttons.forward,
                     NavUp => &mut next.nav_bar_buttons.up,
@@ -389,6 +395,7 @@ pub enum SettingKey {
     ShowSidebar,
     ShowAddressBar,
     ShowStatusBar,
+    ShowWindowControls,
     NavBack,
     NavForward,
     NavUp,
@@ -499,6 +506,7 @@ impl SettingRow {
             ShowSidebar => "show-sidebar",
             ShowAddressBar => "show-address-bar",
             ShowStatusBar => "show-status-bar",
+            ShowWindowControls => "show-window-controls",
             NavBack => "nav-back",
             NavForward => "nav-forward",
             NavUp => "nav-up",
@@ -560,6 +568,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
     row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
     row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
+    row!(ShowWindowControls, Appearance, "Show Window Controls", "Display minimize, maximize and close buttons", [], TOGGLE),
     row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
     row!(ShowStatusBar, Appearance, "Show Status Bar", "Display file info bar at the bottom (Alt+M U)", [], TOGGLE),
     row!(NavBack, NavBar, "Back", "Show the back navigation button", [], TOGGLE),
@@ -622,6 +631,12 @@ pub fn matches_query(query: &str, terms: &[&str]) -> bool {
     })
 }
 
+/// Whether a row applies on this platform: macOS keeps its traffic lights,
+/// so it has no window-controls row (`{#if !isMac}` in `SettingsDialog`).
+fn on_platform(row: &SettingRow) -> bool {
+    !(cfg!(target_os = "macos") && row.key == SettingKey::ShowWindowControls)
+}
+
 pub fn row_matches(row: &SettingRow, query: &str) -> bool {
     let mut terms = vec![row.label, row.description];
     terms.extend_from_slice(row.keywords);
@@ -637,7 +652,7 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
         .filter_map(|section| {
             let rows: Vec<&SettingRow> = ROWS
                 .iter()
-                .filter(|r| r.section == section && row_matches(r, query))
+                .filter(|r| r.section == section && on_platform(r) && row_matches(r, query))
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)

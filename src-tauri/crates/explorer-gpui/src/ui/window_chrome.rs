@@ -24,18 +24,15 @@ pub const CONTROL_WIDTH: f32 = 34.0;
 pub const CONTROL_HEIGHT: f32 = 30.0;
 pub const CONTROLS_GAP: f32 = 4.0;
 
-/// Whether this platform draws the buttons itself (`draws_window_controls`).
-pub fn draws_controls() -> bool {
-    crate::domain::titlebar::draws_window_controls(cfg!(target_os = "macos"))
-}
-
-/// The horizontal room the buttons take, gap included (0 on macOS).
-pub fn controls_width() -> f32 {
-    if draws_controls() {
-        CONTROLS_GAP + 3.0 * CONTROL_WIDTH
-    } else {
-        0.0
-    }
+/// Whether the buttons render (`effectiveWindowControls`): the Show Window
+/// Controls setting, never on macOS.
+pub fn draws_controls(cx: &App) -> bool {
+    crate::domain::titlebar::effective_window_controls(
+        crate::ui::app_state::AppState::get(cx)
+            .settings
+            .show_window_controls,
+        cfg!(target_os = "macos"),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,9 +60,10 @@ impl Control {
     }
 }
 
-/// The three buttons, or `None` on macOS (traffic lights).
-pub fn controls(tk: &Tokens, window: &Window) -> Option<AnyElement> {
-    if !draws_controls() {
+/// The three buttons, or `None` on macOS (traffic lights) or with the
+/// setting off.
+pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
+    if !draws_controls(cx) {
         return None;
     }
     let maximized = window.is_maximized();

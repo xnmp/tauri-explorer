@@ -52,6 +52,9 @@ const TITLE_FADE: f32 = 16.;
 const TITLE_FADE_HOVER: f32 = 34.;
 /// `--fillet`: the active tab's concave foot.
 const FILLET: f32 = 14.;
+/// The title bar's bottom row under the strip, where the outline runs
+/// (`default.css`: `padding-bottom: 1px`).
+const BASE_ROW: f32 = 1.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
 
@@ -549,9 +552,11 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let draws_controls = window_chrome::draws_controls();
         let count = self.model.tabs().len();
-        if !titlebar::show_tab_strip(count, draws_controls) {
+        // `canRenameTab`: a lone tab with two or more panes keeps its label.
+        let renameable = self.model.active_tab().panes().len() > 1;
+        let held_open = window_chrome::draws_controls(cx);
+        if !titlebar::show_tab_strip(count, renameable, held_open) {
             self.tabs.drag = None;
             self.tabs.search = None;
             return None;
@@ -739,6 +744,7 @@ impl WorkspaceView {
                     // shift apart then, and the right foot lives in the next.
                     .when(selected && dragged.is_none(), |d| {
                         d.children(fillets(i, i + 1 == count, pane_fill, tk))
+                            .child(base_gap(i, pane_fill, tk))
                     })
                     // The active tab's right foot lies over this tab: drawn
                     // here, after this tab's hover pill, it stays on top
@@ -792,7 +798,7 @@ impl WorkspaceView {
                 .id(id)
                 .test_support()
                 .absolute()
-                .bottom(px(0.))
+                .bottom(tk.px(BASE_ROW))
                 .when(direction < 0., |d| d.left_0())
                 .when(direction > 0., |d| d.right_0())
                 .w(tk.px(SCROLL_BUTTON_WIDTH))
@@ -830,6 +836,9 @@ impl WorkspaceView {
                     .track_scroll(&self.tabs.scroll)
                     .flex()
                     .items_end()
+                    // The strip ends a row above the bar's base, where the
+                    // outline runs (`default.css`: `padding-bottom: 1px`).
+                    .pb(tk.px(BASE_ROW))
                     .pl(tk.px(LEAD))
                     .pr(tk.px(g.trail + g.overhang()))
                     .gap(px(1.))
@@ -850,7 +859,7 @@ impl WorkspaceView {
                 .flex_none()
                 .size(tk.px(30.))
                 .ml(tk.px(4.))
-                .mb(tk.px(2.))
+                .mb(tk.px(2. + BASE_ROW))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -996,10 +1005,23 @@ impl WorkspaceView {
                 });
         let listeners = self.tab_drag_listeners(cx);
 
+        // The strip's base (`default.css`): the bar's bottom row is the
+        // pane's surface with the tab outline (`--default-tab-edge`) along
+        // it, edge to edge; the active tab and its feet open a gap in it.
+        let base = div()
+            .id("tab-strip-base")
+            .test_support()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(tk.px(BASE_ROW))
+            .bg(tk.c(|t| t.default_tab_edge().over(t.card.over(t.background))));
         let bar = window_chrome::title_row(tk.px(38.), strip, window, cx)
             .text_color(tk.c(|t| t.text_secondary))
+            .child(base)
             .child(tab_area)
-            .children(window_chrome::controls(tk, window))
+            .children(window_chrome::controls(tk, window, cx))
             .test_support();
         Some(
             div()
@@ -1214,6 +1236,23 @@ fn fillet_foot(i: usize, left: bool, fill: Hsla, tk: &Tokens) -> Stateful<Div> {
         .overflow_hidden()
         .child(flare)
         .child(ring)
+}
+
+/// The active tab's gap in the strip's base line: the pane's surface under
+/// the tab and its feet, so the tab, its feet and the pane are one surface
+/// and the outline runs round the tab instead (`default.css`).
+fn base_gap(i: usize, fill: Hsla, tk: &Tokens) -> AnyElement {
+    let r = tk.px(FILLET);
+    div()
+        .id(("tab-base-gap", i))
+        .test_support()
+        .absolute()
+        .bottom(-tk.px(BASE_ROW))
+        .h(tk.px(BASE_ROW))
+        .left(-r)
+        .right(-r)
+        .bg(fill)
+        .into_any_element()
 }
 
 /// The active tab's feet and side hairlines. Its left foot lies over the

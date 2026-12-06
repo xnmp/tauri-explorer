@@ -31,6 +31,7 @@ pub mod naming;
 pub mod navigation;
 pub mod open_history;
 pub mod open_with;
+pub mod panel_resize;
 pub mod paths;
 pub mod preview;
 pub mod quick_open;

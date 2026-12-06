@@ -11,7 +11,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::commands::{shortcut_label, CommandId};
 use crate::domain::details_columns::OptionalColumn;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
@@ -552,7 +552,7 @@ pub fn item_colors<C>(item: &MenuItem<C>, t: &ThemeTokens) -> (Rgba, Rgba) {
 /// A command's live shortcut in WebView spelling ("Ctrl+X"), for hints
 /// (`getCommandShortcut`).
 pub fn hint(cx: &App) -> impl Fn(CommandId) -> Option<String> + '_ {
-    move |id| actions::shortcut(cx, id).map(|keys| display_shortcut(&keys))
+    move |id| actions::shortcut(cx, id).map(|keys| shortcut_label(&keys))
 }
 
 #[cfg(test)]

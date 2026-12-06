@@ -1922,8 +1922,10 @@ impl Render for WorkspaceView {
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        let nav = settings
-            .show_address_bar
+        // `ExplorerPane.svelte` shows the commit graph in place of the
+        // navigation bar, not under it.
+        let graph_shown = self.active_pane().read(cx).graph().is_some();
+        let nav = (settings.show_address_bar && !graph_shown)
             .then(|| self.render_nav_bar(&tk, cx));
         let status = settings
             .show_status_bar

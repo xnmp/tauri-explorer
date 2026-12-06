@@ -12,7 +12,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::domain::commands::{
-    display_shortcut, is_git_graph_scoped, spec, Category, CommandId, ALT_SHORTCUTS, COMMANDS,
+    display_shortcut, is_git_graph_scoped, shortcut_label, spec, Category, CommandId,
+    ALT_SHORTCUTS, COMMANDS,
 };
 
 /// Command id → override (`None` = explicitly unbound).
@@ -361,7 +362,7 @@ pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) 
             continue;
         }
         let label = spec(id).category.label();
-        let entry = (spec(id).label.to_string(), display_shortcut(&keys));
+        let entry = (spec(id).label.to_string(), shortcut_label(&keys));
         match groups.iter_mut().find(|g| g.label == label) {
             Some(g) => g.entries.push(entry),
             None => groups.push(CheatGroup {

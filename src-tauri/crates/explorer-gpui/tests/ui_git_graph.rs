@@ -423,6 +423,7 @@ fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext)
         !exists(cx, &fx, "git-graph"),
         "toggled back to the file list"
     );
+    assert!(exists(cx, &fx, "nav-bar"), "with its navigation bar back");
 }
 
 /// The parity report's graph findings, against `GitGraphHeader.svelte`
@@ -441,6 +442,10 @@ fn the_graph_header_chips_and_reference_menu_follow_the_webview(cx: &mut TestApp
                 .collect::<Vec<_>>()
         })
         .unwrap();
+    assert!(
+        !exists(cx, &fx, "nav-bar"),
+        "the graph takes the navigation bar's place"
+    );
     assert!(
         !all_texts
             .iter()

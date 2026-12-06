@@ -12,7 +12,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{self, display_shortcut, spec, Availability, CommandId, Hit};
+use crate::domain::commands::{self, spec, Availability, CommandId, Hit};
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
@@ -581,7 +581,7 @@ impl Picker {
                     .child(label(s.label.to_string()))
                     .children(
                         crate::ui::actions::shortcut(cx, *id)
-                            .map(|k| shortcut_chips(&display_shortcut(&k), selected, tk)),
+                            .map(|k| shortcut_chips(&commands::shortcut_label(&k), selected, tk)),
                     )
                     .into_any_element()
             }

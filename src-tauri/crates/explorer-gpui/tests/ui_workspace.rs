@@ -926,7 +926,7 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     ] {
         assert!(texts.iter().any(|t| t == label), "{label} shown: {texts:?}");
     }
-    for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Delete")] {
+    for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Del")] {
         let at = texts.iter().position(|t| t == label).expect(label);
         assert_eq!(
             texts.get(at + 1).map(String::as_str),

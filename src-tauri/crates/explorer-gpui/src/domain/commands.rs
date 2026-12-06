@@ -1072,6 +1072,38 @@ pub fn display_shortcut(keystrokes: &str) -> String {
         .join(" ")
 }
 
+/// A shortcut as the WebView *shows* it (`formatShortcut`'s
+/// `DISPLAY_NAMES`): arrows as glyphs, "Esc" and "Del". The cheatsheet,
+/// the context menu and the palette print this; [`display_shortcut`] stays
+/// the persisted spelling ("Ctrl+Alt+Left", "Shift+Delete").
+pub fn shortcut_label(keystrokes: &str) -> String {
+    display_shortcut(keystrokes)
+        .split(' ')
+        .map(|stroke| {
+            let (mods, key) = match stroke.rsplit_once('+') {
+                // "Ctrl++" is the plus key itself.
+                Some((m, "")) => (Some(m), "+"),
+                Some((m, k)) => (Some(m), k),
+                None => (None, stroke),
+            };
+            let shown = match key {
+                "Left" => "\u{2190}",
+                "Right" => "\u{2192}",
+                "Up" => "\u{2191}",
+                "Down" => "\u{2193}",
+                "Escape" => "Esc",
+                "Delete" => "Del",
+                k => k,
+            };
+            match mods {
+                Some(m) => format!("{m}+{shown}"),
+                None => shown.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn display_key(key: &str) -> String {
     match key {
         "left" => "Left".into(),
@@ -1395,6 +1427,15 @@ mod tests {
         assert_eq!(display_shortcut("space"), "Space");
         assert_eq!(display_shortcut("alt-shift-p"), "Alt+Shift+P");
         assert_eq!(display_shortcut("ctrl-alt-left"), "Ctrl+Alt+Left");
+        // What the WebView shows (the parity report: "Delete" vs "Del"),
+        // while the persisted spelling above stays.
+        assert_eq!(shortcut_label("delete"), "Del");
+        assert_eq!(shortcut_label("shift-delete"), "Shift+Del");
+        assert_eq!(shortcut_label("escape"), "Esc");
+        assert_eq!(shortcut_label("ctrl-alt-left"), "Ctrl+Alt+\u{2190}");
+        assert_eq!(shortcut_label("alt-m down"), "Alt+M \u{2193}");
+        assert_eq!(shortcut_label("ctrl-shift-p"), "Ctrl+Shift+P");
+        assert_eq!(shortcut_label("ctrl--"), "Ctrl+-");
     }
 
     #[test]

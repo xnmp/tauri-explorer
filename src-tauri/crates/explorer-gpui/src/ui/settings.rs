@@ -443,7 +443,51 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = section.label();
-        let body: Vec<AnyElement> = if section == Section::Shortcuts {
+        let body: Vec<AnyElement> = if section == Section::Ai {
+            // `LanguageModelsSettings.svelte`: the heading, its help and the
+            // switch, which stays off and disabled here.
+            let help = "One global text connection for plugin language features. Image connections are configured separately.";
+            vec![
+                div()
+                    .px(tk.px(12.))
+                    .pt(tk.px(4.))
+                    .text_size(tk.px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child("Language models".test_text("Language models"))
+                    .into_any_element(),
+                div()
+                    .px(tk.px(12.))
+                    .pt(tk.px(4.))
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(help.test_text(help))
+                    .into_any_element(),
+                setting_row(
+                    "setting-enable-language-models".into(),
+                    "Enable language models",
+                    "Not available in this build".into(),
+                    true,
+                    tk,
+                )
+                .test_support()
+                .child(
+                    div()
+                        .id("setting-control-enable-language-models")
+                        .test_support()
+                        .w(tk.px(CONTROL_WIDTH))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            toggle("setting-toggle-enable-language-models".into(), false, tk)
+                                .opacity(0.4)
+                                .cursor_default(),
+                        ),
+                )
+                .into_any_element(),
+            ]
+        } else if section == Section::Shortcuts {
             // `.shortcuts-link`
             vec![
                 text_button("settings-open-keybindings", "Open Keyboard Shortcuts", tk)

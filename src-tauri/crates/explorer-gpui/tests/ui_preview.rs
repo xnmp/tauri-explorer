@@ -1422,6 +1422,39 @@ fn fullscreen_fits_and_centres_the_picture_in_its_first_frame(cx: &mut TestAppCo
 /// Leaving fullscreen puts the docked picture back exactly as it was,
 /// fitted to the pane, in the first frame: no zoom, pan or fullscreen
 /// size leaks into the dock.
+/// `.preview-pane.fullscreen { zoom: calc(1 / var(--app-zoom)) }`: the
+/// fullscreen pane cancels the app zoom, so its chrome stays at 100%: the
+/// zoom pill (12px text, 4px 12px padding, 16px up) and the 28px exit
+/// button 12px from the corner. The parity report measured GPUI's pill at
+/// about 1.4x the WebView's at 140%, and its button lower and larger.
+#[gpui_kit::test]
+fn fullscreen_chrome_ignores_the_app_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140));
+    settle(cx, &fx);
+    landscape(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    let exit = bounds(cx, &fx, "preview-fullscreen-exit");
+    assert!(
+        (exit.size.width - px(28.)).abs() < px(0.5) && (exit.size.height - px(28.)).abs() < px(0.5),
+        "28px at any zoom: {exit:?}"
+    );
+    assert!((exit.top() - px(12.)).abs() < px(0.5), "{exit:?}");
+    assert!(
+        (window.width - exit.right() - px(12.)).abs() < px(0.5),
+        "{exit:?}"
+    );
+    let pill = bounds(cx, &fx, "preview-zoom-indicator");
+    assert!(pill.size.height < px(28.), "a 100% pill: {pill:?}");
+    assert!(
+        (window.height - pill.bottom() - px(16.)).abs() < px(0.5),
+        "{pill:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn leaving_fullscreen_restores_the_docked_picture_in_its_first_frame(cx: &mut TestAppContext) {
     let fx = fixture(cx);

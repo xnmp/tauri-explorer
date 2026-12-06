@@ -979,11 +979,12 @@ impl PreviewView {
                     .child(picture),
             )
             .when(fullscreen, |d| {
-                // `.fs-zoom-indicator`: a pill 16px above the bottom edge.
+                // `.fs-zoom-indicator`: a pill 16px above the bottom edge, at
+                // 100% whatever the app zoom (the fullscreen pane cancels it).
                 d.child(
                     div()
                         .absolute()
-                        .bottom(tk.px(16.))
+                        .bottom(px(16.))
                         .left_0()
                         .right_0()
                         .flex()
@@ -991,12 +992,13 @@ impl PreviewView {
                         .child(
                             div()
                                 .id("preview-zoom-indicator")
-                                .px(tk.px(12.))
-                                .py(tk.px(4.))
+                                .test_support()
+                                .px(px(12.))
+                                .py(px(4.))
                                 .rounded_full()
                                 .bg(hsla(0., 0., 0., 0.55))
                                 .text_color(gpui_kit::white())
-                                .text_size(tk.px(12.))
+                                .text_size(px(12.))
                                 .test_text(image_zoom::zoom_label(view.zoom))
                                 .child(image_zoom::zoom_label(view.zoom)),
                         ),
@@ -1260,15 +1262,25 @@ impl PreviewView {
         if self.fullscreen {
             return root
                 .child(
+                    // `.fullscreen-exit`: 28px, 12px from the corner, the
+                    // subtle fill and control stroke. The fullscreen pane
+                    // cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
+                    // so its chrome is in unscaled pixels.
                     div()
                         .id("preview-fullscreen-exit")
                         .test_support()
                         .absolute()
-                        .top(tk.px(12.))
-                        .right(tk.px(12.))
-                        .p(tk.px(6.))
-                        .rounded(px(6.))
+                        .top(px(12.))
+                        .right(px(12.))
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(crate::ui::settings::RADIUS_SM))
+                        .border_1()
+                        .border_color(tk.c(|t| t.control_stroke))
                         .cursor_pointer()
+                        .text_color(tk.c(|t| t.text_secondary))
                         .bg(tk.c(|t| t.hover))
                         .tooltip(|w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new("Exit full screen (Esc)")
@@ -1278,7 +1290,7 @@ impl PreviewView {
                             cx.stop_propagation();
                             this.set_fullscreen(false, w, cx);
                         }))
-                        .child(Icon::new(IconName::X).with_size(tk.px(14.))),
+                        .child(Icon::new(IconName::X).with_size(px(14.))),
                 )
                 .into_any_element();
         }

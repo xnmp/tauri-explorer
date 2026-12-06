@@ -445,6 +445,11 @@ pub enum Control {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
+    /// `LanguageModelsSettings.svelte`, the WebView's first section. Not
+    /// ported (no language models in this shell): its heading and a
+    /// disabled switch keep the dialog's order, so it opens where the
+    /// WebView's does.
+    Ai,
     Appearance,
     NavBar,
     Behavior,
@@ -454,7 +459,8 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
+        Section::Ai,
         Section::Appearance,
         Section::NavBar,
         Section::Behavior,
@@ -465,6 +471,7 @@ impl Section {
 
     pub fn label(self) -> &'static str {
         match self {
+            Section::Ai => "AI",
             Section::Appearance => "Appearance",
             Section::NavBar => "Navigation Bar Buttons",
             Section::Behavior => "Behavior",
@@ -476,6 +483,7 @@ impl Section {
 
     pub fn id(self) -> &'static str {
         match self {
+            Section::Ai => "ai",
             Section::Appearance => "appearance",
             Section::NavBar => "nav-bar",
             Section::Behavior => "behavior",
@@ -599,6 +607,19 @@ pub const ROWS: &[SettingRow] = &[
     row!(EnableGitGraph, Experimental, "Git Commit Graph", "Feature flag: the git graph tab and its palette command", ["experimental", "feature flag", "git graph"], TOGGLE),
 ];
 
+/// `TEXT_SETTINGS_SEARCH_TERMS` (`text-connections.ts`): what finds the AI
+/// section.
+pub const AI_TERMS: &[&str] = &[
+    "AI",
+    "LLM",
+    "Language models",
+    "Codex",
+    "Claude",
+    "DeepSeek",
+    "endpoint",
+    "API key",
+];
+
 /// Search terms of the Keyboard Shortcuts link row (`SETTINGS_ROWS.keyboardShortcuts`).
 pub const SHORTCUTS_TERMS: &[&str] = &[
     "Keyboard Shortcuts",
@@ -659,6 +680,8 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)
+            } else if section == Section::Ai {
+                matches_query(query, AI_TERMS)
             } else {
                 !rows.is_empty()
             };
@@ -670,6 +693,20 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ai_section_comes_first_and_answers_its_search_terms() {
+        let all: Vec<Section> = visible_sections("").into_iter().map(|(s, _)| s).collect();
+        assert_eq!(all.first(), Some(&Section::Ai));
+        let llm: Vec<Section> = visible_sections("language models")
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        assert_eq!(llm.first(), Some(&Section::Ai), "{llm:?}");
+        assert!(!visible_sections("hidden files")
+            .iter()
+            .any(|(s, _)| *s == Section::Ai));
+    }
 
     #[test]
     fn every_key_has_one_row_with_a_unique_id() {

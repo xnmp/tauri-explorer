@@ -230,6 +230,13 @@ pub fn file_menu_entries(
     if single.is_some() {
         out.push(Item(unported("Create Symlink", "menu-symlink")));
     }
+    // `ContextMenu.svelte`'s "AI ›" submenu of plugin language actions.
+    // Plugins and language models are not ported: the row is in place,
+    // disabled, with its submenu arrow.
+    out.extend([
+        Separator,
+        Item(unported("AI", "menu-ai").hint(Some("\u{203a}".into()))),
+    ]);
     menu::tidy(out)
 }
 
@@ -616,9 +623,13 @@ mod tests {
                 "Hide",
                 "-",
                 "Compress to ZIP",
-                "Create Symlink"
+                "Create Symlink",
+                "-",
+                "AI"
             ]
         );
+        assert!(item(&entries, "AI").disabled, "present, not ported");
+        assert_eq!(item(&entries, "AI").hint.as_deref(), Some("\u{203a}"));
         assert!(item(&entries, "Delete").danger);
         assert!(!item(&entries, "Rename").danger);
         assert_eq!(item(&entries, "Cut").hint.as_deref(), Some("Ctrl+X"));
@@ -632,7 +643,7 @@ mod tests {
             !cfg!(target_os = "linux"),
             "offered for one regular file"
         );
-        for unported in ["Hide", "Compress to ZIP", "Create Symlink"] {
+        for unported in ["Hide", "Compress to ZIP", "Create Symlink", "AI"] {
             let it = item(&entries, unported);
             assert!(it.disabled, "{unported} is disabled");
             assert_eq!(it.command, MenuCommand::Unported);
@@ -675,7 +686,9 @@ mod tests {
                 "Delete",
                 "Hide",
                 "-",
-                "Compress to ZIP"
+                "Compress to ZIP",
+                "-",
+                "AI"
             ],
             "no Open, Copy Path, bookmark or symlink for a multiple selection"
         );

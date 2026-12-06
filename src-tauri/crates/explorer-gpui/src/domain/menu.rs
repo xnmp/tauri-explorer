@@ -23,6 +23,8 @@ pub struct MenuItem<C> {
     /// `Some` for a check item.
     pub checked: Option<bool>,
     pub disabled: bool,
+    /// The leading 16px stroke glyph's name (`ui::icons::glyph_svg`).
+    pub icon: Option<&'static str>,
 }
 
 impl<C> MenuItem<C> {
@@ -34,7 +36,13 @@ impl<C> MenuItem<C> {
             danger: false,
             checked: None,
             disabled: false,
+            icon: None,
         }
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn hint(mut self, hint: Option<String>) -> Self {

@@ -167,6 +167,14 @@ fn open_menu(cx: &mut TestAppContext, fx: &Fixture, at_edge: bool) -> Point<Pixe
     at
 }
 
+/// The column menu's row for `label`, in `OptionalColumn::ALL` order.
+fn column_item(label: &str) -> usize {
+    explorer_gpui::domain::details_columns::OptionalColumn::ALL
+        .iter()
+        .position(|c| c.label() == label)
+        .unwrap_or_else(|| panic!("{label} is a column"))
+}
+
 fn list_bounds(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
     let id_ = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
     find(cx, fx, id(format!("pane-{id_}"))).expect("the list")
@@ -207,7 +215,9 @@ fn the_column_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
             menu.origin
         );
         // Items span the menu.
-        let item = find(cx, &fx, "column-menu-Size").unwrap();
+        let item = with_window(cx, &fx, |w, _| {
+            w.within("column-menu").find(column_item("Size")).bounds()
+        });
         assert!(near(
             item.size.width,
             menu.size.width - px(2.) - px(8.) * zoom as f32 / 100.,
@@ -257,7 +267,7 @@ fn the_menu_stays_onscreen_and_toggles_each_column(cx: &mut TestAppContext) {
             open_menu(cx, &fx, true);
         }
         with_window(cx, &fx, |w, cx| {
-            w.click(id(format!("column-menu-{label}")), cx)
+            w.within("column-menu").click(column_item(label), cx)
         });
         settle(cx, &fx);
         assert!(
@@ -268,7 +278,7 @@ fn the_menu_stays_onscreen_and_toggles_each_column(cx: &mut TestAppContext) {
         assert!(!row_texts(cx).contains(&shown[0]), "{label} cells gone");
         open_menu(cx, &fx, true);
         with_window(cx, &fx, |w, cx| {
-            w.click(id(format!("column-menu-{label}")), cx)
+            w.within("column-menu").click(column_item(label), cx)
         });
         settle(cx, &fx);
         assert_eq!(cell_text(cx, label), Some(shown), "{label} restored");
@@ -324,12 +334,12 @@ fn length_resolution_and_date_opened_follow_their_toggles(cx: &mut TestAppContex
             "{label} offered: {offered:?}"
         );
     }
-    with_window(cx, &fx, |w, cx| w.click(id("column-menu-Date opened"), cx));
+    with_window(cx, &fx, |w, cx| w.within("column-menu").click(column_item("Date opened"), cx));
     settle(cx, &fx);
     assert!(header(cx, &fx, "Date opened").is_some());
     assert!(visibility(cx, &fx).opened);
     open_menu(cx, &fx, false);
-    with_window(cx, &fx, |w, cx| w.click(id("column-menu-Resolution"), cx));
+    with_window(cx, &fx, |w, cx| w.within("column-menu").click(column_item("Resolution"), cx));
     settle(cx, &fx);
     assert!(header(cx, &fx, "Resolution").is_none());
     assert!(!visibility(cx, &fx).resolution, "saved in the settings");

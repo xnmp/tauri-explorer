@@ -37,7 +37,7 @@ use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
-use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark};
+use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark, ToggleColumn};
 use crate::ui::theme::Tokens;
 use gpui_kit::base::TestTextExt as _;
 
@@ -260,7 +260,6 @@ pub struct PaneView {
     /// Marquee selection: the drag and the painted entries it hit-tests.
     marquee: marquee::PaneMarquee,
     /// The Details column menu, open at this window point.
-    column_menu: Option<Point<Pixels>>,
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
@@ -361,7 +360,6 @@ impl PaneView {
             git: git::PaneGit::default(),
             press_claimed: false,
             marquee: marquee::PaneMarquee::default(),
-            column_menu: None,
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -1499,6 +1497,17 @@ impl PaneView {
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
         let menu = cx.new(|cx| FileMenu::new(entries, target, from_keyboard, cx));
+        self.show_menu(menu, at, window, cx);
+    }
+
+    /// Shows `menu` at `at` (window coordinates), replacing any open one.
+    fn show_menu(
+        &mut self,
+        menu: Entity<FileMenu>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let sub = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.file_menu = None;
             cx.notify();
@@ -2288,7 +2297,7 @@ impl PaneView {
                     cx.stop_propagation();
                     this.focus.focus(w, cx);
                     cx.emit(PaneEvent::Activated);
-                    this.open_column_menu(e.position, cx);
+                    this.open_column_menu(e.position, w, cx);
                 }),
             )
             .children(self.shown_columns(cx).into_iter().map(|(i, col)| {
@@ -2794,6 +2803,12 @@ impl Render for PaneView {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }))
+            .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {
+                let column = a.0;
+                AppState::update_settings(cx, |s| {
+                    s.column_visibility = s.column_visibility.toggled(column)
+                });
+            }))
             .on_action(cx.listener(|_, a: &ToggleBookmark, _, cx| {
                 let path = a.0.clone();
                 AppState::update_store(cx, |s| {
@@ -2803,7 +2818,6 @@ impl Render for PaneView {
                 });
                 cx.notify();
             }))
-            .children(self.render_column_menu(&tk, cx))
             .children(self.file_menu.as_ref().map(|(menu, at, _)| {
                 deferred(
                     anchored()

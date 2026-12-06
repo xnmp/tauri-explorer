@@ -12,12 +12,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::details_columns::OptionalColumn;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
 use crate::ui::actions::{self, Run};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::pane::PaneView;
+use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::theme::Tokens;
 
 /// Copies the selected entries' paths as text.
@@ -30,12 +32,20 @@ pub struct CopyPath;
 #[action(namespace = explorer, no_json)]
 pub struct ToggleBookmark(pub String);
 
+/// Shows or hides one optional Details column, for every pane.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ToggleColumn(pub OptionalColumn);
+
 /// What a file-menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
     Run(CommandId),
     CopyPath,
     ToggleBookmark(String),
+    ToggleColumn(OptionalColumn),
+    /// A disabled item whose feature is not ported; never runs.
+    Unported,
 }
 
 impl MenuCommand {
@@ -44,6 +54,8 @@ impl MenuCommand {
             MenuCommand::Run(id) => Box::new(Run(*id)),
             MenuCommand::CopyPath => Box::new(CopyPath),
             MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
+            MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
+            MenuCommand::Unported => Box::new(NoAction),
         }
     }
 }
@@ -78,73 +90,153 @@ impl MenuModel {
     }
 }
 
-/// The menu for the current selection. `hint` gives a command's live
-/// shortcut in WebView spelling.
+/// `ARCHIVE_EXTENSIONS` (`ContextMenu.svelte`): files offered Extract.
+const ARCHIVE_EXTENSIONS: [&str; 4] = ["zip", "jar", "war", "ear"];
+
+fn is_archive(path: &str) -> bool {
+    let ext = crate::domain::file_types::extension(crate::domain::paths::basename(path));
+    ARCHIVE_EXTENSIONS.contains(&ext.as_str())
+}
+
+fn is_image(path: &str) -> bool {
+    crate::domain::file_types::is_image_name(crate::domain::paths::basename(path))
+}
+
+/// Items whose feature this shell has not ported yet. The WebView offers
+/// them, so the menu shows them in place, disabled, rather than reflowing
+/// around their absence (`docs/gpui-parity-ledger.md` lists them).
+fn unported(label: &str, icon: &'static str) -> MenuItem<MenuCommand> {
+    MenuItem::new(label, MenuCommand::Unported)
+        .icon(icon)
+        .disabled(true)
+}
+
+/// The menu for the current selection, in `ContextMenu.svelte`'s order.
+/// `hint` gives a command's live shortcut in WebView spelling.
 pub fn file_menu_entries(
     model: &MenuModel,
     hint: impl Fn(CommandId) -> Option<String>,
 ) -> Vec<MenuEntry<MenuCommand>> {
     use MenuEntry::{Item, Label, Separator};
-    let cmd =
-        |label: &str, id: CommandId| MenuItem::new(label, MenuCommand::Run(id)).hint(hint(id));
-    let entries = match model.selected.as_slice() {
-        [] => vec![
-            Item(cmd("Paste", CommandId::Paste).disabled(!model.can_paste)),
+    let cmd = |label: &str, id: CommandId, icon: &'static str| {
+        MenuItem::new(label, MenuCommand::Run(id))
+            .hint(hint(id))
+            .icon(icon)
+    };
+    let selected = model.selected.as_slice();
+    if selected.is_empty() {
+        return menu::tidy(vec![
+            Item(cmd("Paste", CommandId::Paste, "menu-paste").disabled(!model.can_paste)),
             Separator,
-            Item(cmd("New folder", CommandId::NewFolder)),
-            Item(cmd("New file", CommandId::NewFile)),
+            Item(cmd("New folder", CommandId::NewFolder, "menu-new-folder")),
+            Item(cmd("New file", CommandId::NewFile, "menu-new-file")),
+            Item(unported("Open in Terminal", "menu-terminal")),
             Separator,
             Label("View".into()),
-            Item(cmd("Details", CommandId::ViewDetails).checked(model.view == ViewMode::Details)),
-            Item(cmd("List", CommandId::ViewList).checked(model.view == ViewMode::List)),
-            Item(cmd("Tiles", CommandId::ViewTiles).checked(model.view == ViewMode::Tiles)),
-            Separator,
-            Item(cmd("Show hidden files", CommandId::ToggleHidden).checked(model.show_hidden)),
-        ],
-        [(path, is_dir)] => {
-            let mut out = Vec::new();
-            if !*is_dir {
-                out.extend([Item(cmd("Open", CommandId::OpenSelected)), Separator]);
-            }
-            out.extend([
-                Item(cmd("Cut", CommandId::Cut)),
-                Item(cmd("Copy", CommandId::Copy)),
-                Item(MenuItem::new("Copy Path", MenuCommand::CopyPath)),
-                Separator,
-                Item(cmd("Rename", CommandId::Rename)),
-                Item(cmd("Delete", CommandId::Delete).danger()),
-            ]);
-            if *is_dir {
-                let label = if model.bookmarked {
-                    "Remove Bookmark"
-                } else {
-                    "Add to Bookmarks"
-                };
-                out.extend([
-                    Separator,
-                    Item(MenuItem::new(
-                        label,
-                        MenuCommand::ToggleBookmark(path.clone()),
-                    )),
-                ]);
-            }
-            out
-        }
-        _ => vec![
-            Item(cmd("Cut", CommandId::Cut)),
-            Item(cmd("Copy", CommandId::Copy)),
-            Separator,
-            Item(cmd("Rename", CommandId::Rename)),
-            Item(cmd("Delete", CommandId::Delete).danger()),
-        ],
+            Item(
+                cmd("Details", CommandId::ViewDetails, "menu-details")
+                    .checked(model.view == ViewMode::Details),
+            ),
+            Item(
+                cmd("List", CommandId::ViewList, "menu-list")
+                    .checked(model.view == ViewMode::List),
+            ),
+            Item(
+                cmd("Tiles", CommandId::ViewTiles, "menu-tiles")
+                    .checked(model.view == ViewMode::Tiles),
+            ),
+            Item(
+                cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
+                    .checked(model.show_hidden),
+            ),
+        ]);
+    }
+    let single = match selected {
+        [one] => Some(one),
+        _ => None,
     };
-    menu::tidy(entries)
+    let file = single.filter(|(_, is_dir)| !is_dir).map(|(p, _)| p.as_str());
+    let folder = single.filter(|(_, is_dir)| *is_dir).map(|(p, _)| p.as_str());
+    let mut out = Vec::new();
+    if file.is_some() {
+        out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
+    }
+    out.push(Item(unported("Open with\u{2026}", "menu-open-with")));
+    if let Some(path) = file {
+        if is_image(path) {
+            out.push(Item(unported("Set as Desktop Background", "menu-wallpaper")));
+        }
+        out.push(Separator);
+    }
+    out.push(Item(cmd("Cut", CommandId::Cut, "menu-cut")));
+    out.push(Item(cmd("Copy", CommandId::Copy, "menu-copy")));
+    if single.is_some() {
+        out.push(Item(
+            MenuItem::new("Copy Path", MenuCommand::CopyPath).icon("menu-copy-path"),
+        ));
+    }
+    out.extend([
+        Separator,
+        Item(cmd("Rename", CommandId::Rename, "menu-rename")),
+        Item(cmd("Delete", CommandId::Delete, "menu-delete").danger()),
+        // Manual hiding (`manualHiddenStore`) is not ported, so nothing is
+        // ever manually hidden and the WebView would offer Hide.
+        Item(unported("Hide", "menu-hide")),
+    ]);
+    if let Some(path) = folder {
+        let (label, icon) = if model.bookmarked {
+            ("Remove Bookmark", "menu-bookmark-remove")
+        } else {
+            ("Add to Bookmarks", "menu-bookmark")
+        };
+        out.extend([
+            Separator,
+            Item(MenuItem::new(label, MenuCommand::ToggleBookmark(path.to_string())).icon(icon)),
+        ]);
+    }
+    if file.is_some_and(is_archive) {
+        out.extend([
+            Separator,
+            Item(unported("Extract Here", "menu-extract")),
+            Item(unported("Extract to Folder", "menu-extract")),
+        ]);
+    }
+    out.extend([Separator, Item(unported("Compress to ZIP", "menu-compress"))]);
+    if single.is_some() {
+        out.push(Item(unported("Create Symlink", "menu-symlink")));
+    }
+    menu::tidy(out)
+}
+
+/// The Details header's column chooser (`DetailsView.svelte`
+/// `.column-menu`): one check item per optional column.
+pub fn column_menu_entries(
+    visibility: &crate::domain::details_columns::ColumnVisibility,
+) -> Vec<MenuEntry<MenuCommand>> {
+    OptionalColumn::ALL
+        .into_iter()
+        .map(|column| {
+            MenuEntry::Item(
+                MenuItem::new(column.label(), MenuCommand::ToggleColumn(column))
+                    .checked(visibility.shows(column)),
+            )
+        })
+        .collect()
+}
+
+/// How a [`FileMenu`] draws: the file list's menu (`ContextMenu.svelte`,
+/// spec § 10) or the Details header's column chooser (`.column-menu`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuStyle {
+    Context,
+    Columns,
 }
 
 /// An open file-list menu. It emits [`DismissEvent`] when it closes, and
 /// runs its commands on `target` (the list's focus), as the rows would.
 pub struct FileMenu {
     entries: Vec<MenuEntry<MenuCommand>>,
+    style: MenuStyle,
     selected: Option<usize>,
     focus: FocusHandle,
     target: FocusHandle,
@@ -168,12 +260,23 @@ impl FileMenu {
         from_keyboard: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::styled(entries, MenuStyle::Context, target, from_keyboard, cx)
+    }
+
+    pub fn styled(
+        entries: Vec<MenuEntry<MenuCommand>>,
+        style: MenuStyle,
+        target: FocusHandle,
+        from_keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The keyboard lands on the first row; a pointer leaves none lit.
         let selected = from_keyboard
             .then(|| menu::step(&entries, None, 1))
             .flatten();
         Self {
             entries,
+            style,
             selected,
             focus: cx.focus_handle(),
             target,
@@ -203,9 +306,55 @@ impl FileMenu {
     }
 }
 
+/// The geometry a [`MenuStyle`] draws with (CSS pixels).
+struct Metrics {
+    min_width: f32,
+    padding: f32,
+    radius: f32,
+    item_px: f32,
+    item_py: f32,
+    gap: f32,
+    text: f32,
+    line_height: f32,
+    separator_mx: f32,
+}
+
+impl MenuStyle {
+    fn metrics(self) -> Metrics {
+        match self {
+            // `.context-menu` / `.menu-item`.
+            MenuStyle::Context => Metrics {
+                min_width: 220.,
+                padding: 6.,
+                radius: 16.,
+                item_px: 14.,
+                item_py: 9.,
+                gap: 12.,
+                text: 13.,
+                line_height: 1.5,
+                separator_mx: 8.,
+            },
+            // `.column-menu` / `.column-menu-item`: body text.
+            MenuStyle::Columns => Metrics {
+                min_width: 160.,
+                padding: 4.,
+                radius: 12.,
+                item_px: 10.,
+                item_py: 6.,
+                gap: 8.,
+                text: 14.,
+                line_height: 1.2,
+                separator_mx: 6.,
+            },
+        }
+    }
+}
+
 impl Render for FileMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        let m = self.style.metrics();
+        let columns = self.style == MenuStyle::Columns;
         let surface = tk.c(|t| t.acrylic.over(t.background));
         let hover = tk.c(|t| t.hover.over(t.acrylic.over(t.background)));
         let lit = tk.c(|t| t.pressed.over(t.acrylic.over(t.background)));
@@ -216,8 +365,9 @@ impl Render for FileMenu {
             spread_radius: px(0.),
             inset: false,
         };
+        let icon_px = f32::from(tk.px(16.));
         div()
-            .id("popup-menu")
+            .id(if columns { "column-menu" } else { "popup-menu" })
             .test_support()
             .key_context(MENU_CONTEXT)
             .track_focus(&self.focus)
@@ -233,17 +383,17 @@ impl Render for FileMenu {
             .occlude()
             .flex()
             .flex_col()
-            .min_w(tk.px(220.))
+            .min_w(tk.px(m.min_width))
             .max_w(tk.px(360.))
-            .p(tk.px(6.))
-            .rounded(tk.px(16.))
+            .p(tk.px(m.padding))
+            .rounded(tk.px(m.radius))
             .bg(surface)
             .border_1()
             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
             .shadow(vec![flyout])
             .font_family(crate::ui::theme::UI_FONT)
-            .text_size(tk.px(13.))
-            .line_height(relative(1.5))
+            .text_size(tk.px(m.text))
+            .line_height(relative(m.line_height))
             .text_color(tk.c(|t| t.text_primary))
             .children(self.entries.iter().enumerate().map(|(ix, entry)| {
                 match entry {
@@ -251,7 +401,7 @@ impl Render for FileMenu {
                         .id(ix)
                         .h(px(1.))
                         .my(tk.px(4.))
-                        .mx(tk.px(8.))
+                        .mx(tk.px(m.separator_mx))
                         .bg(tk.c(|t| t.divider))
                         .into_any_element(),
                     MenuEntry::Label(label) => {
@@ -269,24 +419,22 @@ impl Render for FileMenu {
                     }
                     MenuEntry::Item(item) => {
                         let selected = self.selected == Some(ix);
-                        let text = if item.disabled {
-                            tk.c(|t| t.text_tertiary)
-                        } else if item.danger {
-                            tk.c(|t| t.critical)
-                        } else {
-                            tk.c(|t| t.text_primary)
-                        };
+                        let checked = item.checked == Some(true);
+                        let (text, glyph_color) = item_colors(item, &tk.t);
+                        let label = item.label.clone();
                         div()
                             .id(ix)
                             .test_support()
                             .flex()
                             .items_center()
-                            .gap(tk.px(12.))
-                            .px(tk.px(14.))
-                            .py(tk.px(9.))
+                            .gap(tk.px(m.gap))
+                            .px(tk.px(m.item_px))
+                            .py(tk.px(m.item_py))
                             .rounded(tk.px(8.))
-                            .text_color(text)
-                            .when(selected, |d| d.bg(lit))
+                            .text_color(tk.c(|_| text))
+                            // `.menu-item.selected`: a checked View choice
+                            // rests on the pressed fill.
+                            .when(selected || (checked && !columns), |d| d.bg(lit))
                             .when(!item.disabled, |d| {
                                 d.cursor_pointer()
                                     .hover(move |s| s.bg(hover))
@@ -300,12 +448,37 @@ impl Render for FileMenu {
                                         cx.listener(move |this, _, w, cx| this.run(ix, w, cx)),
                                     )
                             })
+                            // `.column-menu-check`: a 16px accent column
+                            // before the label.
+                            .when(columns, |d| {
+                                d.child(
+                                    div()
+                                        .id(("menu-check", ix))
+                                        .test_support()
+                                        .w(tk.px(16.))
+                                        .flex_none()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(tk.px(12.))
+                                        .text_color(tk.c(|t| t.accent))
+                                        .when(checked, |d| d.child("\u{2713}".test_text("\u{2713}"))),
+                                )
+                            })
+                            .when_some(item.icon.filter(|_| !columns), |d, name| {
+                                d.child(
+                                    div()
+                                        .id(("menu-icon", ix))
+                                        .test_support()
+                                        .flex_none()
+                                        .child(artwork_image(glyph(name, glyph_color), icon_px)),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .whitespace_nowrap()
-                                    .child(item.label.clone().test_text(item.label.clone())),
+                                    .child(label.clone().test_text(label)),
                             )
                             .when_some(item.hint.clone(), |d, hint| {
                                 d.child(
@@ -315,16 +488,33 @@ impl Render for FileMenu {
                                         .child(hint.clone().test_text(hint)),
                                 )
                             })
-                            .when(item.checked == Some(true), |d| {
-                                d.child(artwork_image(
-                                    glyph("check", tk.t.accent),
-                                    f32::from(tk.px(12.)),
-                                ))
+                            .when(checked && !columns, |d| {
+                                d.child(
+                                    div().id(("menu-check", ix)).test_support().child(
+                                        artwork_image(
+                                            glyph("check", tk.t.accent),
+                                            f32::from(tk.px(12.)),
+                                        ),
+                                    ),
+                                )
                             })
                             .into_any_element()
                     }
                 }
             }))
+    }
+}
+
+/// An item's text and glyph colours (`.menu-item`, `.menu-item svg`,
+/// `.menu-item.danger`): glyphs sit in `--text-secondary` beside primary
+/// text, Delete is critical throughout, and a disabled row is tertiary.
+pub fn item_colors<C>(item: &MenuItem<C>, t: &ThemeTokens) -> (Rgba, Rgba) {
+    if item.disabled {
+        (t.text_tertiary, t.text_tertiary)
+    } else if item.danger {
+        (t.critical, t.critical)
+    } else {
+        (t.text_primary, t.text_secondary)
     }
 }
 
@@ -362,8 +552,21 @@ mod tests {
             .collect()
     }
 
+    fn item(entries: &[MenuEntry<MenuCommand>], label: &str) -> MenuItem<MenuCommand> {
+        match entries
+            .iter()
+            .find(|e| matches!(e, MenuEntry::Item(i) if i.label == label))
+        {
+            Some(MenuEntry::Item(i)) => i.clone(),
+            _ => panic!("{label} in {:?}", labels(entries)),
+        }
+    }
+
+    /// `ContextMenu.svelte`'s order for one file: Open, Open with…, then
+    /// the clipboard, Rename / Delete / Hide, and Compress / Create
+    /// Symlink. Unported features are present but disabled.
     #[test]
-    fn a_file_offers_open_then_clipboard_then_rename_and_a_danger_delete() {
+    fn a_file_offers_the_webview_items_in_order_with_unported_ones_disabled() {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), |id| {
             (id == CommandId::Cut).then(|| "Ctrl+X".to_string())
         });
@@ -371,36 +574,83 @@ mod tests {
             labels(&entries),
             [
                 "Open",
+                "Open with\u{2026}",
                 "-",
                 "Cut",
                 "Copy",
                 "Copy Path",
                 "-",
                 "Rename",
-                "Delete"
+                "Delete",
+                "Hide",
+                "-",
+                "Compress to ZIP",
+                "Create Symlink"
             ]
         );
-        let item = |label: &str| match entries
-            .iter()
-            .find(|e| matches!(e, MenuEntry::Item(i) if i.label == label))
-        {
-            Some(MenuEntry::Item(i)) => i.clone(),
-            _ => panic!("{label}"),
-        };
-        assert!(item("Delete").danger);
-        assert!(!item("Rename").danger);
-        assert_eq!(item("Cut").hint.as_deref(), Some("Ctrl+X"));
-        assert_eq!(item("Copy Path").hint, None);
+        assert!(item(&entries, "Delete").danger);
+        assert!(!item(&entries, "Rename").danger);
+        assert_eq!(item(&entries, "Cut").hint.as_deref(), Some("Ctrl+X"));
+        assert_eq!(item(&entries, "Copy Path").hint, None);
+        for unported in ["Open with\u{2026}", "Hide", "Compress to ZIP", "Create Symlink"] {
+            let it = item(&entries, unported);
+            assert!(it.disabled, "{unported} is disabled");
+            assert_eq!(it.command, MenuCommand::Unported);
+        }
+        for ported in ["Open", "Cut", "Copy", "Copy Path", "Rename", "Delete"] {
+            assert!(!item(&entries, ported).disabled, "{ported} is live");
+        }
+        // Every item carries its 16px glyph.
+        for e in &entries {
+            if let MenuEntry::Item(i) = e {
+                let name = i.icon.unwrap_or_else(|| panic!("{} has an icon", i.label));
+                assert!(
+                    crate::ui::icons::glyph_svg(name).is_some(),
+                    "{name} is drawable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn images_archives_and_multiple_selections_follow_the_webview_predicates() {
+        let image = file_menu_entries(&model(&[("/a/p.PNG", false)]), |_| None);
+        assert!(item(&image, "Set as Desktop Background").disabled);
+        let zip = file_menu_entries(&model(&[("/a/b.zip", false)]), |_| None);
+        assert!(item(&zip, "Extract Here").disabled);
+        assert!(item(&zip, "Extract to Folder").disabled);
+        assert!(
+            !labels(&image).contains(&"Extract Here".to_string()),
+            "only archives extract"
+        );
+        let many = file_menu_entries(&model(&[("/a/x", false), ("/a/y", true)]), |_| None);
+        assert_eq!(
+            labels(&many),
+            [
+                "Open with\u{2026}",
+                "Cut",
+                "Copy",
+                "-",
+                "Rename",
+                "Delete",
+                "Hide",
+                "-",
+                "Compress to ZIP"
+            ],
+            "no Open, Copy Path, bookmark or symlink for a multiple selection"
+        );
     }
 
     #[test]
     fn a_folder_offers_its_bookmark_toggle_and_the_background_offers_views() {
         let folder = file_menu_entries(&model(&[("/a/d", true)]), |_| None);
-        assert_eq!(labels(&folder).first().map(String::as_str), Some("Cut"));
-        assert!(folder.contains(&MenuEntry::Item(MenuItem::new(
-            "Add to Bookmarks",
-            MenuCommand::ToggleBookmark("/a/d".into())
-        ))));
+        assert_eq!(
+            labels(&folder).first().map(String::as_str),
+            Some("Open with\u{2026}")
+        );
+        let bookmark = item(&folder, "Add to Bookmarks");
+        assert_eq!(bookmark.command, MenuCommand::ToggleBookmark("/a/d".into()));
+        assert_eq!(bookmark.icon, Some("menu-bookmark"));
         let background = file_menu_entries(&model(&[]), |_| None);
         assert_eq!(
             labels(&background),
@@ -409,12 +659,12 @@ mod tests {
                 "-",
                 "New folder",
                 "New file",
+                "Open in Terminal",
                 "-",
                 "[View]",
                 "Details",
                 "List",
                 "Tiles",
-                "-",
                 "Show hidden files"
             ]
         );
@@ -422,6 +672,34 @@ mod tests {
             matches!(&background[0], MenuEntry::Item(i) if i.disabled),
             "nothing to paste"
         );
-        assert!(matches!(&background[6], MenuEntry::Item(i) if i.checked == Some(true)));
+        assert!(item(&background, "Open in Terminal").disabled);
+        assert_eq!(item(&background, "Details").checked, Some(true));
+        assert_eq!(item(&background, "Show hidden files").checked, Some(false));
+    }
+
+    #[test]
+    fn the_column_menu_checks_the_shown_columns() {
+        use crate::domain::details_columns::{ColumnVisibility, OptionalColumn};
+        let visibility = ColumnVisibility::default();
+        let entries = super::column_menu_entries(&visibility);
+        assert_eq!(entries.len(), OptionalColumn::ALL.len());
+        for (e, column) in entries.iter().zip(OptionalColumn::ALL) {
+            let MenuEntry::Item(i) = e else { panic!() };
+            assert_eq!(i.command, MenuCommand::ToggleColumn(column));
+            assert_eq!(i.checked, Some(visibility.shows(column)));
+        }
+    }
+
+    #[test]
+    fn glyphs_are_secondary_and_danger_and_disabled_rows_recolour_in_both_themes() {
+        use crate::domain::theme::{DARK, LIGHT};
+        for t in [LIGHT, DARK] {
+            let live = MenuItem::new("Cut", 0u8);
+            assert_eq!(super::item_colors(&live, &t), (t.text_primary, t.text_secondary));
+            let danger = MenuItem::new("Delete", 0u8).danger();
+            assert_eq!(super::item_colors(&danger, &t), (t.critical, t.critical));
+            let off = MenuItem::new("Hide", 0u8).disabled(true);
+            assert_eq!(super::item_colors(&off, &t), (t.text_tertiary, t.text_tertiary));
+        }
     }
 }

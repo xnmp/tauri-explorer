@@ -809,8 +809,8 @@ fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
         ["notes.txt"],
         "right-click selects the row"
     );
-    // Open, ─, Cut, Copy, Copy Path
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(4usize, cx));
+    // Open, Open with…, ─, Cut, Copy, Copy Path
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(5usize, cx));
     settle(cx, &fx);
     let text = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(
@@ -876,12 +876,25 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
         near(menu.left(), row.center().x, 1.0) && near(menu.top(), row.center().y, 1.0),
         "a pointer menu opens at the pointer: {menu:?}, row {row:?}"
     );
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
+    // ─, Compress to ZIP, Create Symlink.
+    let rows = [0usize, 1, 3, 4, 5, 7, 8, 9, 11, 12];
     let items: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
-        [0usize, 2, 3, 4, 6, 7]
-            .into_iter()
+        rows.into_iter()
             .map(|i| w.within("popup-menu").find(i).bounds())
             .collect()
     });
+    // Every row leads with its 16px glyph, in one column, 14px in.
+    let icons: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        rows.into_iter()
+            .map(|i| w.within("popup-menu").find(("menu-icon", i)).bounds())
+            .collect()
+    });
+    for (icon, item) in icons.iter().zip(&items) {
+        assert_eq!(icon.size, size(px(16.), px(16.)), "{icon:?}");
+        assert!(near(icon.left(), item.left() + px(14.), 0.5), "{icon:?} in {item:?}");
+        assert!(near(icon.center().y, item.center().y, 0.5), "centred: {icon:?}");
+    }
     for item in &items {
         assert!(
             near(item.size.height, px(37.5), 1.0),
@@ -894,6 +907,9 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
         );
     }
     let texts = texts_in(cx, &fx, "popup-menu");
+    for label in ["Open with\u{2026}", "Hide", "Compress to ZIP", "Create Symlink"] {
+        assert!(texts.iter().any(|t| t == label), "{label} shown: {texts:?}");
+    }
     for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Delete")] {
         let at = texts.iter().position(|t| t == label).expect(label);
         assert_eq!(
@@ -902,6 +918,25 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
             "{texts:?}"
         );
     }
+}
+
+/// Items whose feature is not ported are shown disabled: a click runs
+/// nothing and leaves the menu open.
+#[gpui_kit::test]
+fn an_unported_menu_item_is_inert(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    // Hide.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(9usize, cx));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
+        "the menu stays open"
+    );
+    assert!(fx.root.join("notes.txt").exists());
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
 }
 
 // ── Workspace: tabs, panes, overlays ──────────────────────────────────────

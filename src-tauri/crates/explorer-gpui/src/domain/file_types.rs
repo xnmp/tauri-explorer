@@ -345,6 +345,15 @@ pub fn icon_color(name: &str, is_dir: bool) -> Option<&'static str> {
     }))
 }
 
+/// `THUMBNAIL_EXTENSIONS` (`file-types.ts`): raster images the thumbnail
+/// backend decodes (`isImageFile`).
+const THUMBNAIL_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "icns", "avif"];
+
+/// `isImageFile` for a file name.
+pub fn is_image_name(name: &str) -> bool {
+    THUMBNAIL_EXTENSIONS.contains(&extension(name).as_str())
+}
+
 pub fn icon_category(name: &str, is_dir: bool) -> IconCategory {
     if is_dir {
         return IconCategory::Default;

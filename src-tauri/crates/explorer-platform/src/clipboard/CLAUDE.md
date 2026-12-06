@@ -18,7 +18,8 @@ failure guard); `.queued` and `.started` sidecars acknowledge native progress.
 
 Clipboard routing and availability share `report.rs` (built on
 `content::read_report_image`; moved from the app, #2070); test mixed
-image/file clipboard owners. Report attachments read copied files through it (ordered file snapshot, one copied video file, image-data
-fallback): see `website/api/CLAUDE.md`. The real-clipboard Cut ownership test
+image/file clipboard owners. Report attachments read copied files through it
+(ordered file snapshot, one copied video file, image-data fallback): see
+`website/api/CLAUDE.md`. The real-clipboard Cut ownership test
 (`native_clipboard_ownership`, `rust-platforms.yml`) runs with
 `-p explorer-platform`. Native Windows clipboard probes: `e2e-tauri/CLAUDE.md`.

@@ -533,3 +533,94 @@ fn cancelling_a_job_stops_the_copy(cx: &mut TestAppContext) {
         "old"
     );
 }
+
+/// Native `file-recovery.spec.ts` ("conflict Cancel leaves the copied
+/// prefix undoable and never starts the suffix"): a three-item paste whose
+/// second item conflicts is cancelled at the prompt; the first copy stays,
+/// the third never starts, and one Undo removes the copied prefix.
+#[gpui_kit::test]
+fn cancelling_at_a_conflict_keeps_the_prefix_undoable(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("notes.txt"), "old").unwrap();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sources = vec![
+        fx.root.join("a.md"),
+        fx.root.join("notes.txt"),
+        fx.root.join("zeta.md"),
+    ];
+    let dest = alpha.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(
+                sources,
+                dest,
+                explorer_gpui::model::mutations::TransferMode::Copy,
+                w,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(shown(cx, &fx, "conflict-cancel"));
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-cancel", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(alpha.join("a.md").is_file(), "the prefix was copied");
+    assert_eq!(fs::read_to_string(alpha.join("notes.txt")).unwrap(), "old");
+    assert!(!alpha.join("zeta.md").exists(), "the suffix never started");
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        !alpha.join("a.md").exists(),
+        "undo removed the copied prefix"
+    );
+    assert!(fx.root.join("a.md").is_file(), "the source stays");
+    assert_eq!(fs::read_to_string(alpha.join("notes.txt")).unwrap(), "old");
+}
+
+/// `cross-device-move-history.spec.ts`: a move to another filesystem
+/// (`/dev/shm` when it is one) is undone through history: the file is back
+/// with its bytes and gone from the other volume.
+#[gpui_kit::test]
+fn a_move_across_filesystems_is_undone(cx: &mut TestAppContext) {
+    use std::os::unix::fs::MetadataExt as _;
+    let fx = fixture(cx);
+    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+        eprintln!("skipped: no /dev/shm");
+        return;
+    };
+    let other_root = fs::canonicalize(other.path()).unwrap();
+    if fs::metadata(&other_root).unwrap().dev() == fs::metadata(&fx.root).unwrap().dev() {
+        eprintln!("skipped: /dev/shm is on the same filesystem");
+        return;
+    }
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let source = fx.root.join("notes.txt");
+    let dest = other_root.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(
+                vec![source.clone()],
+                dest,
+                explorer_gpui::model::mutations::TransferMode::Move,
+                w,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(other_root.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(!source.exists(), "moved off this volume");
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "notes",
+        "undo moved it back"
+    );
+    assert!(!other_root.join("notes.txt").exists());
+}

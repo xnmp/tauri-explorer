@@ -404,7 +404,7 @@ impl PaneView {
         }
         let columns = self.tile_columns();
         let rows = self.state.len().div_ceil(columns);
-        uniform_list(
+        let list = uniform_list(
             "tile-rows",
             rows,
             cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
@@ -430,8 +430,8 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pt(tk.px(GRID_TOP))
-        .into_any_element()
+        .pt(tk.px(GRID_TOP));
+        crate::ui::scrollbar::with_vertical(list, "tiles-vbar", &self.rows_scroll, tk)
     }
 
     fn render_tile_panels(
@@ -510,7 +510,7 @@ impl PaneView {
                 children.extend(self.tile_panel(model, &b.path, GRID_TOP + g0, now, tk, cx));
             }
         }
-        div()
+        let panels = div()
             .id("tile-panels")
             .test_support()
             .size_full()
@@ -522,8 +522,8 @@ impl PaneView {
                     .w_full()
                     .h(tk.px(total + 2.0 * GRID_TOP))
                     .children(children),
-            )
-            .into_any_element()
+            );
+        crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &self.peek.tiles_scroll, tk)
     }
 
     /// An open folder's panel: its grid of tiles scrolling inside the box,

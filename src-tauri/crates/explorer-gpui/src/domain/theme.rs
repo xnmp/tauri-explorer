@@ -174,6 +174,31 @@ impl ThemeTokens {
     }
 }
 
+/// The thin pill scrollbar (`+page.svelte`'s `::-webkit-scrollbar*`, spec
+/// § 12): an 8px gutter whose thumb is a pill inside a transparent border.
+/// At rest the border is 3px (a 2px thumb) in `--text-tertiary` at 55%; on
+/// the thumb, 1px (6px) in the accent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollbarSpec {
+    pub gutter: f32,
+    pub rest_width: f32,
+    pub rest_color: Rgba,
+    pub hover_width: f32,
+    pub hover_color: Rgba,
+}
+
+impl ThemeTokens {
+    pub fn scrollbar(&self) -> ScrollbarSpec {
+        ScrollbarSpec {
+            gutter: 8.0,
+            rest_width: 8.0 - 2.0 * 3.0,
+            rest_color: self.text_tertiary.mix_transparent(55.0),
+            hover_width: 8.0 - 2.0 * 1.0,
+            hover_color: self.accent,
+        }
+    }
+}
+
 pub const LIGHT: ThemeTokens = ThemeTokens {
     name: "light",
     dark: false,
@@ -288,6 +313,19 @@ pub fn tokens(dark: bool) -> ThemeTokens {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_scrollbar_is_a_thin_pill_in_both_themes() {
+        for t in [LIGHT, DARK] {
+            let bar = t.scrollbar();
+            assert_eq!(bar.gutter, 8.0, "{}", t.name);
+            assert_eq!(bar.rest_width, 2.0, "a 3px transparent border each side");
+            assert_eq!(bar.hover_width, 6.0, "1px border on the hovered thumb");
+            assert_eq!(bar.rest_color, t.text_tertiary.mix_transparent(55.0));
+            assert_eq!(bar.hover_color, t.accent);
+            assert!(bar.rest_color.3 > 0 && bar.rest_color.3 < 255);
+        }
+    }
+
     use super::*;
 
     #[test]

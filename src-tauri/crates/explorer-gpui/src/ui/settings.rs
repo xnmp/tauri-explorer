@@ -164,6 +164,7 @@ pub(crate) fn search_field(input: &Entity<InputState>, width: Option<f32>, tk: &
 
 pub struct SettingsView {
     focus: FocusHandle,
+    scroll: ScrollHandle,
     search: Entity<InputState>,
     query: String,
     _sub: Subscription,
@@ -193,6 +194,7 @@ impl SettingsView {
         });
         Self {
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             search,
             query: String::new(),
             _sub: sub,
@@ -609,11 +611,19 @@ impl Render for SettingsView {
                 // `.dialog-content`
                 .child(
                     div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                    div()
                         .id("settings-body")
                         .test_support()
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .flex()
                         .flex_col()
                         .p(tk.px(20.))
@@ -626,6 +636,12 @@ impl Render for SettingsView {
                                     .child("No settings match".test_text("No settings match")),
                             )
                         }),
+                        )
+                        .child(crate::ui::scrollbar::vertical(
+                            "settings-vbar",
+                            &self.scroll,
+                            &tk,
+                        )),
                 ),
         )
     }

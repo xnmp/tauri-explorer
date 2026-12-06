@@ -20,6 +20,7 @@ const MODAL_MAX_WIDTH: f32 = 480.;
 
 pub struct CheatsheetView {
     focus: FocusHandle,
+    scroll: ScrollHandle,
     groups: Vec<CheatGroup>,
 }
 
@@ -38,7 +39,11 @@ impl CheatsheetView {
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { focus, groups }
+        Self {
+            focus,
+            scroll: ScrollHandle::new(),
+            groups,
+        }
     }
 
     pub fn groups(&self) -> &[CheatGroup] {
@@ -154,10 +159,18 @@ impl Render for CheatsheetView {
                 .on_key_down(cx.listener(Self::key))
                 .child(
                     div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                    div()
                         .id("cheatsheet-body")
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .px(tk.px(24.))
                         .py(tk.px(20.))
                         .child(
@@ -214,6 +227,12 @@ impl Render for CheatsheetView {
                                         )
                                 })),
                         ),
+                        )
+                        .child(crate::ui::scrollbar::vertical(
+                            "cheatsheet-vbar",
+                            &self.scroll,
+                            &tk,
+                        )),
                 ),
         )
     }

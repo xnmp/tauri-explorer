@@ -138,7 +138,7 @@ impl PaneView {
             Some(model) => self.render_list_cards(&model, tk, cx),
             None => self.render_list_plain(tk, cx),
         };
-        div()
+        let flow = div()
             .id("list-flow")
             .test_support()
             .size_full()
@@ -193,8 +193,8 @@ impl PaneView {
                     .h_full()
                     .w(tk.px(2.0 * PADDING_X + width))
                     .children(children),
-            )
-            .into_any_element()
+            );
+        crate::ui::scrollbar::with_horizontal(flow, "list-hbar", &self.flow_scroll, tk)
     }
 
     fn end_grip(&mut self, cx: &mut Context<Self>) {
@@ -245,7 +245,7 @@ impl PaneView {
         let columns = self.classic_list_columns(cx);
         self.peek.classic_columns = Some(columns);
         let rows = self.state.len().div_ceil(columns);
-        uniform_list(
+        let list = uniform_list(
             "list-rows",
             rows,
             cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
@@ -280,8 +280,8 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pt(tk.px(PADDING_Y))
-        .into_any_element()
+        .pt(tk.px(PADDING_Y));
+        crate::ui::scrollbar::with_vertical(list, "list-vbar", &self.rows_scroll, tk)
     }
 
     /// Peek on, nothing open: one slot per entry, column-major.

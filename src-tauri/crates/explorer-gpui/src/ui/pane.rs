@@ -231,6 +231,9 @@ pub struct PaneView {
     pub state: PaneState,
     focus: FocusHandle,
     rows_scroll: UniformListScrollHandle,
+    /// The Details header's measured height: the rows' scrollbar starts
+    /// below it.
+    details_header_h: Rc<Cell<Pixels>>,
     flow_scroll: ScrollHandle,
     viewport: Rc<Cell<Size<Pixels>>>,
     column_widths: [f32; COLUMN_COUNT],
@@ -341,6 +344,7 @@ impl PaneView {
             state,
             focus: cx.focus_handle(),
             rows_scroll: UniformListScrollHandle::new(),
+            details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
             column_widths: Column::ALL.map(Column::default_width),
@@ -2324,10 +2328,17 @@ impl PaneView {
         // `.column-headers`: 6px/16px padding on the solid background over a
         // divider; each header is 11px semibold uppercase tertiary text.
         let header = self.marquee.header.clone();
+        let header_h = self.details_header_h.clone();
         div()
             .id("details-header")
             .test_support()
-            .on_prepaint(move |bounds, _, _| header.set(Some(bounds)))
+            .on_prepaint(move |bounds, window, _| {
+                header.set(Some(bounds));
+                // The rows' scrollbar starts below it.
+                if header_h.replace(bounds.size.height) != bounds.size.height {
+                    window.refresh();
+                }
+            })
             .w_full()
             .flex()
             .flex_none()
@@ -2478,7 +2489,31 @@ impl PaneView {
         // Rows and header share one horizontal scroller: a pane narrower
         // than the grid scrolls sideways instead of clipping the last
         // columns (`.details-view { min-width: fit-content }`).
-        div()
+        // The rows' vertical bar sits at the pane's right edge below the
+        // header, outside the sideways scroller so it never scrolls away.
+        let header_h = self.details_header_h.get();
+        let bars = div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .top(header_h)
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(crate::ui::scrollbar::vertical(
+                        "details-vbar",
+                        &self.rows_scroll,
+                        tk,
+                    )),
+            )
+            .child(crate::ui::scrollbar::horizontal(
+                "details-hbar",
+                &self.details_hscroll,
+                tk,
+            ));
+        let grid = div()
             .id("details-scroll")
             .test_support()
             .size_full()
@@ -2522,7 +2557,12 @@ impl PaneView {
                         cx.notify();
                     }
                 },
-            ))
+            ));
+        div()
+            .relative()
+            .size_full()
+            .child(grid)
+            .child(bars)
             .into_any_element()
     }
 

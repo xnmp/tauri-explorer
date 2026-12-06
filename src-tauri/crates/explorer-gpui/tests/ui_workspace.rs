@@ -2212,3 +2212,63 @@ fn hidden_empty_and_cut_entries_are_ghosted_in_every_view(cx: &mut TestAppContex
         "the root's column is shown"
     );
 }
+
+// ── Scrollbars ────────────────────────────────────────────────────────────
+
+/// The thin pill scrollbar (`ui::scrollbar`) lies over the right edge of
+/// each scroller: the file lists in every view, the palette, Quick Open,
+/// settings, the keybinding editor and the cheatsheet.
+#[gpui_kit::test]
+fn every_scroller_carries_the_thin_scrollbar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bar = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, &fx, |w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap_or_else(|| panic!("{id} drawn"))
+    };
+    let pane = fx.ws.read_with(cx, |ws, cx| format!("pane-{}", ws.active_pane().read(cx).id));
+    let list = find_bounds(cx, &fx, SharedString::from(pane));
+    let details = bar(cx, "details-vbar");
+    assert_eq!(details.right(), list.right(), "at the list's right edge");
+    assert!(details.top() > list.top(), "below the column header");
+    assert_eq!(details.bottom(), list.bottom());
+    for (view, id) in [
+        (CommandId::ViewList, "list-hbar"),
+        (CommandId::ViewTiles, "tiles-vbar"),
+    ] {
+        run(cx, &fx, view);
+        let b = bar(cx, id);
+        assert!(b.size.width > px(0.) && b.size.height > px(0.), "{id}: {b:?}");
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    for (open, id) in [
+        ("ctrl-shift-p", "picker-vbar"),
+        ("ctrl-p", "picker-vbar"),
+    ] {
+        keys(cx, &fx, open);
+        let list = find_bounds(cx, &fx, "picker-list");
+        assert_eq!(bar(cx, id).right(), list.right(), "{open}");
+        press(cx, &fx, "escape");
+    }
+    for (cmd, id) in [
+        (CommandId::OpenSettings, "settings-vbar"),
+        (CommandId::OpenKeybindings, "kb-vbar"),
+        (CommandId::ShortcutCheatsheet, "cheatsheet-vbar"),
+    ] {
+        run(cx, &fx, cmd);
+        let b = bar(cx, id);
+        assert!(b.size.height > px(0.), "{id}: {b:?}");
+        press(cx, &fx, "escape");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx, &fx);
+    }
+}
+
+/// `.commands-container { max-height: 400px }`: the palette's list, its
+/// 8px padding included, never grows past 400px.
+#[gpui_kit::test]
+fn the_palette_list_is_capped_at_400px(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let list = find_bounds(cx, &fx, "picker-list");
+    assert_eq!(list.size.height, px(400.), "{list:?}");
+}

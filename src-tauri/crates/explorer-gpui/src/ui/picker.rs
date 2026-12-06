@@ -566,6 +566,8 @@ pub const PALETTE_ROW: f32 = 41.0;
 pub const QUICK_OPEN_ROW: f32 = 60.0;
 /// `.command-list` / `.results-list` cap.
 pub const LIST_MAX: f32 = 400.0;
+/// `.commands-list { padding: 8px }`.
+const LIST_PADDING: f32 = 8.0;
 
 /// A `<kbd>` chip: 20px tall, 6px padding, subtle fill and control stroke,
 /// 4px radius, 11px secondary text; on a selected row a translucent white
@@ -694,7 +696,9 @@ impl Render for Picker {
         let status = (self.kind == PickerKind::QuickOpen && self.searching).then_some(self.scanned);
         let count = self.items.len();
         let recent = self.showing_recent(cx) && count > 0;
-        let list_h = (count as f32 * self.row_height()).min(LIST_MAX);
+        // `.commands-container { max-height: 400px }` holds the list and its
+        // 8px padding (border-box), which scroll together.
+        let list_h = (count as f32 * self.row_height() + 2.0 * LIST_PADDING).min(LIST_MAX);
         // `Modal.svelte` top-aligned: a 40% black backdrop, the box 15% of
         // the window height from the top, opening without animation.
         let top = window.viewport_size().height * 0.15;
@@ -835,22 +839,33 @@ impl Render for Picker {
                     }))
                     .when(count > 0, |d| {
                         d.child(
-                            div().w_full().p(tk.px(8.)).child(
-                                uniform_list(
-                                    "picker-items",
-                                    count,
-                                    cx.processor(
-                                        move |this, range: std::ops::Range<usize>, _, cx| {
-                                            range
-                                                .map(|ix| this.render_item(ix, &tk2, cx))
-                                                .collect::<Vec<_>>()
-                                        },
-                                    ),
-                                )
-                                .track_scroll(&self.scroll)
+                            div()
+                                .id("picker-list")
+                                .test_support()
+                                .relative()
                                 .w_full()
-                                .h(tk.px(list_h)),
-                            ),
+                                .h(tk.px(list_h))
+                                .child(
+                                    uniform_list(
+                                        "picker-items",
+                                        count,
+                                        cx.processor(
+                                            move |this, range: std::ops::Range<usize>, _, cx| {
+                                                range
+                                                    .map(|ix| this.render_item(ix, &tk2, cx))
+                                                    .collect::<Vec<_>>()
+                                            },
+                                        ),
+                                    )
+                                    .track_scroll(&self.scroll)
+                                    .size_full()
+                                    .p(tk.px(LIST_PADDING)),
+                                )
+                                .child(crate::ui::scrollbar::vertical(
+                                    "picker-vbar",
+                                    &self.scroll,
+                                    &tk,
+                                )),
                         )
                     })
                     // `.footer`: key hints on the secondary card fill.

@@ -18,6 +18,7 @@ pub mod picker;
 pub mod preview;
 pub mod resolutions;
 pub mod scm;
+pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
 pub mod tab_search;

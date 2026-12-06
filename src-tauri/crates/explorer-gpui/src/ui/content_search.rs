@@ -842,16 +842,30 @@ impl Render for ContentSearchView {
                             })
                             .when(!self.rows.is_empty(), |d| {
                                 d.child(
-                                    list(
-                                        self.list.clone(),
-                                        cx.processor(move |this, ix: usize, _, cx| {
-                                            this.render_row(ix, &row_tk, cx)
-                                        }),
-                                    )
-                                    .flex_1()
-                                    .w_full()
-                                    .px(tk.px(8.))
-                                    .py(tk.px(LIST_PAD_Y)),
+                                    div()
+                                        .relative()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            list(
+                                                self.list.clone(),
+                                                cx.processor(move |this, ix: usize, _, cx| {
+                                                    this.render_row(ix, &row_tk, cx)
+                                                }),
+                                            )
+                                            .flex_1()
+                                            .w_full()
+                                            .px(tk.px(8.))
+                                            .py(tk.px(LIST_PAD_Y)),
+                                        )
+                                        .child(crate::ui::scrollbar::vertical(
+                                            "content-search-vbar",
+                                            &self.list,
+                                            &tk,
+                                        )),
                                 )
                             })
                             .children(empty_text.map(|text| {

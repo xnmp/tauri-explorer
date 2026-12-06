@@ -32,6 +32,7 @@ struct Pending {
 
 pub struct KeybindingsView {
     focus: FocusHandle,
+    scroll: ScrollHandle,
     search: Entity<InputState>,
     query: String,
     recording: Option<Recording>,
@@ -81,6 +82,7 @@ impl KeybindingsView {
         ];
         Self {
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             search,
             query: String::new(),
             recording: None,
@@ -651,11 +653,19 @@ impl Render for KeybindingsView {
                         )
                         .child(
                             div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                            div()
                                 .id("kb-list")
                                 .test_support()
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
                                 .flex()
                                 .flex_col()
                                 .gap(tk.px(16.))
@@ -672,6 +682,12 @@ impl Render for KeybindingsView {
                                             .child("No shortcuts found".test_text("No shortcuts found")),
                                     )
                                 }),
+                                )
+                                .child(crate::ui::scrollbar::vertical(
+                                    "kb-vbar",
+                                    &self.scroll,
+                                    &tk,
+                                )),
                         ),
                 ),
         )

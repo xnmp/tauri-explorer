@@ -17,8 +17,16 @@ native-codecs = ["dep:turbojpeg", "dep:explorer-avif"]
 # Exposes the fault-injection and filesystem-oracle hooks that are `cfg(test)`
 # here to the Tauri crate's own tests (a dependency's `cfg(test)` is never set).
 # Dev-dependency only; release builds never enable it. `log/std` backs
-# `init_test_logger`, the WSL diagnostics' stdout sink.
-test-support = ["log/std"]
+# `init_test_logger`, the WSL diagnostics' stdout sink. The `wayland-*` server
+# halves back the in-process Wayland data-control compositor
+# (`clipboard::serve_wayland_test_compositor`, #2046) on the OSes that build
+# `clipboard::linux`; elsewhere they name no dependency and do nothing.
+test-support = [
+    "log/std",
+    "dep:wayland-server",
+    "wayland-protocols/server",
+    "wayland-protocols-wlr/server",
+]
 # Native E2E hooks (#884), forwarded from the app's `e2e-hooks` feature, which
 # stays the single Rust gate: the clipboard worker can hold a publication on a
 # fixture's hidden sidecar. Release builds never enable it.
@@ -103,8 +111,11 @@ dbus-secret-service = { version = "4.1", default-features = false, features = ["
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The in-process test compositor for that owner, exposed to other crates'
+# tests through `test-support` (clipboard/linux/test_compositor.rs).
+wayland-server = { version = "0.31", optional = true }
 
-# An in-process test compositor for that owner.
+# An in-process test compositor for that owner (this crate's own tests).
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]
 wayland-server = "0.31"
 wayland-protocols = { version = "0.32", features = ["server", "staging"] }

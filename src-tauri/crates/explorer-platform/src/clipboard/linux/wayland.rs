@@ -1463,7 +1463,7 @@ mod real_wl_copy_tests {
                 socket.is_absolute(),
                 "WAYLAND_DISPLAY names the socket path"
             );
-            super::super::data_control::tests::serve_on_socket(socket);
+            super::super::test_compositor::serve_on_socket(socket);
         }
         let data_control =
             test_compositor || std::env::var_os("PRIVATE_WAYLAND_DATA_CONTROL").is_some();

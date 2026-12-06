@@ -246,6 +246,12 @@ fn the_chooser_lists_installed_applications_and_launches_the_chosen_one(cx: &mut
         [(s(&fx.root.join("notes.txt")), FIXTURE_ID.to_string())]
     );
     assert!(!chooser_open(cx, &fx), "a successful launch closes it");
+    let notes = s(&fx.root.join("notes.txt"));
+    assert!(
+        cx.read(|cx| AppState::get(cx).open_history.last_opened(&notes))
+            .is_some(),
+        "the launch is an open (Date opened)"
+    );
     assert_eq!(
         fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
         "unchanged"

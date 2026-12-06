@@ -177,8 +177,9 @@ mod tests {
         );
     }
 
-    /// Ties keep the listing's name order (the Name sort's collation, as
-    /// the WebView's `Intl.Collator`), not code-point order: "é" before "f".
+    /// Ties keep the listing's name order (the Name sort's collation), not
+    /// a code-point order of their own: here the listing ranks the second
+    /// row first.
     #[test]
     fn ties_follow_the_listing_name_order() {
         let tied = vec![

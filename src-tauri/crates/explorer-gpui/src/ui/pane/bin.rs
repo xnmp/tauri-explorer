@@ -202,13 +202,11 @@ impl PaneView {
             let forward = work.await;
             let result = forward.result;
             this.update(cx, |_, cx| {
-                crate::ui::mutations::publish(forward.affected, cx);
                 let report = match &result {
                     Ok(outcome) => trash::restore_report(outcome, &entries),
                     Err(e) => failed(format!("Could not restore from the trash: {e}")),
                 };
                 emit_report(report, cx);
-                AppState::trash_changed(cx);
             })
             .ok();
         })
@@ -241,7 +239,6 @@ impl PaneView {
                     Err(e) => failed(format!("Delete failed: {e}")),
                 };
                 emit_report(report, cx);
-                AppState::trash_changed(cx);
             })
             .ok();
         })
@@ -558,7 +555,8 @@ fn placeholder(text: &str, tk: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
-/// Runs one Recycle Bin mutation in its turn (`ui::mutations::in_turn`).
+/// Runs one Recycle Bin mutation in its turn (`ui::mutations::in_turn`),
+/// then refreshes what it changed.
 fn bin_work<T: Send + 'static, F>(
     cx: &App,
     start: impl FnOnce(&std::sync::Arc<crate::model::mutations::Mutations>) -> F,
@@ -567,7 +565,20 @@ where
     F: std::future::Future<Output = crate::model::mutations::Forward<T>>,
 {
     let work = start(&AppState::get(cx).mutations);
-    crate::ui::mutations::in_turn(work, cx)
+    let app = cx.to_async();
+    // App-level, so the listings and every bin view refresh even if this
+    // pane or its window closed meanwhile.
+    crate::ui::mutations::in_turn(
+        async move {
+            let forward = work.await;
+            app.update(|cx| {
+                crate::ui::mutations::publish(forward.affected.clone(), cx);
+                AppState::trash_changed(cx);
+            });
+            forward
+        },
+        cx,
+    )
 }
 
 /// Recycle Bin rows being dragged. A drop on a folder restores them into it
@@ -596,13 +607,11 @@ impl PaneView {
         cx.spawn_in(window, async move |this, cx| {
             let forward = work.await;
             this.update(cx, |_, cx| {
-                crate::ui::mutations::publish(forward.affected, cx);
                 let report = match &forward.result {
                     Ok(outcome) => trash::restore_to_report(outcome, &entries, &destination),
                     Err(e) => failed(format!("Could not restore from the trash: {e}")),
                 };
                 emit_report(report, cx);
-                AppState::trash_changed(cx);
             })
             .ok();
         })

@@ -68,15 +68,13 @@ pub fn mount(device: &str, window: &mut Window, cx: &mut App) {
             let mounted = platform::spawn(explorer_platform::files::drives::mount(device)).await;
             cx.update(|window, cx| match mounted {
                 Ok(path) => window.dispatch_action(Box::new(NavigateTo(path)), cx),
-                Err(e) => {
-                    use gpui_kit::component::WindowExt as _;
-                    window.push_notification(
-                        gpui_kit::component::notification::Notification::error(format!(
-                            "Could not mount the drive: {e}"
-                        )),
-                        cx,
-                    )
-                }
+                Err(e) => window.dispatch_action(
+                    Box::new(crate::ui::workspace::ShowToast(
+                        crate::ui::pane::ToastKind::Error,
+                        format!("Could not mount the drive: {e}"),
+                    )),
+                    cx,
+                ),
             })
             .ok();
         })

@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod content_search;
+pub mod crash;
 pub mod fs_ops;
 pub mod git;
 pub mod git_graph;

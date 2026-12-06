@@ -58,6 +58,9 @@ pub struct AppState {
     pub drives: Vec<explorer_platform::files::drives::Drive>,
     /// The caret-less double-click notice's window-wide rate limit (#1307).
     pub peek_notice: crate::domain::folder_peek::NoticeCooldown,
+    /// Where crash reports are written and offered from (`model::crash`);
+    /// `None` (tests, and no data dir) offers none.
+    pub crash_dir: Option<std::path::PathBuf>,
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -159,6 +162,7 @@ impl AppState {
             dir_changes: Vec::new(),
             drives: Vec::new(),
             peek_notice: Default::default(),
+            crash_dir: None,
         }
     }
 

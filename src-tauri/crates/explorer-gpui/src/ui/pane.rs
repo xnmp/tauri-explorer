@@ -193,12 +193,7 @@ pub enum PaneEvent {
     GraphTargetsChanged,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToastKind {
-    Info,
-    Success,
-    Error,
-}
+pub use crate::domain::toast::ToastKind;
 
 /// Payload while dragging a Details column edge.
 #[derive(Clone)]
@@ -787,7 +782,8 @@ impl PaneView {
                 for notice in clipboard::publish_notices(op, &label, &result) {
                     cx.emit(PaneEvent::Toast(
                         match notice {
-                            clipboard::Notice::Info(_) => ToastKind::Info,
+                            // `toastStore.clipboard`: accent, caution for Cut.
+                            clipboard::Notice::Info(_) => ToastKind::Clipboard { cut },
                             clipboard::Notice::Error(_) => ToastKind::Error,
                         },
                         match notice {
@@ -2829,6 +2825,11 @@ impl Render for PaneView {
                     .join("\n");
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    // `ContextMenu.svelte`: `toastStore.clipboard("Copied path")`.
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Clipboard { cut: false },
+                        "Copied path".into(),
+                    ));
                 }
             }))
             .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {

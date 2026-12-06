@@ -36,6 +36,7 @@ pub mod syntax;
 pub mod tab_reorder;
 pub mod tab_strip;
 pub mod theme;
+pub mod toast;
 pub mod thumbnails;
 pub mod tile_outline;
 pub mod tile_panels;

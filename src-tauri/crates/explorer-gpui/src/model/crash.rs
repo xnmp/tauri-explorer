@@ -1,0 +1,119 @@
+//! Local crash capture for this shell (the WebView's #184, through
+//! `explorer_platform::crash_report`): a panic hook publishes a report file,
+//! and the next launch offers it once in the notice banner. Nothing is sent
+//! anywhere. The shell keeps its own crash folder, so it never consumes (and
+//! marks seen) a report the Tauri app wrote.
+
+use std::path::{Path, PathBuf};
+
+/// `<data dir>/tauri-explorer-gpui/crashes`; `None` without a data dir.
+pub fn default_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("tauri-explorer-gpui").join("crashes"))
+}
+
+/// The report body, in the Tauri app's format (`src-tauri/src/crash_report.rs`)
+/// minus its recent-actions log, which this shell does not keep.
+pub fn panic_report(
+    version: &str,
+    environment: &str,
+    epoch_secs: u64,
+    message: &str,
+    location: &str,
+    backtrace: &str,
+) -> String {
+    format!(
+        "tauri-explorer-gpui {version} crash report\n\
+         {environment}\n\
+         time: {epoch_secs} (unix)\n\
+         panic: {message}\n\
+         location: {location}\n\n\
+         backtrace:\n{backtrace}\n"
+    )
+}
+
+fn payload_message(info: &std::panic::PanicHookInfo) -> String {
+    if let Some(s) = info.payload().downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = info.payload().downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
+}
+
+/// Persists a report for every panic, then runs the previous hook.
+pub fn install_panic_hook(dir: PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = write_report(&dir, info);
+        previous(info);
+    }));
+}
+
+fn write_report(dir: &Path, info: &std::panic::PanicHookInfo) -> std::io::Result<PathBuf> {
+    let location = info
+        .location()
+        .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+        .unwrap_or_else(|| "unknown".to_string());
+    let epoch_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let report = panic_report(
+        env!("CARGO_PKG_VERSION"),
+        &explorer_platform::environment::crash_header(),
+        epoch_secs,
+        &payload_message(info),
+        &location,
+        &std::backtrace::Backtrace::force_capture().to_string(),
+    );
+    explorer_platform::crash_report::publish_report(dir, epoch_secs, report.as_bytes())
+}
+
+/// What the banner offers: the newest unseen report in `dir`, marked seen
+/// so it is offered once (`take_crash_report`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub file_name: String,
+    pub path: PathBuf,
+    pub kind: crate::domain::toast::CrashKind,
+}
+
+pub async fn take(dir: PathBuf) -> Option<Offered> {
+    use explorer_platform::crash_report::{take_crash_report, CrashKind};
+    let report = crate::model::platform::spawn(take_crash_report(dir.clone()))
+        .await
+        .ok()??;
+    Some(Offered {
+        path: dir.join(format!("{}.seen", report.file_name)),
+        kind: match report.kind {
+            CrashKind::Crash => crate::domain::toast::CrashKind::Crash,
+            CrashKind::UncleanExit => crate::domain::toast::CrashKind::UncleanExit,
+        },
+        file_name: report.file_name,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_carries_the_panic_and_where() {
+        let r = panic_report("0.1.0", "os: linux", 7, "boom", "a.rs:1:2", "bt");
+        assert!(r.starts_with("tauri-explorer-gpui 0.1.0 crash report\nos: linux\n"));
+        assert!(r.contains("panic: boom\nlocation: a.rs:1:2\n"));
+        assert!(r.ends_with("backtrace:\nbt\n"));
+        assert_eq!(
+            explorer_platform::crash_report::crash_kind(&r),
+            explorer_platform::crash_report::CrashKind::Crash
+        );
+    }
+
+    #[test]
+    fn the_shell_has_its_own_folder() {
+        if let Some(dir) = default_dir() {
+            assert!(dir.ends_with("tauri-explorer-gpui/crashes"));
+        }
+    }
+}

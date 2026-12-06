@@ -166,6 +166,10 @@ pub fn run(start: Option<String>) {
         .run(move |cx| {
             let mut state = AppState::new(crate::model::store::Store::default_path());
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
+            state.crash_dir = crate::model::crash::default_dir();
+            if let Some(dir) = state.crash_dir.clone() {
+                crate::model::crash::install_panic_hook(dir);
+            }
             let start = start.unwrap_or_else(|| state.home.clone());
             crate::model::platform::install();
             init(state, cx);

@@ -41,6 +41,11 @@ fn s(p: &Path) -> String {
 
 /// root/{alpha/, beta/, notes.txt, zeta.md, .hidden}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+/// [`fixture`], with `configure` applied to the app state first.
+fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
@@ -62,6 +67,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
             log.lock().unwrap().push(p.to_path_buf());
             Ok(())
         });
+        configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {
@@ -2020,4 +2026,119 @@ fn a_drop_from_another_application_copies(cx: &mut TestAppContext) {
         "dropped in"
     );
     assert!(source.is_file(), "the other application's file stays");
+}
+
+// ── Toasts and the notice banner ──────────────────────────────────────────
+
+fn window_size(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::Size<Pixels> {
+    with_window(cx, fx, |w, _| w.viewport_size())
+}
+
+fn all_texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// `ToastOverlay.svelte`: Copy shows an accent clipboard pill 16px inside
+/// the bottom-right corner that says how to paste; a Cut replaces it; it
+/// leaves after 3 seconds.
+#[gpui_kit::test]
+fn clipboard_toasts_show_bottom_right_replace_each_other_and_expire(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-c");
+    let toasts = find_bounds(cx, &fx, "toasts");
+    let win = window_size(cx, &fx);
+    assert_eq!(toasts.right(), win.width - px(16.), "16px from the right");
+    assert_eq!(toasts.bottom(), win.height - px(16.), "16px from the bottom");
+    assert!(
+        all_texts(cx, &fx).contains(&"Copied: notes.txt \u{2014} Ctrl+V to paste".to_string()),
+        "{:?}",
+        all_texts(cx, &fx)
+    );
+    // A pill: 11px x 1.5 between 8px padding and a 1px stroke.
+    assert!(
+        (f32::from(toasts.size.height) - (16.5 + 18.)).abs() <= 1.,
+        "{toasts:?}"
+    );
+    keys(cx, &fx, "ctrl-x");
+    let shown = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert_eq!(
+        shown,
+        [(ToastKind::Clipboard { cut: true }, "Cut: notes.txt".to_string())],
+        "the Cut replaced the Copy"
+    );
+    cx.executor().advance_clock(Duration::from_millis(3100));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("toasts").is_none()),
+        "gone after 3s"
+    );
+}
+
+/// An error from a pane (here a rename that cannot happen) shows as a
+/// toast in the window, not as a gpui-component notification.
+#[gpui_kit::test]
+fn pane_errors_show_as_toasts(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fx.ws.update(cx, |ws, cx| {
+        ws.show_toast(ToastKind::Error, "Rename failed: nope".into(), cx)
+    });
+    settle(cx, &fx);
+    assert!(all_texts(cx, &fx).contains(&"Rename failed: nope".to_string()));
+    cx.executor().advance_clock(Duration::from_millis(3100));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.try_find("toasts").is_none()));
+}
+
+/// `CrashNotice.svelte`: the newest unseen crash report is offered once,
+/// centred 40px above the bottom; Report… opens it and Dismiss hides the
+/// banner. A second launch offers nothing.
+#[gpui_kit::test]
+fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let report = explorer_gpui::model::crash::panic_report("0", "os: test", 1, "boom", "a:1:1", "");
+    let written =
+        explorer_platform::crash_report::publish_report(&dir, 1, report.as_bytes()).unwrap();
+    let name = written.file_name().unwrap().to_str().unwrap().to_string();
+    let fx = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()) {
+        assert!(std::time::Instant::now() < deadline, "the banner never showed");
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, &fx);
+    }
+    let banner = find_bounds(cx, &fx, "crash-notice");
+    let win = window_size(cx, &fx);
+    assert!(near(banner.center().x, win.width / 2., 1.0), "centred: {banner:?}");
+    assert!(near(banner.bottom(), win.height - px(40.), 0.5), "40px up: {banner:?}");
+    assert!(banner.size.width <= px(720.));
+    let texts = all_texts(cx, &fx);
+    assert!(
+        texts.iter().any(|t| t.starts_with("Tauri Explorer crashed last time")),
+        "{texts:?}"
+    );
+    assert!(texts.contains(&name), "names the file: {texts:?}");
+    with_window(cx, &fx, |w, cx| w.click("crash-report", cx));
+    settle(cx, &fx);
+    let opened = fx.launched.lock().unwrap().clone();
+    assert_eq!(opened, [dir.join(format!("{name}.seen"))], "Report… opens it");
+    with_window(cx, &fx, |w, cx| w.click("crash-dismiss", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()));
+
+    let again = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
+    std::thread::sleep(Duration::from_millis(200));
+    settle(cx, &again);
+    assert!(
+        with_window(cx, &again, |w, _| w.try_find("crash-notice").is_none()),
+        "offered once"
+    );
 }

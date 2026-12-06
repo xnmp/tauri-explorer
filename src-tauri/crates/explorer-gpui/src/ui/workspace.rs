@@ -7,10 +7,9 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _, WindowExt as _,
+    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -32,14 +31,17 @@ use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::keybindings::KeybindingsView;
-use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
+use crate::ui::pane::{PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
 
+mod notices;
 mod tabs;
+
+pub use notices::ShowToast;
 
 /// The file area a top or bottom preview dock always leaves (#699).
 const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
@@ -137,6 +139,10 @@ pub struct WorkspaceView {
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// Tab strip measurements, scroll, search and the tab drag.
     tabs: tabs::TabStrip,
+    /// The toasts on screen (`ToastOverlay.svelte`).
+    toasts: crate::domain::toast::Toasts,
+    /// The crash report the notice banner offers.
+    notice: Option<crate::model::crash::Offered>,
 }
 
 impl WorkspaceView {
@@ -195,7 +201,10 @@ impl WorkspaceView {
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
             tabs: Default::default(),
+            toasts: Default::default(),
+            notice: None,
         };
+        view.load_crash_notice(cx);
         let state = view.initial_pane_state(&start, cx);
         view.insert_pane(1, state, window, cx);
         view.focus_active(window, cx);
@@ -399,14 +408,7 @@ impl WorkspaceView {
                     self.close_filter(cx);
                 }
             }
-            PaneEvent::Toast(kind, message) => {
-                let n = match kind {
-                    ToastKind::Info => Notification::info(message.clone()),
-                    ToastKind::Success => Notification::success(message.clone()),
-                    ToastKind::Error => Notification::error(message.clone()),
-                };
-                window.push_notification(n, cx);
-            }
+            PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::GraphTargetsChanged => {
                 if self.model.active_pane() == id {
                     self.sync_picker_targets(cx);
@@ -1602,6 +1604,8 @@ impl Render for WorkspaceView {
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
+        let notice = self.render_notice(&tk, cx);
+        let toasts = self.render_toasts(&tk, cx);
         // The navigation bar belongs to the pane column, as in the WebView
         // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
         // runs the window's full height beside it, and a top dock sits
@@ -1644,6 +1648,9 @@ impl Render for WorkspaceView {
             .font_family(theme::UI_FONT)
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
+            .on_action(cx.listener(|this, a: &ShowToast, _, cx| {
+                this.show_toast(a.0, a.1.clone(), cx)
+            }))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.navigate_active(&a.0, cx);
                 this.focus_active(w, cx);
@@ -1677,6 +1684,8 @@ impl Render for WorkspaceView {
             .children(
                 overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
             )
+            .children(notice.map(|n| deferred(n).with_priority(3)))
+            .children(toasts.map(|t| deferred(t).with_priority(4)))
     }
 }
 

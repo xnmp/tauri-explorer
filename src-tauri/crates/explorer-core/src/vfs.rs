@@ -973,7 +973,11 @@ mod tests {
         use std::time::Duration;
         let at = |secs: u64, nanos: u32| UNIX_EPOCH + Duration::new(secs, nanos);
         let before = |secs: u64, nanos: u32| UNIX_EPOCH - Duration::new(secs, nanos);
-        assert_eq!(system_time_to_epoch(at(5, 250)), Some((5, 250)));
+        // Windows FILETIME has 100 ns ticks, so fixtures use whole ticks.
+        assert_eq!(
+            system_time_to_epoch(at(5, 250_000_000)),
+            Some((5, 250_000_000))
+        );
         assert_eq!(system_time_to_epoch(at(5, 0)), Some((5, 0)));
         assert_eq!(
             system_time_to_epoch(before(1, 300_000_000)),

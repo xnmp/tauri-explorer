@@ -417,8 +417,12 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
       { timeoutMsg: "native Trace did not show the core crop provenance edge" });
     const strokes = await browser.execute(() => [...document.querySelectorAll<SVGPathElement>("path[data-route]")].map(route => getComputedStyle(route).stroke));
     expect(strokes).not.toContain("none");
-    const styled = await browser.execute(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(link => link.href.includes("plugin") && link.sheet !== null).length);
-    expect(styled).toBe(present ? 2 : 1);
+    // Count each installed package's own stylesheet by its package id: the
+    // host's lazily loaded `plugin-dialog.*.css` chunk also has "plugin" in
+    // its href (#2045).
+    const styled = await browser.execute(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(link => link.sheet !== null).map(link => decodeURIComponent(link.href)));
+    const packageSheets = ["xnmp.trace-explorer", "xnmp.image-generation"].map(id => styled.filter(href => href.includes(`/${id}/`)).length);
+    expect(packageSheets).toEqual(present ? [1, 1] : [1, 0]);
     const rows = privateProcesses() as { exe: string }[];
     expect(rows.some(row => row.exe.endsWith("tauri-explorer"))).toBe(true);
     expect(rows.some(row => row.exe.endsWith("WebKitWebProcess"))).toBe(true);

@@ -90,11 +90,9 @@ Events cross the boundary as a sink or closure: Quick Open publishes through
 shell's recursive watch covers it; the app passes `files::fs_watcher` as
 `search::SearchCacheCoverage`, and the streaming, #651 and #1404 tests that
 need that real watcher stay in `src-tauri/test_support/`. The preview
-renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`) and
-report-attachment routing (`clipboard/report.rs`, built from `user_report`)
-stay in the app. `thumbnails`
-and `image_crop` sit behind the default `native-codecs` feature, because
-libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
+renditions' asset-protocol scope (`thumbnails/preview_rendition.rs`) stays in
+the app. `thumbnails` and `image_crop` sit behind the default `native-codecs`
+feature, because libjpeg-turbo and the AVIF codec are C libraries built with CMake: cross-checks
 of `-p explorer-platform` from a host without a target C toolchain
 (`cargo xwin check`, macOS `CC=true cargo check`) pass `--no-default-features`.
 The app always enables the feature, so checking the app crate still needs the
@@ -191,6 +189,16 @@ renderer owner and `progress::AppEvents`; its two run-path tests need that
 history service and stay in `src-tauri/test_support/archive_admission.rs`.
 The listing is `archive/listing.rs`. `palette` (median cut) sits behind
 `native-codecs` with `thumbnails`, whose decode limits it uses.
+
+The Report Issue dialog's two report cores moved too (#2070):
+`clipboard::report` (attachment routing from the OS clipboard, built from
+`user_report`: one copied video wins, several files are refused, else the
+image with the copied file as fallback) with the async
+`clipboard_has_report_attachment`/`clipboard_read_report_attachment`, and
+`recent_actions` (the identifier-only, 30-action process trail: `record`,
+`render`, non-blocking `render_for_crash`). The app keeps both Tauri commands
+as forwards and re-exports `render_for_crash` at `crate::recent_actions` for
+its panic hook and frontend crash files.
 
 ## Crate and test layout
 

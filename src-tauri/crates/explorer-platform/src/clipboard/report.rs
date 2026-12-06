@@ -1,9 +1,13 @@
 //! Report attachments from the clipboard: a copied screenshot, or one copied
-//! video file. The clipboard reads are the platform crate's
-//! (`explorer_platform::clipboard`); the attachment format is `user_report`'s.
+//! video file. The image reads are `content::read_report_image`; the
+//! attachment format is `user_report`'s. The app's
+//! `clipboard_has_report_attachment`/`clipboard_read_report_attachment` Tauri
+//! commands forward to the functions of the same name here (#2070).
 
+use super::{
+    clipboard_snapshot, read_report_image, reader, ClipboardReader, FileClipboardSnapshot,
+};
 use crate::error::AppError;
-use explorer_platform::clipboard::{read_report_image, ClipboardReader};
 
 fn report_image_attachment(
     image: Option<(Vec<u8>, &'static str)>,
@@ -27,7 +31,7 @@ fn report_image_attachment(
 }
 
 /// Shared admission seam for the report command and native regression tests.
-pub(super) fn read_report_attachment(
+pub fn read_report_attachment(
     paths: &[String],
     reader: &dyn ClipboardReader,
 ) -> Result<crate::user_report::ReportAttachment, crate::user_report::SubmitReportError> {
@@ -46,7 +50,7 @@ pub(super) fn read_report_attachment(
     }
 }
 
-pub(super) fn has_report_attachment(
+pub fn has_report_attachment(
     paths: &[String],
     reader: &dyn ClipboardReader,
 ) -> Result<bool, AppError> {
@@ -58,6 +62,34 @@ pub(super) fn has_report_attachment(
     } else {
         reader.has_image_result()
     }
+}
+
+/// Report attachments include clipboard screenshots and copied video files.
+pub async fn clipboard_has_report_attachment() -> Result<bool, AppError> {
+    let paths = clipboard_snapshot()
+        .await
+        .map(FileClipboardSnapshot::into_paths)
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || has_report_attachment(&paths, reader().as_ref()))
+        .await
+        .map_err(|error| AppError::Other(format!("Clipboard task failed: {error}")))?
+}
+
+pub async fn clipboard_read_report_attachment(
+) -> Result<crate::user_report::ReportAttachment, crate::user_report::SubmitReportError> {
+    // A failed file-list probe must not hide either the image or its error.
+    let paths = clipboard_snapshot()
+        .await
+        .map(FileClipboardSnapshot::into_paths)
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || read_report_attachment(&paths, reader().as_ref()))
+        .await
+        .map_err(|error| {
+            crate::user_report::SubmitReportError::new(
+                "clipboard_unavailable",
+                format!("Clipboard task failed: {error}"),
+            )
+        })?
 }
 
 #[cfg(test)]

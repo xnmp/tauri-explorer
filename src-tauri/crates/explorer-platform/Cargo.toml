@@ -74,13 +74,12 @@ lru = "0.18"
 quick-xml = "0.42"
 # File clipboard owner on X11 and file reads on macOS (clipboard/).
 clipboard-rs = "0.3.5"
-# The bounded HTTP agent (http_timeouts) and the update channel's manifest
-# (update_check); same spec as the app's.
+# The bounded HTTP agent (http_timeouts), the update channel's manifest
+# (update_check) and the user-report relay and direct GitHub submission
+# (user_report, user_report_github); same spec as the app's.
 ureq = { version = "3.3.0", default-features = false, features = ["rustls", "json"] }
 # ZIP preview listing (archive).
 zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd", "lzma"] }
-# User-report relay and direct GitHub submission (user_report, user_report_github).
-ureq = { version = "3.3.0", default-features = false, features = ["rustls", "json"] }
 # AI text service (ai/): HTTP providers, endpoint validation, OS credentials.
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "json", "stream"] }
 url = "2"

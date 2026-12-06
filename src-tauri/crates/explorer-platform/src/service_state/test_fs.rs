@@ -50,9 +50,12 @@ pub fn for_root(root: &Path) -> Arc<TestFs> {
 
 /// Where a test profile's files live (#2047).
 ///
-/// `Durable` is the ordinary temp directory on a real filesystem, so every
-/// production `fsync` and FULL-synchronous SQLite commit pays its real cost.
-/// Any test that calls [`TestFs::power_loss`] must use it.
+/// `Durable` is the ordinary temp directory, as every fixture used before
+/// #2047, so on a disk-backed `TMPDIR` every production `fsync` and
+/// FULL-synchronous SQLite commit pays its real cost. Any test that can call
+/// [`TestFs::power_loss`] must use it. What survives a modelled power loss is
+/// still decided by this oracle, so the tier is a policy boundary, not extra
+/// assertion strength.
 ///
 /// `Volatile` is for state-machine tests whose crashes are process deaths
 /// (restart, injected checkpoint, rolled-back commit) and whose faults are
@@ -330,11 +333,14 @@ impl TestFs {
         Ok(())
     }
     pub fn power_loss(&self) {
-        let mut state = self.0.lock().unwrap();
+        // Checked before taking the state lock so the refusal cannot poison
+        // the oracle for teardown.
+        let volatile = self.0.lock().unwrap().volatile;
         assert!(
-            !state.volatile,
+            !volatile,
             "power loss on a volatile test profile: a power-loss case must use Tier::Durable (#2047)"
         );
+        let mut state = self.0.lock().unwrap();
         let entries = std::mem::take(&mut state.entries);
         // Discard absent-at-barrier descendants before their parents.
         for (path, entry) in entries.iter().rev() {
@@ -397,6 +403,33 @@ impl TestFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_durable_profile_store_can_lose_power() {
+        let open = |profile: &Profile| {
+            super::super::Store::open(
+                profile.path().join("service-state"),
+                super::super::model::Limits::default(),
+            )
+            .unwrap()
+        };
+        let durable = Profile::new(Tier::Durable);
+        open(&durable).test_fs.power_loss();
+        let volatile = Profile::new(Tier::Volatile);
+        let store = open(&volatile);
+        let refused =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.test_fs.power_loss()));
+        assert!(refused.is_err(), "a volatile profile accepted power loss");
+        // The refusal leaves the oracle usable for the rest of the test.
+        store
+            .test_fs
+            .sync(&volatile.path().join("service-state"))
+            .unwrap();
+        drop(store);
+        drop(volatile);
+        // Unregistered on drop: a later store at an unrelated root is durable.
+        let later = Profile::new(Tier::Durable);
+        open(&later).test_fs.power_loss();
+    }
     #[test]
     fn interrupted_hard_link_cleanup_restores_one_physical_object() {
         let root = tempfile::tempdir().unwrap();

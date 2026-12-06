@@ -37,8 +37,9 @@ oracle at each barrier (`file_synced`, `sync`, `before_mutation`), and
 survives is decided by the oracle, not by the disk. No in-process test can
 observe whether bytes reached the platter. A test can observe whether the
 sync call was *made*: `damaged_diagnostics_keep_the_previous_charge_until_their_barrier_succeeds`
-makes a stream read-only so the real `sync_file` fails, and fails when that
-call is removed. Removing a barrier (syscall and oracle record) fails the
+makes a stream read-only so the real `sync_file` (which opens read-write)
+fails with EACCES when not run as root, and the test fails when that call is
+removed. Removing a barrier (syscall and oracle record) fails the
 power-loss tests that cross it. Both kinds of evidence work on tmpfs too, so
 the tier choice below is about the rule, not about observability.
 
@@ -47,8 +48,10 @@ the tier choice below is about the rule, not about observability.
 `service_state::test_fs::Profile::new(Tier)` creates every fixture profile in
 these suites.
 
-- `Tier::Durable`: ordinary temp directory on a real filesystem. Real fsync,
-  real FULL-synchronous commits. **Any test that can call
+- `Tier::Durable`: the ordinary temp directory, exactly what every fixture
+  used before. On a disk-backed `TMPDIR` that means real fsync and real
+  FULL-synchronous commits (on hosts whose `/tmp` is tmpfs it never did).
+  **Any test that can call
   `TestFs::power_loss()` uses it**, including every randomly generated
   schedule (`ai_operations_reference_state_machine`, the deep run and its
   coverage campaign), because a random schedule can draw `PowerLoss`.
@@ -58,7 +61,12 @@ these suites.
   faults are oracle-injected (`faults`, `fail_next_*`).
 
 The oracle of a volatile profile panics in `power_loss()`, so a power-loss
-case cannot run on the volatile tier unnoticed. The model's `Machine::new()`
+case cannot run on the volatile tier unnoticed
+(`test_fs::tests::only_a_durable_profile_store_can_lose_power` keeps that
+guard armed). The guard keys on the store root lying under the profile
+directory, so keep every store a fixture opens inside its profile. The tier
+is a policy boundary: survival after a modelled power loss is still decided
+by the oracle on either tier. The model's `Machine::new()`
 and the matrix `Fixture::new()` are volatile; `Machine::durable()` and
 `Fixture::on(case, Tier::Durable)` are not. The other durable-store suites
 (`service_state::tests`, `host_spools`, `artifacts`, `job_store`, `test_fs`)

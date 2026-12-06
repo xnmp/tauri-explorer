@@ -357,7 +357,7 @@ L:809-windows-bounded-soak	lesson	809 — Keep bounded Windows soak evidence sep
 L:817-linux-webkit-ipc-retention	lesson	#817: Linux child-window churn retained WebKit views	Wry GTK IPC strong capture leaks WebView	WebKit, leak, child window, descriptors	N/A-WEBVIEW	-	-	multi-window
 L:819-release-lockfile-version-drift	lesson	#819 — Release builds must keep the cross-platform Bun lockfile	Release workflow deleted bun.lock	lockfile, release, tauri version mismatch	N/A-INFRA	-	-	other
 L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-UNTESTED	-	file-list-views
-L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	FEATURE-NOT-PORTED	-	open-with
+L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	HONOURED-TESTED	-	open-with
 L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	FEATURE-NOT-PORTED	-	thumbnails
 L:828-config-watch-handover-test-race	lesson	#828: Observe the replacement source before judging watcher handover	Test waited on silence instead of source event	config watch, symlink, flaky test	N/A-INFRA	-	-	watcher-refresh
 L:835-cross-window-clipboard-order-and-cut-ownership	lesson	835 — Cross-window clipboard order and Cut ownership	Process-wide ordered OS clipboard worker, cut token	clipboard, cut, ordering, external manager	RULE	HONOURED-TESTED	-	clipboard
@@ -375,12 +375,12 @@ L:881-plugin-move-ordered-session	lesson	#881: Plugin moves must preserve admiss
 L:882-terminal-input-queue	lesson	#882 — One terminal input queue, ordered by the backend	single ordered PTY write queue	dropped keys,terminal startup,ordering	RULE	FEATURE-NOT-PORTED	-	terminal
 L:888-linux-volume-dbus-subscription	lesson	Subscribe to UDisks2 once; do not reconnect per poll (#888)	one D-Bus subscription with cached snapshot	drives polling,udisks,dbus connections	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:912-windows-clipboard-powershell-chain	lesson	#912 — Keep process starts off the ordered file-clipboard path	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
-L:913-config-watch-lock-across-watcher-calls	lesson	Never hold a lock the notify callback takes across `watch`/`unwatch` (#913)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	RULE	HONOURED-UNTESTED	-	watcher-refresh
+L:913-config-watch-lock-across-watcher-calls	lesson	Never hold a lock the notify callback takes across `watch`/`unwatch` (#913)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	SHARED-BACKEND	SHARED	-	watcher-refresh
 L:927-wayland-cut-per-write-identity	lesson	#927 — Wayland Cut needs per-write identity, not matching bytes	owner subprocess proves write by identity	cut moves wrong file,identical clipboard bytes	RULE	HONOURED-UNTESTED	-	clipboard
 L:929-pty-resize-readline-race	lesson	#929 — A PTY resize lost to readline's prompt preparation	resize raced readline winsize rewrite	flaky resize,stty size,macOS CI	RULE	FEATURE-NOT-PORTED	-	terminal
 L:931-parked-warm-window-wedge	lesson	#931 — Never script a parked warm window; a parked page runs no foreground work	harness scripted hidden warm webview	session deleted,webdriver hang,CI flake	N/A-INFRA	-	-	other
 L:936-macos-main-webview-startup-stall	lesson	#936 — A macOS startup timeout hid two different failures	launch qualifier parser and WebContent crash	startup markers missing,launch-smoke flake	N/A-WEBVIEW	-	-	macos
-L:938-config-watch-nested-root-retarget	lesson	Config symlink retargets can remove surviving inotify watches	inotify drops nested watches on root unwatch	config reload stops,symlink retarget,nested watch	RULE	FEATURE-NOT-PORTED	-	settings
+L:938-config-watch-nested-root-retarget	lesson	Config symlink retargets can remove surviving inotify watches	inotify drops nested watches on root unwatch	config reload stops,symlink retarget,nested watch	SHARED-BACKEND	SHARED	-	settings
 L:942-macos-renderer-loss-reload	lesson	#942 — A lost macOS renderer stayed dead, and qualification called it a pass	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
 L:949-atomic-update-api	lesson	Atomic update API compatibility	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 L:965-driver-transcript-drain	lesson	#965: Driver exit precedes transcript completion	log finalized on exit not close	lost diagnostics,write after end	N/A-INFRA	-	-	other
@@ -394,7 +394,7 @@ L:988-arch-installer-sudo-authentication	lesson	Arch installer authenticates bef
 L:989-arch-installer-unnecessary-release-relink	lesson	Arch installer rebuilt unchanged embedded frontend assets	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
 L:993-details-column-menu-zoom	lesson	Details column menu under interface zoom	fixed overlay coords need zoom conversion	menu misplaced,zoom,header menu	N/A-WEBVIEW	-	-	themes-zoom
 L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	FEATURE-NOT-PORTED	-	file-list-views
-L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	FEATURE-NOT-PORTED	-	file-list-views
+L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	HONOURED-TESTED	-	file-list-views
 L:README	lesson	Lessons — one file per issue	per-issue files avoid append conflicts	merge conflict,lessons file	N/A-INFRA	-	-	other
 L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	HONOURED-TESTED	-	marquee
 L:ai-operation-elapsed-stops	lesson	A settled AI job's duration must end at settlement, not at its last update	duration used updated_at not settled_at	duration keeps growing,jobs panel	RULE	FEATURE-NOT-PORTED	-	ai
@@ -815,7 +815,7 @@ C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Inva
 C:78f11845c	commit	fix: use current atomic update API for latest stable Clippy (#949) (#951)	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 C:0b4391a3b	commit	fix: reload a terminated macOS WebContent and gate qualification on recovery (#942) (#944)	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
 C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
-C:6da9bd031	commit	fix: stop config watch handover deadlocking against the notify callback (#913) (#935)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	RULE	HONOURED-UNTESTED	-	watcher-refresh
+C:6da9bd031	commit	fix: stop config watch handover deadlocking against the notify callback (#913) (#935)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	SHARED-BACKEND	SHARED	-	watcher-refresh
 C:50946c6d7	commit	fix: claim a Cut before moving it so only one paste moves it (#871) (#908)	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	HONOURED-TESTED	-	clipboard
 C:a75672a26	commit	fix: prune stale zsh shims and isolate PTY tests (#883) (#904)	prune stale zsh shims, isolate PTY tests	zsh,pty,terminal,shim	RULE	FEATURE-NOT-PORTED	-	terminal
 C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures (#890) (#906)	attribute plugin event/provider/activation failures	plugin,failure,attribution	RULE	FEATURE-NOT-PORTED	-	plugins
@@ -1510,7 +1510,7 @@ C:7c9e5e92f	commit	fix: Update E2E tests for correct selectors and thresholds	e2
 C:8961618bc	commit	fix: Add Ctrl+H shortcut to global keyboard handler	Ctrl+H toggles hidden files	ctrl+h,hidden files,shortcut	RULE	HONOURED-TESTED	-	keybindings
 C:9ce5e90bc	commit	fix bugs	resizable details columns	column resize,width	RULE	HONOURED-UNTESTED	-	file-list-views
 R:comp-01	rule	Component rules: Root `CLAUDE.md` holds the cross-cutting rules (three view modes, refresh split, no state in 	pointer index to other CLAUDE.md files	index,pointer,docs	N/A-INFRA	-	-	other
-R:comp-02	rule	File-list views and panes: - Details-only columns (e.g. Length, #995) are the exception to "all three view mod	lazy resolver for Details-only columns, not listing fields	length column,lazy metadata,slow listing	RULE	FEATURE-NOT-PORTED	-	file-list-views
+R:comp-02	rule	File-list views and panes: - Details-only columns (e.g. Length, #995) are the exception to "all three view mod	lazy resolver for Details-only columns, not listing fields	length column,lazy metadata,slow listing	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-03	rule	File-list views and panes: - Keep high-frequency hover feedback on file entries, sidebar navigation, and tabs 	no CSS transition on pointer highlights	hover lag,input latency,transition	RULE	HONOURED-UNTESTED	-	file-list-views
 R:comp-04	rule	File-list views and panes: - Pane focus is **state, not DOM focus**: `ExplorerPane` gates its window-level key	gate keydown on active pane id, assert .active class	pane focus,keydown,locator	N/A-WEBVIEW	-	-	tabs-panes
 R:comp-05	rule	File-list views and panes: - Recently active window tabs stay mounted as hidden, inert `.pane-tree.retained` l	hidden inert DOM layers; scope queries and handlers	hidden tab,duplicate handler,locator	N/A-WEBVIEW	-	-	tabs-panes
@@ -1596,7 +1596,7 @@ R:tauri-11	rule	Portable tests: Use private XDG config/data/cache directories fo
 R:tauri-12	rule	PTY tests (`terminal.rs`): PTY output and exit notifications come from independent threads. Native tests that 	wait for channel close in tests	pty,transcript,flaky	N/A-INFRA	-	-	terminal
 R:tauri-13	rule	Git discard tests (`git_discard.rs`): External-filter discard tests must check index/worktree cleanliness with	libgit2 skips clean filters	discard,filter,stat cache	N/A-INFRA	-	-	scm
 R:tauri-14	rule	Config watch (`config_watch.rs`; #938, ADR 0004): Config autoreload tests must write through the canonical tar	watch canonical target of symlinked settings	symlink,dotfiles,settings reload	RULE	HONOURED-TESTED	-	settings
-R:tauri-15	rule	Config watch (`config_watch.rs`; #938, ADR 0004): Config-watch retargets must restore every surviving descenda	inotify removes descendant watches; restore only on inotify	nested watch,config reload,inotify	RULE	HONOURED-UNTESTED	-	watcher-refresh
+R:tauri-15	rule	Config watch (`config_watch.rs`; #938, ADR 0004): Config-watch retargets must restore every surviving descenda	inotify removes descendant watches; restore only on inotify	nested watch,config reload,inotify	SHARED-BACKEND	SHARED	-	watcher-refresh
 R:tauri-16	rule	GTK drag receiver acknowledgement: Vendored Wry must acknowledge accepted filesystem URI receipt as well as la	ack accepted fs URI after async selection data	gtk drag,stationary release,copy	N/A-WEBVIEW	-	-	dnd
 R:files-01	rule	Files backend rules: `system::open_recycle_bin` (`src-tauri/src/system.rs`) and `search_cache.rs` sit outside 	pointer	pointer,index	N/A-INFRA	-	-	other
 R:files-02	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): The frontend half (20-r	pointer	pointer	N/A-INFRA	-	-	quick-open

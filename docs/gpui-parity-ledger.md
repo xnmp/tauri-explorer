@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 59 | 118 | 106 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 8 | 27 | 26 | 4 |
+| Browser (`e2e/`) | 320 | 61 | 119 | 103 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 9 | 28 | 24 | 4 |
 
 ## Verified outside the spec triage
 
@@ -24,12 +24,11 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 
 Browser specs:
 
-- Other (breadcrumb drop, Open with, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 18 specs
+- Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 17 specs
 - Plugins: 16 specs
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 10 specs
-- Extra Details columns: 2 specs (Date opened OS sources, sort by Length; Length and Date opened values still need `media_duration` and `open_history` wired from `explorer-platform`; Resolution now reads `files::image_resolution`)
 - AI features: 9 specs
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
@@ -47,7 +46,7 @@ Native specs:
 
 - Undo/redo and recovery: 1 spec (move retirement, which needs `durable-recovery`)
 - Multiple windows and window chrome: 5 specs
-- Other (breadcrumb drop, Open with, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 4 specs
+- Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 2 specs
 - Previews (PDF, video): 4 specs
 - Terminal: 4 specs
 - Plugins: 3 specs
@@ -60,7 +59,7 @@ Native specs:
 The file list's menu offers `ContextMenu.svelte`'s whole item set in its
 order (`ui/menus.rs`). These items stand for features the shell has not
 ported, so they are drawn disabled (tertiary text, inert) rather than left
-out: Open with…, Set as Desktop Background (images), Hide (manual hiding),
+out: Set as Desktop Background (images), Hide (manual hiding),
 Extract Here and Extract to Folder (ZIP/JAR/WAR/EAR), Compress to ZIP,
 Create Symlink, and Open in Terminal (background menu). Not offered at all:
 the AI submenu and plugin items, file views (Git graph) in the View section,
@@ -106,15 +105,15 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI |
 | `details-column-menu-zoom.spec.ts` | Ported | the_column_menu_opens_at_the_pointer_at_any_zoom (at 80/100/130% zoom), the_menu_stays_onscreen_and_toggles_each_column |
 | `details-column-separators.spec.ts` | Partial | A 1px `--divider` hairline inset 20% at each column edge (it had zero height before: a percentage padding resolved against the column width; `header_separators_draw_a_hairline_at_each_column_edge`, headless-verified; pixel check pending); hover tint on the resize strip |
-| `details-length-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles, length_resizes_through_its_own_separator (column, menu toggle, persisted visibility, own resize); durations blank: media_duration is still Tauri-only (#2023) |
-| `details-opened-column.spec.ts` | Partial | length_resolution_and_date_opened_follow_their_toggles (hidden by default, toggled from the menu); values blank: open_history is still Tauri-only (#2023) |
-| `details-opened-os-sources.spec.ts` | Gap | Date opened column exists but has no values; `os_recent` is in explorer-platform but needs open_history to merge with (#2023) |
+| `details-length-column.spec.ts` | Ported | length_resolution_and_date_opened_follow_their_toggles, length_resizes_through_its_own_separator; values from `media_duration` (ui_details_metadata::videos_show_their_length_and_other_rows_stay_blank, a_rewritten_video_shows_its_new_length) |
+| `details-opened-column.spec.ts` | Partial | Hidden by default and toggled from the menu; opening fills the cell and saves the shared `open-history.json` (ui_details_metadata::opening_a_file_fills_its_date_opened_and_saves_the_history, a_failed_launch_records_no_open), sorting both ways (sorting_by_date_opened_keeps_never_opened_files_last); "survives reload" only through the saved document, and the history does not follow renames or moves |
+| `details-opened-os-sources.spec.ts` | Ported | ui_details_metadata::the_os_recent_files_record_fills_date_opened_unless_turned_off (setting off blank, on the OS time, a newer in-app open wins) |
 | `details-resize-contract.spec.ts` | Partial | Column resize exists; blur/queued-sample drag contract unverified |
 | `details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; cell text now comes from `explorer_platform::files::image_resolution` (`resolution_shows_the_image_header_size`) |
 | `details-resolution-ring.spec.ts` | Ported | focusing_a_wide_grid_keeps_the_name_and_ring_in_view (focus ring and name inside the pane after a sideways scroll) |
 | `details-resolution-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (horizontal offset kept across moves; a sideways wheel no longer scrolls rows vertically); resolution text blocked on #2023 |
 | `details-resolution-virtual-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (Ctrl+End/Ctrl+Home across a 300-row virtual list keep the offset); resolution text blocked on #2023 |
-| `details-sort-by-length.spec.ts` | Gap | Length column has no values to sort by (media_duration, #2023) |
+| `details-sort-by-length.spec.ts` | Partial | Header click and reverse, palette "Sort by Length", sort with the column hidden (ui_details_metadata::clicking_length_orders_rows_by_duration_and_again_reverses, sort_by_length_works_with_the_column_hidden); the per-folder sort does not persist across reloads (no sort does); the plugin case is N/A |
 | `details-virtualization.spec.ts` | N/A (WebView) | DOM row windowing contract |
 | `directory-snapshot-navigation.spec.ts` | Ported | lists_folders_first_and_hides_dotfiles; navigation tests |
 | `dual-pane.spec.ts` | Ported | dual_pane_split_focus_and_transfer; Ctrl+Shift+D, F6 move, Ctrl+Shift+F5 copy |
@@ -246,7 +245,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `new-window-address-bar-focus.spec.ts` | Gap | No multiple windows |
 | `non-utf8-names.spec.ts` | Ported | non_utf8_names_keep_their_identity_through_copy_and_delete |
 | `numeric-settings.spec.ts` | Partial | Number rows clamp to their bounds (recent_items_stepper_clamps_to_its_bounds) and malformed preview widths normalize (preview_settings_persist_and_malformed_values_are_repaired); no List column-count setting |
-| `open-with.spec.ts` | Gap | No Open with |
+| `open-with.spec.ts` | Partial | The WebView's chooser over the platform's catalogue: lists, keyboard, Cancel, list/launch failures, empty catalogue, disabled with a reason for folders and multiple files, input kept during a launch, a late catalogue reopens nothing (tests/ui_open_with.rs); zoom/theme/narrow geometry pending visual check |
 | `overlay-stacking.spec.ts` | N/A (WebView) | DOM layering over title bar |
 | `palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands |
 | `palette-page-keys.spec.ts` | Partial | PageUp/PageDown supported; spec's 10-row jump and clamp unverified |
@@ -397,7 +396,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 |---|---|---|
 | `clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) |
 | `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
-| `config-autoreload.spec.ts` | Gap | No external config watch; store not shared |
+| `config-autoreload.spec.ts` | Ported | settings.json through the platform's `config_watch` (tests/ui_settings.rs a_symlinked_settings_json_reloads_when_its_target_changes, only_a_settings_json_change_reloads_settings); theme and bookmark files are not read by this shell |
 | `content-search.spec.ts` | Ported | tests/ui_search.rs runs real ripgrep over temp files: typing_searches_file_contents_after_the_pause (recursive), a_busy_file_collapses_behind_a_more_row_that_expands, enter_reruns_a_changed_query_instead_of_opening_a_stale_result |
 | `context-clipboard.spec.ts` | Ported | tests/ui_clipboard.rs (on the in-process clipboard double): a_cut_dims_its_items_and_one_paste_moves_them, files_another_program_copied_paste_as_a_copy, a_replaced_cut_is_never_moved; tests/clipboard_interop.rs drives the real worker on a private X11 clipboard |
 | `cross-device-move-history.spec.ts` | Partial | ui_history::a_move_across_filesystems_is_undone (a file to /dev/shm and back); the folder case is untested |
@@ -433,7 +432,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `miller-column-freshness.spec.ts` | Ported | tests/ui_miller.rs a_watched_column_rereads_after_an_outside_change (ManualWatcher; the real watcher has its own test in model/watch.rs) |
 | `move-retirement.spec.ts` | Gap | Discard and Reclaim space exist in File recovery, but cross-volume durable move records need the opt-in `durable-recovery` feature; untested |
 | `new-window-address-selection.spec.ts` | Gap | No multiple windows |
-| `open-with.spec.ts` | Gap | No Open with |
+| `open-with.spec.ts` | Partial | Cancel launches nothing and a deleted file reports its error (tests/ui_open_with.rs); the real launch receipt and association checks need a real launch, which headless tests never do |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
 | `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |

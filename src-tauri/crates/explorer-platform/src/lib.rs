@@ -64,6 +64,7 @@ pub mod task_registry;
 pub mod terminal;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
+pub mod translucency;
 pub mod update_check;
 pub mod wallpaper;
 #[cfg(windows)]

@@ -4,6 +4,7 @@
 
 pub(crate) use explorer_platform::session_marker::*;
 
-#[cfg(test)]
+// The real-process contract needs Unix signals; nothing else stays here.
+#[cfg(all(test, unix))]
 #[path = "../test_support/session_marker_test.rs"]
 mod tests;

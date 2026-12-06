@@ -1,6 +1,6 @@
 //! OS clipboard service. The app's `clipboard_*` Tauri commands are thin
-//! wrappers over the functions here; report attachments are built in the app
-//! (`src-tauri/src/clipboard/report.rs`).
+//! wrappers over the functions here, including the report attachments built
+//! from the clipboard (`report.rs`, #2070).
 //!
 //! - File lists (Copy/Cut/Paste/rename) go through one process-wide ordered
 //!   worker that owns a `FileClipboardCoordinator` (`coordinator.rs`, #835,
@@ -47,6 +47,7 @@ mod linux;
 pub use linux::test_compositor::serve_on_socket as serve_wayland_test_compositor;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
+pub mod report;
 #[cfg(windows)]
 mod windows;
 
@@ -76,6 +77,7 @@ pub use backend::{ClipboardOperation, ClipboardReader};
 pub use content::read_report_image;
 use coordinator::FileClipboardCoordinator;
 pub use coordinator::FileClipboardSnapshot;
+pub use report::{clipboard_has_report_attachment, clipboard_read_report_attachment};
 use std::sync::mpsc;
 use tokio::sync::oneshot;
 

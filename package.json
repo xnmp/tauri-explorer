@@ -1,6 +1,6 @@
 {
   "name": "tauri-explorer",
-  "version": "0.37.4",
+  "version": "0.37.5",
   "description": "A minimalistic, high-performance file explorer",
   "type": "module",
   "scripts": {

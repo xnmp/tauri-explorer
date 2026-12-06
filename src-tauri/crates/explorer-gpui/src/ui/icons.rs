@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
-    img, px, size, App, DevicePixels, Global, ImageCacheError, ImageSource, IntoElement,
-    RenderImage, Styled as _, SvgSize, Window,
+    div, img, px, size, white, App, DevicePixels, FontWeight, Global, ImageCacheError, ImageSource,
+    IntoElement, ParentElement as _, RenderImage, Styled as _, SvgSize, Window,
 };
 
 use crate::domain::file_icons::{self, FolderDecoration};
@@ -69,10 +70,11 @@ impl Artwork {
             return Artwork::File(file_icons::file_identity(name));
         }
         let decoration = FolderDecoration::of(is_symlink, is_git_repo);
-        // A repository folder takes the Git badge colour (= accent) and its
-        // glyph is knocked out in the window background (#1490).
+        // A repository folder takes the Git badge colour (`--icon-git-badge`,
+        // Git red where the theme sets none) and its glyph is knocked out in
+        // the window background (#1490).
         let fill = match decoration {
-            FolderDecoration::Repository => tokens.t.accent,
+            FolderDecoration::Repository => tokens.t.git_badge,
             _ => tokens.t.folder,
         };
         // A link or repository keeps its emblem instead of a badge
@@ -411,8 +413,44 @@ pub fn entry_icon(
     size: f32,
 ) -> impl IntoElement {
     let logical = (size * tokens.scale).round();
+    // `MaterialFileIcon.svelte`: in Tiles a file with no artwork of its own
+    // draws the label sheet with its extension in white bold (12/48 of the
+    // icon for three letters or fewer, 9/48 beyond), baseline at 34/48.
+    if size > 24.0 {
+        if let Some(label) = file_icons::large_label(name, is_dir) {
+            let font = if label.chars().count() <= 3 {
+                12.0
+            } else {
+                9.0
+            } * logical
+                / 48.0;
+            let baseline = 34.0 * logical / 48.0;
+            return div()
+                .relative()
+                .flex_none()
+                .size(px(logical))
+                .child(artwork_image(Artwork::File("file-label"), logical))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        // The line box's baseline sits ~0.8 of the font
+                        // below its top.
+                        .top(px(baseline - font * 0.8))
+                        .h(px(font))
+                        .line_height(px(font))
+                        .text_center()
+                        .text_size(px(font))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(white())
+                        .child(label.clone().test_text(label)),
+                )
+                .into_any_element();
+        }
+    }
     let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
-    artwork_image(art, logical)
+    artwork_image(art, logical).into_any_element()
 }
 
 /// `art` drawn `logical` pixels square, rasterised for the window's scale.

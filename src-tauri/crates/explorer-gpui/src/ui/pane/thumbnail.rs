@@ -163,7 +163,7 @@ impl PaneView {
         let side = layout.icon();
         // A repository folder takes the Git badge colour, as its icon does.
         let base = if texts.is_git {
-            tk.t.accent
+            tk.t.git_badge
         } else {
             tk.t.folder
         };

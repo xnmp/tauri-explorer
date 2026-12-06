@@ -111,6 +111,9 @@ pub fn material_svg(identity: &str) -> Option<&'static str> {
         "text" => include_str!("../../../../../src/lib/components/icons/material/text.svg"),
         "code" => include_str!("../../../../../src/lib/components/icons/material/code.svg"),
         "file" => include_str!("../../../../../src/lib/components/icons/material/file.svg"),
+        "file-label" => {
+            include_str!("../../../../../src/lib/components/icons/material/file-label.svg")
+        }
         _ => return None,
     })
 }
@@ -198,6 +201,44 @@ pub fn file_identity(name: &str) -> &'static str {
     } else {
         "file"
     }
+}
+
+/// `getFileExtensionLabel` (`file-types.ts`): the extension in capitals,
+/// at most 5 characters, or a well-known extensionless file's label; empty
+/// for a folder or a name with neither.
+pub fn extension_label(name: &str, is_dir: bool) -> String {
+    if is_dir {
+        return String::new();
+    }
+    let ext = file_types::extension(name);
+    if ext.is_empty() {
+        let label = match name {
+            "Dockerfile" => "DOCK",
+            "Makefile" => "MAKE",
+            "Vagrantfile" => "VGRNT",
+            "Procfile" => "PROC",
+            "Rakefile" => "RAKE",
+            "Gemfile" => "GEM",
+            "Brewfile" => "BREW",
+            "Justfile" => "JUST",
+            "CMakeLists.txt" => "CMAKE",
+            "PKGBUILD" => "PKG",
+            _ => "",
+        };
+        return label.to_string();
+    }
+    ext.to_uppercase().chars().take(5).collect()
+}
+
+/// `MaterialFileIcon.svelte`: a large (Tiles) icon for a file with no
+/// artwork of its own (`file`) draws the `file-label` sheet with its
+/// extension label ("BIN") on it.
+pub fn large_label(name: &str, is_dir: bool) -> Option<String> {
+    if is_dir || file_identity(name) != "file" {
+        return None;
+    }
+    let label = extension_label(name, false);
+    (!label.is_empty()).then_some(label)
 }
 
 /// Replaces every CSS custom-property reference `var(--name, fallback)` in
@@ -321,6 +362,27 @@ pub fn folder_svg(
     }
     svg.push_str("</svg>");
     svg
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn extension_labels_follow_the_webview() {
+        assert_eq!(extension_label("archive.bin", false), "BIN");
+        assert_eq!(extension_label("a.Tar.Zst", false), "ZST");
+        assert_eq!(extension_label("data.longextension", false), "LONGE");
+        assert_eq!(extension_label("Makefile", false), "MAKE");
+        assert_eq!(extension_label("README", false), "");
+        assert_eq!(extension_label(".bashrc", false), "");
+        assert_eq!(extension_label("dir.d", true), "");
+        // Only files with no artwork of their own carry it in Tiles.
+        assert_eq!(large_label("archive.bin", false).as_deref(), Some("BIN"));
+        assert_eq!(large_label("main.rs", false), None);
+        assert_eq!(large_label("README", false), None);
+        assert!(material_svg("file-label").is_some());
+    }
 }
 
 #[cfg(test)]

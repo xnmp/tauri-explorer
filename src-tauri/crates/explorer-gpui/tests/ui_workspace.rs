@@ -2567,6 +2567,37 @@ fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
     }
 }
 
+/// `MaterialFileIcon.svelte`: in Tiles, a file with no artwork of its own
+/// draws the label sheet with its extension ("BIN"); in Details it keeps
+/// the plain document icon. The parity report found GPUI's `archive.bin`
+/// tile with a plain icon.
+#[gpui_kit::test]
+fn an_unknown_files_tile_shows_its_extension_label(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("archive.bin"), [0u8, 1, 2]).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let entry = SharedString::from(format!("entry-{}", s(&fx.root.join("archive.bin"))));
+    let texts_of = |cx: &mut TestAppContext| {
+        let want = gpui_kit::ElementId::from(entry.clone());
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&want))
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(
+        !texts_of(cx).contains(&"BIN".to_string()),
+        "Details: no label"
+    );
+    run(cx, &fx, CommandId::ViewTiles);
+    let texts = texts_of(cx);
+    assert!(texts.contains(&"BIN".to_string()), "{texts:?}");
+}
+
 /// `.tile-item { padding: 6px 4px 6px; border: 1px solid transparent }`
 /// (small tiles): the name wraps within the tile less 5px a side, so
 /// neighbouring names keep 10px or more between them. The parity report

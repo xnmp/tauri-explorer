@@ -115,6 +115,10 @@ pub struct ThemeTokens {
     pub success: Rgba,
     pub caution: Rgba,
     pub folder: Rgba,
+    /// `--icon-git-badge`: a repository folder's colour. The bundled
+    /// themes set it to their accent; a theme that leaves it unset gets
+    /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
+    pub git_badge: Rgba,
     /// `--address-bar-bg` / `-stroke` and their hover values: the address
     /// field's pill.
     pub address_bar: Rgba,
@@ -237,6 +241,7 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x0f7b0f),
     caution: Rgba::hex(0x9d5d00),
     folder: Rgba::hex(0xe8a800),
+    git_badge: Rgba::hex(0x0066cc),
     address_bar: Rgba::with_alpha(0x000000, 0.04),
     address_bar_stroke: Rgba::with_alpha(0x000000, 0.12),
     address_bar_hover: Rgba::with_alpha(0x000000, 0.06),
@@ -276,6 +281,7 @@ pub const DARK: ThemeTokens = ThemeTokens {
     success: Rgba::hex(0x69db7c),
     caution: Rgba::hex(0xffd43b),
     folder: Rgba::hex(0xffc83d),
+    git_badge: Rgba::hex(0x4cc2f4),
     address_bar: Rgba::with_alpha(0xffffff, 0.12),
     address_bar_stroke: Rgba::with_alpha(0xffffff, 0.18),
     address_bar_hover: Rgba::with_alpha(0xffffff, 0.16),
@@ -449,6 +455,7 @@ impl ThemeTokens {
             success: c("system-success", base.success),
             caution: c("system-caution", base.caution),
             folder: c("icon-folder", base.folder),
+            git_badge: c("icon-git-badge", GIT_BADGE_FALLBACK),
             address_bar: c("address-bar-bg", base.address_bar),
             address_bar_stroke: c("address-bar-stroke", base.address_bar_stroke),
             address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
@@ -466,6 +473,9 @@ impl ThemeTokens {
         }
     }
 }
+
+/// `var(--icon-git-badge, #f05033)`.
+pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
 
 /// The bundled light or dark token set.
 pub fn tokens(dark: bool) -> ThemeTokens {
@@ -606,6 +616,30 @@ mod tests {
             catalog.tokens("nord", false).background,
             Rgba::hex(0x2e3440),
             "the bundled rule's other variables still apply"
+        );
+    }
+
+    /// `FolderIcon.svelte`: a repository folder is `var(--icon-git-badge,
+    /// #f05033)`. The bundled themes set it (mostly to their accent); a
+    /// user theme such as Everforest leaves it unset, so its repository
+    /// folders are Git red, not the accent (the parity report).
+    #[test]
+    fn repository_folders_take_the_git_badge_or_git_red() {
+        let user = vec![(
+            "everforest.css".to_string(),
+            r#"[data-theme="everforest"] { color-scheme: dark; --theme-name: "Everforest"; --accent: #a7c080; --icon-folder: #a7c080; }"#
+                .to_string(),
+        )];
+        let catalog = ThemeCatalog::new(&user);
+        let ever = catalog.tokens("everforest", false);
+        assert_eq!(ever.git_badge, Rgba::hex(0xf05033));
+        assert_eq!(ever.git_badge, GIT_BADGE_FALLBACK);
+        let dark = catalog.tokens("dark", true);
+        assert_eq!(dark.git_badge, dark.accent, "dark.css: var(--accent)");
+        assert_eq!(
+            catalog.tokens("horizon", true).git_badge,
+            Rgba::hex(0xb877db),
+            "horizon.css sets its own"
         );
     }
 

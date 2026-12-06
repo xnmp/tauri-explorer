@@ -56,6 +56,15 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// A committed repo {tracked.txt, clean.txt, sub/inner.txt}, then:
 /// tracked.txt and sub/inner.txt modified, new.txt untracked.
+///
+/// The edits change each file's size. A same-size edit in the same second
+/// as `git commit` is racily clean, and the platform's libgit2 index write
+/// (staging) currently lets git's CLI forget it once the clock passes that
+/// second: the badges then really are wrong, about 1 run in 5. That shared
+/// bug has its own deterministic test,
+/// `model::git::tests::staging_keeps_a_same_second_same_size_edit_modified_for_git`
+/// (`docs/lessons/2022-gpui-libgit2-racy-index.md`); these suites test the
+/// shell, not the race.
 fn repo() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -70,8 +79,8 @@ fn repo() -> (TempDir, PathBuf) {
     }
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "init"]);
-    fs::write(root.join("tracked.txt"), "v2\n").unwrap();
-    fs::write(root.join("sub/inner.txt"), "v2\n").unwrap();
+    fs::write(root.join("tracked.txt"), "v2 edited\n").unwrap();
+    fs::write(root.join("sub/inner.txt"), "v2 edited\n").unwrap();
     fs::write(root.join("new.txt"), "n\n").unwrap();
     (dir, root)
 }
@@ -458,7 +467,7 @@ fn amend_rewrites_the_previous_commit(cx: &mut TestAppContext) {
         git(&fx.root, &["log", "-1", "--format=%s"]),
         "init, amended\n"
     );
-    assert_eq!(git(&fx.root, &["show", "HEAD:tracked.txt"]), "v2\n");
+    assert_eq!(git(&fx.root, &["show", "HEAD:tracked.txt"]), "v2 edited\n");
 }
 
 #[gpui_kit::test]

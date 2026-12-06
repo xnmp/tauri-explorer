@@ -356,6 +356,71 @@ mod tests {
         assert_eq!(snap.statuses.get("clean.txt"), None);
     }
 
+    /// A same-size edit made in the same second as the index write must stay
+    /// "modified" for git's CLI after the app stages another file. libgit2
+    /// judges racily clean entries to the nanosecond, while git (built
+    /// without `USE_NSEC`, the default) compares whole seconds: an entry a few
+    /// milliseconds older than the index it was read from is not smudged, and
+    /// once the rewritten index is a second newer, `git status` trusts the
+    /// stale stat data and reports the edited file clean. That is what made
+    /// `ui_git::enter_commits_the_staged_changes_with_the_message` flaky
+    /// (`docs/lessons/2022-gpui-libgit2-racy-index.md`). The timestamps are
+    /// set explicitly, so the race is reproduced every run; ctime cannot be
+    /// set, so the repository ignores it (`core.trustctime=false`), as the
+    /// real race does by happening within one second.
+    #[test]
+    #[ignore = "needs the shared explorer-platform fix: git_index_lock must give libgit2 a whole-second index stamp"]
+    fn staging_keeps_a_same_second_same_size_edit_modified_for_git() {
+        use std::time::{Duration, SystemTime};
+        let (_d, root) = repo();
+        git(&root, &["config", "core.trustctime", "false"]);
+        let at = |secs: u64, nanos: u32| SystemTime::UNIX_EPOCH + Duration::new(secs, nanos);
+        let set_mtime = |path: &Path, t: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        // `--no-optional-locks` throughout: a plain `git status` refreshes
+        // and rewrites the index itself, smudging the entry the git way.
+        // An hour ago, so the app's write lands in a later second.
+        let base = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 3600;
+        let inner = root.join("sub/inner.txt");
+        set_mtime(&inner, at(base, 100));
+        git(&root, &["add", "sub/inner.txt"]);
+        // The index was written 100ns after the entry's mtime, and the file
+        // was then rewritten (same size) within that same second.
+        set_mtime(&root.join(".git/index"), at(base, 300));
+        fs::write(&inner, "v2\n").unwrap();
+        set_mtime(&inner, at(base, 200));
+        assert_eq!(
+            git(
+                &root,
+                &["--no-optional-locks", "status", "--porcelain", "sub"]
+            ),
+            " M sub/inner.txt\n",
+            "git sees the racy entry before the app writes the index"
+        );
+        fs::write(root.join("tracked.txt"), "v2\n").unwrap();
+        stage(&w(&root), &["tracked.txt".into()]).unwrap();
+        assert_eq!(
+            git(
+                &root,
+                &["--no-optional-locks", "status", "--porcelain", "sub"]
+            ),
+            " M sub/inner.txt\n",
+            "staging another file must not hide the edit from git"
+        );
+        let snap = load_badges(&w(&root), &AtomicBool::new(false)).unwrap();
+        assert_eq!(snap.statuses.get("sub"), Some(&GitStatusCode::Modified));
+    }
+
     #[test]
     fn badges_outside_a_repo_are_empty() {
         let dir = tempfile::tempdir().unwrap();

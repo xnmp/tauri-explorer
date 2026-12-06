@@ -22,6 +22,7 @@ pub mod pane;
 pub mod picker;
 pub mod preview;
 pub mod recovery;
+pub mod report;
 pub mod resolutions;
 pub mod scm;
 pub mod scrollbar;
@@ -233,6 +234,22 @@ pub fn run(start: Option<String>) {
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             state.open_history_file = crate::model::open_history::Persistence::platform();
             state.crash_dir = crate::model::crash::default_dir();
+            // Report Issue: the relay with this shell's version, the
+            // GitHub fallback, this session's warnings and a draft that
+            // outlives the process (beside gpui-state.json).
+            state.report_sender = report::app_sender();
+            state.url_opener = report::app_opener();
+            state.recent_errors = report::app_errors();
+            state.report_draft_file = crate::model::store::Store::default_path()
+                .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
+            state.report =
+                crate::model::user_report::Drafts::load(state.report_draft_file.as_deref());
+            static RING: explorer_platform::recent_errors::RingLog =
+                explorer_platform::recent_errors::RingLog;
+            if log::set_logger(&RING).is_ok() {
+                log::set_max_level(log::LevelFilter::Warn);
+            }
+            explorer_platform::load_diagnostics::set_app_version(about::VERSION);
             if let Some(dir) = state.crash_dir.clone() {
                 crate::model::crash::install_panic_hook(dir);
             }

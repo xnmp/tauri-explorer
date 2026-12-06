@@ -54,4 +54,5 @@ pub mod tile_panels;
 pub mod titlebar;
 pub mod toast;
 pub mod trash_label;
+pub mod user_report;
 pub mod wire;

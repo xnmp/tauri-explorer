@@ -1,0 +1,1010 @@
+//! Report Issue (`UserReportDialog.svelte`, `help.reportIssue`, Alt+I): a
+//! bug or feature report with optional contact, images and videos, and
+//! reporter-approved diagnostics, sent through `explorer_platform`'s
+//! `user_report` (the relay) with this shell's version. The draft is
+//! `model::user_report` in `AppState`; rules and messages are
+//! `domain::user_report`.
+//!
+//! Submit closes the dialog at once (#596): a "Submitting report…" progress
+//! toast stands until the outcome, then the success toast or the failure's,
+//! and a definite failure opens GitHub's new-issue form with the draft.
+//! Sending and opening a browser go through `AppState::report_sender` and
+//! `AppState::url_opener`; tests record both, so nothing leaves the machine.
+
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::toast::ToastKind;
+use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
+use crate::model::user_report::{Attachment, Submission};
+use crate::ui::app_state::AppState;
+use crate::ui::settings::{backdrop, text_button, DialogEvent, RADIUS_LG};
+use crate::ui::theme::Tokens;
+
+use explorer_platform::user_report::{
+    ReportAttachment, ReportDiagnostic, ReportSubmission, SubmitReportError, SubmittedUserReport,
+};
+
+/// Sends a report (the relay in the app; a recording double in tests). The
+/// second argument is the scale factor of the window it was written in.
+pub type ReportSender = Rc<
+    dyn Fn(
+        ReportSubmission,
+        Option<f64>,
+    ) -> LocalBoxFuture<'static, Result<SubmittedUserReport, SubmitReportError>>,
+>;
+/// Opens a GitHub URL in the browser (the fallback).
+pub type UrlOpener = Rc<dyn Fn(&str, &mut App) -> Result<(), String>>;
+/// The redacted recent-errors excerpt (`recent_errors::recent_errors`).
+pub type ErrorsSource = Rc<dyn Fn() -> LocalBoxFuture<'static, String>>;
+
+/// The defaults outside the app: nothing is ever sent or opened.
+pub fn refusing_sender() -> ReportSender {
+    Rc::new(|_, _| {
+        Box::pin(async {
+            Err(SubmitReportError::new(
+                "server_rejected",
+                "Reports are not sent from this build",
+            ))
+        })
+    })
+}
+
+pub fn refusing_opener() -> UrlOpener {
+    Rc::new(|_, _| Err("No browser in this build".into()))
+}
+
+pub fn no_errors() -> ErrorsSource {
+    Rc::new(|| Box::pin(async { String::new() }))
+}
+
+/// The app's wiring: the platform relay with this shell's version, a
+/// GitHub-only browser opener and this session's logged warnings.
+pub fn app_sender() -> ReportSender {
+    Rc::new(|submission, scale| {
+        Box::pin(crate::model::platform::spawn(
+            explorer_platform::user_report::submit_user_report(
+                submission,
+                move || scale,
+                crate::ui::about::VERSION,
+            ),
+        ))
+    })
+}
+
+pub fn app_opener() -> UrlOpener {
+    Rc::new(|url, cx| {
+        // Host-pinned, as the app's `open_external_url`: this opens the
+        // repository's issue form and nothing else.
+        if !explorer_platform::update_check::is_github_url(url) {
+            return Err("Only https://github.com/ URLs may be opened".into());
+        }
+        cx.open_url(url);
+        Ok(())
+    })
+}
+
+pub fn app_errors() -> ErrorsSource {
+    Rc::new(|| {
+        Box::pin(crate::model::platform::spawn(
+            explorer_platform::recent_errors::recent_errors(),
+        ))
+    })
+}
+
+/// The crash the notice handed over (`crashReportStore.attached`): offered
+/// as a diagnostics section until a report is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedCrash {
+    pub file_name: String,
+    pub contents: String,
+    pub unclean: bool,
+}
+
+/// `.user-report-dialog { width: min(560px, 100vw - 32px) }`.
+const WIDTH: f32 = 560.;
+
+pub struct ReportView {
+    focus: FocusHandle,
+    title: Entity<InputState>,
+    body: Entity<TextareaState>,
+    contact: Entity<InputState>,
+    _subs: Vec<Subscription>,
+    /// The attachment error under the buttons (`role="alert"`).
+    error: Option<String>,
+    include_crash: bool,
+    /// Opt-in sections ticked this open (all off on every open).
+    ticked: Vec<DiagnosticKind>,
+    /// "Show what will be sent" expanded, per section.
+    shown: Vec<DiagnosticKind>,
+    recent_errors: String,
+    scroll: ScrollHandle,
+    _errors: Task<()>,
+}
+
+impl EventEmitter<DialogEvent> for ReportView {}
+
+impl Focusable for ReportView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ReportView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let text = AppState::get(cx).report.text().clone();
+        let title = cx.new(|cx| InputState::new(window, cx).default_value(text.title.clone()));
+        let body = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(8)
+                .default_value(text.body.clone())
+        });
+        let contact = cx.new(|cx| InputState::new(window, cx).default_value(text.contact.clone()));
+        let subs = vec![
+            cx.subscribe_in(&title, window, |this, input, ev: &InputEvent, w, cx| {
+                this.input_event(ev, Field::Title, input.read(cx).value().to_string(), w, cx)
+            }),
+            cx.subscribe_in(&body, window, |this, input, ev: &InputEvent, w, cx| {
+                this.input_event(ev, Field::Body, input.read(cx).value().to_string(), w, cx)
+            }),
+            cx.subscribe_in(&contact, window, |this, input, ev: &InputEvent, w, cx| {
+                this.input_event(
+                    ev,
+                    Field::Contact,
+                    input.read(cx).value().to_string(),
+                    w,
+                    cx,
+                )
+            }),
+        ];
+        // The title is the first step (`autofocus`).
+        title.update(cx, |t, cx| t.focus(window, cx));
+        let source = AppState::get(cx).recent_errors.clone();
+        let errors = cx.spawn(async move |this, cx| {
+            let text = source().await;
+            this.update(cx, |this, cx| {
+                this.recent_errors = text;
+                cx.notify();
+            })
+            .ok();
+        });
+        Self {
+            focus: cx.focus_handle(),
+            title,
+            body,
+            contact,
+            _subs: subs,
+            error: None,
+            include_crash: true,
+            ticked: Vec::new(),
+            shown: Vec::new(),
+            recent_errors: String::new(),
+            scroll: ScrollHandle::new(),
+            _errors: errors,
+        }
+    }
+
+    pub fn title_input(&self) -> &Entity<InputState> {
+        &self.title
+    }
+
+    pub fn description_input(&self) -> &Entity<TextareaState> {
+        &self.body
+    }
+
+    pub fn contact_input(&self) -> &Entity<InputState> {
+        &self.contact
+    }
+
+    /// The attachment error shown, if any (tests).
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn input_event(
+        &mut self,
+        ev: &InputEvent,
+        field: Field,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            InputEvent::Change => {
+                AppState::update_report(cx, |d| {
+                    d.update(|t| match field {
+                        Field::Title => t.title = value,
+                        Field::Body => t.body = value,
+                        Field::Contact => t.contact = value,
+                    });
+                });
+                cx.notify();
+            }
+            // A form field's Enter submits (Shift+Enter in the description
+            // is a newline); Ctrl+Enter submits from any field.
+            InputEvent::PressEnter { secondary, .. }
+                if *secondary || !matches!(field, Field::Body) =>
+            {
+                self.submit(window, cx)
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        AppState::update_report(cx, |d| {
+            d.update(|t| t.kind = kind);
+        });
+        cx.notify();
+    }
+
+    fn can_submit(&self, cx: &App) -> bool {
+        let d = &AppState::get(cx).report;
+        !d.text().title.trim().is_empty() && !d.submitting() && !d.reading()
+    }
+
+    /// The sections as they would be sent now: the attached crash first,
+    /// then the ticked opt-in ones, each fitted to the room left.
+    fn diagnostics(&self, cx: &App) -> Diagnostics {
+        let state = AppState::get(cx);
+        let text = state.report.text();
+        let budget = rules::diagnostics_budget(&text.body, &text.contact);
+        let crash = state
+            .attached_crash
+            .as_ref()
+            .map(|c| rules::fit_text(&c.contents, rules::section_budget(budget)))
+            .unwrap_or_default();
+        let after_crash = if !crash.is_empty() && self.include_crash {
+            rules::budget_after(budget, &crash)
+        } else {
+            budget
+        };
+        let candidates = if text.kind == Kind::Bug {
+            vec![(DiagnosticKind::RecentErrors, self.recent_errors.clone())]
+        } else {
+            Vec::new()
+        };
+        let plan = rules::plan_opt_in(&candidates, &self.ticked, after_crash);
+        Diagnostics { crash, plan }
+    }
+
+    /// Submit: takes the draft, closes the dialog and sends it in the
+    /// background (`submit()`).
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit(cx) {
+            return;
+        }
+        let diagnostics = self.diagnostics(cx);
+        let mut sections: Vec<(DiagnosticKind, String)> = Vec::new();
+        let crash_offered = !diagnostics.crash.is_empty();
+        if crash_offered && self.include_crash {
+            sections.push((DiagnosticKind::CrashReport, diagnostics.crash.clone()));
+        }
+        sections.extend(
+            diagnostics
+                .plan
+                .iter()
+                .filter(|p| p.included)
+                .map(|p| (p.section.kind, p.text.clone())),
+        );
+        let Some(submission) = cx.global_mut::<AppState>().report.begin_submission() else {
+            return;
+        };
+        persist_draft(cx);
+        let client = crate::ui::mutations::session(window, cx).client;
+        let scale = Some(f64::from(window.scale_factor()));
+        cx.emit(DialogEvent::Close);
+        send(submission, sections, crash_offered, client, scale, cx);
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        if AppState::get(cx).report.submitting() {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add images and videos".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.add_files(paths, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Admits picked `paths`: their names, types and sizes first, then
+    /// their bytes, read off the UI thread and checked again against the
+    /// attachments as they are by then.
+    pub fn add_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let picked: Vec<rules::PickedFile> = paths
+            .iter()
+            .map(|p| {
+                let name = p
+                    .file_name()
+                    .map(crate::domain::wire::name_to_wire)
+                    .map(|n| crate::domain::wire::display(&n))
+                    .unwrap_or_default();
+                rules::PickedFile {
+                    media_type: rules::media_type_for(&name),
+                    size: std::fs::metadata(p).map_or(0, |m| m.len() as usize),
+                    name,
+                }
+            })
+            .collect();
+        let usage = AppState::get(cx).report.usage();
+        if let Some(error) = rules::validate_files(&picked, usage) {
+            self.error = Some(error);
+            cx.notify();
+            return;
+        }
+        let Some(token) = cx.global_mut::<AppState>().report.begin_read() else {
+            return;
+        };
+        self.error = None;
+        let read = AppState::spawn_blocking(cx, move || {
+            picked
+                .into_iter()
+                .zip(paths)
+                .map(|(file, path)| {
+                    let bytes = std::fs::read(&path).map_err(|_| {
+                        "Could not read the selected attachments. Try selecting them again."
+                            .to_string()
+                    })?;
+                    Ok((file.name, file.media_type.unwrap_or_default(), bytes))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| {
+                let error = cx.global_mut::<AppState>().report.finish_read(token, read);
+                this.error = error;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        AppState::update_report(cx, |d| d.remove_attachment(index));
+        self.error = None;
+        cx.notify();
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if k.key == "escape" {
+            cx.stop_propagation();
+            cx.emit(DialogEvent::Close);
+        } else if k.key == "enter" && (k.modifiers.control || k.modifiers.platform) {
+            cx.stop_propagation();
+            self.submit(window, cx);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Title,
+    Body,
+    Contact,
+}
+
+struct Diagnostics {
+    crash: String,
+    plan: Vec<rules::Planned>,
+}
+
+/// Writes the draft's text if it changed, off the UI thread.
+pub fn persist_draft(cx: &mut App) {
+    let Some(file) = AppState::get(cx).report_draft_file.clone() else {
+        cx.global_mut::<AppState>().report.take_unsaved();
+        return;
+    };
+    let Some(json) = cx.global_mut::<AppState>().report.take_unsaved() else {
+        return;
+    };
+    AppState::spawn_blocking(cx, move || {
+        let _ = crate::model::user_report::write(&file, &json);
+    })
+    .detach();
+}
+
+fn to_platform(a: &Attachment) -> ReportAttachment {
+    use base64::Engine as _;
+    ReportAttachment {
+        name: a.name.clone(),
+        media_type: a.media_type.to_string(),
+        data: base64::engine::general_purpose::STANDARD.encode(&a.bytes),
+    }
+}
+
+/// Sends `submission` and reports the outcome in window `client`. Runs at
+/// app level: it settles even if the window closes first.
+fn send(
+    submission: Submission,
+    sections: Vec<(DiagnosticKind, String)>,
+    crash_settled: bool,
+    client: u64,
+    scale: Option<f64>,
+    cx: &mut App,
+) {
+    let pending = show_progress(client, "Submitting report\u{2026}", cx);
+    let draft = &submission.draft;
+    let request = ReportSubmission {
+        title: draft.title.clone(),
+        body: draft.body.clone(),
+        kind: draft.kind.as_str().into(),
+        contact: (!draft.contact.is_empty()).then(|| draft.contact.clone()),
+        attachments: Some(submission.attachments.iter().map(to_platform).collect()),
+        diagnostics: (!sections.is_empty()).then(|| {
+            sections
+                .iter()
+                .map(|(kind, text)| ReportDiagnostic {
+                    kind: kind.platform(),
+                    text: text.clone(),
+                })
+                .collect()
+        }),
+        use_github_token: Some(false),
+    };
+    // Not counted as a file mutation: a report held by the relay is the
+    // user's to wait for, not work the app must settle.
+    let work = (AppState::get(cx).report_sender)(request, scale);
+    cx.spawn(async move |cx| {
+        let result = work.await;
+        cx.update(|cx| {
+            // Retire the indicator before each outcome toast (#596).
+            dismiss(client, pending, cx);
+            match result {
+                Ok(issue) => {
+                    cx.global_mut::<AppState>()
+                        .report
+                        .finish_submission(&submission, true);
+                    if crash_settled {
+                        cx.global_mut::<AppState>().attached_crash = None;
+                    }
+                    toast_for(
+                        client,
+                        ToastKind::Success,
+                        format!("Report submitted \u{2014} Issue #{}", issue.number),
+                        6000,
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    cx.global_mut::<AppState>()
+                        .report
+                        .finish_submission(&submission, false);
+                    fail(&submission, &sections, error, client, cx);
+                }
+            }
+            persist_draft(cx);
+        });
+    })
+    .detach();
+}
+
+/// A failed submission: say why, and for a definite failure open GitHub's
+/// form with the draft (`submit()`'s catch).
+fn fail(
+    submission: &Submission,
+    sections: &[(DiagnosticKind, String)],
+    error: SubmitReportError,
+    client: u64,
+    cx: &mut App,
+) {
+    let toast =
+        |message: String, cx: &mut App| toast_for(client, ToastKind::Error, message, 8000, cx);
+    if error.kind == "submission_uncertain" {
+        toast_for(client, ToastKind::Error, rules::UNCERTAIN.into(), 10000, cx);
+        return;
+    }
+    let draft = &submission.draft;
+    let url = rules::fallback_url(&rules::FallbackDraft {
+        title: &draft.title,
+        body: &draft.body,
+        contact: &draft.contact,
+        kind: draft.kind,
+        diagnostics: sections,
+    });
+    if !submission.attachments.is_empty() {
+        let mut message = rules::attachment_failure_message(error.kind, &error.message);
+        if url.is_some() {
+            message.push_str(" Opening GitHub; add the attachments there manually.");
+        }
+        toast(message, cx);
+    } else {
+        toast_for(
+            client,
+            ToastKind::Error,
+            rules::fallback_notice(error.kind),
+            6000,
+            cx,
+        );
+        if url.is_none() {
+            toast(rules::TOO_LONG.into(), cx);
+            return;
+        }
+    }
+    if let Some(url) = url {
+        let opener = AppState::get(cx).url_opener.clone();
+        if opener(&url, cx).is_err() {
+            toast(rules::BROWSER_FAILED.into(), cx);
+        }
+    }
+}
+
+/// A toast in window `client` for `ms` milliseconds.
+fn toast_for(client: u64, kind: ToastKind, message: String, ms: u64, cx: &mut App) {
+    if let Some(ws) = AppState::get(cx).workspaces.get(&client).cloned() {
+        ws.update(cx, |ws, cx| {
+            ws.show_toast_for(kind, message, std::time::Duration::from_millis(ms), cx);
+        })
+        .ok();
+    }
+}
+
+fn show_progress(client: u64, message: &str, cx: &mut App) -> Option<u64> {
+    let ws = AppState::get(cx).workspaces.get(&client).cloned()?;
+    ws.update(cx, |ws, cx| ws.show_progress(message.into(), cx))
+        .ok()
+}
+
+fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
+    let (Some(id), Some(ws)) = (id, AppState::get(cx).workspaces.get(&client).cloned()) else {
+        return;
+    };
+    ws.update(cx, |ws, cx| ws.dismiss_toast(id, cx)).ok();
+}
+
+fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .text_size(tk.px(12.))
+        .text_color(tk.c(|t| t.text_secondary))
+        .child(text.clone().test_text(text))
+}
+
+fn hint(text: impl Into<SharedString>, tk: &Tokens) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .text_size(tk.px(11.))
+        .text_color(tk.c(|t| t.text_tertiary))
+        .child(text.clone().test_text(text))
+}
+
+fn checkbox(id: impl Into<ElementId>, on: bool, text: &str, tk: &Tokens) -> Stateful<Div> {
+    let text = SharedString::from(text.to_string());
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(tk.px(8.))
+        .cursor_pointer()
+        .child(
+            div()
+                .size(tk.px(14.))
+                .rounded(tk.px(3.))
+                .border_1()
+                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                .when(on, |d| d.bg(tk.c(|t| t.accent))),
+        )
+        .child(
+            div()
+                .text_size(tk.px(13.))
+                .child(text.clone().test_text(text)),
+        )
+}
+
+impl ReportView {
+    #[allow(clippy::too_many_arguments)]
+    fn section(
+        &self,
+        kind: DiagnosticKind,
+        id: &'static str,
+        toggle: AnyElement,
+        hint_text: String,
+        preview: String,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.shown.contains(&kind);
+        div()
+            .id(id)
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(tk.px(6.))
+            .child(toggle)
+            .child(hint(hint_text, tk))
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id}-show")))
+                    .test_support()
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.accent))
+                    .cursor_pointer()
+                    .child("Show what will be sent".test_text("Show what will be sent"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(i) = this.shown.iter().position(|k| *k == kind) {
+                            this.shown.remove(i);
+                        } else {
+                            this.shown.push(kind);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .p(tk.px(8.))
+                        .rounded(tk.px(6.))
+                        .bg(tk.c(|t| t.control_fill.over(t.background)))
+                        .font_family(crate::ui::theme::mono_font(cx))
+                        .text_size(tk.px(11.))
+                        .child(preview.clone().test_text(preview)),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for ReportView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let state = AppState::get(cx);
+        let draft = state.report.text().clone();
+        let attachments: Vec<(String, bool)> = state
+            .report
+            .attachments()
+            .iter()
+            .map(|a| (a.name.clone(), a.is_video()))
+            .collect();
+        let submitting = state.report.submitting();
+        let reading = state.report.reading();
+        let crash = state.attached_crash.clone();
+        let can_submit = self.can_submit(cx);
+        let diagnostics = self.diagnostics(cx);
+        let viewport = window.viewport_size();
+        // The card fits small and zoomed windows: 16px margins, and only
+        // the body scrolls, so the header and actions stay in view (#1892).
+        let width = (f32::from(viewport.width) - 32.).min(f32::from(tk.px(WIDTH)));
+        let max_h = f32::from(viewport.height) - 32.;
+
+        let kind_button = |kind: Kind, text: &'static str, cx: &mut Context<Self>| {
+            let on = draft.kind == kind;
+            div()
+                .id(SharedString::from(format!("report-kind-{}", kind.as_str())))
+                .test_support()
+                .px(tk.px(12.))
+                .py(tk.px(4.))
+                .rounded(tk.px(6.))
+                .cursor_pointer()
+                .text_size(tk.px(13.))
+                .when(on, |d| {
+                    d.bg(tk.c(|t| t.accent))
+                        .text_color(tk.c(|t| t.text_on_accent))
+                })
+                .when(!on, |d| d.bg(tk.c(|t| t.control_fill.over(t.background))))
+                .child(text.test_text(if on {
+                    format!("{text} (selected)")
+                } else {
+                    text.to_string()
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+        };
+
+        let mut body = div()
+            .id("report-body")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap(tk.px(16.))
+            .px(tk.px(24.))
+            .child(
+                div()
+                    .flex()
+                    .gap(tk.px(4.))
+                    .child(kind_button(Kind::Bug, "Bug", cx))
+                    .child(kind_button(Kind::Feature, "Feature", cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(4.))
+                    .child(label("Title", &tk))
+                    .child(Input::new(&self.title)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(4.))
+                    .child(label("Description (optional)", &tk))
+                    .child(Textarea::new(&self.body).h(tk.px(140.))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(4.))
+                    .child(label(
+                        "How can we reach you? (GitHub handle, email \u{2014} optional)",
+                        &tk,
+                    ))
+                    .child(Input::new(&self.contact)),
+            );
+
+        // Images and videos.
+        let mut media = div()
+            .id("report-attachments")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(tk.px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(label("Images and videos (optional)", &tk))
+                    .child(
+                        text_button("report-add-files", "Add images and videos", &tk)
+                            .test_support()
+                            .when(!submitting, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                            }),
+                    ),
+            )
+            .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));
+        if let Some(error) = &self.error {
+            media = media.child(
+                div()
+                    .id("report-attachment-error")
+                    .test_support()
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(error.clone().test_text(error.clone())),
+            );
+        }
+        for (i, (name, video)) in attachments.iter().enumerate() {
+            media = media.child(
+                div()
+                    .id(("report-attachment", i))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .size(tk.px(32.))
+                            .flex_none()
+                            .rounded(tk.px(4.))
+                            .bg(tk.c(|t| t.control_fill.over(t.background)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(tk.px(10.))
+                            .when(*video, |d| d.child("\u{25B6} Video")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(tk.px(12.))
+                            .child(name.clone().test_text(name.clone())),
+                    )
+                    .child(
+                        div()
+                            .id(("report-remove", i))
+                            .test_support()
+                            .px(tk.px(6.))
+                            .cursor_pointer()
+                            .child("\u{00D7}".test_text(format!("Remove {name}")))
+                            .when(!submitting, |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx)))
+                            }),
+                    ),
+            );
+        }
+        body = body.child(media);
+
+        // The crash the notice handed over.
+        if let Some(crash) = &crash {
+            if diagnostics.crash.is_empty() {
+                body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
+            } else {
+                let toggle = checkbox(
+                    "report-include-crash",
+                    self.include_crash,
+                    "Include the crash report",
+                    &tk,
+                )
+                .test_support()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.include_crash = !this.include_crash;
+                    cx.notify();
+                }))
+                .into_any_element();
+                let about = if crash.unclean {
+                    format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
+                } else {
+                    format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
+                };
+                let preview = diagnostics.crash.clone();
+                body = body.child(self.section(
+                    DiagnosticKind::CrashReport,
+                    "report-section-crash",
+                    toggle,
+                    about,
+                    preview,
+                    &tk,
+                    cx,
+                ));
+            }
+        }
+        for planned in diagnostics.plan.iter().filter(|p| p.offered) {
+            let kind = planned.section.kind;
+            let on = self.ticked.contains(&kind);
+            let toggle = checkbox(
+                SharedString::from(format!("report-include-{}", slug(kind))),
+                on,
+                planned.section.toggle,
+                &tk,
+            )
+            .test_support()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
+                    this.ticked.remove(i);
+                } else {
+                    this.ticked.push(kind);
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+            let id: &'static str = match kind {
+                DiagnosticKind::RecentErrors => "report-section-recent-errors",
+                _ => "report-section-recent-actions",
+            };
+            body = body.child(self.section(
+                kind,
+                id,
+                toggle,
+                planned.section.hint.to_string(),
+                planned.text.clone(),
+                &tk,
+                cx,
+            ));
+        }
+        let includes = (!diagnostics.crash.is_empty() && self.include_crash)
+            || diagnostics.plan.iter().any(|p| p.included);
+        let disclosure = format!(
+            "Submitting creates a public GitHub issue. {} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
+            rules::ROUTE_NOTICE,
+            if includes { "; the diagnostics you included above are" } else { "" }
+        );
+        body = body.child(
+            div()
+                .pb(tk.px(4.))
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(disclosure.clone().test_text(disclosure)),
+        );
+
+        let submit_label = if submitting {
+            "Submitting\u{2026}"
+        } else if reading {
+            "Reading attachments\u{2026}"
+        } else {
+            "Submit"
+        };
+        let cancel_label = if submitting { "Close" } else { "Cancel" };
+        let footer = div()
+            .id("report-footer")
+            .test_support()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(tk.px(8.))
+            .px(tk.px(24.))
+            .pb(tk.px(20.))
+            .child(div().flex_1().child(hint("Ctrl+Enter to submit", &tk)))
+            .child(
+                text_button("report-cancel", cancel_label, &tk)
+                    .test_support()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
+            )
+            .child(
+                div()
+                    .id("report-submit")
+                    .test_support()
+                    .px(tk.px(16.))
+                    .py(tk.px(6.))
+                    .rounded(tk.px(8.))
+                    .text_size(tk.px(13.))
+                    .bg(tk.c(|t| t.accent))
+                    .text_color(tk.c(|t| t.text_on_accent))
+                    .when(!can_submit, |d| d.opacity(0.5))
+                    .when(can_submit, |d| d.cursor_pointer())
+                    .child(submit_label.test_text(if can_submit {
+                        submit_label.to_string()
+                    } else {
+                        format!("{submit_label} (disabled)")
+                    }))
+                    .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
+            );
+
+        backdrop("report-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
+            div()
+                .id("report-dialog")
+                .test_support()
+                .track_focus(&self.focus)
+                .key_context("ReportDialog")
+                .capture_key_down(cx.listener(Self::key))
+                .w(px(width))
+                .max_h(px(max_h))
+                .flex()
+                .flex_col()
+                .gap(tk.px(16.))
+                .overflow_hidden()
+                .rounded(tk.px(RADIUS_LG))
+                .bg(tk.c(|t| t.background))
+                .border_1()
+                .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .id("report-header")
+                        .test_support()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(tk.px(24.))
+                        .pt(tk.px(20.))
+                        .child(
+                            div()
+                                .text_size(tk.px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Report Issue".test_text("Report Issue")),
+                        )
+                        .child(
+                            div()
+                                .id("report-close")
+                                .test_support()
+                                .cursor_pointer()
+                                .child("\u{00D7}")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
+                        ),
+                )
+                .child(body)
+                .child(footer),
+        )
+    }
+}
+
+fn slug(kind: DiagnosticKind) -> &'static str {
+    match kind {
+        DiagnosticKind::CrashReport => "crash",
+        DiagnosticKind::SlowLoads => "slow-loads",
+        DiagnosticKind::RecentErrors => "recent-errors",
+        DiagnosticKind::RecentActions => "recent-actions",
+    }
+}

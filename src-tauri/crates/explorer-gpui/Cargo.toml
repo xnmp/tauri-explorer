@@ -56,6 +56,9 @@ base64 = "0.23"
 alacritty_terminal = "0.26"
 # The conflict prompt reads the platform's ISO 8601 modified times.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Warnings and errors go to the platform's recent-errors ring, which Report
+# Issue offers (`recent_errors::RingLog`).
+log = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

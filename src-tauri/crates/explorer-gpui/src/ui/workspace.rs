@@ -85,6 +85,7 @@ pub enum Overlay {
     Recovery(Entity<crate::ui::recovery::RecoveryView>),
     OpenWith(Entity<crate::ui::open_with::OpenWithView>),
     About(Entity<crate::ui::about::AboutView>),
+    Report(Entity<crate::ui::report::ReportView>),
 }
 
 impl Overlay {
@@ -97,6 +98,7 @@ impl Overlay {
             Overlay::Recovery(v) => v.clone().into(),
             Overlay::OpenWith(v) => v.clone().into(),
             Overlay::About(v) => v.clone().into(),
+            Overlay::Report(v) => v.clone().into(),
         }
     }
 }
@@ -751,6 +753,7 @@ impl WorkspaceView {
             }),
             SwitchTheme => self.open_theme_picker(window, cx),
             About => self.open_overlay(OverlayKind::About, window, cx),
+            ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
                 ZoomIn => s.zoom_by(10),
                 ZoomOut => s.zoom_by(-10),
@@ -858,6 +861,9 @@ impl WorkspaceView {
             OverlayKind::About => {
                 Overlay::About(cx.new(|cx| crate::ui::about::AboutView::new(window, cx)))
             }
+            OverlayKind::Report => {
+                Overlay::Report(cx.new(|cx| crate::ui::report::ReportView::new(window, cx)))
+            }
         };
         let on_event =
             |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -889,6 +895,9 @@ impl WorkspaceView {
                 on_event(this, ev, w, cx)
             }),
             Overlay::About(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
+                on_event(this, ev, w, cx)
+            }),
+            Overlay::Report(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
                 on_event(this, ev, w, cx)
             }),
             Overlay::OpenWith(v) => {
@@ -1909,4 +1918,5 @@ enum OverlayKind {
     Cheatsheet,
     Recovery,
     About,
+    Report,
 }

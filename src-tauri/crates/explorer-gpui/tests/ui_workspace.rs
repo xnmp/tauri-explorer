@@ -2301,8 +2301,8 @@ fn pane_errors_show_as_toasts(cx: &mut TestAppContext) {
 }
 
 /// `CrashNotice.svelte`: the newest unseen crash report is offered once,
-/// centred 40px above the bottom; Report… opens it and Dismiss hides the
-/// banner. A second launch offers nothing.
+/// centred 40px above the bottom; Dismiss hides the banner. A second launch
+/// offers nothing.
 #[gpui_kit::test]
 fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -2341,24 +2341,15 @@ fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) 
         "{texts:?}"
     );
     assert!(texts.contains(&name), "names the file: {texts:?}");
-    with_window(cx, &fx, |w, cx| w.click("crash-report", cx));
-    settle(cx, &fx);
-    let opened = fx.launched.lock().unwrap().clone();
-    assert_eq!(
-        opened,
-        [dir.join(format!("report-{name}"))],
-        "Report… opens a plain .txt copy"
-    );
-    assert_eq!(
-        fs::read_to_string(dir.join(format!("report-{name}"))).unwrap(),
-        report,
-        "with the report's contents"
-    );
     with_window(cx, &fx, |w, cx| w.click("crash-dismiss", cx));
     settle(cx, &fx);
     assert!(with_window(cx, &fx, |w, _| w
         .try_find("crash-notice")
         .is_none()));
+    assert!(
+        fx.launched.lock().unwrap().is_empty(),
+        "nothing opened; Report… goes to Report Issue (tests/ui_report.rs)"
+    );
 
     let again = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
     std::thread::sleep(Duration::from_millis(200));

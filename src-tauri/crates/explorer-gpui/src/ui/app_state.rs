@@ -79,6 +79,18 @@ pub struct AppState {
     /// has focus (`ui::mutations::toast`).
     pub(crate) workspaces:
         std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// The Report Issue draft (`ui::report`), app-wide like the WebView's.
+    pub report: crate::model::user_report::Drafts,
+    /// Where the draft's text persists; `None` keeps it in memory.
+    pub report_draft_file: Option<PathBuf>,
+    /// Sends reports: the relay in the app, never in tests.
+    pub report_sender: crate::ui::report::ReportSender,
+    /// Opens the GitHub fallback in a browser.
+    pub url_opener: crate::ui::report::UrlOpener,
+    /// The recent-errors excerpt the dialog offers.
+    pub recent_errors: crate::ui::report::ErrorsSource,
+    /// The crash the notice handed to Report Issue.
+    pub attached_crash: Option<crate::ui::report::AttachedCrash>,
     /// An entry drag in flight, as other windows may receive it
     /// (`ui::mutations::AppDrag`).
     pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
@@ -281,6 +293,12 @@ impl AppState {
             mutations: crate::model::mutations::Mutations::new(runtime),
             sessions: Default::default(),
             app_drag: None,
+            report: Default::default(),
+            report_draft_file: None,
+            report_sender: crate::ui::report::refusing_sender(),
+            url_opener: crate::ui::report::refusing_opener(),
+            recent_errors: crate::ui::report::no_errors(),
+            attached_crash: None,
             workspaces: Default::default(),
             platform_work: Default::default(),
             platform_prompts: Default::default(),
@@ -410,6 +428,12 @@ impl AppState {
                 eprintln!("explorer-gpui: failed to save state: {e}");
             }
         }
+    }
+
+    /// Changes the Report Issue draft and saves its text if it changed.
+    pub fn update_report(cx: &mut App, f: impl FnOnce(&mut crate::model::user_report::Drafts)) {
+        f(&mut cx.global_mut::<AppState>().report);
+        crate::ui::report::persist_draft(cx);
     }
 
     /// Mutates the settings and persists the change to `settings.json`.

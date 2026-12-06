@@ -1,0 +1,798 @@
+//! Report Issue (#2022 batch G), headless. Mirrors `e2e/bug-report.spec.ts`,
+//! `user-report-draft-persistence.spec.ts`, `user-report-video.spec.ts`,
+//! `user-report-small-window.spec.ts`, `report-trails.spec.ts` and the crash
+//! notice's Report… path (`crash-notice.spec.ts`). Reports go to a recording
+//! sender and the GitHub fallback to a recording opener: nothing is sent
+//! anywhere or opened in a browser.
+
+mod common;
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::pane::ToastKind;
+use explorer_gpui::ui::report::ReportView;
+use explorer_gpui::ui::workspace::{Overlay, WorkspaceView};
+use explorer_platform::user_report::{ReportSubmission, SubmitReportError, SubmittedUserReport};
+use futures::channel::oneshot;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+const PNG: &[u8] = &[
+    0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+];
+
+/// What the recording relay answers.
+#[derive(Clone)]
+enum Reply {
+    Issue(u64),
+    Fail(&'static str),
+}
+
+#[derive(Default)]
+struct Relay {
+    sent: RefCell<Vec<ReportSubmission>>,
+    reply: RefCell<Option<Reply>>,
+    /// While set, submissions wait for this gate.
+    gate: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    relay: Rc<Relay>,
+    opened: Rc<RefCell<Vec<String>>>,
+    open_fails: Rc<RefCell<bool>>,
+}
+
+struct Options {
+    errors: String,
+    crash_dir: Option<PathBuf>,
+    draft_file: Option<PathBuf>,
+    window: (f32, f32),
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            errors: String::new(),
+            crash_dir: None,
+            draft_file: None,
+            window: (1200., 900.),
+        }
+    }
+}
+
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, Options::default())
+}
+
+fn fixture_with(cx: &mut TestAppContext, options: Options) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let relay = Rc::new(Relay::default());
+    *relay.reply.borrow_mut() = Some(Reply::Issue(5470));
+    let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+    let open_fails: Rc<RefCell<bool>> = Rc::default();
+    cx.executor().allow_parking();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.crash_dir = options.crash_dir;
+        state.report_draft_file = options.draft_file.clone();
+        state.report =
+            explorer_gpui::model::user_report::Drafts::load(options.draft_file.as_deref());
+        let r = relay.clone();
+        state.report_sender = Rc::new(move |submission, _scale| {
+            r.sent.borrow_mut().push(submission);
+            let reply = r.reply.borrow().clone().unwrap();
+            let gate = r.gate.borrow_mut().take();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.await;
+                }
+                match reply {
+                    Reply::Issue(number) => Ok(SubmittedUserReport {
+                        url: format!("https://github.com/xnmp/tauri-explorer/issues/{number}"),
+                        number,
+                    }),
+                    Reply::Fail(kind) => Err(SubmitReportError::new(kind, "relay said no")),
+                }
+            })
+        });
+        let log = opened.clone();
+        let fails = open_fails.clone();
+        state.url_opener = Rc::new(move |url, _| {
+            if *fails.borrow() {
+                return Err("no browser".into());
+            }
+            log.borrow_mut().push(url.to_string());
+            Ok(())
+        });
+        let errors = options.errors.clone();
+        state.recent_errors = Rc::new(move || {
+            let errors = errors.clone();
+            Box::pin(async move { errors })
+        });
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(options.window.0), px(options.window.1)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        relay,
+        opened,
+        open_fails,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(id, cx)
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn dialog(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<ReportView>> {
+    fx.ws.read_with(cx, |ws, _| match ws.overlay() {
+        Some(Overlay::Report(v)) => Some(v.clone()),
+        _ => None,
+    })
+}
+
+fn open(cx: &mut TestAppContext, fx: &Fixture) -> Entity<ReportView> {
+    keys(cx, fx, "alt-i");
+    dialog(cx, fx).expect("Alt+I opens Report Issue")
+}
+
+/// Focuses a field of the open dialog and types `text`.
+fn fill(cx: &mut TestAppContext, fx: &Fixture, field: Field, text: &str) {
+    let view = dialog(cx, fx).unwrap();
+    let id = view.read_with(cx, |v, _| match field {
+        Field::Title => v.title_input().entity_id(),
+        Field::Description => v.description_input().entity_id(),
+        Field::Contact => v.contact_input().entity_id(),
+    });
+    click(cx, fx, ElementId::from(("input", id)));
+    type_text(cx, fx, text);
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Title,
+    Description,
+    Contact,
+}
+
+fn values(cx: &mut TestAppContext, fx: &Fixture) -> (String, String, String) {
+    let view = dialog(cx, fx).unwrap();
+    view.read_with(cx, |v, cx| {
+        (
+            v.title_input().read(cx).value().to_string(),
+            v.description_input().read(cx).value().to_string(),
+            v.contact_input().read(cx).value().to_string(),
+        )
+    })
+}
+
+fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+fn has_toast(cx: &mut TestAppContext, fx: &Fixture, kind: ToastKind, part: &str) -> bool {
+    toasts(cx, fx)
+        .iter()
+        .any(|(k, m)| *k == kind && m.contains(part))
+}
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn hold(fx: &Fixture) -> oneshot::Sender<()> {
+    let (tx, rx) = oneshot::channel();
+    *fx.relay.gate.borrow_mut() = Some(rx);
+    tx
+}
+
+fn fail_with(fx: &Fixture, kind: &'static str) {
+    *fx.relay.reply.borrow_mut() = Some(Reply::Fail(kind));
+}
+
+fn sent(fx: &Fixture) -> Vec<ReportSubmission> {
+    fx.relay.sent.borrow().clone()
+}
+
+/// Picks `files` in the "Add images and videos" prompt.
+fn pick(cx: &mut TestAppContext, fx: &Fixture, files: Vec<PathBuf>) {
+    click(cx, fx, "report-add-files");
+    assert!(cx.did_prompt_for_paths(), "the picker opened");
+    cx.simulate_path_prompt_response(move |_| Some(files));
+    settle(cx, fx);
+}
+
+fn write(fx: &Fixture, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = fx.root.join(name);
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A minimal MP4 header (`ftyp isom`).
+fn mp4() -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 16];
+    bytes.extend_from_slice(b"ftypisom");
+    bytes.extend_from_slice(&[0, 0, 2, 0]);
+    bytes.extend_from_slice(&[0; 64]);
+    bytes
+}
+
+// ── Submitting ───────────────────────────────────────────────────────────
+
+/// "bug reports submit in-app and link the created issue", "report
+/// submission closes before the native command completes" and "an
+/// in-flight report announces itself before the outcome toast" (#596).
+#[gpui_kit::test]
+fn a_report_closes_at_once_announces_itself_and_names_the_issue(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx);
+    let shown = texts(cx, &fx);
+    assert!(shown
+        .iter()
+        .any(|t| t.contains("Submitting creates a public GitHub issue")));
+    assert!(shown
+        .iter()
+        .any(|t| t.contains("Local logs are not attached automatically")));
+    assert!(
+        shown.contains(&"Bug (selected)".to_string()),
+        "bug by default"
+    );
+    // Alt+I focused the title: typing goes there.
+    type_text(cx, &fx, "bug report title");
+    fill(cx, &fx, Field::Description, "Typed description");
+    fill(cx, &fx, Field::Contact, "@reporter");
+    let release = hold(&fx);
+    keys(cx, &fx, "ctrl-enter");
+    assert!(
+        dialog(cx, &fx).is_none(),
+        "closed before the relay answered"
+    );
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Progress,
+        "Submitting report\u{2026}"
+    ));
+    release.send(()).unwrap();
+    settle(cx, &fx);
+    assert!(
+        has_toast(cx, &fx, ToastKind::Success, "Issue #5470"),
+        "{:?}",
+        toasts(cx, &fx)
+    );
+    assert!(
+        !has_toast(cx, &fx, ToastKind::Progress, ""),
+        "indicator retired"
+    );
+    let sent = sent(&fx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].title, "bug report title");
+    assert_eq!(sent[0].body, "Typed description");
+    assert_eq!(sent[0].kind, "bug");
+    assert_eq!(sent[0].contact.as_deref(), Some("@reporter"));
+    assert!(sent[0].diagnostics.is_none());
+    // A sent report's text is gone.
+    open(cx, &fx);
+    assert_eq!(values(cx, &fx), Default::default());
+}
+
+/// "the single Report Issue command defaults to bug and accepts a blank
+/// description"; the Feature toggle files a feature.
+#[gpui_kit::test]
+fn a_title_alone_is_enough_and_feature_files_a_feature(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx);
+    assert!(
+        texts(cx, &fx).contains(&"Submit (disabled)".to_string()),
+        "no title yet"
+    );
+    type_text(cx, &fx, "Title-only");
+    click(cx, &fx, "report-kind-feature");
+    click(cx, &fx, "report-submit");
+    let sent = sent(&fx);
+    assert_eq!(
+        (sent[0].title.as_str(), sent[0].body.as_str()),
+        ("Title-only", "")
+    );
+    assert_eq!(sent[0].kind, "feature");
+}
+
+/// "an unrelated info toast does not delete the in-flight indicator".
+#[gpui_kit::test]
+fn other_toasts_never_replace_the_in_flight_indicator(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx);
+    type_text(cx, &fx, "Interrupted");
+    let release = hold(&fx);
+    keys(cx, &fx, "enter");
+    fx.ws.update(cx, |ws, cx| {
+        ws.show_toast(ToastKind::Info, "Refreshed".into(), cx)
+    });
+    settle(cx, &fx);
+    assert!(has_toast(cx, &fx, ToastKind::Info, "Refreshed"));
+    assert!(has_toast(cx, &fx, ToastKind::Progress, "Submitting report"));
+    release.send(()).unwrap();
+    settle(cx, &fx);
+    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #5470"));
+}
+
+/// "failed submission preserves the draft in the GitHub fallback" and "a
+/// failed report retires the in-flight toast before the error toast".
+#[gpui_kit::test]
+fn a_definite_failure_opens_github_with_the_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fail_with(&fx, "daily_cap");
+    open(cx, &fx);
+    click(cx, &fx, "report-kind-feature");
+    fill(cx, &fx, Field::Title, "Keep my feature title");
+    fill(
+        cx,
+        &fx,
+        Field::Description,
+        "Keep my typed description \u{1F41B}",
+    );
+    click(cx, &fx, "report-submit");
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Error,
+        "Reports are temporarily unavailable"
+    ));
+    assert!(!has_toast(cx, &fx, ToastKind::Progress, ""));
+    let opened = fx.opened.borrow().clone();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].starts_with("https://github.com/xnmp/tauri-explorer/issues/new?title=Keep+my+feature+title&body=Keep+my+typed+description+%F0%9F%90%9B"));
+    assert!(opened[0].ends_with("labels=enhancement"));
+    // The draft stays for a retry.
+    open(cx, &fx);
+    assert_eq!(values(cx, &fx).0, "Keep my feature title");
+}
+
+/// "uncertain submission keeps the draft without opening a duplicate issue
+/// form".
+#[gpui_kit::test]
+fn an_uncertain_submission_keeps_the_draft_and_opens_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fail_with(&fx, "submission_uncertain");
+    open(cx, &fx);
+    type_text(cx, &fx, "Check before retrying");
+    keys(cx, &fx, "enter");
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Error,
+        "Check recent issues before retrying"
+    ));
+    assert!(fx.opened.borrow().is_empty());
+    open(cx, &fx);
+    assert_eq!(values(cx, &fx).0, "Check before retrying");
+}
+
+/// "draft is restored when both relay and browser fallback fail" and
+/// "unicode draft is restored when it cannot fit in a fallback URL".
+#[gpui_kit::test]
+fn a_draft_github_cannot_take_is_kept_for_a_retry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fail_with(&fx, "network_unreachable");
+    *fx.open_fails.borrow_mut() = true;
+    open(cx, &fx);
+    type_text(cx, &fx, "Do not lose this title");
+    keys(cx, &fx, "enter");
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Error,
+        "Could not open GitHub. Your draft is saved"
+    ));
+    open(cx, &fx);
+    assert_eq!(values(cx, &fx).0, "Do not lose this title");
+    assert!(
+        texts(cx, &fx).contains(&"Submit".to_string()),
+        "ready to retry"
+    );
+
+    *fx.open_fails.borrow_mut() = false;
+    let description = "\u{1F41B}".repeat(4000);
+    fill(cx, &fx, Field::Description, &description);
+    keys(cx, &fx, "ctrl-enter");
+    assert!(
+        has_toast(cx, &fx, ToastKind::Error, "draft is saved"),
+        "{:?}",
+        toasts(cx, &fx)
+    );
+    assert!(fx.opened.borrow().is_empty(), "never a truncated form");
+    open(cx, &fx);
+    assert_eq!(values(cx, &fx).1, description);
+}
+
+// ── The draft ────────────────────────────────────────────────────────────
+
+/// "reopening a pending report cannot submit it twice and clears only its
+/// submitted text" and "a newer unsent draft survives the older report
+/// completing and application reload".
+#[gpui_kit::test]
+fn a_pending_report_is_sent_once_and_a_newer_draft_survives_it(cx: &mut TestAppContext) {
+    let drafts = tempfile::tempdir().unwrap();
+    let file = drafts.path().join("draft.json");
+    let fx = fixture_with(
+        cx,
+        Options {
+            draft_file: Some(file.clone()),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    type_text(cx, &fx, "First sent report");
+    let release = hold(&fx);
+    keys(cx, &fx, "enter");
+    open(cx, &fx);
+    assert!(texts(cx, &fx).contains(&"Submitting\u{2026} (disabled)".to_string()));
+    keys(cx, &fx, "ctrl-enter");
+    assert_eq!(sent(&fx).len(), 1, "a pending report cannot be sent twice");
+    fill(cx, &fx, Field::Title, " and more");
+    fill(cx, &fx, Field::Description, "This newer text must survive.");
+    click(cx, &fx, "report-cancel");
+    release.send(()).unwrap();
+    settle(cx, &fx);
+    assert!(has_toast(cx, &fx, ToastKind::Success, "Report submitted"));
+    // The newer text outlives the app.
+    let reloaded = explorer_gpui::model::user_report::Drafts::load(Some(&file));
+    assert_eq!(reloaded.text().title, "First sent report and more");
+    assert_eq!(reloaded.text().body, "This newer text must survive.");
+}
+
+/// "an unsent report survives closing the dialog and restarting the app";
+/// "a successful report clears its saved text".
+#[gpui_kit::test]
+fn the_text_survives_a_restart_until_it_is_sent(cx: &mut TestAppContext) {
+    let drafts = tempfile::tempdir().unwrap();
+    let file = drafts.path().join("draft.json");
+    let fx = fixture_with(
+        cx,
+        Options {
+            draft_file: Some(file.clone()),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    type_text(cx, &fx, "Unsent title");
+    click(cx, &fx, "report-kind-feature");
+    keys(cx, &fx, "escape");
+    assert!(dialog(cx, &fx).is_none());
+    let reloaded = explorer_gpui::model::user_report::Drafts::load(Some(&file));
+    assert_eq!(reloaded.text().title, "Unsent title");
+    assert_eq!(
+        reloaded.text().kind,
+        explorer_gpui::domain::user_report::Kind::Feature
+    );
+    open(cx, &fx);
+    keys(cx, &fx, "ctrl-enter");
+    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #5470"));
+    let reloaded = explorer_gpui::model::user_report::Drafts::load(Some(&file));
+    assert_eq!(reloaded.text().title, "", "sent text is cleared on disk");
+}
+
+// ── Attachments ──────────────────────────────────────────────────────────
+
+/// "image picker shows named previews and lets the user remove an
+/// attachment", "invalid image keeps the report draft and existing
+/// attachments", the limits, and "successful submission forwards selected
+/// images to the native report command".
+#[gpui_kit::test]
+fn picked_images_are_listed_checked_and_sent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = write(&fx, "first-screenshot.png", PNG);
+    let second = write(&fx, "second-screenshot.jpg", &[0xff, 0xd8, 0xff, 1]);
+    open(cx, &fx);
+    type_text(cx, &fx, "Keep this title");
+    pick(cx, &fx, vec![first.clone(), second]);
+    let shown = texts(cx, &fx);
+    assert!(shown.contains(&"first-screenshot.png".to_string()));
+    assert!(shown.contains(&"second-screenshot.jpg".to_string()));
+    click(cx, &fx, ("report-remove", 1usize));
+    let shown = texts(cx, &fx);
+    assert!(!shown.contains(&"second-screenshot.jpg".to_string()));
+    assert!(shown.contains(&"first-screenshot.png".to_string()));
+
+    let text = write(&fx, "not-an-image.txt", b"text");
+    pick(cx, &fx, vec![text]);
+    let error = |cx: &mut TestAppContext| {
+        dialog(cx, &fx)
+            .unwrap()
+            .read_with(cx, |v, _| v.error().map(str::to_string))
+    };
+    assert!(error(cx)
+        .unwrap()
+        .contains("PNG, JPEG, GIF, MP4, WebM, or MOV"));
+    let empty = write(&fx, "empty.png", b"");
+    pick(cx, &fx, vec![empty]);
+    assert!(error(cx).unwrap().contains("empty"));
+    let mut big = PNG.to_vec();
+    big.resize(2 * 1024 * 1024 + 1, 0);
+    let big = write(&fx, "too-large.png", &big);
+    pick(cx, &fx, vec![big]);
+    assert!(error(cx).unwrap().contains("2 MiB"));
+    let lying = write(&fx, "lying.png", b"not really a png");
+    pick(cx, &fx, vec![lying]);
+    assert!(error(cx).unwrap().contains("do not match its media type"));
+    assert_eq!(
+        values(cx, &fx).0,
+        "Keep this title",
+        "no limit loses the draft"
+    );
+    assert!(texts(cx, &fx).contains(&"first-screenshot.png".to_string()));
+
+    click(cx, &fx, "report-submit");
+    let sent = sent(&fx);
+    let attachments = sent[0].attachments.clone().unwrap();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].name, "first-screenshot.png");
+    assert_eq!(attachments[0].media_type, "image/png");
+}
+
+/// "picker video survives close and failed submission, retries and
+/// submits", and the attachment-failure toast that sends the reporter to
+/// GitHub to attach by hand.
+#[gpui_kit::test]
+fn a_video_survives_a_failed_report_and_is_sent_on_retry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let clip = write(&fx, "clip.mp4", &mp4());
+    open(cx, &fx);
+    type_text(cx, &fx, "Video report");
+    pick(cx, &fx, vec![clip]);
+    assert!(texts(cx, &fx).contains(&"clip.mp4".to_string()));
+    keys(cx, &fx, "escape");
+    fail_with(&fx, "rate_limited");
+    open(cx, &fx);
+    assert!(
+        texts(cx, &fx).contains(&"clip.mp4".to_string()),
+        "kept on close"
+    );
+    keys(cx, &fx, "ctrl-enter");
+    assert!(has_toast(cx, &fx, ToastKind::Error, "Too many reports"));
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Error,
+        "add the attachments there manually"
+    ));
+    assert_eq!(fx.opened.borrow().len(), 1);
+    *fx.relay.reply.borrow_mut() = Some(Reply::Issue(7));
+    open(cx, &fx);
+    assert!(
+        texts(cx, &fx).contains(&"clip.mp4".to_string()),
+        "kept on failure"
+    );
+    keys(cx, &fx, "ctrl-enter");
+    let sent = sent(&fx);
+    let retried = sent.last().unwrap().attachments.clone().unwrap();
+    assert_eq!(retried[0].media_type, "video/mp4");
+    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #7"));
+}
+
+// ── Diagnostics ──────────────────────────────────────────────────────────
+
+const ERRORS: &str = "This session:\n[ERROR][explorer] cannot read ~/Documents/plans: permission denied\n[WARN][explorer] status probe slow";
+
+/// `report-trails.spec.ts`: recent errors are previewed, off by default,
+/// sent only when ticked (exactly the previewed text), unticked again on
+/// every open, and not offered for a feature.
+#[gpui_kit::test]
+fn recent_errors_are_opt_in_and_sent_as_previewed(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            errors: ERRORS.into(),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    assert!(texts(cx, &fx).contains(&"Include recent errors".to_string()));
+    click(cx, &fx, "report-section-recent-errors-show");
+    assert!(texts(cx, &fx)
+        .iter()
+        .any(|t| t.contains("cannot read ~/Documents/plans")));
+    fill(cx, &fx, Field::Title, "Unticked");
+    keys(cx, &fx, "ctrl-enter");
+    assert!(sent(&fx)[0].diagnostics.is_none(), "off by default");
+
+    open(cx, &fx);
+    click(cx, &fx, "report-include-recent-errors");
+    keys(cx, &fx, "escape");
+    open(cx, &fx);
+    keys(cx, &fx, "escape");
+    open(cx, &fx);
+    fill(cx, &fx, Field::Title, "Ticked");
+    click(cx, &fx, "report-include-recent-errors");
+    keys(cx, &fx, "ctrl-enter");
+    let diagnostics = sent(&fx)[1].diagnostics.clone().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].text, ERRORS);
+
+    open(cx, &fx);
+    click(cx, &fx, "report-kind-feature");
+    assert!(!texts(cx, &fx).contains(&"Include recent errors".to_string()));
+}
+
+/// `crash-notice.spec.ts` Report… path (#1684): the banner hands the crash
+/// to Report Issue, titled after the panic, included by default, and a sent
+/// report settles it.
+#[gpui_kit::test]
+fn the_crash_banner_reports_through_report_issue(cx: &mut TestAppContext) {
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let report = explorer_gpui::model::crash::panic_report("0", "os: test", 1, "boom", "a:1:1", "");
+    explorer_platform::crash_report::publish_report(&dir, 1, report.as_bytes()).unwrap();
+    let fx = fixture_with(
+        cx,
+        Options {
+            crash_dir: Some(dir),
+            ..Default::default()
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while cx
+        .update_window(fx.handle, |_, w, _| w.try_find("crash-notice").is_none())
+        .unwrap()
+    {
+        assert!(std::time::Instant::now() < deadline, "no banner");
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, &fx);
+    }
+    click(cx, &fx, "crash-report");
+    assert!(dialog(cx, &fx).is_some(), "Report… opens Report Issue");
+    assert_eq!(values(cx, &fx).0, "Crash: boom");
+    assert!(texts(cx, &fx).contains(&"Include the crash report".to_string()));
+    assert!(cx
+        .update_window(fx.handle, |_, w, _| w.try_find("crash-notice").is_none())
+        .unwrap());
+    keys(cx, &fx, "ctrl-enter");
+    let diagnostics = sent(&fx)[0].diagnostics.clone().unwrap();
+    assert!(diagnostics[0].text.contains("panic: boom"));
+    open(cx, &fx);
+    assert!(
+        !texts(cx, &fx).contains(&"Include the crash report".to_string()),
+        "a sent report settles the crash"
+    );
+}
+
+/// `crash-notice-rejection.spec.ts`: a failure the app recovers from (here
+/// an error toast from a missing folder) records no crash, so the next
+/// launch shows no banner.
+#[gpui_kit::test]
+fn a_recovered_error_is_not_a_crash(cx: &mut TestAppContext) {
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let fx = fixture_with(
+        cx,
+        Options {
+            crash_dir: Some(dir.clone()),
+            ..Default::default()
+        },
+    );
+    let missing = explorer_gpui::domain::wire::to_wire(&fx.root.join("gone"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&missing, cx));
+    settle(cx, &fx);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "nothing recorded");
+    let again = fixture_with(
+        cx,
+        Options {
+            crash_dir: Some(dir),
+            ..Default::default()
+        },
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    settle(cx, &again);
+    assert!(cx
+        .update_window(again.handle, |_, w, _| w.try_find("crash-notice").is_none())
+        .unwrap());
+}
+
+/// `user-report-small-window.spec.ts`: in a small window the header and the
+/// actions stay inside it and only the body scrolls.
+#[gpui_kit::test]
+fn the_dialog_fits_a_small_window(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (480., 360.),
+            errors: ERRORS.into(),
+            ..Default::default()
+        },
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125));
+    settle(cx, &fx);
+    open(cx, &fx);
+    let (header, footer, body, card) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            (
+                w.find("report-header").bounds(),
+                w.find("report-footer").bounds(),
+                w.find("report-body").bounds(),
+                w.find("report-dialog").bounds(),
+            )
+        })
+        .unwrap();
+    let window = Bounds {
+        origin: Point::default(),
+        size: size(px(480.), px(360.)),
+    };
+    for (name, b) in [("header", header), ("footer", footer), ("card", card)] {
+        assert!(
+            b.top() >= window.top() && b.bottom() <= window.bottom(),
+            "{name} inside the window: {b:?}"
+        );
+        assert!(b.left() >= px(0.) && b.right() <= px(480.), "{name}: {b:?}");
+    }
+    assert!(body.top() >= header.bottom() && body.bottom() <= footer.top());
+    assert!(body.size.height > px(0.), "the body keeps room to scroll");
+}

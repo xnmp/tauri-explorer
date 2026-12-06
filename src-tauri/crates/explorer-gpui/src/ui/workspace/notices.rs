@@ -31,10 +31,21 @@ impl WorkspaceView {
     /// Shows `message`, replacing a toast of its type, and retires it after
     /// the type's duration.
     pub fn show_toast(&mut self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
-        let id = self.toasts.show(kind, message);
         let wait = Duration::from_millis(kind.duration_ms());
+        self.show_toast_for(kind, message, wait, cx);
+    }
+
+    /// Shows `message` for `duration`.
+    pub fn show_toast_for(
+        &mut self,
+        kind: ToastKind,
+        message: String,
+        duration: Duration,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.toasts.show(kind, message);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
+            cx.background_executor().timer(duration).await;
             this.update(cx, |this, cx| {
                 if this.toasts.dismiss(id) {
                     cx.notify();
@@ -44,6 +55,19 @@ impl WorkspaceView {
         })
         .detach();
         cx.notify();
+        id
+    }
+
+    /// A progress toast; returns its id for [`Self::dismiss_toast`].
+    pub fn show_progress(&mut self, message: String, cx: &mut Context<Self>) -> u64 {
+        let wait = Duration::from_millis(ToastKind::Progress.duration_ms());
+        self.show_toast_for(ToastKind::Progress, message, wait, cx)
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.toasts.dismiss(id) {
+            cx.notify();
+        }
     }
 
     /// The toasts on screen, oldest first (tests).
@@ -53,6 +77,26 @@ impl WorkspaceView {
             .iter()
             .map(|t| (t.kind, t.message.clone()))
             .collect()
+    }
+
+    /// `attachToReport`: the offered crash becomes the draft's crash section
+    /// and an empty draft becomes a bug titled after it; the dialog opens.
+    fn report_crash(&mut self, offered: &Offered, window: &mut Window, cx: &mut Context<Self>) {
+        let contents = offered.contents.clone();
+        cx.global_mut::<AppState>().attached_crash = Some(crate::ui::report::AttachedCrash {
+            file_name: offered.file_name.clone(),
+            contents: contents.clone(),
+            unclean: offered.kind == toast::CrashKind::UncleanExit,
+        });
+        AppState::update_report(cx, |d| {
+            if d.text().title.trim().is_empty() {
+                d.update(|t| {
+                    t.title = crate::domain::user_report::crash_title(&contents);
+                    t.kind = crate::domain::user_report::Kind::Bug;
+                });
+            }
+        });
+        self.run(crate::domain::commands::CommandId::ReportIssue, window, cx);
     }
 
     /// Offers the newest unseen crash report in `AppState::crash_dir`.
@@ -140,8 +184,8 @@ impl WorkspaceView {
 
     /// `.crash-notice`: centred 40px above the window's bottom, at most
     /// 720px wide, 13px text with the file name in mono, and Report… /
-    /// Dismiss buttons. Report… opens a plain-text copy of the report (the
-    /// WebView's Report Issue dialog is not ported).
+    /// Dismiss buttons. Report… hands the report to Report Issue as its
+    /// crash section, titling an empty draft after the panic (#1684).
     pub(super) fn render_notice(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         let offered = self.notice.clone()?;
         let Offered {
@@ -222,14 +266,9 @@ impl WorkspaceView {
                                 ),
                         )
                         .child(button("crash-report", "Report\u{2026}", true).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                let launcher = AppState::get(cx).launcher.clone();
-                                let opened = crate::model::crash::readable_copy(&offered)
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|copy| launcher(&copy, None));
-                                if let Err(e) = opened {
-                                    this.show_toast(ToastKind::Error, e, cx);
-                                }
+                            cx.listener(move |this, _, window, cx| {
+                                this.notice = None;
+                                this.report_crash(&offered, window, cx);
                             }),
                         ))
                         .child(

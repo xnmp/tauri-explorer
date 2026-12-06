@@ -2094,6 +2094,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "libc",
+ "log",
  "markdown",
  "notify 8.2.2",
  "same-file",

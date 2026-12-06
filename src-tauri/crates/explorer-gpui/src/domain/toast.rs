@@ -14,6 +14,10 @@ pub enum ToastKind {
     Clipboard {
         cut: bool,
     },
+    /// Work still running whose outcome arrives as its own toast later
+    /// (#596): its own type, so ordinary toasts never replace it, and
+    /// retired explicitly.
+    Progress,
 }
 
 impl ToastKind {
@@ -22,6 +26,8 @@ impl ToastKind {
         match self {
             ToastKind::Success => 1500,
             ToastKind::Info | ToastKind::Error | ToastKind::Clipboard { .. } => 3000,
+            // Only the backstop for work that never settles.
+            ToastKind::Progress => 30000,
         }
     }
 
@@ -34,6 +40,7 @@ impl ToastKind {
                 | (ToastKind::Success, ToastKind::Success)
                 | (ToastKind::Error, ToastKind::Error)
                 | (ToastKind::Clipboard { .. }, ToastKind::Clipboard { .. })
+                | (ToastKind::Progress, ToastKind::Progress)
         )
     }
 
@@ -43,7 +50,7 @@ impl ToastKind {
             ToastKind::Clipboard { cut: true } => "toast-cut",
             ToastKind::Clipboard { cut: false } => "toast-copy",
             ToastKind::Error => "toast-error",
-            ToastKind::Info | ToastKind::Success => "toast-done",
+            ToastKind::Info | ToastKind::Success | ToastKind::Progress => "toast-done",
         }
     }
 }
@@ -110,7 +117,7 @@ pub fn colors(kind: ToastKind, t: &ThemeTokens) -> (Rgba, Rgba) {
         ToastKind::Clipboard { cut: true } => (t.caution, stroke),
         ToastKind::Error => (t.critical, Rgba(196, 43, 28, 51)),
         ToastKind::Success => (t.success, Rgba(15, 123, 15, 51)),
-        ToastKind::Info => (t.text_primary, stroke),
+        ToastKind::Info | ToastKind::Progress => (t.text_primary, stroke),
     }
 }
 

@@ -75,6 +75,8 @@ fn write_report(dir: &Path, info: &std::panic::PanicHookInfo) -> std::io::Result
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offered {
     pub file_name: String,
+    /// The report's text: Report… hands it to Report Issue (#1684).
+    pub contents: String,
     pub path: PathBuf,
     pub kind: crate::domain::toast::CrashKind,
 }
@@ -99,34 +101,8 @@ pub async fn take(dir: PathBuf) -> Option<Offered> {
             CrashKind::UncleanExit => crate::domain::toast::CrashKind::UncleanExit,
         },
         file_name: report.file_name,
+        contents: report.contents,
     })
-}
-
-/// The prefix of the readable copy "Report…" opens. A consumed report is
-/// `crash-N.txt.seen`, which no application is associated with; the copy
-/// is a plain `.txt` that the next launch does not offer again (it does not
-/// start with `crash-`). Only the latest copy is kept.
-const READABLE_PREFIX: &str = "report-";
-
-/// Writes the offered report's contents to `report-<name>` beside it and
-/// returns that path, replacing any earlier copy.
-pub fn readable_copy(offered: &Offered) -> std::io::Result<PathBuf> {
-    let dir = offered
-        .path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("the report has no folder"))?;
-    for entry in std::fs::read_dir(dir)?.flatten() {
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|n| n.starts_with(READABLE_PREFIX))
-        {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-    let copy = dir.join(format!("{READABLE_PREFIX}{}", offered.file_name));
-    std::fs::copy(&offered.path, &copy)?;
-    Ok(copy)
 }
 
 #[cfg(test)]
@@ -143,32 +119,6 @@ mod tests {
             explorer_platform::crash_report::crash_kind(&r),
             explorer_platform::crash_report::CrashKind::Crash
         );
-    }
-
-    #[test]
-    fn report_opens_a_plain_txt_copy_that_is_not_offered_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let seen = dir.path().join("crash-1.txt.seen");
-        std::fs::write(&seen, "boom").unwrap();
-        std::fs::write(dir.path().join("report-crash-0.txt"), "old").unwrap();
-        let offered = Offered {
-            file_name: "crash-1.txt".into(),
-            path: seen,
-            kind: crate::domain::toast::CrashKind::Crash,
-        };
-        let copy = readable_copy(&offered).unwrap();
-        assert_eq!(copy, dir.path().join("report-crash-1.txt"));
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "boom");
-        assert!(
-            !dir.path().join("report-crash-0.txt").exists(),
-            "one copy kept"
-        );
-        assert!(!copy
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .starts_with("crash-"));
     }
 
     /// A report from a crash long ago is still offered, and stays readable:
@@ -191,10 +141,7 @@ mod tests {
             "{:?} survived the prune",
             offered.path
         );
-        assert_eq!(
-            std::fs::read_to_string(readable_copy(&offered).unwrap()).unwrap(),
-            "boom"
-        );
+        assert_eq!(offered.contents, "boom", "its text travels with it");
     }
 
     #[test]

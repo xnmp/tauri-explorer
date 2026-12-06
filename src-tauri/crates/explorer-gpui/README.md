@@ -110,6 +110,54 @@ Paths are wire strings end to end (ADR 0031). Filesystem calls go through
 come back only through `wire::to_wire`. The repo's `clippy.toml` bans lossy
 conversions, so this stays enforced.
 
+## Layout invariants
+
+`tests/common/layout.rs` checks what must hold for any rendered surface, in
+every configuration, on the last drawn frame:
+
+1. Every visible item lies inside its surface's content across the axis it
+   does not scroll along (rows cut by the scroll edges are fine; Details
+   wider than its pane may scroll sideways), and every item in a container
+   (a Folder Peek panel or card, a Miller column) inside that container.
+2. No two visible items or containers overlap.
+3. Rows span their container; grid tracks are equal, evenly spaced and fill
+   the width as `repeat(n, minmax(0, 1fr))` does.
+4. Nothing sits under a scrollbar that shows. `ui::scrollbar` draws a
+   `scrollbar-strip` element while its bar shows; the checker finds those.
+5. Text is laid out inside the item or part that owns it (wrapped or
+   ellipsised), never past its cell.
+
+Checking a new surface:
+
+```rust
+mod common;
+use common::layout::{self, Axis, Role};
+use gpui_kit::test::TestWindowExt as _;
+
+let s = cx.update_window(handle, |_, w, _| {
+    let content = layout::Rect::of(w.find("my-list").bounds());
+    layout::collect(w, "my list", &["my-list"], content, Axis::Y, |id| {
+        id.starts_with("my-row-").then_some(Role::Item)
+    })
+}).unwrap();
+layout::assert_clean(&s, "my list at 280px");
+```
+
+`collect` walks every `.test_support()` element whose path passes through
+the named scopes, gives each id a `Role` (`Item`, `Container`, `Clip`,
+`Part`, or `None` to skip), links parents by element path, owns each
+`test_text` by the deepest node on its path, and picks up scrollbar strips.
+Add `Span`s and `Grid`s for rows and tracks that must fill their box. A
+file-list pane in any view is `layout::pane_surface(window, pane, cx)`.
+`check` is pure, so a hand-built `Surface` tests the checker itself.
+
+`tests/ui_layout_invariants.rs` sweeps the panes: Details, List, Tiles and
+Miller, each with and without a Folder Peek, at pane widths 280-1920, zoom
+100/150/50%, preview on and off, one and two panes, over long names, 70
+images, an empty folder and a deep nest. It runs every width for one
+window and a rotating sample elsewhere (528 configurations, about 20 s);
+`LAYOUT_SWEEP=full` runs all 2688 (about 70 s).
+
 ## Test it
 
 ```sh

@@ -42,6 +42,19 @@ real layout bugs: rows sized to their content instead of spanning the list.
 For any list, table or form, include a bounds assertion that rows span their
 container and columns line up.
 
+## Layout invariants
+
+Every new or changed surface (a list, grid, panel, form, dialog) gets a
+layout-invariant check, not just per-item bounds asserts: build its
+`Surface` with `tests/common/layout.rs` (`collect` for any scope,
+`pane_surface` for a file-list pane) and run `assert_clean` across the
+widths, zooms and fixtures it can meet. File-list changes must keep
+`tests/ui_layout_invariants.rs` green; add a sweep axis there when a new
+setting changes layout. Lay out in design pixels: divide measured window
+sizes and scroll offsets by the zoom (`PaneView::design_viewport`) before
+comparing them with design constants. README § Layout invariants has the
+API.
+
 ## Tests
 
 - Write repro tests first and assert user-visible outcomes.

@@ -10,19 +10,74 @@
 //! is created on the platform runtime together with the search, so a start
 //! that resolves after its caller left still cancels the orphan.
 //!
-//! The shell has no recursive watcher, so it passes `Unwatched` coverage:
-//! every search walks fresh and none publishes a cached listing. The
-//! WebView's cached listing needs the Tauri app's `files::fs_watcher`
-//! coverage (#651, #1007), which is not shared yet.
+//! A root's recursive listing is cached only while a recursive native watch
+//! covers it (#651, #1007): [`Coverage`] is `explorer-platform`'s
+//! [`SearchCacheWatch`], held to the one root Quick Open last searched.
+//! Searching another root releases the previous one, so the shell keeps at
+//! most one recursive watch (they share inotify's `max_user_watches` with
+//! the directory watches) and a stale root's listings are dropped.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use explorer_platform::search::{self, SearchResultsEvent, SearchResultsSink, Unwatched};
+use explorer_platform::files::search_watch::{CacheInvalidation, GlobalSearchCache, SearchCacheWatch};
+use explorer_platform::search::{self, SearchCacheCoverage, SearchResultsEvent, SearchResultsSink};
 use futures::channel::mpsc;
 
 use crate::domain::quick_open::{BackendHit, RESULT_LIMIT};
 
-static COVERAGE: Unwatched = Unwatched;
+/// Quick Open's cache coverage: the platform watch over the last searched
+/// root only.
+pub struct Coverage<C: CacheInvalidation = GlobalSearchCache> {
+    watch: SearchCacheWatch<C>,
+    root: Mutex<Option<PathBuf>>,
+}
+
+impl<C: CacheInvalidation> Coverage<C> {
+    pub fn new(watch: SearchCacheWatch<C>) -> Self {
+        Self {
+            watch,
+            root: Mutex::new(None),
+        }
+    }
+
+    /// Makes `root` the searched root, releasing the previous one (its
+    /// recursive watch and cached listings).
+    fn retarget(&self, root: &Path) {
+        let mut current = self.root.lock().unwrap_or_else(|p| p.into_inner());
+        if current.as_deref() == Some(root) {
+            return;
+        }
+        if let Some(old) = current.replace(root.to_path_buf()) {
+            self.watch.release(&old);
+        }
+    }
+
+    /// The root currently covered (tests).
+    pub fn root(&self) -> Option<PathBuf> {
+        self.root.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+impl<C: CacheInvalidation> SearchCacheCoverage for Coverage<C> {
+    fn ensure_watched(&self, root: &Path) -> bool {
+        self.retarget(root);
+        self.watch.ensure_watched(root)
+    }
+
+    fn ensure_watched_cancellable(&self, root: &Path, cancelled: Arc<AtomicBool>) -> bool {
+        self.retarget(root);
+        self.watch.ensure_watched_cancellable(root, cancelled)
+    }
+
+    fn is_watched(&self, root: &Path) -> bool {
+        self.watch.is_watched(root)
+    }
+}
+
+static COVERAGE: LazyLock<Coverage> = LazyLock::new(|| Coverage::new(SearchCacheWatch::new()));
 
 /// One published snapshot: the backend's current top hits.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,7 +147,7 @@ impl SearchResultsSink for ChannelSink {
 pub fn start(query: String, root: String) -> impl Future<Output = Result<Stream, String>> {
     let (tx, events) = mpsc::unbounded();
     let started = crate::model::platform::spawn(async move {
-        search::start_streaming_search(ChannelSink(tx), &COVERAGE, query, root, RESULT_LIMIT, None)
+        search::start_streaming_search(ChannelSink(tx), &*COVERAGE, query, root, RESULT_LIMIT, None)
             .await
             .map(SearchGuard)
             .map_err(|e| e.to_string())
@@ -107,6 +162,91 @@ pub fn start(query: String, root: String) -> impl Future<Output = Result<Stream,
 mod tests {
     use super::*;
     use futures::StreamExt as _;
+
+    mod coverage {
+        use std::cell::Cell;
+        use std::path::Path;
+        use std::sync::Arc;
+
+        use explorer_platform::files::search_watch::SearchCacheWatch;
+        use explorer_platform::files::watch_observation::test_doubles::NativeHarness;
+        use explorer_platform::search::SearchCacheCoverage as _;
+        use explorer_platform::search_cache::SearchEntryCache;
+        use notify::event::{CreateKind, EventKind};
+
+        use super::super::Coverage;
+
+        type Cache = Arc<SearchEntryCache<String>>;
+
+        fn coverage() -> (Coverage<Cache>, Cache, NativeHarness) {
+            let cache: Cache = Arc::new(SearchEntryCache::new());
+            let native = NativeHarness::default();
+            let watch = SearchCacheWatch::with_factory(cache.clone(), native.factory());
+            (Coverage::new(watch), cache, native)
+        }
+
+        fn listing(cache: &Cache, root: &Path, walks: &Cell<usize>) -> Vec<String> {
+            let mut names = cache
+                .get_or_load(root, || {
+                    walks.set(walks.get() + 1);
+                    std::fs::read_dir(root)
+                        .unwrap()
+                        .map(|e| e.unwrap().file_name().to_str().unwrap().to_string())
+                        .collect()
+                })
+                .to_vec();
+            names.sort();
+            names
+        }
+
+        /// A searched root's listing is reused until an external change
+        /// under it, which the recursive watch turns into an invalidation.
+        #[test]
+        fn an_external_change_invalidates_the_cached_listing() {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("before.txt"), "").unwrap();
+            let (coverage, cache, native) = coverage();
+            let walks = Cell::new(0);
+            assert!(coverage.ensure_watched(root.path()), "covered once searched");
+            assert_eq!(listing(&cache, root.path(), &walks), ["before.txt"]);
+            assert_eq!(listing(&cache, root.path(), &walks), ["before.txt"]);
+            assert_eq!(walks.get(), 1, "the covered listing is reused");
+
+            let added = root.path().join("after.txt");
+            std::fs::write(&added, "").unwrap();
+            native.emit(
+                native.latest_generation(),
+                Ok(notify::Event::new(EventKind::Create(CreateKind::File)).add_path(added)),
+            );
+            assert_eq!(
+                listing(&cache, root.path(), &walks),
+                ["after.txt", "before.txt"],
+                "another program's change reached the cache"
+            );
+            assert_eq!(walks.get(), 2);
+        }
+
+        /// Searching another root releases the previous one: its watch ends
+        /// and its listings are dropped, so at most one recursive watch is
+        /// held. Searching the same root again keeps it.
+        #[test]
+        fn searching_another_root_releases_the_previous_one() {
+            let a = tempfile::tempdir().unwrap();
+            let b = tempfile::tempdir().unwrap();
+            let (coverage, cache, _native) = coverage();
+            let walks = Cell::new(0);
+            assert!(coverage.ensure_watched(a.path()));
+            listing(&cache, a.path(), &walks);
+            assert!(coverage.ensure_watched(a.path()), "same root: kept");
+            assert!(coverage.is_watched(a.path()));
+            assert!(coverage.ensure_watched(b.path()));
+            assert_eq!(coverage.root().as_deref(), Some(b.path()));
+            assert!(!coverage.is_watched(a.path()), "a's watch was released");
+            assert!(coverage.is_watched(b.path()));
+            listing(&cache, a.path(), &walks);
+            assert_eq!(walks.get(), 2, "a's cached listing was dropped");
+        }
+    }
     use std::fs;
     use std::time::Duration;
 

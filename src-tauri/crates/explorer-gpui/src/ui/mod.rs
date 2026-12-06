@@ -22,6 +22,7 @@ pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
 pub mod tab_search;
+pub mod translucency;
 pub mod theme;
 pub mod window_chrome;
 pub mod thumbnails;
@@ -130,6 +131,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
         ))),
         window_min_size: Some(size(px(480.), px(320.))),
         app_id: Some("tauri-explorer-gpui".into()),
+        window_background: translucency::for_platform(AppState::get(cx).settings.translucency),
         ..Default::default()
     };
     if cfg!(target_os = "macos") {

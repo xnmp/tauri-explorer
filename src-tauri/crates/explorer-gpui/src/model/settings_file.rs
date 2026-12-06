@@ -94,6 +94,9 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
         }
     }
     let mut settings: Settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
+    // The platform's reading, legacy keys included (`legacyTranslucency`).
+    settings.translucency =
+        explorer_platform::translucency::translucency_enabled(Some(&Value::Object(file.clone())));
     settings.sanitize();
     settings
 }
@@ -353,6 +356,22 @@ mod watch_dir_tests {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `translucency` reads as the platform reads it, legacy keys included
+    /// (`legacyTranslucency`); anything else is off.
+    #[test]
+    fn translucency_follows_the_platform_reading() {
+        let read = |json: &str| {
+            let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json).unwrap();
+            super::settings_from(&map).translucency
+        };
+        assert!(read(r#"{"translucency": true}"#));
+        assert!(!read(r#"{"translucency": "yes"}"#));
+        assert!(read(r#"{"windowsBackdrop": "mica"}"#), "legacy Windows key");
+        assert!(read(r#"{"macOsVibrancy": true}"#), "legacy macOS key");
+        assert!(!read(r#"{"translucency": false, "macOsVibrancy": true}"#), "the setting wins");
+        assert!(!read("{}"));
+    }
 
     fn write(path: &Path, value: Value) {
         std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();

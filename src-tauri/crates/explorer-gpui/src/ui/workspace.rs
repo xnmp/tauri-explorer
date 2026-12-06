@@ -312,6 +312,9 @@ impl WorkspaceView {
             theme::apply_settings(&now, window, cx);
             window.refresh();
         }
+        if before.translucency != now.translucency {
+            window.set_background_appearance(crate::ui::translucency::for_platform(now.translucency));
+        }
         self.sync_preview(cx);
         cx.notify();
     }

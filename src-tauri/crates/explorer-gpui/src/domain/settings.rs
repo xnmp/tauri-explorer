@@ -51,6 +51,10 @@ pub struct Settings {
     /// Folder Peek (#1238): folders expand in place; List flows into
     /// columns. Off restores the classic views.
     pub folder_peek: bool,
+    /// The native window material (#1757): macOS vibrancy, Windows acrylic
+    /// or Mica. Read through `explorer_platform::translucency`, which also
+    /// honours the pre-#1757 keys. Linux and Windows 10 have none.
+    pub translucency: bool,
     /// Expand carets beside folders; off, a plain click toggles a peek.
     pub folder_peek_carets: bool,
     /// Classic List column count (0 = auto, 1-6); only while Folder Peek is off.
@@ -99,6 +103,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             show_hidden: false,
+            translucency: false,
             confirm_delete: true,
             view_mode: "details".into(),
             show_sidebar: true,

@@ -2,95 +2,18 @@
 //! reusable by inverses without recursively recording another forward action.
 use crate::{
     error::AppError,
-    file_history::{self, Action, ForwardEffect, MutationOutcome, MutationReply, Recovery},
+    file_history::{self, Action, ForwardEffect, MutationOutcome, MutationReply},
     files::{
         admission, batch::FileBatchOutcome, entry_plan::EntryPlan, mutation::FileMutationReceipt,
     },
-    platform, renderer_owner,
+    renderer_owner,
 };
+pub(crate) use explorer_platform::file_mutation::copy_inverse;
+use explorer_platform::file_mutation::{delete_outcome, parent, rename_effect, restore_outcome};
+// Non-Linux ordinary copies keep their path-only Undo (`copy_session_outcome`).
+#[cfg(not(target_os = "linux"))]
+use crate::{file_history::Recovery, platform};
 use tauri::Manager;
-
-fn delete_effect(outcome: &FileBatchOutcome, permanent: bool) -> ForwardEffect {
-    if outcome.succeeded.is_empty()
-        && outcome.uncertain.is_empty()
-        && outcome.worker_error.is_none()
-    {
-        return ForwardEffect::Unchanged;
-    }
-    if permanent {
-        return ForwardEffect::Changed(None);
-    }
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    let mut indices = std::collections::HashMap::new();
-    for path in &outcome.succeeded {
-        if !outcome.artifacts.contains_key(path) {
-            continue;
-        }
-        let directory = parent(path)
-            .into_iter()
-            .next()
-            .expect("validated deletion parent");
-        let index = *indices.entry(directory.clone()).or_insert_with(|| {
-            groups.push((directory, Vec::new()));
-            groups.len() - 1
-        });
-        groups[index].1.push(path.clone());
-    }
-    let mut actions: Vec<_> = groups
-        .into_iter()
-        .map(|(parent_dir, paths)| {
-            let artifacts = paths
-                .iter()
-                .map(|path| (path.clone(), outcome.artifacts[path].clone()))
-                .collect();
-            Action::Delete {
-                paths,
-                parent_dir,
-                recovery: Recovery::Restore(std::sync::Arc::new(artifacts)),
-            }
-        })
-        .collect();
-    let inverse = match actions.len() {
-        0 => None,
-        1 => actions.pop(),
-        _ => Some(Action::Batch {
-            actions,
-            label: "Delete".into(),
-        }),
-    };
-    ForwardEffect::Changed(inverse)
-}
-
-fn delete_outcome(
-    mut result: FileBatchOutcome,
-    permanent: bool,
-) -> MutationOutcome<FileBatchOutcome> {
-    if !permanent && platform::TRASH_RESTORE_SUPPORTED {
-        for path in &result.succeeded {
-            if !result.artifacts.contains_key(path)
-                && !result.warnings.iter().any(|warning| &warning.path == path)
-            {
-                result.warnings.push(crate::files::batch::FileFailure {
-                    path: path.clone(),
-                    error: "Deletion completed, but no exact recovery identity is available; Undo is unavailable for this item".into(),
-                });
-            }
-        }
-    }
-    let effect = delete_effect(&result, permanent);
-    let mut affected: Vec<_> = result
-        .affected_paths()
-        .flat_map(|path| parent(path))
-        .collect();
-    affected.sort_unstable();
-    affected.dedup();
-    MutationOutcome {
-        result: Ok(result),
-        warning: None,
-        effect,
-        affected,
-    }
-}
 
 #[tauri::command]
 pub(crate) async fn delete_entries(
@@ -161,41 +84,6 @@ pub(crate) async fn restore_trash_items_to(
     .await
 }
 
-/// A Trash-view restore changes the published destination folders.
-fn restore_outcome(
-    result: Result<FileBatchOutcome, AppError>,
-) -> MutationOutcome<FileBatchOutcome> {
-    match result {
-        Ok(result) => {
-            let mut affected: Vec<_> = result
-                .affected_paths()
-                .flat_map(|path| parent(path))
-                .collect();
-            affected.sort_unstable();
-            affected.dedup();
-            let changed = !result.succeeded.is_empty()
-                || !result.uncertain.is_empty()
-                || result.worker_error.is_some();
-            MutationOutcome {
-                result: Ok(result),
-                warning: None,
-                effect: if changed {
-                    ForwardEffect::Changed(None)
-                } else {
-                    ForwardEffect::Unchanged
-                },
-                affected,
-            }
-        }
-        Err(error) => MutationOutcome {
-            result: Err(error),
-            warning: None,
-            effect: ForwardEffect::Unchanged,
-            affected: Vec::new(),
-        },
-    }
-}
-
 /// Permanently remove exact items listed in the Trash. Opaque IDs are receipt
 /// keys only and permanent deletion intentionally contributes no undo action.
 #[tauri::command]
@@ -232,37 +120,6 @@ pub(crate) async fn delete_trash_items(
         }
     })
     .await
-}
-
-/// The wire parent of a wire path (its structure is the native one).
-fn parent(path: &str) -> Vec<String> {
-    crate::wire_path::parent(path)
-        .map(str::to_owned)
-        .into_iter()
-        .collect()
-}
-
-/// Derive inverse authority only from the native effect receipt. Ordinary copy
-/// keys use its resolved publication path, so alias spellings cannot disagree
-/// with the real trash outcome's key during subsequent settlement.
-pub(crate) fn copy_inverse(receipt: &FileMutationReceipt) -> Option<Action> {
-    if receipt.recovery.is_some() {
-        return None;
-    }
-    if let Some(replacement) = &receipt.replacement {
-        return Some(Action::Replacement {
-            path: receipt.path.clone(),
-            recovery: Some(replacement.history.clone()),
-        });
-    }
-    let publication = receipt.publication.as_ref()?;
-    Some(Action::Copy {
-        copied_path: crate::wire_path::encode_path(&publication.path).into_owned(),
-        parent_dir: crate::wire_path::encode_path(publication.path.parent()?).into_owned(),
-        restore_supported: platform::TRASH_RESTORE_SUPPORTED,
-        recovery: Recovery::Capture,
-        publication: Some(publication.clone()),
-    })
 }
 
 /// One native history reservation covers the complete ordered selection,
@@ -504,19 +361,6 @@ pub(crate) async fn cancel_copy_session(
 ) -> Result<(), AppError> {
     let owner = renderer_owner::acquire_owner(&window, &session_id)?;
     crate::files::copy_session::lookup(&request_id, &owner)?.cancel(&owner)
-}
-
-fn rename_effect(committed_path: String, old_name: String, new_name: String) -> ForwardEffect {
-    // Only classify after the filesystem operation succeeds: equal names do
-    // not excuse a missing source, invalid name, or inaccessible directory.
-    if old_name == new_name {
-        return ForwardEffect::Unchanged;
-    }
-    ForwardEffect::Changed(Some(Action::Rename {
-        path: committed_path,
-        old_name,
-        new_name,
-    }))
 }
 
 async fn entry_outcome(

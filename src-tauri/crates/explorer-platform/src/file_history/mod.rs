@@ -7,3 +7,12 @@ pub mod execution;
 pub mod model;
 pub mod plan;
 pub mod retention;
+
+/// What a forward filesystem effect settles into history: its result, the
+/// history effect it had, a warning and the directories it changed.
+pub struct MutationOutcome<T> {
+    pub result: Result<T, crate::error::AppError>,
+    pub effect: model::ForwardEffect,
+    pub warning: Option<String>,
+    pub affected: Vec<String>,
+}

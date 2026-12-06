@@ -870,7 +870,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch.rs` — lazy Git observation adapter using shared renderer ownership; native factory and process shutdown.
 - `file_history/mod.rs` — application-owned history service, renderer channels and supervised native inverse execution.
 - `file_history/forward.rs` — native forward admission and supervised settlement independent of the invoking renderer.
-- `file_mutation.rs` — typed create/rename/new-text/symlink, move, ordered copy and whole-selection deletion commands settle native history and affected parents before returning outcomes.
+- `file_mutation.rs` — typed create/rename/new-text/symlink, move, ordered copy and whole-selection deletion commands settle native history and affected parents before returning outcomes; the receipt projection is `src-tauri/crates/explorer-platform/src/file_mutation.rs`.
 - `webkit_renderer.rs` — Linux-only pure WebKitGTK renderer policy applied before GTK starts: NVIDIA proprietary → shared-memory DMABuf (composited) on WebKitGTK ≥2.44 or legacy disable vars below; other GPUs keep WebKit defaults; never overrides user `WEBKIT_*` vars; `TAURI_EXPLORER_WEBKIT_RENDERER` escape hatch; logs `Renderer(webkit)` (#1057).
 - `jsc_workaround.rs` — Linux-only pure JavaScriptCore policy applied before GTK starts: on the WebKitGTK 2.52 series sets `JSC_useDFGJIT=0` (WebContent GC aborts in `MarkedBlock::aboutToMarkSlow`, #1026) unless the user set it; logs `Renderer(jsc)`.
 - `renderer_owner.rs` — concrete-window resource identity and acknowledged sessions shared by directory/Git leases; nonblocking lifecycle retirement; `on_renderer_terminated`, the one renderer-loss path (log `Renderer(web-content-terminated)`, retire, recover) for the macOS hook and the Linux all-webview `termination_recovery` plugin (WebKitGTK reason; `terminated-by-api` is never reloaded).
@@ -1419,6 +1419,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — file history, mutation receipts, the transfer engine and the recovery runtime (#2043; the app keeps their Tauri commands, window registrations and subscriptions).
 
+- `src-tauri/crates/explorer-platform/src/file_mutation.rs` — receipt and inverse projection for native mutations: delete/restore/rename forward effects, affected parents and the ordinary-copy/replacement inverse (`copy_inverse`).
 - `src-tauri/crates/explorer-platform/src/file_history/action.rs` — action shape/capability admission and affected-parent projection.
 - `src-tauri/crates/explorer-platform/src/file_history/execution.rs` — injected native inverse execution over the `Operations` host the app supplies, with ordered completed/opposite/remaining partitions.
 - `src-tauri/crates/explorer-platform/src/file_history/mod.rs` — the Tauri-free history core the app's `file_history/mod.rs` service drives.

@@ -22,6 +22,7 @@ pub mod durable_dir;
 pub mod error;
 pub mod executor;
 pub mod file_history;
+pub mod file_mutation;
 pub mod files;
 pub mod gemini;
 pub mod git_badge_status;

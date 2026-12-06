@@ -9,7 +9,7 @@ fn unc(path: &str) -> bool {
 
 /// Cap both recursive shape and retained allocation before history takes
 /// ownership. Recoverability comes from the host at admission, never the caller.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepare(action: Action, trash_restore: TrashRestore) -> Result<Option<Action>, String> {
     let action = prepare_with_origin(action, trash_restore, Origin::Native)?;
     check_budget(action)
@@ -25,7 +25,7 @@ fn check_budget(action: Option<Action>) -> Result<Option<Action>, String> {
     Ok(action)
 }
 
-pub(super) fn prepare_forward(
+pub fn prepare_forward(
     action: Action,
     trash_restore: TrashRestore,
 ) -> Result<super::retention::Retained, String> {

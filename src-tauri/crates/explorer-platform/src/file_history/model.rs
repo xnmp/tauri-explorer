@@ -22,9 +22,9 @@ pub type RestoreArtifacts = BTreeMap<String, Arc<TrashArtifact>>;
 
 // Conservative BTree node bound includes the sparsely occupied root and Arc
 // allocation. Keep leaf accounting shared with the recovery retention fitter.
-pub(super) const ARTIFACT_MAP_OVERHEAD: usize =
+pub const ARTIFACT_MAP_OVERHEAD: usize =
     std::mem::size_of::<RestoreArtifacts>() + 2 * std::mem::size_of::<usize>() + 1024;
-pub(super) fn artifact_item_bytes(path: &String, artifact: &TrashArtifact) -> usize {
+pub fn artifact_item_bytes(path: &String, artifact: &TrashArtifact) -> usize {
     path.capacity()
         + artifact.retained_bytes()
         + 3 * std::mem::size_of::<(String, Arc<TrashArtifact>)>()
@@ -306,8 +306,9 @@ struct ForwardTicket {
 }
 
 impl ForwardReservation {
-    #[cfg(feature = "e2e-renderer-recovery")]
-    pub(super) fn id(&self) -> EntryId {
+    /// The reserved entry. The app's native acceptance gate
+    /// (`e2e-renderer-recovery`) names a forward by it.
+    pub fn id(&self) -> EntryId {
         self.id
     }
 }
@@ -331,11 +332,11 @@ pub struct Histories {
 }
 
 const MAX_ENTRIES: usize = 256;
-pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
-pub(super) const ENTRY_OVERHEAD: usize =
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub const ENTRY_OVERHEAD: usize =
     std::mem::size_of::<Entry>() + 2 * std::mem::size_of::<usize>() + std::mem::size_of::<Slot>();
 
-pub(super) fn entry_bytes(action: &Action) -> usize {
+pub fn entry_bytes(action: &Action) -> usize {
     action.retained_bytes() + ENTRY_OVERHEAD
 }
 const MAX_PENDING_FORWARDS: usize = 128;

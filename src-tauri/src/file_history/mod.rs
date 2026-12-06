@@ -1,10 +1,8 @@
-//! Application-owned file history and inverse execution.
-mod action;
-mod execution;
+//! Application-owned file history and inverse execution. The history model,
+//! its plans and inverse execution are the platform's (#2043); this module
+//! owns the service, window registrations and commands.
+use explorer_platform::file_history::{action, execution, model, plan};
 mod forward;
-mod model;
-mod plan;
-mod retention;
 pub(crate) use forward::{run_forward, MutationOutcome, MutationReply};
 pub(crate) use model::ForwardEffect;
 pub(crate) use model::{Action, Recovery};

@@ -94,9 +94,9 @@ pub(crate) use explorer_platform::files::worker;
 pub(crate) use explorer_platform::files::worker::{
     run_blocking_context, Completion as WorkerCompletion,
 };
-pub(crate) use explorer_platform::files::{is_network_share, run_blocking};
 
 pub(crate) use explorer_platform::files::metadata_to_entry_with_git_repo_probe;
+pub(crate) use explorer_platform::files::run_blocking;
 pub use explorer_platform::files::{FileEntry, FileKind};
 use serde::Serialize;
 #[cfg(target_os = "linux")]

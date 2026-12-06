@@ -6,7 +6,7 @@ use super::model::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-pub(super) struct Retained {
+pub struct Retained {
     pub action: Option<Action>,
     pub warning: Option<String>,
 }
@@ -120,7 +120,7 @@ fn fit(action: Action, direction: Direction, budget: usize) -> Option<Action> {
     }
 }
 
-pub(super) fn retain(action: Action, direction: Direction, entry_budget: usize) -> Retained {
+pub fn retain(action: Action, direction: Direction, entry_budget: usize) -> Retained {
     let action = compact(action);
     let before = count(&action);
     let action = entry_budget
@@ -136,7 +136,7 @@ pub(super) fn retain(action: Action, direction: Direction, entry_budget: usize) 
     }
 }
 
-pub(super) fn settlement(mut result: Execution, executed: Direction) -> Execution {
+pub fn settlement(mut result: Execution, executed: Direction) -> Execution {
     result.remaining = result.remaining.map(compact);
     let remaining_bytes = result.remaining.as_ref().map_or(0, entry_bytes);
     // Remaining is a subset of an admitted source; it must never be dropped

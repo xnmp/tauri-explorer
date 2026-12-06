@@ -21,6 +21,7 @@ pub mod diagnostics;
 pub mod durable_dir;
 pub mod error;
 pub mod executor;
+pub mod file_history;
 pub mod files;
 pub mod gemini;
 pub mod git_badge_status;
@@ -56,6 +57,7 @@ pub(crate) mod recovery_actor;
 pub mod search;
 pub mod search_cache;
 pub mod service_state;
+pub mod shared_history;
 pub mod task_registry;
 pub mod terminal;
 #[cfg(feature = "native-codecs")]

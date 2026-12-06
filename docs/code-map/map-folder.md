@@ -829,7 +829,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `user_report_github.rs` — optional GitHub token for reports (#1455): keyring-backed write-only token commands and direct GitHub REST issue creation as the token's user, with definite/uncertain failure classification.
 - `portal/parent_identifier.rs` — pure, bounded validation of X11 XIDs and Wayland exported handles.
 - `portal/parent.rs` — validates portal window identifiers and attaches GTK picker surfaces to native Wayland/X11 parents before mapping.
-- `shared_history/mod.rs`, `shared_history/model.rs`, `shared_history/store.rs` — async IPC, pure bounded history policy and cross-process SQLite transactions.
+- `shared_history/mod.rs` — async IPC over the platform's shared-history store; chooses the database path.
 - `open_history.rs` — `read_open_history` / `write_open_history` Tauri commands over `src-tauri/crates/explorer-platform/src/open_history.rs` (#1525, #2040).
 - `os_recent/mod.rs` — `os_opened_times` Tauri command over `explorer-platform/src/os_recent/mod.rs` (#2024).
 - `portal.rs` — xdg-desktop-portal FileChooser backend (Linux); holds the process per request and executes the idle policy's timers, bus-name release and exit (#1427).
@@ -869,13 +869,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/api/git-avatar.ts` — mock-aware IPC wrapper for best-effort author-avatar data (#514).
 - `git_watch.rs` — lazy Git observation adapter using shared renderer ownership; native factory and process shutdown.
 - `file_history/mod.rs` — application-owned history service, renderer channels and supervised native inverse execution.
-- `file_history/model.rs` — pure per-client/shared history admission, reserved forward/opposite ordering, partial settlement, branch/clear retirement and retained-history bounds.
 - `file_history/forward.rs` — native forward admission and supervised settlement independent of the invoking renderer.
 - `file_mutation.rs` — typed create/rename/new-text/symlink, move, ordered copy and whole-selection deletion commands settle native history and affected parents before returning outcomes.
-- `file_history/action.rs` — action shape/capability admission and affected-parent projection.
-- `src-tauri/src/file_history/plan.rs` — owned directional inverse requests and pre-execution refresh projection; preserves invalid leaves in their partial-execution position and derives move parents from recorded effect paths.
-- `file_history/execution.rs` — injected native inverse execution with ordered completed/opposite/remaining partitions.
-- `file_history/retention.rs` — complete history-entry budget for forward and inverse recovery; preserves unfinished work and a dependency-safe prefix of the opposite execution with explicit warnings.
 - `webkit_renderer.rs` — Linux-only pure WebKitGTK renderer policy applied before GTK starts: NVIDIA proprietary → shared-memory DMABuf (composited) on WebKitGTK ≥2.44 or legacy disable vars below; other GPUs keep WebKit defaults; never overrides user `WEBKIT_*` vars; `TAURI_EXPLORER_WEBKIT_RENDERER` escape hatch; logs `Renderer(webkit)` (#1057).
 - `jsc_workaround.rs` — Linux-only pure JavaScriptCore policy applied before GTK starts: on the WebKitGTK 2.52 series sets `JSC_useDFGJIT=0` (WebContent GC aborts in `MarkedBlock::aboutToMarkSlow`, #1026) unless the user set it; logs `Renderer(jsc)`.
 - `renderer_owner.rs` — concrete-window resource identity and acknowledged sessions shared by directory/Git leases; nonblocking lifecycle retirement; `on_renderer_terminated`, the one renderer-loss path (log `Renderer(web-content-terminated)`, retire, recover) for the macOS hook and the Linux all-webview `termination_recovery` plugin (WebKitGTK reason; `terminated-by-api` is never reloaded).
@@ -1422,7 +1417,18 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/windows_console.rs` — `attach_parent_console` for the `--diagnostics` and `--install-plugin` command-line modes (Windows).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/test_host.rs` — the synchronous recording `PluginHost` the Linux native fixtures initialize the plugin host with.
 
+### src-tauri/crates/explorer-platform/src/ — file history, mutation receipts, the transfer engine and the recovery runtime (#2043; the app keeps their Tauri commands, window registrations and subscriptions).
+
+- `src-tauri/crates/explorer-platform/src/file_history/action.rs` — action shape/capability admission and affected-parent projection.
+- `src-tauri/crates/explorer-platform/src/file_history/execution.rs` — injected native inverse execution over the `Operations` host the app supplies, with ordered completed/opposite/remaining partitions.
+- `src-tauri/crates/explorer-platform/src/file_history/mod.rs` — the Tauri-free history core the app's `file_history/mod.rs` service drives.
+- `src-tauri/crates/explorer-platform/src/file_history/model.rs` — pure per-client/shared history admission, reserved forward/opposite ordering, partial settlement, branch/clear retirement and retained-history bounds.
+- `src-tauri/crates/explorer-platform/src/file_history/plan.rs` — owned directional inverse requests and pre-execution refresh projection; preserves invalid leaves in their partial-execution position and derives move parents from recorded effect paths.
+- `src-tauri/crates/explorer-platform/src/file_history/retention.rs` — complete history-entry budget for forward and inverse recovery; preserves unfinished work and a dependency-safe prefix of the opposite execution with explicit warnings.
+- `src-tauri/crates/explorer-platform/src/shared_history/mod.rs`, `src-tauri/crates/explorer-platform/src/shared_history/model.rs`, `src-tauri/crates/explorer-platform/src/shared_history/store.rs` — pure bounded history policy and cross-process SQLite transactions.
+
 ## src-tauri/crates/explorer-platform/test_support/ — unit-test bodies included by `#[path]` from the platform crate
+- `file_history_action.rs`, `file_history_execution.rs`, `file_history_model.rs`, `file_history_retention.rs`, `shared_history.rs` — history action, inverse execution, model and retention contracts; shared-history store and cross-process contracts.
 - `diagnostics.rs` — bounded ordered completion-diagnostics contracts for `diagnostics.rs`.
 - `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).

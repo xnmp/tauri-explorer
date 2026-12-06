@@ -4,26 +4,26 @@ use super::model::{Action, Direction, Recovery};
 use crate::files::trash_artifact::RestoreRequest;
 use std::collections::BTreeSet;
 
-pub(super) struct Prepared {
+pub struct Prepared {
     direction: Direction,
     root: Plan,
 }
 
 impl Prepared {
-    pub(super) fn new(action: Action, direction: Direction) -> Self {
+    pub fn new(action: Action, direction: Direction) -> Self {
         Self {
             direction,
             root: Plan::new(action, direction),
         }
     }
 
-    pub(super) fn into_parts(self) -> (Direction, Plan) {
+    pub fn into_parts(self) -> (Direction, Plan) {
         (self.direction, self.root)
     }
 
     /// Capture before handing the plan to a worker, so a panic cannot lose the
     /// exact directional paths that may need reconciliation.
-    pub(super) fn affected_dirs(&self) -> Vec<String> {
+    pub fn affected_dirs(&self) -> Vec<String> {
         fn collect(plan: &Plan, directories: &mut BTreeSet<String>) {
             let mut add_parent = |path: &str| {
                 if let Ok(parent) = parent(path) {
@@ -67,7 +67,7 @@ impl Prepared {
     }
 }
 
-pub(super) enum Request {
+pub enum Request {
     Replacement {
         history: crate::files::recovery::ReplacementHistory,
         direction: crate::files::recovery::ReplacementDirection,
@@ -85,7 +85,7 @@ pub(super) enum Request {
     Restore(Vec<RestoreRequest>),
 }
 
-pub(super) enum Plan {
+pub enum Plan {
     Leaf {
         action: Action,
         request: Result<Request, String>,
@@ -100,7 +100,7 @@ impl Plan {
     /// Stored history has already passed depth, node and byte admission limits.
     /// Keep an invalid leaf in place so partial execution stops at the same
     /// position and preserves the original unfinished action ordering.
-    pub(super) fn new(action: Action, direction: Direction) -> Self {
+    pub fn new(action: Action, direction: Direction) -> Self {
         match action {
             Action::Batch { actions, label } => Self::Batch {
                 children: actions
@@ -116,7 +116,7 @@ impl Plan {
         }
     }
 
-    pub(super) fn into_action(self) -> Action {
+    pub fn into_action(self) -> Action {
         match self {
             Self::Leaf { action, .. } => action,
             Self::Batch { children, label } => Action::Batch {

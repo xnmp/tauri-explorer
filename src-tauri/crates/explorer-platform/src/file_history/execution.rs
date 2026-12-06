@@ -17,19 +17,19 @@ impl From<String> for OperationError {
     }
 }
 
-pub(crate) struct RenameResult {
+pub struct RenameResult {
     pub result: Result<std::path::PathBuf, OperationError>,
     pub warning: Option<String>,
     pub affected: Vec<String>,
 }
 
-pub(crate) struct MoveResult {
+pub struct MoveResult {
     pub result: Result<Option<String>, OperationError>,
     pub warning: Option<String>,
     pub affected: Vec<String>,
 }
 
-pub(crate) trait Operations: Sync {
+pub trait Operations: Sync {
     fn trash_publication(
         &self,
         _publication: std::sync::Arc<crate::files::mutation::PublishedEntry>,
@@ -68,7 +68,7 @@ pub(crate) trait Operations: Sync {
     ) -> impl Future<Output = Result<FileBatchOutcome, OperationError>> + Send;
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn execute(
     action: Action,
     operations: &impl Operations,
@@ -77,10 +77,7 @@ pub async fn execute(
     execute_prepared(Prepared::new(action, direction), operations).await
 }
 
-pub(super) async fn execute_prepared(
-    prepared: Prepared,
-    operations: &impl Operations,
-) -> Execution {
+pub async fn execute_prepared(prepared: Prepared, operations: &impl Operations) -> Execution {
     let (direction, plan) = prepared.into_parts();
     let result = execute_plan(plan, operations, direction).await;
     super::retention::settlement(result, direction)

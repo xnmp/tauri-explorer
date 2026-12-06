@@ -2,6 +2,8 @@
 //! workspace, simulated input. Each test asserts what the preview shows for
 //! a selection (content, header, info rows, layout), not internal state.
 
+mod common;
+
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -663,6 +665,108 @@ fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppConte
         wide.1.size.width > code.size.width,
         "the long line overflows into the scroller: {wide:?}"
     );
+}
+
+/// The parity report's Markdown findings: a GFM table whose columns
+/// collapsed to a word (`Colum/n`), a blockquote with no bar, and task
+/// items drawn as large white boxes with no bullet. As
+/// `PreviewTextDocument.svelte` draws them: the table shrinks to its
+/// content (`display: block`) with a filled header row; the quote is inset
+/// by a 3px accent bar and 12px; a task item keeps its list bullet and
+/// shows a 13px checkbox before its text.
+#[gpui_kit::test]
+fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let source = "## A checklist\n\n\
+        - [x] Details, List and Tiles\n\
+        - [ ] Folder Peek in every view\n\
+        - Inline `code` and a [link](https://example.com)\n\n\
+        > A blockquote that wraps onto a second line when the preview pane is narrow enough.\n\n\
+        | Column | Value |\n| ------ | ----- |\n| alpha  | 1     |\n| beta   | 2     |\n";
+    fs::write(fx.root.join("zz-notes.md"), source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-n");
+    let doc = bounds(cx, &fx, "preview-document");
+    let texts = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && doc.intersects(&t.bounds()))
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    let find = |needle: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t.contains(needle))
+            .map(|(_, b)| *b)
+            .unwrap_or_else(|| panic!("{needle:?} drawn in {texts:#?}"))
+    };
+    let line = 12. * 1.65;
+    // The table: header cells on one line, the table narrower than the
+    // document, its two columns side by side.
+    let column = find("Column");
+    let value = find("Value");
+    assert!(
+        column.size.height < px(line + 2.),
+        "`Column` stays on one line: {column:?}"
+    );
+    assert!(
+        value.left() - column.right() < px(40.),
+        "columns fit their content, not half the pane each: {column:?} / {value:?}"
+    );
+    // The blockquote: 16px document padding + 3px bar + 12px padding.
+    let quote = find("A blockquote");
+    assert!(
+        (quote.left() - doc.left() - px(31.)).abs() < px(1.),
+        "the quote's text sits after the bar and padding: {quote:?} in {doc:?}"
+    );
+    // Task items: a 13px box each, after the item's bullet.
+    for i in 0..2usize {
+        let b = with_window(cx, &fx, |w, _| {
+            w.try_find(("md-task-box", i)).map(|e| e.bounds())
+        })
+        .unwrap_or_else(|| panic!("task box {i} drawn"));
+        assert!(
+            (b.size.width - px(13.)).abs() < px(0.5) && (b.size.height - px(13.)).abs() < px(0.5),
+            "13px box: {b:?}"
+        );
+    }
+    let bullets: Vec<_> = texts.iter().filter(|(t, _)| t == "•").collect();
+    assert_eq!(bullets.len(), 3, "every item keeps its bullet: {texts:#?}");
+    let first = find("Details, List");
+    let boxed = with_window(cx, &fx, |w, _| w.find(("md-task-box", 0usize)).bounds());
+    assert!(
+        bullets[0].1.right() <= boxed.left() && boxed.right() <= first.left(),
+        "bullet, box, text: {bullets:?} {boxed:?} {first:?}"
+    );
+    // Layout invariants: items and table columns inside the document,
+    // none overlapping, each box inside its item, every text in its cell.
+    use common::layout::{self, Axis, Rect, Role};
+    let surface = with_window(cx, &fx, |w, _| {
+        layout::collect(
+            w,
+            "markdown preview",
+            &["preview-document"],
+            Rect::of(doc),
+            Axis::Y,
+            |id| {
+                if id.starts_with("md-task-item-") || id.starts_with("md-table-col-") {
+                    Some(Role::Item)
+                } else if id.starts_with("md-task-box-") {
+                    Some(Role::Part)
+                } else if id.starts_with("md-table-") {
+                    Some(Role::Clip)
+                } else {
+                    None
+                }
+            },
+        )
+    });
+    assert!(surface.nodes.len() >= 6, "{:?}", surface.nodes);
+    layout::assert_clean(&surface, "markdown preview");
 }
 
 /// `.preview-info` docked right: 11px rows with 8px/16px padding, a

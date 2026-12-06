@@ -9,7 +9,7 @@ use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{resize_handle, ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::component::{resize_handle, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 

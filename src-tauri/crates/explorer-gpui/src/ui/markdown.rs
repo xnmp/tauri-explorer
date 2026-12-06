@@ -22,6 +22,8 @@ use crate::ui::theme::{hsla, mono_font, Tokens};
 
 const HEADING: &str = "md-heading";
 const CODE: &str = "md-code";
+const TABLE: &str = "md-table";
+const TASKS: &str = "md-tasks";
 
 /// `.preview-markdown` line height.
 pub const LINE_HEIGHT: f32 = 1.65;
@@ -45,6 +47,164 @@ pub struct CodeBlock {
     pub lines: Vec<String>,
     /// Per line, when the language is known (`highlightLanguage`).
     pub tokens: Option<Vec<LineTokens>>,
+    pub offset: usize,
+}
+
+/// How a run of inline text is marked up (`strong`, `em`, `del`, `code`,
+/// `a`): what a table cell or a task item's first paragraph draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InlineMarks {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    pub link: bool,
+}
+
+/// Phrasing content flattened to its text and the marks over byte ranges
+/// of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inline {
+    pub text: String,
+    pub runs: Vec<(Range<usize>, InlineMarks)>,
+}
+
+impl Inline {
+    fn of(nodes: &[mdast::Node]) -> Inline {
+        let mut out = Inline::default();
+        for node in nodes {
+            out.push(node, InlineMarks::default());
+        }
+        out
+    }
+
+    fn push(&mut self, node: &mdast::Node, marks: InlineMarks) {
+        let mut text = |s: &str, marks: InlineMarks| {
+            let start = self.text.len();
+            self.text.push_str(s);
+            if marks != InlineMarks::default() && !s.is_empty() {
+                self.runs.push((start..self.text.len(), marks));
+            }
+        };
+        match node {
+            mdast::Node::Text(t) => text(&t.value, marks),
+            mdast::Node::InlineCode(c) => text(
+                &c.value,
+                InlineMarks {
+                    code: true,
+                    ..marks
+                },
+            ),
+            mdast::Node::Break(_) => text(" ", marks),
+            mdast::Node::Strong(n) => self.children(
+                &n.children,
+                InlineMarks {
+                    bold: true,
+                    ..marks
+                },
+            ),
+            mdast::Node::Emphasis(n) => self.children(
+                &n.children,
+                InlineMarks {
+                    italic: true,
+                    ..marks
+                },
+            ),
+            mdast::Node::Delete(n) => self.children(
+                &n.children,
+                InlineMarks {
+                    strike: true,
+                    ..marks
+                },
+            ),
+            mdast::Node::Link(n) => self.children(
+                &n.children,
+                InlineMarks {
+                    link: true,
+                    ..marks
+                },
+            ),
+            other => match other.children() {
+                Some(children) => self.children(children, marks),
+                None => text(&other.to_string(), marks),
+            },
+        }
+    }
+
+    fn children(&mut self, nodes: &[mdast::Node], marks: InlineMarks) {
+        for node in nodes {
+            self.push(node, marks);
+        }
+    }
+
+    /// The runs as GPUI highlights: links in `--accent-text`, inline code
+    /// on the inline-code fill (`.preview-markdown code`).
+    fn highlights(&self, tk: &Tokens) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.runs
+            .iter()
+            .map(|(range, m)| {
+                (
+                    range.clone(),
+                    HighlightStyle {
+                        font_weight: m.bold.then_some(FontWeight::BOLD),
+                        font_style: m.italic.then_some(FontStyle::Italic),
+                        strikethrough: m.strike.then(|| StrikethroughStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
+                        color: m.link.then(|| tk.c(|t| t.accent)),
+                        background_color: m.code.then(|| tk.c(|t| t.hover)),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn styled(&self, tk: &Tokens) -> StyledText {
+        StyledText::new(SharedString::from(self.text.clone())).with_highlights(self.highlights(tk))
+    }
+}
+
+/// A column's `:--` / `:-:` / `--:` alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// A GFM table, header row first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableBlock {
+    pub align: Vec<CellAlign>,
+    pub rows: Vec<Vec<Inline>>,
+    pub offset: usize,
+}
+
+impl TableBlock {
+    fn columns(&self) -> usize {
+        self.rows.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+/// One item of a list holding task items.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskItem {
+    /// `[x]` / `[ ]`, or `None` for an ordinary item in the same list.
+    pub checked: Option<bool>,
+    /// Its first paragraph.
+    pub first: Inline,
+    /// Anything after it (more paragraphs, a nested list), as Markdown.
+    pub rest: Option<String>,
+}
+
+/// A list with at least one task item (`- [ ]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskList {
+    pub ordered: bool,
+    pub start: u32,
+    pub items: Vec<TaskItem>,
     pub offset: usize,
 }
 
@@ -137,7 +297,107 @@ fn parse_block(node: &mdast::Node, source: &str) -> Option<MarkdownNode> {
                 .text(code.value.clone()),
             )
         }
+        mdast::Node::Table(table) => {
+            let align = table
+                .align
+                .iter()
+                .map(|a| match a {
+                    mdast::AlignKind::Center => CellAlign::Center,
+                    mdast::AlignKind::Right => CellAlign::Right,
+                    _ => CellAlign::Left,
+                })
+                .collect();
+            let rows = table
+                .children
+                .iter()
+                .map(|row| {
+                    row.children()
+                        .map(|cells| {
+                            cells
+                                .iter()
+                                .map(|cell| Inline::of(cell.children().map_or(&[][..], |c| c)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect();
+            Some(
+                MarkdownNode::new(
+                    TABLE,
+                    TableBlock {
+                        align,
+                        rows,
+                        offset,
+                    },
+                )
+                .text(node.to_string()),
+            )
+        }
+        mdast::Node::List(list) => {
+            let tasks = list
+                .children
+                .iter()
+                .any(|i| matches!(i, mdast::Node::ListItem(item) if item.checked.is_some()));
+            if !tasks {
+                return None;
+            }
+            let items = list
+                .children
+                .iter()
+                .filter_map(|item| match item {
+                    mdast::Node::ListItem(item) => Some(task_item(item, source)),
+                    _ => None,
+                })
+                .collect();
+            Some(
+                MarkdownNode::new(
+                    TASKS,
+                    TaskList {
+                        ordered: list.ordered,
+                        start: list.start.unwrap_or(1),
+                        items,
+                        offset,
+                    },
+                )
+                .text(node.to_string()),
+            )
+        }
         _ => None,
+    }
+}
+
+/// A list item's first paragraph, inline, and the rest of its blocks as
+/// Markdown source with the item's indent removed.
+fn task_item(item: &mdast::ListItem, source: &str) -> TaskItem {
+    let mut children = item.children.iter();
+    let first = match item.children.first() {
+        Some(mdast::Node::Paragraph(p)) => {
+            children.next();
+            Inline::of(&p.children)
+        }
+        _ => Inline::default(),
+    };
+    let rest: Vec<&mdast::Node> = children.collect();
+    let rest = match (rest.first(), rest.last()) {
+        (Some(a), Some(b)) => a.position().zip(b.position()).and_then(|(a, b)| {
+            let indent = a.start.column.saturating_sub(1);
+            let text = source.get(a.start.offset - indent..b.end.offset)?;
+            Some(
+                text.lines()
+                    .map(|l| {
+                        let pad = l.len() - l.trim_start_matches(' ').len();
+                        &l[pad.min(indent)..]
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }),
+        _ => None,
+    };
+    TaskItem {
+        checked: item.checked,
+        first,
+        rest,
     }
 }
 
@@ -212,6 +472,175 @@ fn render_code(block: &CodeBlock, font: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// `table` / `th` / `td` (`display: block; border-collapse: collapse`):
+/// each column as wide as its widest cell, the table as wide as its
+/// columns (scrolling sideways when wider than the pane), 1px divider
+/// borders, `4px 8px` padding, and a header row on the subtle fill in
+/// primary semibold. Columns are laid out side by side, each a stack of
+/// its cells, so a column takes its content's width with no measuring;
+/// cells keep one line, so rows line up across columns.
+fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
+    let tk = Tokens::get(cx);
+    let line = font * LINE_HEIGHT;
+    let cell_h = tk.px(line + 8.0 + 1.0);
+    let columns = table.columns();
+    let column = |c: usize| {
+        let align = table.align.get(c).copied().unwrap_or(CellAlign::Left);
+        div()
+            .id(("md-table-col", c))
+            .test_support()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .children(table.rows.iter().enumerate().map(move |(r, row)| {
+                let cell = row.get(c).cloned().unwrap_or_default();
+                let text = cell.text.clone();
+                div()
+                    .h(cell_h)
+                    .px(tk.px(8.))
+                    .flex()
+                    .items_center()
+                    .map(|d| match align {
+                        CellAlign::Left => d.justify_start(),
+                        CellAlign::Center => d.justify_center(),
+                        CellAlign::Right => d.justify_end(),
+                    })
+                    .whitespace_nowrap()
+                    .border_b_1()
+                    .when(c + 1 < columns, |d| d.border_r_1())
+                    .border_color(tk.c(|t| t.divider))
+                    .when(r == 0, |d| {
+                        d.bg(tk.c(|t| t.hover.over(t.background)))
+                            .text_color(tk.c(|t| t.text_primary))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(cell.styled(&tk).test_text(text))
+            }))
+    };
+    div()
+        .id(("md-table", table.offset))
+        .test_support()
+        .w_full()
+        .my(tk.px(8.0 - BLOCK_GAP))
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .flex()
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(tk.c(|t| t.divider))
+                .children((0..columns).map(column)),
+        )
+        .into_any_element()
+}
+
+/// `.preview-markdown li input[type=checkbox]`: the native 13px box. A
+/// ticked box takes the accent with a check in the background colour; an
+/// open one the control fill and stroke.
+const TASK_BOX: f32 = 13.0;
+/// `ul, ol { padding-left: 22px }`: the marker hangs in this gutter.
+const LIST_INDENT: f32 = 22.0;
+
+/// A list holding task items (`ul` with `li > input[type=checkbox]`):
+/// every item keeps its bullet or number in the 22px gutter, and a task
+/// item shows its 13px box, 6px before its text, in the item's colour
+/// (a done task is not dimmed). Items are `margin: 2px 0`.
+fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
+    let tk = Tokens::get(cx);
+    let line_h = tk.px(font * LINE_HEIGHT);
+    div()
+        .id(("md-tasks", list.offset))
+        .test_support()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(list.items.iter().enumerate().map(|(i, item)| {
+            let marker = if list.ordered {
+                format!("{}.", list.start as usize + i)
+            } else {
+                "•".to_string()
+            };
+            let task = list.items[..i]
+                .iter()
+                .filter(|it| it.checked.is_some())
+                .count();
+            let checkbox = item.checked.map(|checked| {
+                div()
+                    .h(line_h)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .mr(tk.px(6.))
+                    .child(
+                        div()
+                            .id(("md-task-box", task))
+                            .test_support()
+                            .size(tk.px(TASK_BOX))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(tk.px(3.))
+                            .border_1()
+                            .map(|d| {
+                                if checked {
+                                    d.bg(tk.c(|t| t.accent))
+                                        .border_color(tk.c(|t| t.accent))
+                                        .child(
+                                            gpui_kit::component::Icon::new(
+                                                gpui_kit::assets::IconName::Check,
+                                            )
+                                            .size(tk.px(TASK_BOX - 3.))
+                                            .text_color(tk.c(|t| t.background)),
+                                        )
+                                } else {
+                                    d.bg(tk.c(|t| t.control_fill.over(t.background)))
+                                        .border_color(tk.c(|t| t.control_stroke))
+                                }
+                            }),
+                    )
+            });
+            let first = item.first.text.clone();
+            div()
+                .id(("md-task-item", i))
+                .test_support()
+                .w_full()
+                .my(tk.px(2.))
+                .flex()
+                .items_start()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(LIST_INDENT))
+                        .pr(tk.px(6.))
+                        .h(line_h)
+                        .flex()
+                        .justify_end()
+                        .child(marker.clone().test_text(marker)),
+                )
+                .children(checkbox)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .w_full()
+                                .child(item.first.styled(&tk).test_text(first)),
+                        )
+                        .children(item.rest.as_ref().map(|rest| {
+                            view(("md-task-rest", list.offset + i), rest.clone(), font, cx)
+                        })),
+                )
+        }))
+        .into_any_element()
+}
+
 /// The Markdown document `source` as a `TextView` keyed by `id`, with the
 /// preview's headings and code blocks and its inline-code fill.
 pub fn view(
@@ -242,6 +671,27 @@ pub fn view(
                 .map(|c| render_code(c, font, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
+        .markdown_block_renderer(TABLE, move |node, _, cx| {
+            node.data::<TableBlock>()
+                .map(|t| render_table(t, font, cx))
+                .unwrap_or_else(|| div().into_any_element())
+        })
+        .markdown_block_renderer(TASKS, move |node, _, cx| {
+            node.data::<TaskList>()
+                .map(|t| render_tasks(t, font, cx))
+                .unwrap_or_else(|| div().into_any_element())
+        })
+        // `blockquote { padding: 2px 12px; border-left: 3px solid
+        // var(--accent); color: var(--text-tertiary) }`.
+        .blockquote_style(
+            StyleRefinement::default()
+                .border_l(tk.px(3.))
+                .border_color(tk.c(|t| t.accent))
+                .pl(tk.px(12.))
+                .pr(tk.px(12.))
+                .py(tk.px(2.))
+                .text_color(tk.c(|t| t.text_tertiary)),
+        )
 }
 
 #[cfg(test)]
@@ -251,7 +701,10 @@ mod tests {
     use gpui_kit::component::text::{markdown_ast as mdast, MarkdownNode};
     use gpui_kit::HighlightStyle;
 
-    use super::{heading_style, line_highlights, parse_block, CodeBlock, Heading, CODE, HEADING};
+    use super::{
+        heading_style, line_highlights, parse_block, CellAlign, CodeBlock, Heading, InlineMarks,
+        TableBlock, TaskList, CODE, HEADING, TABLE, TASKS,
+    };
     use crate::domain::syntax;
     use crate::domain::theme::{Rgba, DARK, LIGHT};
     use crate::ui::theme::hsla;
@@ -290,6 +743,48 @@ mod tests {
         assert_eq!(code.lines, ["fn a() {}"]);
         assert!(code.tokens.is_some(), "rust is highlighted");
         assert_eq!(nodes[2].as_text(), "fn a() {}", "selection copies the code");
+    }
+
+    #[test]
+    fn tables_keep_their_cells_marks_and_alignment() {
+        let src = "| Column | **Value** |\n| :-- | --: |\n| `a` | [b](x) |\n| c |\n";
+        let nodes = parse(src);
+        assert_eq!(nodes[0].name(), TABLE);
+        let t = nodes[0].data::<TableBlock>().unwrap();
+        assert_eq!(t.align, [CellAlign::Left, CellAlign::Right]);
+        let texts: Vec<Vec<&str>> = t
+            .rows
+            .iter()
+            .map(|r| r.iter().map(|c| c.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, [vec!["Column", "Value"], vec!["a", "b"], vec!["c"]]);
+        assert_eq!(t.columns(), 2, "a short row still has two columns");
+        let bold = InlineMarks {
+            bold: true,
+            ..Default::default()
+        };
+        assert_eq!(t.rows[0][1].runs, [(0..5, bold)]);
+        assert!(t.rows[1][0].runs[0].1.code && t.rows[1][1].runs[0].1.link);
+    }
+
+    #[test]
+    fn only_lists_with_a_task_item_are_taken_over() {
+        let src = "- plain\n- list\n\n1. [x] done *now*\n2. [ ] open\n3. note\n   \n   more text\n\n   - nested\n";
+        let nodes = parse(src);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name()).collect();
+        assert_eq!(names, [TASKS], "the plain list stays the TextView's");
+        let list = nodes[0].data::<TaskList>().unwrap();
+        assert!(list.ordered);
+        assert_eq!(list.start, 1);
+        let checked: Vec<_> = list.items.iter().map(|i| i.checked).collect();
+        assert_eq!(checked, [Some(true), Some(false), None]);
+        assert_eq!(list.items[0].first.text, "done now");
+        assert!(list.items[0].first.runs[0].1.italic);
+        assert_eq!(
+            list.items[2].rest.as_deref(),
+            Some("more text\n\n- nested"),
+            "later blocks keep their Markdown, out-dented"
+        );
     }
 
     #[test]

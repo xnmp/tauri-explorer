@@ -79,12 +79,39 @@ pub fn delete_report(outcome: &FileBatchOutcome, permanent: bool, label: &str) -
 /// Outcomes are keyed by the original path, or by ID when the item was
 /// refused before one was chosen.
 pub fn restore_report(outcome: &FileBatchOutcome, requested: &[TrashEntry]) -> Report {
-    let label = |key: &str| {
+    restore_summary(outcome, |key| {
         requested
             .iter()
             .find(|e| e.original_path.as_deref() == Some(key) || e.id == key)
             .map_or_else(|| key.to_string(), |e| e.name.clone())
-    };
+    })
+}
+
+/// Trash items dropped on `destination` (#1554, `restoreDroppedTrash`):
+/// several restored at once name the folder.
+pub fn restore_to_report(
+    outcome: &FileBatchOutcome,
+    requested: &[TrashEntry],
+    destination: &str,
+) -> Report {
+    let mut report = restore_summary(outcome, |key| {
+        requested
+            .iter()
+            .find(|e| e.id == key)
+            .map_or_else(|| wire::display(paths::basename(key)), |e| e.name.clone())
+    });
+    if outcome.succeeded.len() > 1 && report.error.is_none() {
+        report.success = Some(format!(
+            "Restored {} items to {}",
+            outcome.succeeded.len(),
+            wire::display(destination)
+        ));
+    }
+    report
+}
+
+/// `restoreSummary`: what restored, and every refusal by item.
+fn restore_summary(outcome: &FileBatchOutcome, label: impl Fn(&str) -> String) -> Report {
     let mut problems: Vec<String> = outcome
         .failed
         .iter()

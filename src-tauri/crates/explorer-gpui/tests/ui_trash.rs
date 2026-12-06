@@ -520,3 +520,89 @@ fn the_status_bar_counts_the_bin(cx: &mut TestAppContext) {
         "{want} in {texts:?}"
     );
 }
+
+/// Toasts on screen, from any pane.
+fn ws_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+/// Drags `from` (a bin row) to near the start of `to`: a Details row is as
+/// wide as its grid, which can reach under the pane beside it.
+fn drag_row(cx: &mut TestAppContext, fx: &Fixture, from: String, to: String) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        let (a, b) = (w.find(from).bounds(), w.find(to).bounds());
+        let start = a.center();
+        let end = gpui_kit::point(b.origin.x + gpui_kit::px(40.), b.center().y);
+        w.drag(start, end, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// `trash-drag-restore.spec.ts` (#1554, L:1554): bin rows dragged onto a
+/// folder in another pane restore into that folder by ID (never a move by
+/// path); an occupied name is refused and the item stays in the bin.
+#[gpui_kit::test]
+fn dragging_bin_rows_onto_a_folder_restores_them_there(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    let zeta = fx.root.join("zeta.md");
+    trash(cx, &fx, &notes);
+    trash(cx, &fx, &zeta);
+    keys(cx, &fx, "ctrl-shift-d");
+    open_bin(cx, &fx, 2);
+    let alpha = fx.root.join("alpha");
+    // An occupied name first: zeta.md already exists in alpha.
+    fs::write(alpha.join("zeta.md"), "already here").unwrap();
+    let entries = bin_entries(cx, &fx);
+    let zeta_entry = entries
+        .iter()
+        .find(|e| e.name == "zeta.md")
+        .unwrap()
+        .clone();
+    let notes_entry = entries
+        .iter()
+        .find(|e| e.name == "notes.txt")
+        .unwrap()
+        .clone();
+    let target = format!("entry-{}", s(&alpha));
+    drag_row(cx, &fx, bin_row(&zeta_entry), target.clone());
+    assert_eq!(
+        fs::read_to_string(alpha.join("zeta.md")).unwrap(),
+        "already here"
+    );
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error
+                && m.starts_with("Could not restore 1 item: zeta.md")),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+    assert_eq!(
+        bin_entries(cx, &fx).len(),
+        2,
+        "the refused item stays in the bin"
+    );
+
+    drag_row(cx, &fx, bin_row(&notes_entry), target.clone());
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        !notes.exists(),
+        "restored into the drop target, not its origin"
+    );
+    wait_for(cx, &fx, "the bin to drop it", |cx, fx| {
+        bin_entries(cx, fx).len() == 1
+    });
+    let restored = format!("Restored notes.txt to {}", s(&alpha.join("notes.txt")));
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Success && *m == restored),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+}

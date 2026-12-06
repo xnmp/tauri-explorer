@@ -210,7 +210,7 @@ impl Render for EmptyDrag {
 #[derive(Clone, Debug)]
 pub struct EntryDrag(pub Vec<PathBuf>);
 
-struct DragGhost(String);
+pub(super) struct DragGhost(pub(super) String);
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
@@ -2316,7 +2316,11 @@ impl PaneView {
         target: String,
         cx: &mut Context<Self>,
     ) -> E {
+        let restore_target = target.clone();
         el.drag_over::<EntryDrag>(|s, _, _, cx| {
+            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        })
+        .drag_over::<bin::TrashDrag>(|s, _, _, cx| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
         .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
@@ -2326,6 +2330,10 @@ impl PaneView {
             if !sources.is_empty() {
                 this.transfer(sources, dest, drop_mode(w), w, cx);
             }
+        }))
+        .on_drop(cx.listener(move |this, d: &bin::TrashDrag, w, cx| {
+            cx.stop_propagation();
+            this.restore_dropped(d, restore_target.clone(), w, cx);
         }))
     }
 
@@ -3011,6 +3019,11 @@ impl Render for PaneView {
                 // Wayland the window never sees its Ctrl), so the copy
                 // intent cannot be read. Copy: it never loses the original.
                 this.transfer(sources, dest, mutations::TransferMode::Copy, w, cx);
+            }))
+            .on_drop(cx.listener(|this, d: &bin::TrashDrag, w, cx| {
+                // Bin rows dropped on the listed folder restore into it.
+                let dest = this.state.path().to_string();
+                this.restore_dropped(d, dest, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an

@@ -444,6 +444,20 @@ impl PaneView {
                             cx.notify();
                         }),
                     );
+                // A drag carries the selection when it starts on a selected
+                // row (else this row) and restores by ID where it lands.
+                let dragged: Vec<TrashEntry> = if selected {
+                    self.bin.selected()
+                } else {
+                    vec![entry.clone()]
+                };
+                let ghost = match dragged.as_slice() {
+                    [one] => one.name.clone(),
+                    many => format!("{} items", many.len()),
+                };
+                let row = row.on_drag(TrashDrag(dragged), move |_, _, _, cx| {
+                    cx.new(|_| super::DragGhost(ghost.clone()))
+                });
                 let restorable = entry.original_path.is_some();
                 let row = row.context_menu(move |menu: PopupMenu, _, _| {
                     menu.menu_with_disabled("Restore", Box::new(BinAction::Restore), !restorable)
@@ -554,4 +568,44 @@ where
 {
     let work = start(&AppState::get(cx).mutations);
     crate::ui::mutations::in_turn(work, cx)
+}
+
+/// Recycle Bin rows being dragged. A drop on a folder restores them into it
+/// by their listed IDs (#1554, L:1554): never a move by path, so the
+/// platform verifies each artifact and refuses an occupied name.
+#[derive(Clone)]
+pub struct TrashDrag(pub Vec<TrashEntry>);
+
+impl PaneView {
+    /// Restores dragged bin entries into `destination` (a wire folder).
+    pub(super) fn restore_dropped(
+        &mut self,
+        drag: &TrashDrag,
+        destination: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = drag.0.clone();
+        if entries.is_empty() || trash::is_location(&destination) {
+            return;
+        }
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let client = crate::ui::mutations::session(window, cx).client;
+        let dest = destination.clone();
+        let work = bin_work(cx, move |m| m.restore_trash_to(client, ids, dest));
+        cx.spawn_in(window, async move |this, cx| {
+            let forward = work.await;
+            this.update(cx, |_, cx| {
+                crate::ui::mutations::publish(forward.affected, cx);
+                let report = match &forward.result {
+                    Ok(outcome) => trash::restore_to_report(outcome, &entries, &destination),
+                    Err(e) => failed(format!("Could not restore from the trash: {e}")),
+                };
+                emit_report(report, cx);
+                AppState::trash_changed(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
 }

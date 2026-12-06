@@ -2272,3 +2272,46 @@ fn the_palette_list_is_capped_at_400px(cx: &mut TestAppContext) {
     let list = find_bounds(cx, &fx, "picker-list");
     assert_eq!(list.size.height, px(400.), "{list:?}");
 }
+
+// ── Tiles ─────────────────────────────────────────────────────────────────
+
+/// `.name-tiles`: a long hyphenated name wraps inside its tile, at most two
+/// lines (13px x 1.4), never wider than the tile; the selected tile keeps
+/// its label inside too.
+#[gpui_kit::test]
+fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = "a-very-long-hyphenated-file-name-that-keeps-going-and-going-and-going.txt";
+    fs::write(fx.root.join(long), "").unwrap();
+    fs::write(fx.root.join("b".repeat(80)), "").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    select(cx, &fx, "a-v");
+    for name in [long.to_string(), "b".repeat(80)] {
+        let path = s(&fx.root.join(&name));
+        let tile = find_bounds(cx, &fx, SharedString::from(format!("entry-{path}")));
+        let label = find_bounds(cx, &fx, SharedString::from(format!("tile-name-{path}")));
+        assert!(
+            label.left() >= tile.left() && label.right() <= tile.right(),
+            "{name}: inside its tile: {label:?} in {tile:?}"
+        );
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.visible() && t.text() == name.as_str())
+                .map(|t| t.bounds())
+        })
+        .expect("label drawn");
+        assert!(
+            text.size.height <= px(2. * 13. * 1.4 + 0.5),
+            "{name}: two lines at most: {text:?}"
+        );
+        assert!(
+            text.size.height > px(13. * 1.4 + 0.5),
+            "{name}: it wraps rather than running on: {text:?}"
+        );
+        assert!(text.right() <= tile.right() && text.left() >= tile.left(), "{text:?}");
+    }
+}

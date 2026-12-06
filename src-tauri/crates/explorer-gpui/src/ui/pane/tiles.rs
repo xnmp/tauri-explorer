@@ -214,17 +214,25 @@ impl PaneView {
                 .map(|(i, _)| self.editor(i, cx))
                 .unwrap_or_else(|| div().into_any_element())
         } else {
+            // `.name-tiles`: two lines at most, broken at word boundaries
+            // and after hyphens (GPUI's line breaker is UAX #14, as CSS),
+            // a long word broken anywhere (`word-break: break-word`), and
+            // an ellipsis on the second line (`line-clamp: 2`).
             div()
+                .id(SharedString::from(format!("tile-name-{}", texts.path)))
+                .test_support()
                 .h(tk.px(TILE_NAME_BLOCK))
                 .w_full()
+                .min_w_0()
                 .text_center()
                 .text_size(tk.px(13.))
                 .line_height(relative(1.4))
                 .line_clamp(2)
+                .text_ellipsis()
                 .overflow_hidden()
                 .text_color(name_color(&texts, tk))
                 .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(texts.name.clone())
+                .child(texts.name.clone().test_text(texts.name.clone()))
                 .into_any_element()
         };
         Some(
@@ -239,8 +247,10 @@ impl PaneView {
                 // its panel's side, with no underline there.
                 .border_l(px(0.))
                 .border_b(px(SELECTION_BAR))
-                .rounded(px(8.))
-                .when(selected, |d| d.rounded_b(px(2.)))
+                // `--radius-md` corners; selected, 12/12/2/2 over the
+                // accent underline (`TileSurface.svelte`).
+                .rounded(tk.px(12.))
+                .when(selected, |d| d.rounded_b(tk.px(2.)))
                 .map(|d| match tab {
                     Some(BandSide::Above) => d.rounded_t(px(0.)),
                     Some(_) => d.rounded_b(px(0.)).border_color(transparent_black()),

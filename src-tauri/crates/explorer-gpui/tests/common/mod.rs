@@ -1,5 +1,7 @@
 //! Helpers shared by the headless UI suites.
 
+pub mod layout;
+
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;

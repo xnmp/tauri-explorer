@@ -15,7 +15,13 @@ pub fn vertical<H: ScrollbarHandle + Clone>(
     handle: &H,
     tk: &Tokens,
 ) -> impl IntoElement {
-    overlay(id, Scrollbar::vertical(handle), tk)
+    overlay(
+        id,
+        Scrollbar::vertical(handle),
+        shows(handle, true),
+        true,
+        tk,
+    )
 }
 
 /// A horizontal scrollbar laid over the box it is a child of.
@@ -24,21 +30,55 @@ pub fn horizontal<H: ScrollbarHandle + Clone>(
     handle: &H,
     tk: &Tokens,
 ) -> impl IntoElement {
-    overlay(id, Scrollbar::horizontal(handle), tk)
+    overlay(
+        id,
+        Scrollbar::horizontal(handle),
+        shows(handle, false),
+        false,
+        tk,
+    )
 }
 
-fn overlay(id: impl Into<ElementId>, bar: Scrollbar, tk: &Tokens) -> impl IntoElement {
+/// Whether the bar along that axis shows: its content overflows the
+/// viewport (gpui-base hides it otherwise), as of the last layout.
+pub fn shows<H: ScrollbarHandle>(handle: &H, vertical: bool) -> bool {
+    let (content, viewport) = (handle.content_size(), handle.viewport_bounds().size);
+    if vertical {
+        content.height > viewport.height
+    } else {
+        content.width > viewport.width
+    }
+}
+
+fn overlay(
+    id: impl Into<ElementId>,
+    bar: Scrollbar,
+    showing: bool,
+    vertical: bool,
+    tk: &Tokens,
+) -> impl IntoElement {
     let spec = tk.t.scrollbar();
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);
     let wide = tk.px(spec.hover_width);
     let inset = |w: Pixels| (gutter - w) / 2.;
     let (rest_bg, hover_bg) = (hsla(spec.rest_color), hsla(spec.hover_color));
+    // The strip the bar owns while it shows. Content must stay out of it;
+    // the layout-invariant tests find it as `scrollbar-strip`.
+    let strip = showing.then(|| {
+        let strip = div().id("scrollbar-strip").test_support().absolute();
+        if vertical {
+            strip.top_0().bottom_0().right_0().w(gutter)
+        } else {
+            strip.left_0().right_0().bottom_0().h(gutter)
+        }
+    });
     div()
         .id(id.into())
         .test_support()
         .absolute()
         .inset_0()
+        .children(strip)
         .child(
             bar.mode(ScrollbarMode::Always)
                 .viewport_from_layout()

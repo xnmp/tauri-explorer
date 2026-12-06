@@ -4,6 +4,8 @@
 //! watcher. Each test asserts what the user sees: which columns show, what
 //! they list, where they sit, and what a click or a drop does.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -96,11 +98,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {

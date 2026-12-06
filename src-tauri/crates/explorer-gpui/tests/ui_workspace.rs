@@ -2,6 +2,8 @@
 //! views, simulated input. Each test asserts the user-visible outcome — the
 //! listing, the selection, files on disk — not intermediate view state.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,7 +12,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::navigation::ViewMode;
-use explorer_gpui::model::fs_ops::TransferMode;
+use explorer_gpui::model::mutations::TransferMode;
 use explorer_gpui::model::pane::PaneState;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
@@ -96,11 +98,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {

@@ -50,6 +50,19 @@ where
     join(RUNTIME.spawn(future))
 }
 
+/// Runs `future` on the platform runtime as its own task and reports a panic
+/// as an error instead of resuming it: a file mutation whose worker panicked
+/// must still settle its history reservation (`model::mutations`).
+pub fn spawn_supervised<F>(future: F) -> impl Future<Output = Result<F::Output, String>> + Send
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    install();
+    let task = RUNTIME.spawn(future);
+    async move { task.await.map_err(|error| error.to_string()) }
+}
+
 /// Runs `future` on the platform runtime without waiting for it (the Linux
 /// volume monitor's registrations).
 pub fn spawn_detached(future: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) {

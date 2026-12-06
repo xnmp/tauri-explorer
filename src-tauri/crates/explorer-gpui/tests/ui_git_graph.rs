@@ -3,6 +3,8 @@
 //! window painted (rows, ref chips, detail files, modal titles) and what git
 //! reports afterwards (refs, HEAD, files).
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -159,11 +161,7 @@ fn shown(cx: &mut TestAppContext) -> (Fixture, Oids) {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..4 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 4);
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {

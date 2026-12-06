@@ -3,6 +3,8 @@
 //! CLI. Assertions read what the window painted (chip letters, panel rows,
 //! the branch line) and what git reports afterwards (index, commits, files).
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -117,11 +119,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..4 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 4);
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {

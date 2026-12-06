@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::resize_handle;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -246,6 +246,19 @@ impl PaneView {
             return;
         }
         self.miller.changes_seen = AppState::dir_change_seq(cx);
+        // The listed folder itself: another pane's transfer, an Undo or a
+        // recovery effect changed it (`af008e067`).
+        let here = self.state.path().to_string();
+        if fresh.contains(&here) {
+            self.refresh(cx);
+        }
+        // Open Folder Peeks below it rescan the same way.
+        for dir in fresh
+            .iter()
+            .filter(|d| *d != &here && crate::domain::paths::is_within(d, &here))
+        {
+            self.peek_changed(dir, cx);
+        }
         for dir in fresh {
             self.miller_changed(&dir, cx);
         }
@@ -484,7 +497,9 @@ impl PaneView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .when(look.quiet_name, |d| d.text_color(tk.c(|t| t.text_secondary)))
+                    .when(look.quiet_name, |d| {
+                        d.text_color(tk.c(|t| t.text_secondary))
+                    })
                     .child(entry.name.clone().test_text(entry.name.clone())),
             )
             // `.col-chevron`: the WebView's thin 7px chevron, tertiary at
@@ -498,7 +513,11 @@ impl PaneView {
                     .child(crate::ui::icons::artwork_image(
                         crate::ui::icons::glyph(
                             "miller-chevron",
-                            if active { tk.t.accent } else { tk.t.text_tertiary },
+                            if active {
+                                tk.t.accent
+                            } else {
+                                tk.t.text_tertiary
+                            },
                         ),
                         f32::from(tk.px(7.)),
                     )),

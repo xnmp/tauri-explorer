@@ -16,17 +16,15 @@
 //!   a missing original folder) or permanently deletes listed items by
 //!   their opaque IDs only (L:863).
 //!
-//! The shell has no recovery coordinator, so it runs these with
-//! [`Unadmitted`]: the prepared selections make the same checks, and the
-//! shell serialises its own file mutations instead (`AppState::transfers`).
+//! The effects themselves run in `model::mutations`, admitted through the
+//! recovery runtime and recorded in the window's Undo history; this module
+//! lists the trash and words the reports.
 
 use std::collections::HashSet;
 
-use explorer_platform::files::admission::Unadmitted;
-use explorer_platform::files::batch::BatchPlan;
 pub use explorer_platform::files::batch::{FileBatchOutcome, FileFailure};
+use explorer_platform::files::trash_inventory;
 pub use explorer_platform::files::trash_inventory::{TrashEntry, TrashIssue, TrashListing};
-use explorer_platform::files::{trash, trash_inventory};
 
 use crate::domain::selection::Selection;
 use crate::domain::status::KindCounts;
@@ -40,41 +38,10 @@ pub fn is_location(path: &str) -> bool {
     path.trim_end_matches('/') == "trash:"
 }
 
-/// Moves `paths` (wire strings) to the trash, or deletes them permanently.
-pub async fn delete(paths: Vec<String>, permanent: bool) -> Result<FileBatchOutcome, String> {
-    platform::spawn(async move {
-        let plan = BatchPlan::new(paths)?;
-        trash::delete(plan, &Unadmitted, permanent)
-            .await
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
 /// Lists every trash source. Each listing replaces the platform's ID
 /// registry, so restore and purge accept only IDs from the latest listing.
 pub async fn list() -> Result<TrashListing, String> {
     platform::spawn(async move { trash_inventory::list().await.map_err(|e| e.to_string()) }).await
-}
-
-/// Restores listed items to their original locations.
-pub async fn restore(ids: Vec<String>) -> Result<FileBatchOutcome, String> {
-    platform::spawn(async move {
-        trash_inventory::restore(ids, &Unadmitted)
-            .await
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
-/// Permanently deletes listed items from the trash.
-pub async fn purge(ids: Vec<String>) -> Result<FileBatchOutcome, String> {
-    platform::spawn(async move {
-        trash_inventory::delete(ids, &Unadmitted)
-            .await
-            .map_err(|e| e.to_string())
-    })
-    .await
 }
 
 /// What a finished delete, restore or purge tells the user.

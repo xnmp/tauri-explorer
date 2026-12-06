@@ -4,7 +4,6 @@
 pub mod clipboard;
 pub mod content_search;
 pub mod crash;
-pub mod fs_ops;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
@@ -15,6 +14,7 @@ pub mod launch;
 #[path = "../../../../src/launch_args.rs"]
 pub mod launch_args;
 pub mod miller;
+pub mod mutations;
 pub mod pane;
 pub mod peek;
 pub mod platform;
@@ -23,7 +23,6 @@ pub mod quick_open;
 pub mod settings_file;
 pub mod store;
 pub mod thumbnails;
-pub mod transfer;
 pub mod trash;
 pub mod watch;
 pub mod workspace;

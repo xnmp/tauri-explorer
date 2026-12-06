@@ -7,6 +7,8 @@
 //! The real platform worker is exercised against a private X server by
 //! `clipboard_interop.rs`.
 
+mod common;
+
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,11 +106,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {

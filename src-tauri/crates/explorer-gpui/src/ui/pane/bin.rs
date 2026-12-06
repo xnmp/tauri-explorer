@@ -196,13 +196,13 @@ impl PaneView {
             return;
         }
         let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-        let turn = AppState::get(cx).transfers.clone();
+        let client = crate::ui::mutations::session(window, cx).client;
+        let work = bin_work(cx, move |m| m.restore_trash(client, ids));
         cx.spawn_in(window, async move |this, cx| {
-            let result = {
-                let _turn = turn.lock().await;
-                trash::restore(ids).await
-            };
+            let forward = work.await;
+            let result = forward.result;
             this.update(cx, |_, cx| {
+                crate::ui::mutations::publish(forward.affected, cx);
                 let report = match &result {
                     Ok(outcome) => trash::restore_report(outcome, &entries),
                     Err(e) => failed(format!("Could not restore from the trash: {e}")),
@@ -225,14 +225,16 @@ impl PaneView {
     }
 
     /// Permanently deletes `entries` from the trash, by ID.
-    pub fn purge(&mut self, entries: Vec<TrashEntry>, cx: &mut Context<Self>) {
+    pub fn purge(
+        &mut self,
+        entries: Vec<TrashEntry>,
+        client: crate::model::mutations::ClientId,
+        cx: &mut Context<Self>,
+    ) {
         let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-        let turn = AppState::get(cx).transfers.clone();
+        let work = bin_work(cx, move |m| m.purge_trash(client, ids));
         cx.spawn(async move |this, cx| {
-            let result = {
-                let _turn = turn.lock().await;
-                trash::purge(ids).await
-            };
+            let result = work.await.result;
             this.update(cx, |_, cx| {
                 let report = match &result {
                     Ok(outcome) => trash::purge_report(outcome, &entries),
@@ -540,4 +542,16 @@ fn placeholder(text: &str, tk: &Tokens) -> AnyElement {
         .text_color(tk.c(|t| t.text_secondary))
         .child(text.to_string().test_text(text.to_string()))
         .into_any_element()
+}
+
+/// Runs one Recycle Bin mutation in its turn (`ui::mutations::in_turn`).
+fn bin_work<T: Send + 'static, F>(
+    cx: &App,
+    start: impl FnOnce(&std::sync::Arc<crate::model::mutations::Mutations>) -> F,
+) -> impl std::future::Future<Output = crate::model::mutations::Forward<T>>
+where
+    F: std::future::Future<Output = crate::model::mutations::Forward<T>>,
+{
+    let work = start(&AppState::get(cx).mutations);
+    crate::ui::mutations::in_turn(work, cx)
 }

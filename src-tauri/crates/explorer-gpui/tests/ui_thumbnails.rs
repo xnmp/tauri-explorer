@@ -3,6 +3,8 @@
 //! into a private cache. Each test asserts what the user sees: the picture
 //! drawn in the tile's icon square, and a fresh one after the file changes.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -97,11 +99,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 /// Settles until `done` holds, for up to 10 s of real time: thumbnails are

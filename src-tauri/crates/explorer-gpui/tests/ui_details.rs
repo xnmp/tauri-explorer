@@ -4,6 +4,8 @@
 //! the header's column menu, which columns and cells show, and a wide
 //! grid's horizontal position while the keyboard moves through it.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -79,11 +81,7 @@ fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fix
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn with_window<R>(

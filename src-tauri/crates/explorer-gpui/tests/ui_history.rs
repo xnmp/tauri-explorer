@@ -1,0 +1,449 @@
+//! Undo/Redo of file operations (#2022 batch E) against the real platform:
+//! `explorer-platform`'s file history, receipts and transfer engine, a real
+//! XDG trash under a private `XDG_DATA_HOME`, real temp dirs. Mirrors
+//! `e2e/redo.spec.ts`, `e2e/multi-item-dnd-undo.spec.ts` and the native
+//! `file-forward-history` / `file-history-lifetime` specs: each test asserts
+//! what is on disk and what the user sees.
+//!
+//! Linux only: elsewhere the platform trashes through the OS, which a
+//! private `XDG_DATA_HOME` does not redirect.
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::pane::ToastKind;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+/// The private XDG homes every test in this binary shares (see
+/// `tests/ui_trash.rs`), set before any test touches the platform.
+fn data_home() -> &'static Path {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-history");
+        for stale in fs::read_dir(&base).into_iter().flatten().flatten() {
+            if !Path::new("/proc").join(stale.file_name()).exists() {
+                let _ = fs::remove_dir_all(stale.path());
+            }
+        }
+        let dir = base.join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&dir);
+        for (var, sub) in [
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            let path = dir.join(sub);
+            fs::create_dir_all(&path).unwrap();
+            std::env::set_var(var, &path);
+        }
+        fs::canonicalize(dir.join("data")).unwrap()
+    })
+}
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+fn open_workspace(
+    cx: &mut TestAppContext,
+    start: String,
+) -> (AnyWindowHandle, Entity<WorkspaceView>) {
+    cx.update(|cx| {
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    })
+}
+
+/// root/{alpha/, beta/, a.md, notes.txt, zeta.md}, on the data home's
+/// filesystem so its trash is the home trash.
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let home = data_home();
+    let dir = tempfile::Builder::new()
+        .prefix("files")
+        .tempdir_in(home.parent().unwrap())
+        .unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("alpha")).unwrap();
+    fs::create_dir(root.join("beta")).unwrap();
+    fs::write(root.join("a.md"), "a").unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    cx.executor().allow_parking();
+    let start = s(&root);
+    cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+    });
+    let (handle, ws) = open_workspace(cx, start);
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn entry_id(p: &Path) -> String {
+    format!("entry-{}", s(p))
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    let id = entry_id(path);
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn names_in(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<String> {
+    ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    names_in(cx, &fx.ws)
+}
+
+fn toasts(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<(ToastKind, String)> {
+    ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+fn has_toast(
+    cx: &mut TestAppContext,
+    ws: &Entity<WorkspaceView>,
+    kind: ToastKind,
+    text: &str,
+) -> bool {
+    toasts(cx, ws).iter().any(|(k, m)| *k == kind && m == text)
+}
+
+fn rename(cx: &mut TestAppContext, fx: &Fixture, path: &Path, stem: &str) {
+    click(cx, fx, path);
+    keys(cx, fx, "f2");
+    type_text(cx, fx, stem);
+    press(cx, fx, "enter");
+}
+
+/// `redo.spec.ts`: Ctrl+Z reverts a rename, Ctrl+Y re-applies it, on disk
+/// and in the listing, with the WebView's toasts.
+#[gpui_kit::test]
+fn ctrl_z_reverts_a_rename_and_ctrl_y_reapplies_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    assert!(fx.root.join("renamed.txt").is_file());
+
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        fx.root.join("notes.txt").is_file(),
+        "undo brought the name back"
+    );
+    assert!(!fx.root.join("renamed.txt").exists());
+    let listed = names(cx, &fx);
+    assert!(
+        listed.contains(&"notes.txt".into()) && !listed.contains(&"renamed.txt".into()),
+        "{listed:?}"
+    );
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Info, "Undo: Renamed notes.txt"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+
+    keys(cx, &fx, "ctrl-y");
+    assert!(fx.root.join("renamed.txt").is_file(), "redo re-applied it");
+    assert!(!fx.root.join("notes.txt").exists());
+    assert!(names(cx, &fx).contains(&"renamed.txt".into()));
+
+    // Ctrl+Shift+Z is Redo too (`edit.redo2`).
+    keys(cx, &fx, "ctrl-z");
+    assert!(fx.root.join("notes.txt").is_file());
+    keys(cx, &fx, "ctrl-shift-z");
+    assert!(fx.root.join("renamed.txt").is_file());
+}
+
+/// `multi-item-dnd-undo.spec.ts` (#163): dropping N selected items is one
+/// operation, and one Ctrl+Z puts every one back.
+#[gpui_kit::test]
+fn one_undo_reverts_a_multi_item_drop(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let before = names(cx, &fx);
+    click(cx, &fx, &fx.root.join("a.md"));
+    keys(cx, &fx, "ctrl-a");
+    // The drag carries the selection; the target folder itself and the
+    // other folder (which cannot hold itself) are left out or moved in.
+    let (from, to) = (
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("alpha")),
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.drag_to(from, to, cx))
+        .unwrap();
+    settle(cx, &fx);
+    for moved in ["beta", "a.md", "notes.txt", "zeta.md"] {
+        assert!(
+            fx.root.join("alpha").join(moved).exists(),
+            "{moved} moved in"
+        );
+        assert!(!fx.root.join(moved).exists());
+    }
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Info, "Moved 4 items to alpha"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+    assert_eq!(names(cx, &fx), ["alpha"]);
+
+    keys(cx, &fx, "ctrl-z");
+    for moved in ["beta", "a.md", "notes.txt", "zeta.md"] {
+        assert!(fx.root.join(moved).exists(), "{moved} is back");
+        assert!(!fx.root.join("alpha").join(moved).exists());
+    }
+    assert_eq!(names(cx, &fx), before, "one undo restored the whole drop");
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Info, "Undo: Move 4 items"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+}
+
+/// Delete is undoable (`efcd206ea`): Ctrl+Z restores the trashed file from
+/// the trash, and Ctrl+Y trashes it again.
+#[gpui_kit::test]
+fn undo_restores_a_trashed_file_and_redo_trashes_it_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, &fx.root.join("zeta.md"));
+    keys(cx, &fx, "delete");
+    if cx
+        .update_window(fx.handle, |_, w, cx| {
+            gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+        })
+        .unwrap()
+    {
+        press(cx, &fx, "enter");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle(cx, &fx);
+    }
+    assert!(!fx.root.join("zeta.md").exists(), "trashed");
+
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("zeta.md")).unwrap(),
+        "# zeta"
+    );
+    assert!(names(cx, &fx).contains(&"zeta.md".into()));
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Info, "Undo: Deleted 1 item"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+
+    keys(cx, &fx, "ctrl-y");
+    assert!(!fx.root.join("zeta.md").exists(), "redo trashed it again");
+}
+
+/// Copy/paste is undoable (A:113, `a16e8b127`): Ctrl+Z removes what the
+/// paste created and leaves the source.
+#[gpui_kit::test]
+fn undo_removes_what_a_paste_created(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, &fx.root.join("notes.txt"));
+    keys(cx, &fx, "ctrl-c");
+    click(cx, &fx, &fx.root.join("alpha"));
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        !fx.root.join("alpha/notes.txt").exists(),
+        "the copy is gone"
+    );
+    assert!(fx.root.join("notes.txt").is_file(), "the source stays");
+    assert!(names(cx, &fx).is_empty(), "the pane shows the copy gone");
+}
+
+/// `af008e067`: Undo refreshes every pane showing a changed folder, not
+/// only the one that asked (no watcher event arrives in this test).
+#[gpui_kit::test]
+fn undo_refreshes_every_pane_showing_the_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().to_vec());
+    assert_eq!(panes.len(), 2);
+    // Type-ahead selects in the focused pane (both list the same rows).
+    keys(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("renamed.txt").is_file());
+    keys(cx, &fx, "ctrl-z");
+    for id in panes {
+        let listed: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+            let st = &ws.pane(id).unwrap().read(cx).state;
+            (0..st.len())
+                .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+                .collect()
+        });
+        assert!(
+            listed.contains(&"notes.txt".into()) && !listed.contains(&"renamed.txt".into()),
+            "pane {id:?} lists {listed:?}"
+        );
+    }
+}
+
+/// History is per window: another window's Ctrl+Z does not undo this
+/// window's rename (the app's per-renderer clients).
+#[gpui_kit::test]
+fn each_window_undoes_only_its_own_operations(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    let (other, other_ws) = open_workspace(cx, s(&fx.root));
+    common::settle(cx, other, 3);
+    cx.simulate_keystrokes(other, "ctrl-z");
+    common::settle(cx, other, 3);
+    assert!(
+        fx.root.join("renamed.txt").is_file(),
+        "the other window had nothing to undo"
+    );
+    assert!(
+        has_toast(cx, &other_ws, ToastKind::Error, "Nothing to undo"),
+        "{:?}",
+        toasts(cx, &other_ws)
+    );
+    keys(cx, &fx, "ctrl-z");
+    assert!(fx.root.join("notes.txt").is_file());
+}
+
+/// A new operation after an Undo discards the Redo branch.
+#[gpui_kit::test]
+fn a_new_operation_discards_redo(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    keys(cx, &fx, "ctrl-z");
+    run(cx, &fx, CommandId::NewFolder);
+    type_text(cx, &fx, "made");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("made").is_dir());
+    keys(cx, &fx, "ctrl-y");
+    assert!(
+        fx.root.join("notes.txt").is_file(),
+        "the rename was not redone"
+    );
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Error, "Nothing to redo"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+}
+
+/// Undo racing an external change (`eaf29e6e1`, L:749): something else took
+/// the old name since the rename. Undo refuses with an error toast and
+/// touches neither file.
+#[gpui_kit::test]
+fn undo_never_overwrites_what_appeared_since(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    fs::write(fx.root.join("notes.txt"), "someone else's").unwrap();
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "someone else's"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("renamed.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        toasts(cx, &fx.ws)
+            .iter()
+            .any(|(k, _)| *k == ToastKind::Error),
+        "the refusal is reported: {:?}",
+        toasts(cx, &fx.ws)
+    );
+}
+
+/// With nothing done, Ctrl+Z says so.
+#[gpui_kit::test]
+fn undo_with_nothing_to_undo_reports_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        has_toast(cx, &fx.ws, ToastKind::Error, "Nothing to undo"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+    assert_eq!(
+        names(cx, &fx),
+        ["alpha", "beta", "a.md", "notes.txt", "zeta.md"]
+    );
+}

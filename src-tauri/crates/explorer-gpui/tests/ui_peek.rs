@@ -2,6 +2,8 @@
 //! real views, simulated input. Each test asserts what the user sees: the
 //! rows listed, the selection, where things are drawn.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -82,11 +84,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {

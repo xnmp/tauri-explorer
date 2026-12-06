@@ -8,9 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    h_resizable, resizable_panel, v_resizable, Icon, Sizable as _,
-};
+use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -147,6 +145,10 @@ pub struct WorkspaceView {
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // This window's file history and session lifetime end with it.
+        let client = crate::ui::mutations::session(window, cx).client;
+        cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
+            .detach();
         let preview = cx.new(PreviewView::new);
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
@@ -313,7 +315,8 @@ impl WorkspaceView {
             window.refresh();
         }
         if before.translucency != now.translucency {
-            window.set_background_appearance(crate::ui::translucency::for_platform(now.translucency));
+            window
+                .set_background_appearance(crate::ui::translucency::for_platform(now.translucency));
         }
         self.sync_preview(cx);
         cx.notify();
@@ -683,6 +686,16 @@ impl WorkspaceView {
                 });
             }
             OpenRecycleBin => self.navigate_active(crate::model::trash::LOCATION, cx),
+            Undo | Redo | RedoAlt => {
+                if available(id, self.availability(cx)) {
+                    let direction = if id == Undo {
+                        crate::model::mutations::Direction::Undo
+                    } else {
+                        crate::model::mutations::Direction::Redo
+                    };
+                    crate::ui::mutations::run_history(direction, window, cx);
+                }
+            }
             _ => {
                 let pane = self.active_pane();
                 pane.update(cx, |p, cx| p.run(id, window, cx));
@@ -1415,14 +1428,7 @@ impl WorkspaceView {
                 ))
             })
             .when(shown.up, |d| {
-                d.child(button(
-                    "up",
-                    "nav-up",
-                    can_up,
-                    up_tip,
-                    CommandId::GoUp,
-                    cx,
-                ))
+                d.child(button("up", "nav-up", can_up, up_tip, CommandId::GoUp, cx))
             })
             .when(shown.refresh, |d| {
                 d.child(button(
@@ -1633,14 +1639,7 @@ impl Render for WorkspaceView {
             .min_h_0()
             .min_w_0()
             .children(nav)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .p(tk.px(4.))
-                    .child(tree),
-            )
+            .child(div().flex_1().min_h_0().min_w_0().p(tk.px(4.)).child(tree))
             .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
         // GPUI clips to rectangles, so the root rounds itself to the
@@ -1665,9 +1664,9 @@ impl Render for WorkspaceView {
             .line_height(relative(1.5))
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
-            .on_action(cx.listener(|this, a: &ShowToast, _, cx| {
-                this.show_toast(a.0, a.1.clone(), cx)
-            }))
+            .on_action(
+                cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
+            )
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.navigate_active(&a.0, cx);
                 this.focus_active(w, cx);

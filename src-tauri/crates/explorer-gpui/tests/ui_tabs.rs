@@ -4,6 +4,8 @@
 //! `window-tab-drag-lifetime.spec.ts`). The custom title bar is off macOS.
 #![cfg(not(target_os = "macos"))]
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -84,11 +86,7 @@ fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    }
+    common::settle(cx, fx.handle, 3);
 }
 
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {

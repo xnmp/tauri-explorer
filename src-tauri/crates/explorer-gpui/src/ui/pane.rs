@@ -23,21 +23,20 @@ use crate::domain::details_columns::OptionalColumn;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
+use crate::domain::image_resolution;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
 use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
-use crate::model::fs_ops;
+use crate::model::mutations::{self, TransferOutcome};
 use crate::model::pane::{vanished_fallback, InlineEdit, LoadError, LoadRequest, PaneState};
-use crate::model::transfer::Outcome;
 use crate::model::trash::{self, RecycleBin};
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
-use crate::domain::image_resolution;
 use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark, ToggleColumn};
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
@@ -188,7 +187,7 @@ pub enum PaneEvent {
     /// A user-visible outcome for the toast layer.
     Toast(ToastKind, String),
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
-    TransferToOther(Vec<PathBuf>, fs_ops::TransferMode),
+    TransferToOther(Vec<PathBuf>, mutations::TransferMode),
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
 }
@@ -286,20 +285,24 @@ impl Focusable for PaneView {
     }
 }
 
-/// A validated inline-edit commit, run on the background executor.
+/// A validated inline-edit commit, run by the platform
+/// (`files::entry_execution`) under a history reservation, so a rename
+/// can be undone.
 enum EditCommit {
-    Rename(PathBuf, String),
-    CreateDir(PathBuf, String),
-    CreateFile(PathBuf, String),
+    Rename(String, String),
+    CreateDir(String, String),
+    CreateFile(String, String),
 }
 
 impl EditCommit {
-    fn run(self) -> Result<PathBuf, String> {
+    fn plan(self) -> Result<explorer_platform::files::entry_plan::EntryPlan, String> {
+        use explorer_platform::files::entry_plan::EntryPlan;
         match self {
-            EditCommit::Rename(path, name) => fs_ops::rename(&path, &name),
-            EditCommit::CreateDir(dir, name) => fs_ops::create_dir(&dir, &name),
-            EditCommit::CreateFile(dir, name) => fs_ops::create_file(&dir, &name),
+            EditCommit::Rename(path, name) => EntryPlan::rename(path, name),
+            EditCommit::CreateDir(dir, name) => EntryPlan::create_directory(dir, name),
+            EditCommit::CreateFile(dir, name) => EntryPlan::create_empty_file(dir, name),
         }
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -316,7 +319,7 @@ fn axis_locked(mut list: UniformList) -> UniformList {
 /// from the mouse-up that ends the drag, so a modifier released while the
 /// window was unfocused cannot flip it. Drops from other apps always copy
 /// (see the `ExternalPaths` drop).
-fn drop_mode(window: &Window) -> fs_ops::TransferMode {
+fn drop_mode(window: &Window) -> mutations::TransferMode {
     let m = window.modifiers();
     let copy = if cfg!(target_os = "macos") {
         m.alt
@@ -324,9 +327,9 @@ fn drop_mode(window: &Window) -> fs_ops::TransferMode {
         m.control
     };
     if copy {
-        fs_ops::TransferMode::Copy
+        mutations::TransferMode::Copy
     } else {
-        fs_ops::TransferMode::Move
+        mutations::TransferMode::Move
     }
 }
 
@@ -674,9 +677,9 @@ impl PaneView {
                 let paths = self.selected_paths();
                 if !paths.is_empty() {
                     let mode = if id == CopyToOtherPane {
-                        fs_ops::TransferMode::Copy
+                        mutations::TransferMode::Copy
                     } else {
-                        fs_ops::TransferMode::Move
+                        mutations::TransferMode::Move
                     };
                     cx.emit(PaneEvent::TransferToOther(paths, mode));
                 }
@@ -836,7 +839,7 @@ impl PaneView {
                     let sources = paths.iter().map(|p| native(p)).collect();
                     let dest = native(&dest);
                     cx.update(|window, cx| {
-                        crate::ui::dialogs::run_transfer(
+                        crate::ui::mutations::run_transfer(
                             pane.clone(),
                             sources,
                             mode,
@@ -854,7 +857,7 @@ impl PaneView {
                         ..
                     }
                     | PasteSource::External { paths } => {
-                        if let Some(task) = transfer(paths, fs_ops::TransferMode::Copy, cx) {
+                        if let Some(task) = transfer(paths, mutations::TransferMode::Copy, cx) {
                             task.await;
                         }
                     }
@@ -893,7 +896,7 @@ impl PaneView {
                         };
                         let remaining = check.await;
                         let attempted = remaining.len();
-                        let outcome = match transfer(remaining, fs_ops::TransferMode::Move, cx) {
+                        let outcome = match transfer(remaining, mutations::TransferMode::Move, cx) {
                             Some(task) => task.await,
                             None => None,
                         };
@@ -969,40 +972,33 @@ impl PaneView {
         &mut self,
         sources: Vec<PathBuf>,
         dest: PathBuf,
-        mode: fs_ops::TransferMode,
+        mode: mutations::TransferMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The runner is a spawned task, so its callback into this pane
         // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();
-        crate::ui::dialogs::run_transfer(pane, sources, mode, dest, window, cx).detach();
+        crate::ui::mutations::run_transfer(pane, sources, mode, dest, window, cx).detach();
     }
 
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        outcome: Outcome,
+        outcome: TransferOutcome,
         dest: &Path,
-        mode: fs_ops::TransferMode,
+        mode: mutations::TransferMode,
         cx: &mut Context<Self>,
     ) {
-        let Outcome {
+        let TransferOutcome {
             created,
             moved_sources,
             errors,
+            warnings,
             ..
         } = outcome;
-        let parents = moved_sources
-            .iter()
-            .filter_map(|p| p.parent())
-            .map(wire::to_wire);
-        let changed: Vec<String> = std::iter::once(wire::to_wire(dest))
-            .chain(parents)
-            .collect();
-        AppState::dirs_changed(cx, changed);
         if dest == native(self.state.path()) {
-            self.pending_select = created.iter().map(|p| wire::to_wire(p)).collect();
+            self.pending_select = created.clone();
             self.refresh(cx);
         } else if !moved_sources.is_empty() {
             self.refresh(cx);
@@ -1014,7 +1010,7 @@ impl PaneView {
         if let Some(e) = errors.first() {
             cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
         } else if !created.is_empty() {
-            let verb = if mode == fs_ops::TransferMode::Copy {
+            let verb = if mode == mutations::TransferMode::Copy {
                 "Copied"
             } else {
                 "Moved"
@@ -1030,6 +1026,9 @@ impl PaneView {
                     if n == 1 { "" } else { "s" }
                 ),
             ));
+        }
+        if !warnings.is_empty() {
+            cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
         }
     }
 
@@ -1071,13 +1070,21 @@ impl PaneView {
     ) {
         let wire_paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
         let label = trash::selection_label(&wire_paths);
-        let turn = AppState::get(cx).transfers.clone();
+        let session = crate::ui::mutations::session(window, cx);
+        let work = AppState::get(cx)
+            .mutations
+            .delete(session.client, wire_paths, permanent);
+        let work = crate::ui::mutations::in_turn(work, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = {
-                let _turn = turn.lock().await;
-                trash::delete(wire_paths, permanent).await
-            };
+            let forward = work.await;
+            let result = forward.result;
+            let warning = forward.warning;
+            let affected = forward.affected;
             this.update_in(cx, |this, window, cx| {
+                crate::ui::mutations::publish(affected, cx);
+                if let Some(warning) = warning {
+                    cx.emit(PaneEvent::Toast(ToastKind::Info, warning));
+                }
                 let report = match &result {
                     Ok(outcome) => trash::delete_report(outcome, permanent, &label),
                     Err(e) => trash::Report {
@@ -1292,13 +1299,13 @@ impl PaneView {
             return;
         };
         let draft = self.draft(cx);
-        let dir = native(self.state.path());
+        let dir = self.state.path().to_string();
         let op: Result<Option<EditCommit>, String> = match &edit {
             InlineEdit::Rename { path, original, .. } => {
                 match naming::check_rename(original, &draft) {
                     RenameCheck::Unchanged => Ok(None),
                     RenameCheck::Invalid(msg) => Err(msg),
-                    RenameCheck::Commit(name) => Ok(Some(EditCommit::Rename(native(path), name))),
+                    RenameCheck::Commit(name) => Ok(Some(EditCommit::Rename(path.clone(), name))),
                 }
             }
             InlineEdit::Create { is_dir, .. } => {
@@ -1314,12 +1321,33 @@ impl PaneView {
         };
         match op {
             Ok(Some(op)) => {
-                let task = cx.background_executor().spawn(async move { op.run() });
+                let task = match op.plan() {
+                    Ok(plan) => {
+                        let session = crate::ui::mutations::session(window, cx);
+                        let work = AppState::get(cx).mutations.entry(session.client, plan);
+                        Some(crate::ui::mutations::tracked(work, cx))
+                    }
+                    Err(message) => {
+                        self.fail_edit(message, window, cx);
+                        None
+                    }
+                };
+                let Some(task) = task else {
+                    cx.notify();
+                    return;
+                };
                 let listed_dir = self.state.path().to_string();
                 self.committing = Some(editor);
                 cx.spawn_in(window, async move |this, cx| {
-                    let outcome = task.await;
+                    let forward = task.await;
+                    let warning = forward.warning;
+                    let affected = forward.affected;
+                    let outcome = forward.result.map(|receipt| native(&receipt.path));
                     this.update_in(cx, |this, window, cx| {
+                        crate::ui::mutations::publish(affected, cx);
+                        if let Some(warning) = warning {
+                            cx.emit(PaneEvent::Toast(ToastKind::Info, warning));
+                        }
                         if this.committing == Some(editor) {
                             this.committing = None;
                         }
@@ -1832,7 +1860,12 @@ impl PaneView {
 
     /// The Resolution cell's text for the row at `pos`: the image's header
     /// size once read (`ImageResolutionCell.svelte`), else `None` (the dash).
-    fn resolution_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> Option<String> {
+    fn resolution_of(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         if texts.is_dir || !image_resolution::supported(&texts.name) {
             return None;
         }
@@ -1891,19 +1924,19 @@ impl PaneView {
                     self.state.selection.is_selected(&texts.path),
                 )
                 .test_support()
-                    .flex_none()
-                    .size(tk.px(22.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(entry_icon(
-                        tk,
-                        &texts.name,
-                        texts.is_dir,
-                        texts.is_git,
-                        texts.is_symlink,
-                        icon,
-                    )),
+                .flex_none()
+                .size(tk.px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(entry_icon(
+                    tk,
+                    &texts.name,
+                    texts.is_dir,
+                    texts.is_git,
+                    texts.is_symlink,
+                    icon,
+                )),
             );
         if editing {
             if let Some((input, _)) = &self.edit_input {
@@ -2277,7 +2310,7 @@ impl PaneView {
         })
         .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
             let dest = native(&target);
-            let sources = fs_ops::drop_sources(&d.0, &dest);
+            let sources = mutations::drop_sources(&d.0, &dest);
             cx.stop_propagation();
             if !sources.is_empty() {
                 this.transfer(sources, dest, drop_mode(w), w, cx);
@@ -2503,10 +2536,7 @@ impl PaneView {
                 self.details_width(cx) * tk.scale,
                 count as f32 * DETAILS_ROW * tk.scale + 4.0 * tk.scale,
             ),
-            (
-                f32::from(area.width),
-                f32::from(area.height - header_h),
-            ),
+            (f32::from(area.width), f32::from(area.height - header_h)),
             tk.t.scrollbar().gutter * tk.scale,
         );
         let bars = div()
@@ -2832,9 +2862,7 @@ pub(crate) fn ghost_icon(path: &str, ghost: Ghost, lit: bool) -> Stateful<Div> {
     } else {
         format!("icon-{path}")
     };
-    div()
-        .id(SharedString::from(id))
-        .opacity(ghost.opacity(lit))
+    div().id(SharedString::from(id)).opacity(ghost.opacity(lit))
 }
 
 /// The Details header's column separators (`.column-resize-handle::after`):
@@ -2971,13 +2999,13 @@ impl Render for PaneView {
                 // keyboard state of a drag that started in another app (on
                 // Wayland the window never sees its Ctrl), so the copy
                 // intent cannot be read. Copy: it never loses the original.
-                this.transfer(sources, dest, fs_ops::TransferMode::Copy, w, cx);
+                this.transfer(sources, dest, mutations::TransferMode::Copy, w, cx);
             }))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
                 // ancestor (a Miller column's entry) that contains it.
                 let dest = native(this.state.path());
-                let sources: Vec<PathBuf> = fs_ops::drop_sources(&d.0, &dest)
+                let sources: Vec<PathBuf> = mutations::drop_sources(&d.0, &dest)
                     .into_iter()
                     .filter(|p| p.parent() != Some(dest.as_path()))
                     .collect();

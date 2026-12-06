@@ -13,6 +13,7 @@ pub mod icons;
 pub mod keybindings;
 pub mod markdown;
 pub mod menus;
+pub mod mutations;
 pub mod pane;
 pub mod picker;
 pub mod preview;
@@ -22,10 +23,10 @@ pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
 pub mod tab_search;
-pub mod translucency;
 pub mod theme;
-pub mod window_chrome;
 pub mod thumbnails;
+pub mod translucency;
+pub mod window_chrome;
 pub mod workspace;
 
 use gpui_kit::*;
@@ -48,6 +49,23 @@ pub fn init(store: AppState, cx: &mut App) {
     theme::apply(dark, zoom, cx);
     actions::bind(cx);
     watch_settings(cx);
+    drain_runtime_changes(cx);
+}
+
+/// The recovery runtime's directory-change port (`model::mutations::runtime`)
+/// reports, from its workers, the listings a completed effect changed; every
+/// view showing one re-reads it.
+fn drain_runtime_changes(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(mut changes) = cx.global_mut::<AppState>().runtime_changes.take() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Some(dirs) = changes.next().await {
+            cx.update(|cx| mutations::publish(dirs, cx));
+        }
+    })
+    .detach();
 }
 
 /// Config autoreload (ADR 0004, `config_watch.rs` in the WebView):

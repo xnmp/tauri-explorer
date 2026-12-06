@@ -240,7 +240,7 @@ impl PaneView {
     }
 
     /// A watched peek folder changed on disk: rescan it shortly.
-    fn peek_changed(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn peek_changed(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.peek.refreshes.contains_key(path) {
             return;
         }

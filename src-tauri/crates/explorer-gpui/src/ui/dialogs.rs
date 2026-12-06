@@ -2,7 +2,6 @@
 //! conflict prompt (`ConflictDialog.svelte`).
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::channel::oneshot;
@@ -10,15 +9,12 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::{div, App, ParentElement as _, Styled as _, Task, WeakEntity, Window};
+use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
 
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::paths;
-use crate::model::fs_ops::{self, EntryFacts, PasteItem, Resolution, TransferMode};
-use crate::model::transfer::{Answer, Outcome, Step, TransferRun};
-use crate::ui::app_state::AppState;
+use crate::model::mutations::{self, Answer, Conflict, EntryFacts};
 use crate::ui::pane::PaneView;
-use crate::ui::pane::{PaneEvent, ToastKind};
 
 /// Title, body lines and confirm label for the delete dialog.
 pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec<String>, String) {
@@ -99,8 +95,10 @@ pub fn confirm_purge(
         .map(|e| (e.name.clone(), e.kind == "directory"))
         .collect();
     let (title, body, ok) = delete_texts(&named, true);
+    let client = crate::ui::mutations::session(window, cx).client;
     confirm_danger(title, body, ok, window, cx, move |_, cx| {
-        pane.update(cx, |p, cx| p.purge(entries.clone(), cx)).ok();
+        pane.update(cx, |p, cx| p.purge(entries.clone(), client, cx))
+            .ok();
     });
 }
 
@@ -162,102 +160,17 @@ fn confirm_danger(
     });
 }
 
-/// Runs a transfer: plans it, executes each item off the UI thread, asks
-/// Replace / Skip / Replace All / Skip All / Cancel per conflict, trims a Cut
-/// clipboard to the items still unmoved, and reports back to the pane.
-/// Driven by `model::transfer::TransferRun`.
-///
-/// Transfers run one at a time, across all windows: each waits for the
-/// previous one and plans only when its turn comes, so its conflicts and
-/// Replace answers describe the folder as it is then, not as another
-/// transfer is about to leave it.
-pub fn run_transfer(
-    pane: WeakEntity<PaneView>,
-    sources: Vec<PathBuf>,
-    mode: TransferMode,
-    dest: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) -> Task<Option<Outcome>> {
-    let turn = AppState::get(cx).transfers.clone();
-    let pool = AppState::get(cx).blocking;
-    window.spawn(cx, async move |cx| {
-        let _turn = turn.lock().await;
-        let plan = {
-            let (sources, dest) = (sources.clone(), dest.clone());
-            pool.spawn(cx.background_executor(), move || {
-                fs_ops::plan_paste(&sources, &dest, mode)
-            })
-            .await
-        };
-        let mut run = match plan {
-            Ok(items) => TransferRun::new(items, mode),
-            Err(e) => {
-                cx.update(|_, cx| {
-                    pane.update(cx, |_, cx| cx.emit(PaneEvent::Toast(ToastKind::Error, e)))
-                        .ok();
-                })
-                .ok();
-                return None;
-            }
-        };
-        loop {
-            match run.step() {
-                Step::Done => break,
-                Step::Execute(item, resolution) => {
-                    let job = pool.spawn(cx.background_executor(), move || {
-                        fs_ops::execute(&item, mode, resolution)
-                    });
-                    run.record(job.await);
-                }
-                Step::Ask(item, remaining) => {
-                    let facts = {
-                        let (source, target) = (item.source.clone(), item.target.clone());
-                        pool.spawn(cx.background_executor(), move || {
-                            (fs_ops::entry_facts(&source), fs_ops::entry_facts(&target))
-                        })
-                        .await
-                    };
-                    let (tx, rx) = oneshot::channel();
-                    if cx
-                        .update(|window, cx| ask_conflict(&item, facts, remaining, tx, window, cx))
-                        .is_err()
-                    {
-                        // The window closed: nothing can answer.
-                        run.answer(Answer::Cancel);
-                        continue;
-                    }
-                    run.answer(rx.await.unwrap_or(Answer::Cancel));
-                }
-            }
-        }
-        let outcome = run.finish();
-        cx.update(|_, cx| {
-            pane.update(cx, |p, cx| {
-                p.finish_transfer(outcome.clone(), &dest, mode, cx)
-            })
-            .ok();
-        })
-        .ok();
-        Some(outcome)
-    })
-}
-
 /// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every
 /// way of dismissing the dialog without a button answers `Cancel`.
-fn ask_conflict(
-    item: &PasteItem,
-    (source, existing): (EntryFacts, EntryFacts),
-    remaining: usize,
+pub fn ask_conflict(
+    conflict: &Conflict,
     tx: oneshot::Sender<Answer>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = item
-        .target
-        .file_name()
-        .map(|n| crate::domain::wire::display(&crate::domain::wire::name_to_wire(n)))
-        .unwrap_or_default();
+    let name = conflict.file_name.clone();
+    let (source, existing) = mutations::conflict_facts(conflict);
+    let remaining = conflict.remaining;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
@@ -309,22 +222,22 @@ fn ask_conflict(
                     .child(
                         Button::new("conflict-replace")
                             .label("Replace")
-                            .on_click(button(Answer::Once(Resolution::Replace))),
+                            .on_click(button(Answer::Replace { all: false })),
                     )
                     .child(
                         Button::new("conflict-skip")
                             .label("Skip")
-                            .on_click(button(Answer::Once(Resolution::Skip))),
+                            .on_click(button(Answer::Skip { all: false })),
                     )
                     .children(more.then(|| {
                         Button::new("conflict-replace-all")
                             .label(format!("Replace All ({remaining})"))
-                            .on_click(button(Answer::All(Resolution::Replace)))
+                            .on_click(button(Answer::Replace { all: true }))
                     }))
                     .children(more.then(|| {
                         Button::new("conflict-skip-all")
                             .label(format!("Skip All ({remaining})"))
-                            .on_click(button(Answer::All(Resolution::Skip)))
+                            .on_click(button(Answer::Skip { all: true }))
                     }))
                     .child(
                         Button::new("conflict-cancel")

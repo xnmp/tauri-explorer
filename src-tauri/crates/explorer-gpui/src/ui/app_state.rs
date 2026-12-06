@@ -61,6 +61,20 @@ pub struct AppState {
     /// Where crash reports are written and offered from (`model::crash`);
     /// `None` (tests, and no data dir) offers none.
     pub crash_dir: Option<std::path::PathBuf>,
+    /// File mutations and their Undo history (`model::mutations`), shared
+    /// by every window; each window is one history client
+    /// (`ui::mutations::session`).
+    pub mutations: Arc<crate::model::mutations::Mutations>,
+    /// Window id -> the lifetime that window's sessions follow.
+    pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
+    /// Platform mutations in flight from this process, and how many of
+    /// them wait on the user (a conflict prompt). Tests settle until they
+    /// are equal (`ui::mutations::settled`).
+    pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
+    pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
+    /// Listings the recovery runtime changed, from its workers; `ui::init`
+    /// drains it into [`AppState::dirs_changed`].
+    pub(crate) runtime_changes: Option<futures::channel::mpsc::UnboundedReceiver<Vec<String>>>,
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -139,6 +153,22 @@ impl AppState {
             settings = loaded;
             settings_file = Some(file);
         }
+        let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
+        let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
+            let _ = changes_tx.unbounded_send(dirs);
+        });
+        // The app shares the Tauri app's recovery storage; in-memory states
+        // (tests) get a private one each.
+        let storage = store_path
+            .as_ref()
+            .and_then(|_| crate::model::mutations::app_recovery_storage())
+            .unwrap_or_else(|| {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::env::temp_dir()
+                    .join(format!("explorer-gpui-recovery-{}-{n}", std::process::id()))
+            });
+        let runtime = crate::model::mutations::runtime(storage, store_path.is_some(), changed);
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
@@ -163,6 +193,11 @@ impl AppState {
             drives: Vec::new(),
             peek_notice: Default::default(),
             crash_dir: None,
+            mutations: crate::model::mutations::Mutations::new(runtime),
+            sessions: Default::default(),
+            platform_work: Default::default(),
+            platform_prompts: Default::default(),
+            runtime_changes: Some(changes_rx),
         }
     }
 

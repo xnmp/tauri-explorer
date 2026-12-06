@@ -26,6 +26,9 @@ pub enum CommandId {
     Copy,
     Cut,
     Paste,
+    Undo,
+    Redo,
+    RedoAlt,
     // Selection
     SelectAll,
     ClearSelection,
@@ -280,6 +283,16 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(Cut, "edit.cut", "Cut", Edit, Some("ctrl-x"), []),
     cmd!(Paste, "edit.paste", "Paste", Edit, Some("ctrl-v"), []),
+    cmd!(Undo, "edit.undo", "Undo", Edit, Some("ctrl-z"), []),
+    cmd!(Redo, "edit.redo", "Redo", Edit, Some("ctrl-y"), []),
+    cmd!(
+        RedoAlt,
+        "edit.redo2",
+        "Redo (Alt)",
+        Edit,
+        Some("ctrl-shift-z"),
+        []
+    ),
     cmd!(
         SelectAll,
         "selection.selectAll",
@@ -868,7 +881,11 @@ pub struct Availability {
 pub fn available(id: CommandId, ctx: Availability) -> bool {
     if is_git_graph_scoped(id) {
         ctx.graph_active
-    } else if id == CommandId::Refresh {
+    } else if matches!(
+        id,
+        CommandId::Refresh | CommandId::Undo | CommandId::Redo | CommandId::RedoAlt
+    ) {
+        // `when: !activePaneIsGraph()`: the graph has its own Undo.
         !ctx.graph_active
     } else if id == CommandId::GitShowGraph {
         ctx.git_graph_enabled

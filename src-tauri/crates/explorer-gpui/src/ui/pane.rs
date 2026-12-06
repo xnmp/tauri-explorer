@@ -3287,8 +3287,8 @@ mod ghost_tests {
         for t in [LIGHT, DARK] {
             assert!(
                 header_separator(&t).contrast(t.background) > 1.1,
-                "{}: distinguishable from the header",
-                t.name
+                "dark {}: distinguishable from the header",
+                t.dark
             );
         }
     }

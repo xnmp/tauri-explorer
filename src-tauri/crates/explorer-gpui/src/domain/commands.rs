@@ -74,6 +74,7 @@ pub enum CommandId {
     PreviewPanePositionTop,
     PreviewPanePositionAuto,
     ToggleTheme,
+    SwitchTheme,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -595,6 +596,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         []
+    ),
+    cmd!(
+        SwitchTheme,
+        "view.switchTheme",
+        "Switch Theme...",
+        View,
+        None,
+        ["colors", "appearance", "color scheme", "skin"]
     ),
     cmd!(
         ToggleTheme,

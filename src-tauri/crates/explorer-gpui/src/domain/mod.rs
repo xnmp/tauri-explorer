@@ -44,6 +44,8 @@ pub mod terminal_keys;
 pub mod terminal_shell;
 pub mod terminal_theme;
 pub mod theme;
+pub mod theme_css;
+pub mod theme_picker;
 pub mod thumbnails;
 pub mod tile_outline;
 pub mod tile_panels;

@@ -29,6 +29,7 @@ pub mod sidebar;
 pub mod tab_search;
 pub mod terminal;
 pub mod theme;
+pub mod theme_picker;
 pub mod thumbnails;
 pub mod translucency;
 pub mod window_chrome;
@@ -48,10 +49,13 @@ pub fn init(store: AppState, cx: &mut App) {
     // not the platform's subpixel (ClearType-style) default.
     cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
     // `system` resolves against a window once one opens.
-    let dark = crate::domain::theme::theme_is_dark(&store.settings.theme, false);
+    let mut store = store;
+    store.load_user_themes_now();
+    let def = store.themes.resolve(&store.settings.theme, false).clone();
+    let tokens = store.themes.tokens(&def.id, false);
     let zoom = store.settings.zoom_level;
     cx.set_global(store);
-    theme::apply(dark, zoom, cx);
+    theme::apply(tokens, &def.id, zoom, cx);
     actions::bind(cx);
     open_with::bind(cx);
     watch_settings(cx);
@@ -94,15 +98,18 @@ fn watch_settings(cx: &mut App) {
     cx.spawn(async move |cx| {
         let _guard = guard;
         while let Some(name) = changes.next().await {
-            let mut reload = config_watch::reload_for(&name) == Reload::Settings;
+            let mut kinds = vec![config_watch::reload_for(&name)];
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(150))
                 .await;
             while let Ok(name) = changes.try_recv() {
-                reload |= config_watch::reload_for(&name) == Reload::Settings;
+                kinds.push(config_watch::reload_for(&name));
             }
-            if reload {
+            if kinds.contains(&Reload::Settings) {
                 cx.update(AppState::reload_settings);
+            }
+            if kinds.contains(&Reload::Themes) {
+                cx.update(AppState::reload_user_themes);
             }
         }
     })

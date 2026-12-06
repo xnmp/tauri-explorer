@@ -148,6 +148,10 @@ pub struct WorkspaceView {
     notice: Option<crate::model::crash::Offered>,
     /// The integrated terminal (one per window).
     terminal: terminal_dock::TerminalDock,
+    /// "Switch Theme...".
+    theme_picker: Option<(Entity<crate::ui::theme_picker::ThemePicker>, Subscription)>,
+    /// The theme catalog revision this window last drew with.
+    applied_themes: u64,
 }
 
 impl WorkspaceView {
@@ -215,6 +219,8 @@ impl WorkspaceView {
             toasts: Default::default(),
             notice: None,
             terminal: terminal_dock::TerminalDock::default(),
+            theme_picker: None,
+            applied_themes: 0,
         };
         view.load_crash_notice(cx);
         let state = view.initial_pane_state(&start, cx);
@@ -295,6 +301,15 @@ impl WorkspaceView {
     /// options to its panes, the theme, and the graph's feature flag.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = AppState::get(cx).settings.clone();
+        let themes = AppState::get(cx).themes_revision;
+        if themes != self.applied_themes {
+            // User themes changed on disk: draw the theme as it reads now.
+            self.applied_themes = themes;
+            if self.theme_picker.is_none() {
+                theme::apply_settings(&now, window, cx);
+                window.refresh();
+            }
+        }
         if now == self.applied {
             return;
         }
@@ -387,7 +402,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
-        if self.overlay.is_none() && self.picker.is_none() {
+        if self.overlay.is_none() && self.picker.is_none() && self.theme_picker.is_none() {
             // The pane's graph when it shows one: its list is not rendered then.
             pane.update(cx, |p, cx| p.focus(window, cx));
         }
@@ -670,12 +685,11 @@ impl WorkspaceView {
             PreviewPanePositionBottom => self.dock_preview(|_| DockMode::Bottom, cx),
             PreviewPanePositionTop => self.dock_preview(|_| DockMode::Top, cx),
             PreviewPanePositionAuto => self.dock_preview(|_| DockMode::Auto, cx),
-            ToggleTheme => {
-                let dark = theme::is_dark(&AppState::get(cx).settings, window);
-                AppState::update_settings(cx, |s| {
-                    s.theme = if dark { "light" } else { "dark" }.into()
-                });
-            }
+            // `view.toggleTheme`: dark goes light, anything else dark.
+            ToggleTheme => AppState::update_settings(cx, |s| {
+                s.theme = if s.theme == "dark" { "light" } else { "dark" }.into()
+            }),
+            SwitchTheme => self.open_theme_picker(window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
                 ZoomIn => s.zoom_by(10),
                 ZoomOut => s.zoom_by(-10),
@@ -727,6 +741,29 @@ impl WorkspaceView {
     }
 
     /// What palette rows and keys are offered now.
+    fn open_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::ui::theme_picker::{ThemePicker, ThemePickerEvent};
+        let picker = cx.new(|cx| ThemePicker::new(window, cx));
+        let sub = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, ev: &ThemePickerEvent, window, cx| match ev {
+                ThemePickerEvent::Closed => {
+                    this.theme_picker = None;
+                    this.focus_active(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.theme_picker = Some((picker, sub));
+        cx.notify();
+    }
+
+    /// The open theme picker, if any.
+    pub fn theme_picker(&self) -> Option<Entity<crate::ui::theme_picker::ThemePicker>> {
+        self.theme_picker.as_ref().map(|(p, _)| p.clone())
+    }
+
     fn availability(&self, cx: &App) -> Availability {
         Availability {
             graph_active: self.active_pane().read(cx).graph().is_some(),
@@ -1696,6 +1733,7 @@ impl Render for WorkspaceView {
             .then(|| self.render_status(&tk, cx));
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
+        let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, cx);
@@ -1777,6 +1815,10 @@ impl Render for WorkspaceView {
             }))
             .children(
                 picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
+            .children(
+                theme_picker
+                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
             .children(
                 overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),

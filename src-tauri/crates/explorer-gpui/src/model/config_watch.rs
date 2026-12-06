@@ -39,18 +39,23 @@ pub trait ConfigWatcher {
 pub enum Reload {
     /// `settings.json`, shared with the WebView: re-read and adopt.
     Settings,
+    /// A user colour theme (`themes/*.css`): re-read the theme catalog.
+    Themes,
     /// A file this shell does not read. The WebView's `bookmarks.json`,
     /// `folder-views.json`, `ai-connections.json` and user theme/layout CSS
     /// have no reader here: bookmarks, recent folders and keybinding
     /// overrides live in this shell's own `gpui-state.json`, which only this
-    /// process writes (the platform does not report it), and the shell has
-    /// no user themes yet.
+    /// process writes (the platform does not report it). User layouts are
+    /// not drawn by this shell.
     Ignored,
 }
 
 pub fn reload_for(name: &str) -> Reload {
     match name {
         crate::model::settings_file::FILE_NAME => Reload::Settings,
+        name if name.starts_with("themes/") && name.ends_with(".css") => Reload::Themes,
+        // The folder itself (created, removed, renamed).
+        "themes" => Reload::Themes,
         _ => Reload::Ignored,
     }
 }
@@ -115,13 +120,15 @@ mod tests {
     use super::{reload_for, Reload};
 
     #[test]
-    fn only_settings_json_reloads_anything_here() {
+    fn settings_json_and_user_themes_reload_and_nothing_else() {
         assert_eq!(reload_for("settings.json"), Reload::Settings);
+        assert_eq!(reload_for("themes/mine.css"), Reload::Themes);
+        assert_eq!(reload_for("themes"), Reload::Themes);
         for other in [
             "bookmarks.json",
             "folder-views.json",
             "ai-connections.json",
-            "themes/mine.css",
+            "themes/readme.txt",
             "layouts/wide.css",
             "gpui-state.json",
         ] {

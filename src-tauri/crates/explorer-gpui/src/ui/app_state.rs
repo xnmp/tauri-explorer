@@ -103,6 +103,16 @@ pub struct AppState {
     pub jobs: crate::model::jobs::Jobs,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
+    /// The colour themes: the bundled ones and the user's
+    /// (`<config>/themes/*.css`).
+    pub themes: crate::domain::theme::ThemeCatalog,
+    /// Where user themes are read from: `themes/` beside `settings.json`
+    /// (`None` in tests unless they set one).
+    pub themes_dir: Option<PathBuf>,
+    /// Bumped when the theme catalog changes, so windows redraw with it.
+    pub themes_revision: u64,
+    /// The newest user-theme read; an older one landing late is dropped.
+    themes_generation: u64,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -224,6 +234,9 @@ impl AppState {
             settings = loaded;
             settings_file = Some(file);
         }
+        let themes_dir = settings_file
+            .as_ref()
+            .and_then(|f: &SettingsFile| f.path().parent().map(|d| d.join("themes")));
         let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
         let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
             let _ = changes_tx.unbounded_send(dirs);
@@ -276,7 +289,49 @@ impl AppState {
             jobs: Default::default(),
             job_controls: Default::default(),
             jobs_ticking: false,
+            themes: Default::default(),
+            themes_dir,
+            themes_revision: 0,
+            themes_generation: 0,
         }
+    }
+
+    /// Reads the user themes before the first window draws (no flash of the
+    /// fallback theme). Bounded reads: the platform skips files over
+    /// 512 KiB, FIFOs and anything unreadable.
+    pub fn load_user_themes_now(&mut self) {
+        if let Some(dir) = &self.themes_dir {
+            let files = read_user_themes(dir);
+            self.themes = crate::domain::theme::ThemeCatalog::new(&files);
+        }
+    }
+
+    /// A user theme file changed: re-reads the folder off the UI thread.
+    /// Reads overlap freely; only the newest one's result is adopted, so a
+    /// slow read can never replace a newer catalog.
+    pub fn reload_user_themes(cx: &mut App) {
+        let Some(dir) = AppState::get(cx).themes_dir.clone() else {
+            return;
+        };
+        let state = cx.global_mut::<AppState>();
+        state.themes_generation += 1;
+        let generation = state.themes_generation;
+        let read = AppState::spawn_blocking(cx, move || read_user_themes(&dir));
+        cx.spawn(async move |cx| {
+            let files = read.await;
+            cx.update(|cx| {
+                if AppState::get(cx).themes_generation != generation {
+                    return;
+                }
+                let catalog = crate::domain::theme::ThemeCatalog::new(&files);
+                let state = cx.global_mut::<AppState>();
+                if state.themes != catalog {
+                    state.themes = catalog;
+                    state.themes_revision += 1;
+                }
+            })
+        })
+        .detach();
     }
 
     /// The app's file mutations: the Tauri app's recovery storage (so an
@@ -474,4 +529,12 @@ impl AppState {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0)
     }
+}
+
+/// The user themes in `dir` (none when it cannot be listed).
+fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
+    explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
+        eprintln!("explorer-gpui: user themes not read: {e}");
+        Vec::new()
+    })
 }

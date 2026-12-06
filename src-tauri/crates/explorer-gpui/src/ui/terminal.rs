@@ -555,8 +555,16 @@ impl TerminalPanel {
         self.session.size()
     }
 
+    /// The palette of the theme drawn now (a picker preview included),
+    /// with the theme's own `--terminal-*` pins (#261, #1651).
     pub fn palette(cx: &App) -> TerminalPalette {
-        palette(&Tokens::get(cx).t, |_| None)
+        let catalog = &AppState::get(cx).themes;
+        let active = cx
+            .try_global::<crate::ui::theme::ActiveTheme>()
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+        let def = catalog.resolve(&active, false);
+        palette(&Tokens::get(cx).t, |name| catalog.var_color(def, name))
     }
 
     fn restart(&mut self, cx: &mut Context<Self>) {

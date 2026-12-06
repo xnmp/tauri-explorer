@@ -6,7 +6,8 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance};
 
 use crate::domain::settings::Settings;
-use crate::domain::theme::{theme_is_dark, tokens, Rgba, ThemeTokens};
+use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::ui::app_state::AppState;
 
 pub fn hsla(c: Rgba) -> Hsla {
     rgba(u32::from_be_bytes([c.0, c.1, c.2, c.3])).into()
@@ -69,27 +70,55 @@ impl Tokens {
     }
 }
 
-/// Whether `settings` draw dark in `window` (`system` follows the window's
-/// appearance).
-pub fn is_dark(settings: &Settings, window: &Window) -> bool {
-    let system_dark = matches!(
+/// The theme drawn now: its id (a picker preview included), resolved from
+/// the catalog (`AppState::themes`).
+#[derive(Clone, Default)]
+pub struct ActiveTheme {
+    pub id: String,
+}
+
+impl Global for ActiveTheme {}
+
+/// Whether the window's appearance is dark (the `system` theme).
+pub fn system_dark(window: &Window) -> bool {
+    matches!(
         window.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
-    );
-    theme_is_dark(&settings.theme, system_dark)
+    )
+}
+
+/// Whether `settings` draw dark in `window` (`system` follows the window's
+/// appearance; any other theme by its colour scheme).
+pub fn is_dark(settings: &Settings, window: &Window, cx: &App) -> bool {
+    AppState::get(cx)
+        .themes
+        .resolve(&settings.theme, system_dark(window))
+        .dark
 }
 
 /// Applies the theme and zoom of `settings` (no-op when already applied).
 pub fn apply_settings(settings: &Settings, window: &Window, cx: &mut App) {
-    let dark = is_dark(settings, window);
-    let scale = settings.zoom_level as f32 / 100.0;
-    if cx
+    apply_theme(&settings.theme, settings.zoom_level, window, cx);
+}
+
+/// Draws theme `id` without saving it (the theme picker's live preview).
+pub fn preview(id: &str, window: &Window, cx: &mut App) {
+    let zoom = AppState::get(cx).settings.zoom_level;
+    apply_theme(id, zoom, window, cx);
+}
+
+fn apply_theme(requested: &str, zoom: u32, window: &Window, cx: &mut App) {
+    let catalog = &AppState::get(cx).themes;
+    let def = catalog.resolve(requested, system_dark(window));
+    let (id, t) = (def.id.clone(), catalog.tokens(&def.id, false));
+    let scale = zoom as f32 / 100.0;
+    let same = cx
         .try_global::<Tokens>()
-        .is_some_and(|t| t.t.dark == dark && t.scale == scale)
-    {
-        return;
+        .is_some_and(|tk| tk.t == t && tk.scale == scale)
+        && cx.try_global::<ActiveTheme>().is_some_and(|a| a.id == id);
+    if !same {
+        apply(t, &id, zoom, cx);
     }
-    apply(dark, settings.zoom_level, cx);
 }
 
 /// The installed monospace family. A bare `"monospace"` is not a family GPUI
@@ -98,8 +127,9 @@ pub fn mono_font(cx: &App) -> SharedString {
     cx.global::<Theme>().mono_font_family.clone()
 }
 
-pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
-    let t = tokens(dark);
+/// Draws tokens `t` (theme `id`) at `zoom`.
+pub fn apply(t: ThemeTokens, id: &str, zoom: u32, cx: &mut App) {
+    cx.set_global(ActiveTheme { id: id.to_string() });
     cx.set_global(Tokens {
         t,
         scale: zoom as f32 / 100.0,

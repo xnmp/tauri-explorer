@@ -15,7 +15,6 @@ use crate::domain::commands::CommandId;
 use crate::domain::settings::{
     visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, THEME_OPTIONS,
 };
-use crate::domain::theme::theme_is_dark;
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
@@ -406,13 +405,8 @@ impl SettingsView {
         if row.key == SettingKey::Theme {
             let theme = AppState::get(cx).settings.theme.clone();
             if !THEME_OPTIONS.iter().any(|(v, _)| *v == theme) {
-                let drawn = if theme_is_dark(&theme, false) {
-                    "dark"
-                } else {
-                    "light"
-                };
-                description =
-                    format!("{description} (current: \u{201c}{theme}\u{201d}, drawn {drawn})");
+                let name = AppState::get(cx).themes.resolve(&theme, false).name.clone();
+                description = format!("{description} (current: \u{201c}{name}\u{201d})");
             }
         }
         if row.key == SettingKey::PreviewFontSize {
@@ -715,13 +709,13 @@ mod toggle_tests {
         for t in [LIGHT, DARK] {
             let card = t.acrylic.over(t.background);
             let (fill, stroke, knob) = toggle_colors(false, &t);
-            assert_eq!(fill.3, 255, "{}: composited, opaque", t.name);
+            assert_eq!(fill.3, 255, "dark {}: composited, opaque", t.dark);
             assert!(
                 stroke.contrast(card) > 1.05,
-                "{}: a visible outline",
-                t.name
+                "dark {}: a visible outline",
+                t.dark
             );
-            assert!(knob.contrast(fill) > 3.0, "{}: a legible knob", t.name);
+            assert!(knob.contrast(fill) > 3.0, "dark {}: a legible knob", t.dark);
             assert_eq!(
                 toggle_colors(true, &t),
                 (t.accent, t.accent, t.text_on_accent)

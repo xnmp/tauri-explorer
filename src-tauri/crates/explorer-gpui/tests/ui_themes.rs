@@ -1,0 +1,374 @@
+//! Headless UI tests for colour themes (`e2e/theme-picker.spec.ts`,
+//! `theme-duplicate-id.spec.ts`, `user-theme-stylesheet.spec.ts`,
+//! `config-autoreload.spec.ts` for themes, and the terminal's #261 cases).
+//! Themes come from the WebView's own CSS; assertions read the colours the
+//! window draws with (`Tokens`) and the saved `settings.json`.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::theme::Rgba;
+use explorer_gpui::model::config_watch::ManualConfigWatcher;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::theme::Tokens;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    config: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    config_watch: ManualConfigWatcher,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// `user_themes`: `(file name, css)` in `<config>/themes/` before start.
+fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("files");
+    let config = base.join("config");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(config.join("themes")).unwrap();
+    for (name, css) in user_themes {
+        fs::write(config.join("themes").join(name), css).unwrap();
+    }
+    let start = s(&root);
+    let config_watch = ManualConfigWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.config_watcher = Rc::new(config_watch.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(650.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        config,
+        handle,
+        ws,
+        config_watch,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, &[])
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn open_picker(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.dispatch_action(fx.handle, Run(CommandId::SwitchTheme));
+    settle(cx, fx);
+    assert!(picker_open(cx, fx), "the picker opened");
+}
+
+fn picker_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_some())
+}
+
+/// The accent the window draws with now.
+fn accent(cx: &mut TestAppContext) -> Rgba {
+    cx.read(|cx| Tokens::get(cx).t.accent)
+}
+
+fn background(cx: &mut TestAppContext) -> Rgba {
+    cx.read(|cx| Tokens::get(cx).t.background)
+}
+
+fn saved_theme(fx: &Fixture) -> Option<String> {
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(fx.config.join("settings.json")).ok()?).ok()?;
+    json.get("theme")?.as_str().map(str::to_string)
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    let picker = fx.ws.read_with(cx, |ws, _| ws.theme_picker())?;
+    picker.read_with(cx, |p, _| p.selected_id())
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+const NORD_ACCENT: Rgba = Rgba(0x88, 0xc0, 0xd0, 255);
+
+#[gpui_kit::test]
+fn committing_a_theme_applies_it_on_the_first_attempt_and_saves_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let light = accent(cx);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "aurora");
+    keys(cx, &fx, "enter");
+    assert!(!picker_open(cx, &fx), "closed");
+    assert_eq!(saved_theme(&fx).as_deref(), Some("aurora"));
+    let aurora = accent(cx);
+    assert_ne!(aurora, light, "drawn in Aurora");
+    // A second, different commit also lands first time (#251).
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "ocean");
+    keys(cx, &fx, "enter");
+    assert_eq!(saved_theme(&fx).as_deref(), Some("ocean-blue"));
+    assert_ne!(accent(cx), aurora);
+    let ocean = cx.read(|cx| AppState::get(cx).themes.tokens("ocean-blue", false));
+    assert_eq!(cx.read(|cx| Tokens::get(cx).t), ocean);
+}
+
+#[gpui_kit::test]
+fn arrows_preview_live_and_escape_reverts_to_the_saved_theme(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let saved = cx.read(|cx| Tokens::get(cx).t);
+    open_picker(cx, &fx);
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some("light"),
+        "opens on the active theme"
+    );
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("tahoe"));
+    let tahoe = cx.read(|cx| AppState::get(cx).themes.tokens("tahoe", false));
+    assert_eq!(cx.read(|cx| Tokens::get(cx).t), tahoe, "previewed live");
+    keys(cx, &fx, "escape");
+    assert!(!picker_open(cx, &fx));
+    assert_eq!(cx.read(|cx| Tokens::get(cx).t), saved, "reverted");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.theme.clone()),
+        "light"
+    );
+}
+
+#[gpui_kit::test]
+fn page_keys_move_five_rows_clamp_and_preview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker(cx, &fx);
+    keys(cx, &fx, "pageup");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("light"));
+    keys(cx, &fx, "pagedown");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("hacker"));
+    let hacker = cx.read(|cx| AppState::get(cx).themes.tokens("hacker", false));
+    assert_eq!(accent(cx), hacker.accent);
+    keys(cx, &fx, "pagedown");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("nord"));
+    assert_eq!(accent(cx), NORD_ACCENT);
+    keys(cx, &fx, "pagedown");
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some("gruvbox"),
+        "clamped at the end"
+    );
+    keys(cx, &fx, "pageup");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("desert"));
+    keys(cx, &fx, "pageup pageup pagedown enter");
+    assert_eq!(saved_theme(&fx).as_deref(), Some("hacker"));
+}
+
+#[gpui_kit::test]
+fn filtering_pages_within_matches_and_an_empty_result_stays_usable(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "light");
+    let names = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.theme_picker().unwrap().read(cx).names());
+    assert_eq!(names, ["Light", "Solarized Light"]);
+    keys(cx, &fx, "pagedown");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("solarized-light"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        let picker = fx.ws.read(cx).theme_picker().unwrap();
+        let input = picker.read(cx).input.clone();
+        input.update(cx, |i, cx| i.set_value("no-matching-theme", w, cx));
+    })
+    .unwrap();
+    type_text(cx, &fx, "x");
+    keys(cx, &fx, "pagedown pageup");
+    assert_eq!(selected(cx, &fx), None);
+    assert_eq!(
+        texts_in(cx, &fx, "theme-picker-empty"),
+        ["No themes match your filter"]
+    );
+    keys(cx, &fx, "escape");
+    assert!(!picker_open(cx, &fx));
+    assert_eq!(
+        accent(cx),
+        cx.read(|cx| AppState::get(cx).themes.tokens("light", false))
+            .accent
+    );
+}
+
+const DUP_A: &str = r#"[data-theme="dup-test"] { --theme-name: "Dup First"; --background-solid: #111111; --divider: #222222; --accent: #333333; }"#;
+const DUP_B: &str = r#"[data-theme="dup-test"] { --theme-name: "Dup Override"; --background-solid: #111111; --divider: #222222; --accent: #444444; }"#;
+
+#[gpui_kit::test]
+fn a_duplicated_theme_id_lists_once_with_the_last_definition_winning(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, &[("a-dup.css", DUP_A), ("b-dup.css", DUP_B)]);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "Dup");
+    let names = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.theme_picker().unwrap().read(cx).names());
+    assert_eq!(names, ["Dup Override"]);
+    keys(cx, &fx, "enter");
+    assert_eq!(accent(cx), Rgba(0x44, 0x44, 0x44, 255));
+    assert_eq!(background(cx), Rgba(0x11, 0x11, 0x11, 255));
+    // No soft-lock: a global shortcut still works.
+    keys(cx, &fx, "ctrl-p");
+    assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_some()));
+}
+
+const MINE: &str = r#"
+[data-theme="mine"] {
+  color-scheme: dark;
+  --theme-name: "Mine";
+  --theme-description: "My own";
+  --accent: #ff8800;
+  --background-solid: #101418;
+}
+"#;
+
+#[gpui_kit::test]
+fn a_user_theme_paints_is_listed_and_persists_across_a_restart(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, &[("mine.css", MINE)]);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "mine");
+    keys(cx, &fx, "enter");
+    assert_eq!(accent(cx), Rgba(0xff, 0x88, 0x00, 255));
+    assert_eq!(background(cx), Rgba(0x10, 0x14, 0x18, 255));
+    assert!(cx.read(|cx| Tokens::get(cx).t.dark), "its colour scheme");
+    // A new app over the same config draws it before its first frame.
+    let state = cx.update(|_| AppState::new(Some(fx.config.join("gpui-state.json"))));
+    let mut state = state;
+    state.load_user_themes_now();
+    assert_eq!(state.settings.theme, "mine");
+    assert_eq!(
+        state.themes.tokens(&state.settings.theme, false).accent,
+        Rgba(0xff, 0x88, 0x00, 255)
+    );
+}
+
+#[gpui_kit::test]
+fn editing_or_removing_the_active_user_theme_redraws_live(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, &[("mine.css", MINE)]);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "mine".into()));
+    settle(cx, &fx);
+    assert_eq!(accent(cx), Rgba(0xff, 0x88, 0x00, 255));
+    fs::write(
+        fx.config.join("themes/mine.css"),
+        MINE.replace("#ff8800", "#00aa55"),
+    )
+    .unwrap();
+    assert_eq!(fx.config_watch.changed("themes/mine.css"), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(accent(cx), Rgba(0x00, 0xaa, 0x55, 255), "the edit applies");
+    // Removed: the saved id no longer exists, so the first theme draws
+    // (`resolveThemeId`) and the saved choice is kept for its return.
+    fs::remove_file(fx.config.join("themes/mine.css")).unwrap();
+    fx.config_watch.changed("themes/mine.css");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| Tokens::get(cx).t),
+        cx.read(|cx| AppState::get(cx).themes.tokens("light", false))
+    );
+    assert_eq!(saved_theme(&fx).as_deref(), Some("mine"));
+}
+
+#[gpui_kit::test]
+fn a_burst_of_theme_edits_ends_on_the_last_version(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, &[("mine.css", MINE)]);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "mine".into()));
+    settle(cx, &fx);
+    for (i, colour) in ["#000001", "#000002", "#000003"].iter().enumerate() {
+        fs::write(
+            fx.config.join("themes/mine.css"),
+            MINE.replace("#ff8800", colour),
+        )
+        .unwrap();
+        fx.config_watch.changed("themes/mine.css");
+        // Let some reloads start before the next edit.
+        if i == 1 {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        }
+    }
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert_eq!(accent(cx), Rgba(0, 0, 3, 255));
+}
+
+#[gpui_kit::test]
+fn the_terminal_palette_follows_previews_and_commits(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let palette = |cx: &mut TestAppContext| cx.read(ui::terminal::TerminalPanel::palette);
+    let before = palette(cx);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "nord");
+    let previewed = palette(cx);
+    assert_ne!(
+        previewed.background, before.background,
+        "the preview recolours it"
+    );
+    assert_eq!(previewed.ansi[4], NORD_ACCENT, "blue is the theme's accent");
+    keys(cx, &fx, "escape");
+    assert_eq!(palette(cx), before, "and the revert");
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "nord".into()));
+    settle(cx, &fx);
+    assert_eq!(palette(cx), previewed, "a committed theme applies");
+}

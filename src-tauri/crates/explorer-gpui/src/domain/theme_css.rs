@@ -1,0 +1,610 @@
+//! Colour themes read from the WebView's own CSS (`src/lib/themes/*.css`,
+//! user themes in `<config>/themes/*.css`), not transcribed: each
+//! `[data-theme="id"]` rule carrying `--theme-name` is a theme, and its
+//! custom properties are resolved to colours the way the cascade would.
+//!
+//! Rules this follows from the WebView (`state/theme.svelte.ts`,
+//! `domain/theme-list.ts`):
+//! - a theme is a rule whose selector is exactly `[data-theme="id"]` and that
+//!   sets `--theme-name`; `--theme-description` and `--theme-order` (999 when
+//!   missing) are its metadata;
+//! - this shell draws with Premium Theme Effects off, so a
+//!   `[data-theme="id"]:not([data-premium="true"])` block overrides the base
+//!   block (it is more specific); premium-on blocks are ignored;
+//! - several rules for one id merge as the cascade does (later wins), and the
+//!   id is listed once with the last definition's metadata (#585);
+//! - themes sort by order; an unknown requested id resolves to the first.
+
+use std::collections::HashMap;
+
+use crate::domain::theme::Rgba;
+
+/// One theme: metadata and its custom properties (without the `--`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub order: i64,
+    /// `color-scheme: dark`.
+    pub dark: bool,
+    pub vars: HashMap<String, String>,
+}
+
+/// A parsed stylesheet: its themes and its `:root` defaults.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    pub themes: Vec<ThemeDef>,
+    pub root: HashMap<String, String>,
+}
+
+/// Removes `/* … */` comments.
+fn strip_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        match rest[start + 2..].find("*/") {
+            Some(end) => rest = &rest[start + 2 + end + 2..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The index just past the `}` matching the `{` at `open`.
+fn block_end(s: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, c) in s[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    s.len()
+}
+
+/// `(selector, body)` for every top-level style rule; at-rules are skipped.
+fn rules(css: &str) -> Vec<(String, String)> {
+    let css = strip_comments(css);
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < css.len() {
+        let rest = &css[pos..];
+        let Some(brace) = rest.find('{') else { break };
+        // An `@import …;` before the next block.
+        if let Some(semi) = rest.find(';').filter(|s| *s < brace) {
+            if rest[..semi].trim_start().starts_with('@') {
+                pos += semi + 1;
+                continue;
+            }
+        }
+        let selector = rest[..brace].trim().to_string();
+        let end = block_end(&css, pos + brace);
+        let closed = css[..end].ends_with('}');
+        let body_end = if closed { end - 1 } else { end };
+        let body = css[pos + brace + 1..body_end.max(pos + brace + 1)].to_string();
+        // An unterminated block is dropped, as a browser drops it.
+        if closed && !selector.starts_with('@') && !body.contains('{') {
+            out.push((selector, body));
+        }
+        pos = end;
+    }
+    out
+}
+
+/// `name: value` declarations in source order.
+fn declarations(body: &str) -> Vec<(String, String)> {
+    body.split(';')
+        .filter_map(|decl| {
+            let (name, value) = decl.split_once(':')?;
+            let value = value.trim().trim_end_matches("!important").trim();
+            Some((name.trim().to_string(), value.to_string()))
+        })
+        .filter(|(n, v)| !n.is_empty() && !v.is_empty())
+        .collect()
+}
+
+enum Target {
+    Base(String),
+    PremiumOff(String),
+    Root,
+}
+
+fn target(selector: &str) -> Option<Target> {
+    let selector = selector.trim();
+    if selector == ":root" || selector == ":where(:root)" || selector == "html" {
+        return Some(Target::Root);
+    }
+    let rest = selector.strip_prefix("[data-theme=")?;
+    let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let rest = &rest[1..];
+    let close = rest.find(quote)?;
+    let id = rest[..close].to_string();
+    let after = rest[close + 1..].strip_prefix(']')?.trim();
+    match after.replace(' ', "").as_str() {
+        "" => Some(Target::Base(id)),
+        ":not([data-premium=\"true\"])" | ":not([data-premium='true'])" => {
+            Some(Target::PremiumOff(id))
+        }
+        _ => None,
+    }
+}
+
+/// A CSS string token's text: quotes removed, backslash escapes decoded.
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    let s = s
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(s);
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Parses one stylesheet.
+pub fn parse(css: &str) -> Sheet {
+    let mut sheet = Sheet::default();
+    // Per id: base vars, premium-off vars, metadata seen, scheme.
+    struct Acc {
+        base: HashMap<String, String>,
+        off: HashMap<String, String>,
+        named: bool,
+        dark: Option<bool>,
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut acc: HashMap<String, Acc> = HashMap::new();
+    for (selectors, body) in rules(css) {
+        let decls = declarations(&body);
+        for selector in selectors.split(',') {
+            let Some(t) = target(selector) else { continue };
+            let (id, premium_off) = match t {
+                Target::Root => {
+                    for (n, v) in &decls {
+                        if let Some(var) = n.strip_prefix("--") {
+                            sheet.root.insert(var.to_string(), v.clone());
+                        }
+                    }
+                    continue;
+                }
+                Target::Base(id) => (id, false),
+                Target::PremiumOff(id) => (id, true),
+            };
+            let entry = acc.entry(id.clone()).or_insert_with(|| {
+                order.push(id.clone());
+                Acc {
+                    base: HashMap::new(),
+                    off: HashMap::new(),
+                    named: false,
+                    dark: None,
+                }
+            });
+            for (n, v) in &decls {
+                if n == "color-scheme" && !premium_off {
+                    entry.dark = Some(v.split_whitespace().next() == Some("dark"));
+                } else if let Some(var) = n.strip_prefix("--") {
+                    let map = if premium_off {
+                        &mut entry.off
+                    } else {
+                        &mut entry.base
+                    };
+                    map.insert(var.to_string(), v.clone());
+                    if var == "theme-name" && !premium_off {
+                        entry.named = true;
+                    }
+                }
+            }
+        }
+    }
+    for id in order {
+        let Some(a) = acc.remove(&id) else { continue };
+        if !a.named {
+            continue;
+        }
+        let mut vars = a.base;
+        vars.extend(a.off);
+        sheet
+            .themes
+            .push(theme_def(id, vars, a.dark.unwrap_or(false)));
+    }
+    sheet
+}
+
+fn theme_def(id: String, vars: HashMap<String, String>, dark: bool) -> ThemeDef {
+    let name = vars
+        .get("theme-name")
+        .map(|n| unquote(n))
+        .unwrap_or_default();
+    let description = vars
+        .get("theme-description")
+        .map(|d| unquote(d))
+        .unwrap_or_default();
+    let order = vars
+        .get("theme-order")
+        .and_then(|o| o.trim().parse::<i64>().ok())
+        .unwrap_or(999);
+    ThemeDef {
+        id,
+        name,
+        description,
+        order,
+        dark,
+        vars,
+    }
+}
+
+/// Every theme of `sheets` (built-ins first, then user files in name order),
+/// one per id: later rules for an id merge over earlier ones as the cascade
+/// does, the last metadata wins, and the list sorts by order (stable).
+pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
+    let mut root = HashMap::new();
+    let mut themes: Vec<ThemeDef> = Vec::new();
+    for sheet in sheets {
+        root.extend(sheet.root.clone());
+        for t in &sheet.themes {
+            match themes.iter().position(|e| e.id == t.id) {
+                Some(i) => {
+                    let mut vars = std::mem::take(&mut themes[i].vars);
+                    vars.extend(t.vars.clone());
+                    // The id moves to where its last definition stands.
+                    themes.remove(i);
+                    let mut merged = theme_def(t.id.clone(), vars, t.dark);
+                    merged.name = t.name.clone();
+                    themes.push(merged);
+                }
+                None => themes.push(t.clone()),
+            }
+        }
+    }
+    themes.sort_by_key(|t| t.order);
+    (themes, root)
+}
+
+/// Splits function arguments at top-level commas.
+fn args(inner: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in inner.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(inner[start..].trim());
+    out
+}
+
+fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+    let rest = value.strip_prefix(name)?.trim_start().strip_prefix('(')?;
+    rest.strip_suffix(')')
+}
+
+fn channel(v: &str) -> Option<f32> {
+    let v = v.trim();
+    if let Some(p) = v.strip_suffix('%') {
+        return p.trim().parse::<f32>().ok().map(|p| p / 100.0 * 255.0);
+    }
+    v.parse::<f32>().ok()
+}
+
+fn alpha(v: &str) -> Option<f32> {
+    let v = v.trim();
+    if let Some(p) = v.strip_suffix('%') {
+        return p.trim().parse::<f32>().ok().map(|p| p / 100.0);
+    }
+    v.parse::<f32>().ok()
+}
+
+fn hex(digits: &str) -> Option<Rgba> {
+    let n = |s: &str| u8::from_str_radix(s, 16).ok();
+    let d = |c: &str| n(&c.repeat(2));
+    match digits.len() {
+        3 => Some(Rgba(
+            d(&digits[0..1])?,
+            d(&digits[1..2])?,
+            d(&digits[2..3])?,
+            255,
+        )),
+        4 => Some(Rgba(
+            d(&digits[0..1])?,
+            d(&digits[1..2])?,
+            d(&digits[2..3])?,
+            d(&digits[3..4])?,
+        )),
+        6 => Some(Rgba(
+            n(&digits[0..2])?,
+            n(&digits[2..4])?,
+            n(&digits[4..6])?,
+            255,
+        )),
+        8 => Some(Rgba(
+            n(&digits[0..2])?,
+            n(&digits[2..4])?,
+            n(&digits[4..6])?,
+            n(&digits[6..8])?,
+        )),
+        _ => None,
+    }
+}
+
+fn clamp_u8(v: f32) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
+/// Resolves CSS colour `value` under `lookup` (a custom property's raw
+/// value) and the colour scheme: hex, `rgb()`/`rgba()` (comma or space
+/// syntax), `transparent`/`black`/`white`, `var()` with fallback,
+/// `light-dark()` and `color-mix(in srgb, …)`. Gradients, images and
+/// anything else are `None`.
+pub fn color(value: &str, lookup: &dyn Fn(&str) -> Option<String>, dark: bool) -> Option<Rgba> {
+    resolve(value, lookup, dark, 0)
+}
+
+fn resolve(
+    value: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    dark: bool,
+    depth: u8,
+) -> Option<Rgba> {
+    if depth > 16 {
+        return None; // a var() cycle
+    }
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    match lower.as_str() {
+        "transparent" => return Some(Rgba(0, 0, 0, 0)),
+        "black" => return Some(Rgba(0, 0, 0, 255)),
+        "white" => return Some(Rgba(255, 255, 255, 255)),
+        _ => {}
+    }
+    if let Some(digits) = v.strip_prefix('#') {
+        return hex(digits);
+    }
+    if let Some(inner) = function(&lower, "var") {
+        let parts = args(inner);
+        let name = parts.first()?.strip_prefix("--")?;
+        let fallback = (parts.len() > 1).then(|| parts[1..].join(","));
+        return match lookup(name) {
+            Some(raw) => resolve(&raw, lookup, dark, depth + 1),
+            None => resolve(&fallback?, lookup, dark, depth + 1),
+        };
+    }
+    if let Some(inner) = function(&lower, "light-dark") {
+        let parts = args(inner);
+        let pick = if dark { parts.get(1)? } else { parts.first()? };
+        return resolve(pick, lookup, dark, depth + 1);
+    }
+    if let Some(inner) = function(&lower, "color-mix") {
+        let parts = args(inner);
+        if parts.len() != 3 || parts[0].replace(' ', "") != "insrgb" {
+            return None;
+        }
+        let side = |s: &str| -> Option<(Rgba, Option<f32>)> {
+            let s = s.trim();
+            match s.rsplit_once(' ') {
+                Some((c, p)) if p.ends_with('%') => {
+                    Some((resolve(c, lookup, dark, depth + 1)?, alpha(p)))
+                }
+                _ => Some((resolve(s, lookup, dark, depth + 1)?, None)),
+            }
+        };
+        let (a, pa) = side(parts[1])?;
+        let (b, pb) = side(parts[2])?;
+        let wa = pa.or(pb.map(|p| 1.0 - p)).unwrap_or(0.5).clamp(0.0, 1.0);
+        let wb = 1.0 - wa;
+        // Premultiplied interpolation, as CSS mixes colours with alpha.
+        let alpha_out = a.3 as f32 * wa + b.3 as f32 * wb;
+        if alpha_out <= 0.0 {
+            return Some(Rgba(0, 0, 0, 0));
+        }
+        let ch = |x: u8, y: u8| {
+            clamp_u8((x as f32 * a.3 as f32 * wa + y as f32 * b.3 as f32 * wb) / alpha_out)
+        };
+        return Some(Rgba(
+            ch(a.0, b.0),
+            ch(a.1, b.1),
+            ch(a.2, b.2),
+            clamp_u8(alpha_out),
+        ));
+    }
+    let inner = function(&lower, "rgba").or_else(|| function(&lower, "rgb"))?;
+    let (rgb, a) = match inner.split_once('/') {
+        Some((rgb, a)) => (rgb.to_string(), Some(a.to_string())),
+        None => (inner.to_string(), None),
+    };
+    let parts: Vec<&str> = if rgb.contains(',') {
+        rgb.split(',').map(str::trim).collect()
+    } else {
+        rgb.split_whitespace().collect()
+    };
+    let (r, g, b, a) = match (parts.as_slice(), a) {
+        ([r, g, b], None) => (*r, *g, *b, "1".to_string()),
+        ([r, g, b], Some(a)) => (*r, *g, *b, a),
+        ([r, g, b, a], None) => (*r, *g, *b, a.to_string()),
+        _ => return None,
+    };
+    Some(Rgba(
+        clamp_u8(channel(r)?),
+        clamp_u8(channel(g)?),
+        clamp_u8(channel(b)?),
+        clamp_u8(alpha(&a)?.clamp(0.0, 1.0) * 255.0),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_vars(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn colours_parse_in_every_css_spelling_the_themes_use() {
+        let c = |v: &str| color(v, &no_vars, false);
+        assert_eq!(c("#0066cc"), Some(Rgba(0, 0x66, 0xcc, 255)));
+        assert_eq!(c("#06c"), Some(Rgba(0, 0x66, 0xcc, 255)));
+        assert_eq!(c("#0066cc80"), Some(Rgba(0, 0x66, 0xcc, 0x80)));
+        assert_eq!(c("rgba(0, 102, 204, 0.10)"), Some(Rgba(0, 102, 204, 26)));
+        assert_eq!(c("rgb(0 102 204 / 50%)"), Some(Rgba(0, 102, 204, 128)));
+        assert_eq!(c("rgb(255,255,255)"), Some(Rgba(255, 255, 255, 255)));
+        assert_eq!(c("transparent"), Some(Rgba(0, 0, 0, 0)));
+        assert_eq!(
+            c("radial-gradient(ellipse, #000 0%, transparent 60%)"),
+            None
+        );
+        assert_eq!(c("#zzz"), None);
+        assert_eq!(c("rgb(1, 2)"), None, "malformed");
+        assert_eq!(c(""), None);
+    }
+
+    #[test]
+    fn var_light_dark_and_color_mix_resolve() {
+        let vars = |n: &str| match n {
+            "accent" => Some("#ff0000".to_string()),
+            "loop" => Some("var(--loop)".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            color("var(--accent)", &vars, false),
+            Some(Rgba(255, 0, 0, 255))
+        );
+        assert_eq!(
+            color("var(--missing, #00ff00)", &vars, false),
+            Some(Rgba(0, 255, 0, 255))
+        );
+        assert_eq!(color("var(--loop)", &vars, false), None, "cycles end");
+        assert_eq!(
+            color("light-dark(#111111, #eeeeee)", &vars, true),
+            Some(Rgba(0xee, 0xee, 0xee, 255))
+        );
+        assert_eq!(
+            color(
+                "color-mix(in srgb, var(--accent) 8%, transparent)",
+                &vars,
+                false
+            ),
+            Some(Rgba(255, 0, 0, 20))
+        );
+        assert_eq!(
+            color("color-mix(in srgb, #ffffff 50%, #000000)", &vars, false),
+            Some(Rgba(128, 128, 128, 255))
+        );
+    }
+
+    const SHEET: &str = r#"
+        /* a comment { with braces } */
+        @import "./other.css";
+        :where(:root) { --git-modified: light-dark(#985405, #e5b54a); }
+        [data-theme="sea"] {
+          color-scheme: dark;
+          --theme-name: "Sea \"Blue\"";
+          --theme-description: 'Deep';
+          --theme-order: 7;
+          --accent: #123456;
+          --divider: rgba(255, 255, 255, 0.1);
+        }
+        [data-theme="sea"]:not([data-premium="true"]) { --divider: #000000; }
+        [data-theme="sea"][data-premium="true"] { --divider: #ffffff; }
+        [data-theme="sea"] .file-row { --accent: #ffffff; }
+        @media (prefers-reduced-motion) { [data-theme="sea"] { --accent: #ff00ff; } }
+        [data-theme="partial"] { --accent: #00ff00; }
+    "#;
+
+    #[test]
+    fn theme_rules_metadata_premium_off_overrides_and_skipped_rules() {
+        let sheet = parse(SHEET);
+        assert_eq!(
+            sheet.themes.len(),
+            1,
+            "a rule without --theme-name is no theme"
+        );
+        let t = &sheet.themes[0];
+        assert_eq!(t.id, "sea");
+        assert_eq!(t.name, "Sea \"Blue\"");
+        assert_eq!(t.description, "Deep");
+        assert_eq!(t.order, 7);
+        assert!(t.dark);
+        assert_eq!(
+            t.vars["accent"], "#123456",
+            "descendant and @media rules skipped"
+        );
+        assert_eq!(
+            t.vars["divider"], "#000000",
+            "premium off wins; premium on ignored"
+        );
+        assert_eq!(sheet.root["git-modified"], "light-dark(#985405, #e5b54a)");
+    }
+
+    #[test]
+    fn duplicate_ids_list_once_with_the_last_definition_winning() {
+        let first = parse(
+            r#"[data-theme="dup-test"] { --theme-name: "Dup First"; --accent: #333333; --divider: #222222; }"#,
+        );
+        let second = parse(
+            r#"[data-theme="dup-test"] { --theme-name: "Dup Override"; --accent: #444444; }"#,
+        );
+        let other = parse(r#"[data-theme="a"] { --theme-name: "A"; --theme-order: 1; }"#);
+        let (themes, _) = merge(&[first, other, second]);
+        let dups: Vec<&ThemeDef> = themes.iter().filter(|t| t.id == "dup-test").collect();
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].name, "Dup Override");
+        assert_eq!(dups[0].vars["accent"], "#444444", "the later rule wins");
+        assert_eq!(
+            dups[0].vars["divider"], "#222222",
+            "and merges, as the cascade does"
+        );
+        assert_eq!(themes[0].id, "a", "sorted by order; missing order is 999");
+        // Two rules for one id in one sheet behave the same.
+        let one = parse(
+            r#"[data-theme="d"] { --theme-name: "One"; } [data-theme="d"] { --theme-name: "Two"; }"#,
+        );
+        assert_eq!(one.themes.len(), 1);
+        assert_eq!(one.themes[0].name, "Two");
+    }
+
+    #[test]
+    fn malformed_css_never_panics() {
+        for css in [
+            "[data-theme=\"x\"] { --theme-name: \"X\"",
+            "}}}{{{",
+            "[data-theme=\"x\" { --theme-name: x; }",
+            "/* unterminated",
+            "@media {",
+            "[data-theme=x] { --theme-name: \"X\"; }",
+            &"{".repeat(10_000),
+        ] {
+            let _ = parse(css);
+        }
+        assert!(
+            parse("[data-theme=\"x\"] { --theme-name: \"X\"")
+                .themes
+                .len()
+                <= 1
+        );
+    }
+}

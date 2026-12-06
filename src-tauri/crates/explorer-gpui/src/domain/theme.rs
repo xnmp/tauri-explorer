@@ -1,10 +1,17 @@
 //! Typed theme tokens (Stage C decision 1: `ThemeTokens` replace CSS
-//! variables). Values are the WebView shell's default "light" and "dark"
-//! themes with Premium off (`src/lib/themes/{light,dark}.css`).
+//! variables), resolved from the WebView's own theme stylesheets
+//! (`domain::theme_css`): the bundled `src/lib/themes/*.css`, embedded at
+//! build time and parsed at load time, plus user themes. [`LIGHT`] and
+//! [`DARK`] are the "light" and "dark" themes with Premium off; a theme that
+//! leaves a variable unset takes it from the one matching its scheme.
 
 /// RGBA colour, 0..=255 per channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
+
+use std::collections::HashMap;
+
+use crate::domain::theme_css::{self, Sheet, ThemeDef};
 
 impl Rgba {
     pub const fn hex(rgb: u32) -> Self {
@@ -79,7 +86,6 @@ impl Rgba {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeTokens {
-    pub name: &'static str,
     pub dark: bool,
     pub accent: Rgba,
     /// `--accent-light`: Markdown preview headings.
@@ -200,7 +206,6 @@ impl ThemeTokens {
 }
 
 pub const LIGHT: ThemeTokens = ThemeTokens {
-    name: "light",
     dark: false,
     accent: Rgba::hex(0x0066cc),
     accent_light: Rgba::hex(0x60cdff),
@@ -239,7 +244,6 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
 };
 
 pub const DARK: ThemeTokens = ThemeTokens {
-    name: "dark",
     dark: true,
     accent: Rgba::hex(0x4cc2f4),
     accent_light: Rgba::hex(0x98ecff),
@@ -277,32 +281,181 @@ pub const DARK: ThemeTokens = ThemeTokens {
     },
 };
 
-/// WebView theme ids whose stylesheet declares `color-scheme: dark`
-/// (`src/lib/themes/*.css`). This shell draws only its light and dark token
-/// sets, so a WebView theme shows as the one matching its scheme.
-pub const DARK_THEME_IDS: &[&str] = &[
-    "dark",
-    "aurora",
-    "catppuccin",
-    "desert",
-    "gruvbox",
-    "hacker",
-    "horizon",
-    "nord",
-    "ocean-blue",
+/// The bundled theme stylesheets (`src/lib/themes/index.css` order),
+/// embedded at build time. `git-status.css` holds `:root` defaults.
+/// `bundled_stylesheets_are_all_embedded` fails when a theme is added there
+/// and not here.
+pub const BUILTIN_CSS: &[(&str, &str)] = &[
+    (
+        "git-status.css",
+        include_str!("../../../../../src/lib/themes/git-status.css"),
+    ),
+    (
+        "light.css",
+        include_str!("../../../../../src/lib/themes/light.css"),
+    ),
+    (
+        "dark.css",
+        include_str!("../../../../../src/lib/themes/dark.css"),
+    ),
+    (
+        "solarized-light.css",
+        include_str!("../../../../../src/lib/themes/solarized-light.css"),
+    ),
+    (
+        "ocean-blue.css",
+        include_str!("../../../../../src/lib/themes/ocean-blue.css"),
+    ),
+    (
+        "hacker.css",
+        include_str!("../../../../../src/lib/themes/hacker.css"),
+    ),
+    (
+        "desert.css",
+        include_str!("../../../../../src/lib/themes/desert.css"),
+    ),
+    (
+        "aurora.css",
+        include_str!("../../../../../src/lib/themes/aurora.css"),
+    ),
+    (
+        "horizon.css",
+        include_str!("../../../../../src/lib/themes/horizon.css"),
+    ),
+    (
+        "tahoe.css",
+        include_str!("../../../../../src/lib/themes/tahoe.css"),
+    ),
+    (
+        "catppuccin.css",
+        include_str!("../../../../../src/lib/themes/catppuccin.css"),
+    ),
+    (
+        "nord.css",
+        include_str!("../../../../../src/lib/themes/nord.css"),
+    ),
+    (
+        "gruvbox.css",
+        include_str!("../../../../../src/lib/themes/gruvbox.css"),
+    ),
 ];
 
-/// Whether the `theme` setting draws dark: `system` follows the OS
-/// appearance, a known dark WebView theme is dark, anything else (including
-/// unknown ids) is light, as the WebView falls back to its first theme.
-pub fn theme_is_dark(id: &str, system_dark: bool) -> bool {
-    match id {
-        "system" => system_dark,
-        id => DARK_THEME_IDS.contains(&id),
+/// The themes the app can draw: the bundled ones, then user themes
+/// (`<config>/themes/*.css`, in file-name order), deduplicated by id with
+/// the last definition winning (#585) and sorted by order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeCatalog {
+    themes: Vec<ThemeDef>,
+    root: HashMap<String, String>,
+}
+
+impl Default for ThemeCatalog {
+    fn default() -> Self {
+        Self::new(&[])
     }
 }
 
-/// The token set for a resolved darkness.
+impl ThemeCatalog {
+    /// `user`: `(file name, css)` pairs as the platform lists them.
+    pub fn new(user: &[(String, String)]) -> Self {
+        let sheets: Vec<Sheet> = BUILTIN_CSS
+            .iter()
+            .map(|(_, css)| theme_css::parse(css))
+            .chain(user.iter().map(|(_, css)| theme_css::parse(css)))
+            .collect();
+        let (themes, root) = theme_css::merge(&sheets);
+        Self { themes, root }
+    }
+
+    pub fn themes(&self) -> &[ThemeDef] {
+        &self.themes
+    }
+
+    /// `resolveThemeId`: the theme `requested` draws (`system` follows the
+    /// OS appearance), the first theme for an unknown id.
+    pub fn resolve(&self, requested: &str, system_dark: bool) -> &ThemeDef {
+        let id = match requested {
+            "system" if system_dark => "dark",
+            "system" => "light",
+            id => id,
+        };
+        self.themes
+            .iter()
+            .find(|t| t.id == id)
+            .or_else(|| self.themes.first())
+            .expect("the bundled themes are never empty")
+    }
+
+    /// The tokens `requested` draws with.
+    pub fn tokens(&self, requested: &str, system_dark: bool) -> ThemeTokens {
+        let def = self.resolve(requested, system_dark);
+        ThemeTokens::from_def(def, &self.root)
+    }
+
+    /// A theme's own `--<name>` colour, if it sets one (the terminal's
+    /// `--terminal-*` pins).
+    pub fn var_color(&self, def: &ThemeDef, name: &str) -> Option<Rgba> {
+        let raw = def.vars.get(name)?;
+        theme_css::color(raw, &|n| self.lookup(def, n), def.dark)
+    }
+
+    fn lookup(&self, def: &ThemeDef, name: &str) -> Option<String> {
+        def.vars.get(name).or_else(|| self.root.get(name)).cloned()
+    }
+}
+
+impl ThemeTokens {
+    /// Resolves a theme's variables; any it leaves unset or unparseable
+    /// (a gradient) come from [`LIGHT`] or [`DARK`] by its scheme.
+    pub fn from_def(def: &ThemeDef, root: &HashMap<String, String>) -> ThemeTokens {
+        let base = if def.dark { DARK } else { LIGHT };
+        let lookup = |n: &str| def.vars.get(n).or_else(|| root.get(n)).cloned();
+        let c = |name: &str, fallback: Rgba| {
+            lookup(name)
+                .and_then(|raw| theme_css::color(&raw, &lookup, def.dark))
+                .unwrap_or(fallback)
+        };
+        ThemeTokens {
+            dark: def.dark,
+            accent: c("accent", base.accent),
+            accent_light: c("accent-light", base.accent_light),
+            text_primary: c("text-primary", base.text_primary),
+            text_secondary: c("text-secondary", base.text_secondary),
+            text_tertiary: c("text-tertiary", base.text_tertiary),
+            text_on_accent: c("text-on-accent", base.text_on_accent),
+            background: c("background-solid", base.background),
+            card: c("background-card", base.card),
+            card_secondary: c("background-card-secondary", base.card_secondary),
+            acrylic: c("background-acrylic", base.acrylic),
+            hover: c("subtle-fill-secondary", base.hover),
+            pressed: c("subtle-fill-tertiary", base.pressed),
+            divider: c("divider", base.divider),
+            control_stroke: c("control-stroke", base.control_stroke),
+            control_fill: c("control-fill", base.control_fill),
+            control_fill_secondary: c("control-fill-secondary", base.control_fill_secondary),
+            surface_stroke: c("surface-stroke", base.surface_stroke),
+            critical: c("system-critical", base.critical),
+            success: c("system-success", base.success),
+            caution: c("system-caution", base.caution),
+            folder: c("icon-folder", base.folder),
+            address_bar: c("address-bar-bg", base.address_bar),
+            address_bar_stroke: c("address-bar-stroke", base.address_bar_stroke),
+            address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
+            address_bar_stroke_hover: c("address-bar-stroke-hover", base.address_bar_stroke_hover),
+            git: GitColors {
+                modified: c("git-modified", base.git.modified),
+                added: c("git-added", base.git.added),
+                untracked: c("git-untracked", base.git.untracked),
+                deleted: c("git-deleted", base.git.deleted),
+                conflicted: c("git-conflicted", base.git.conflicted),
+                renamed: c("git-renamed", base.git.renamed),
+                typechange: c("git-typechange", base.git.typechange),
+            },
+        }
+    }
+}
+
+/// The bundled light or dark token set.
 pub fn tokens(dark: bool) -> ThemeTokens {
     if dark {
         DARK
@@ -317,7 +470,7 @@ mod tests {
     fn the_scrollbar_is_a_thin_pill_in_both_themes() {
         for t in [LIGHT, DARK] {
             let bar = t.scrollbar();
-            assert_eq!(bar.gutter, 8.0, "{}", t.name);
+            assert_eq!(bar.gutter, 8.0, "dark: {}", t.dark);
             assert_eq!(bar.rest_width, 2.0, "a 3px transparent border each side");
             assert_eq!(bar.hover_width, 6.0, "1px border on the hovered thumb");
             assert_eq!(bar.rest_color, t.text_tertiary.mix_transparent(55.0));
@@ -330,17 +483,118 @@ mod tests {
 
     #[test]
     fn theme_ids_resolve_to_light_or_dark() {
-        assert!(!theme_is_dark("light", true));
-        assert!(theme_is_dark("dark", false));
-        assert!(theme_is_dark("nord", false));
-        assert!(!theme_is_dark("solarized-light", true));
+        let c = ThemeCatalog::default();
+        assert!(!c.resolve("light", true).dark);
+        assert!(c.resolve("dark", false).dark);
+        assert!(c.resolve("nord", false).dark);
+        assert!(!c.resolve("solarized-light", true).dark);
         assert!(
-            !theme_is_dark("no-such-theme", true),
+            !c.resolve("no-such-theme", true).dark,
             "unknown ids fall back to light"
         );
-        assert!(theme_is_dark("system", true));
-        assert!(!theme_is_dark("system", false));
+        assert!(c.resolve("system", true).dark);
+        assert!(!c.resolve("system", false).dark);
         assert!(tokens(true).dark && !tokens(false).dark);
+    }
+
+    #[test]
+    fn the_bundled_light_and_dark_css_resolve_to_the_reference_tokens() {
+        let catalog = ThemeCatalog::default();
+        assert_eq!(catalog.tokens("light", false), LIGHT);
+        assert_eq!(catalog.tokens("dark", false), DARK);
+    }
+
+    #[test]
+    fn bundled_stylesheets_are_all_embedded() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/lib/themes");
+        let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().into_string().ok()?;
+                let css = std::fs::read_to_string(dir.join(&name)).ok()?;
+                (name.ends_with(".css") && (css.contains("--theme-name") || css.contains(":root")))
+                    .then_some(name)
+            })
+            .collect();
+        on_disk.sort();
+        let mut embedded: Vec<String> = BUILTIN_CSS.iter().map(|(n, _)| n.to_string()).collect();
+        embedded.sort();
+        assert_eq!(embedded, on_disk);
+        for (name, css) in BUILTIN_CSS {
+            assert_eq!(
+                *css,
+                std::fs::read_to_string(dir.join(name)).unwrap(),
+                "{name} is embedded from the WebView's file"
+            );
+        }
+    }
+
+    #[test]
+    fn the_catalog_lists_every_bundled_theme_in_order_and_resolves_ids() {
+        let catalog = ThemeCatalog::default();
+        let ids: Vec<&str> = catalog.themes().iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "light",
+                "dark",
+                "tahoe",
+                "solarized-light",
+                "ocean-blue",
+                "hacker",
+                "desert",
+                "aurora",
+                "horizon",
+                "catppuccin",
+                "nord",
+                "gruvbox"
+            ]
+        );
+        assert_eq!(catalog.resolve("nord", false).name, "Nord");
+        assert!(catalog.resolve("nord", false).dark);
+        assert_eq!(catalog.resolve("no-such-theme", true).id, "light", "first");
+        assert_eq!(catalog.resolve("system", true).id, "dark");
+        assert_eq!(catalog.resolve("system", false).id, "light");
+        // Every theme draws with its own accent, not a fallback.
+        let nord = catalog.tokens("nord", false);
+        assert_eq!(nord.accent, Rgba::hex(0x88c0d0));
+        assert_eq!(nord.background, Rgba::hex(0x2e3440));
+        assert!(nord.dark);
+    }
+
+    #[test]
+    fn a_user_theme_adds_overrides_and_falls_back_by_scheme() {
+        let user = vec![
+            (
+                "mine.css".to_string(),
+                r#"[data-theme="mine"] { color-scheme: dark; --theme-name: "Mine"; --accent: #ff8800; --theme-order: 1; }"#
+                    .to_string(),
+            ),
+            (
+                "nord.css".to_string(),
+                r#"[data-theme="nord"] { --theme-name: "My Nord"; --accent: #010203; }"#.to_string(),
+            ),
+        ];
+        let catalog = ThemeCatalog::new(&user);
+        let mine = catalog.tokens("mine", false);
+        assert_eq!(mine.accent, Rgba::hex(0xff8800));
+        assert_eq!(mine.background, DARK.background, "unset: the dark theme's");
+        assert_eq!(
+            mine.git.added, DARK.git.added,
+            "root defaults follow its scheme"
+        );
+        let nord = catalog.resolve("nord", false);
+        assert_eq!(nord.name, "My Nord");
+        assert_eq!(
+            catalog.themes().iter().filter(|t| t.id == "nord").count(),
+            1
+        );
+        assert_eq!(catalog.tokens("nord", false).accent, Rgba(1, 2, 3, 255));
+        assert_eq!(
+            catalog.tokens("nord", false).background,
+            Rgba::hex(0x2e3440),
+            "the bundled rule's other variables still apply"
+        );
     }
 
     #[test]
@@ -363,15 +617,15 @@ mod tests {
                     let ratio = fg.contrast(bg);
                     assert!(
                         ratio >= 4.5,
-                        "{} {label} text on {surface:?}: {ratio:.2}",
-                        t.name
+                        "dark {} {label} text on {surface:?}: {ratio:.2}",
+                        t.dark
                     );
                 }
             }
             assert!(
                 t.text_on_accent.contrast(t.accent) >= 4.5,
-                "{} on-accent",
-                t.name
+                "dark {} on-accent",
+                t.dark
             );
         }
     }
@@ -398,8 +652,8 @@ mod tests {
                     let ratio = t.git_color(tone).contrast(bg);
                     assert!(
                         ratio >= 4.5,
-                        "{} {tone:?} on {surface:?}: {ratio:.2}",
-                        t.name
+                        "dark {} {tone:?} on {surface:?}: {ratio:.2}",
+                        t.dark
                     );
                     assert_ne!(t.git_color(tone), t.text_primary);
                 }

@@ -82,3 +82,20 @@ pub fn with_horizontal<H: ScrollbarHandle + Clone>(
         .child(horizontal(id, handle, tk))
         .into_any_element()
 }
+
+/// Repaints once layout disagrees with the gutter this frame reserved: the
+/// overflow it reads is the previous frame's, so a folder that starts to
+/// overflow would otherwise wait for the next input to make room. Place it
+/// after the scroller, so its prepaint sees the scroller's new layout.
+pub fn gutter_watch(reserved: bool, overflows: impl Fn() -> bool + 'static) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            if overflows() != reserved {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}

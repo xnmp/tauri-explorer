@@ -713,7 +713,9 @@ impl WorkspaceView {
                     // Chrome-style fillets flare the active tab's base into
                     // the pane, with hairline sides that end where they
                     // begin (`.tab-fillet`, `.tab.active` backgrounds).
-                    .when(selected && !is_dragged, |d| {
+                    // Feet are hidden while any tab is dragged: the tabs
+                    // shift apart then, and the right foot lives in the next.
+                    .when(selected && dragged.is_none(), |d| {
                         d.children(fillets(i, i + 1 == count, pane_fill, strip, tk))
                     })
                     // The active tab's right foot lies over this tab: drawn
@@ -871,6 +873,9 @@ impl WorkspaceView {
         let area = self.tabs.area.clone();
         let tab_area = div()
             .id("tab-strip")
+            // The caption (Windows `HTCAPTION`) is the tab room, a sibling
+            // of the window controls (see `window_chrome::title_row`).
+            .window_control_area(WindowControlArea::Drag)
             .test_support()
             .relative()
             .flex_1()

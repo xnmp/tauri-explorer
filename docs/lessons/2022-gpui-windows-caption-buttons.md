@@ -21,6 +21,18 @@ the app performs the action itself, and for the caption double click on
 Linux (`zoom_window`) and macOS (`titlebar_double_click`). gpui-component's
 `TitleBar` follows the same split.
 
+Second trap: the caption area itself. GPUI registers control areas while it
+paints, a parent before its children, and the Windows hit test answers with
+the first registered area under the pointer. A title row marked
+`WindowControlArea::Drag` therefore answers `HTCAPTION` over the buttons it
+contains, and they never act. Put `Drag` on a sibling of the buttons (here the
+tab room), as gpui-component's `TitleBar` puts it on its "bar" beside
+`WindowControls`.
+
+Open risk, older than this batch: tabs sit inside the caption area and call
+`prevent_default` but not `stop_propagation`, so on Windows a tab press may
+fall through to the native caption move loop.
+
 Verification: the headless test platform's minimise, zoom and window move are
 `unimplemented!()`, and it has no non-client hit test, so this needs a run on
 Windows. Pending.

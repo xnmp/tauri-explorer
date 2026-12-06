@@ -444,7 +444,15 @@ impl PaneView {
         .when(self.rows_scroll.is_scrollable(), |l| {
             l.pr(tk.px(tk.t.scrollbar().gutter))
         });
-        crate::ui::scrollbar::with_vertical(list, "tiles-vbar", &self.rows_scroll, tk)
+        let rows = self.rows_scroll.clone();
+        let watch =
+            crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
+        crate::ui::scrollbar::with_vertical(
+            div().size_full().child(list).child(watch),
+            "tiles-vbar",
+            &self.rows_scroll,
+            tk,
+        )
     }
 
     fn render_tile_panels(

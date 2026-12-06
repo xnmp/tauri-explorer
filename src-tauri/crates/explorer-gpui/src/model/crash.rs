@@ -81,16 +81,17 @@ pub struct Offered {
 
 pub async fn take(dir: PathBuf) -> Option<Offered> {
     use explorer_platform::crash_report::{prune_consumed_reports, take_crash_report, CrashKind};
-    let report = crate::model::platform::spawn(take_crash_report(dir.clone()))
-        .await
-        .ok()?;
-    // Bound the folder (#1597), as the app does at startup.
+    // Bound the folder (#1597), as the app does at startup. First: the
+    // report about to be offered is still unseen, which pruning never
+    // touches; once taken it is consumed, and an old one would go.
     let prune_dir = dir.clone();
     crate::model::platform::spawn_blocking(move || {
         prune_consumed_reports(&prune_dir, std::time::SystemTime::now())
     })
     .await;
-    let report = report?;
+    let report = crate::model::platform::spawn(take_crash_report(dir.clone()))
+        .await
+        .ok()??;
     Some(Offered {
         path: dir.join(format!("{}.seen", report.file_name)),
         kind: match report.kind {
@@ -157,6 +158,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "boom");
         assert!(!dir.path().join("report-crash-0.txt").exists(), "one copy kept");
         assert!(!copy.file_name().unwrap().to_str().unwrap().starts_with("crash-"));
+    }
+
+    /// A report from a crash long ago is still offered, and stays readable:
+    /// pruning runs before it is taken, while it is unseen.
+    #[test]
+    fn an_old_report_is_offered_and_survives_the_prune() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crash-1.txt");
+        std::fs::write(&file, "boom").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let offered = futures::executor::block_on(take(dir.path().to_path_buf()))
+            .expect("offered");
+        assert!(offered.path.exists(), "{:?} survived the prune", offered.path);
+        assert_eq!(std::fs::read_to_string(readable_copy(&offered).unwrap()).unwrap(), "boom");
     }
 
     #[test]

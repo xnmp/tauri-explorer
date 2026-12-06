@@ -161,6 +161,11 @@ pub fn controls(tk: &Tokens, window: &Window) -> Option<AnyElement> {
 /// `prevent_default`) moves the window once the pointer moves; a double
 /// click maximises; a right click under client decorations opens the
 /// window menu. Callers add `.test_support()` (it changes the type).
+///
+/// The Windows caption area (`WindowControlArea::Drag`) goes on the tab room
+/// beside the buttons, never on this row: Windows returns the first
+/// registered area under the pointer, and a parent registers before its
+/// children, so a draggable row would answer HTCAPTION over the buttons.
 pub fn title_row(height: Pixels, bg: Hsla, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let should_move = window.use_keyed_state("title-row-move", cx, |_, _| false);
     let client = matches!(window.window_decorations(), Decorations::Client { .. });
@@ -181,7 +186,6 @@ pub fn title_row(height: Pixels, bg: Hsla, window: &mut Window, cx: &mut App) ->
         .h(height)
         .bg(bg)
         .when(cfg!(target_os = "macos"), |d| d.pl(px(70.)))
-        .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             let take = !window.default_prevented();
             down.update(cx, |m, _| *m = take);

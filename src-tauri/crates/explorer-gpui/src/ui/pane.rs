@@ -2515,7 +2515,17 @@ impl PaneView {
                 "details-hbar",
                 &self.details_hscroll,
                 tk,
-            ));
+            ))
+            .child({
+                let rows = self.rows_scroll.clone();
+                let reserved = rows.is_scrollable();
+                crate::ui::scrollbar::gutter_watch(reserved, move || rows.is_scrollable())
+            })
+            .child({
+                let h = self.details_hscroll.clone();
+                let reserved = h.max_offset().x > px(0.);
+                crate::ui::scrollbar::gutter_watch(reserved, move || h.max_offset().x > px(0.))
+            });
         // The vertical bar's gutter comes out of the sideways scroller's
         // viewport, so rows (however wide the grid) stop short of the bar,
         // which owns the presses there.

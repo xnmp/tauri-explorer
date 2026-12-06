@@ -126,6 +126,35 @@ fn the_checker_holds_parts_and_text_to_their_item_and_items_to_their_container()
 }
 
 #[test]
+fn the_checker_holds_a_picture_inside_its_frame_on_both_axes() {
+    let mut s = surface();
+    let tile = s.node("tile", Role::Item, Rect::new(10., 10., 110., 130.), None);
+    let frame = s.node(
+        "tile-thumb-1",
+        Role::Part,
+        Rect::new(26., 20., 94., 88.),
+        Some(tile),
+    );
+    // Cropped to the square: clean.
+    s.node(
+        "thumb-img-1",
+        Role::Image,
+        Rect::new(26., 20., 94., 88.),
+        Some(frame),
+    );
+    assert_eq!(rules(&s), vec![]);
+    // A portrait photo at its natural aspect runs down over the label,
+    // though still inside its tile: caught.
+    s.node(
+        "thumb-img-2",
+        Role::Image,
+        Rect::new(26., 20., 94., 125.),
+        Some(frame),
+    );
+    assert_eq!(rules(&s), vec![Rule::Image]);
+}
+
+#[test]
 fn the_checker_wants_grid_tracks_equal_and_filling_and_rows_spanning() {
     let grid = |tiles: Vec<Rect>| Grid {
         name: "g".into(),
@@ -176,7 +205,11 @@ fn wire(p: &Path) -> String {
 }
 
 fn png(path: &Path) {
-    image::RgbImage::from_pixel(8, 8, image::Rgb([120, 90, 200]))
+    sized_png(path, 8, 8);
+}
+
+fn sized_png(path: &Path, w: u32, h: u32) {
+    image::RgbImage::from_pixel(w, h, image::Rgb([120, 90, 200]))
         .save(path)
         .unwrap();
 }
@@ -216,6 +249,10 @@ fn tree(root: &Path) {
     for i in 0..70 {
         png(&wall.join(format!("{}-{i}.png", names[i % names.len()])));
     }
+    // Portrait and panorama photos: their thumbnails must be cropped to
+    // the square, never drawn at their own aspect (`Rule::Image`).
+    sized_png(&wall.join("aa-portrait-phone.png"), 8, 20);
+    sized_png(&wall.join("aa-panorama-wide.png"), 24, 6);
     let long = root.join("long");
     fs::create_dir_all(long.join(format!("{}-folder", "x".repeat(70)))).unwrap();
     fs::write(

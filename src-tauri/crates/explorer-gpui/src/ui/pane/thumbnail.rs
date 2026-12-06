@@ -100,12 +100,13 @@ impl PaneView {
                 // its own corners.
                 .rounded(tk.px(crate::ui::settings::RADIUS_SM))
                 .bg(tk.c(|t| t.hover.over(t.card)))
-                .child(
-                    img(ImageSource::Render(image))
-                        .size_full()
-                        .rounded(tk.px(crate::ui::settings::RADIUS_SM))
-                        .object_fit(ObjectFit::Cover),
-                )
+                .child(cover_image(
+                    image,
+                    size.display as f32,
+                    crate::ui::settings::RADIUS_SM,
+                    ("thumb-img", pos),
+                    tk,
+                ))
                 .into_any_element(),
         )
     }
@@ -202,10 +203,13 @@ impl PaneView {
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
                     .children(image.map(|image| {
-                        img(ImageSource::Render(image))
-                            .size_full()
-                            .rounded(tk.px(2.))
-                            .object_fit(ObjectFit::Cover)
+                        cover_image(
+                            image,
+                            b.side,
+                            2.,
+                            SharedString::from(format!("thumb-img-folder-{path}-{i}")),
+                            tk,
+                        )
                     }))
                     .into_any_element()
             })
@@ -227,4 +231,35 @@ impl PaneView {
                 .into_any_element(),
         )
     }
+}
+
+/// `object-fit: cover` in an `overflow: hidden` square of `side` design
+/// px: the picture fills the square and is cropped to it, whatever its
+/// aspect. `img` adopts the bitmap's aspect ratio as its layout's unless
+/// one is set, and Taffy lets that ratio size the element past even
+/// explicit sides, so a portrait photo grew past its square and down over
+/// the tile's label (parity report, #2022). A square aspect ratio stops
+/// that; the clip keeps any rounding inside the frame.
+fn cover_image(
+    image: std::sync::Arc<gpui_kit::RenderImage>,
+    side: f32,
+    radius: f32,
+    id: impl Into<gpui_kit::ElementId>,
+    tk: &Tokens,
+) -> AnyElement {
+    div()
+        .size(tk.px(side))
+        .flex_none()
+        .overflow_hidden()
+        .rounded(tk.px(radius))
+        .child(
+            img(ImageSource::Render(image))
+                .size(tk.px(side))
+                .aspect_ratio(1.0)
+                .rounded(tk.px(radius))
+                .object_fit(ObjectFit::Cover)
+                .id(id)
+                .test_support(),
+        )
+        .into_any_element()
 }

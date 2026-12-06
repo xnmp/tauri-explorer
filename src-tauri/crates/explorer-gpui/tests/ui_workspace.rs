@@ -2565,6 +2565,36 @@ fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
     }
 }
 
+/// `.tile-item { padding: 6px 4px 6px; border: 1px solid transparent }`
+/// (small tiles): the name wraps within the tile less 5px a side, so
+/// neighbouring names keep 10px or more between them. The parity report
+/// found GPUI's names spanning the whole track, `photo-02.jpg
+/// photo-03.png` about 3px apart, where the WebView wraps them.
+#[gpui_kit::test]
+fn tile_names_keep_the_tiles_side_padding(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let mut checked = 0;
+    for entry in fs::read_dir(&fx.root).unwrap() {
+        let path = s(&entry.unwrap().path());
+        let tile = SharedString::from(format!("entry-{path}"));
+        let name = SharedString::from(format!("tile-name-{path}"));
+        let (Some(tile), Some(label)) = (
+            with_window(cx, &fx, |w, _| w.try_find(tile).map(|e| e.bounds())),
+            with_window(cx, &fx, |w, _| w.try_find(name).map(|e| e.bounds())),
+        ) else {
+            continue;
+        };
+        checked += 1;
+        assert!(
+            (label.left() - tile.left() - px(5.)).abs() < px(0.5)
+                && (tile.right() - label.right() - px(5.)).abs() < px(0.5),
+            "{path}: the name is inset 5px a side: {label:?} in {tile:?}"
+        );
+    }
+    assert!(checked > 0, "tiles drawn");
+}
+
 /// `NavigationBar.svelte`: a 40px bar with 28px buttons, and the root
 /// anchor drawn as the WebView's 14px folder (a home outline under `~`).
 #[gpui_kit::test]

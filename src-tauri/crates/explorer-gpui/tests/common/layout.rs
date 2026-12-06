@@ -19,6 +19,10 @@
 //!    `scrollbar-strip` that `ui::scrollbar` draws while its bar shows).
 //! 5. **Text**: a label is laid out inside the item or part that owns it,
 //!    so it is wrapped or ellipsised, never painted past its cell.
+//! 6. **Image**: a picture (a thumbnail's bitmap) is painted inside the
+//!    frame that holds it on both axes, as CSS `object-fit: cover` in an
+//!    `overflow: hidden` box crops it; a portrait photo never runs down
+//!    over its label or the next row.
 //!
 //! [`check`] is pure: build a [`Surface`] by hand to test it, or collect
 //! one from a window with [`collect`] (any scope, your own [`Role`]
@@ -108,6 +112,9 @@ pub enum Role {
     /// A piece of an item (icon, label box, caret, thumbnail, chip): lies
     /// inside the item that owns it.
     Part,
+    /// A picture painted in a frame (a thumbnail's bitmap in its square):
+    /// lies inside its parent node on both axes.
+    Image,
 }
 
 #[derive(Clone, Debug)]
@@ -235,6 +242,7 @@ pub enum Rule {
     Grid,
     Gutter,
     Text,
+    Image,
 }
 
 #[derive(Clone, Debug)]
@@ -322,6 +330,29 @@ pub fn check(s: &Surface) -> Vec<Violation> {
                     ),
                 );
             }
+        }
+    }
+
+    // 6. Images inside their frames (both axes, before any clipping: the
+    // bitmap is what paints, whatever scrolls).
+    for (i, n) in s.nodes.iter().enumerate() {
+        if n.role != Role::Image || visible[i].is_none() {
+            continue;
+        }
+        let Some(frame) = n.parent.map(|p| &s.nodes[p]) else {
+            continue;
+        };
+        if !(n.rect.within_x(&frame.rect) && n.rect.within_y(&frame.rect)) {
+            push(
+                Rule::Image,
+                format!(
+                    "{} {} is painted past its frame {} {}",
+                    n.id,
+                    fmt(&n.rect),
+                    frame.id,
+                    fmt(&frame.rect)
+                ),
+            );
         }
     }
 
@@ -615,12 +646,15 @@ pub fn pane_role(id: &str) -> Option<Role> {
         "caret-",
         "tile-name-",
         "tile-thumb",
+        "row-thumb",
         "folder-thumb-",
         "git-",
         "peek-open-",
         "miller-chevron-",
     ];
-    if id == "create-row" || ITEMS.iter().any(|p| id.starts_with(p)) {
+    if id.starts_with("thumb-img") {
+        Some(Role::Image)
+    } else if id == "create-row" || ITEMS.iter().any(|p| id.starts_with(p)) {
         Some(Role::Item)
     } else if id == "details-scroll" || id == "details-rows-port" {
         Some(Role::Clip)

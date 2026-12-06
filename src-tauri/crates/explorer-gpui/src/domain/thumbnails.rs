@@ -99,8 +99,17 @@ pub struct TileLayout {
     pub gap: f32,
     /// The tile's top padding: the icon's offset inside it.
     pub pad_top: f32,
-    /// A tile's height: top padding, icon, gap, the name block and the
-    /// selection underline.
+    /// The tile's bottom padding, under its name block.
+    pub pad_bottom: f32,
+    /// The tile's side inset: its padding plus the 1px transparent side
+    /// border (`.tile-item { padding: 12px 8px 10px; border: 1px solid
+    /// transparent }`). The name wraps within what is left, so
+    /// `photo-01.png` breaks to two lines in a narrow track and
+    /// neighbouring names never touch.
+    pub inset_x: f32,
+    /// A tile's height: the WebView's `rowHeight` less the row gap
+    /// (paddings, icon, the icon-to-name gap, the name block and the
+    /// selection border).
     pub height: f32,
     /// Folders show a preview of their images (large and extra large only,
     /// like Windows Explorer).
@@ -119,6 +128,8 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
     let tile = size.tile();
     let small = size == ThumbnailSize::Small;
     let pad_top = if small { 6.0 } else { 12.0 };
+    let pad_bottom = if small { 6.0 } else { 10.0 };
+    let pad_x = if small { 4.0 } else { 8.0 };
     TileLayout {
         size,
         tile,
@@ -130,11 +141,12 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
         },
         gap: if small { 2.0 } else { 6.0 },
         pad_top,
-        height: pad_top
-            + tile.display as f32
-            + TILE_ICON_GAP
-            + TILE_NAME_BLOCK
-            + TILE_SELECTION_BAR,
+        pad_bottom,
+        inset_x: pad_x + 1.0,
+        // `paddingY + displaySize + 4 + TILE_NAME_HEIGHT + 2`: the
+        // WebView reserves 2px of selection border in the row, though the
+        // underline draws 3px; the overlap falls in the bottom padding.
+        height: pad_top + tile.display as f32 + TILE_ICON_GAP + TILE_NAME_BLOCK + pad_bottom + 2.0,
         show_folder_thumbnails: matches!(size, ThumbnailSize::Large | ThumbnailSize::XLarge),
     }
 }
@@ -431,14 +443,18 @@ mod tests {
             None,
             "stored values are lowercase"
         );
-        assert_eq!(
-            tile_layout(ThumbnailSize::Small).height,
-            6.0 + 48.0 + 4.0 + 37.0 + 3.0
-        );
-        assert_eq!(
-            tile_layout(ThumbnailSize::Large).height,
-            12.0 + 96.0 + 4.0 + 37.0 + 3.0
-        );
+        // `rowHeight - gap` (`tile-layout.ts`): paddingY + icon + 4 +
+        // the two-line name + 2. The parity report measured a row pitch of
+        // 105 design px in the WebView and 100 here before the bottom
+        // padding was counted.
+        let small = tile_layout(ThumbnailSize::Small);
+        assert_eq!(small.height, (6.0 + 6.0) + 48.0 + 4.0 + 37.0 + 2.0);
+        assert_eq!(small.height + small.gap, 105.0);
+        let large = tile_layout(ThumbnailSize::Large);
+        assert_eq!(large.height, (12.0 + 10.0) + 96.0 + 4.0 + 37.0 + 2.0);
+        // Padding 4px (small) or 8px a side, plus the 1px side border.
+        assert_eq!(small.inset_x, 5.0);
+        assert_eq!(large.inset_x, 9.0);
         assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
     }
 

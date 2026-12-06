@@ -252,6 +252,8 @@ impl PaneView {
                 .flex_col()
                 .items_center()
                 .pt(tk.px(self.state.tile_layout.pad_top))
+                .pb(tk.px(self.state.tile_layout.pad_bottom))
+                .px(tk.px(self.state.tile_layout.inset_x))
                 .gap(tk.px(4.))
                 // `.tile-item`: the selected edge is an underline, with the
                 // bottom corners nearly square; a tab is square and open on

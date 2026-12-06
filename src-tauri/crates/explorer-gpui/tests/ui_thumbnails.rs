@@ -28,7 +28,7 @@ struct Fixture {
     _dir: TempDir,
     root: PathBuf,
     handle: AnyWindowHandle,
-    _ws: Entity<WorkspaceView>,
+    ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
 }
 
@@ -89,7 +89,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         _dir: dir,
         root,
         handle,
-        _ws: ws,
+        ws,
         watcher,
     };
     settle(cx, &fx);
@@ -289,4 +289,60 @@ fn a_same_second_same_size_rewrite_gets_a_fresh_thumbnail(cx: &mut TestAppContex
             .iter()
             .any(|image| near(centre_rgb(image), [0, 0, 255]))
     });
+}
+
+fn rect_png(path: &Path, w: u32, h: u32, rgb: [u8; 3]) {
+    image::RgbImage::from_pixel(w, h, image::Rgb(rgb))
+        .save(path)
+        .unwrap();
+}
+
+/// The parity report's worst content defect: a portrait photo (800x1920)
+/// drew at its natural aspect, ~67x160 at 140%, down over its label and
+/// into the next row. `.thumbnail-container img` is `object-fit: cover`
+/// in an `overflow: hidden` square, so every picture is cropped to the
+/// square, portrait and landscape alike, at every zoom.
+#[gpui_kit::test]
+fn a_portrait_or_landscape_thumbnail_is_cropped_to_its_square(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // notes.txt, red.png, tall.png, wide.png: tiles 0..3.
+    rect_png(&fx.root.join("tall.png"), 40, 96, [0, 160, 0]);
+    rect_png(&fx.root.join("wide.png"), 96, 40, [0, 0, 160]);
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    for zoom in [100u32, 140] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        wait_for(cx, &fx, "both thumbnails", |cx| {
+            bounds(cx, &fx, ("thumb-img", 2usize)).is_some()
+                && bounds(cx, &fx, ("thumb-img", 3usize)).is_some()
+        });
+        for pos in [2usize, 3] {
+            let frame = bounds(cx, &fx, ("tile-thumb", pos)).expect("the square");
+            let pic = bounds(cx, &fx, ("thumb-img", pos)).expect("the picture");
+            let side = 48.0 * zoom as f32 / 100.0;
+            assert!(
+                (frame.size.width - px(side)).abs() < px(1.)
+                    && (frame.size.height - px(side)).abs() < px(1.),
+                "the square is {side}px at {zoom}%: {frame:?}"
+            );
+            assert!(
+                (pic.origin.x - frame.origin.x).abs() < px(0.5)
+                    && (pic.origin.y - frame.origin.y).abs() < px(0.5)
+                    && (pic.size.width - frame.size.width).abs() < px(0.5)
+                    && (pic.size.height - frame.size.height).abs() < px(0.5),
+                "tile {pos} at {zoom}%: the picture {pic:?} is cropped to its square {frame:?}"
+            );
+        }
+        // And the layout invariants agree (`Rule::Image`).
+        let pane = fx.ws.read_with(cx, |ws, _| {
+            let id = ws.workspace().active_tab().panes()[0];
+            ws.pane(id).cloned().expect("the pane")
+        });
+        let surface = cx
+            .update_window(fx.handle, |_, w, cx| {
+                common::layout::pane_surface(w, pane.read(cx), cx)
+            })
+            .unwrap();
+        common::layout::assert_clean(&surface, &format!("tiles at {zoom}%"));
+    }
 }

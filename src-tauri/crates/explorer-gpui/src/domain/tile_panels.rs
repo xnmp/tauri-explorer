@@ -347,6 +347,38 @@ pub fn band_height(members: &[(f32, f32)], bounds: (f32, f32)) -> f32 {
     wanted.min(bounds.1)
 }
 
+/// `clampPreferredHeight`: the preferred height a grip drag sets, clamped
+/// to the bounds and the band's largest content, so a remembered height is
+/// always one it can show.
+pub fn clamp_preferred_height(height: f32, max_content: f32, bounds: (f32, f32)) -> f32 {
+    let top = bounds.0.max(bounds.1.min(max_content));
+    let h = if height.is_nan() { bounds.0 } else { height };
+    top.min(bounds.0.max(h)).round()
+}
+
+/// A grip's band: its side, settled height and tallest member's content
+/// (`gripRange`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GripRange {
+    pub side: BandSide,
+    pub height: f32,
+    pub content: f32,
+}
+
+impl GripRange {
+    /// The band height a drag reaches `dy` design px from the grip: the
+    /// far edge moves away from the parent to grow (down below it, up
+    /// above it).
+    pub fn drag(&self, dy: f32, bounds: (f32, f32)) -> f32 {
+        let direction = if self.side == BandSide::Above {
+            -1.0
+        } else {
+            1.0
+        };
+        clamp_preferred_height(self.height + direction * dy, self.content, bounds)
+    }
+}
+
 /// A stacked panel's label is at least this wide.
 pub const STACKED_LABEL_MIN_WIDTH: f32 = 240.0;
 
@@ -446,6 +478,8 @@ pub struct TileModel {
     /// Group tops (prefix sums), one more than groups.
     pub offsets: Vec<f32>,
     pub location: HashMap<usize, EntryLocation>,
+    /// A band's height range (`panelHeightBounds`).
+    pub bounds: (f32, f32),
 }
 
 /// A panel's x0, width and (stacked) label x0/width.
@@ -637,6 +671,7 @@ pub fn build_model(
         geometry,
         offsets,
         location,
+        bounds,
     }
 }
 
@@ -665,6 +700,43 @@ impl TileModel {
             .iter()
             .find(|b| b.path == path)?;
         Some((spec.row, b))
+    }
+
+    /// The panels sharing `path`'s band (its row and side), `path` included.
+    pub fn band_members(&self, path: &str) -> Vec<&str> {
+        let Some(spec) = self.panels.get(path) else {
+            return Vec::new();
+        };
+        let mut members: Vec<&str> = self
+            .panels
+            .values()
+            .filter(|p| p.row == spec.row && p.side == spec.side)
+            .map(|p| p.path.as_str())
+            .collect();
+        members.sort_unstable();
+        members
+    }
+
+    /// `gripRange`: an open panel's band, for its grip.
+    pub fn grip_range(&self, path: &str) -> Option<GripRange> {
+        let (group, b) = self.panel_box(path)?;
+        let members = self.band_members(path);
+        let boxes = &self.geometry.get(group)?.boxes;
+        let height = boxes
+            .iter()
+            .filter(|x| members.contains(&x.path.as_str()))
+            .map(|x| x.height)
+            .fold(0.0, f32::max);
+        let content = members
+            .iter()
+            .filter_map(|m| self.panels.get(*m))
+            .map(|p| p.content_height)
+            .fold(0.0, f32::max);
+        Some(GripRange {
+            side: b.side,
+            height,
+            content,
+        })
     }
 
     /// The x inset that centres a panel's grid in its box.
@@ -1127,6 +1199,61 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(m.panels["/r/1"].side, BandSide::Below);
+    }
+
+    /// `clampPreferredHeight` and a grip drag (#1241, spec §9.2): the far
+    /// edge follows the pointer, clamped between one row and the smaller
+    /// of 70% of the viewport and the band's content; a panel above its
+    /// row grows upward.
+    #[test]
+    fn a_grip_drag_sets_a_clamped_band_height_and_the_band_follows() {
+        let bounds = (122.0, 560.0);
+        assert_eq!(clamp_preferred_height(300.4, 1000.0, bounds), 300.0);
+        assert_eq!(clamp_preferred_height(10.0, 1000.0, bounds), 122.0);
+        assert_eq!(clamp_preferred_height(900.0, 1000.0, bounds), 560.0);
+        assert_eq!(
+            clamp_preferred_height(900.0, 400.0, bounds),
+            400.0,
+            "content caps"
+        );
+        assert_eq!(
+            clamp_preferred_height(900.0, 50.0, bounds),
+            122.0,
+            "never below one row"
+        );
+        assert_eq!(clamp_preferred_height(f32::NAN, 400.0, bounds), 122.0);
+
+        // 40 children in a 4-column grid: plenty of content to grow into.
+        let top: Vec<usize> = (0..4).collect();
+        let sources = [source("/r/0", 0, 10..50)];
+        let m = build_model(
+            top.clone(),
+            &sources,
+            input(4),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        let range = m.grip_range("/r/0").unwrap();
+        assert_eq!(range.side, BandSide::Below);
+        assert_eq!(range.height, m.panel_box("/r/0").unwrap().1.height);
+        assert_eq!(range.content, m.panels["/r/0"].content_height);
+        let taller = range.drag(100.0, m.bounds);
+        assert_eq!(taller, (range.height + 100.0).round());
+        let preferred = HashMap::from([("/r/0".to_string(), taller)]);
+        let m2 = build_model(top, &sources, input(4), &HashMap::new(), &preferred);
+        assert_eq!(
+            m2.panel_box("/r/0").unwrap().1.height,
+            taller,
+            "the band follows"
+        );
+        // Above the row, dragging up grows it.
+        let above = GripRange {
+            side: BandSide::Above,
+            ..range
+        };
+        assert_eq!(above.drag(-50.0, m.bounds), (range.height + 50.0).round());
+        assert!(m.grip_range("/r/none").is_none());
+        assert_eq!(m.band_members("/r/0"), ["/r/0"]);
     }
 
     #[test]

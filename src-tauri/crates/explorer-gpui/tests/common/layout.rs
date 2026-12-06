@@ -658,7 +658,10 @@ pub fn pane_role(id: &str) -> Option<Role> {
         Some(Role::Item)
     } else if id == "details-scroll" || id == "details-rows-port" {
         Some(Role::Clip)
-    } else if (id.starts_with("tile-panel-") && !id.starts_with("tile-panel-close-"))
+    } else if (id.starts_with("tile-panel-")
+        && !id.starts_with("tile-panel-close-")
+        // The resize grip straddles its panel's far edge by design.
+        && !id.starts_with("tile-panel-grip-"))
         || (CONTAINERS.iter().any(|p| id.starts_with(p)) && !id.starts_with("list-card-fade-"))
     {
         Some(Role::Container)

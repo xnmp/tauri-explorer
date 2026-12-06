@@ -27,6 +27,12 @@ use gpui_kit::component::Icon;
 const GRID_X: f32 = 8.0;
 const GRID_TOP: f32 = 6.0;
 
+/// Payload while dragging a Tiles panel's grip: the panel whose grip it is.
+#[derive(Clone)]
+pub struct TileGrip {
+    pub path: String,
+}
+
 impl PaneView {
     /// The panel layout while peeks are open in Tiles.
     pub(super) fn tile_model(&self) -> Option<TileModel> {
@@ -664,6 +670,7 @@ impl PaneView {
         if let Some((x0, width)) = b.label {
             out.push(self.stacked_label(spec, x0, width, group_top + b.top, tk, cx));
         }
+        out.extend(self.tile_grip(model, path, b, group_top, tk, cx));
         let more = model.panel_more_count(path, top);
         if more > 0 {
             let y = if b.side == BandSide::Above {
@@ -685,6 +692,92 @@ impl PaneView {
             );
         }
         out
+    }
+
+    /// `TilePanelGrip.svelte`: a 52x14 handle straddling the panel's far
+    /// edge (the bottom below its row, the top above it), drawing a 38x4
+    /// pill in `--text-tertiary` at 35% (70% hovered). Dragging it sets
+    /// the preferred height of every panel in the band, clamped
+    /// (`clampPreferredHeight`), so the band follows the pointer.
+    fn tile_grip(
+        &self,
+        model: &TileModel,
+        path: &str,
+        b: &tile_panels::PanelBox,
+        group_top: f32,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let range = model.grip_range(path)?;
+        let edge = if b.side == BandSide::Above {
+            group_top + b.top
+        } else {
+            group_top + b.top + b.height
+        };
+        let members: Vec<String> = model
+            .band_members(path)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let bounds = model.bounds;
+        let payload = TileGrip {
+            path: path.to_string(),
+        };
+        let own = path.to_string();
+        Some(
+            div()
+                .id(SharedString::from(format!("tile-panel-grip-{path}")))
+                .test_support()
+                .aria_label(format!("Resize {}", crate::domain::paths::basename(path)))
+                .absolute()
+                .left(tk.px(GRID_X + b.x0 + b.width / 2.0 - 26.0))
+                .top(tk.px(edge - 7.0))
+                .w(tk.px(52.))
+                .h(tk.px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(CursorStyle::ResizeUpDown)
+                .group("tile-grip")
+                .child(
+                    div()
+                        .id(SharedString::from(format!("tile-panel-grip-pill-{path}")))
+                        .test_support()
+                        .w(tk.px(38.))
+                        .h(tk.px(4.))
+                        .rounded(tk.px(2.))
+                        .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
+                        .group_hover("tile-grip", |s| {
+                            s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
+                        }),
+                )
+                // Never a tile press, a marquee or a file drag.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_drag(payload, |_, _, _, cx| cx.new(|_| super::EmptyDrag))
+                .on_drag_move::<TileGrip>(cx.listener(
+                    move |this, e: &DragMoveEvent<TileGrip>, _, cx| {
+                        if e.drag(cx).path != own {
+                            return;
+                        }
+                        let scale = Tokens::get(cx).scale.max(0.01);
+                        // The grip sits on this frame's edge: the pointer's
+                        // distance from its centre is how far the edge moves
+                        // from this frame's height.
+                        let dy = f32::from(e.event.position.y - e.bounds.center().y) / scale;
+                        let height = range.drag(dy, bounds);
+                        let changed = members
+                            .iter()
+                            .any(|m| this.state.peek.tile_heights.get(m).copied() != Some(height));
+                        if changed && (height - range.height).abs() >= 0.5 {
+                            for m in &members {
+                                this.state.peek.tile_heights.insert(m.clone(), height);
+                            }
+                            cx.notify();
+                        }
+                    },
+                ))
+                .into_any_element(),
+        )
     }
 
     /// `.tile-panel-label`: a stacked panel names its folder, with Close.

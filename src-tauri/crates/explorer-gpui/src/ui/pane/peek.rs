@@ -146,6 +146,7 @@ impl PaneView {
                 this.update(cx, |this, cx| {
                     if this.state.apply_peek_load(load.ticket, &load.path, result) {
                         this.resolve_pending_select();
+                        this.refresh_peek_git(&load.path, cx);
                         this.pump_peeks(cx);
                         cx.notify();
                     }
@@ -154,6 +155,7 @@ impl PaneView {
             })
             .detach();
         }
+        self.prune_peek_git();
         self.arm_loading_tick(cx);
         self.request_filter_scan(cx);
         self.update_peek_watches(cx);

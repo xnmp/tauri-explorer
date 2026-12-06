@@ -154,6 +154,67 @@ impl GitBadges {
     }
 }
 
+/// Badge statuses of a pane's open peek folders, one load per folder
+/// (`useEntryGitStatus`: a peek row's statuses come from its own parent
+/// folder, resolved to whichever repository holds it). A repository
+/// peeked from a folder outside it gets its chips and tints this way.
+#[derive(Debug, Default)]
+pub struct PeekBadges {
+    dirs: std::collections::HashMap<String, (Tickets, Option<BadgeSnapshot>)>,
+}
+
+impl PeekBadges {
+    /// Starts a load for peek folder `dir`; its current statuses stay
+    /// until the new ones land.
+    pub fn request(&mut self, dir: &str) -> u64 {
+        self.dirs.entry(dir.to_string()).or_default().0.issue()
+    }
+
+    /// Applies a finished load; false for a superseded ticket or a folder
+    /// no longer tracked.
+    pub fn apply(&mut self, dir: &str, ticket: u64, snapshot: BadgeSnapshot) -> bool {
+        let Some((tickets, slot)) = self.dirs.get_mut(dir) else {
+            return false;
+        };
+        if !tickets.accept(ticket) {
+            return false;
+        }
+        *slot = Some(snapshot);
+        true
+    }
+
+    /// The status of `name_wire` inside peek folder `dir`.
+    pub fn status(&self, dir: &str, name_wire: &str) -> Option<GitStatusCode> {
+        self.dirs
+            .get(dir)?
+            .1
+            .as_ref()?
+            .statuses
+            .get(name_wire)
+            .copied()
+    }
+
+    /// Whether `dir` has statuses or a load in flight.
+    pub fn tracks(&self, dir: &str) -> bool {
+        self.dirs.contains_key(dir)
+    }
+
+    /// The folders tracked.
+    pub fn dirs(&self) -> Vec<String> {
+        self.dirs.keys().cloned().collect()
+    }
+
+    /// Forgets folders that are no longer open.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.dirs.retain(|dir, _| keep(dir));
+    }
+
+    /// Indicators off: forget everything.
+    pub fn clear(&mut self) {
+        self.dirs.clear();
+    }
+}
+
 /// The SCM panel's data for one folder.
 #[derive(Debug, Clone)]
 pub struct ScmSnapshot {
@@ -390,6 +451,59 @@ pub fn unstage(root: &str, paths: &[String]) -> Result<(), String> {
 pub fn commit(root: &str, request: &CommitRequest) -> Result<git_scm::GitCommitResult, String> {
     let repo = open_repo_at(root).map_err(|e| e.to_string())?;
     git_scm::commit(&repo, &request.message, request.amend).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod peek_badge_tests {
+    use super::*;
+
+    fn snapshot(entries: &[(&str, GitStatusCode)]) -> BadgeSnapshot {
+        BadgeSnapshot {
+            repo_root: Some("/repo".into()),
+            statuses: entries.iter().map(|(n, s)| (n.to_string(), *s)).collect(),
+        }
+    }
+
+    #[test]
+    fn each_peek_folder_keeps_its_own_statuses_latest_load_wins() {
+        let mut b = PeekBadges::default();
+        let docs = b.request("/repo/docs");
+        let src = b.request("/repo/src");
+        assert!(b.apply(
+            "/repo/src",
+            src,
+            snapshot(&[("main.rs", GitStatusCode::Modified)])
+        ));
+        assert_eq!(
+            b.status("/repo/src", "main.rs"),
+            Some(GitStatusCode::Modified)
+        );
+        assert_eq!(b.status("/repo/docs", "main.rs"), None, "per folder");
+        // A newer load for docs supersedes the older one.
+        let newer = b.request("/repo/docs");
+        assert!(!b.apply(
+            "/repo/docs",
+            docs,
+            snapshot(&[("a.md", GitStatusCode::Untracked)])
+        ));
+        assert!(b.apply(
+            "/repo/docs",
+            newer,
+            snapshot(&[("a.md", GitStatusCode::Added)])
+        ));
+        assert_eq!(b.status("/repo/docs", "a.md"), Some(GitStatusCode::Added));
+        // The old statuses stay while a reload is in flight.
+        b.request("/repo/docs");
+        assert_eq!(b.status("/repo/docs", "a.md"), Some(GitStatusCode::Added));
+        // A closed folder is forgotten, and a late load for it is refused.
+        let late = b.request("/repo/src");
+        b.retain(|d| d != "/repo/src");
+        assert!(!b.tracks("/repo/src"));
+        assert!(!b.apply("/repo/src", late, snapshot(&[])));
+        assert_eq!(b.status("/repo/src", "main.rs"), None);
+        b.clear();
+        assert!(b.dirs().is_empty());
+    }
 }
 
 #[cfg(test)]

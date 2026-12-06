@@ -18,9 +18,11 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
-    SharedString, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -621,6 +623,98 @@ fn a_tile_caret_opens_and_closes_its_panel(cx: &mut TestAppContext) {
     assert!(find(cx, &fx, id("tile-panel", &alpha)).is_some());
     click(cx, &fx, id("caret", &alpha));
     assert!(find(cx, &fx, id("tile-panel", &alpha)).is_none());
+}
+
+fn pointer(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// A left-button drag from `from` to `to` in six moves.
+fn drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    let held = |at: Point<Pixels>, pressed: bool| {
+        MouseMoveEvent {
+            position: at,
+            pressed_button: pressed.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    pointer(cx, fx, held(from, false));
+    pointer(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        let at = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        pointer(cx, fx, held(at, true));
+    }
+    pointer(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// `TilePanelGrip.svelte` (#1241, spec §9.2): an open Tiles panel has a
+/// 52x14 grip straddling its far edge, with a 38x4 pill. The parity
+/// report found GPUI's panel with none. Dragging it down grows the panel
+/// by as much (to whole pixels), and up shrinks it, never below one row.
+#[gpui_kit::test]
+fn a_tile_panels_grip_sits_on_its_far_edge_and_drags_its_height(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    let panel = bounds(cx, &fx, id("tile-panel", &big));
+    let grip = bounds(cx, &fx, id("tile-panel-grip", &big));
+    let pill = bounds(cx, &fx, id("tile-panel-grip-pill", &big));
+    assert!(near(grip.size.width, px(52.), 0.5) && near(grip.size.height, px(14.), 0.5));
+    assert!(near(pill.size.width, px(38.), 0.5) && near(pill.size.height, px(4.), 0.5));
+    assert!(
+        near(grip.center().y, panel.bottom(), 0.5) && near(grip.center().x, panel.center().x, 0.5),
+        "the grip straddles the panel's bottom edge: {grip:?} on {panel:?}"
+    );
+    let start = grip.center();
+    drag(cx, &fx, start, point(start.x, start.y - px(30.)));
+    let shorter = bounds(cx, &fx, id("tile-panel", &big));
+    assert!(
+        near(shorter.size.height, panel.size.height - px(30.), 1.0),
+        "dragged up 30px: {panel:?} -> {shorter:?}"
+    );
+    let grip = bounds(cx, &fx, id("tile-panel-grip", &big));
+    assert!(
+        near(grip.center().y, shorter.bottom(), 0.5),
+        "the grip follows"
+    );
+    // Far up: one tile row and the panel padding is the least it keeps.
+    let start = grip.center();
+    drag(cx, &fx, start, point(start.x, start.y - px(400.)));
+    let least = bounds(cx, &fx, id("tile-panel", &big));
+    assert!(
+        least.size.height > px(60.) && least.size.height < shorter.size.height,
+        "clamped at one row: {least:?}"
+    );
+    // A press on the grip is not a tile press: nothing gets selected.
+    assert!(selected(cx, &fx).is_empty(), "{:?}", selected(cx, &fx));
 }
 
 /// Any way the tree shrinks under the cursor (here the setting going off)

@@ -1914,13 +1914,15 @@ impl PaneView {
 
     fn entry_texts(&self, pos: usize, now_ms: i64, cx: &App) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
-        // Badges are loaded for the listed folder; a peeked child's parent
-        // is another folder.
+        // Badges are loaded per folder: the listed folder's own, and each
+        // open peek folder's (`useEntryGitStatus` keys a peek row by its
+        // parent), whichever repository holds it.
         let own = self.state.tree().is_none_or(|t| t.depth(pos) == 0);
         let git = if own {
             self.git_presentation(&row.name_wire(), cx)
         } else {
-            None
+            crate::domain::paths::parent(&row.path_wire())
+                .and_then(|dir| self.peek_git_presentation(&dir, &row.name_wire(), cx))
         };
         let name = wire::display(&row.name_wire());
         let is_dir = row.is_dir();

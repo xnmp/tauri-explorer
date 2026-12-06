@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
-use crate::model::git::{load_badges, scope, GitBadges};
+use crate::model::git::{load_badges, scope, GitBadges, PeekBadges};
 use crate::model::git_graph_ops::{self as graph_ops, GraphOp};
 use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
@@ -28,6 +28,8 @@ const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub(super) struct PaneGit {
     badges: GitBadges,
+    /// Open peek folders' statuses, each from its own repository.
+    peek: PeekBadges,
     load: Option<Task<()>>,
     cancel: Option<Arc<AtomicBool>>,
     /// The watched repository root and its watch.
@@ -71,8 +73,12 @@ impl PaneView {
         if !Self::git_enabled(cx) {
             self.git.cancel_load();
             self.git.badges.clear();
+            self.git.peek.clear();
             self.git.repo_watch = None;
             return;
+        }
+        for dir in self.git.peek.dirs() {
+            self.refresh_peek_git(&dir, cx);
         }
         let dir = self.state.path().to_string();
         self.git.cancel_load();
@@ -148,6 +154,53 @@ impl PaneView {
             return None;
         }
         presentation(self.git_status_of(name_wire))
+    }
+
+    /// A peeked entry's Git presentation: the status of `name_wire` in the
+    /// peek folder `dir` that lists it.
+    pub(super) fn peek_git_presentation(
+        &self,
+        dir: &str,
+        name_wire: &str,
+        cx: &App,
+    ) -> Option<Presentation> {
+        if !Self::git_enabled(cx) {
+            return None;
+        }
+        presentation(self.git.peek.status(dir, name_wire))
+    }
+
+    /// Loads the statuses of open peek folder `dir` (its listing landed, or
+    /// the pane's repository changed). The folder's own repository answers,
+    /// so a repository peeked from outside it shows its chips and tints.
+    pub(super) fn refresh_peek_git(&mut self, dir: &str, cx: &mut Context<Self>) {
+        if !Self::git_enabled(cx) {
+            return;
+        }
+        let ticket = self.git.peek.request(dir);
+        let owned = dir.to_string();
+        let job = cx.background_executor().spawn({
+            let dir = owned.clone();
+            async move { load_badges(&dir, &AtomicBool::new(false)) }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(snapshot) = job.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.git.peek.apply(&owned, ticket, snapshot) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the statuses of peek folders that closed.
+    pub(super) fn prune_peek_git(&mut self) {
+        let state = &self.state;
+        self.git.peek.retain(|dir| state.is_expanded(dir));
     }
 
     /// The Git status indicators setting changed.

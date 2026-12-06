@@ -259,6 +259,68 @@ fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppCo
     }
 }
 
+/// The parity report: a repository peeked from a folder outside it showed
+/// no chips or tints on its entries. `useEntryGitStatus` keys a peek row by
+/// its parent folder, whose own repository answers, so the peeked entries
+/// get their statuses in Details, List and Tiles, and an edit in the repo
+/// reaches them when the peek folder is rescanned.
+#[gpui_kit::test]
+fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let demo = base.join("demo");
+    fs::create_dir_all(demo.join("sub")).unwrap();
+    git(&demo, &["init", "-q", "-b", "main"]);
+    for (p, c) in [
+        ("tracked.txt", "v1\n"),
+        ("clean.txt", "c\n"),
+        ("sub/inner.txt", "v1\n"),
+    ] {
+        fs::write(demo.join(p), c).unwrap();
+    }
+    git(&demo, &["add", "-A"]);
+    git(&demo, &["commit", "-q", "-m", "init"]);
+    fs::write(demo.join("tracked.txt"), "v2 edited\n").unwrap();
+    fs::write(demo.join("new.txt"), "n\n").unwrap();
+    fs::write(base.join("outside.txt"), "o\n").unwrap();
+    let fx = open(cx, dir, base.clone(), true);
+    assert_eq!(
+        chip(cx, &fx, &base, "demo"),
+        None,
+        "the base is no repository"
+    );
+    click(cx, &fx, format!("caret-{}", s(&demo)));
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        assert_eq!(
+            chip(cx, &fx, &demo, "tracked.txt").as_deref(),
+            Some("M"),
+            "{view:?}"
+        );
+        assert_eq!(
+            chip(cx, &fx, &demo, "new.txt").as_deref(),
+            Some("U"),
+            "{view:?}"
+        );
+        assert_eq!(chip(cx, &fx, &demo, "clean.txt"), None, "{view:?}");
+        assert_eq!(chip(cx, &fx, &base, "outside.txt"), None, "{view:?}");
+    }
+    // An edit in the repository reaches the peek once its folder rescans.
+    fs::write(demo.join("clean.txt"), "c, edited\n").unwrap();
+    fx.watcher.changed(&demo);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(chip(cx, &fx, &demo, "clean.txt").as_deref(), Some("M"));
+    // Closing the peek and turning indicators off leave nothing behind.
+    click(cx, &fx, format!("caret-{}", s(&demo)));
+    assert_eq!(chip(cx, &fx, &demo, "tracked.txt"), None);
+}
+
 #[gpui_kit::test]
 fn indicators_are_off_by_default_and_the_palette_toggles_them(cx: &mut TestAppContext) {
     let (dir, root) = repo();

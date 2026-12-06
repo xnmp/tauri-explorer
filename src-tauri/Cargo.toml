@@ -78,7 +78,6 @@ futures-util = "0.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd", "lzma"] }
 # net: AsyncFd, which the Linux mount-table watch polls for POLLPRI (#888).
 tokio = { version = "1", features = ["rt", "time", "sync", "process", "macros", "net", "signal"] }
 notify = "8"

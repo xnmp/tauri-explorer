@@ -4,7 +4,7 @@ import type { FileEntry } from "./file";
 
 function sameEntry(a: FileEntry, b: FileEntry): boolean {
   return a === b || (a.path === b.path && a.name === b.name && a.kind === b.kind
-    && a.size === b.size && a.modified === b.modified
+    && a.size === b.size && a.modified === b.modified && (a.modified_nanos ?? 0) === (b.modified_nanos ?? 0)
     && a.is_symlink === b.is_symlink && a.symlink_target === b.symlink_target
     && a.is_empty === b.is_empty && a.is_git_repo === b.is_git_repo);
 }

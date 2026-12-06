@@ -18,6 +18,11 @@ export interface FileEntry {
   readonly kind: FileKind;
   readonly size: number;
   readonly modified: string; // ISO 8601
+  /**
+   * Nanoseconds past `modified`'s whole second; absent when 0 (#2046). With
+   * `size` it versions the content, so two writes within one second differ.
+   */
+  readonly modified_nanos?: number;
   readonly is_symlink?: boolean;
   readonly symlink_target?: string;
   readonly is_empty?: boolean;

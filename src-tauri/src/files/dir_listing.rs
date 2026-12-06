@@ -300,6 +300,7 @@ pub(crate) fn arena_to_entries(arena: &DirArena, order: &[u32]) -> Vec<FileEntry
                 .mtime_secs()
                 .map(|s| fmt.format_string(s))
                 .unwrap_or_default(),
+            modified_nanos: row.mtime_subsec_nanos(),
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(str::to_owned),
             is_empty: row.is_empty(),

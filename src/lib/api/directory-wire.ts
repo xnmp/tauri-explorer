@@ -35,6 +35,8 @@ export interface Header {
   /** UTF-8 byte lengths: ASCII names, other names, modified, paths, symlink targets. */
   bytes: [number, number, number, number, number];
   targets?: true;
+  /** The sub-second modified-time column is present (#2046). */
+  nanos?: true;
   [extra: string]: unknown;
 }
 
@@ -70,7 +72,8 @@ function parseHeader(bytes: Uint8Array, decoder: TextDecoder): { header: Header;
   if (!header || typeof header !== "object" || typeof header.path !== "string" ||
       (header.path_prefix !== null && typeof header.path_prefix !== "string") ||
       !naturalNumber(header.count) || !Array.isArray(header.bytes) || header.bytes.length !== 5 ||
-      !header.bytes.every(naturalNumber) || (header.targets !== undefined && header.targets !== true)) invalid();
+      !header.bytes.every(naturalNumber) || (header.targets !== undefined && header.targets !== true) ||
+      (header.nanos !== undefined && header.nanos !== true)) invalid();
   return { header, end: 8 + length };
 }
 
@@ -84,7 +87,7 @@ export function decodeDirectoryListingExtra(payload: DirectoryListingBytes): Rec
   try {
     const bytes = bytesOf(payload);
     if (!bytes) return null;
-    const { path: _path, path_prefix: _prefix, count: _count, bytes: _bytes, targets: _targets, ...extra } =
+    const { path: _path, path_prefix: _prefix, count: _count, bytes: _bytes, targets: _targets, nanos: _nanos, ...extra } =
       parseHeader(bytes, utf8Decoder()).header;
     return extra;
   } catch {
@@ -105,8 +108,9 @@ export function decodeDirectoryListing(payload: DirectoryListingBytes): Director
   const { count, path_prefix: prefix } = header;
   const hasPaths = prefix === null;
   const hasTargets = header.targets === true;
+  const hasNanos = header.nanos === true;
   const columnsStart = end;
-  const unitColumns = 2 + (hasPaths ? 1 : 0) + (hasTargets ? 1 : 0);
+  const unitColumns = 2 + (hasPaths ? 1 : 0) + (hasTargets ? 1 : 0) + (hasNanos ? 1 : 0);
   const stringsStart = columnsStart + count * (8 + 4 * unitColumns + 1);
   const totalBytes = header.bytes.reduce((sum, n) => sum + n, 0);
   if (stringsStart + totalBytes !== bytes.length) return invalid();
@@ -128,7 +132,8 @@ export function decodeDirectoryListing(payload: DirectoryListingBytes): Director
   const modifiedUnitsAt = nameUnitsAt + 4 * count;
   const pathUnitsAt = modifiedUnitsAt + 4 * count;
   const targetUnitsAt = pathUnitsAt + (hasPaths ? 4 * count : 0);
-  const flagsAt = targetUnitsAt + (hasTargets ? 4 * count : 0);
+  const nanosAt = targetUnitsAt + (hasTargets ? 4 * count : 0);
+  const flagsAt = nanosAt + (hasNanos ? 4 * count : 0);
 
   const entries = new Array<FileEntry>(count);
   let asciiAt = 0, wideAt = 0, modifiedAt = 0, pathAt = 0, targetAt = 0;
@@ -140,6 +145,8 @@ export function decodeDirectoryListing(payload: DirectoryListingBytes): Director
     const empty = flags >> EMPTY_SHIFT;
     if ((flags & ~FLAG_BITS) !== 0 || empty === 3 || !Number.isInteger(size) || size < 0) return invalid();
     if (!hasTargets && flags & FLAG_SYMLINK_TARGET) return invalid();
+    const nanos = hasNanos ? view.getUint32(nanosAt + 4 * i, true) : 0;
+    if (nanos >= 1e9) return invalid();
     let name: string;
     if (flags & FLAG_WIDE_NAME) {
       name = wideNames.substring(wideAt, wideAt += nameUnits);
@@ -166,7 +173,7 @@ export function decodeDirectoryListing(payload: DirectoryListingBytes): Director
     }
     entries[i] = {
       name, path, kind: flags & FLAG_DIRECTORY ? "directory" : "file", size, modified,
-      is_symlink: (flags & FLAG_SYMLINK) !== 0, symlink_target: symlinkTarget,
+      modified_nanos: nanos || undefined, is_symlink: (flags & FLAG_SYMLINK) !== 0, symlink_target: symlinkTarget,
       is_empty: empty === 0 ? undefined : empty === 2, is_git_repo: (flags & FLAG_GIT_REPO) !== 0,
     };
   }
@@ -174,6 +181,6 @@ export function decodeDirectoryListing(payload: DirectoryListingBytes): Director
   if (asciiAt !== asciiNames.length || wideAt !== wideNames.length || modifiedAt !== modifiedColumn.length ||
       pathAt !== pathColumn.length || targetAt !== targetColumn.length) return invalid();
 
-  const { path, path_prefix: _prefix, count: _count, bytes: _bytes, targets: _targets, ...extra } = header;
+  const { path, path_prefix: _prefix, count: _count, bytes: _bytes, targets: _targets, nanos: _nanos, ...extra } = header;
   return { path, entries, extra };
 }

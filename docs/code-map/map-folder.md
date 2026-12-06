@@ -398,7 +398,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `jobs.svelte.ts` — background jobs store (Ctrl+J); `retryJob` runs a failed job's `retry` once, then drops the entry or keeps it with the new error; a retrying entry is active (`isJobActive`: not dismissable or cleared); `dropRetries(owner)` for retired plugins.
 - `toast.svelte.ts` — toast notification store.
 - `rename-suggestion.svelte.ts` — inline-rename autocomplete providers (#215).
-- `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe. Hot for preview perf.
+- `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe; keys carry `thumbnailVersion` (modified time to the nanosecond via `modified_nanos`, and size: #1937, #2046). Hot for preview perf.
 - `thumbnail-loads.ts` — thumbnail loads shared by cache key: micro/full pools, queued work only for an on-screen watcher (#136), responses that outlive their tile still reach the cache, and a remount joins the load in flight. Hot.
 - `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599).
 - `startup-timing.ts` — boot/list/settings/commands/readiness milestones; main-window report also records app-run-to-ready on the Rust monotonic clock. The main window also mirrors each mark (and a bounded heartbeat) to the native log as `Startup(webview-progress)` while startup is pending (#936).
@@ -430,7 +430,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/api/copy-session.ts` — the ordered-session transport: one acknowledged request with request-local events, single-use conflict replies, cancellation handshake and native history settlement; copy and move share its registry.
 - `src/lib/api/move-session.ts` — the ordered move request over that transport.
 - `file-mutations.ts` — acknowledged forward mutation IPC; applies the settled native history summary before returning a receipt or warning.
-- `directory-wire.ts` — decodes the binary native listing format, validating every column, and reconstructs exact immutable domain entries.
+- `directory-wire.ts` — decodes the binary native listing format, validating every column (including the optional sub-second `modified_nanos` column, #2046), and reconstructs exact immutable domain entries.
 - `directory-wire-encode.ts` — byte-identical TypeScript encoder of that format for the mock backend and tests, kept out of the startup bundle.
 - `pane-session.ts` — typed IPC wrappers for Rust-authoritative `PaneModel` sessions, sub-8 KiB `Channel` deltas, raw `TEL1` range reads (`pane_read_range`) and wire-path queries (`pane_query_paths`) (#2007).
 - `mock-pane-sessions.ts` — browser/E2E mock handlers for `pane_open_session`, `pane_close_session`, `pane_update_view`, `pane_read_range`, `pane_query_paths` (#2007).
@@ -913,7 +913,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `mod.rs` — files module root + re-exports; `FileEntry` incl. `is_git_repo` and `metadata_to_entry`'s one-stat-per-directory git-repo-root detection (#463).
 - `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation. Hot.
-- `directory_wire.rs` — binary listing encoding (TEL1 header + columns) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
+- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
 - `listing_reaper.rs` — frees large unshared listings on a background thread so the IPC reply is not held behind their drop (#1417).
 - `directory_cache.rs` — bounded shared directory snapshots; request-owned publication permits reject invalidated, evicted and superseded reads.
 - `src-tauri/src/files/copy_session.rs` — the ordered-session engine: async orchestration with a supervisor-owned per-item receipt ledger, generic over the `Work` effect; a crate-private observer exposes stable phase boundaries to deterministic cancellation contracts.
@@ -1260,9 +1260,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `lib.rs` — crate entry and public exports (`DirArena`, `PaneModel`, `RefreshPolicy`, `Vfs`, `OsVfs`, `MemoryVfs`, `wire_path`, `CoreError`).
 - `error.rs` — UI-agnostic `CoreError` enum mapped into `AppError` by the Tauri shell.
 - `wire_path.rs` — canonical ADR 0031 bijective wire-path codec and path algebra shared by `explorer-core` and `src-tauri`.
-- `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>`, packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
+- `dir_arena.rs` — contiguous SoA `DirArena`, zero-copy `RowRef<'a>` (whole-second `mtime_secs` for sorting/formatting plus `mtime_subsec_nanos` for content versions, #2046), packed 8-byte casefold sort prefixes, `O(N)` `top_k_indices`, parallel sorting.
 - `vfs.rs` — `Vfs` trait, Linux `getdents64` + parallel `fstatat` `OsVfs` (portable fallback elsewhere), `ScanMode::{Full, LazyName}`, and deterministic `MemoryVfs`.
-- `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation, and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).
+- `pane_model.rs` — Rust-authoritative `PaneModel`, `StatusTotals`, sub-8 KiB `PaneDelta` / `Invalidate` reconciliation (a row changes when its sub-second mtime does, `DeltaEntry::modified_nanos`, #2046), and `RefreshPolicy` (debounce / `MAX_WAIT` / mutation deadline / storm interval / lag filter).
 
 
 ## src-tauri/crates/explorer-platform/src/ — Tauri-free shared backend services (CI-guarded by `scripts/check-core-purity.mjs`, #2022). The Tauri crate re-exports each module at its old `crate::<name>` path; `test-support` feature exposes the cfg(test) fault hooks to app tests.

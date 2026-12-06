@@ -73,6 +73,10 @@ pub struct DirArena {
     flags: Vec<u8>,
     sizes: Vec<u64>,
     mtimes: Vec<i64>,
+    /// Nanoseconds past `mtimes` (0 when the time is unknown or whole). Kept
+    /// apart so sorting and formatting stay on whole seconds, while change
+    /// detection and content versions see a same-second rewrite (#2046).
+    mtime_nanos: Vec<u32>,
     /// Sparse sorted table of `(entry_index, wire_symlink_target)`.
     symlink_targets: Vec<(u32, Box<str>)>,
 }
@@ -148,6 +152,14 @@ impl<'a> RowRef<'a> {
     pub fn mtime_secs(self) -> Option<i64> {
         let raw = self.arena.mtimes[self.index as usize];
         (raw != MTIME_UNKNOWN).then_some(raw)
+    }
+
+    /// Nanoseconds past [`Self::mtime_secs`] (`0..1_000_000_000`); 0 when the
+    /// time is unknown. Part of the entry's content version: two writes within
+    /// one second differ here (#2046).
+    #[inline]
+    pub fn mtime_subsec_nanos(self) -> u32 {
+        self.arena.mtime_nanos[self.index as usize]
     }
 
     /// Local ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS`), matching `files::mod`.
@@ -333,7 +345,18 @@ pub struct DirArenaBuilder {
     flags: Vec<u8>,
     sizes: Vec<u64>,
     mtimes: Vec<i64>,
+    mtime_nanos: Vec<u32>,
     symlink_targets: Vec<(u32, Box<str>)>,
+}
+
+/// Nanoseconds past the whole second, clamped to `0..1_000_000_000`; 0 when
+/// the time itself is unknown.
+fn subsec_nanos(mtime_secs: Option<i64>, nanos: u32) -> u32 {
+    if mtime_secs.is_some() {
+        nanos.min(999_999_999)
+    } else {
+        0
+    }
 }
 
 impl DirArenaBuilder {
@@ -348,11 +371,13 @@ impl DirArenaBuilder {
             flags: Vec::with_capacity(est_entries),
             sizes: Vec::with_capacity(est_entries),
             mtimes: Vec::with_capacity(est_entries),
+            mtime_nanos: Vec::with_capacity(est_entries),
             symlink_targets: Vec::new(),
         }
     }
 
     /// Push one entry. Returns its `u32` index inside the arena.
+    /// `mtime_nanos` is the modification time's nanoseconds past `mtime_secs`.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -364,6 +389,7 @@ impl DirArenaBuilder {
         is_empty: Option<bool>,
         size: u64,
         mtime_secs: Option<i64>,
+        mtime_nanos: u32,
         symlink_target: Option<String>,
     ) -> u32 {
         let idx = self.offsets.len() as u32;
@@ -396,6 +422,7 @@ impl DirArenaBuilder {
         self.flags.push(f);
         self.sizes.push(if is_dir { 0 } else { size });
         self.mtimes.push(mtime_secs.unwrap_or(MTIME_UNKNOWN));
+        self.mtime_nanos.push(subsec_nanos(mtime_secs, mtime_nanos));
 
         if let Some(target) = symlink_target {
             self.symlink_targets.push((idx, target.into_boxed_str()));
@@ -414,6 +441,7 @@ impl DirArenaBuilder {
             flags: self.flags,
             sizes: self.sizes,
             mtimes: self.mtimes,
+            mtime_nanos: self.mtime_nanos,
             symlink_targets: self.symlink_targets,
         }
     }
@@ -479,6 +507,7 @@ impl DirArena {
             + self.flags.capacity()
             + self.sizes.capacity() * std::mem::size_of::<u64>()
             + self.mtimes.capacity() * std::mem::size_of::<i64>()
+            + self.mtime_nanos.capacity() * std::mem::size_of::<u32>()
             + self
                 .symlink_targets
                 .iter()
@@ -497,6 +526,7 @@ impl DirArena {
         flags: Vec<u8>,
         sizes: Vec<u64>,
         mtimes: Vec<i64>,
+        mtime_nanos: Vec<u32>,
         mut symlink_targets: Vec<(u32, Box<str>)>,
     ) -> Self {
         let path_prefix = compute_path_prefix(&dir_path_wire);
@@ -510,6 +540,7 @@ impl DirArena {
             flags,
             sizes,
             mtimes,
+            mtime_nanos,
             symlink_targets,
         }
     }
@@ -524,6 +555,7 @@ impl DirArena {
         is_git_repo: bool,
         size: u64,
         mtime_secs: Option<i64>,
+        mtime_nanos: u32,
         symlink_target: Option<String>,
     ) {
         let mut f = self.flags[index] & EMPTY_MASK;
@@ -540,6 +572,7 @@ impl DirArena {
         self.flags[index] = f;
         self.sizes[index] = if is_dir { 0 } else { size };
         self.mtimes[index] = mtime_secs.unwrap_or(MTIME_UNKNOWN);
+        self.mtime_nanos[index] = subsec_nanos(mtime_secs, mtime_nanos);
         if let Some(target) = symlink_target {
             let key = index as u32;
             match self.symlink_targets.binary_search_by_key(&key, |&(i, _)| i) {
@@ -877,6 +910,7 @@ mod tests {
             None,
             10,
             Some(100),
+            0,
             None,
         );
         b.push(
@@ -888,9 +922,21 @@ mod tests {
             None,
             20,
             Some(200),
+            0,
             None,
         );
-        b.push(b"docs", true, false, false, true, None, 0, Some(50), None);
+        b.push(
+            b"docs",
+            true,
+            false,
+            false,
+            true,
+            None,
+            0,
+            Some(50),
+            0,
+            None,
+        );
         b.push(
             b".hidden",
             false,
@@ -900,6 +946,7 @@ mod tests {
             None,
             5,
             Some(10),
+            0,
             None,
         );
         b.push(
@@ -911,6 +958,7 @@ mod tests {
             None,
             99,
             Some(300),
+            0,
             None,
         );
         b.push(
@@ -922,6 +970,7 @@ mod tests {
             None,
             40,
             Some(150),
+            0,
             None,
         );
         let arena = b.build();
@@ -980,6 +1029,7 @@ mod tests {
                 None,
                 u64::from(shuffled),
                 Some(i64::from(shuffled)),
+                0,
                 None,
             );
         }
@@ -1039,6 +1089,7 @@ mod tests {
                 None,
                 1,
                 None,
+                0,
                 None,
             );
         }

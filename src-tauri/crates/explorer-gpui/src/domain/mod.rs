@@ -24,6 +24,7 @@ pub mod marquee;
 pub mod menu;
 pub mod miller;
 pub mod naming;
+pub mod open_with;
 pub mod navigation;
 pub mod paths;
 pub mod preview;

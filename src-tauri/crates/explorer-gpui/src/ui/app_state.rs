@@ -35,6 +35,9 @@ pub struct AppState {
     pub watcher: Rc<dyn DirWatcher>,
     /// Opens a file with its default application; tests record instead.
     pub launcher: Launcher,
+    /// Open with…: the installed applications for a file and the launch of
+    /// one; tests record launches instead (`model::open_with`).
+    pub open_with: crate::model::open_with::Apps,
     /// Held by the running paste/move; the next one waits for it.
     pub transfers: Rc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
@@ -194,6 +197,7 @@ impl AppState {
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
             watcher: Rc::new(NotifyWatcher),
             launcher: system_launcher(),
+            open_with: crate::model::open_with::Apps::system(),
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             listing_latency: std::time::Duration::ZERO,

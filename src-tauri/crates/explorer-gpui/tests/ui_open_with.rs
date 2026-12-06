@@ -1,0 +1,432 @@
+//! Open with… (#822, `e2e/open-with.spec.ts`, native
+//! `e2e-tauri/specs/open-with.spec.ts`): the file menu's chooser lists the
+//! platform's installed applications for the file and launches the chosen
+//! one. Discovery is real GIO over a private XDG data directory holding a
+//! fixture `.desktop` entry; launching goes through a recording seam, so no
+//! application is ever started.
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, Once};
+
+use explorer_gpui::domain::open_with::Application;
+use explorer_gpui::model::open_with::Apps;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::workspace::{Overlay, WorkspaceView};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+
+const FIXTURE_ID: &str = "explorer-test-alternate.desktop";
+const FIXTURE_NAME: &str = "Explorer Test Alternate Editor";
+
+/// GIO reads the XDG directories once per process, so every test in this
+/// binary shares one private profile, set before the first GIO call. The
+/// system data dirs stay, for the shared MIME database.
+fn private_xdg_profile() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let base = tempfile::tempdir().unwrap().keep();
+        let apps = base.join("data/applications");
+        fs::create_dir_all(&apps).unwrap();
+        fs::create_dir_all(base.join("config")).unwrap();
+        // Never launched: the launch seam records instead.
+        fs::write(
+            apps.join(FIXTURE_ID),
+            format!(
+                "[Desktop Entry]\nType=Application\nName={FIXTURE_NAME}\nExec=true %f\nMimeType=text/plain;\n"
+            ),
+        )
+        .unwrap();
+        // GIO finds handlers for a type through the folder's MIME index
+        // (what `update-desktop-database` writes), not the entries' keys.
+        fs::write(
+            apps.join("mimeinfo.cache"),
+            format!("[MIME Cache]\ntext/plain={FIXTURE_ID};\n"),
+        )
+        .unwrap();
+        std::env::set_var("XDG_DATA_HOME", base.join("data"));
+        std::env::set_var("XDG_CONFIG_HOME", base.join("config"));
+        // Local files only: no GVfs daemon is contacted.
+        std::env::set_var("GIO_USE_VFS", "local");
+    });
+}
+
+type Launches = Arc<Mutex<Vec<(String, String)>>>;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    launches: Launches,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{notes.txt, docs/}; `launch` answers each recorded launch.
+fn fixture(
+    cx: &mut TestAppContext,
+    launch: Result<(), String>,
+    configure: impl FnOnce(&mut AppState),
+) -> Fixture {
+    private_xdg_profile();
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("notes.txt"), "unchanged").unwrap();
+    fs::create_dir(root.join("docs")).unwrap();
+    let start = s(&root);
+    let launches: Launches = Arc::default();
+    cx.executor().allow_parking();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        let log = launches.clone();
+        state.open_with = Apps {
+            list: explorer_gpui::model::open_with::system_catalogue(),
+            launch: Arc::new(move |path, id| {
+                log.lock().unwrap().push((path, id));
+                let answer = launch.clone();
+                Box::pin(async move { answer })
+            }),
+        };
+        configure(&mut state);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        launches,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+/// Runs and draws without waiting on platform work (a catalogue the test
+/// itself holds back).
+fn pump(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn chooser_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| {
+        matches!(ws.overlay(), Some(Overlay::OpenWith(_)))
+    })
+}
+
+/// The listed applications, as the chooser holds them.
+fn listed(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Application> {
+    fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(Overlay::OpenWith(v)) => v.read(cx).chooser().applications().to_vec(),
+        _ => panic!("the chooser is open"),
+    })
+}
+
+/// Right-clicks `name` and picks "Open with…" (the second item).
+fn open_chooser(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
+    let id = format!("entry-{}", s(&fx.root.join(name)));
+    with_window(cx, fx, |w, cx| w.right_click(id, cx));
+    settle(cx, fx);
+    with_window(cx, fx, |w, cx| w.within("popup-menu").click(1usize, cx));
+}
+
+/// One key, dispatched as a key event (Tab included).
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    with_window(cx, fx, |w, cx| w.press(key, cx));
+    settle(cx, fx);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+/// "Open with offers installed applications": the platform's catalogue for
+/// the file's content type includes the installed fixture entry, and
+/// choosing it hands exactly that desktop ID and the file to the launcher;
+/// the chooser then closes. The file is untouched.
+#[gpui_kit::test]
+fn the_chooser_lists_installed_applications_and_launches_the_chosen_one(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    assert!(chooser_open(cx, &fx));
+    assert_eq!(texts_in(cx, &fx, "open-with-file"), ["notes.txt"]);
+    let apps = listed(cx, &fx);
+    let ix = apps
+        .iter()
+        .position(|a| a.id == FIXTURE_ID)
+        .unwrap_or_else(|| panic!("the installed fixture is offered: {apps:?}"));
+    assert!(
+        texts_in(cx, &fx, "open-with-apps").contains(&FIXTURE_NAME.to_string()),
+        "shown by name"
+    );
+    assert!(
+        fx.launches.lock().unwrap().is_empty(),
+        "nothing launched yet"
+    );
+    // Rows span the list, one under another.
+    let (list, rows) = with_window(cx, &fx, |w, _| {
+        let list = w.find("open-with-apps").bounds();
+        let rows: Vec<_> = (0..apps.len())
+            .map(|i| w.find(("open-with-app", i)).bounds())
+            .collect();
+        (list, rows)
+    });
+    for pair in rows.windows(2) {
+        assert!(pair[1].top() >= pair[0].bottom(), "{pair:?}");
+    }
+    for row in &rows {
+        assert_eq!(
+            (row.left(), row.right()),
+            (list.left(), list.right()),
+            "{row:?} in {list:?}"
+        );
+    }
+
+    with_window(cx, &fx, |w, cx| w.click(("open-with-app", ix), cx));
+    settle(cx, &fx);
+    assert_eq!(
+        *fx.launches.lock().unwrap(),
+        [(s(&fx.root.join("notes.txt")), FIXTURE_ID.to_string())]
+    );
+    assert!(!chooser_open(cx, &fx), "a successful launch closes it");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "unchanged"
+    );
+}
+
+/// "keyboard chooses the alternate app": Cancel has the keyboard first,
+/// Shift+Tab walks back into the applications and Enter launches the one
+/// lit. Cancel and Escape launch nothing.
+#[gpui_kit::test]
+fn the_keyboard_chooses_an_application_and_cancel_launches_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click("open-with-cancel", cx));
+    settle(cx, &fx);
+    assert!(!chooser_open(cx, &fx), "Cancel closes");
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    assert!(!chooser_open(cx, &fx), "Escape closes");
+    assert!(fx.launches.lock().unwrap().is_empty(), "nothing launched");
+
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    let apps = listed(cx, &fx);
+    let ix = apps.iter().position(|a| a.id == FIXTURE_ID).unwrap();
+    // From Cancel, Shift+Tab reaches the last application first.
+    for _ in 0..apps.len() - ix {
+        press(cx, &fx, "shift-tab");
+    }
+    press(cx, &fx, "enter");
+    assert_eq!(
+        *fx.launches.lock().unwrap(),
+        [(s(&fx.root.join("notes.txt")), FIXTURE_ID.to_string())]
+    );
+    assert!(!chooser_open(cx, &fx));
+}
+
+/// "open_file_with_application failure is useful and does not report
+/// success": the error shows in the chooser, which stays open until Escape.
+#[gpui_kit::test]
+fn a_failed_launch_shows_its_error_and_keeps_the_chooser(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Err("Application test permission denied".into()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    let ix = listed(cx, &fx)
+        .iter()
+        .position(|a| a.id == FIXTURE_ID)
+        .unwrap();
+    with_window(cx, &fx, |w, cx| w.click(("open-with-app", ix), cx));
+    settle(cx, &fx);
+    assert!(chooser_open(cx, &fx));
+    assert_eq!(
+        texts_in(cx, &fx, "open-with-error"),
+        ["Application test permission denied"]
+    );
+    keys(cx, &fx, "escape");
+    assert!(!chooser_open(cx, &fx));
+}
+
+/// Native spec "a deleted selected file returns an error and launches no
+/// application": the platform refuses a file that is gone.
+#[gpui_kit::test]
+fn a_deleted_file_reports_not_found_and_offers_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    let id = format!("entry-{}", s(&fx.root.join("notes.txt")));
+    with_window(cx, &fx, |w, cx| w.right_click(id, cx));
+    settle(cx, &fx);
+    fs::remove_file(fx.root.join("notes.txt")).unwrap();
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(1usize, cx));
+    settle(cx, &fx);
+    let error = texts_in(cx, &fx, "open-with-error").join(" ");
+    assert!(error.contains("not found"), "{error:?}");
+    assert!(listed(cx, &fx).is_empty());
+    assert!(fx.launches.lock().unwrap().is_empty());
+}
+
+/// L:822: a catalogue that answers after the chooser was cancelled never
+/// reopens it, and a launch is never dispatched from it.
+#[gpui_kit::test]
+fn a_catalogue_answering_after_cancel_reopens_nothing(cx: &mut TestAppContext) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Vec<Application>>();
+    let rx = Arc::new(Mutex::new(Some(rx)));
+    let fx = fixture(cx, Ok(()), move |state| {
+        state.open_with.list = Arc::new(move |_| {
+            let rx = rx.lock().unwrap().take().expect("asked once");
+            Box::pin(async move { rx.await.map_err(|e| e.to_string()) })
+        });
+    });
+    let id = format!("entry-{}", s(&fx.root.join("notes.txt")));
+    with_window(cx, &fx, |w, cx| w.right_click(id, cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(1usize, cx));
+    pump(cx, &fx);
+    assert!(chooser_open(cx, &fx));
+    assert_eq!(
+        texts_in(cx, &fx, "open-with-status"),
+        ["Finding installed applications\u{2026}"]
+    );
+    cx.simulate_keystrokes(fx.handle, "escape");
+    pump(cx, &fx);
+    assert!(!chooser_open(cx, &fx), "cancellable while loading");
+
+    tx.send(vec![Application {
+        id: FIXTURE_ID.into(),
+        name: FIXTURE_NAME.into(),
+    }])
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!chooser_open(cx, &fx), "the late catalogue reopens nothing");
+    assert!(texts_in(cx, &fx, "open-with").is_empty());
+    assert!(fx.launches.lock().unwrap().is_empty());
+}
+
+/// "accepted launch retains input ownership through Escape and a second
+/// activation": while the launch runs, Escape, the palette shortcut and a
+/// second click change nothing; one launch is dispatched, and the chooser
+/// closes when it succeeds.
+#[gpui_kit::test]
+fn a_running_launch_keeps_the_chooser_and_its_input(cx: &mut TestAppContext) {
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    let rx = Arc::new(Mutex::new(Some(rx)));
+    let launches: Launches = Arc::default();
+    let log = launches.clone();
+    let fx = fixture(cx, Ok(()), move |state| {
+        state.open_with.launch = Arc::new(move |path, id| {
+            log.lock().unwrap().push((path, id));
+            let rx = rx.lock().unwrap().take();
+            Box::pin(async move {
+                match rx {
+                    Some(rx) => rx.await.map_err(|e| e.to_string()),
+                    None => Ok(()),
+                }
+            })
+        });
+    });
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    let ix = listed(cx, &fx)
+        .iter()
+        .position(|a| a.id == FIXTURE_ID)
+        .unwrap();
+    with_window(cx, &fx, |w, cx| w.click(("open-with-app", ix), cx));
+    pump(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "open-with-launching"),
+        ["Opening file\u{2026}"]
+    );
+    cx.simulate_keystrokes(fx.handle, "escape");
+    cx.simulate_keystrokes(fx.handle, "ctrl-shift-p");
+    pump(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click(("open-with-app", ix), cx));
+    pump(cx, &fx);
+    assert!(chooser_open(cx, &fx), "Escape does not cancel a launch");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "no palette over the chooser"
+    );
+    assert_eq!(launches.lock().unwrap().len(), 1, "one launch");
+
+    tx.send(()).unwrap();
+    settle(cx, &fx);
+    assert!(!chooser_open(cx, &fx), "closes once the launch succeeds");
+    assert_eq!(launches.lock().unwrap().len(), 1);
+}
+
+/// "folders and multiple selection show an explained disabled action": a
+/// click on it opens nothing.
+#[gpui_kit::test]
+fn a_folder_cannot_be_opened_with_an_application(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    let id = format!("entry-{}", s(&fx.root.join("docs")));
+    with_window(cx, &fx, |w, cx| w.right_click(id, cx));
+    settle(cx, &fx);
+    // A folder's menu starts with Open with… (there is no Open).
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert!(!chooser_open(cx, &fx));
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
+        "the disabled item leaves the menu open"
+    );
+}

@@ -15,6 +15,7 @@ pub mod keybindings;
 pub mod markdown;
 pub mod menus;
 pub mod mutations;
+pub mod open_with;
 pub mod pane;
 pub mod picker;
 pub mod preview;
@@ -50,6 +51,7 @@ pub fn init(store: AppState, cx: &mut App) {
     cx.set_global(store);
     theme::apply(dark, zoom, cx);
     actions::bind(cx);
+    open_with::bind(cx);
     watch_settings(cx);
     drain_runtime_changes(cx);
     recovery::start(cx);

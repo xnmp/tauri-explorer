@@ -37,6 +37,11 @@ pub struct ToggleBookmark(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct ToggleColumn(pub OptionalColumn);
 
+/// Opens the Open with… chooser for one file (wire path).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct OpenWith(pub String);
+
 /// What a file-menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
@@ -44,6 +49,7 @@ pub enum MenuCommand {
     CopyPath,
     ToggleBookmark(String),
     ToggleColumn(OptionalColumn),
+    OpenWith(String),
     /// A disabled item whose feature is not ported; never runs.
     Unported,
 }
@@ -55,6 +61,7 @@ impl MenuCommand {
             MenuCommand::CopyPath => Box::new(CopyPath),
             MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
             MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
+            MenuCommand::OpenWith(p) => Box::new(OpenWith(p.clone())),
             MenuCommand::Unported => Box::new(NoAction),
         }
     }
@@ -161,7 +168,16 @@ pub fn file_menu_entries(
     if file.is_some() {
         out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
     }
-    out.push(Item(unported("Open with\u{2026}", "menu-open-with")));
+    // `openWithUnavailableReason`: one regular file, on Linux.
+    let open_with = MenuCommand::OpenWith(file.unwrap_or_default().to_string());
+    out.push(Item(
+        MenuItem::new("Open with\u{2026}", open_with)
+            .icon("menu-open-with")
+            .unavailable(crate::domain::open_with::unavailable_reason(
+                selected,
+                cfg!(target_os = "linux"),
+            )),
+    ));
     if let Some(path) = file {
         if is_image(path) {
             out.push(Item(unported("Set as Desktop Background", "menu-wallpaper")));
@@ -435,6 +451,12 @@ impl Render for FileMenu {
                             // `.menu-item.selected`: a checked View choice
                             // rests on the pressed fill.
                             .when(selected || (checked && !columns), |d| d.bg(lit))
+                            .when_some(item.reason.clone(), |d, reason| {
+                                d.tooltip(move |w, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(reason.clone())
+                                        .build(w, cx)
+                                })
+                            })
                             .when(!item.disabled, |d| {
                                 d.cursor_pointer()
                                     .hover(move |s| s.bg(hover))
@@ -592,7 +614,16 @@ mod tests {
         assert!(!item(&entries, "Rename").danger);
         assert_eq!(item(&entries, "Cut").hint.as_deref(), Some("Ctrl+X"));
         assert_eq!(item(&entries, "Copy Path").hint, None);
-        for unported in ["Open with\u{2026}", "Hide", "Compress to ZIP", "Create Symlink"] {
+        assert_eq!(
+            item(&entries, "Open with\u{2026}").command,
+            MenuCommand::OpenWith("/a/x.txt".into())
+        );
+        assert_eq!(
+            item(&entries, "Open with\u{2026}").disabled,
+            !cfg!(target_os = "linux"),
+            "offered for one regular file"
+        );
+        for unported in ["Hide", "Compress to ZIP", "Create Symlink"] {
             let it = item(&entries, unported);
             assert!(it.disabled, "{unported} is disabled");
             assert_eq!(it.command, MenuCommand::Unported);
@@ -639,6 +670,20 @@ mod tests {
             ],
             "no Open, Copy Path, bookmark or symlink for a multiple selection"
         );
+        // `e2e/open-with.spec.ts`: folders and multiple selection show an
+        // explained disabled action.
+        let folder = file_menu_entries(&model(&[("/a/d", true)]), |_| None);
+        for entries in [&many, &folder] {
+            let open_with = item(entries, "Open with\u{2026}");
+            assert!(open_with.disabled);
+            assert!(open_with.reason.is_some(), "{:?}", open_with.reason);
+        }
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                item(&many, "Open with\u{2026}").reason.as_deref(),
+                Some("Select one regular file to choose an application")
+            );
+        }
     }
 
     #[test]

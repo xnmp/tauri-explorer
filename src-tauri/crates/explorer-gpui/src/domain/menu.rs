@@ -25,6 +25,8 @@ pub struct MenuItem<C> {
     pub disabled: bool,
     /// The leading 16px stroke glyph's name (`ui::icons::glyph_svg`).
     pub icon: Option<&'static str>,
+    /// Why a disabled item is unavailable (the item's `title`).
+    pub reason: Option<String>,
 }
 
 impl<C> MenuItem<C> {
@@ -37,7 +39,15 @@ impl<C> MenuItem<C> {
             checked: None,
             disabled: false,
             icon: None,
+            reason: None,
         }
+    }
+
+    /// Disables the item, saying why when `reason` is `Some`.
+    pub fn unavailable(mut self, reason: Option<&str>) -> Self {
+        self.disabled = reason.is_some();
+        self.reason = reason.map(str::to_string);
+        self
     }
 
     pub fn icon(mut self, icon: &'static str) -> Self {

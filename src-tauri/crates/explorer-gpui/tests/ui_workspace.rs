@@ -838,8 +838,9 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
             && menu.left() < row.right(),
         "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
     );
-    // The first item is lit: Down skips the separator after Open, so three
-    // steps reach Copy Path.
+    // The first item is lit: Down passes Open with… and skips the
+    // separator, so four steps reach Copy Path.
+    keys(cx, &fx, "down");
     keys(cx, &fx, "down");
     keys(cx, &fx, "down");
     keys(cx, &fx, "down");

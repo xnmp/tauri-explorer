@@ -82,6 +82,7 @@ pub enum Overlay {
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
     Recovery(Entity<crate::ui::recovery::RecoveryView>),
+    OpenWith(Entity<crate::ui::open_with::OpenWithView>),
 }
 
 impl Overlay {
@@ -92,6 +93,7 @@ impl Overlay {
             Overlay::Cheatsheet(v) => v.clone().into(),
             Overlay::ContentSearch(v) => v.clone().into(),
             Overlay::Recovery(v) => v.clone().into(),
+            Overlay::OpenWith(v) => v.clone().into(),
         }
     }
 }
@@ -768,6 +770,11 @@ impl WorkspaceView {
             Overlay::Recovery(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
                 on_event(this, ev, w, cx)
             }),
+            Overlay::OpenWith(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
         };
         self.picker = None;
         self.overlay = Some((overlay, sub));
@@ -809,6 +816,19 @@ impl WorkspaceView {
         self.picker = None;
         self.overlay = Some((Overlay::ContentSearch(view), close));
         self.content_search_open = Some(open);
+        cx.notify();
+    }
+
+    /// Open with… for one file (`OpenWithDialog.svelte`, #822).
+    fn open_with(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| crate::ui::open_with::OpenWithView::new(path, window, cx));
+        let close = cx.subscribe_in(&view, window, |this, _, _: &DialogEvent, window, cx| {
+            this.overlay = None;
+            this.focus_active(window, cx);
+            cx.notify();
+        });
+        self.picker = None;
+        self.overlay = Some((Overlay::OpenWith(view), close));
         cx.notify();
     }
 
@@ -1691,6 +1711,9 @@ impl Render for WorkspaceView {
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
             )
+            .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
+                this.open_with(a.0.clone(), w, cx)
+            }))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
                 this.navigate_active(&a.0, cx);
                 this.focus_active(w, cx);

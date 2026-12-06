@@ -522,3 +522,30 @@ fn resolution_shows_the_image_header_size(cx: &mut TestAppContext) {
     keys(cx, &fx, "f5");
     await_resolution(cx, &fx, "a-pic.png", "9 \u{d7} 2 px");
 }
+
+/// `EntryNameLabel.svelte` `.name-details`: names are 13px on the body's
+/// 1.5 line height (a 19.5px line), not GPUI's 14px-ish default at 1.618;
+/// and glyphs are greyscale-antialiased (`-webkit-font-smoothing:
+/// antialiased`).
+#[gpui_kit::test]
+fn details_names_are_13px_on_a_1_5_line_with_greyscale_glyphs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let row = find(cx, &fx, entry(&fx, "notes.txt")).unwrap();
+    let name = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == "notes.txt" && row.contains(&t.bounds().center()))
+            .map(|t| t.bounds())
+    })
+    .expect("name drawn");
+    assert!(
+        (f32::from(name.size.height) - 19.5).abs() <= 0.25,
+        "13px x 1.5: {name:?}"
+    );
+    assert!(
+        (name.center().y - row.center().y).abs() <= px(1.),
+        "centred in its row: {name:?} / {row:?}"
+    );
+    let mode = cx.update(|cx| cx.text_rendering_mode());
+    assert_eq!(mode, gpui_kit::TextRenderingMode::Grayscale);
+}

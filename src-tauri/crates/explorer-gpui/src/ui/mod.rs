@@ -36,6 +36,9 @@ use crate::ui::workspace::WorkspaceView;
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
     theme::load_fonts(cx);
+    // `-webkit-font-smoothing: antialiased`: greyscale glyphs everywhere,
+    // not the platform's subpixel (ClearType-style) default.
+    cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
     // `system` resolves against a window once one opens.
     let dark = crate::domain::theme::theme_is_dark(&store.settings.theme, false);
     let zoom = store.settings.zoom_level;

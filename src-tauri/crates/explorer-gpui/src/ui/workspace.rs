@@ -1646,6 +1646,9 @@ impl Render for WorkspaceView {
             .bg(tk.c(|t| t.background))
             .text_color(tk.c(|t| t.text_primary))
             .font_family(theme::UI_FONT)
+            // `body`: 1.5 line height (GPUI's default is 1.618, which made
+            // every unstyled line 1.6px taller than the WebView's).
+            .line_height(relative(1.5))
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(cx.listener(|this, a: &ShowToast, _, cx| {

@@ -1905,7 +1905,7 @@ impl PaneView {
                     .whitespace_nowrap()
                     .text_color(name_color(texts, tk))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(texts.name.clone()),
+                    .child(texts.name.clone().test_text(texts.name.clone())),
             )
             .children(git_chip(texts, tk))
             .children(trailing);
@@ -2206,11 +2206,13 @@ impl PaneView {
                     })
                     .children(guides)
                     .child(
+                        // `.name-details`: 13px regular (`EntryNameLabel.svelte`),
+                        // not the 14px body size.
                         div()
                             .w(tk.px(widths[0]))
                             .flex_none()
                             .overflow_hidden()
-                            .text_size(tk.px(14.))
+                            .text_size(tk.px(13.))
                             .child(name),
                     );
                 let resolution = shows_resolution

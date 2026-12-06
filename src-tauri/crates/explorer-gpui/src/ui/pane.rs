@@ -24,6 +24,7 @@ use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
 use crate::domain::image_resolution;
+use crate::domain::meta_sort::MetaField;
 use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
@@ -123,10 +124,20 @@ impl Column {
             Column::Name => Some(SortField::Name),
             Column::Date => Some(SortField::Modified),
             Column::Size => Some(SortField::Size),
-            // The Type header is not a sort button in the WebView shell;
-            // Length and Resolution sort only with their media metadata.
-            // Date opened sorts with the open history, not ported yet.
+            // The Type header is not a sort button in the WebView shell,
+            // nor is Resolution; Length and Date opened sort through
+            // [`Column::meta_sort`].
             Column::Type | Column::Length | Column::Resolution | Column::Opened => None,
+        }
+    }
+
+    /// Length and Date opened sort by values read after listing
+    /// (`domain::meta_sort`).
+    pub fn meta_sort(self) -> Option<MetaField> {
+        match self {
+            Column::Length => Some(MetaField::Length),
+            Column::Opened => Some(MetaField::Opened),
+            _ => None,
         }
     }
 
@@ -693,6 +704,7 @@ impl PaneView {
             SortByModified => self.state.click_sort(SortField::Modified),
             SortBySize => self.state.click_sort(SortField::Size),
             SortByType => self.state.click_sort(SortField::Type),
+            SortByLength => self.state.click_meta_sort(MetaField::Length),
             GoHome => {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
@@ -1893,6 +1905,54 @@ impl PaneView {
         }
     }
 
+    /// Orders a folder sorted by Length or Date opened with the values known
+    /// now, asking for every row's (not only the drawn ones': the order
+    /// needs them all). Each answer that lands redraws, and so reorders.
+    fn refresh_meta_order(&mut self, cx: &mut Context<Self>) {
+        let Some((field, _)) = self.state.meta_sort() else {
+            return;
+        };
+        let Some(listing) = self.state.listing() else {
+            return;
+        };
+        let arena = listing.arena();
+        // (name, content-versioned key) of each listed file.
+        let rows: Vec<(String, image_resolution::Key)> = listing
+            .visible_order()
+            .iter()
+            .filter_map(|&i| arena.row(i))
+            .filter(|row| !row.is_dir())
+            .map(|row| {
+                let key = image_resolution::Key {
+                    path: row.path_wire(),
+                    version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
+                };
+                (wire::display(&row.name_wire()), key)
+            })
+            .collect();
+        let viewer = cx.entity_id();
+        let mut values = std::collections::HashMap::new();
+        for (name, key) in rows {
+            let value = match field {
+                MetaField::Length if crate::domain::media_length::eligible(&name) => {
+                    match crate::ui::resolutions::media_length(&key, viewer, cx) {
+                        image_resolution::Lookup::Ready(seconds) => seconds,
+                        image_resolution::Lookup::Pending => None,
+                    }
+                }
+                MetaField::Length => None,
+                MetaField::Opened => {
+                    crate::ui::opened::last_opened(&key.path, viewer, cx).map(|ms| ms as f64)
+                }
+            };
+            if let Some(value) = value {
+                values.insert(key.path, value);
+            }
+        }
+        self.state
+            .set_meta_values(|row| values.get(&row.path_wire()).copied());
+    }
+
     /// The Length cell's text: a video's playback length once probed
     /// (`formatMediaDuration`), else empty.
     fn length_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> String {
@@ -2429,6 +2489,7 @@ impl PaneView {
 
     fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let sort = self.state.sort();
+        let meta = self.state.meta_sort();
         // `.column-headers`: 6px/16px padding on the solid background over a
         // divider; each header is 11px semibold uppercase tertiary text.
         let header = self.marquee.header.clone();
@@ -2464,7 +2525,10 @@ impl PaneView {
                 }),
             )
             .children(self.shown_columns(cx).into_iter().map(|(i, col)| {
-                let active = col.sort_field() == Some(sort.field);
+                let (active, direction) = match meta {
+                    Some((field, direction)) => (col.meta_sort() == Some(field), direction),
+                    None => (col.sort_field() == Some(sort.field), sort.direction),
+                };
                 let primary = tk.c(|t| t.text_primary);
                 let hover = tk.c(|t| t.hover.over(t.background));
                 let label = col.label().to_uppercase();
@@ -2497,7 +2561,7 @@ impl PaneView {
                     .when(active, |d| {
                         d.child(
                             div().opacity(0.7).child(
-                                Icon::new(if sort.direction == SortDirection::Asc {
+                                Icon::new(if direction == SortDirection::Asc {
                                     IconName::ArrowUp
                                 } else {
                                     IconName::ArrowDown
@@ -2511,6 +2575,14 @@ impl PaneView {
                             .hover(move |s| s.bg(hover).text_color(primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.state.click_sort(field);
+                                cx.notify();
+                            }))
+                    })
+                    .when_some(col.meta_sort(), |d, field| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(primary))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.state.click_meta_sort(field);
                                 cx.notify();
                             }))
                     });
@@ -3015,6 +3087,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
 
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_meta_order(cx);
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
         let tk = Tokens::get(cx);

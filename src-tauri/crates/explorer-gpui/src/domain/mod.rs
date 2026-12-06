@@ -22,6 +22,7 @@ pub mod keybindings;
 pub mod list_flow;
 pub mod marquee;
 pub mod media_length;
+pub mod meta_sort;
 pub mod menu;
 pub mod miller;
 pub mod naming;

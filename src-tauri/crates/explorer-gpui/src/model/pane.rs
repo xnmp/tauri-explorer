@@ -11,6 +11,7 @@ use explorer_core::{
     DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
 };
 
+use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
 use crate::domain::navigation::ViewMode;
@@ -99,6 +100,12 @@ pub struct PaneState {
     next_ticket: u64,
     error: Option<LoadError>,
     sort_by_dir: HashMap<String, SortSpec>,
+    /// Folders sorted by Length or Date opened (`domain::meta_sort`):
+    /// these win over `sort_by_dir` for their folder.
+    meta_sort_by_dir: HashMap<String, (MetaField, SortDirection)>,
+    /// The listing's indices in that order, once the pane supplied the
+    /// values ([`Self::set_meta_values`]); `None` shows the listing's own.
+    meta_order: Option<Vec<u32>>,
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
@@ -133,6 +140,8 @@ impl PaneState {
             next_ticket: 1,
             error: None,
             sort_by_dir: HashMap::new(),
+            meta_sort_by_dir: HashMap::new(),
+            meta_order: None,
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
@@ -156,6 +165,7 @@ impl PaneState {
         pane.show_hidden = source.show_hidden;
         pane.view = source.view;
         pane.sort_by_dir = source.sort_by_dir.clone();
+        pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
         pane.miller = source.miller;
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
@@ -308,12 +318,34 @@ impl PaneState {
         self.rebuild_positions();
     }
 
+    /// The listing's shown indices in display order.
+    fn order(&self) -> &[u32] {
+        match (&self.meta_order, &self.listing) {
+            (Some(order), _) => order,
+            (None, Some(listing)) => listing.visible_order(),
+            (None, None) => &[],
+        }
+    }
+
     fn rebuild_positions(&mut self) {
         self.positions.clear();
+        // A changed listing outdates the metadata order until the pane
+        // supplies the values again (before it next draws).
+        if let (Some(order), Some(listing)) = (&self.meta_order, &self.listing) {
+            let shown: std::collections::HashSet<u32> =
+                listing.visible_order().iter().copied().collect();
+            if order.len() != shown.len() || !order.iter().all(|i| shown.contains(i)) {
+                self.meta_order = None;
+            }
+        }
         if let Some(listing) = &self.listing {
             let arena = listing.arena();
-            self.positions.reserve(listing.visible_order().len());
-            for (pos, &idx) in listing.visible_order().iter().enumerate() {
+            let order = match &self.meta_order {
+                Some(order) => order.as_slice(),
+                None => listing.visible_order(),
+            };
+            self.positions.reserve(order.len());
+            for (pos, &idx) in order.iter().enumerate() {
                 self.positions.insert(
                     arena.row_unchecked(idx).name_wire().into_owned(),
                     pos as u32,
@@ -324,18 +356,31 @@ impl PaneState {
 
     // ── View options ──────────────────────────────────────────────────────
 
+    /// The listing's sort: by name while a metadata sort orders the folder
+    /// (its ties go by name, and peeked folders list by name).
     pub fn sort(&self) -> SortSpec {
+        if self.meta_sort().is_some() {
+            return SortSpec::default();
+        }
         self.sort_by_dir
             .get(self.path())
             .copied()
             .unwrap_or_default()
     }
 
+    /// The folder's Length or Date opened sort, if it has one.
+    pub fn meta_sort(&self) -> Option<(MetaField, SortDirection)> {
+        self.meta_sort_by_dir.get(self.path()).copied()
+    }
+
     /// Header click: same column toggles direction, another column sorts
     /// ascending. Persisted per directory.
     pub fn click_sort(&mut self, field: SortField) {
         let current = self.sort();
-        let direction = if current.field == field && current.direction == SortDirection::Asc {
+        let direction = if self.meta_sort().is_none()
+            && current.field == field
+            && current.direction == SortDirection::Asc
+        {
             SortDirection::Desc
         } else {
             SortDirection::Asc
@@ -344,8 +389,61 @@ impl PaneState {
     }
 
     pub fn set_sort(&mut self, spec: SortSpec) {
+        let path = self.path().to_string();
+        self.meta_sort_by_dir.remove(&path);
+        self.meta_order = None;
         self.sort_by_dir.insert(self.path().to_string(), spec);
         self.reproject();
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// [`Self::click_sort`] for Length or Date opened. The order follows
+    /// once the pane supplies the values ([`Self::set_meta_values`]).
+    pub fn click_meta_sort(&mut self, field: MetaField) {
+        let direction = match self.meta_sort() {
+            Some((current, SortDirection::Asc)) if current == field => SortDirection::Desc,
+            _ => SortDirection::Asc,
+        };
+        self.meta_sort_by_dir
+            .insert(self.path().to_string(), (field, direction));
+        self.meta_order = None;
+        self.reproject();
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// Orders the folder by its metadata sort with `value` per row (seconds
+    /// or epoch ms; `None` while unknown). True when the order changed.
+    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<f64>) -> bool {
+        let Some((field, direction)) = self.meta_sort() else {
+            return false;
+        };
+        let Some(listing) = &self.listing else {
+            return false;
+        };
+        let arena = listing.arena();
+        let rows: Vec<MetaRow> = listing
+            .visible_order()
+            .iter()
+            .filter_map(|&index| {
+                let row = arena.row(index)?;
+                Some(MetaRow {
+                    index,
+                    is_dir: row.is_dir(),
+                    name: crate::domain::wire::display(&row.name_wire()).to_lowercase(),
+                    value: value(&row),
+                })
+            })
+            .collect();
+        let order = meta_order(rows, field, direction);
+        if self.meta_order.as_ref() == Some(&order) {
+            return false;
+        }
+        self.meta_order = Some(order);
+        self.rebuild_positions();
+        self.rebuild_tree();
+        true
     }
 
     pub fn show_hidden(&self) -> bool {
@@ -387,6 +485,7 @@ impl PaneState {
         let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.filter.clone());
         if let Some(listing) = &mut self.listing {
             if listing.update_view(sort, hidden, filter) {
+                self.meta_order = None;
                 self.rebuild_positions();
                 self.rebuild_tree();
             }
@@ -417,8 +516,9 @@ impl PaneState {
         let active = self.capability != PeekCapability::None
             && (!self.peek.expanded.is_empty() || !self.filter.trim().is_empty());
         self.tree = match (&self.listing, active) {
-            (Some(listing), true) if listing.path_wire() == self.path() => Some(peek::build_tree(
+            (Some(listing), true) if listing.path_wire() == self.path() => Some(peek::build_tree_in(
                 listing,
+                self.meta_order.as_deref(),
                 &self.peek,
                 self.capability,
                 self.sort(),
@@ -626,7 +726,7 @@ impl PaneState {
         if let Some(tree) = &self.tree {
             return tree.len();
         }
-        self.listing.as_ref().map_or(0, |l| l.visible_order().len())
+        self.listing.as_ref().map_or(0, |_| self.order().len())
     }
 
     pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
@@ -634,7 +734,7 @@ impl PaneState {
             return tree.row(pos);
         }
         let listing = self.listing.as_ref()?;
-        let idx = *listing.visible_order().get(pos)?;
+        let idx = *self.order().get(pos)?;
         listing.arena().row(idx)
     }
 
@@ -662,8 +762,7 @@ impl PaneState {
         let Some(listing) = &self.listing else {
             return Vec::new();
         };
-        listing
-            .visible_order()
+        self.order()
             .iter()
             .filter_map(|&idx| listing.arena().row(idx))
             .map(|row| crate::domain::quick_open::PaneEntry {

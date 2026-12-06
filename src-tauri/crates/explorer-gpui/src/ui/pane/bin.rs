@@ -147,7 +147,7 @@ impl PaneView {
             SortBySize => self.bin.click_sort(Column::Size),
             // Nothing can be created in, pasted into or renamed in the trash.
             Rename | NewFolder | NewFile | Copy | Cut | Paste | CopyToOtherPane
-            | MoveToOtherPane | GoUp | SortByType => {}
+            | MoveToOtherPane | GoUp | SortByType | SortByLength => {}
             _ => return false,
         }
         cx.notify();

@@ -387,6 +387,22 @@ pub fn build_tree(
     filter: &str,
     now: Instant,
 ) -> Tree {
+    build_tree_in(root, None, session, capability, sort, show_hidden, filter, now)
+}
+
+/// [`build_tree`] with the root's rows in `root_order` (a metadata sort's
+/// order of the listing's indices) when not filtering.
+#[allow(clippy::too_many_arguments)]
+pub fn build_tree_in(
+    root: &PaneModel,
+    root_order: Option<&[u32]>,
+    session: &PeekSession,
+    capability: PeekCapability,
+    sort: SortSpec,
+    show_hidden: bool,
+    filter: &str,
+    now: Instant,
+) -> Tree {
     let root_path = root.path_wire().to_string();
     let filtered = !filter.trim().is_empty();
     let keeps = match (filtered, session.filter_listings(&root_path)) {
@@ -414,7 +430,7 @@ pub fn build_tree(
     let root_order = if filtered {
         project(root.arena(), sort, show_hidden, filter, &keeps)
     } else {
-        root.visible_order().to_vec()
+        root_order.unwrap_or(root.visible_order()).to_vec()
     };
     let mut arenas = vec![Arc::clone(root.arena())];
     let root_children = children(root.arena(), 0, &root_order);

@@ -97,7 +97,7 @@ struct Fixture {
     _dir: TempDir,
     root: PathBuf,
     handle: AnyWindowHandle,
-    _ws: Entity<WorkspaceView>,
+    ws: Entity<WorkspaceView>,
     launched: Launches,
     history: Arc<Mutex<String>>,
 }
@@ -173,7 +173,7 @@ fn fixture_prepared(
         _dir: dir,
         root,
         handle,
-        _ws: ws,
+        ws,
         launched,
         history,
     };
@@ -327,4 +327,155 @@ fn the_os_recent_files_record_fills_date_opened_unless_turned_off(cx: &mut TestA
 
     open(cx, &fx, "report");
     await_cell(cx, &fx, "opened", "report.pdf", "now");
+}
+
+/// The listed names in display order.
+fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+/// Waits (lengths are probed on the platform runtime) for `want`.
+fn await_names(cx: &mut TestAppContext, fx: &Fixture, want: &[&str]) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        settle(cx, fx);
+        let shown = names(cx, fx);
+        if shown == want {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{shown:?}, wanted {want:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let id = SharedString::from(id.to_string());
+    cx.update_window(fx.handle, |_, w, cx| {
+        use gpui_kit::test::TestWindowExt as _;
+        w.click(id, cx)
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// `details-sort-by-length.spec.ts` "clicking Length orders rows by
+/// duration; clicking again reverses": folders first, then 12:34 and
+/// 1:02:05, then unknown lengths by name; descending reverses the files.
+#[gpui_kit::test]
+fn clicking_length_orders_rows_by_duration_and_again_reverses(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    click(cx, &fx, "col-Length");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "clip.mp4",
+            "tutorial.mp4",
+            "notes.txt",
+            "report.pdf",
+            "song.mp3",
+        ],
+    );
+    click(cx, &fx, "col-Length");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "song.mp3",
+            "report.pdf",
+            "notes.txt",
+            "tutorial.mp4",
+            "clip.mp4",
+        ],
+    );
+    click(cx, &fx, "col-Name");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "clip.mp4",
+            "notes.txt",
+            "report.pdf",
+            "song.mp3",
+            "tutorial.mp4",
+        ],
+    );
+}
+
+/// "sorting by Length loads lengths that no rendered row requested": with
+/// the Length column hidden, the palette's Sort by Length still orders by
+/// playback length.
+#[gpui_kit::test]
+fn sort_by_length_works_with_the_column_hidden(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |s| s.column_visibility.length = false);
+    // Shorter than the clip: only a probe can put it first.
+    fs::write(fx.root.join("a-long.mp4"), mp4(9_000_000)).unwrap();
+    fs::write(fx.root.join("z-short.mp4"), mp4(1_000)).unwrap();
+    keys(cx, &fx, "f5");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::SortByLength),
+    );
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "z-short.mp4",
+            "clip.mp4",
+            "tutorial.mp4",
+            "a-long.mp4",
+            "notes.txt",
+            "report.pdf",
+            "song.mp3",
+        ],
+    );
+}
+
+/// `details-opened-column.spec.ts` "sorting puts them first": opened files
+/// first (oldest first, then newest first when reversed), never-opened
+/// files last both ways, folders first.
+#[gpui_kit::test]
+fn sorting_by_date_opened_keeps_never_opened_files_last(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |s| s.os_recent_sources = false);
+    open(cx, &fx, "notes");
+    std::thread::sleep(Duration::from_millis(5));
+    open(cx, &fx, "report");
+    click(cx, &fx, "col-Date opened");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "notes.txt",
+            "report.pdf",
+            "clip.mp4",
+            "song.mp3",
+            "tutorial.mp4",
+        ],
+    );
+    click(cx, &fx, "col-Date opened");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "report.pdf",
+            "notes.txt",
+            "tutorial.mp4",
+            "song.mp3",
+            "clip.mp4",
+        ],
+    );
 }

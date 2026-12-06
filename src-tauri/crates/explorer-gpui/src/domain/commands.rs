@@ -40,6 +40,7 @@ pub enum CommandId {
     SortByModified,
     SortBySize,
     SortByType,
+    SortByLength,
     ToggleHidden,
     ToggleSidebar,
     ToggleAddressBar,
@@ -355,6 +356,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         SortByType,
         "view.sortByType",
         "Sort by Type",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SortByLength,
+        "view.sortByLength",
+        "Sort by Length",
         View,
         None,
         []

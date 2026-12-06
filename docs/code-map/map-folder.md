@@ -823,7 +823,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `progress.rs` — byte-level progress + cooperative cancellation for streaming file ops.
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
 - `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
-- `translucency.rs` — the window material for the Translucency setting (#1757): macOS vibrancy, Windows acrylic (22H2+) or Mica by OS build, none elsewhere; legacy-key fallback for an unmigrated settings.json, the main window's effects, and the `__TRANSLUCENCY_MATERIAL__` init script every page reads; reads a JS-created window's material from its `material=` URL parameter.
+- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — typed async report relay command, full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.
 - `user_report_github.rs` — optional GitHub token for reports (#1455): keyring-backed write-only token commands and direct GitHub REST issue creation as the token's user, with definite/uncertain failure classification.
@@ -901,7 +901,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ### src-tauri/src/files/ — file operations module.
 
-- `pdf_preview.rs` — bounded regular-file PDF reads on blocking workers and native HTTP/HTTPS/mailto annotation-link dispatch (#728–#730).
+- `pdf_preview.rs` — `read_pdf_bytes` (raw `ipc::Response`) and `open_pdf_link` Tauri commands over `explorer_platform::files::pdf_preview` (#728–#730, #2046).
+- `video_info.rs` — `probe_video_codec` and `save_file_copy` Tauri commands over `explorer_platform::files::video_info` (#2046).
 
 - `src-tauri/src/files/recovery/private_storage.rs` — shared retained-handle recovery privacy policy; Unix effective-owner, permission, kind and single-link validation.
 - `src-tauri/src/files/recovery/private_storage/windows.rs` — Windows protected ACL, kind/reparse, hardlink and delete-pending evidence checks through retained handles.
@@ -1142,7 +1143,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `src/lib/components/VideoPreview.svelte` — explicit native-decoder playback controls, focused media keys, error fallback and synchronous source detachment.
 - `src/lib/domain/video-preview.ts` — pure time/seek values and keyboard ownership, including held-key and Super handling.
-- `src-tauri/src/files/video_info.rs` — bounded head/tail codec sniffing (MP4/MOV, Matroska/WebM, AVI) and `save_file_copy` for the unsupported-codec preview state: plain `fs::copy` after refusing any destination that is the source by file identity (#1588); contracts in `src-tauri/test_support/save_file_copy_test.rs`.
+- `src-tauri/crates/explorer-platform/src/files/video_info.rs` — bounded head/tail codec sniffing (MP4/MOV, Matroska/WebM, AVI) and `save_file_copy` for the unsupported-codec preview state: plain `fs::copy` after refusing any destination that is the source by file identity (#1588); contracts in `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs`. Moved from the app in #2046; `src-tauri/src/files/video_info.rs` keeps the commands.
 - `src/lib/state/video-preview-lifetime.ts` — two-phase capability adoption and cancellation; rejects late source URLs and releases once.
 - `src/lib/state/video-companion-audio.ts` — Linux-only dropped-audio-track detection and the hidden `<audio>` follower (play/pause/seek/drift/volume/mute) (#1171).
 - `src/lib/api/video-preview.ts` — acknowledged native-session acquisition, scoped preparation and release IPC.
@@ -1398,6 +1399,11 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/files/image_resolution.rs` — bounded header-only intrinsic raster dimensions (PNG/JPEG/GIF/WebP/BMP, 1 MiB read, 4 concurrent reads), no directory-listing overhead.
 - `src-tauri/crates/explorer-platform/src/open_history.rs` — opaque app-data `open-history.json` read (missing/oversized → empty) and atomic write for the Details "Date opened" column (#1525).
 
+### src-tauri/crates/explorer-platform/src/ — shell seams moved in #2046 (the app keeps their Tauri commands).
+
+- `src-tauri/crates/explorer-platform/src/translucency.rs` — window material policy (#1757): `Material` (names, `from_name`, `is_windows_backdrop`), `windows_material(build)` (Acrylic from 22523, Mica from 22000), `platform_material()` and the `translucency_enabled` setting predicate with the pre-#1757 legacy keys. The Tauri `WindowEffect` mapping stays in the app's `translucency.rs`.
+- `src-tauri/crates/explorer-platform/src/files/pdf_preview.rs` — bounded (64 MiB) regular-file PDF reads that never block on a FIFO, and `http`/`https`/`mailto` link checks before launching the default handler (#728–#730).
+
 ### src-tauri/crates/explorer-platform/src/clipboard/ — OS clipboard backends and the ordered file-clipboard worker (#2027).
 
 - `src-tauri/crates/explorer-platform/src/clipboard/mod.rs` — async clipboard API (`clipboard_publish`/`snapshot`/`claim_cut`/…, text/image reads, `paste_image`), the process-wide ordered `file-clipboard` worker (jobs queued before awaiting, so cancelled IPC cannot drop accepted writes) and one-time platform backend selection; publication notifies through a closure.
@@ -1432,6 +1438,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_branch_status_tests.rs` — temp-repo `classify_branches` tests (merge, squash, partial squash, stale, protected trunk, bounded searches) for `git_branch_status.rs` (#1081; moved from `src-tauri/test_support/`, #2042).
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
+- `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs` — `save_file_copy` black-box contracts (#1588): no alias of the source can be the destination, special files never block, every other outcome is plain `fs::copy` (moved from `src-tauri/test_support/`, #2046).
 - `src-tauri/crates/explorer-platform/test_support/image_resolution.rs` — header dimensions per raster format, replaced files re-read, and unavailable inputs yielding `None`.
 - `src-tauri/crates/explorer-platform/test_support/native_directory_contract.rs` — cross-platform real filesystem contracts for retained anchors, exclusive creation/rename, removal kinds, existence and invalid-name rejection.
 - `src-tauri/crates/explorer-platform/test_support/prepared_selection.rs` — protocol contracts with an inert fake item: ordering, refused keys consume nothing, per-item failures stay aligned, mid-selection refusal, budget accounting, alias/overlap/container claims and artifact claims.

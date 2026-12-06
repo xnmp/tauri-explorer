@@ -39,6 +39,7 @@ pub mod mutation;
 pub mod native_directory;
 pub mod object_id;
 pub mod open_with;
+pub mod pdf_preview;
 pub mod permanent_delete;
 // Selections are admitted on Linux; other Unix platforms prepare one native
 // permanent deletion through the same observation and budget.
@@ -61,6 +62,7 @@ pub mod trash_origins;
 pub mod trash_outcome;
 #[cfg(unix)]
 pub mod tree_removal;
+pub mod video_info;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]

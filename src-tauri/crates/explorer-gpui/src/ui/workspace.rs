@@ -1146,7 +1146,7 @@ impl WorkspaceView {
         let home = AppState::get(cx).home.clone();
         let hover = tk.c(|t| t.hover);
         let button = |id: &'static str,
-                      icon: IconName,
+                      icon: &'static str,
                       enabled: bool,
                       tip: String,
                       cmd: CommandId,
@@ -1173,7 +1173,10 @@ impl WorkspaceView {
                         this.run(cmd, w, cx);
                     }
                 }))
-                .child(Icon::new(icon).with_size(tk.px(16.)))
+                .child(crate::ui::icons::artwork_image(
+                    crate::ui::icons::glyph(icon, tk.t.text_primary),
+                    f32::from(tk.px(16.)),
+                ))
         };
         // Tooltips name the effective (possibly rebound) shortcut.
         let tip = |label: &str, id: CommandId, cx: &App| match actions::shortcut(cx, id) {
@@ -1283,10 +1286,11 @@ impl WorkspaceView {
                     }))
                     .child(label)
             };
+            // `.crumb.root`: a 14px home outline, or the root folder.
             let anchor_icon = if anchor.label == "~" {
-                IconName::House
+                "anchor-home"
             } else {
-                IconName::HardDrive
+                "anchor-root"
             };
             let anchor_target = anchor.path.clone();
             let last = crumbs.len().saturating_sub(1);
@@ -1330,6 +1334,7 @@ impl WorkspaceView {
                 .child(
                     div()
                         .id("crumb-anchor")
+                        .test_support()
                         .flex_none()
                         .px(tk.px(4.))
                         .py(tk.px(3.))
@@ -1341,7 +1346,10 @@ impl WorkspaceView {
                             this.navigate_active(&anchor_target, cx);
                             this.focus_active(w, cx);
                         }))
-                        .child(Icon::new(anchor_icon).with_size(tk.px(16.))),
+                        .child(crate::ui::icons::artwork_image(
+                            crate::ui::icons::glyph(anchor_icon, tk.t.text_tertiary),
+                            f32::from(tk.px(14.)),
+                        )),
                 )
                 .children(shown.into_iter().map(|slot| {
                     match slot {
@@ -1386,7 +1394,7 @@ impl WorkspaceView {
             .when(shown.back, |d| {
                 d.child(button(
                     "back",
-                    IconName::ArrowLeft,
+                    "nav-back",
                     can_back,
                     back_tip,
                     CommandId::GoBack,
@@ -1396,7 +1404,7 @@ impl WorkspaceView {
             .when(shown.forward, |d| {
                 d.child(button(
                     "forward",
-                    IconName::ArrowRight,
+                    "nav-forward",
                     can_fwd,
                     fwd_tip,
                     CommandId::GoForward,
@@ -1406,7 +1414,7 @@ impl WorkspaceView {
             .when(shown.up, |d| {
                 d.child(button(
                     "up",
-                    IconName::ArrowUp,
+                    "nav-up",
                     can_up,
                     up_tip,
                     CommandId::GoUp,
@@ -1416,7 +1424,7 @@ impl WorkspaceView {
             .when(shown.refresh, |d| {
                 d.child(button(
                     "refresh",
-                    IconName::RefreshCw,
+                    "nav-refresh",
                     true,
                     refresh_tip,
                     CommandId::Refresh,

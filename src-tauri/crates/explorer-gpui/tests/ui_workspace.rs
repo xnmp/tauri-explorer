@@ -2315,3 +2315,20 @@ fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
         assert!(text.right() <= tile.right() && text.left() >= tile.left(), "{text:?}");
     }
 }
+
+/// `NavigationBar.svelte`: a 40px bar with 28px buttons, and the root
+/// anchor drawn as the WebView's 14px folder (a home outline under `~`).
+#[gpui_kit::test]
+fn the_navigation_bar_is_40px_with_28px_buttons_and_a_14px_anchor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let nav = find_bounds(cx, &fx, "nav-bar");
+    assert_eq!(nav.size.height, px(40.), "{nav:?}");
+    for id in ["back", "forward", "up"] {
+        let b = find_bounds(cx, &fx, id);
+        assert_eq!(b.size, size(px(28.), px(28.)), "{id}");
+        assert!(near(b.center().y, nav.center().y, 1.0), "{id} centred: {b:?}");
+    }
+    let anchor = find_bounds(cx, &fx, "crumb-anchor");
+    // 14px glyph inside 3px/4px padding.
+    assert!(near(anchor.size.width, px(14. + 8.), 0.5), "{anchor:?}");
+}

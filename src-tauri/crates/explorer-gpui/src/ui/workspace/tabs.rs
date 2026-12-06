@@ -25,6 +25,7 @@ use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions::{self, Run};
+use crate::ui::app_state::AppState;
 use crate::ui::icons;
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
@@ -481,6 +482,8 @@ impl WorkspaceView {
 
     /// Each tab's label, and its pane's path.
     fn tab_labels(&self, cx: &App) -> Vec<(TabLabel, String)> {
+        // Off: every tab reads as its plain folder (#471).
+        let git_titles = AppState::get(cx).settings.tab_title_git_root;
         let (tab_paths, roots): (Vec<String>, Vec<Option<String>>) = self
             .model
             .tabs()
@@ -490,7 +493,7 @@ impl WorkspaceView {
                     let pane = p.read(cx);
                     (
                         pane.state.path().to_string(),
-                        pane.repo_root().map(str::to_string),
+                        pane.repo_root().filter(|_| git_titles).map(str::to_string),
                     )
                 }
                 None => (String::new(), None),

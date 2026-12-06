@@ -91,6 +91,9 @@ pub struct Settings {
     pub preview_font_size: f32,
     /// Git status chips and tinted names in the file list (default off).
     pub show_git_status: bool,
+    /// A tab inside a repository reads "repo › folder" with the branch
+    /// glyph (default on, #471).
+    pub tab_title_git_root: bool,
     /// Which optional Details columns show.
     pub column_visibility: ColumnVisibility,
     /// Ancestor columns for panes without their own choice (0-3, #229).
@@ -149,6 +152,7 @@ impl Default for Settings {
             preview_pane_height: 0.0,
             preview_font_size: 12.0,
             show_git_status: false,
+            tab_title_git_root: true,
             column_visibility: ColumnVisibility::default(),
             miller_layers: 0,
             miller_layers_preferred: 2,
@@ -296,6 +300,7 @@ impl Settings {
             FolderPeek => Bool(self.folder_peek),
             FolderPeekCarets => Bool(self.folder_peek_carets),
             OsRecentSources => Bool(self.os_recent_sources),
+            TabTitleGitRoot => Bool(self.tab_title_git_root),
             DefaultView => Choice(self.view_mode.clone()),
             GitStatus => Bool(self.show_git_status),
             RecentItems => Number(self.recent_items_count as i64),
@@ -334,6 +339,7 @@ impl Settings {
                     FolderPeek => &mut next.folder_peek,
                     FolderPeekCarets => &mut next.folder_peek_carets,
                     OsRecentSources => &mut next.os_recent_sources,
+                    TabTitleGitRoot => &mut next.tab_title_git_root,
                     GitStatus => &mut next.show_git_status,
                     RecycleBin => &mut next.show_recycle_bin,
                     ConfirmDelete => &mut next.confirm_delete,
@@ -393,6 +399,7 @@ pub enum SettingKey {
     FolderPeek,
     FolderPeekCarets,
     OsRecentSources,
+    TabTitleGitRoot,
     DefaultView,
     GitStatus,
     RecentItems,
@@ -502,6 +509,7 @@ impl SettingRow {
             FolderPeek => "folder-peek",
             FolderPeekCarets => "folder-peek-carets",
             OsRecentSources => "os-recent-sources",
+            TabTitleGitRoot => "tab-title-git-root",
             DefaultView => "default-view",
             GitStatus => "git-status",
             RecentItems => "recent-items",
@@ -564,6 +572,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
     row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
     row!(OsRecentSources, Behavior, "Use OS Recent Files for Date Opened", "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer", [], TOGGLE),
+    row!(TabTitleGitRoot, Behavior, "Git Repo Root in Tab Title", "When the folder is inside a git repository, show the repo's root folder name in the tab title", [], TOGGLE),
     row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
     row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
     row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),

@@ -606,3 +606,21 @@ fn a_tab_inside_a_repository_shows_the_repo_then_the_folder(cx: &mut TestAppCont
         "outside a repository, the plain folder name"
     );
 }
+
+/// `tab-title-git-root.spec.ts` "shows the plain folder name when the
+/// setting is explicitly turned off", and back on.
+#[gpui_kit::test]
+fn the_git_root_tab_title_setting_turns_it_off(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return; // a lone tab is in the native title bar there
+    }
+    let fx = fixture(cx);
+    let repo = explorer_gpui::domain::paths::basename(&s(&fx.root)).to_string();
+    navigate(cx, &fx, &fx.root.join("sub"));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.tab_title_git_root = false));
+    settle(cx, &fx);
+    assert_eq!(texts_in(cx, &fx, "tab-strip"), ["sub"], "plain folder name");
+    cx.update(|cx| AppState::update_settings(cx, |s| s.tab_title_git_root = true));
+    settle(cx, &fx);
+    assert_eq!(texts_in(cx, &fx, "tab-strip"), [repo, "sub".to_string()]);
+}

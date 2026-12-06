@@ -83,6 +83,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `KeybindingsDialog.svelte` — dedicated lazy-loaded Keyboard Shortcuts configuration surface; reuses KeybindingsSettings and shared modal ownership, with viewport/zoom bounded card sizing (#758).
 - `ThumbnailImage.svelte` — lazy image/video thumbnail tile: hydrates from the cache, watches `state/thumbnail-loads.ts` while on screen. `decoding="async"` on both `<img>`s; no loading spinner (a continuous CSS animation on many concurrently-loading tiles cost a doubled long-frame rate on WebKitGTK, #593 — static SVG placeholder instead). Hot.
 - `RowThumbnail.svelte` — the 48px icon box of Details/List rows while the `rowThumbnails` setting is on (#1465): image/video thumbnails through ThumbnailImage (Tiles small preset's cache key), large icon scaled in for other entries.
+- `RowIcon.svelte` — the one icon choice for Details/List rows and the inline new-entry editor: RowThumbnail while `rowThumbnails` is on, small FileIcon otherwise (#2054).
 - `VideoIndicator.svelte` — passive, contrast-backed video type badge shared by Tiles and Preview Pane; remains present during loading and frame extraction failure (#823).
 - `FolderThumbnail.svelte` — Windows-style folder preview tile (up to 3 nested images, #146).
 - `GitStatusBadge.svelte` — per-entry Git status chip (tinted letter, #1852); the name tint is EntryNameLabel's `git` prop.

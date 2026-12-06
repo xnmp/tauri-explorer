@@ -211,7 +211,8 @@ test("creation reveals slot zero, keeps editors mounted while scrolling, and han
   await expect(page.locator('.empty-state')).toBeVisible();
   await runPaletteCommand(page,'New Folder');
   await expect(input).toBeFocused();
-  await expect(input.locator('..')).toHaveCSS('height','30px');
+  // The editor is a .list-entry box in its 30px slot: 2px margins, 26px tall (#2054).
+  await expect(input.locator('..')).toHaveCSS('height','26px');
   await input.fill('from empty'); await input.press('Enter');
   await expect(page.locator('.list-item[data-path$="/from empty"]')).toBeVisible();
 });

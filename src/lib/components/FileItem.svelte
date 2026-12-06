@@ -9,8 +9,7 @@
   import { formatSize } from "$lib/domain/file";
   import { getFileType, getFileIconColor, formatDate, formatAbsoluteDate, isVideoMediaFile } from "$lib/domain/file-types";
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
-  import RowThumbnail from "./RowThumbnail.svelte";
+  import RowIcon from "./RowIcon.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
   import { settingsStore } from "$lib/state/settings.svelte";
@@ -214,7 +213,7 @@
     </span>
     {/if}
     <div class="icon" class:thumbnail={settingsStore.state.rowThumbnails} data-drag-icon style:--file-icon-color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined} aria-hidden="true">
-      {#if settingsStore.state.rowThumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
+      <RowIcon {entry} />
     </div>
     <span class="name-text" data-drag-name><EntryName {entry} {index} {explorer} directory={parentPath} variant="details" bold={expanded} {label} tooltip={label ? `${entry.name}\n${prompt ?? label}` : undefined} /></span>
     {#if explorer.rowClickOwnsPeek(entry) && !isRenaming}<PeekOpenButton {entry} {explorer} />{/if}

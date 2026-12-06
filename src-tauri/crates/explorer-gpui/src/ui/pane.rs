@@ -37,6 +37,7 @@ use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
+use crate::domain::image_resolution;
 use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark, ToggleColumn};
 use crate::ui::theme::Tokens;
 use gpui_kit::base::TestTextExt as _;
@@ -1803,6 +1804,23 @@ impl PaneView {
         })
     }
 
+    /// The Resolution cell's text for the row at `pos`: the image's header
+    /// size once read (`ImageResolutionCell.svelte`), else `None` (the dash).
+    fn resolution_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> Option<String> {
+        if texts.is_dir || !image_resolution::supported(&texts.name) {
+            return None;
+        }
+        let row = self.state.row(pos)?;
+        let key = image_resolution::Key {
+            path: texts.path.clone(),
+            version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
+        };
+        match crate::ui::resolutions::request(&key, cx.entity_id(), cx) {
+            image_resolution::Lookup::Ready(value) => Some(image_resolution::format(value)),
+            image_resolution::Lookup::Pending => None,
+        }
+    }
+
     fn name_cell_with(
         &self,
         texts: &RowTexts,
@@ -2119,6 +2137,7 @@ impl PaneView {
         let cursor = self.state.selection.cursor().map(str::to_string);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
+        let shows_resolution = shown.iter().any(|&(_, c)| c == Column::Resolution);
         range
             .map(|ix| {
                 if creating && ix == 0 {
@@ -2198,11 +2217,14 @@ impl PaneView {
                             .text_size(tk.px(14.))
                             .child(name),
                     );
+                let resolution = shows_resolution
+                    .then(|| self.resolution_of(pos, &texts, cx))
+                    .flatten();
                 shown
                     .iter()
                     .skip(1)
                     .fold(row, |row, &(i, col)| {
-                        row.child(detail_cell(col, &texts, widths[i], &tk))
+                        row.child(detail_cell(col, &texts, resolution.as_deref(), widths[i], &tk))
                     })
                     .into_any_element()
             })
@@ -2535,12 +2557,18 @@ impl PaneView {
 /// As in `FileItem.svelte`, a folder's Size is the dash at 30%
 /// (`.empty-cell`), Length is blank without media metadata, and Resolution
 /// reads "—" until an image's size is known (`formatImageResolution`).
-fn detail_cell(col: Column, texts: &RowTexts, width: f32, tk: &Tokens) -> AnyElement {
+fn detail_cell(
+    col: Column,
+    texts: &RowTexts,
+    resolution: Option<&str>,
+    width: f32,
+    tk: &Tokens,
+) -> AnyElement {
     let (shown, faded) = match col {
         Column::Date => (texts.date.clone(), false),
         Column::Type => (texts.kind.clone(), false),
         Column::Size => (texts.size.clone(), texts.is_dir),
-        Column::Resolution => (EMPTY_CELL.to_string(), false),
+        Column::Resolution => (resolution.unwrap_or(EMPTY_CELL).to_string(), false),
         // Date opened is blank for a file never opened (`.opened-cell`).
         Column::Name | Column::Length | Column::Opened => (String::new(), false),
     };

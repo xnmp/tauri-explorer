@@ -16,6 +16,7 @@ pub mod menus;
 pub mod pane;
 pub mod picker;
 pub mod preview;
+pub mod resolutions;
 pub mod scm;
 pub mod settings;
 pub mod sidebar;

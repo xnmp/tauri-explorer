@@ -15,6 +15,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod git_graph;
 pub mod history;
+pub mod image_resolution;
 pub mod image_zoom;
 pub mod keybindings;
 pub mod list_flow;

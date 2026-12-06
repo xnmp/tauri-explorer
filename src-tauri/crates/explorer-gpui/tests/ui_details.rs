@@ -468,3 +468,57 @@ fn focusing_a_wide_grid_keeps_the_name_and_ring_in_view(cx: &mut TestAppContext)
         "the row, its ring, icon and name start inside the pane: {row:?} {list:?}"
     );
 }
+
+/// The text the Resolution column draws in `name`'s row.
+fn resolution_cell(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Vec<String> {
+    let column = header(cx, fx, "Resolution").expect("Resolution shown");
+    let row = find(cx, fx, entry(fx, name)).unwrap();
+    let cell = Bounds::from_corners(
+        point(column.left(), row.top()),
+        point(column.right(), row.bottom()),
+    );
+    texts_in(cx, fx, cell)
+}
+
+/// Waits (real time: the header read runs on the platform runtime) until
+/// `name`'s Resolution cell reads `want`.
+fn await_resolution(cx: &mut TestAppContext, fx: &Fixture, name: &str, want: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        settle(cx, fx);
+        let shown = resolution_cell(cx, fx, name);
+        if shown == [want] {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{name}: Resolution {shown:?}, wanted {want}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Resolution reads each image's header through the platform's
+/// `image_resolution` (`ImageResolutionCell.svelte`): "W × H px" for a
+/// readable image, the dash for a malformed one and for other files, and a
+/// rewritten image is read again.
+#[gpui_kit::test]
+fn resolution_shows_the_image_header_size(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let fx = fixture(cx, |_| {});
+    image::RgbaImage::new(7, 3)
+        .save(fx.root.join("a-pic.png"))
+        .unwrap();
+    // Reload the listing so the new file shows.
+    keys(cx, &fx, "f5");
+    await_resolution(cx, &fx, "a-pic.png", "7 \u{d7} 3 px");
+    await_resolution(cx, &fx, "photo.png", "\u{2014}");
+    assert_eq!(resolution_cell(cx, &fx, "notes.txt"), ["\u{2014}"]);
+    assert_eq!(resolution_cell(cx, &fx, "docs"), ["\u{2014}"]);
+
+    image::RgbaImage::new(9, 2)
+        .save(fx.root.join("a-pic.png"))
+        .unwrap();
+    keys(cx, &fx, "f5");
+    await_resolution(cx, &fx, "a-pic.png", "9 \u{d7} 2 px");
+}

@@ -105,10 +105,11 @@ def is_blank(png: Path) -> bool:
 
 
 def caret_only(a: Path, b: Path) -> bool:
-    """Two captures that differ only in a text caret's blink: every changed
-    pixel inside one box at most 6 px wide and 60 px tall. A focused text
-    field (the WebView's Settings search) never gives two identical
-    captures otherwise."""
+    """Two captures that differ only in a text caret's blink: every pixel
+    that changed by more than 8/255 inside one box at most 6 px wide and
+    60 px tall. A focused text field (the WebView's Settings search) never
+    gives two identical captures otherwise, and WebKitGTK re-rasterises text
+    under the dialog's backdrop with a few levels of noise between frames."""
     import numpy as np
     from PIL import Image
 
@@ -116,7 +117,7 @@ def caret_only(a: Path, b: Path) -> bool:
     y = np.asarray(Image.open(b).convert("RGB"), dtype=np.int16)
     if x.shape != y.shape:
         return False
-    ys, xs = np.nonzero(np.abs(x - y).max(-1) > 0)
+    ys, xs = np.nonzero(np.abs(x - y).max(-1) > 8)
     if len(xs) == 0:
         return True
     return int(xs.max() - xs.min()) < 6 and int(ys.max() - ys.min()) < 60

@@ -66,23 +66,26 @@ def scene(name: str, title: str, **kw) -> None:
 
 def view(mode: str) -> list[tuple]:
     """Switch the pane's view. The WebView seeds a fresh pane's view before
-    settings.json loads, so the viewMode setting alone does not reach it."""
+    settings.json loads (its private profile has no localStorage copy), so
+    the viewMode setting alone does not reach it: both apps start in Details
+    (`BASE_OVERRIDES`) and switch through the palette, so the switch, and
+    what it does to the focus ring, is the same in both."""
     return palette(f"{mode.title()} View")
 
 
 for mode in ("details", "list", "tiles"):
-    scene(f"main-{mode}", f"Main window, {mode.title()} view", settings={"viewMode": mode}, steps=view(mode),
+    scene(f"main-{mode}", f"Main window, {mode.title()} view", steps=view(mode),
           notes="Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root.")
     scene(f"narrow-{mode}", f"Narrow window (900x700), {mode.title()} view", size=NARROW,
-          settings={"viewMode": mode}, steps=view(mode), notes="Overflow and clipping at a small window.")
+          steps=view(mode), notes="Overflow and clipping at a small window.")
 
 scene("images-tiles", "Tiles over an images folder", path="Photography Archive 2026",
-      settings={"viewMode": "tiles"}, steps=view("tiles"), final_wait=3.0,
+      steps=view("tiles"), final_wait=3.0,
       notes="Real thumbnails of varied aspect ratios; the grid must fit inside its pane.")
 scene("images-tiles-narrow", "Tiles over an images folder, narrow", size=NARROW, path="Photography Archive 2026",
-      settings={"viewMode": "tiles"}, steps=view("tiles"), final_wait=3.0)
+      steps=view("tiles"), final_wait=3.0)
 scene("images-list", "List over an images folder", path="Photography Archive 2026",
-      settings={"viewMode": "list"}, steps=view("list"))
+      steps=view("list"))
 
 scene("miller", "Miller columns (2 layers)", path="explorer-demo-repo/src",
       settings={"millerLayers": 2, "millerLayersPreferred": 2},
@@ -90,7 +93,7 @@ scene("miller", "Miller columns (2 layers)", path="explorer-demo-repo/src",
 
 PEEK = {"folderPeek": True, "folderPeekCarets": True}
 for mode in ("details", "list", "tiles"):
-    scene(f"peek-{mode}", f"Folder Peek, {mode.title()} view", settings={"viewMode": mode, **PEEK},
+    scene(f"peek-{mode}", f"Folder Peek, {mode.title()} view", settings=PEEK,
           steps=select("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
           notes="explorer-demo-repo peeked open in place.")
 

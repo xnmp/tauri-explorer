@@ -7,11 +7,11 @@
 
 mod common;
 
-use common::ai::{fixture, Fixture, Scripted};
+use common::ai::{Fixture, Scripted, fixture};
 use common::layout::{self, Axis, Role};
 use explorer_gpui::model::plugins::{Memory, Package};
 use explorer_gpui::ui::app_state::AppState;
-use explorer_gpui::ui::plugins_dialog::{PluginsView, EMPTY, WEB_ONLY};
+use explorer_gpui::ui::plugins_dialog::{EMPTY, PluginsView, WEB_ONLY};
 use explorer_gpui::ui::workspace::Overlay;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
@@ -83,7 +83,11 @@ fn open(cx: &mut TestAppContext, fx: &Fixture) {
 fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
     let fx = with_packages(cx, catalogue());
     fx.keys(cx, "ctrl-,");
-    cx.simulate_input(fx.handle, "plugins");
+    // Settings search is fuzzy like the WebView's (`matchesSettingsQuery`), so
+    // a bare "plugins" also lists rows whose long descriptions hold those
+    // letters in order and pushes the link below the fold; the section's own
+    // terms ("hotkeys" + "plugins") narrow it to the link.
+    cx.simulate_input(fx.handle, "hotkeys plugins");
     fx.settle(cx);
     click(cx, &fx, "settings-open-plugins");
     assert!(dialog(cx, &fx).is_some());
@@ -134,9 +138,10 @@ fn enable_disable_and_remove_reach_the_lifecycle(cx: &mut TestAppContext) {
     click(cx, &fx, ("package-remove", 0usize));
     click(cx, &fx, ("package-remove", 0usize));
     assert!(packages.0.lock().unwrap().packages.is_empty());
-    assert!(fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&EMPTY.to_string()));
+    assert!(
+        fx.texts_in(cx, "plugins-dialog")
+            .contains(&EMPTY.to_string())
+    );
     assert_eq!(
         packages.0.lock().unwrap().calls,
         [
@@ -161,20 +166,23 @@ fn a_start_failure_shows_on_its_row_until_the_package_is_disabled(cx: &mut TestA
     let fx = with_packages(cx, packages.clone());
     open(cx, &fx);
     click(cx, &fx, "package-toggle-0");
-    assert!(fx
-        .texts_in(cx, ("package-failure", 0usize))
-        .contains(&failure.to_string()));
+    assert!(
+        fx.texts_in(cx, ("package-failure", 0usize))
+            .contains(&failure.to_string())
+    );
     // Disabling it clears the failure (#1597): it described that install.
     click(cx, &fx, "package-toggle-0");
-    assert!(!fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&failure.to_string()));
+    assert!(
+        !fx.texts_in(cx, "plugins-dialog")
+            .contains(&failure.to_string())
+    );
     // Re-enabled cleanly, nothing stale comes back.
     packages.0.lock().unwrap().start_errors.clear();
     click(cx, &fx, "package-toggle-0");
-    assert!(!fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&failure.to_string()));
+    assert!(
+        !fx.texts_in(cx, "plugins-dialog")
+            .contains(&failure.to_string())
+    );
 }
 
 #[gpui_kit::test]
@@ -213,18 +221,20 @@ fn install_plugin_picks_a_package_file_and_lists_it(cx: &mut TestAppContext) {
     let picked = file.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
     fx.settle(cx);
-    assert!(fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&"Demo Package".to_string()));
+    assert!(
+        fx.texts_in(cx, "plugins-dialog")
+            .contains(&"Demo Package".to_string())
+    );
     // A file that is not a package reports why.
     let other = fx.root.join("notes.md");
     dialog(cx, &fx)
         .unwrap()
         .update(cx, |v, cx| v.install_path(other, cx));
     fx.settle(cx);
-    assert!(fx
-        .texts_in(cx, "package-error")
-        .contains(&"Not a plugin package".to_string()));
+    assert!(
+        fx.texts_in(cx, "package-error")
+            .contains(&"Not a plugin package".to_string())
+    );
 }
 
 #[gpui_kit::test]
@@ -237,9 +247,10 @@ fn built_in_switches_and_ai_rename_settings_persist(cx: &mut TestAppContext) {
         Some(true)
     );
     fx.keys(cx, "escape");
-    assert!(fx
-        .palette(cx, "Demo: Hello")
-        .contains(&"Demo: Hello".to_string()));
+    assert!(
+        fx.palette(cx, "Demo: Hello")
+            .contains(&"Demo: Hello".to_string())
+    );
     fx.keys(cx, "escape");
     open(cx, &fx);
     click(cx, &fx, "ai-rename-count-more");

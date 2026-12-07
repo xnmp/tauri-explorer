@@ -66,17 +66,20 @@ pub fn resolve_write_target(path: &Path) -> std::io::Result<PathBuf> {
 /// A private configuration root for real-platform tests (#2076). On macOS and
 /// Windows `dirs::config_dir` ignores `XDG_CONFIG_HOME`, so a test there
 /// cannot redirect the profile through the environment. The override is
-/// process-wide, like the environment it stands in for. Release builds never
-/// compile it: it exists only under `cfg(test)` and the `test-support`
-/// feature.
+/// process-wide, like the environment it stands in for, so overrides are
+/// serialized: a second [`ConfigRootOverride`] waits until the first is
+/// dropped (never hold two on one thread). Release builds never compile it:
+/// it exists only under `cfg(test)` and the `test-support` feature.
 #[cfg(any(test, feature = "test-support"))]
 pub use test_root::ConfigRootOverride;
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_root {
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, MutexGuard};
 
+    /// Held by the live override for its whole lifetime.
+    static OWNER: Mutex<()> = Mutex::new(());
     static ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
     pub(super) fn current() -> Option<PathBuf> {
@@ -84,24 +87,25 @@ mod test_root {
     }
 
     /// Redirects [`config_root`](super::config_root) (and so
-    /// [`config_dir`](super::config_dir)) to `root` until dropped, then
-    /// restores the previous root.
+    /// [`config_dir`](super::config_dir)) to `root` until dropped.
     #[must_use = "the override ends when this guard is dropped"]
     pub struct ConfigRootOverride {
-        previous: Option<PathBuf>,
+        _owner: MutexGuard<'static, ()>,
     }
 
     impl ConfigRootOverride {
         pub fn new(root: impl Into<PathBuf>) -> Self {
-            let mut slot = ROOT.lock().unwrap_or_else(|e| e.into_inner());
-            let previous = slot.replace(root.into());
-            Self { previous }
+            let owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+            *ROOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(root.into());
+            Self { _owner: owner }
         }
     }
 
     impl Drop for ConfigRootOverride {
         fn drop(&mut self) {
-            *ROOT.lock().unwrap_or_else(|e| e.into_inner()) = self.previous.take();
+            // Cleared while `_owner` is still held: the next override cannot
+            // start until this one has fully ended.
+            *ROOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 }
@@ -112,19 +116,29 @@ mod tests {
 
     #[test]
     fn an_override_redirects_the_config_dir_until_dropped() {
-        let outer = tempfile::tempdir().unwrap();
-        let inner = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
         {
-            let _outer = ConfigRootOverride::new(outer.path());
+            let _override = ConfigRootOverride::new(root.path());
             let dir = config_dir().unwrap();
-            assert_eq!(dir, outer.path().join("tauri-explorer"));
+            assert_eq!(dir, root.path().join("tauri-explorer"));
             assert!(dir.is_dir(), "config_dir creates the app directory");
-            {
-                let _inner = ConfigRootOverride::new(inner.path());
-                assert_eq!(config_root().as_deref(), Some(inner.path()));
-            }
-            assert_eq!(config_root().as_deref(), Some(outer.path()));
         }
-        assert_eq!(config_root(), dirs::config_dir());
+        assert_ne!(config_root().as_deref(), Some(root.path()));
+    }
+
+    #[test]
+    fn concurrent_overrides_take_turns() {
+        let roots: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+        std::thread::scope(|scope| {
+            for root in &roots {
+                scope.spawn(move || {
+                    let _override = ConfigRootOverride::new(root.path());
+                    for _ in 0..50 {
+                        assert_eq!(config_root().as_deref(), Some(root.path()));
+                        std::thread::yield_now();
+                    }
+                });
+            }
+        });
     }
 }

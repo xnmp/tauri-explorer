@@ -82,7 +82,7 @@ pub fn bounded_bytes(file: &mut std::fs::File) -> Result<Vec<u8>, AppError> {
 /// A worker/future drop is also a terminal attempt; success and uncertainty
 /// already settled by the publisher are preserved by Trace's status guard.
 pub struct Attempt {
-    pub run: trace::TraceRunHandle,
+    pub(crate) run: trace::TraceRunHandle,
     control: plugin_job::JobControl,
     events: Option<TraceEvents>,
     armed: bool,
@@ -152,7 +152,7 @@ pub fn execute_recorded(
     execute_with_completion(run, target, control, generate, trace::complete_operation)
 }
 
-pub fn execute_with_completion(
+pub(crate) fn execute_with_completion(
     run: &trace::TraceRunHandle,
     target: &Path,
     control: &plugin_job::JobControl,

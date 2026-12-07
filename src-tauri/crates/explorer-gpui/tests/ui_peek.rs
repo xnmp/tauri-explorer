@@ -733,3 +733,46 @@ fn a_cursor_inside_a_vanishing_peek_moves_to_its_folder(cx: &mut TestAppContext)
     keys(cx, &fx, "down");
     assert_eq!(selected(cx, &fx), ["notes.txt"]);
 }
+
+/// Manually hidden names stay out of peeked levels too, and show (ghosted)
+/// with Show Manually Hidden on, as the pane's own listing does
+/// (`visibleEntriesFor`, A:049).
+#[gpui_kit::test]
+fn manually_hidden_entries_stay_out_of_peeked_levels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    cx.update(|cx| {
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&alpha), ["one.txt"]);
+        cx.global_mut::<AppState>().manual_hidden = Arc::new(hidden);
+        cx.refresh_windows();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    click(cx, &fx, id("caret", &alpha));
+    assert_eq!(
+        rows(cx, &fx),
+        [
+            "alpha",
+            "alpha/inner",
+            "alpha/two.txt",
+            "beta",
+            "big",
+            "notes.txt",
+            "zeta.md"
+        ]
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = true));
+    settle(cx, &fx);
+    assert!(rows(cx, &fx).contains(&"alpha/one.txt".to_string()));
+    // A filter's projection of the level keeps the rule too.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = false));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-f");
+    cx.simulate_input(fx.handle, ".txt");
+    settle(cx, &fx);
+    assert!(
+        !rows(cx, &fx).contains(&"alpha/one.txt".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+}

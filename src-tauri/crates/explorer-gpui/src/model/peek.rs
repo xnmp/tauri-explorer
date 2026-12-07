@@ -336,16 +336,29 @@ impl Tree {
     }
 }
 
-/// Visible arena indices of `arena`: hidden rule, then the name filter (or a
-/// kept folder on the path to a deeper match), then the sort.
+/// Says whether a name in a folder (wire path, display name) is manually
+/// hidden and so left out (`domain::manual_hidden`).
+pub type ManuallyHidden<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+/// Visible arena indices of `arena` (the listing of `folder`): hidden rule
+/// and manually hidden names, then the name filter (or a kept folder on the
+/// path to a deeper match), then the sort.
 fn project(
     arena: &DirArena,
+    folder: &str,
     sort: SortSpec,
     show_hidden: bool,
     filter: &str,
     keeps: &HashSet<String>,
+    hidden: ManuallyHidden<'_>,
 ) -> Vec<u32> {
     let mut order = arena.filter_indices(show_hidden, "");
+    order.retain(|&i| {
+        !hidden(
+            folder,
+            &crate::domain::wire::display(&arena.row_unchecked(i).name_wire()),
+        )
+    });
     if !filter.trim().is_empty() {
         let matches: HashSet<u32> = arena
             .filter_indices(show_hidden, filter)
@@ -396,11 +409,14 @@ pub fn build_tree(
         show_hidden,
         filter,
         now,
+        &|_, _| false,
     )
 }
 
 /// [`build_tree`] with the root's rows in `root_order` (a metadata sort's
-/// order of the listing's indices) when not filtering.
+/// order of the listing's indices, already without manually hidden names)
+/// when not filtering, and `hidden` leaving manually hidden names out of
+/// every level (`MillerColumns`/`explorer.svelte.ts`'s `visibleEntriesFor`).
 #[allow(clippy::too_many_arguments)]
 pub fn build_tree_in(
     root: &PaneModel,
@@ -411,6 +427,7 @@ pub fn build_tree_in(
     show_hidden: bool,
     filter: &str,
     now: Instant,
+    hidden: ManuallyHidden<'_>,
 ) -> Tree {
     let root_path = root.path_wire().to_string();
     let filtered = !filter.trim().is_empty();
@@ -437,7 +454,15 @@ pub fn build_tree_in(
         _ => HashSet::new(),
     };
     let root_order = if filtered {
-        project(root.arena(), sort, show_hidden, filter, &keeps)
+        project(
+            root.arena(),
+            &root_path,
+            sort,
+            show_hidden,
+            filter,
+            &keeps,
+            hidden,
+        )
     } else {
         root_order.unwrap_or(root.visible_order()).to_vec()
     };
@@ -457,7 +482,7 @@ pub fn build_tree_in(
                         arenas.push(Arc::clone(arena));
                         (arenas.len() - 1) as u32
                     });
-                    let order = project(arena, sort, show_hidden, filter, &keeps);
+                    let order = project(arena, path, sort, show_hidden, filter, &keeps, hidden);
                     Level::Loaded(children(arena, id, &order))
                 }
                 LevelSource::Loading { show } => Level::Loading { show },

@@ -291,8 +291,10 @@ impl PaneView {
         if specs.is_empty() {
             return None;
         }
-        let settings = &AppState::get(cx).settings;
+        let state = AppState::get(cx);
+        let settings = &state.settings;
         let (show_hidden, hide_empty) = (self.state.show_hidden(), settings.miller_hide_empty);
+        let (manual, show_manual) = (&state.manual_hidden, settings.show_manually_hidden);
         let listings = &self.miller.listings;
         let columns: Vec<Column> = specs
             .into_iter()
@@ -301,6 +303,7 @@ impl PaneView {
                     miller::visible(
                         all,
                         show_hidden,
+                        |name| !show_manual && manual.is_hidden(&spec.path, name),
                         hide_empty,
                         |p| listings.is_empty(p, show_hidden),
                         &spec.active_child,

@@ -98,11 +98,13 @@ pub fn is_hidden(name: &str) -> bool {
 }
 
 /// What a column shows of its folders (`filterEntries`): hidden ones only
-/// with hidden files on, and with "hide empty" on, none known to be empty
-/// except the one on the path.
+/// with hidden files on, none manually hidden (`manually_hidden` names it,
+/// already `false` while those show), and with "hide empty" on, none known
+/// to be empty except the one on the path.
 pub fn visible<'a>(
     entries: &'a [ColumnEntry],
     show_hidden: bool,
+    manually_hidden: impl Fn(&str) -> bool,
     hide_empty: bool,
     is_empty: impl Fn(&str) -> Option<bool>,
     active_child: &str,
@@ -110,6 +112,7 @@ pub fn visible<'a>(
     entries
         .iter()
         .filter(|e| show_hidden || !is_hidden(&e.name))
+        .filter(|e| !manually_hidden(&e.name))
         .filter(|e| !hide_empty || e.path == active_child || is_empty(&e.path) != Some(true))
         .collect()
 }
@@ -182,7 +185,7 @@ mod tests {
         ];
         let empty = |p: &str| Some(p == "/a/empty" || p == "/a/on-path");
         let shown = |hidden, hide_empty| {
-            visible(&entries, hidden, hide_empty, empty, "/a/on-path")
+            visible(&entries, hidden, |_| false, hide_empty, empty, "/a/on-path")
                 .iter()
                 .map(|e| e.name.clone())
                 .collect::<Vec<_>>()
@@ -192,7 +195,19 @@ mod tests {
         // The folder on the path stays even when empty.
         assert_eq!(shown(false, true), ["on-path", "src"]);
         // Unknown emptiness keeps the folder.
-        let unknown = visible(&entries, false, true, |_| None, "");
+        let unknown = visible(&entries, false, |_| false, true, |_| None, "");
         assert_eq!(unknown.len(), 3);
+        // Manually hidden folders leave the column, the one on the path too
+        // (`MillerColumns.svelte` exempts none).
+        let manual = visible(
+            &entries,
+            false,
+            |n| n == "src" || n == "on-path",
+            false,
+            empty,
+            "/a/on-path",
+        );
+        let names: Vec<&str> = manual.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["empty"]);
     }
 }

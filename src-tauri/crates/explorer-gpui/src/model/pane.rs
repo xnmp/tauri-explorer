@@ -726,6 +726,10 @@ impl PaneState {
             && (!self.peek.expanded.is_empty() || !self.effective_filter().trim().is_empty());
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
+                let manual = &self.manual_hidden;
+                let hidden = |folder: &str, name: &str| {
+                    !self.show_manually_hidden && manual.is_hidden(folder, name)
+                };
                 Some(peek::build_tree_in(
                     listing,
                     self.shown.as_deref().or(self.meta_order.as_deref()),
@@ -735,6 +739,7 @@ impl PaneState {
                     self.show_hidden,
                     &self.effective_filter(),
                     self.peek_now,
+                    &hidden,
                 ))
             }
             _ => None,

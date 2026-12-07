@@ -502,3 +502,22 @@ fn miller_entries_end_in_the_7px_chevron(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// A manually hidden folder leaves its Miller column while those stay
+/// hidden, and comes back with Show Manually Hidden (`filterEntries`).
+#[gpui_kit::test]
+fn manually_hidden_folders_leave_their_column(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&fx.root.join("a")), ["Beta"]);
+        cx.global_mut::<AppState>().manual_hidden = Arc::new(hidden);
+    });
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert_eq!(column_texts(cx, &fx, 0), ["A", "b", "dots", "empty"]);
+    settings(cx, &fx, |s| s.show_manually_hidden = true);
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", "b", "Beta", "dots", "empty"]
+    );
+}

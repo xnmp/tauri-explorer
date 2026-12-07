@@ -27,9 +27,12 @@ under the WebView) publishes into nothing instead of another window.
 from the shared plugin storage at each start (Retry included) and handed to
 the platform as `model::ai::Secret`, never kept in a job or drawn.
 
-**Related layout gotcha.** A view embedded in Settings (`ui::plugin_keys`)
+**Related layout gotcha.** A view embedded in a dialog (`ui::plugin_keys`)
 sized its rows to their content: a long help text made a 1,078px row in a
-600px dialog, its Save button out of reach. Give embedded views and their
+600px dialog, its Save button out of reach. Placed in Settings → AI it also
+pushed the Appearance rows below the fold, breaking tests that click them;
+the WebView keeps plugin sections in the Plugins dialog, and so does the
+shell now. Give embedded views and their
 rows `w_full()` and assert the row fits its container
 (`without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing`).
 

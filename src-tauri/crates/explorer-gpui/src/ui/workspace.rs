@@ -209,6 +209,8 @@ pub struct WorkspaceView {
     ai_available: bool,
     /// This window's background jobs (image jobs, package jobs).
     pub(crate) jobs: crate::ui::background_jobs::WindowJobs,
+    /// Retires the file-history session when the window closes.
+    _retire_on_close: Subscription,
 }
 
 impl WorkspaceView {
@@ -226,8 +228,17 @@ impl WorkspaceView {
         let client = crate::ui::mutations::session(window, cx).client;
         let me = cx.entity().downgrade();
         cx.global_mut::<AppState>().workspaces.insert(client, me);
+        // Whichever comes first: the window closing, or the view's release
+        // (a strong handle elsewhere keeps a closed window's view alive;
+        // docs/lessons/2022-gpui-window-close-vs-release.md).
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
+        let window_id = window.window_handle().window_id();
+        let retire_on_close = cx.on_window_closed(move |cx, closed| {
+            if closed == window_id {
+                crate::ui::mutations::retire(client, cx);
+            }
+        });
         let ai = ai_filter::WindowAi::new(client, window, cx);
         let jobs = crate::ui::background_jobs::WindowJobs::new(client, window, cx);
         let preview = cx.new(PreviewView::new);
@@ -296,6 +307,7 @@ impl WorkspaceView {
             ai,
             ai_available: false,
             jobs,
+            _retire_on_close: retire_on_close,
         };
         view.load_crash_notice(cx);
         let mut state = view.initial_pane_state(&start, cx);

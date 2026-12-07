@@ -680,3 +680,21 @@ fn a_closed_windows_history_is_not_undone_from_another(cx: &mut TestAppContext) 
     );
     assert!(toasts(cx, &fx.ws).contains(&(ToastKind::Error, "Nothing to undo".into())));
 }
+
+/// A window's file-history session ends when the window closes, even while
+/// something still holds its workspace view (`docs/lessons/2022-gpui-window-close-vs-release.md`):
+/// its owner retires, so its pending conflict prompts cancel.
+#[gpui_kit::test]
+fn closing_a_window_retires_its_session_while_its_view_is_still_held(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let owner = cx
+        .update_window(fx.handle, |_, w, cx| ui::mutations::session(w, cx).owner)
+        .unwrap();
+    assert!(owner.active());
+    // `fx.ws` is a strong handle: the view outlives its window.
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(fx.ws.read_with(cx, |_, _| true), "the view is still alive");
+    assert!(!owner.active(), "the closed window's session retired");
+}

@@ -25,6 +25,12 @@ Once the fixtures passed, the workflow's real-app steps failed on drift from Tra
 - **Configure button.** TraceExplorer #82 renamed the form's "Configure connections" button to "Configure". The spec finds it by its aria-label, "Configure image connections".
 - **Connection select.** The native `<select>` became a select-only combobox, which carries its value in `data-value`.
 - **Focus return.** Trace disables Configure while it reloads connections after the child closes, so focus cannot land on that button. It lands in the caller's dialog instead, and the spec asserts that. Returning focus to the opener would be a TraceExplorer change.
+- **Screenshot hang (CI only).** On the ubuntu-22.04 runner's WebKitGTK, the WebDriver screenshot taken right after the connections child closes never returned, and it consumed the case's 60 s timeout. In-page diagnostics showed:
+  - the page was visible, with no running animations or open popovers;
+  - `requestAnimationFrame` ran at about 60 fps;
+  - other WebDriver commands kept working while the screenshot was pending.
+
+  It never reproduced on Arch's WebKitGTK. The app keeps rendering, so this is a driver/WebKitGTK capture problem, not a frozen UI. The spec's evidence screenshots, which are never assertions, are now bounded to 15 s. A missed capture is recorded under `missedScreenshots` in the outcomes JSON.
 
 ## Reproducing locally
 

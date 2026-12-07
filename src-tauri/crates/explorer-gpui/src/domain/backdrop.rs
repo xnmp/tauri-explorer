@@ -199,17 +199,18 @@ pub fn rasterize(bg: &Background, w: f32, h: f32, scale: f32, step: f32) -> (u32
     let (xs, ys) = (centres(pw), centres(ph));
     let layers: Vec<Split> = bg.layers.iter().map(|g| split(g, &xs, &ys, w, h)).collect();
     // The previous pixel's parameter and colour, per layer.
-    let mut last: Vec<(f32, Rgba)> = vec![(f32::NAN, Rgba(0, 0, 0, 0)); layers.len()];
+    // (no parameter yet: even a NaN one is sampled once).
+    let mut last: Vec<(Option<u32>, Rgba)> = vec![(None, Rgba(0, 0, 0, 0)); layers.len()];
     let mut out = Vec::with_capacity((pw * ph * 4) as usize);
     for y in 0..ph as usize {
         for x in 0..pw as usize {
             let mut changed = x == 0;
             for (layer, memo) in layers.iter().zip(last.iter_mut()) {
                 let t = layer.t(x, y);
-                if t.to_bits() != memo.0.to_bits() {
+                if memo.0 != Some(t.to_bits()) {
                     let c = sample(layer.stops, t);
                     changed |= c != memo.1;
-                    *memo = (t, c);
+                    *memo = (Some(t.to_bits()), c);
                 }
             }
             if changed {
@@ -329,7 +330,16 @@ mod tests {
             ],
             color: Rgba(1, 2, 3, 255),
         };
-        for bg in [accent_body(), diagonal, Background::solid(RED)] {
+        // A NaN parameter (`at NaN%` parses) must still be sampled.
+        let nan = Background {
+            layers: vec![Gradient::Radial {
+                radii: (1.2, 0.9),
+                at: (f32::NAN, 0.5),
+                stops: vec![(CLEAR, 0.0), (RED, 0.55)],
+            }],
+            color: Rgba(0, 0, 255, 255),
+        };
+        for bg in [accent_body(), diagonal, Background::solid(RED), nan] {
             for (w, h) in [(1600.0, 1000.0), (283.5, 791.0), (0.0, 0.0), (37.0, 1.0)] {
                 for (scale, step) in [(1.0, 2.0), (1.25, 2.0), (1.4, 1.0), (2.0, 3.0), (2.0, 7.3)] {
                     assert_eq!(

@@ -708,4 +708,49 @@ mod tests {
         let theme = build_theme(&mixed, "img-m", "M").unwrap();
         assert!(theme.css.contains("[data-theme=\"img-m\"]"));
     }
+
+    /// Golden: the WebView's own `buildTheme` (`theme-from-palette.ts`), run
+    /// under bun on six palettes (`testdata/theme_from_palette_golden.ts`),
+    /// emits exactly the stylesheet this port does.
+    #[test]
+    fn matches_the_webviews_build_theme_byte_for_byte() {
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/theme_from_palette_golden.json")).unwrap();
+        let palettes: [(&str, &[&str]); 6] = [
+            (
+                "night",
+                &[
+                    "#1a2233", "#5de5d5", "#31425c", "#d98500", "#88a0c8", "#223044",
+                ],
+            ),
+            (
+                "beach",
+                &[
+                    "#f4e9d8", "#e0c9a6", "#3a7ca5", "#d9a05b", "#ffffff", "#81c3d7",
+                ],
+            ),
+            (
+                "forest",
+                &["#0b2412", "#2e5e3a", "#86a873", "#d6e2c4", "#5b3a29"],
+            ),
+            ("mono-grey", &["#808080", "#7a7a7a", "#858585"]),
+            ("neon", &["#ff00ff", "#00ffff", "#111111", "#ffff00"]),
+            ("one", &["#334455"]),
+        ];
+        for (name, colors) in palettes {
+            let colors: Vec<String> = colors.iter().map(|c| c.to_string()).collect();
+            let theme = build_theme(&colors, &format!("img-{name}"), name).unwrap();
+            let want = &golden[name];
+            assert_eq!(theme.dark, want["dark"].as_bool().unwrap(), "{name}: dark");
+            let want_css = want["css"].as_str().unwrap();
+            if theme.css != want_css {
+                let first = theme
+                    .css
+                    .lines()
+                    .zip(want_css.lines())
+                    .find(|(a, b)| a != b);
+                panic!("{name}: the CSS differs from the WebView's at {first:?}");
+            }
+        }
+    }
 }

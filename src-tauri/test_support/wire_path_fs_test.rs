@@ -399,11 +399,11 @@ fn surfaces_without_phase_one_support_refuse_escaped_paths_before_effects() {
         wire(&fixture.lookalike_path()),
         format!("{escaped_dir}/copy.txt"),
     )));
-    assert_unsupported(crate::plugin_job::validate_output_target(
+    assert_unsupported(explorer_platform::plugin_job::validate_output_target(
         &escaped_dir,
         "out.png",
     ));
-    assert_unsupported(crate::plugin_job::validate_output_target(
+    assert_unsupported(explorer_platform::plugin_job::validate_output_target(
         &wire(&fixture.dir),
         "out\u{EFFE}.png",
     ));
@@ -481,7 +481,7 @@ fn text_only_surfaces_accept_genuine_reserved_characters_at_their_native_names()
     assert_eq!(fs::read(&target).unwrap(), b"reserved");
     assert_eq!(names(&directory).len(), 1);
 
-    let output = crate::plugin_job::validate_output_target(
+    let output = explorer_platform::plugin_job::validate_output_target(
         &wire(&directory),
         &wire_path::encode(std::ffi::OsStr::new("art\u{EF82}.png")),
     )

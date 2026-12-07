@@ -850,11 +850,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `files/pane_sessions.rs` — Tauri IPC adapter for per-pane `explorer_core::PaneModel` sessions, sub-8 KiB `Channel` delta pushes, raw `TEL1` range pulls, and anti-race open/rescan sequencing (#2007).
 - `ai_organize.rs` — `ai_suggest_destination` Tauri command over `src-tauri/crates/explorer-platform/src/ai_organize.rs` (#158, #2036).
 - `ai_rename.rs` — `ai_suggest_filenames` Tauri command over `src-tauri/crates/explorer-platform/src/ai_rename.rs` (#145, #2036).
-- `nano_banana.rs` — Nano Banana image editing via Gemini.
-- `src-tauri/src/image_operation.rs` — immutable provider input snapshots, mandatory traced image publication and worker terminal settlement shared by OpenAI, Gemini and fal upscaling.
-- `fal.rs` — fal.ai REST helpers: API-key resolution, CDN upload, queue submit/poll, result download. Shared by upscale + nano-banana.
-- `upscale.rs` — `start_upscale_job` command: uploads the image, runs the SeedVR2 queue job via `fal.rs`, writes the result.
-- `plugin_job.rs` — the Tauri `PluginJobEvents` sink and the traced image commit (`CommitTraced`) over `src-tauri/crates/explorer-platform/src/plugin_job.rs` (#278, #2044).
+- `nano_banana.rs` — `start_nano_banana_job` Tauri command over `src-tauri/crates/explorer-platform/src/nano_banana.rs` (#2076).
+- `upscale.rs` — `start_upscale_job` Tauri command over `src-tauri/crates/explorer-platform/src/upscale.rs` (#276, #2076).
+- `plugin_job.rs` — the Tauri `PluginJobEvents` sink (`TauriJobEvents`) over `src-tauri/crates/explorer-platform/src/plugin_job.rs` (#278, #2044, #2076).
 - `git.rs` — SCM panel git Tauri commands (#53): thin forwards to the same-named functions in `explorer-platform/src/git.rs` (#2042), which hold status/stage/commit/diff and the WSL delegation.
 - `git_log.rs` — git history / commit-graph Tauri commands (#57): thin forwards to `explorer-platform/src/git_log.rs` (#2042); the log/refs/branch-author/commit-file logic lives in `explorer-platform/src/git_history.rs` and is re-exported here.
 - `git_branch_status.rs` — `git_branch_statuses` Tauri command (#1081), forwarding to `explorer-platform/src/git_branch_status.rs` (#2042).
@@ -1413,13 +1411,20 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — AI text service and installed-plugin runtime (#2036; the app keeps their Tauri commands).
 
-- `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145).
-- `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158).
+- `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145); the public `build_prompt` and its text-service split `text_prompt` (#2076).
+- `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158); the public `build_prompt` and its text-service split `text_prompt` (#2076).
 - `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
-- `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`.
+- `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_root`, `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`; `ConfigRootOverride` gives real-platform tests a private root (`cfg(test)`/`test-support`, #2076).
 - `src-tauri/crates/explorer-platform/src/portal_mode.rs` — `is_portal_mode`: whether this process is the Linux file-chooser portal backend, which never owns the plugin profile.
 - `src-tauri/crates/explorer-platform/src/windows_console.rs` — `attach_parent_console` for the `--diagnostics` and `--install-plugin` command-line modes (Windows).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/test_host.rs` — the synchronous recording `PluginHost` the Linux native fixtures initialize the plugin host with.
+
+### src-tauri/crates/explorer-platform/src/ — built-in image providers (#2076; the app keeps their Tauri commands and its `TauriJobEvents` sink).
+
+- `src-tauri/crates/explorer-platform/src/nano_banana.rs` — Nano Banana image editing via the Gemini CLI: staged neutral-name source, `--allowed-tools edit_image`, cancellation kills and reaps the child, output staged through `plugin_job`.
+- `src-tauri/crates/explorer-platform/src/upscale.rs` — `start_upscale_job`: uploads the image, runs the SeedVR2 queue job via `fal.rs`, stages the result through `plugin_job`.
+- `src-tauri/crates/explorer-platform/src/fal.rs` — fal.ai REST helpers: API-key resolution (`FAL_KEY` fallback), CDN upload, queue submit/poll, result download, 30 s request bound.
+- `src-tauri/crates/explorer-platform/src/image_operation.rs` — immutable provider input snapshots, mandatory traced image publication and worker terminal settlement shared by the Gemini and fal producers; `trace:changed` goes through the shell's `PluginJobEvents`.
 
 ### src-tauri/crates/explorer-platform/src/ — file history, mutation receipts, the transfer engine and the recovery runtime (#2043; the app keeps their Tauri commands, window registrations and subscriptions).
 
@@ -1449,7 +1454,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 - `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (atomic, symlink-following writes), user theme and layout listing (#1595, #1306).
 - `src-tauri/crates/explorer-platform/src/config_watch.rs` — watches the config dir (and symlink targets) and reports reloadable JSON / `themes/*.css` / `layouts/*.css` names after a debounce (`start_config_watcher`); `watched_config_name` is the allowlist. Symlink handover restores surviving descendant coverage after recursive ancestor retirement (#938, ADR 0004); contracts in `src-tauri/crates/explorer-platform/test_support/config_watch_nested_roots_test.rs` and siblings, public integration tests in `src-tauri/crates/explorer-platform/tests/config_watch_nested_root_test.rs` and `src-tauri/crates/explorer-platform/tests/config_watch_symlinks.rs`.
-- `src-tauri/crates/explorer-platform/src/plugin_job.rs` — plugin-job scaffolding: `JobControl` (one cancel/publish decision point), job ids, output-path validation, staging, timeout wrapper, complete/error events through `PluginJobEvents`.
+- `src-tauri/crates/explorer-platform/src/plugin_job.rs` — plugin-job scaffolding: `JobControl` (one cancel/publish decision point), job ids, output-path validation, staging, timeout wrapper, complete/error events through `PluginJobEvents`, and the traced image commit (`CommitTraced`, #2076).
 - `src-tauri/crates/explorer-platform/src/user_report.rs` — report validation and submission (`submit_user_report`), full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.
 - `src-tauri/crates/explorer-platform/src/user_report_github.rs` — optional GitHub token for reports (#1455): keyring-backed write-only token commands and direct GitHub REST issue creation as the token's user, with definite/uncertain failure classification.
 - `src-tauri/crates/explorer-platform/src/crash_report.rs` — local crash capture (#184); `take_crash_report` returns a `kind` (`crash` / `unclean-exit`) and waits (bounded) for the startup session review.

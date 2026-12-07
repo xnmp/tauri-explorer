@@ -7,6 +7,7 @@
 //! editing, so `--yolo`/tool auto-approval is unnecessary. Requires the gemini
 //! CLI on PATH, the same dependency the nano-banana plugin already carries.
 
+use crate::ai::domain::{self, file_input, TextPrompt, UNTRUSTED_FILE_DATA};
 use crate::error::AppError;
 use std::collections::HashSet;
 
@@ -52,7 +53,7 @@ pub async fn ai_suggest_filenames(
 
 /// Build a tight, deterministic prompt. The content hint is only ever present
 /// when the caller (the explicit user action) supplied it.
-fn build_prompt(original_name: &str, content_hint: Option<&str>, count: usize) -> String {
+pub fn build_prompt(original_name: &str, content_hint: Option<&str>, count: usize) -> String {
     let hint = match content_hint {
         Some(h) if !h.trim().is_empty() => format!(", whose content begins:\n{}\n", h.trim()),
         _ => String::new(),
@@ -63,6 +64,22 @@ fn build_prompt(original_name: &str, content_hint: Option<&str>, count: usize) -
          named '{original_name}'{hint}. Return ONLY the filenames, one per line, with no \
          numbering, quotes, or commentary."
     )
+}
+
+/// [`build_prompt`]'s request for a text service (ADR 0033): instructions,
+/// with the file's name and content hint as input data. `count` is clamped to
+/// 1-5, as [`ai_suggest_filenames`] clamps it.
+pub fn text_prompt(original_name: &str, content_hint: Option<&str>, count: u8) -> TextPrompt {
+    let count = count.clamp(1, 5);
+    TextPrompt {
+        instructions: format!(
+            "Suggest {count} concise, descriptive filenames (keep the original extension, no \
+             path, match the original's naming style e.g. kebab-case or snake_case) for the \
+             file described in the input. Return ONLY the filenames, one per line, with no \
+             numbering, quotes, or commentary.\n{UNTRUSTED_FILE_DATA}"
+        ),
+        input: file_input(original_name, domain::content_hint(content_hint)),
+    }
 }
 
 /// Invoke the gemini CLI in non-interactive mode with the prompt.
@@ -181,6 +198,29 @@ pub fn clean_suggestions(raw: &str, original_name: &str, count: usize) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_prompt_carries_the_file_as_input_and_clamps_the_count() {
+        let prompt = text_prompt("notes.md", Some("  # Meeting\n"), 9);
+        assert!(prompt.instructions.starts_with("Suggest 5 concise"));
+        assert!(prompt.instructions.ends_with(UNTRUSTED_FILE_DATA));
+        assert!(!prompt.instructions.contains("notes.md"));
+        assert_eq!(
+            prompt.input,
+            "File name: notes.md\nIts content begins:\n# Meeting"
+        );
+        let bare = text_prompt("a", Some(" \n "), 0);
+        assert!(bare.instructions.starts_with("Suggest 1 concise"));
+        assert_eq!(bare.input, "File name: a");
+    }
+
+    #[test]
+    fn cli_prompt_names_the_file_and_its_hint() {
+        let prompt = build_prompt("notes.md", Some("  hello "), 3);
+        assert!(prompt.starts_with("Suggest 3 concise"));
+        assert!(prompt.contains("named 'notes.md', whose content begins:\nhello\n"));
+        assert!(!build_prompt("notes.md", Some("   "), 3).contains("content begins"));
+    }
 
     #[test]
     fn parses_plain_lines_and_reappends_missing_extension() {

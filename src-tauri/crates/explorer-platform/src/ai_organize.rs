@@ -6,6 +6,7 @@
 //! candidate folders, and the response is validated against that list — the
 //! model can never invent a destination.
 
+use crate::ai::domain::{self, file_input, TextPrompt, UNTRUSTED_FILE_DATA};
 use crate::error::AppError;
 use std::collections::HashSet;
 
@@ -55,7 +56,7 @@ pub async fn ai_suggest_destination(
 
 /// Tight, deterministic prompt: the model must answer with lines drawn
 /// verbatim from the numbered candidate list.
-fn build_prompt(
+pub fn build_prompt(
     file_name: &str,
     content_hint: Option<&str>,
     candidates: &[String],
@@ -76,6 +77,35 @@ fn build_prompt(
          the chosen folder paths, exactly as written above, one per line, with no numbering, \
          quotes, or commentary."
     )
+}
+
+/// [`build_prompt`]'s request for a text service (ADR 0033): instructions,
+/// with the file and the candidate folders as input data. `count` is clamped
+/// to 1-5, as [`ai_suggest_destination`] clamps it.
+pub fn text_prompt(
+    file_name: &str,
+    content_hint: Option<&str>,
+    candidates: &[String],
+    count: u8,
+) -> TextPrompt {
+    let count = count.clamp(1, 5);
+    let list = candidates
+        .iter()
+        .map(|c| format!("- {c}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    TextPrompt {
+        instructions: format!(
+            "A file needs a home. Choose the {count} best-fitting destination folders for it \
+             FROM THE FOLDER LIST IN THE INPUT ONLY, best first. Return ONLY the chosen folder \
+             paths, exactly as written in the list, one per line, with no numbering, quotes, \
+             or commentary.\n{UNTRUSTED_FILE_DATA}"
+        ),
+        input: format!(
+            "{}\nFolders:\n{list}",
+            file_input(file_name, domain::content_hint(content_hint))
+        ),
+    }
 }
 
 /// Invoke the gemini CLI in non-interactive mode with the prompt.
@@ -197,6 +227,24 @@ mod tests {
         let candidates = cands(&["/a"]);
         assert!(clean_destinations("", &candidates, 3).is_empty());
         assert!(clean_destinations("/etc/passwd\n../../x", &candidates, 3).is_empty());
+    }
+
+    #[test]
+    fn text_prompt_lists_every_candidate_as_input() {
+        let prompt = text_prompt("notes.md", None, &cands(&["/p/project", "/p/x"]), 3);
+        assert_eq!(
+            prompt.input,
+            "File name: notes.md\nFolders:\n- /p/project\n- /p/x"
+        );
+        assert!(prompt.instructions.contains("Choose the 3 best-fitting"));
+        assert!(prompt.instructions.ends_with(UNTRUSTED_FILE_DATA));
+        assert!(!prompt.instructions.contains("/p/project"));
+        let hinted = text_prompt("a.txt", Some(" hi "), &cands(&["/x"]), 0);
+        assert!(hinted.instructions.contains("Choose the 1 best-fitting"));
+        assert_eq!(
+            hinted.input,
+            "File name: a.txt\nIts content begins:\nhi\nFolders:\n- /x"
+        );
     }
 
     #[test]

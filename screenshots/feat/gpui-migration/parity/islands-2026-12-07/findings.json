@@ -1,0 +1,17 @@
+{
+  "_run": "target-parity/reports/islands-g8 (gpui recaptured after the review fixes; webview captures from islands-g7, tokyo-night for the user-theme scenes). Checker: geometry.py after its hardening (islands found by outline, every corner's outside block and radius, stacks, per-scene expectations).",
+  "islands-zoom100": "Geometry PASS: sidebar and pane bounds, gap, all four corners (outside block and radius), fill, stroke and shadow.",
+  "default-main": "Geometry PASS: the sidebar|pane rule and the status bar's top row within 1 device pixel.",
+  "islands-main": "All checks pass but the pane's top-left radius, 1.0 device px tighter than the WebView's (the tolerance is 1.0).",
+  "islands-narrow": "As islands-main: the pane's top-left radius reads 1.0 px tighter.",
+  "islands-context-menu": "As islands-main: the pane's top-left radius reads 1.0 px tighter; the menu is excluded from the islands.",
+  "islands-dark": "Sidebar top-right radius 1.0 px tighter; everything else passes.",
+  "islands-dark-flat": "Sidebar top-left and top-right radii 1.0 px tighter; everything else passes.",
+  "islands-narrow-dark": "Sidebar top-right radius 1.0 px tighter; everything else passes.",
+  "islands-light": "Bounds, radii, fills, strokes and shadows pass; the body just outside four of the island corners is 3-4 levels darker in GPUI (the drop shadows round the corners, tolerance 3).",
+  "islands-light-flat": "As islands-light (premium off).",
+  "islands-tabs-3": "The pane's top-left radius 1.0 px tighter, and the active tab's hole ends 2 device px short of the WebView's on the right (974 vs 972).",
+  "islands-preview": "The preview island is found and its four corners are clear (they were square-filled before the review fixes); the pane's top radii and the preview's top-left read 1.0-1.2 px tighter.",
+  "islands-terminal": "Bounds and stacks pass: the terminal island is border-box sized and the pane above it ends where the WebView's does (they were 2 px off), its corners are clear and its fill matches (the pane's shadow now falls over it). The terminal's stroke row differs in one channel by sub-pixel phase; the sidebar's top-right reads off because the WebView capture shows a scrollbar thumb there.",
+  "islands-split": "Three islands found; no line in the gutter any more. Declared difference: the WebView gives each pane its own navigation bar inside its island, the shell draws one bar above both, so each pane island's top (64 vs 111/119) and its top corners and stroke cannot match."
+}

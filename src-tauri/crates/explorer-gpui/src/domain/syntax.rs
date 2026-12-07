@@ -1,0 +1,365 @@
+//! Code highlighting for the Markdown preview's fenced blocks
+//! (`domain/syntax-highlight.ts::highlightLanguage`). The WebView runs
+//! highlight.js and colours its token classes with the GitHub palettes in
+//! `themes/syntax.css`; here syntect's Sublime grammars tokenise, each scope
+//! stack maps to the hljs class it corresponds to, and the class takes the
+//! same colour. As in the WebView, an unknown or missing language renders
+//! plain (no auto-detection).
+
+use std::ops::Range;
+use std::sync::OnceLock;
+
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+
+use crate::domain::theme::Rgba;
+
+/// An hljs token class (`syntax.css` groups them by colour).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    /// `.hljs` itself: unclassified text.
+    Plain,
+    /// `keyword`, `type`, `variable.language_`, `template-tag`.
+    Keyword,
+    /// `title`, `title.function_`, `title.class_`.
+    Title,
+    /// `attr`, `literal`, `number`, `operator`, `meta`, `variable`,
+    /// selector attributes.
+    Literal,
+    /// `string`, `regexp`.
+    String,
+    /// `built_in`, `symbol`.
+    BuiltIn,
+    /// `comment`, `code`, `formula`.
+    Comment,
+    /// `name`, `quote`, `selector-tag`, `selector-pseudo`.
+    Name,
+    /// `section` (bold).
+    Section,
+    /// `bullet`.
+    Bullet,
+}
+
+impl TokenKind {
+    /// The token's colour in GitHub Light (`.hljs-light`) or GitHub Dark
+    /// (`.hljs-dark`).
+    pub fn color(self, dark: bool) -> Rgba {
+        let hex = match (self, dark) {
+            (TokenKind::Plain, false) => 0x24292e,
+            (TokenKind::Plain, true) => 0xc9d1d9,
+            (TokenKind::Keyword, false) => 0xd73a49,
+            (TokenKind::Keyword, true) => 0xff7b72,
+            (TokenKind::Title, false) => 0x6f42c1,
+            (TokenKind::Title, true) => 0xd2a8ff,
+            (TokenKind::Literal, false) => 0x005cc5,
+            (TokenKind::Literal, true) => 0x79c0ff,
+            (TokenKind::String, false) => 0x032f62,
+            (TokenKind::String, true) => 0xa5d6ff,
+            (TokenKind::BuiltIn, false) => 0xe36209,
+            (TokenKind::BuiltIn, true) => 0xffa657,
+            (TokenKind::Comment, false) => 0x6a737d,
+            (TokenKind::Comment, true) => 0x8b949e,
+            (TokenKind::Name, false) => 0x22863a,
+            (TokenKind::Name, true) => 0x7ee787,
+            (TokenKind::Section, false) => 0x005cc5,
+            (TokenKind::Section, true) => 0x1f6feb,
+            (TokenKind::Bullet, false) => 0x735c0f,
+            (TokenKind::Bullet, true) => 0xf2cc60,
+        };
+        Rgba::hex(hex)
+    }
+
+    pub fn bold(self) -> bool {
+        self == TokenKind::Section
+    }
+}
+
+/// The hljs class for the innermost scope that names one.
+fn classify(stack: &[Scope]) -> TokenKind {
+    for scope in stack.iter().rev() {
+        let s = scope.build_string();
+        let has = |prefix: &str| s == prefix || s.starts_with(&format!("{prefix}."));
+        let kind = if has("comment") {
+            TokenKind::Comment
+        } else if has("string") {
+            TokenKind::String
+        } else if has("constant.other.symbol") {
+            TokenKind::BuiltIn
+        } else if has("constant.numeric")
+            || has("constant.language")
+            || has("constant.character")
+            || has("constant.other")
+            || has("keyword.operator")
+            || has("entity.other.attribute-name")
+            || has("variable.other.constant")
+        {
+            TokenKind::Literal
+        } else if has("keyword") || has("storage") || has("variable.language") {
+            TokenKind::Keyword
+        } else if has("entity.name.tag") {
+            TokenKind::Name
+        } else if has("entity.name.section") || has("markup.heading") {
+            TokenKind::Section
+        } else if has("entity.name") || has("entity.other.inherited-class") {
+            TokenKind::Title
+        } else if has("support.function")
+            || has("support.type")
+            || has("support.class")
+            || has("support.constant")
+        {
+            TokenKind::BuiltIn
+        } else if has("markup.list") || has("punctuation.definition.list") {
+            TokenKind::Bullet
+        } else if has("markup.quote") {
+            TokenKind::Name
+        } else {
+            continue;
+        };
+        return kind;
+    }
+    TokenKind::Plain
+}
+
+fn syntaxes() -> &'static SyntaxSet {
+    static SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+/// The grammar for a fence's info string. hljs aliases that syntect's
+/// default set lacks fall back to their nearest grammar (TypeScript to
+/// JavaScript).
+fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
+    let lang = lang.trim().to_ascii_lowercase();
+    if lang.is_empty() {
+        return None;
+    }
+    let alias = match lang.as_str() {
+        "ts" | "typescript" | "tsx" | "jsx" | "mjs" | "cjs" | "javascript" | "mts" | "cts" => "js",
+        "shell" | "zsh" | "console" | "bash" | "fish" => "sh",
+        "csharp" => "cs",
+        "makefile" | "mk" => "make",
+        "html" | "htm" | "svg" | "svelte" | "vue" => "xml",
+        "py" => "python",
+        "rs" => "rust",
+        "yml" => "yaml",
+        "md" => "markdown",
+        "c++" => "cpp",
+        "golang" => "go",
+        other => other,
+    };
+    syntaxes().find_syntax_by_token(alias)
+}
+
+/// The highlight.js language a preview highlights `name` in
+/// (`syntax-highlight.ts::hasLanguageSupport`, with each registered
+/// language's built-in aliases and the app's `registerAliases`, the later
+/// winning: `jsx`/`tsx` are XML): the text after the last
+/// dot, lowercased, when it names a registered language or alias, so
+/// `Makefile` (no dot) is `makefile` and `notes.txt` has none.
+pub fn language_for_file(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let lang = match ext.as_str() {
+        "bash" | "sh" | "zsh" | "fish" => "bash",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" | "c++" | "h++" => "cpp",
+        "csharp" | "cs" | "c#" => "csharp",
+        "css" => "css",
+        "diff" | "patch" => "diff",
+        "go" | "golang" => "go",
+        "xml" | "htm" | "html" | "svg" | "svelte" | "vue" | "jsx" | "tsx" | "xhtml" | "rss"
+        | "atom" | "xjb" | "xsd" | "xsl" | "plist" | "wsf" => "xml",
+        "ini" | "toml" | "cfg" | "conf" | "env" | "properties" => "ini",
+        "java" | "jsp" => "java",
+        "javascript" | "js" | "mjs" | "cjs" => "javascript",
+        "json" | "jsonc" | "json5" => "json",
+        "kotlin" | "kt" | "kts" => "kotlin",
+        "lua" | "pluto" => "lua",
+        "makefile" | "mk" | "mak" | "make" => "makefile",
+        "markdown" | "md" | "mdx" | "mkdown" | "mkd" => "markdown",
+        "perl" | "pl" | "pm" => "perl",
+        "php" => "php",
+        "python" | "py" | "pyw" | "pyi" | "gyp" | "ipython" => "python",
+        "ruby" | "rb" | "gemspec" | "rake" | "podspec" | "thor" | "irb" => "ruby",
+        "rust" | "rs" => "rust",
+        "scss" | "sass" => "scss",
+        "shell" | "console" | "shellsession" => "shell",
+        "sql" => "sql",
+        "swift" => "swift",
+        "typescript" | "ts" | "mts" | "cts" => "typescript",
+        "yaml" | "yml" => "yaml",
+        _ => return None,
+    };
+    Some(lang)
+}
+
+/// One line's tokens: byte ranges into that line, contiguous and covering
+/// it, with adjacent equal kinds merged.
+pub type LineTokens = Vec<(Range<usize>, TokenKind)>;
+
+/// Tokenises `code` in `lang`, line by line (lines split on `\n`, without
+/// it). `None` when the language is missing or unknown: the WebView then
+/// shows the block unhighlighted.
+pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
+    let syntax = syntax_for(lang?)?;
+    let set = syntaxes();
+    let mut state = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut out = Vec::new();
+    for line in code.split('\n') {
+        // The grammars expect the newline (`load_defaults_newlines`).
+        let with_nl = format!("{line}\n");
+        let ops = match state.parse_line(&with_nl, set) {
+            Ok(ops) => ops,
+            Err(_) => return None,
+        };
+        let mut tokens: LineTokens = Vec::new();
+        let mut push = |range: Range<usize>, kind: TokenKind| {
+            if range.is_empty() {
+                return;
+            }
+            match tokens.last_mut() {
+                Some((last, k)) if *k == kind && last.end == range.start => last.end = range.end,
+                _ => tokens.push((range, kind)),
+            }
+        };
+        let mut at = 0;
+        for (offset, op) in ops {
+            let offset = offset.min(line.len());
+            push(at..offset, classify(stack.as_slice()));
+            at = offset;
+            if stack.apply(&op).is_err() {
+                return None;
+            }
+        }
+        push(at..line.len(), classify(stack.as_slice()));
+        out.push(tokens);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds_of(code: &str, lang: &str) -> Vec<(String, TokenKind)> {
+        let lines = highlight(code, Some(lang)).expect("known language");
+        code.split('\n')
+            .zip(lines)
+            .flat_map(|(line, tokens)| {
+                tokens
+                    .into_iter()
+                    .map(move |(r, k)| (line[r].to_string(), k))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn kind(tokens: &[(String, TokenKind)], text: &str) -> TokenKind {
+        tokens
+            .iter()
+            .find(|(t, _)| t.contains(text))
+            .unwrap_or_else(|| panic!("{text} in {tokens:?}"))
+            .1
+    }
+
+    #[test]
+    fn rust_tokens_take_the_hljs_classes() {
+        let tokens = kinds_of("fn main() {\n    // hi\n    let s = \"x\"; 42\n}", "rust");
+        assert_eq!(kind(&tokens, "fn"), TokenKind::Keyword);
+        assert_eq!(kind(&tokens, "main"), TokenKind::Title);
+        assert_eq!(kind(&tokens, "// hi"), TokenKind::Comment);
+        assert_eq!(kind(&tokens, "\"x\""), TokenKind::String);
+        assert_eq!(kind(&tokens, "42"), TokenKind::Literal);
+    }
+
+    #[test]
+    fn symbols_take_the_built_in_colour() {
+        let tokens = kinds_of("x = :sym", "ruby");
+        assert_eq!(kind(&tokens, ":sym"), TokenKind::BuiltIn, "{tokens:?}");
+    }
+
+    #[test]
+    fn tokens_cover_every_line_exactly() {
+        let code = "def f(a):\n\n    return a  # done\n";
+        let lines = highlight(code, Some("python")).unwrap();
+        for (line, tokens) in code.split('\n').zip(&lines) {
+            let mut at = 0;
+            for (r, _) in tokens {
+                assert_eq!(r.start, at, "contiguous in {line:?}");
+                at = r.end;
+            }
+            assert_eq!(at, line.len(), "covers {line:?}");
+        }
+        assert_eq!(lines.len(), code.split('\n').count());
+    }
+
+    #[test]
+    fn missing_or_unknown_languages_stay_plain_and_aliases_resolve() {
+        assert_eq!(highlight("x", None), None);
+        assert_eq!(highlight("x", Some("")), None);
+        assert_eq!(highlight("x", Some("no-such-language")), None);
+        assert!(highlight("const a = 1", Some("ts")).is_some());
+        assert!(highlight("echo hi", Some("bash")).is_some());
+        assert!(highlight("", Some("rust")).is_some(), "empty code");
+    }
+
+    #[test]
+    fn palettes_match_the_webview_in_both_schemes() {
+        assert_eq!(TokenKind::Keyword.color(false), Rgba::hex(0xd73a49));
+        assert_eq!(TokenKind::Keyword.color(true), Rgba::hex(0xff7b72));
+        assert_eq!(TokenKind::String.color(false), Rgba::hex(0x032f62));
+        assert_eq!(TokenKind::Comment.color(true), Rgba::hex(0x8b949e));
+        assert!(TokenKind::Section.bold() && !TokenKind::Title.bold());
+    }
+
+    #[test]
+    fn files_take_the_webviews_registered_languages_by_extension() {
+        for (name, lang) in [
+            ("main.rs", Some("rust")),
+            ("App.TSX", Some("xml")),
+            ("Makefile", Some("makefile")),
+            ("Cargo.toml", Some("ini")),
+            ("script.sh", Some("bash")),
+            ("notes.txt", None),
+            ("README", None),
+            ("archive.tar.gz", None),
+            // highlight.js's own aliases (the review found these missing).
+            ("Info.plist", Some("xml")),
+            ("schema.xsd", Some("xml")),
+            ("page.jsp", Some("java")),
+            ("build.mak", Some("makefile")),
+            ("session.irb", Some("ruby")),
+            ("deps.gyp", Some("python")),
+            ("run.console", Some("shell")),
+            ("", None),
+        ] {
+            assert_eq!(language_for_file(name), lang, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_preview_languages_syntect_carries_are_highlighted() {
+        for (name, code) in [
+            ("a.rs", "fn main() {}"),
+            ("a.py", "def f(): pass"),
+            ("a.ts", "const a = 1"),
+            ("a.json", "{\"a\": 1}"),
+            ("a.sh", "echo hi"),
+            ("a.go", "package main"),
+            ("a.c", "int main() {}"),
+            ("a.cs", "class A {}"),
+            ("a.html", "<p>x</p>"),
+            ("a.yml", "a: 1"),
+            ("Makefile", "all:\n\techo hi"),
+        ] {
+            let lang = language_for_file(name).unwrap();
+            assert!(highlight(code, Some(lang)).is_some(), "{name} ({lang})");
+        }
+    }
+
+    #[test]
+    fn a_huge_block_tokenises_without_panicking() {
+        let code = "let x = 1;\n".repeat(5_000);
+        let lines = highlight(&code, Some("rust")).unwrap();
+        assert_eq!(lines.len(), 5_001);
+    }
+}

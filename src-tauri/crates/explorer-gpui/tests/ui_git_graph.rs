@@ -1,0 +1,2876 @@
+//! Headless UI tests for the commit graph (`git.showGraph`) against REAL
+//! temp repositories driven with the git CLI. Assertions read what the
+//! window painted (rows, ref chips, detail files, modal titles) and what git
+//! reports afterwards (refs, HEAD, files).
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::model::git_graph_ops::GraphOp;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::git_graph::GitGraphView;
+use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+const T0: i64 = 1_700_000_000;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+}
+
+/// The fixture's commits: `init` (tag v1) ← `second` (main) and
+/// `init` ← `feature work` (feature).
+struct Oids {
+    init: String,
+    second: String,
+    feature: String,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+fn git_env(dir: &Path, args: &[&str], time: Option<i64>) -> String {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+        .args(["-c", "core.autocrlf=false", "-c", "init.defaultBranch=main"])
+        .args(args);
+    if let Some(t) = time {
+        let date = format!("@{t} +0000");
+        cmd.env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    git_env(dir, args, None)
+}
+
+fn rev(dir: &Path, name: &str) -> String {
+    git(dir, &["rev-parse", name]).trim().to_string()
+}
+
+fn commit(dir: &Path, file: &str, body: &str, msg: &str, time: i64) -> String {
+    fs::write(dir.join(file), body).unwrap();
+    git(dir, &["add", "-A"]);
+    git_env(dir, &["commit", "-q", "-m", msg], Some(time));
+    rev(dir, "HEAD")
+}
+
+fn repo() -> (TempDir, PathBuf, Oids) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap().join("work");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let init = commit(&root, "a.txt", "a\n", "init", T0);
+    git(&root, &["tag", "v1"]);
+    git(&root, &["branch", "feature"]);
+    let second = commit(&root, "b.txt", "b\n", "second", T0 + 100);
+    git(&root, &["switch", "-q", "feature"]);
+    let feature = commit(&root, "f.txt", "f\n", "feature work", T0 + 200);
+    git(&root, &["switch", "-q", "main"]);
+    (
+        dir,
+        root,
+        Oids {
+            init,
+            second,
+            feature,
+        },
+    )
+}
+
+fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf) -> Fixture {
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        // Deterministic: blocking work runs on the test scheduler.
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        // The graph is behind its feature flag (default off, as in the WebView).
+        state.settings.enable_git_graph = true;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1400.), px(900.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn fixture(cx: &mut TestAppContext) -> (Fixture, Oids) {
+    let (dir, root, oids) = repo();
+    (open(cx, dir, root), oids)
+}
+
+/// A fixture with the graph already shown.
+fn shown(cx: &mut TestAppContext) -> (Fixture, Oids) {
+    let (fx, oids) = fixture(cx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"), "graph shown");
+    (fx, oids)
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 4);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn exists(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).is_some())
+        .unwrap()
+}
+
+/// Texts painted inside the element with id `id`.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The names the active pane's file list holds.
+fn listed(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+fn row(oid: &str) -> String {
+    format!("graph-row-{oid}")
+}
+
+fn graph(cx: &mut TestAppContext, fx: &Fixture) -> Entity<GitGraphView> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).graph().expect("graph shown")
+    })
+}
+
+/// The oids of the graph's rows, newest first.
+fn row_oids(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let g = graph(cx, fx);
+    g.read_with(cx, |g, _| {
+        g.state().rows().iter().map(|r| r.oid.clone()).collect()
+    })
+}
+
+/// Right-clicks the row of `oid` and picks menu item `index` (separators
+/// count).
+fn menu(cx: &mut TestAppContext, fx: &Fixture, oid: &str, index: usize) {
+    let id = ElementId::from(SharedString::from(row(oid)));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+    assert!(exists(cx, fx, "popup-menu"), "menu opened");
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(index, cx)
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+type Toasts = Rc<std::cell::RefCell<Vec<(ToastKind, String)>>>;
+
+/// Records the toasts the active pane raises from now on.
+fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
+    let toasts: Toasts = Rc::default();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(&pane, move |_, ev: &PaneEvent, _| {
+            if let PaneEvent::Toast(kind, msg) = ev {
+                sink.borrow_mut().push((*kind, msg.clone()));
+            }
+        })
+        .detach()
+    });
+    toasts
+}
+
+fn has_toast(toasts: &Toasts, kind: ToastKind, msg: &str) -> bool {
+    toasts.borrow().iter().any(|(k, m)| *k == kind && m == msg)
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    let g = graph(cx, fx);
+    g.read_with(cx, |g, _| g.state().selected().map(str::to_string))
+}
+
+fn head_branch(root: &Path) -> String {
+    git(root, &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_string()
+}
+
+fn subject(root: &Path, rev: &str) -> String {
+    git(root, &["log", "-1", "--format=%s", rev])
+        .trim()
+        .to_string()
+}
+
+fn ref_exists(root: &Path, name: &str) -> bool {
+    Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--verify", "-q", name])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// Lets the graph's repository watch fire and its debounce run.
+fn repo_changed(cx: &mut TestAppContext, fx: &Fixture) {
+    assert!(
+        fx.watcher.changed(&fx.root) > 0,
+        "the graph watches the repo"
+    );
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, fx);
+}
+
+/// Types into the open prompt and confirms it.
+fn answer_prompt(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    let g = graph(cx, fx);
+    let input = g.read_with(cx, |g, _| g.prompt_input().expect("prompt open"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |i, cx| i.set_value(text, w, cx))
+    })
+    .unwrap();
+    settle(cx, fx);
+    click(cx, fx, "graph-modal-ok");
+}
+
+fn picker_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    })
+}
+
+fn picker_selected(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().and_then(|p| p.read(cx).selected_label())
+    })
+}
+
+/// The fixture commits' date cell, in the locale's order ("Nov 14, 2023"
+/// or "14 Nov 2023").
+fn date() -> String {
+    explorer_gpui::domain::git_graph::format_graph_date_locale(
+        T0,
+        explorer_gpui::ui::app_state::AppState::now_ms(),
+        explorer_gpui::model::git_graph::system_date_locale(),
+    )
+}
+
+// Row menu indices (separators count). A row with an inactive branch head:
+const M_CREATE_BRANCH: usize = 0;
+const M_CREATE_TAG: usize = 1;
+const M_CHECKOUT: usize = 3;
+const M_CHERRY_PICK: usize = 4;
+const M_REVERT: usize = 5;
+const M_MERGE: usize = 7;
+const M_RESET: usize = 9;
+const M_RENAME: usize = 10;
+const M_DELETE_FEATURE: usize = 12;
+const M_COPY_HASH_FEATURE: usize = 14;
+const M_COPY_SUBJECT_FEATURE: usize = 15;
+// The tagged `init` row (no branch head): ─ at 10, Delete Tag at 11.
+const M_DELETE_TAG_INIT: usize = 11;
+
+// ── Showing the graph ───────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn rows_span_the_list_so_columns_line_up_with_the_header(cx: &mut TestAppContext) {
+    // Found on the release binary: rows sized to their content, so the
+    // Author/Date/Commit cells followed each message instead of sitting
+    // under their headers.
+    let (fx, oids) = shown(cx);
+    let bounds = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+            .expect("element painted")
+    };
+    let header = bounds(cx, "graph-header-message".into());
+    let short = bounds(cx, row(&oids.init));
+    let long = bounds(cx, row(&oids.feature));
+    assert!(
+        short.right() > header.right(),
+        "a row reaches past the message column: row {:?}, header message {:?}",
+        short,
+        header
+    );
+    assert_eq!(
+        short.size.width, long.size.width,
+        "every row has the same width"
+    );
+}
+
+#[gpui_kit::test]
+fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext) {
+    let (fx, o) = fixture(cx);
+    assert!(!exists(cx, &fx, "git-graph"));
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        row_oids(cx, &fx),
+        [o.feature.clone(), o.second.clone(), o.init.clone()],
+        "newest first"
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.feature)),
+        ["feature", "feature work", date().as_str()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.second)),
+        ["main", "second", date().as_str()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.init)),
+        ["v1", "init", date().as_str()]
+    );
+    assert!(exists(cx, &fx, "graph-ref-branch-main"));
+    assert!(exists(cx, &fx, "graph-ref-tag-v1"));
+    assert!(!exists(cx, &fx, "graph-detached"), "HEAD is on a branch");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(
+        !exists(cx, &fx, "git-graph"),
+        "toggled back to the file list"
+    );
+    assert!(exists(cx, &fx, "nav-bar"), "with its navigation bar back");
+}
+
+/// The parity report's graph findings, against `GitGraphHeader.svelte`
+/// and `GitGraphCommitRow.svelte`: no "Git Graph — repo" title row and no
+/// Filter text button (the branch filter is an icon in the header's lanes
+/// column), one 26px header; ref chips outlined on a 15% tint rather than
+/// filled; and a "···" references button on every row that has refs.
+#[gpui_kit::test]
+fn the_graph_header_chips_and_reference_menu_follow_the_webview(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let all_texts = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert!(
+        !exists(cx, &fx, "nav-bar"),
+        "the graph takes the navigation bar's place"
+    );
+    assert!(
+        !all_texts
+            .iter()
+            .any(|t| t.starts_with("Git Graph") || t.starts_with("Filter")),
+        "no title row or Filter button: {all_texts:?}"
+    );
+    let header = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-header").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("header");
+    assert!(
+        (header.size.height - gpui_kit::px(26.)).abs() < gpui_kit::px(0.5),
+        "{header:?}"
+    );
+    let toggle = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-filter-toggle").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("the branch filter icon");
+    let message = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-header-message").map(|e| e.bounds())
+        })
+        .unwrap()
+        .unwrap();
+    assert!(
+        toggle.right() <= message.left(),
+        "in the lanes column: {toggle:?}"
+    );
+    // Outlined chips: the inside is the branch hue at 15%, not opaque.
+    let chip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("graph-ref-branch-main").map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("main chip");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let centre = gpui_kit::point(f32::from(chip.center().x), f32::from(chip.center().y));
+    let fill = quads
+        .iter()
+        .rev()
+        .filter_map(|q| common::paint::paint_at(q, scale, centre))
+        .find_map(|p| match p {
+            common::paint::Paint::Solid(c) => Some(c),
+            _ => None,
+        })
+        .expect("a chip fill");
+    assert!(fill.a > 0.1 && fill.a < 0.3, "a 15% tint: {fill:?}");
+    // The references button: on the rows with refs, not on plain ones.
+    assert!(
+        exists(cx, &fx, &format!("graph-refs-{}", o.second)),
+        "main's row"
+    );
+    assert!(
+        exists(cx, &fx, &format!("graph-refs-{}", o.init)),
+        "v1's row"
+    );
+    // Clicking it opens the row's menu: its references, then its commit
+    // actions (the context menu's own, ending in Copy Commit Subject).
+    assert!(!exists(cx, &fx, "popup-menu"));
+    click(cx, &fx, &format!("graph-refs-button-{}", o.init));
+    assert!(exists(cx, &fx, "popup-menu"), "the references menu opened");
+}
+
+#[gpui_kit::test]
+fn ctrl_alt_g_toggles_the_graph(cx: &mut TestAppContext) {
+    let (fx, o) = fixture(cx);
+    keys(cx, &fx, "ctrl-alt-g");
+    assert!(exists(cx, &fx, &row(&o.second)));
+    keys(cx, &fx, "ctrl-alt-g");
+    assert!(!exists(cx, &fx, "git-graph"));
+}
+
+#[gpui_kit::test]
+fn outside_a_repository_it_toasts_instead(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("x.txt"), "x").unwrap();
+    let fx = open(cx, dir, root);
+    let toasts = record_toasts(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Info,
+        "Not inside a git repository"
+    ));
+}
+
+/// Finding the repository reads the disk (it can sit on a stalled mount),
+/// so the command returns before it and the graph appears once the lookup
+/// lands (A:098).
+#[gpui_kit::test]
+fn showing_the_graph_finds_its_repository_off_the_ui_thread(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    // Dispatch, let its effects flush, then paint without running tasks.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+    })
+    .unwrap();
+    let shown_at_once = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("git-graph").is_some()
+        })
+        .unwrap();
+    assert!(
+        !shown_at_once,
+        "the command handler looked the repository up on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "git-graph"), "graph shown once found");
+}
+
+/// A second toggle while the first is still finding the repository cancels
+/// it: two presses leave the list showing, as they would with a fast disk.
+#[gpui_kit::test]
+fn toggling_twice_while_the_repository_lookup_runs_leaves_the_list(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    for _ in 0..2 {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+        })
+        .unwrap();
+    }
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"), "the second toggle cancelled");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(
+        exists(cx, &fx, "git-graph"),
+        "a later toggle still shows it"
+    );
+}
+
+/// Navigating while the graph shows retargets it at the new folder's
+/// repository, or closes it back to the listing outside any (`34f6e2730`).
+#[gpui_kit::test]
+fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    let (_other_dir, other, _) = repo();
+    let navigate = |cx: &mut TestAppContext, to: &Path| {
+        let to = s(to);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&to, cx));
+        settle(cx, &fx);
+    };
+    navigate(cx, &other);
+    assert_eq!(
+        graph(cx, &fx).read_with(cx, |g, _| g.root().to_string()),
+        s(&other),
+        "the graph follows into the other repository"
+    );
+    let plain = tempfile::tempdir().unwrap();
+    fs::write(plain.path().join("loose.txt"), "x").unwrap();
+    navigate(cx, &fs::canonicalize(plain.path()).unwrap());
+    assert!(
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).graph().is_none()),
+        "outside a repository the graph closes"
+    );
+    assert_eq!(listed(cx, &fx), ["loose.txt"]);
+    keys(cx, &fx, "down");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, cx| ws
+            .active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .len()),
+        1,
+        "the list has the keyboard after the graph closed"
+    );
+}
+
+#[gpui_kit::test]
+fn the_graph_is_per_pane(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    run(cx, &fx, CommandId::GitShowGraph);
+    let shown: Vec<bool> = fx.ws.read_with(cx, |ws, cx| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| ws.pane(*id).unwrap().read(cx).graph().is_some())
+            .collect()
+    });
+    assert_eq!(shown.len(), 2);
+    assert_eq!(
+        shown.iter().filter(|s| **s).count(),
+        1,
+        "only the active pane"
+    );
+}
+
+#[gpui_kit::test]
+fn a_detached_head_is_flagged(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    git(&root, &["switch", "-q", "--detach", &o.init]);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let short = &o.init[..7];
+    assert_eq!(
+        texts_in(cx, &fx, "graph-detached"),
+        [format!("DETACHED HEAD @ {short}")]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.init)),
+        ["HEAD", "v1", "init", date().as_str()],
+        "the HEAD chip sits on the checked-out commit"
+    );
+}
+
+#[gpui_kit::test]
+fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    fs::write(root.join("a.txt"), "changed\n").unwrap();
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(row_oids(cx, &fx)[0], "*");
+    assert_eq!(
+        texts_in(cx, &fx, &row("*")),
+        ["Uncommitted Changes (1)", ""]
+    );
+    click(cx, &fx, &row("*"));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["M a.txt"]);
+}
+
+/// A long changed-file path stays on one line: the folder part truncates
+/// first and the file name stays whole inside the panel (`85312a65a`).
+#[gpui_kit::test]
+fn a_long_changed_file_path_truncates_on_one_line_keeping_its_name(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(4);
+    fs::create_dir_all(root.join(&folder)).unwrap();
+    let name = "AnExtremelyLongGeneratedComponentFileName.svelte";
+    let path = format!("{folder}{name}");
+    let oid = commit(&root, &path, "x\n", "long path", T0 + 300);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&oid));
+    let bounds = |cx: &mut TestAppContext, id: String| {
+        let id = ElementId::from(SharedString::from(id));
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+            .expect("rendered")
+    };
+    let panel = bounds(cx, "graph-detail".into());
+    let row_box = bounds(cx, format!("graph-file-{path}"));
+    let shown_name = bounds(cx, format!("graph-file-name-{path}"));
+    assert!(row_box.size.height <= px(21.), "one line: {row_box:?}");
+    assert!(
+        shown_name.right() <= panel.right() && shown_name.left() >= panel.left(),
+        "the name stays inside the panel: {shown_name:?} in {panel:?}"
+    );
+    assert!(
+        shown_name.size.width > px(200.),
+        "the whole name shows: {shown_name:?}"
+    );
+}
+
+// ── Selection and details ───────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn selecting_a_row_lists_its_changed_files(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    assert!(!exists(cx, &fx, "graph-detail"));
+    click(cx, &fx, &row(&o.second));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A b.txt"]);
+    press(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    press(cx, &fx, "home");
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.feature.as_str()));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A f.txt"]);
+    press(cx, &fx, "escape");
+    assert!(
+        !exists(cx, &fx, "graph-detail"),
+        "Escape closes the details"
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_up_and_down_follow_the_selected_line(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    click(cx, &fx, &row(&o.feature));
+    // The feature line's parent is `init`, past `second` on another line.
+    keys(cx, &fx, "ctrl-down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    keys(cx, &fx, "ctrl-up");
+    assert_ne!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+}
+
+#[gpui_kit::test]
+fn an_external_commit_refreshes_the_open_graph(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let third = commit(&fx.root, "c.txt", "c\n", "third", T0 + 300);
+    repo_changed(cx, &fx);
+    assert_eq!(row_oids(cx, &fx)[0], third);
+    assert_eq!(
+        texts_in(cx, &fx, &row(&third)),
+        ["main", "third", date().as_str()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&o.second)),
+        ["second", date().as_str()],
+        "main's chip moved"
+    );
+}
+
+// ── Row actions ─────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn create_branch_and_tag_from_a_row(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let toasts = record_toasts(cx, &fx);
+    menu(cx, &fx, &o.init, M_CREATE_BRANCH);
+    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New branch name"]);
+    answer_prompt(cx, &fx, "topic");
+    assert!(!exists(cx, &fx, "graph-modal"));
+    assert_eq!(rev(&fx.root, "topic"), o.init);
+    assert_eq!(head_branch(&fx.root), "main", "creating does not switch");
+    assert!(exists(cx, &fx, "graph-ref-branch-topic"));
+    assert!(has_toast(&toasts, ToastKind::Success, "Create branch done"));
+
+    menu(cx, &fx, &o.second, M_CREATE_TAG);
+    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New tag name"]);
+    answer_prompt(cx, &fx, "v2");
+    assert_eq!(rev(&fx.root, "v2^{commit}"), o.second);
+    assert!(exists(cx, &fx, "graph-ref-tag-v2"));
+}
+
+#[gpui_kit::test]
+fn an_invalid_branch_name_is_refused(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let toasts = record_toasts(cx, &fx);
+    menu(cx, &fx, &o.init, M_CREATE_BRANCH);
+    answer_prompt(cx, &fx, "-bad");
+    assert!(!ref_exists(&fx.root, "refs/heads/-bad"));
+    assert!(toasts.borrow().iter().any(|(k, _)| *k == ToastKind::Error));
+}
+
+#[gpui_kit::test]
+fn rename_a_branch_from_its_row(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.feature, M_RENAME);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["Rename branch 'feature'"]
+    );
+    answer_prompt(cx, &fx, "renamed");
+    assert!(!ref_exists(&fx.root, "refs/heads/feature"));
+    assert_eq!(rev(&fx.root, "renamed"), o.feature);
+}
+
+#[gpui_kit::test]
+fn checkout_switches_to_the_rows_branch(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.feature, M_CHECKOUT);
+    assert_eq!(head_branch(&fx.root), "feature");
+    assert!(fx.root.join("f.txt").exists());
+    // The tagged commit has no branch: a detached checkout.
+    menu(cx, &fx, &o.init, M_CHECKOUT);
+    assert_eq!(rev(&fx.root, "HEAD"), o.init);
+    assert!(exists(cx, &fx, "graph-detached"));
+    // The badge stands until HEAD is on a branch again.
+    menu(cx, &fx, &o.second, M_CHECKOUT);
+    assert_eq!(head_branch(&fx.root), "main");
+    assert!(!exists(cx, &fx, "graph-detached"));
+}
+
+#[gpui_kit::test]
+fn cherry_pick_and_revert_add_commits_to_the_current_branch(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.feature, M_CHERRY_PICK);
+    assert_eq!(rev(&fx.root, "HEAD~1"), o.second);
+    assert_eq!(subject(&fx.root, "HEAD"), "feature work");
+    assert!(fx.root.join("f.txt").exists());
+    let picked = rev(&fx.root, "HEAD");
+    assert_eq!(row_oids(cx, &fx)[0], picked, "the graph reloaded");
+
+    menu(cx, &fx, &o.second, M_REVERT);
+    assert_eq!(subject(&fx.root, "HEAD"), "Revert \"second\"");
+    assert!(!fx.root.join("b.txt").exists());
+}
+
+#[gpui_kit::test]
+fn merge_then_undo_restores_the_branch(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.feature, M_MERGE);
+    assert_eq!(rev(&fx.root, "HEAD^1"), o.second);
+    assert_eq!(rev(&fx.root, "HEAD^2"), o.feature);
+    keys(cx, &fx, "ctrl-z");
+    assert!(exists(cx, &fx, "graph-undo-confirm"), "undo asks first");
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "main"), o.second);
+    assert_eq!(head_branch(&fx.root), "main");
+    assert!(!fx.root.join("f.txt").exists());
+}
+
+#[gpui_kit::test]
+fn reset_asks_for_a_mode(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.init, M_RESET);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["Reset current branch to \u{201c}init\u{201d}"]
+    );
+    click(cx, &fx, "graph-reset-soft");
+    assert_eq!(rev(&fx.root, "main"), o.init);
+    assert_eq!(
+        git(&fx.root, &["diff", "--cached", "--name-only"]).trim(),
+        "b.txt",
+        "soft keeps the change staged"
+    );
+    git(&fx.root, &["reset", "-q", "--hard", &o.second]);
+    repo_changed(cx, &fx);
+    menu(cx, &fx, &o.init, M_RESET);
+    click(cx, &fx, "graph-reset-hard");
+    assert_eq!(rev(&fx.root, "main"), o.init);
+    assert!(!fx.root.join("b.txt").exists(), "hard discards it");
+}
+
+#[gpui_kit::test]
+fn escape_and_cancel_dismiss_a_confirmation_without_acting(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.init, M_RESET);
+    press(cx, &fx, "escape");
+    assert!(!exists(cx, &fx, "graph-modal"));
+    menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
+    click(cx, &fx, "graph-modal-cancel");
+    assert!(!exists(cx, &fx, "graph-modal"));
+    assert_eq!(rev(&fx.root, "main"), o.second);
+    assert_eq!(rev(&fx.root, "feature"), o.feature);
+}
+
+#[gpui_kit::test]
+fn deleting_an_unmerged_branch_needs_force_and_can_be_undone(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let toasts = record_toasts(cx, &fx);
+    menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["Delete branch 'feature'"]
+    );
+    click(cx, &fx, "graph-delete-branch");
+    assert_eq!(rev(&fx.root, "feature"), o.feature, "unmerged: refused");
+    assert!(toasts.borrow().iter().any(|(k, _)| *k == ToastKind::Error));
+
+    menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
+    click(cx, &fx, "graph-force-delete-branch");
+    assert!(!ref_exists(&fx.root, "refs/heads/feature"));
+    assert!(!exists(cx, &fx, "graph-ref-branch-feature"));
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Success,
+        "Delete branch 'feature' done"
+    ));
+
+    keys(cx, &fx, "ctrl-z");
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "feature"), o.feature, "restored");
+    assert!(exists(cx, &fx, "graph-ref-branch-feature"));
+}
+
+#[gpui_kit::test]
+fn deleting_a_tag_can_be_undone(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.init, M_DELETE_TAG_INIT);
+    assert_eq!(texts_in(cx, &fx, "graph-modal")[0], "Delete tag 'v1'?");
+    click(cx, &fx, "graph-delete-tag");
+    assert!(!ref_exists(&fx.root, "refs/tags/v1"));
+    keys(cx, &fx, "ctrl-z");
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "v1^{commit}"), o.init);
+}
+
+#[gpui_kit::test]
+fn undo_with_nothing_recorded_says_so(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    let toasts = record_toasts(cx, &fx);
+    keys(cx, &fx, "ctrl-z");
+    assert!(!exists(cx, &fx, "graph-modal"));
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Info,
+        "Nothing to undo in this git graph"
+    ));
+}
+
+#[gpui_kit::test]
+fn undo_is_refused_when_the_branch_moved_since(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let toasts = record_toasts(cx, &fx);
+    menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
+    click(cx, &fx, "graph-force-delete-branch");
+    // Someone recreates the branch elsewhere before the undo.
+    git(&fx.root, &["branch", "feature", &o.init]);
+    repo_changed(cx, &fx);
+    keys(cx, &fx, "ctrl-z");
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "feature"), o.init, "left alone");
+    assert!(toasts.borrow().iter().any(|(k, _)| *k == ToastKind::Error));
+}
+
+#[gpui_kit::test]
+fn copy_hash_and_subject_write_the_clipboard(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    menu(cx, &fx, &o.feature, M_COPY_HASH_FEATURE);
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some(o.feature.as_str()));
+    menu(cx, &fx, &o.feature, M_COPY_SUBJECT_FEATURE);
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(text.as_deref(), Some("feature work"));
+}
+
+#[gpui_kit::test]
+fn stash_rows_apply_and_pop(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    fs::write(root.join("a.txt"), "stashed\n").unwrap();
+    git(&root, &["stash", "-q"]);
+    let stash = rev(&root, "stash@{0}");
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "graph-ref-stash-stash@{0}"));
+    // Apply Stash, Pop Stash, ─, Copy Commit Hash
+    menu(cx, &fx, &stash, 0);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("a.txt")).unwrap(),
+        "stashed\n"
+    );
+    assert!(ref_exists(&fx.root, "refs/stash"), "apply keeps the stash");
+    git(&fx.root, &["checkout", "--", "a.txt"]);
+    repo_changed(cx, &fx);
+    menu(cx, &fx, &stash, 1);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("a.txt")).unwrap(),
+        "stashed\n"
+    );
+    assert!(!ref_exists(&fx.root, "refs/stash"), "pop drops it");
+}
+
+// ── Remotes ─────────────────────────────────────────────────────────────────
+
+/// `work` with an `origin` (a bare clone) that has gained a commit on main
+/// and a branch `remote-x` since `work` last fetched. Returns the new oids.
+fn with_origin(root: &Path) -> (String, String) {
+    let parent = root.parent().unwrap();
+    git(parent, &["clone", "-q", "--bare", "work", "origin.git"]);
+    git(root, &["remote", "add", "origin", "../origin.git"]);
+    git(root, &["fetch", "-q", "origin"]);
+    git(root, &["branch", "-q", "-u", "origin/main", "main"]);
+    git(parent, &["clone", "-q", "origin.git", "other"]);
+    let other = parent.join("other");
+    let upstream = commit(&other, "u.txt", "u\n", "upstream", T0 + 400);
+    git(&other, &["push", "-q", "origin", "main"]);
+    git(&other, &["switch", "-q", "-c", "remote-x"]);
+    let rx = commit(&other, "r.txt", "r\n", "remote x", T0 + 500);
+    git(&other, &["push", "-q", "origin", "remote-x"]);
+    (upstream, rx)
+}
+
+#[gpui_kit::test]
+fn f5_fetches_every_remote_then_reloads(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    let (upstream, rx) = with_origin(&root);
+    let fx = open(cx, dir, root);
+    let toasts = record_toasts(cx, &fx);
+    let before = rev(&fx.root, "origin/main");
+    fs::write(fx.root.join("unseen.txt"), "x").unwrap();
+    keys(cx, &fx, "f5");
+    assert!(
+        listed(cx, &fx).contains(&"unseen.txt".to_string()),
+        "without the graph F5 refreshes the file list"
+    );
+    assert_eq!(rev(&fx.root, "origin/main"), before, "and does not fetch");
+    assert!(toasts.borrow().is_empty());
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, &row(&upstream)));
+    keys(cx, &fx, "f5");
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Info,
+        "Refreshing graph\u{2026}"
+    ));
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Success,
+        "Fetched from remotes"
+    ));
+    assert_eq!(rev(&fx.root, "origin/main"), upstream);
+    assert_eq!(
+        texts_in(cx, &fx, &row(&upstream)),
+        ["origin/main", "upstream", date().as_str()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &row(&rx)),
+        ["origin/remote-x", "remote x", date().as_str()]
+    );
+    assert_eq!(head_branch(&fx.root), "main", "fetch does not move HEAD");
+    assert_eq!(rev(&fx.root, "main"), o.second, "fetch does not merge");
+}
+
+#[gpui_kit::test]
+fn a_remote_only_branch_checks_out_as_a_tracking_branch(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    let (_, rx) = with_origin(&root);
+    git(&root, &["fetch", "-q", "origin"]);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    // Create Branch, Create Tag, ─, Checkout remote-x (tracking origin/remote-x)
+    menu(cx, &fx, &rx, 3);
+    assert_eq!(head_branch(&fx.root), "remote-x");
+    assert_eq!(
+        git(
+            &fx.root,
+            &["rev-parse", "--abbrev-ref", "remote-x@{upstream}"]
+        )
+        .trim(),
+        "origin/remote-x"
+    );
+    // `.ref-remote-sub`: the remote as a pill inside the branch chip.
+    assert_eq!(
+        texts_in(cx, &fx, &row(&rx))[..2],
+        ["remote-x", "origin"],
+        "the local branch folds its remote twin"
+    );
+}
+
+// ── Filters ─────────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn branch_filters_hide_other_lines(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    assert!(exists(cx, &fx, "graph-filter-bar"));
+    click(cx, &fx, "graph-filter-branch-feature");
+    assert_eq!(row_oids(cx, &fx), [o.second.clone(), o.init.clone()]);
+    click(cx, &fx, "graph-filter-all");
+    assert_eq!(
+        row_oids(cx, &fx),
+        [o.feature.clone(), o.second.clone(), o.init.clone()]
+    );
+    // "All" again narrows to nothing but HEAD's history.
+    click(cx, &fx, "graph-filter-all");
+    click(cx, &fx, "graph-filter-branch-feature");
+    assert_eq!(row_oids(cx, &fx), [o.feature.clone(), o.init.clone()]);
+}
+
+#[gpui_kit::test]
+fn local_only_and_hide_remote_only_drop_remote_lines(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    let (upstream, rx) = with_origin(&root);
+    git(&root, &["fetch", "-q", "origin"]);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(row_oids(cx, &fx).contains(&rx));
+    click(cx, &fx, "graph-filter-toggle");
+    click(cx, &fx, "graph-filter-hide-remote");
+    let rows = row_oids(cx, &fx);
+    assert!(!rows.contains(&rx), "remote-x exists only on origin");
+    assert!(rows.contains(&upstream), "origin/main has a local twin");
+    click(cx, &fx, "graph-filter-hide-remote");
+    click(cx, &fx, "graph-filter-local");
+    assert_eq!(
+        row_oids(cx, &fx),
+        [o.feature.clone(), o.second.clone(), o.init.clone()]
+    );
+}
+
+#[gpui_kit::test]
+fn a_file_path_filter_keeps_only_commits_touching_it(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    // The path field takes focus as the bar opens.
+    type_text(cx, &fx, "f.txt");
+    assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
+    assert_eq!(texts_in(cx, &fx, "graph-header-message"), ["Path: f.txt"]);
+}
+
+// ── Palette ─────────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn the_palette_offers_live_git_targets_only_with_a_graph(cx: &mut TestAppContext) {
+    let (fx, o) = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "checkout branch feature");
+    assert!(!picker_labels(cx, &fx)
+        .iter()
+        .any(|l| l.starts_with("Git: Checkout Branch")));
+    press(cx, &fx, "escape");
+
+    run(cx, &fx, CommandId::GitShowGraph);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "checkout branch feature");
+    assert_eq!(
+        picker_selected(cx, &fx).as_deref(),
+        Some("Git: Checkout Branch feature")
+    );
+    press(cx, &fx, "enter");
+    assert_eq!(head_branch(&fx.root), "feature");
+    // Focus returns to the graph, so its keys and the palette work again.
+    keys(cx, &fx, "ctrl-shift-p");
+    let short = &o.init[..7];
+    type_text(cx, &fx, &format!("jump to commit {short}"));
+    assert_eq!(
+        picker_selected(cx, &fx),
+        Some(format!("Git: Jump to Commit {short} \u{2014} init"))
+    );
+    press(cx, &fx, "enter");
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+}
+
+#[gpui_kit::test]
+fn an_open_palette_updates_its_targets_and_keeps_the_highlight(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "checkout branch");
+    press(cx, &fx, "down");
+    let before = picker_selected(cx, &fx).expect("a highlighted row");
+    assert!(!picker_labels(cx, &fx).contains(&"Git: Checkout Branch aaa".to_string()));
+    git(&fx.root, &["branch", "aaa"]);
+    repo_changed(cx, &fx);
+    assert!(
+        picker_labels(cx, &fx).contains(&"Git: Checkout Branch aaa".to_string()),
+        "the new branch appears while the palette is open"
+    );
+    assert_eq!(picker_selected(cx, &fx), Some(before), "highlight kept");
+}
+
+// ── Long histories ──────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn long_histories_load_in_pages_as_the_list_scrolls(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 750;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let first = row_oids(cx, &fx).len();
+    assert!(first < total, "the first page is partial ({first})");
+    for _ in 0..10 {
+        press(cx, &fx, "end");
+    }
+    let rows = row_oids(cx, &fx);
+    assert_eq!(rows.len(), total, "scrolling to the end loads the rest");
+    let last = rows.last().unwrap().clone();
+    assert_eq!(texts_in(cx, &fx, &row(&last))[0], "c0");
+}
+
+#[gpui_kit::test]
+fn hiding_the_graph_mid_operation_keeps_its_undo(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let g = graph(cx, &fx);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        g.update(cx, |g, cx| {
+            g.run_op(
+                GraphOp::DeleteBranch {
+                    name: "feature".into(),
+                    force: true,
+                },
+                cx,
+            )
+        });
+        pane.update(cx, |p, cx| p.toggle_graph(w, cx));
+    })
+    .unwrap();
+    drop(g);
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(!ref_exists(&fx.root, "refs/heads/feature"));
+    run(cx, &fx, CommandId::GitShowGraph);
+    keys(cx, &fx, "ctrl-z");
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "feature"), o.feature, "restored");
+}
+
+// ── Batch GG: inline detail, diffs, overflow, long paths, commit panel ──────
+
+fn open_sized(cx: &mut TestAppContext, dir: TempDir, root: PathBuf, w: f32, h: f32) -> Fixture {
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.settings.enable_git_graph = true;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(w), px(h)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn bounds_of(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<gpui_kit::Pixels> {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+        .expect("element painted")
+}
+
+fn right_click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    settle(cx, fx);
+}
+
+fn collect_graph_surface(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    name: &str,
+) -> common::layout::Surface {
+    use common::layout::{Axis, Rect, Role};
+    let box_b = bounds_of(cx, fx, "git-graph");
+    let hdr_b = bounds_of(cx, fx, "graph-header");
+    let content = Bounds {
+        origin: box_b.origin,
+        size: size(box_b.size.width.max(hdr_b.size.width), box_b.size.height),
+    };
+    cx.update_window(fx.handle, |_, w, _| {
+        common::layout::collect(w, name, &["git-graph"], Rect::of(content), Axis::Y, |id| {
+            if id.starts_with("graph-row-") || id.starts_with("graph-file-") || id == "graph-header"
+            {
+                Some(Role::Item)
+            } else if id.starts_with("graph-ref-")
+                || id.starts_with("graph-status-")
+                || id.starts_with("graph-author-")
+                || id.starts_with("graph-date-")
+                || id.starts_with("graph-oid-")
+                || id.starts_with("graph-parent-")
+                || id.starts_with("graph-header-")
+            {
+                Some(Role::Part)
+            } else {
+                None
+            }
+        })
+    })
+    .unwrap()
+}
+
+fn drag_handle_x(cx: &mut TestAppContext, fx: &Fixture, id: &str, dx: f32, release: bool) {
+    use gpui_kit::InputEvent as _;
+    let b = bounds_of(cx, fx, id);
+    let start = b.center();
+    let end = Point::new(start.x + px(dx), start.y);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: start,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: end,
+                pressed_button: Some(gpui_kit::MouseButton::Left),
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        if release {
+            w.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    button: gpui_kit::MouseButton::Left,
+                    position: end,
+                    modifiers: gpui_kit::Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+#[gpui_kit::test]
+fn inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata(
+    cx: &mut TestAppContext,
+) {
+    let (fx, o) = shown(cx);
+
+    // Clicking row 0 opens inline detail directly beneath it and above row 1 (#221).
+    click(cx, &fx, &row(&o.feature));
+    assert!(exists(cx, &fx, "graph-detail"));
+    let r0 = bounds_of(cx, &fx, &row(&o.feature));
+    let det = bounds_of(cx, &fx, "graph-detail");
+    let r1 = bounds_of(cx, &fx, &row(&o.second));
+    assert!(
+        det.top() >= r0.bottom() - px(1.),
+        "detail starts under clicked row: det={det:?} r0={r0:?}"
+    );
+    assert!(
+        det.bottom() <= r1.top() + px(1.),
+        "detail sits above the following row: det={det:?} r1={r1:?}"
+    );
+
+    // Metadata is hidden by default; toggling via header menu reveals it and persists.
+    assert!(!exists(cx, &fx, "graph-detail-meta"));
+    right_click(cx, &fx, "graph-header");
+    assert!(exists(cx, &fx, "graph-column-menu"));
+    click(cx, &fx, "graph-toggle-detail-meta");
+    assert!(exists(cx, &fx, "graph-detail-meta"));
+    let meta_texts = texts_in(cx, &fx, "graph-detail-meta");
+    assert!(meta_texts.iter().any(|t| t.contains(&o.feature)));
+    assert!(meta_texts.iter().any(|t| t.starts_with("Parents:")));
+    assert!(meta_texts.iter().any(|t| t.starts_with("Author:")));
+    assert!(meta_texts.iter().any(|t| t.starts_with("Date:")));
+    // Dismiss menu and toggle inline monospace diff for f.txt (#221, #499).
+    press(cx, &fx, "escape");
+    click(cx, &fx, "graph-file-f.txt");
+    assert!(exists(cx, &fx, "graph-file-diff"));
+    assert!(exists(cx, &fx, "graph-file-diff-lines"));
+    let diff_texts = texts_in(cx, &fx, "graph-file-diff-lines");
+    assert!(
+        diff_texts.iter().any(|t| t.contains("+f")),
+        "inline diff shows added line: {diff_texts:?}"
+    );
+    // Clicking the file again collapses the diff.
+    click(cx, &fx, "graph-file-f.txt");
+    assert!(!exists(cx, &fx, "graph-file-diff"));
+
+    // Clicking the same row again collapses the inline detail.
+    click(cx, &fx, &row(&o.feature));
+    assert!(!exists(cx, &fx, "graph-detail"));
+
+    // Reopening the graph preserves show_detail_meta, and merge commits show
+    // "merge of 2 parents" with stretched lane geometry (#390).
+    git(
+        &fx.root,
+        &["merge", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    let merge_oid = rev(&fx.root, "HEAD");
+    repo_changed(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&merge_oid));
+    assert!(exists(cx, &fx, "graph-detail-meta"));
+    let merge_meta = texts_in(cx, &fx, "graph-detail-meta");
+    assert!(
+        merge_meta.iter().any(|t| t.contains("merge of 2 parents")),
+        "merge parent note missing: {merge_meta:?}"
+    );
+    let surface = collect_graph_surface(cx, &fx, "git graph expanded merge detail");
+    common::layout::assert_clean(&surface, "git graph expanded merge detail");
+}
+
+#[gpui_kit::test]
+fn changed_files_overflow_stays_bounded_and_scrolls_to_last_file(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    for i in 0..28 {
+        let name = if i == 27 {
+            "z27-last.txt".to_string()
+        } else {
+            format!("f{i:02}.txt")
+        };
+        fs::write(root.join(&name), format!("line {i}\n")).unwrap();
+    }
+    git(&root, &["add", "-A"]);
+    git_env(&root, &["commit", "-q", "-m", "many files"], Some(T0 + 300));
+    let many = rev(&root, "HEAD");
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&many));
+    assert!(exists(cx, &fx, "graph-detail-files"));
+
+    let list_bounds = bounds_of(cx, &fx, "graph-detail-files");
+    assert!(
+        list_bounds.size.height <= px(330.),
+        "changed-files list must stay bounded (#510): {list_bounds:?}"
+    );
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| {
+            g.scroll_detail_files_to_bottom();
+            cx.notify();
+        });
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "graph-file-z27-last.txt"));
+    let last_bounds = bounds_of(cx, &fx, "graph-file-z27-last.txt");
+    assert!(
+        last_bounds.bottom() <= list_bounds.bottom() + px(2.),
+        "scrolling to bottom reveals final file: last={last_bounds:?} list={list_bounds:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn long_file_names_stay_single_line_at_wide_and_narrow_windows(cx: &mut TestAppContext) {
+    let deep = "alpha/beta/gamma/delta/epsilon/zeta/eta/theta/iota/kappa/final-report-2026.md";
+    for width in [1280., 700.] {
+        let (dir, root, _) = repo();
+        let target = root.join(deep);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let oid = commit(&root, deep, "hello\n", "deep path", T0 + 300);
+        let fx = open_sized(cx, dir, root, width, 760.);
+        run(cx, &fx, CommandId::GitShowGraph);
+        click(cx, &fx, &row(&oid));
+        let row_b = bounds_of(cx, &fx, &format!("graph-file-{deep}"));
+        let name_b = bounds_of(cx, &fx, &format!("graph-file-name-{deep}"));
+        let list_b = bounds_of(cx, &fx, "graph-detail-files");
+        assert!(
+            row_b.size.height <= px(24.),
+            "single line at {width}px: {row_b:?}"
+        );
+        assert!(
+            name_b.right() <= list_b.right() + px(2.),
+            "basename stays inside detail column at {width}px: name={name_b:?} list={list_b:?}"
+        );
+        let surface = collect_graph_surface(cx, &fx, &format!("long file path at {width}px"));
+        common::layout::assert_clean(&surface, &format!("long file path at {width}px"));
+    }
+}
+
+#[gpui_kit::test]
+fn inline_commit_panel_stages_and_commits_from_uncommitted_row(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    fs::write(fx.root.join("a.txt"), "a\nmodified\n").unwrap();
+    fs::write(fx.root.join("new.txt"), "brand new\n").unwrap();
+    repo_changed(cx, &fx);
+
+    click(
+        cx,
+        &fx,
+        &row(explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+    );
+    assert!(exists(cx, &fx, "graph-commit-box"));
+    let g = graph(cx, &fx);
+    assert_eq!(g.read_with(cx, |g, _| g.commit_button_label()), "Commit");
+    assert!(!g.read_with(cx, |g, cx| g.commit_enabled(cx)));
+
+    // Inline working-tree diff opens when clicking a modified file.
+    click(cx, &fx, "graph-file-a.txt");
+    assert!(exists(cx, &fx, "graph-file-diff-lines"));
+    assert!(texts_in(cx, &fx, "graph-file-diff-lines")
+        .iter()
+        .any(|t| t.contains("+modified")));
+
+    // Stage a.txt -> moves to Staged Changes and updates Commit (1).
+    click(cx, &fx, "graph-stage-a.txt");
+    assert!(exists(cx, &fx, "graph-unstage-a.txt"));
+    assert_eq!(
+        g.read_with(cx, |g, _| g.commit_button_label()),
+        "Commit (1)"
+    );
+    assert!(
+        !g.read_with(cx, |g, cx| g.commit_enabled(cx)),
+        "still disabled while message is empty"
+    );
+
+    // Typing a message enables Commit (1), and clicking commits it into HEAD.
+    let input = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |s, cx| s.set_value("feat: inline commit", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(g.read_with(cx, |g, cx| g.commit_enabled(cx)));
+    click(cx, &fx, "graph-commit-btn");
+    assert_eq!(subject(&fx.root, "HEAD"), "feat: inline commit");
+    let committed = rev(&fx.root, "HEAD");
+    assert!(row_oids(cx, &fx).contains(&committed));
+
+    // Uncommitted row stays expanded with remaining new.txt; stage it and commit via Ctrl+Enter.
+    assert!(exists(cx, &fx, "graph-stage-new.txt"));
+    click(cx, &fx, "graph-stage-new.txt");
+    let input2 = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("fresh commit textarea");
+    cx.update_window(fx.handle, |_, w, cx| {
+        input2.update(cx, |s, cx| {
+            s.set_value("feat: ctrl enter", w, cx);
+            s.focus(w, cx);
+        });
+    })
+    .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-enter");
+    assert_eq!(subject(&fx.root, "HEAD"), "feat: ctrl enter");
+    assert!(
+        !row_oids(cx, &fx)
+            .iter()
+            .any(|o| o == explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+        "working tree is now clean"
+    );
+}
+
+// ── Batch GG: header layout, column menu, zoom alignment, resize ────────────
+
+#[gpui_kit::test]
+fn header_columns_align_across_zooms_parent_toggle_and_horizontal_scroll(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+
+    // Parent column is hidden by default; toggle it on from the header column menu.
+    assert!(!exists(cx, &fx, "graph-header-parent"));
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-col-parent");
+    press(cx, &fx, "escape");
+    assert!(exists(cx, &fx, "graph-header-parent"));
+    assert_eq!(
+        texts_in(cx, &fx, &format!("graph-parent-{}", o.second)),
+        [o.init[..7].to_string()]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, &format!("graph-parent-{}", o.init)),
+        ["\u{2014}"]
+    );
+
+    // Column alignment holds at 80%, 100%, and 150% zoom.
+    for zoom in [80, 100, 150] {
+        set_zoom(cx, &fx, zoom);
+        for (hdr, cell) in [
+            ("graph-header-author", format!("graph-author-{}", o.feature)),
+            ("graph-header-date", format!("graph-date-{}", o.feature)),
+            ("graph-header-commit", format!("graph-oid-{}", o.feature)),
+            ("graph-header-parent", format!("graph-parent-{}", o.feature)),
+        ] {
+            let hb = bounds_of(cx, &fx, hdr);
+            let cb = bounds_of(cx, &fx, &cell);
+            assert!(
+                (hb.left() - cb.left()).abs() < px(2.) && (hb.right() - cb.right()).abs() < px(2.),
+                "column {hdr} misaligned at {zoom}%: hdr={hb:?} cell={cb:?}"
+            );
+        }
+    }
+    set_zoom(cx, &fx, 100);
+
+    // Narrow window + wide gutter + Parent column enables horizontal scroll;
+    // header and rows scroll together, and hiding columns clamps scrollLeft.
+    let (dir, root, o2) = repo();
+    let fx_narrow = open_sized(cx, dir, root, 620., 760.);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.git_graph.graph_width = Some(360.0);
+            s.git_graph.show_parent = true;
+        });
+    });
+    run(cx, &fx_narrow, CommandId::GitShowGraph);
+    let gn = graph(cx, &fx_narrow);
+    let max_x = gn.read_with(cx, |g, _| g.horizontal_max_scroll());
+    assert!(max_x > 10.0, "expected horizontal overflow, got {max_x}");
+    cx.update_window(fx_narrow.handle, |_, _, cx| {
+        gn.update(cx, |g, cx| g.set_horizontal_scroll(max_x, cx));
+    })
+    .unwrap();
+    settle(cx, &fx_narrow);
+    let hb = bounds_of(cx, &fx_narrow, "graph-header-parent");
+    let cb = bounds_of(cx, &fx_narrow, &format!("graph-parent-{}", o2.feature));
+    assert!(
+        (hb.left() - cb.left()).abs() < px(2.),
+        "header and row stay aligned when horizontally scrolled"
+    );
+    // Hiding columns clamps horizontal scroll back within the narrower bounds.
+    right_click(cx, &fx_narrow, "graph-header-parent");
+    click(cx, &fx_narrow, "graph-col-author");
+    click(cx, &fx_narrow, "graph-col-date");
+    click(cx, &fx_narrow, "graph-col-parent");
+    press(cx, &fx_narrow, "escape");
+    let left_after = gn.read_with(cx, |g, _| g.horizontal_scroll_left());
+    let max_after = gn.read_with(cx, |g, _| g.horizontal_max_scroll());
+    assert!(
+        left_after <= max_after + 1.0,
+        "scrollLeft clamped after hiding columns: left={left_after} max={max_after}"
+    );
+}
+
+#[gpui_kit::test]
+fn gutter_and_column_resize_drag_keyboard_zoom_and_retire(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let g = graph(cx, &fx);
+    let auto_w = g.read_with(cx, |g, cx| g.effective_graph_width(cx));
+    assert_eq!(auto_w, 36.0, "auto gutter width = 2 lanes * 14 + 8");
+
+    // Drag handle-graph at 80% zoom (+40 screen px => +50 design px) and persist.
+    set_zoom(cx, &fx, 80);
+    drag_handle_x(cx, &fx, "handle-graph", 40.0, true);
+    let after_80 = g.read_with(cx, |g, cx| g.effective_graph_width(cx));
+    assert!(
+        (after_80 - (auto_w + 50.0)).abs() < 2.0,
+        "zoom-aware graph drag: expected {}, got {after_80}",
+        auto_w + 50.0
+    );
+
+    // Drag handle-graph at 150% zoom (+60 screen px => +40 design px).
+    set_zoom(cx, &fx, 150);
+    drag_handle_x(cx, &fx, "handle-graph", 60.0, true);
+    let after_150 = g.read_with(cx, |g, cx| g.effective_graph_width(cx));
+    assert!(
+        (after_150 - (after_80 + 40.0)).abs() < 2.0,
+        "150% zoom drag: expected {}, got {after_150}",
+        after_80 + 40.0
+    );
+
+    // Inverted drag on handle-author: dragging left (-30px at 100%) widens Author by +30px.
+    set_zoom(cx, &fx, 100);
+    let author_before = g.read_with(cx, |g, cx| g.effective_author_width(cx));
+    drag_handle_x(cx, &fx, "handle-author", -30.0, true);
+    let author_after = g.read_with(cx, |g, cx| g.effective_author_width(cx));
+    assert!(
+        (author_after - (author_before + 30.0)).abs() < 2.0,
+        "inverted author drag: before={author_before} after={author_after}"
+    );
+
+    // Closing mid-drag (no mouse-up) must NOT persist the transient width.
+    let saved_before = g.read_with(cx, |g, cx| g.effective_graph_width(cx));
+    drag_handle_x(cx, &fx, "handle-graph", 120.0, false);
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g2 = graph(cx, &fx);
+    assert!(
+        (g2.read_with(cx, |g, cx| g.effective_graph_width(cx)) - saved_before).abs() < 1.0,
+        "retiring mid-drag did not persist uncommitted width"
+    );
+    assert!(
+        (g2.read_with(cx, |g, cx| g.effective_author_width(cx)) - author_after).abs() < 1.0,
+        "committed author width persisted across reopen"
+    );
+
+    // Keyboard resize on handle-graph preserves commit selection.
+    click(cx, &fx, &row(&o.second));
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.second.as_str()));
+    cx.update_window(fx.handle, |_, w, cx| {
+        g2.update(cx, |g, cx| g.focus_resize_handle("graph", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    press(cx, &fx, "right");
+    assert!(
+        (g2.read_with(cx, |g, cx| g.effective_graph_width(cx)) - (saved_before + 10.0)).abs() < 1.0
+    );
+    press(cx, &fx, "home");
+    assert!((g2.read_with(cx, |g, cx| g.effective_graph_width(cx)) - 28.0).abs() < 1.0);
+    press(cx, &fx, "end");
+    assert!((g2.read_with(cx, |g, cx| g.effective_graph_width(cx)) - 800.0).abs() < 1.0);
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(o.second.as_str()),
+        "keyboard resize preserves selected commit"
+    );
+}
+
+// ── Batch GG: branch status, base-update muting, lineage tracing ────────────
+
+#[gpui_kit::test]
+fn branch_status_badges_are_trunk_aware_and_independent_of_merge_muting(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    // Create a merged branch whose tip is an ancestor of main, via a real merge.
+    git(&root, &["switch", "-q", "-c", "done-topic", &o.init]);
+    commit(&root, "done.txt", "done\n", "topic commit", T0 + 250);
+    git(&root, &["switch", "-q", "main"]);
+    git(
+        &root,
+        &["merge", "--no-ff", "-m", "merge done-topic", "done-topic"],
+    );
+    let merge_oid = rev(&root, "HEAD");
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+
+    // Trunk-aware classification (#1081): done-topic gets "merged"; main & feature get none.
+    assert!(exists(cx, &fx, "graph-status-done-topic"));
+    assert_eq!(texts_in(cx, &fx, "graph-status-done-topic"), ["merged"]);
+    assert!(!exists(cx, &fx, "graph-status-main"));
+    assert!(!exists(cx, &fx, "graph-status-feature"));
+
+    // Inject squashed & stale statuses to cover all three badges.
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| {
+            let mut snap = explorer_gpui::model::git_graph::BranchStatusSnapshot {
+                trunk: Some("main".into()),
+                ..Default::default()
+            };
+            snap.statuses.insert(
+                "done-topic".into(),
+                explorer_gpui::domain::git_graph::BranchStatus::Merged,
+            );
+            snap.statuses.insert(
+                "feature".into(),
+                explorer_gpui::domain::git_graph::BranchStatus::SquashMerged,
+            );
+            g.set_branch_statuses(snap, cx);
+        });
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(texts_in(cx, &fx, "graph-status-feature"), ["squashed"]);
+
+    // Status badges never dim the branch row; merge muting toggles independently.
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&o.feature, cx)),
+        Some(1.0)
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&merge_oid, cx)),
+        Some(0.5)
+    );
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-mute-merges");
+    press(cx, &fx, "escape");
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&merge_oid, cx)),
+        Some(1.0)
+    );
+    assert!(
+        exists(cx, &fx, "graph-status-done-topic") && exists(cx, &fx, "graph-status-feature"),
+        "toggling merge muting never alters branch status badges"
+    );
+}
+
+#[gpui_kit::test]
+fn base_update_merge_muting_is_independent_and_persists(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    // Merge main into feature => base-update housekeeping merge on feature's PR.
+    git(&root, &["switch", "-q", "feature"]);
+    git(
+        &root,
+        &["merge", "--no-ff", "-m", "Merge main into feature", "main"],
+    );
+    let base_update_oid = rev(&root, "HEAD");
+    // Separate normal merge on main.
+    git(&root, &["switch", "-q", "-c", "side", &o.init]);
+    commit(&root, "side.txt", "side\n", "side work", T0 + 260);
+    git(&root, &["switch", "-q", "main"]);
+    git(
+        &root,
+        &["merge", "--no-ff", "-m", "Merge side into main", "side"],
+    );
+    let regular_merge_oid = rev(&root, "HEAD");
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| {
+            g.set_open_prs(
+                vec![explorer_gpui::domain::git_graph::OpenPrBase {
+                    number: 1,
+                    head_ref: "feature".into(),
+                    base_ref: "main".into(),
+                    base_remote: None,
+                }],
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    settle(cx, &fx);
+
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&base_update_oid, cx)),
+        Some(0.32)
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&regular_merge_oid, cx)),
+        Some(0.5)
+    );
+
+    // Turning off generic merge muting leaves base-update muting active.
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-mute-merges");
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&regular_merge_oid, cx)),
+        Some(1.0)
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&base_update_oid, cx)),
+        Some(0.32)
+    );
+
+    // Turning off base-update merge muting restores 1.0 and persists across reopen.
+    click(cx, &fx, "graph-toggle-mute-base-update-merges");
+    press(cx, &fx, "escape");
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_text_opacity(&base_update_oid, cx)),
+        Some(1.0)
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g2 = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g2.update(cx, |g, cx| {
+            g.set_open_prs(
+                vec![explorer_gpui::domain::git_graph::OpenPrBase {
+                    number: 1,
+                    head_ref: "feature".into(),
+                    base_ref: "main".into(),
+                    base_remote: None,
+                }],
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        g2.read_with(cx, |g, cx| g.row_text_opacity(&base_update_oid, cx)),
+        Some(1.0),
+        "mute_base_update_merges=false persisted"
+    );
+}
+
+#[gpui_kit::test]
+fn lineage_tracing_lights_first_parent_chain_on_hover_and_select_and_toggles(
+    cx: &mut TestAppContext,
+) {
+    let (fx, o) = shown(cx);
+    let g = graph(cx, &fx);
+
+    // Hovering feature lights feature + init and dims second.
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_hovered_oid(Some(o.feature.clone()), cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.feature, cx)),
+        Some("lit")
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.init, cx)),
+        Some("lit")
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.second, cx)),
+        Some("dim")
+    );
+
+    // Clearing hover and selecting second lights second + init and dims feature.
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_hovered_oid(None, cx));
+    })
+    .unwrap();
+    click(cx, &fx, &row(&o.second));
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.second, cx)),
+        Some("lit")
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.init, cx)),
+        Some("lit")
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.feature, cx)),
+        Some("dim")
+    );
+
+    // Toggling Trace branches off disables tracing and persists across reopen.
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-branch-tracing");
+    press(cx, &fx, "escape");
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.second, cx)),
+        None
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g2 = graph(cx, &fx);
+    click(cx, &fx, &row(&o.second));
+    assert_eq!(
+        g2.read_with(cx, |g, cx| g.row_trace_state(&o.second, cx)),
+        None
+    );
+}
+
+// ── Batch GG: chip-scoped menus, scroll-anchored references, #263, #1082 ────
+
+#[gpui_kit::test]
+fn chip_scoped_and_scroll_anchored_reference_menus(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    git(&root, &["branch", "alpha", &o.feature]);
+    git(&root, &["branch", "beta", &o.feature]);
+    git(&root, &["tag", "v-rel", &o.feature]);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+
+    // Right-clicking a branch chip scopes actions strictly to that branch (PS-43c).
+    right_click(cx, &fx, "graph-ref-branch-beta");
+    let beta_items = texts_in(cx, &fx, "popup-menu");
+    assert!(beta_items.iter().any(|t| t == "Checkout beta"));
+    assert!(beta_items
+        .iter()
+        .any(|t| t.contains("Rename Branch 'beta'")));
+    assert!(beta_items
+        .iter()
+        .any(|t| t.contains("Delete Branch 'beta'")));
+    assert!(
+        !beta_items
+            .iter()
+            .any(|t| t.contains("alpha") || t.contains("v-rel")),
+        "chip menu must not leak sibling refs: {beta_items:?}"
+    );
+
+    // One-click backdrop right-click (#263): right-clicking another row switches directly.
+    right_click(cx, &fx, &row(&o.init));
+    let init_items = texts_in(cx, &fx, "popup-menu");
+    assert!(
+        init_items.iter().any(|t| t.contains("Delete Tag 'v1'")),
+        "switched to init's menu in one click: {init_items:?}"
+    );
+    press(cx, &fx, "escape");
+
+    // Right-clicking a tag chip scopes actions strictly to that tag.
+    right_click(cx, &fx, "graph-ref-tag-v-rel");
+    let tag_items = texts_in(cx, &fx, "popup-menu");
+    assert!(tag_items.iter().any(|t| t.contains("Delete Tag 'v-rel'")));
+    assert!(!tag_items.iter().any(|t| t.contains("Delete Branch")));
+    press(cx, &fx, "escape");
+
+    // `···` opens scroll-anchored References menu and transitions into scoped actions
+    // inheriting the scroll anchor (#1082).
+    click(cx, &fx, &format!("graph-refs-button-{}", o.feature));
+    assert!(exists(cx, &fx, "popup-menu"));
+    let ref_items = texts_in(cx, &fx, "popup-menu");
+    assert!(ref_items.iter().any(|t| t.contains("Branch: alpha")));
+    assert!(ref_items.iter().any(|t| t.contains("Branch: beta")));
+    assert!(ref_items.iter().any(|t| t.contains("Tag: v-rel")));
+
+    // Duplicate scroll notification at the exact same viewport position preserves the menu.
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.notify_scroll_position(cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "graph-refs-item-tag-v-rel"));
+
+    // Transition from References menu into Tag: v-rel action menu (inherits scroll anchor).
+    click(cx, &fx, "graph-refs-item-tag-v-rel");
+    assert!(!exists(cx, &fx, "graph-refs-item-tag-v-rel"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    let transitioned = texts_in(cx, &fx, "popup-menu");
+    assert!(transitioned
+        .iter()
+        .any(|t| t.contains("Delete Tag 'v-rel'")));
+
+    // Duplicate scroll notification still preserves the transitioned menu; actual scroll closes it.
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.notify_scroll_position(cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "popup-menu"));
+
+    // Create enough rows or scroll horizontally to prove real movement dismisses it (#1082).
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.git_graph.graph_width = Some(700.0);
+            s.git_graph.show_parent = true;
+        });
+    });
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_horizontal_scroll(40.0, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "popup-menu"),
+        "actual horizontal scroll dismissed anchored ref menu (#1082)"
+    );
+
+    // Pressing Enter in the graph selects/opens a commit without activating files.
+    let before_files = listed(cx, &fx);
+    press(cx, &fx, "enter");
+    assert!(selected(cx, &fx).is_some());
+    assert_eq!(listed(cx, &fx), before_files);
+}
+
+// ── Batch GG: filter popover (authors, search, persistence) & merge-base ────
+
+#[gpui_kit::test]
+fn filter_popover_branch_search_authors_and_persistence(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    git(&root, &["switch", "-q", "-c", "alice-work", &o.init]);
+    fs::write(root.join("alice.txt"), "alice\n").unwrap();
+    git(&root, &["add", "-A"]);
+    let out = Command::new("git")
+        .current_dir(&root)
+        .args([
+            "-c",
+            "user.name=Alice",
+            "-c",
+            "user.email=alice@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "alice commit",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let alice_oid = rev(&root, "HEAD");
+
+    git(&root, &["switch", "-q", "-c", "bob-work", &o.init]);
+    fs::write(root.join("bob.txt"), "bob\n").unwrap();
+    git(&root, &["add", "-A"]);
+    let out = Command::new("git")
+        .current_dir(&root)
+        .args([
+            "-c",
+            "user.name=Bob",
+            "-c",
+            "user.email=bob@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "bob commit",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let bob_oid = rev(&root, "HEAD");
+    git(&root, &["switch", "-q", "main"]);
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, "graph-filter-toggle");
+    assert!(exists(cx, &fx, "graph-filter-author-Alice"));
+    assert!(exists(cx, &fx, "graph-filter-author-Bob"));
+
+    // Branch search narrows the visible branch rows.
+    let g = graph(cx, &fx);
+    let search = g
+        .read_with(cx, |g, _| g.branch_search_input())
+        .expect("branch search input");
+    cx.update_window(fx.handle, |_, w, cx| {
+        search.update(cx, |s, cx| s.focus(w, cx));
+    })
+    .unwrap();
+    type_text(cx, &fx, "alice");
+    assert!(exists(cx, &fx, "graph-filter-branch-alice-work"));
+    assert!(!exists(cx, &fx, "graph-filter-branch-bob-work"));
+
+    // Clear search and uncheck author Bob -> bob_oid disappears.
+    keys(cx, &fx, "ctrl-a");
+    press(cx, &fx, "backspace");
+    click(cx, &fx, "graph-filter-author-Bob");
+    let rows = row_oids(cx, &fx);
+    assert!(rows.contains(&alice_oid));
+    assert!(!rows.contains(&bob_oid));
+
+    // Clicking "only" on alice-work narrows to alice-work and persists across reopen.
+    click(cx, &fx, "graph-filter-only-alice-work");
+    assert_eq!(row_oids(cx, &fx), [alice_oid.clone(), o.init.clone()]);
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        row_oids(cx, &fx),
+        [alice_oid, o.init],
+        "per-repo branch filter persisted across reopen"
+    );
+}
+
+#[gpui_kit::test]
+fn merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_race(
+    cx: &mut TestAppContext,
+) {
+    let (dir, root, o) = repo();
+    let (_upstream, _rx) = with_origin(&root);
+    git(&root, &["fetch", "-q", "origin"]);
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, "graph-filter-toggle");
+
+    // Part A: pick local + remote-tracking branch refs through the actual Fork
+    // Point UI pickers (exercises `branch_ref` -> `refs/heads/` & `refs/remotes/`,
+    // R:gg-02) while a file-path filter is active.
+    let g = graph(cx, &fx);
+    type_text(cx, &fx, "f.txt");
+    assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
+
+    click(cx, &fx, "graph-merge-first");
+    assert!(exists(cx, &fx, "graph-merge-picker-1"));
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/feature");
+    click(cx, &fx, "graph-merge-second");
+    assert!(exists(cx, &fx, "graph-merge-picker-2"));
+    click(cx, &fx, "graph-merge-opt-2-refs/remotes/origin/main");
+    click(cx, &fx, "graph-merge-jump");
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(o.init.as_str()),
+        "merge-base of feature and origin/main is init"
+    );
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Fork point: feature / origin/main"]
+    );
+
+    // Part B (#1281 / C:afe5cc888): typing in the path filter arms a 200ms debounce,
+    // and starting jump_to_merge_base before it fires synchronously cancels the
+    // pending debounce so it cannot fire mid-lookup and retire the jump.
+    click(cx, &fx, "graph-filter-toggle");
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| {
+            g.set_path_filter_debounce(Duration::from_millis(200));
+            g.set_merge_base_latency(Duration::from_millis(300));
+            g.set_merge_base_branches(
+                Some("refs/heads/main".into()),
+                Some("refs/heads/feature".into()),
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    // Typing into the focused path input arms the 200ms debounce timer.
+    cx.update_window(fx.handle, |_, w, cx| w.input("b.txt", cx))
+        .unwrap();
+    // Advance 50ms (debounce still pending, 150ms left), then start merge-base jump.
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.update_window(fx.handle, |_, w, cx| {
+        g.update(cx, |g, cx| g.jump_to_merge_base(w, cx));
+    })
+    .unwrap();
+    // Advance past the 200ms debounce mark and past the 300ms lookup latency.
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(o.init.as_str()),
+        "cancelled path debounce did not retire the merge-base jump (#1281)"
+    );
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Fork point: main / feature"]
+    );
+
+    // Part C: an external watcher reload during an in-flight merge-base lookup DOES retire it.
+    click(cx, &fx, &row(&o.feature));
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.feature.as_str()));
+    cx.update_window(fx.handle, |_, w, cx| {
+        g.update(cx, |g, cx| {
+            g.set_merge_base_latency(Duration::from_millis(600));
+            g.jump_to_merge_base(w, cx);
+        });
+    })
+    .unwrap();
+    // Trigger an external watcher reload while lookup is in flight.
+    repo_changed(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(o.feature.as_str()),
+        "external reload retired stale merge-base jump without hijacking selection"
+    );
+}
+
+// ── Batch GG: snapshot cache remount (#505) & F5 local-branch sync (#1590) ──
+
+#[gpui_kit::test]
+fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 750;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let loads_initial = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    assert_eq!(loads_initial, 1);
+
+    // Close and reopen: frame 0 hydrates synchronously from the snapshot cache
+    // (no loading placeholder, rows immediately present) while stale-while-revalidate
+    // refreshes in the background (#505, git-cache-lifetime).
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "graph-loading"));
+    let g_remounted = graph(cx, &fx);
+    assert!(
+        g_remounted.read_with(cx, |g, _| g.hydrated_from_cache()),
+        "remount hydrated synchronously from GraphSnapshotCache (#505)"
+    );
+    let loads_after_remount = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    assert!(
+        loads_after_remount > loads_initial,
+        "stale-while-revalidate triggered background refresh on remount"
+    );
+
+    // Cached partial history still paginates all the way to the oldest commit.
+    for _ in 0..10 {
+        press(cx, &fx, "end");
+    }
+    assert_eq!(row_oids(cx, &fx).len(), total);
+
+    // Pressing F5 evicts the cache and reloads fresh history.
+    let f5_commit = commit(&fx.root, "f5.txt", "from f5\n", "f5 commit", T0 + 9_000);
+    press(cx, &fx, "f5");
+    let loads_after_f5 = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    assert!(
+        loads_after_f5 > loads_after_remount,
+        "F5 evicted cache and reloaded history"
+    );
+    assert_eq!(row_oids(cx, &fx)[0], f5_commit);
+
+    // An external commit delivered via the repository watcher also evicts and reloads.
+    let fresh = commit(&fx.root, "fresh.txt", "new\n", "fresh", T0 + 10_000);
+    repo_changed(cx, &fx);
+    let loads_after_watch = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    assert!(loads_after_watch > loads_after_f5);
+    assert_eq!(row_oids(cx, &fx)[0], fresh);
+}
+
+#[gpui_kit::test]
+fn f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_worktree(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let origin = base.join("origin.git");
+    git(&base, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    let root = base.join("work");
+    git(
+        &base,
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            root.to_str().unwrap(),
+        ],
+    );
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    git(&root, &["checkout", "-q", "-b", "main"]);
+    let init = commit(&root, "a.txt", "a\n", "init", T0);
+    git(&root, &["push", "-q", "-u", "origin", "main"]);
+
+    // Three tracking branches: behind-free, diverged-b, and wt-branch (checked out in linked worktree).
+    for b in ["behind-free", "diverged-b", "wt-branch"] {
+        git(&root, &["branch", b, &init]);
+        git(&root, &["push", "-q", "-u", "origin", b]);
+    }
+    let linked_wt = base.join("linked-wt");
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked_wt.to_str().unwrap(),
+            "wt-branch",
+        ],
+    );
+    // Advance all three branches on origin from a second clone.
+    let other = base.join("other");
+    git(
+        &base,
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    git(&other, &["config", "user.name", "t"]);
+    git(&other, &["config", "user.email", "t@t"]);
+    let mut remote_tips = std::collections::HashMap::new();
+    for b in ["behind-free", "diverged-b", "wt-branch"] {
+        git(&other, &["checkout", "-q", "-B", b, &format!("origin/{b}")]);
+        let tip = commit(
+            &other,
+            &format!("{b}.txt"),
+            "remote\n",
+            &format!("remote {b}"),
+            T0 + 400,
+        );
+        git(&other, &["push", "-q", "origin", b]);
+        remote_tips.insert(b.to_string(), tip);
+    }
+    // Make local diverged-b diverge with its own local commit.
+    git(&root, &["checkout", "-q", "diverged-b"]);
+    let local_diverged = commit(&root, "div.txt", "local\n", "local diverge", T0 + 450);
+    git(&root, &["checkout", "-q", "main"]);
+
+    let fx = open(cx, dir, root);
+    let toasts = record_toasts(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::ToggleF5SyncsLocalBranches);
+    press(cx, &fx, "f5");
+
+    assert_eq!(
+        rev(&fx.root, "behind-free"),
+        remote_tips["behind-free"],
+        "free behind branch fast-forwarded"
+    );
+    assert_eq!(
+        rev(&fx.root, "wt-branch"),
+        init,
+        "branch checked out in linked worktree MUST NOT be moved (#1590)"
+    );
+    assert_eq!(
+        rev(&fx.root, "diverged-b"),
+        local_diverged,
+        "diverged branch left intact"
+    );
+    assert!(
+        has_toast(
+            &toasts,
+            ToastKind::Error,
+            "Diverged (not synced): diverged-b"
+        ),
+        "diverged toast missing: {:?}",
+        toasts.borrow()
+    );
+    assert!(
+        has_toast(&toasts, ToastKind::Success, "Fast-forwarded 1 branch"),
+        "fast-forward toast missing: {:?}",
+        toasts.borrow()
+    );
+}
+
+// ── Batch GG: branch-line jump edges, undo coverage, layout invariants ──────
+
+#[gpui_kit::test]
+fn branch_line_jump_skips_stashes_noops_at_ends_and_keeps_file_selection(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    // Create a stash on HEAD and an uncommitted modification.
+    fs::write(fx.root.join("a.txt"), "stashed\n").unwrap();
+    git(&fx.root, &["stash", "push", "-q", "-m", "wip stash"]);
+    fs::write(fx.root.join("b.txt"), "dirty\n").unwrap();
+    repo_changed(cx, &fx);
+
+    let files_before = listed(cx, &fx);
+    // From HEAD (o.second), Ctrl+Up skips the woven stash row and lands on Uncommitted Changes.
+    click(cx, &fx, &row(&o.second));
+    keys(cx, &fx, "ctrl-up");
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(explorer_gpui::domain::git_graph::UNCOMMITTED_OID)
+    );
+
+    // Palette command Select Older Commit on Branch Line steps back to HEAD (o.second).
+    run(cx, &fx, CommandId::GitGraphSelectOlderOnLine);
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.second.as_str()));
+
+    // Stepping down to init and pressing Ctrl+Down at root is a no-op.
+    run(cx, &fx, CommandId::GitGraphSelectOlderOnLine);
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+    keys(cx, &fx, "ctrl-down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
+
+    // Palette command Select Newer Commit on Branch Line steps forward again.
+    run(cx, &fx, CommandId::GitGraphSelectNewerOnLine);
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.second.as_str()));
+    assert_eq!(listed(cx, &fx), files_before);
+}
+
+#[gpui_kit::test]
+fn undo_covers_branch_rename_stays_repo_scoped_and_keeps_file_undo_outside_graph(
+    cx: &mut TestAppContext,
+) {
+    let (fx, o) = shown(cx);
+    // Rename branch -> undo restores old name.
+    menu(cx, &fx, &o.feature, M_RENAME);
+    answer_prompt(cx, &fx, "renamed-topic");
+    assert!(ref_exists(&fx.root, "refs/heads/renamed-topic"));
+    assert!(!ref_exists(&fx.root, "refs/heads/feature"));
+    keys(cx, &fx, "ctrl-z");
+    assert!(exists(cx, &fx, "graph-undo-confirm"));
+    click(cx, &fx, "graph-undo-confirm");
+    assert!(ref_exists(&fx.root, "refs/heads/feature"));
+    assert!(!ref_exists(&fx.root, "refs/heads/renamed-topic"));
+
+    // Record another undoable op on repo 1, then navigate to a separate repo 2:
+    // repo 2 must NOT see repo 1's undo receipt.
+    menu(cx, &fx, &o.feature, M_RENAME);
+    answer_prompt(cx, &fx, "still-repo1");
+    let (_dir2, root2, _) = repo();
+    let toasts = record_toasts(cx, &fx);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, _, cx| {
+        pane.update(cx, |p, cx| p.navigate(&s(&root2), cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let g2 = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        g2.update(cx, |g, cx| g.focus(w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-z");
+    assert!(!exists(cx, &fx, "graph-undo-confirm"));
+    assert!(has_toast(
+        &toasts,
+        ToastKind::Info,
+        "Nothing to undo in this git graph"
+    ));
+
+    // Closing the graph leaves Ctrl+Z to the file explorer (no graph undo modal).
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    keys(cx, &fx, "ctrl-z");
+    assert!(!exists(cx, &fx, "graph-undo-confirm"));
+}
+
+#[gpui_kit::test]
+fn git_graph_layout_invariants_are_clean(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let s1 = collect_graph_surface(cx, &fx, "git graph default");
+    common::layout::assert_clean(&s1, "git graph default");
+
+    click(cx, &fx, &row(&o.feature));
+    let s2 = collect_graph_surface(cx, &fx, "git graph with inline detail");
+    common::layout::assert_clean(&s2, "git graph with inline detail");
+
+    click(cx, &fx, "graph-filter-toggle");
+    let s3 = collect_graph_surface(cx, &fx, "git graph with filter popover");
+    common::layout::assert_clean(&s3, "git graph with filter popover");
+}
+
+// ── Review regression suite (cache staleness, trace perf, paging, keyboard scroll) ──
+
+#[gpui_kit::test]
+fn reopening_a_hidden_graph_includes_external_and_scm_commits(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+
+    // 1. Hide the graph, make a real external git commit WITHOUT delivering any
+    //    watcher notification, then reopen the graph: stale-while-revalidate must
+    //    surface the new commit instead of sticking to the cached snapshot.
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    let external_oid = commit(
+        &fx.root,
+        "external.txt",
+        "from outside\n",
+        "external while hidden",
+        T0 + 500,
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert_eq!(
+        row_oids(cx, &fx)[0],
+        external_oid,
+        "reopening a hidden graph must include an external commit made while hidden"
+    );
+
+    // 2. Hide the graph, enable Git Status Indicators & SCM panel, stage and
+    //    commit via the SCM panel, then verify the cache was evicted and
+    //    reopening shows the SCM commit.
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    fs::write(fx.root.join("scm-hidden.txt"), "via scm\n").unwrap();
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(exists(cx, &fx, "scm-panel"));
+    let scm = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).scm_panel(cx))
+        .expect("scm panel open");
+    click(cx, &fx, "scm-stage-untracked-scm-hidden.txt");
+    let msg = scm.read_with(cx, |s, _| s.message_input().clone());
+    cx.update_window(fx.handle, |_, w, cx| {
+        msg.update(cx, |m, cx| m.set_value("scm while hidden", w, cx));
+        scm.update(cx, |s, cx| s.commit(false, w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(subject(&fx.root, "HEAD"), "scm while hidden");
+    let scm_oid = rev(&fx.root, "HEAD");
+    // Cache must have been evicted by the SCM commit.
+    assert!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.is_empty()),
+        "SCM commit must evict GraphSnapshotCache for the repository"
+    );
+
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        row_oids(cx, &fx)[0],
+        scm_oid,
+        "reopening a hidden graph includes an SCM commit made while hidden"
+    );
+}
+
+#[gpui_kit::test]
+fn lineage_trace_is_computed_once_per_selection_change_across_many_rows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 60;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g = graph(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        0,
+        "no trace computed when nothing is hovered or selected"
+    );
+
+    // Selecting row 0 computes the trace ONCE across all visible rows (not once per row!).
+    let rows = row_oids(cx, &fx);
+    click(cx, &fx, &row(&rows[0]));
+    let after_select = g.read_with(cx, |g, _| g.trace_computations());
+    assert_eq!(
+        after_select, 1,
+        "trace must be computed once for selection across all visible rows"
+    );
+
+    // Forcing 5 redundant re-renders without changing hover/selection computes 0 more times.
+    for _ in 0..5 {
+        cx.update_window(fx.handle, |_, _, cx| {
+            g.update(cx, |_, cx| cx.notify());
+        })
+        .unwrap();
+        settle(cx, &fx);
+    }
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        1,
+        "re-rendering without hover/selection change must reuse cached trace"
+    );
+
+    // Hovering a different row recomputes exactly once.
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_hovered_oid(Some(rows[5].clone()), cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        2,
+        "changing hover computes trace once (not once per visible row)"
+    );
+}
+
+#[gpui_kit::test]
+fn merge_base_jump_pages_through_700_commits_to_reveal_fork_point(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    // 700 commits on main; `feature` forks from mark :11 (c10, well past page 1 = 300).
+    let total = 700;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let feat_msg = "feature tip";
+    stream.push_str(&format!(
+        "commit refs/heads/feature\nmark :999\ncommitter t <t@t> {} +0000\ndata {}\n{}\nfrom :11\n\n",
+        T0 + total as i64 + 10,
+        feat_msg.len(),
+        feat_msg
+    ));
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+    let fork_oid = rev(&root, "feature~1");
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let initial_rows = row_oids(cx, &fx);
+    assert!(
+        initial_rows.len() < total,
+        "first page is partial ({})",
+        initial_rows.len()
+    );
+    assert!(
+        !initial_rows.contains(&fork_oid),
+        "fork point c10 must start beyond page 1"
+    );
+
+    // Pick both branches via the real UI picker buttons and click Jump to merge-base.
+    click(cx, &fx, "graph-filter-toggle");
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/main");
+    click(cx, &fx, "graph-merge-second");
+    click(cx, &fx, "graph-merge-opt-2-refs/heads/feature");
+    click(cx, &fx, "graph-merge-jump");
+
+    assert!(
+        row_oids(cx, &fx).contains(&fork_oid),
+        "merge-base jump paged through history to load c10"
+    );
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(fork_oid.as_str()),
+        "fork point c10 is selected after paging"
+    );
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Fork point: main / feature"]
+    );
+}
+
+#[gpui_kit::test]
+fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 50;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("k{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+    let head = rev(&root, "HEAD");
+
+    let fx = open_sized(cx, dir, root, 1200., 500.);
+    run(cx, &fx, CommandId::GitShowGraph);
+
+    // Open the scroll-anchored `···` References menu on HEAD, then press PageDown
+    // enough times to scroll the viewport: the anchored menu must dismiss.
+    click(cx, &fx, &format!("graph-refs-button-{head}"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    for _ in 0..3 {
+        press(cx, &fx, "pagedown");
+    }
+    assert!(
+        !exists(cx, &fx, "popup-menu"),
+        "PageDown keyboard scrolling must dismiss scroll-anchored references menu"
+    );
+
+    // Return to top, re-open `···`, and press End: must dismiss immediately on
+    // the very first frame (no 1-frame stale anchored menu flash).
+    press(cx, &fx, "home");
+    click(cx, &fx, &format!("graph-refs-button-{head}"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    cx.update_window(fx.handle, |_, w, cx| w.press("end", cx))
+        .unwrap();
+    common::settle(cx, fx.handle, 1);
+    assert!(
+        !exists(cx, &fx, "popup-menu"),
+        "End keyboard scrolling must dismiss scroll-anchored references menu on frame 1"
+    );
+}

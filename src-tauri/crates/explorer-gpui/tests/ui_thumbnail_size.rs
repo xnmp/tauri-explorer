@@ -1,0 +1,612 @@
+//! Headless UI tests for the Tiles size setting (`e2e/thumbnail-size.spec.ts`)
+//! and folder previews at the large sizes (`e2e/folder-thumbnails.spec.ts`):
+//! real images in a real temp dir, made by the shared platform service into
+//! a private cache. Each test asserts what the user sees: the Settings row,
+//! the tile icon and grid sizes, the decoded thumbnail at each size, what
+//! settings.json keeps, and a folder's composited photos.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::domain::thumbnails::{tile_layout, ThumbnailSize};
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, RenderImage, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use serde_json::Value;
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    config: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+}
+
+/// The shared thumbnail service writes its disk cache under
+/// `XDG_CACHE_HOME`: a private directory, so tests never touch the user's.
+fn private_cache() {
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        std::env::set_var(
+            "XDG_CACHE_HOME",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("xdg-cache"),
+        );
+    });
+}
+
+fn png(path: &Path, side: u32, rgb: [u8; 3]) {
+    image::RgbImage::from_pixel(side, side, image::Rgb(rgb))
+        .save(path)
+        .unwrap();
+}
+
+const RED: [u8; 3] = [230, 20, 20];
+
+/// root/{Documents/ (no images), vacation/ (two images), notes.txt,
+/// photo.png (400px), z000.txt .. z029.txt}.
+fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
+    fixture_with(cx, |_| {}, settings)
+}
+
+fn fixture_with(
+    cx: &mut TestAppContext,
+    prepare: impl FnOnce(&Path),
+    settings: impl FnOnce(&mut Settings),
+) -> Fixture {
+    private_cache();
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("Pictures");
+    let config = base.join("config");
+    fs::create_dir_all(root.join("Documents").join("sub")).unwrap();
+    fs::write(root.join("Documents").join("report.txt"), "x").unwrap();
+    fs::create_dir_all(root.join("vacation")).unwrap();
+    png(&root.join("vacation").join("beach.png"), 64, [20, 120, 230]);
+    png(
+        &root.join("vacation").join("sunset.png"),
+        64,
+        [240, 150, 20],
+    );
+    fs::create_dir_all(&config).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    png(&root.join("photo.png"), 400, RED);
+    for i in 0..30 {
+        fs::write(root.join(format!("z{i:03}.txt")), "").unwrap();
+    }
+    prepare(&root);
+    let start = wire(&root);
+    let store = config.join("gpui-state.json");
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(store));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.settings.view_mode = "tiles".into();
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        config,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+/// Settles until `done` holds, for up to 10 s of real time: thumbnails are
+/// made on the platform runtime, off GPUI's test scheduler.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn wire(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+fn path(fx: &Fixture, name: &str) -> String {
+    wire(&fx.root.join(name))
+}
+
+fn id(text: impl Into<String>) -> SharedString {
+    SharedString::from(text.into())
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, move |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn tile(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
+    find(cx, fx, id(format!("entry-{}", path(fx, name))))
+        .unwrap_or_else(|| panic!("{name}'s tile is drawn"))
+}
+
+fn icon(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
+    find(cx, fx, id(format!("icon-{}", path(fx, name))))
+        .unwrap_or_else(|| panic!("{name}'s icon is drawn"))
+}
+
+/// The listed position of `name` (tile thumbnails are addressed by it).
+fn pos(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> usize {
+    let want = path(fx, name);
+    fx.ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        (0..state.len())
+            .find(|&i| state.path_at(i) == want)
+            .expect("listed")
+    })
+}
+
+fn tile_thumb(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Option<Bounds<Pixels>> {
+    let at = pos(cx, fx, name);
+    find(cx, fx, ("tile-thumb", at))
+}
+
+fn list_bounds(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let pane = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
+    find(cx, fx, id(format!("pane-{pane}"))).expect("the list")
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn click_id(cx: &mut TestAppContext, fx: &Fixture, target: &str) {
+    let target = id(target);
+    cx.update_window(fx.handle, |_, w, cx| w.click(target, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, container: &str) -> Vec<(String, f32)> {
+    let want = ElementId::from(id(container));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| (t.text().to_string(), f32::from(t.bounds().left())))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Picks a size in the Settings dialog, as a user does.
+fn set_size(cx: &mut TestAppContext, fx: &Fixture, size: ThumbnailSize) {
+    keys(cx, fx, "ctrl-,");
+    // Search for the row: the Appearance section is taller than the window.
+    cx.simulate_input(fx.handle, "thumbnail size");
+    settle(cx, fx);
+    click_id(
+        cx,
+        fx,
+        &format!("setting-opt-thumbnail-size-{}", size.as_str()),
+    );
+    // The first Escape clears the search, the second closes Settings.
+    keys(cx, fx, "escape");
+    keys(cx, fx, "escape");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()),
+        "Settings closed"
+    );
+}
+
+fn settings_file(fx: &Fixture) -> Value {
+    serde_json::from_slice(&fs::read(fx.config.join("settings.json")).unwrap()).unwrap()
+}
+
+fn thumbs(cx: &mut TestAppContext, p: &str) -> Vec<Arc<RenderImage>> {
+    cx.update(|cx| ui::thumbnails::ready_for_path(p, cx))
+}
+
+fn width_of(image: &RenderImage) -> u32 {
+    image.size(0).width.0 as u32
+}
+
+/// The centre pixel's RGB (the frame is BGRA).
+fn centre_rgb(image: &RenderImage) -> [u8; 3] {
+    let size = image.size(0);
+    let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+    let bytes = image.as_bytes(0).expect("frame");
+    let i = ((h / 2) * w + w / 2) * 4;
+    [bytes[i + 2], bytes[i + 1], bytes[i]]
+}
+
+fn near_rgb(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 24)
+}
+
+fn near(a: Pixels, b: f32) -> bool {
+    (f32::from(a) - b).abs() < 0.5
+}
+
+#[gpui_kit::test]
+fn the_settings_row_offers_four_sizes_and_small_is_the_default(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    keys(cx, &fx, "ctrl-,");
+    let mut options = texts_in(cx, &fx, "setting-control-thumbnail-size");
+    options.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let labels: Vec<&str> = options.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(labels, ["Small", "Medium", "Large", "Extra Large"]);
+    assert!(texts_in(cx, &fx, "setting-thumbnail-size")
+        .iter()
+        .any(|(t, _)| t == "Thumbnail Size"));
+    let size = fx
+        .ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.thumbnail_size());
+    assert_eq!(size, ThumbnailSize::Small);
+}
+
+/// Each size resizes the tile icons and the grid's columns, and the choice
+/// is written to settings.json for the next start.
+#[gpui_kit::test]
+fn each_size_resizes_tile_icons_and_grid_columns_and_persists(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    // Small last: it is the default, so picking it first writes nothing.
+    for size in [
+        ThumbnailSize::Medium,
+        ThumbnailSize::Large,
+        ThumbnailSize::XLarge,
+        ThumbnailSize::Small,
+    ] {
+        set_size(cx, &fx, size);
+        let layout = tile_layout(size);
+        let icon = icon(cx, &fx, "notes.txt");
+        assert!(
+            near(icon.size.width, layout.icon()) && near(icon.size.height, layout.icon()),
+            "{size:?}: icon {icon:?}"
+        );
+        // Tracks share the row (`minmax(0, 1fr)`): at least the minimum,
+        // and short of room for another column.
+        let first = tile(cx, &fx, "notes.txt");
+        let width = f32::from(first.size.width);
+        assert!(
+            width >= layout.min_width - 0.5 && width < 2.0 * layout.min_width + layout.gap,
+            "{size:?}: tile width {first:?}"
+        );
+        // As many columns as fit the list at that width, each on its gap.
+        let list = list_bounds(cx, &fx);
+        let expected = ((f32::from(list.size.width) - 16.0 + layout.gap)
+            / (layout.min_width + layout.gap))
+            .floor() as usize;
+        let names: Vec<String> = (0..30).map(|i| format!("z{i:03}.txt")).collect();
+        let row_lefts: Vec<f32> = ["Documents", "vacation", "notes.txt", "photo.png"]
+            .iter()
+            .map(|n| n.to_string())
+            .chain(names)
+            .filter_map(|n| find(cx, &fx, id(format!("entry-{}", path(&fx, &n)))))
+            .filter(|b| (b.top() - first.top()).abs() < px(0.5))
+            .map(|b| f32::from(b.left()))
+            .collect();
+        assert_eq!(row_lefts.len(), expected, "{size:?}: columns in a row");
+        for w in row_lefts.windows(2) {
+            assert!(
+                (w[1] - w[0] - width - layout.gap).abs() <= 1.0,
+                "{size:?}: tiles sit a track + gap apart: {row_lefts:?}"
+            );
+        }
+        assert_eq!(
+            settings_file(&fx)["thumbnailSize"],
+            Value::String(size.as_str().into())
+        );
+        let store = fx.config.join("gpui-state.json");
+        assert_eq!(
+            AppState::new(Some(store)).settings.thumbnail_size(),
+            size,
+            "survives a restart"
+        );
+    }
+}
+
+/// At Large and Extra Large an image tile's thumbnail fills the bigger
+/// square, made anew at twice that size (not the small one scaled up).
+#[gpui_kit::test]
+fn image_thumbnails_render_at_large_and_extra_large(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let photo = path(&fx, "photo.png");
+    for size in [ThumbnailSize::Large, ThumbnailSize::XLarge] {
+        set_size(cx, &fx, size);
+        let layout = tile_layout(size);
+        wait_for(cx, &fx, &format!("the {size:?} thumbnail"), |cx| {
+            thumbs(cx, &photo)
+                .iter()
+                .any(|i| width_of(i) == layout.tile.generate)
+        });
+        wait_for(cx, &fx, "the thumbnail drawn", |cx| {
+            tile_thumb(cx, &fx, "photo.png").is_some()
+        });
+        let b = tile_thumb(cx, &fx, "photo.png").unwrap();
+        assert!(
+            near(b.size.width, layout.icon()) && near(b.size.height, layout.icon()),
+            "{size:?}: the thumbnail fills the {}px square: {b:?}",
+            layout.icon()
+        );
+        let tile = tile(cx, &fx, "photo.png");
+        assert!(tile.contains(&b.origin), "inside its tile");
+        assert!(thumbs(cx, &photo)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), RED)));
+    }
+}
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, down: bool) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        let event = if down {
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input()
+        } else {
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input()
+        };
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+}
+
+/// A thumbnail that lands while the pointer is pressed on its tile does not
+/// lose the press: the release selects the image and the preview shows it
+/// (#846).
+#[gpui_kit::test]
+fn a_thumbnail_landing_during_a_press_keeps_the_selection_and_preview(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        // Big enough that its thumbnail lands well after the press.
+        |root| png(&root.join("big.png"), 2400, RED),
+        |s| {
+            s.view_mode = "details".into();
+            s.thumbnail_size = "xlarge".into();
+            s.show_preview_pane = true;
+        },
+    );
+    let big = path(&fx, "big.png");
+    // Tiles draw once (asking for the thumbnail) and the press lands at
+    // once, before the platform has made it.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_action(Box::new(Run(CommandId::ViewTiles)), cx)
+    })
+    .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let pressed = id(format!("icon-{big}"));
+    let at = cx
+        .update_window(fx.handle, |_, w, _| w.try_find(pressed).map(|e| e.bounds()))
+        .unwrap()
+        .expect("big.png's icon is drawn")
+        .center();
+    mouse(cx, &fx, at, true);
+    assert!(tile_thumb(cx, &fx, "big.png").is_none(), "still the icon");
+    wait_for(cx, &fx, "the thumbnail during the press", |cx| {
+        tile_thumb(cx, &fx, "big.png").is_some()
+    });
+    mouse(cx, &fx, at, false);
+    settle(cx, &fx);
+    let cursor = fx.ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        (
+            state.selection.cursor().map(str::to_string),
+            state.selection.count(),
+        )
+    });
+    assert_eq!(cursor, (Some(big.clone()), 1), "the image is selected");
+    wait_for(cx, &fx, "the preview's image", |cx| {
+        find(cx, &fx, "preview-image").is_some()
+    });
+    let named = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find_by_label("big.png").is_some()
+        })
+        .unwrap();
+    assert!(named, "the preview names big.png");
+}
+
+// ── Folder previews (`e2e/folder-thumbnails.spec.ts`) ─────────────────────
+
+fn folder_part(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    part: &str,
+    name: &str,
+) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("folder-{part}-{}", path(fx, name))))
+}
+
+fn photo(cx: &mut TestAppContext, fx: &Fixture, name: &str, i: usize) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("folder-photo-{}-{i}", path(fx, name))))
+}
+
+/// At Large a folder holding images shows them inside its folder glyph:
+/// the first in front, the second behind, each a real decoded thumbnail,
+/// between the glyph's back panel and front flap.
+#[gpui_kit::test]
+fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the front photo's thumbnail", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
+    assert!(
+        near(square.size.width, 96.) && near(square.size.height, 96.),
+        "{square:?}"
+    );
+    for part in ["back", "front"] {
+        let layer = folder_part(cx, &fx, part, "vacation").expect("the glyph's layers");
+        assert_eq!(layer, square, "{part} covers the square");
+    }
+    let front = photo(cx, &fx, "vacation", 0).expect("the front photo");
+    let back = photo(cx, &fx, "vacation", 1).expect("the photo behind");
+    assert!(
+        photo(cx, &fx, "vacation", 2).is_none(),
+        "two images, two photos"
+    );
+    for b in [front, back] {
+        assert!(
+            square.contains(&b.origin)
+                && b.right() <= square.right()
+                && b.bottom() <= square.bottom(),
+            "inside the folder: {b:?} in {square:?}"
+        );
+    }
+    assert!(
+        front.size.width > back.size.width,
+        "the front photo is the larger"
+    );
+    let sunset = path(&fx, "vacation/sunset.png");
+    wait_for(cx, &fx, "the back photo's thumbnail", |cx| {
+        !thumbs(cx, &sunset).is_empty()
+    });
+}
+
+/// A folder without images keeps its plain folder icon, and that glyph is
+/// the size of a preview folder's (#148).
+#[gpui_kit::test]
+fn an_imageless_folder_keeps_its_icon_at_the_preview_glyphs_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    assert!(
+        folder_part(cx, &fx, "thumb", "Documents").is_none(),
+        "no images, no preview"
+    );
+    let plain = icon(cx, &fx, "Documents");
+    let glyph = folder_part(cx, &fx, "back", "vacation").unwrap();
+    assert!(
+        (plain.size.width - glyph.size.width).abs() < px(1.)
+            && (plain.size.height - glyph.size.height).abs() < px(1.),
+        "the same folder size: {plain:?} vs {glyph:?}"
+    );
+}
+
+/// A preview follows changes inside its folder that its parent's listing
+/// never shows (`FolderThumbnail.svelte` watches each visible folder): a
+/// photo rewritten in place, and a first image added to an imageless folder.
+#[gpui_kit::test]
+fn folder_previews_follow_changes_inside_the_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the blue front photo", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    // Rewrite the photo in place; the folder's own mtime stays put, so the
+    // parent listing has nothing new to report.
+    let vacation = fx.root.join("vacation");
+    let folder_mtime = fs::metadata(&vacation).unwrap().modified().unwrap();
+    png(&vacation.join("beach.png"), 64, [20, 200, 40]);
+    fs::File::open(&vacation)
+        .unwrap()
+        .set_modified(folder_mtime)
+        .unwrap();
+    assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
+    wait_for(cx, &fx, "the green rewrite", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 200, 40]))
+    });
+    // A first image in Documents gives it a preview.
+    let documents = fx.root.join("Documents");
+    assert!(folder_part(cx, &fx, "thumb", "Documents").is_none());
+    png(&documents.join("first.png"), 64, RED);
+    fx.watcher.changed(&documents);
+    wait_for(cx, &fx, "Documents' first preview", |cx| {
+        folder_part(cx, &fx, "thumb", "Documents").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn small_and_medium_tiles_never_show_folder_previews(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    for size in [ThumbnailSize::Medium, ThumbnailSize::Small] {
+        set_size(cx, &fx, size);
+        std::thread::sleep(Duration::from_millis(100));
+        settle(cx, &fx);
+        assert!(
+            folder_part(cx, &fx, "thumb", "vacation").is_none(),
+            "{size:?}: the plain icon"
+        );
+        assert!(near(
+            icon(cx, &fx, "vacation").size.width,
+            tile_layout(size).icon()
+        ));
+    }
+    set_size(cx, &fx, ThumbnailSize::XLarge);
+    wait_for(cx, &fx, "the Extra Large preview", |cx| {
+        photo(cx, &fx, "vacation", 0).is_some()
+    });
+    let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
+    assert!(near(square.size.width, 128.), "{square:?}");
+}

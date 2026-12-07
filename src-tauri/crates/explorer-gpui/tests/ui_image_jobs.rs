@@ -1,0 +1,785 @@
+//! The built-in image jobs and the background jobs surfaces (ADR 0033;
+//! `e2e/nano-banana.spec.ts`, `upscale.spec.ts`,
+//! `image-generation-progress.spec.ts`, `plugin-job-retry.spec.ts`,
+//! `native-ai-presentation.spec.ts`): the AI submenu's image items, the
+//! request dialogs, the jobs' progress, outcomes, Retry and window
+//! ownership, and durable package jobs with Cancel and Dismiss. Every
+//! provider, key store and job bridge here is a fake: nothing reaches a
+//! provider, a real key or the user's profile.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::ai::{fixture, Fixture, Scripted};
+use common::layout::{self, Axis, Role};
+use explorer_gpui::domain::toast::ToastKind;
+use explorer_gpui::model::ai::Secret;
+use explorer_gpui::model::image_jobs::{
+    Control, ImageJobs, ImageKind, ImageRequest, JobEvent, JobSink, MemoryKeys, PackageJobs,
+    PluginKeys, Reply,
+};
+use explorer_gpui::ui::image_jobs::KeyState;
+use explorer_gpui::ui::workspace::Overlay;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, TestAppContext};
+use serde_json::{json, Value};
+
+/// Records every start; answers with the next id or the refusal set.
+#[derive(Clone, Default)]
+struct Jobs(Arc<Mutex<JobsInner>>);
+
+#[derive(Default)]
+struct JobsInner {
+    started: Vec<(ImageRequest, String)>,
+    sinks: Vec<JobSink>,
+    refuse: Option<String>,
+    /// Publishes this outcome before the start reply returns.
+    early: bool,
+    next: u64,
+}
+
+impl ImageJobs for Jobs {
+    fn start(&self, request: ImageRequest, key: Secret, sink: JobSink) -> Reply<u64> {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(e) = inner.refuse.clone() {
+            return Box::pin(async move { Err(e) });
+        }
+        inner.next += 1;
+        let id = 100 + inner.next;
+        if inner.early {
+            sink.unbounded_send(JobEvent::Complete {
+                kind: request.kind(),
+                job_id: id,
+                output_path: "/out/early.png".into(),
+                warning: None,
+            })
+            .unwrap();
+        }
+        inner.started.push((request, key.expose()));
+        inner.sinks.push(sink);
+        Box::pin(async move { Ok(id) })
+    }
+}
+
+impl Jobs {
+    fn send(&self, event: JobEvent) {
+        let inner = self.0.lock().unwrap();
+        let _ = inner.sinks.last().unwrap().unbounded_send(event);
+    }
+}
+
+/// A scripted job bridge: its snapshot and the controls it was asked for.
+#[derive(Clone, Default)]
+struct Bridge(Arc<Mutex<BridgeInner>>);
+
+#[derive(Default)]
+struct BridgeInner {
+    jobs: Vec<Value>,
+    watermark: u64,
+    calls: Vec<String>,
+    refuse: Option<String>,
+}
+
+impl PackageJobs for Bridge {
+    fn snapshot(&self, label: String) -> Reply<Value> {
+        let inner = self.0.lock().unwrap();
+        let v = json!({"originWindow": label, "watermark": inner.watermark, "jobs": inner.jobs});
+        Box::pin(async move { Ok(v) })
+    }
+
+    fn control(&self, control: Control, job_key: String) -> Reply<()> {
+        let mut inner = self.0.lock().unwrap();
+        inner.calls.push(format!("{control:?}:{}", &job_key[..4]));
+        let r = inner.refuse.clone().map_or(Ok(()), Err);
+        Box::pin(async move { r })
+    }
+}
+
+struct Fx {
+    fx: Fixture,
+    jobs: Jobs,
+    keys: MemoryKeys,
+    bridge: Bridge,
+}
+
+fn setup(cx: &mut TestAppContext, keyed: bool, bridge: Bridge) -> Fx {
+    let jobs = Jobs::default();
+    let keys = MemoryKeys::default();
+    if keyed {
+        keys.0
+            .lock()
+            .unwrap()
+            .insert(ImageKind::NanoBanana, "gemini-test-key".into());
+        keys.0
+            .lock()
+            .unwrap()
+            .insert(ImageKind::Upscale, "fal-test-key".into());
+    }
+    let (j, k, b) = (jobs.clone(), keys.clone(), bridge.clone());
+    let fx = fixture(
+        cx,
+        Scripted::available(),
+        &["image.png", "image_edit.png", "notes.md", "anim.gif"],
+        &[],
+        move |state| {
+            state.image_jobs = Arc::new(j);
+            state.plugin_keys = Arc::new(k);
+            state.package_jobs = Arc::new(b);
+        },
+    );
+    Fx {
+        fx,
+        jobs,
+        keys,
+        bridge,
+    }
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementId>) {
+    let id = id.into();
+    fx.with_window(cx, |w, cx| w.click(id, cx));
+    fx.settle(cx);
+}
+
+/// Scrolls the Plugins dialog's body so element `id` is near its top.
+fn scroll_to(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let (body, row) = fx.with_window(cx, |w, _| {
+        (
+            w.find("plugins-body").bounds(),
+            w.find(id.to_string()).bounds(),
+        )
+    });
+    let by = row.origin.y - body.origin.y - gpui_kit::px(20.);
+    fx.with_window(cx, |w, cx| {
+        w.scroll(
+            "plugins-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), -by)),
+            cx,
+        )
+    });
+    fx.settle(cx);
+}
+
+fn open_dialog(cx: &mut TestAppContext, fx: &Fixture, file: &str, item: &str) {
+    fx.right_click(cx, file);
+    fx.menu_click(cx, "AI");
+    fx.submenu_click(cx, item);
+}
+
+fn dialog_key(cx: &mut TestAppContext, fx: &Fixture) -> Option<KeyState> {
+    fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(Overlay::ImageJob(v)) => Some(v.read(cx).key_state()),
+        _ => None,
+    })
+}
+
+fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<explorer_gpui::model::background_jobs::Row> {
+    fx.ws.read_with(cx, |ws, cx| ws.job_rows(cx))
+}
+
+/// Opens Nano Banana on image.png, types the prompt and presses Enter.
+fn generate(cx: &mut TestAppContext, fx: &Fixture, prompt: &str) {
+    open_dialog(cx, fx, "image.png", "Edit with Nano Banana");
+    cx.simulate_input(fx.handle, prompt);
+    fx.settle(cx);
+    fx.keys(cx, "enter");
+}
+
+#[gpui_kit::test]
+fn the_ai_submenu_offers_the_image_items_only_for_images_they_accept(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    fx.right_click(cx, "image.png");
+    fx.menu_click(cx, "AI");
+    let items = fx.texts_in(cx, "ai-submenu");
+    assert!(
+        items.contains(&"Edit with Nano Banana".to_string()),
+        "{items:?}"
+    );
+    assert!(items.contains(&"Upscale Image".to_string()), "{items:?}");
+    fx.keys(cx, "escape");
+    fx.keys(cx, "escape");
+    fx.right_click(cx, "anim.gif");
+    fx.menu_click(cx, "AI");
+    let items = fx.texts_in(cx, "ai-submenu");
+    assert!(items.contains(&"Edit with Nano Banana".to_string()));
+    assert!(
+        !items.contains(&"Upscale Image".to_string()),
+        "fal rejects GIF"
+    );
+    fx.keys(cx, "escape");
+    fx.keys(cx, "escape");
+    fx.right_click(cx, "notes.md");
+    fx.menu_click(cx, "AI");
+    let items = fx.texts_in(cx, "ai-submenu");
+    assert!(!items
+        .iter()
+        .any(|i| i.contains("Nano Banana") || i.contains("Upscale")));
+    fx.keys(cx, "escape");
+    fx.keys(cx, "escape");
+    // Disabling the plugin removes its item.
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("nano-banana", false, cx));
+    fx.settle(cx);
+    fx.right_click(cx, "image.png");
+    fx.menu_click(cx, "AI");
+    let items = fx.texts_in(cx, "ai-submenu");
+    assert!(
+        !items.contains(&"Edit with Nano Banana".to_string()),
+        "{items:?}"
+    );
+    assert!(items.contains(&"Upscale Image".to_string()));
+}
+
+#[gpui_kit::test]
+fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut TestAppContext) {
+    let f = setup(cx, false, Bridge::default());
+    let fx = &f.fx;
+    open_dialog(cx, fx, "image.png", "Edit with Nano Banana");
+    assert_eq!(dialog_key(cx, fx), Some(KeyState::Missing));
+    assert!(fx
+        .texts_in(cx, "image-job")
+        .contains(&"Gemini API key not configured.".to_string()));
+    fx.keys(cx, "enter");
+    assert!(f.jobs.0.lock().unwrap().started.is_empty());
+    click(cx, fx, "image-job-open-settings");
+    assert!(fx.ws.read_with(cx, |ws, _| matches!(
+        ws.overlay(),
+        Some(Overlay::Plugins(_))
+    )));
+    // The Plugins dialog's plugin sections hold the key, masked, and never
+    // draw it back (`PluginSettings.svelte`).
+    scroll_to(cx, fx, "plugin-key-nano-banana");
+    let (body, field) = fx.with_window(cx, |w, _| {
+        (
+            w.find("plugins-body").bounds(),
+            w.find("plugin-key-field-nano-banana").bounds(),
+        )
+    });
+    assert!(
+        field.origin.x + field.size.width <= body.origin.x + body.size.width,
+        "the key row fits the dialog: {field:?} in {body:?}"
+    );
+    click(cx, fx, "plugin-key-field-nano-banana");
+    cx.simulate_input(fx.handle, "typed-secret-key");
+    fx.settle(cx);
+    click(cx, fx, "plugin-key-save-nano-banana");
+    assert_eq!(
+        f.keys
+            .0
+            .lock()
+            .unwrap()
+            .get(&ImageKind::NanoBanana)
+            .cloned(),
+        Some("typed-secret-key".to_string())
+    );
+    let drawn = fx.texts_in(cx, "plugin-keys");
+    assert!(drawn.contains(&"Stored".to_string()), "{drawn:?}");
+    let all = fx.with_window(cx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(!all.iter().any(|t| t.contains("typed-secret-key")));
+    // The field never shows the key: Save with it untouched keeps it.
+    click(cx, fx, "plugin-key-save-nano-banana");
+    assert_eq!(
+        f.keys
+            .0
+            .lock()
+            .unwrap()
+            .get(&ImageKind::NanoBanana)
+            .cloned(),
+        Some("typed-secret-key".to_string()),
+        "an untouched Save erases nothing"
+    );
+    // A narrow window keeps the row readable: the controls sit under the
+    // help text, inside the dialog.
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(480.), gpui_kit::px(800.)));
+    fx.settle(cx);
+    let (body, row, field) = fx.with_window(cx, |w, _| {
+        (
+            w.find("plugins-body").bounds(),
+            w.find("plugin-key-nano-banana").bounds(),
+            w.find("plugin-key-field-nano-banana").bounds(),
+        )
+    });
+    assert!(row.size.height < gpui_kit::px(200.), "{row:?}");
+    assert!(
+        field.right() <= body.right() && field.size.width >= gpui_kit::px(60.),
+        "{field:?} in {body:?}"
+    );
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+    fx.settle(cx);
+    scroll_to(cx, fx, "plugin-key-nano-banana");
+    click(cx, fx, "plugin-key-clear-nano-banana");
+    assert_eq!(
+        f.keys
+            .0
+            .lock()
+            .unwrap()
+            .get(&ImageKind::NanoBanana)
+            .cloned(),
+        Some(String::new()),
+        "Clear removes it"
+    );
+    assert!(fx
+        .texts_in(cx, "plugin-keys")
+        .contains(&"Not set".to_string()));
+    assert!(!fx
+        .toasts(cx)
+        .iter()
+        .any(|(_, t)| t.contains("typed-secret-key")));
+}
+
+#[gpui_kit::test]
+fn generate_starts_the_job_with_the_stored_key_and_shows_its_progress(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    open_dialog(cx, fx, "image.png", "Edit with Nano Banana");
+    assert_eq!(dialog_key(cx, fx), Some(KeyState::Present));
+    let output = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(Overlay::ImageJob(v)) => v.read(cx).output_name(cx),
+        _ => String::new(),
+    });
+    assert_eq!(output, "image_edit_2.png", "image_edit.png is taken");
+    cx.simulate_input(fx.handle, "Make it daytime");
+    fx.settle(cx);
+    fx.keys(cx, "enter");
+    let (request, key) = f.jobs.0.lock().unwrap().started[0].clone();
+    assert_eq!(key, "gemini-test-key");
+    assert_eq!(
+        request,
+        ImageRequest::NanoBanana {
+            source: fx.path("image.png"),
+            prompt: "Make it daytime".into(),
+            output_dir: explorer_gpui::domain::wire::to_wire(&fx.root),
+            output_filename: "image_edit_2.png".into(),
+            model: "nanobanana-pro".into(),
+        }
+    );
+    assert!(fx
+        .toasts(cx)
+        .contains(&(ToastKind::Info, "Nano Banana job started: image.png".into())));
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()),
+        "closed"
+    );
+    // The progress panel shows the job with an explicit estimate.
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Image generation".to_string()));
+    let row = &rows(cx, fx)[0];
+    assert_eq!(row.label, "image.png");
+    assert_eq!(row.detail, "Make it daytime");
+    assert_eq!(row.progress.as_ref().map(|p| p.0), Some(0));
+    let panel = fx.texts_in(cx, "jobs-panel");
+    assert!(
+        panel.iter().any(|t| t.starts_with("Estimate \u{b7}")),
+        "an explicit estimate: {panel:?}"
+    );
+    // The panel sits in the window's bottom-right corner.
+    let (panel_box, viewport) = fx.with_window(cx, |w, _| {
+        (w.find("jobs-panel").bounds(), w.viewport_size())
+    });
+    assert!(
+        viewport.width - panel_box.right() < gpui_kit::px(25.)
+            && viewport.height - panel_box.bottom() < gpui_kit::px(25.),
+        "{panel_box:?} in {viewport:?}"
+    );
+    // Ctrl+J lists the same job; closing it leaves the panel.
+    fx.keys(cx, "ctrl-j");
+    assert!(fx
+        .texts_in(cx, "background-jobs-body")
+        .contains(&"image.png".to_string()));
+    fx.keys(cx, "escape");
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"image.png".to_string()));
+    cx.executor().advance_clock(Duration::from_secs(61));
+    fx.settle(cx);
+    let row = &rows(cx, fx)[0];
+    assert_eq!(row.timing.as_deref(), Some("1m 1s elapsed"));
+    assert_eq!(row.progress.as_ref().map(|p| p.0), Some(50));
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"1m 1s elapsed".to_string()));
+    // The platform publishes the file, then the outcome; no watcher fires
+    // here (ManualWatcher), so the listing shows it only if the outcome
+    // refreshes its folder.
+    std::fs::write(fx.root.join("image_edit_2.png"), b"png").unwrap();
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    let entry = format!("entry-{}", fx.path("image_edit_2.png"));
+    assert!(
+        fx.with_window(cx, |w, _| w
+            .try_find(gpui_kit::SharedString::from(entry))
+            .is_some()),
+        "the published image is listed"
+    );
+    assert!(fx.toasts(cx).contains(&(
+        ToastKind::Success,
+        "Nano Banana complete: image_edit_2.png".into()
+    )));
+    let panel = fx.texts_in(cx, "jobs-panel");
+    assert!(panel.contains(&"Complete".to_string()), "{panel:?}");
+    assert_eq!(rows(cx, fx)[0].progress, None, "the bar goes at Complete");
+    assert!(
+        !panel.iter().any(|t| t.starts_with("Estimate")),
+        "no estimate once complete: {panel:?}"
+    );
+    cx.executor().advance_clock(Duration::from_secs(60));
+    fx.settle(cx);
+    assert_eq!(
+        rows(cx, fx)[0].timing.as_deref(),
+        Some("1m 1s elapsed"),
+        "frozen"
+    );
+    // Close dismisses the settled job and the panel goes.
+    click(cx, fx, "jobs-progress-close");
+    assert!(rows(cx, fx).is_empty());
+    assert!(fx.texts_in(cx, "jobs-panel").is_empty());
+}
+
+#[gpui_kit::test]
+fn upscale_sends_the_chosen_factor(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    open_dialog(cx, fx, "image.png", "Upscale Image");
+    click(cx, fx, ("image-job-factor", 2usize));
+    click(cx, fx, "image-job-generate");
+    let (request, key) = f.jobs.0.lock().unwrap().started[0].clone();
+    assert_eq!(key, "fal-test-key");
+    assert!(matches!(
+        request,
+        ImageRequest::Upscale { factor: 4, ref output_filename, .. } if output_filename == "image_upscaled.png"
+    ));
+    assert!(fx
+        .toasts(cx)
+        .contains(&(ToastKind::Info, "Upscale started: image.png".into())));
+    assert_eq!(rows(cx, fx)[0].detail, "Upscale 4×");
+}
+
+#[gpui_kit::test]
+fn an_outcome_that_arrives_before_the_start_reply_still_lands(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    f.jobs.0.lock().unwrap().early = true;
+    generate(cx, &f.fx, "Make it daytime");
+    let row = &rows(cx, &f.fx)[0];
+    assert_eq!(row.status, "Complete");
+    assert_eq!(row.output.as_deref(), Some("early.png"));
+}
+
+#[gpui_kit::test]
+fn a_refused_start_keeps_the_dialog_with_the_reason(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    f.jobs.0.lock().unwrap().refuse = Some("Enter an edit prompt of 1–16,000 bytes".into());
+    generate(cx, &f.fx, "x");
+    let fx = &f.fx;
+    assert!(fx.toasts(cx).contains(&(
+        ToastKind::Error,
+        "Failed to start job: Enter an edit prompt of 1–16,000 bytes".into()
+    )));
+    let submitting = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(Overlay::ImageJob(v)) => Some(v.read(cx).submitting()),
+        _ => None,
+    });
+    assert_eq!(submitting, Some(false), "the dialog stays, ready again");
+    assert!(rows(cx, fx).is_empty());
+}
+
+#[gpui_kit::test]
+fn retry_replaces_a_failed_job_and_a_refused_retry_keeps_it(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    f.jobs.send(JobEvent::Failed {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        error: "nano-banana job timed out".into(),
+    });
+    fx.settle(cx);
+    assert!(fx.toasts(cx).contains(&(
+        ToastKind::Error,
+        "Nano Banana failed: nano-banana job timed out".into()
+    )));
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"nano-banana job timed out".to_string()));
+    click(cx, fx, ("job-row-retry", 0usize));
+    let started = f.jobs.0.lock().unwrap().started.clone();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[1].0, started[0].0, "the same request again");
+    let r = rows(cx, fx);
+    assert_eq!(r.len(), 1, "the replacement takes the failed entry's place");
+    assert_eq!(r[0].job_id, 102);
+    assert!(r[0].progress.is_some());
+    // A retry that cannot start keeps the entry and shows why.
+    f.jobs.send(JobEvent::Failed {
+        kind: ImageKind::NanoBanana,
+        job_id: 102,
+        error: "refused".into(),
+    });
+    fx.settle(cx);
+    f.jobs.0.lock().unwrap().refuse = Some("Rate limited, try later".into());
+    click(cx, fx, ("job-row-retry", 0usize));
+    let r = rows(cx, fx);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].job_id, 102);
+    assert_eq!(r[0].status, "Rate limited, try later");
+    assert_eq!(r[0].retry, Some(true), "enabled again");
+    // The Jobs Panel lists it as failed.
+    fx.keys(cx, "ctrl-j");
+    let panel = fx.texts_in(cx, "background-jobs");
+    assert!(
+        panel.contains(&"Rate limited, try later".to_string()),
+        "{panel:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_the_window_stops_its_outcomes_and_keeps_other_windows_clean(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    let sink = f.jobs.0.lock().unwrap().sinks[0].clone();
+    assert!(!sink.is_closed());
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(sink.is_closed(), "the window's channel closed with it");
+    assert!(sink
+        .unbounded_send(JobEvent::Complete {
+            kind: ImageKind::NanoBanana,
+            job_id: 101,
+            output_path: "/late.png".into(),
+            warning: None,
+        })
+        .is_err());
+}
+
+#[gpui_kit::test]
+fn the_jobs_panel_lists_jobs_and_clears_completed_ones(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    fx.keys(cx, "ctrl-j");
+    assert!(fx
+        .texts_in(cx, "background-jobs")
+        .contains(&"No background jobs".to_string()));
+    fx.keys(cx, "escape");
+    generate(cx, fx, "Make it daytime");
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    fx.keys(cx, "ctrl-j");
+    let panel = fx.texts_in(cx, "background-jobs");
+    assert!(panel.contains(&"image.png".to_string()), "{panel:?}");
+    assert!(
+        panel.contains(&"image_edit_2.png".to_string()),
+        "the output"
+    );
+    click(cx, fx, "background-jobs-clear");
+    assert!(fx
+        .texts_in(cx, "background-jobs")
+        .contains(&"No background jobs".to_string()));
+}
+
+fn record(revision: u64, state: &str) -> Value {
+    json!({
+        "jobKey": "a".repeat(48),
+        "owner": {"packageId": "xnmp.trace-explorer", "digest": "b".repeat(64), "incarnation": 1},
+        "operationId": "retained-operation", "jobId": 99001, "kind": "openai-image",
+        "label": "retained.png", "originWindow": "fixture-window", "revision": revision,
+        "createdAtMs": 1000, "updatedAtMs": 2000, "state": state,
+    })
+}
+
+#[gpui_kit::test]
+fn package_jobs_recover_without_fabricated_progress_and_dismiss_through_the_bridge(
+    cx: &mut TestAppContext,
+) {
+    let bridge = Bridge::default();
+    {
+        let mut b = bridge.0.lock().unwrap();
+        b.jobs = vec![record(1, "recovering")];
+        b.watermark = 1;
+    }
+    let f = setup(cx, true, bridge);
+    let fx = &f.fx;
+    let panel = fx.texts_in(cx, "jobs-panel");
+    assert!(
+        panel.contains(&"Recovering original operation".to_string()),
+        "{panel:?}"
+    );
+    assert!(rows(cx, fx)[0].progress.is_none(), "no fabricated progress");
+    assert_eq!(
+        rows(cx, fx)[0].dismiss,
+        None,
+        "an active job is not dismissed"
+    );
+    click(cx, fx, ("job-row-cancel", 0usize));
+    assert_eq!(f.bridge.0.lock().unwrap().calls, ["Cancel:aaaa"]);
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Recovering original operation · cancellation requested".to_string()));
+    // A forged owner changes nothing; the real completion does.
+    let mut forged = record(2, "completed");
+    forged["owner"]["packageId"] = json!("xnmp.image-generation");
+    cx.update(|cx| {
+        explorer_gpui::ui::background_jobs::package_event(
+            &json!({"type": "updated", "job": forged}),
+            cx,
+        )
+    });
+    fx.settle(cx);
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Recovering original operation · cancellation requested".to_string()));
+    cx.update(|cx| {
+        explorer_gpui::ui::background_jobs::package_event(
+            &json!({"type": "updated", "job": record(3, "completed")}),
+            cx,
+        )
+    });
+    fx.settle(cx);
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Complete".to_string()));
+    // A dismissal the bridge refuses keeps the row with the reason.
+    f.bridge.0.lock().unwrap().refuse = Some("Presentation ledger unavailable".into());
+    click(cx, fx, ("job-row-dismiss", 0usize));
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Presentation ledger unavailable".to_string()));
+    assert_eq!(rows(cx, fx).len(), 1);
+    f.bridge.0.lock().unwrap().refuse = None;
+    f.bridge.0.lock().unwrap().jobs.clear();
+    f.bridge.0.lock().unwrap().watermark = 4;
+    click(cx, fx, ("job-row-dismiss", 0usize));
+    assert!(
+        rows(cx, fx).is_empty(),
+        "the bridge's next snapshot drops it"
+    );
+    assert_eq!(
+        f.bridge.0.lock().unwrap().calls,
+        ["Cancel:aaaa", "Dismiss:aaaa", "Dismiss:aaaa"]
+    );
+}
+
+#[gpui_kit::test]
+fn the_job_surfaces_keep_their_rows_inside_them_at_any_width(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(
+        cx,
+        fx,
+        "Make the sky dramatic with a very long prompt that must wrap or cut inside the row",
+    );
+    f.jobs.send(JobEvent::Failed {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        error: "nano-banana job timed out".into(),
+    });
+    fx.settle(cx);
+    let classify = |id: &str| {
+        if id.starts_with("job-row") || id.starts_with("background-jobs-item") {
+            Some(Role::Item)
+        } else {
+            None
+        }
+    };
+    for width in [480.0f32, 900., 1600.] {
+        let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+        fx.settle(cx);
+        let s = fx.with_window(cx, |w, _| {
+            let content = layout::Rect::of(w.find("jobs-panel").bounds());
+            layout::collect(
+                w,
+                "progress panel",
+                &["jobs-panel"],
+                content,
+                Axis::Y,
+                classify,
+            )
+        });
+        assert!(
+            s.nodes.len() >= 2 && !s.texts.is_empty(),
+            "progress panel: nothing collected"
+        );
+        layout::assert_clean(&s, &format!("progress panel at {width}px"));
+        fx.keys(cx, "ctrl-j");
+        let s = fx.with_window(cx, |w, _| {
+            let content = layout::Rect::of(w.find("background-jobs-body").bounds());
+            layout::collect(
+                w,
+                "jobs dialog",
+                &["background-jobs-body"],
+                content,
+                Axis::Y,
+                classify,
+            )
+        });
+        assert!(
+            s.nodes.len() >= 2 && !s.texts.is_empty(),
+            "jobs dialog: nothing collected"
+        );
+        layout::assert_clean(&s, &format!("jobs dialog at {width}px"));
+        fx.keys(cx, "escape");
+        // The progress panel covers the file rows of a narrow window.
+        let source = fx.path("image.png");
+        fx.with_window(cx, |w, cx| {
+            fx.ws.update(cx, |ws, cx| {
+                ws.open_image_job(ImageKind::NanoBanana, source, w, cx)
+            })
+        });
+        fx.settle(cx);
+        let s = fx.with_window(cx, |w, _| {
+            let content = layout::Rect::of(w.find("image-job-body").bounds());
+            layout::collect(
+                w,
+                "image dialog",
+                &["image-job-body"],
+                content,
+                Axis::Y,
+                |id| id.starts_with("image-job-").then_some(Role::Item),
+            )
+        });
+        assert!(
+            s.nodes.len() >= 2 && !s.texts.is_empty(),
+            "image dialog: nothing collected"
+        );
+        layout::assert_clean(&s, &format!("image dialog at {width}px"));
+        fx.keys(cx, "escape");
+    }
+}
+
+/// Keys never leave the key store as text the shell keeps or draws.
+#[gpui_kit::test]
+fn a_stored_key_is_never_drawn(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    fx.keys(cx, "ctrl-j");
+    let all = fx.with_window(cx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(!all.iter().any(|t| t.contains("gemini-test-key")));
+    let key = futures::executor::block_on(f.keys.key(ImageKind::NanoBanana)).unwrap();
+    assert_eq!(format!("{key:?}"), "Some(Secret(..))");
+}

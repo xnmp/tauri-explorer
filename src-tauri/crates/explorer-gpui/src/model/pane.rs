@@ -1,0 +1,1497 @@
+//! One explorer pane: location, history, listing, view options, selection and
+//! inline edit state. GPUI-free; the view layer scans directories off-thread
+//! and hands results back through ticketed [`PaneState::apply_load`] calls,
+//! so a slow scan for an old location can never overwrite a newer one.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use explorer_core::{
+    DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
+};
+
+use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
+use crate::domain::history::NavHistory;
+use crate::domain::manual_hidden::ManualHidden;
+use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
+use crate::domain::navigation::ViewMode;
+use crate::domain::paths;
+use crate::domain::preview::sibling_file_index;
+use crate::domain::row_thumbnails::RowMetrics;
+use crate::domain::selection::{Selection, VisibleRows};
+use crate::domain::status::KindCounts;
+use crate::domain::thumbnails::TileLayout;
+use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
+use crate::model::preview::{PaneSelection, PreviewSubject};
+
+/// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
+pub const TYPE_AHEAD_RESET: Duration = Duration::from_millis(800);
+
+/// The nearest folder at or above `path` that still exists, unless that is
+/// `path` itself (A:153): where a pane whose folder vanished goes. Reads the
+/// filesystem, so callers run it off the UI thread.
+pub fn vanished_fallback(path: &str) -> Option<String> {
+    if crate::domain::wire::native(path).is_dir() {
+        return None;
+    }
+    let mut current = paths::parent(path);
+    while let Some(dir) = current {
+        if crate::domain::wire::native(&dir).is_dir() {
+            return Some(dir);
+        }
+        current = paths::parent(&dir);
+    }
+    None
+}
+
+/// A scan the view layer must run and report back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadRequest {
+    pub ticket: u64,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    NotFound,
+    Other(String),
+}
+
+impl LoadError {
+    pub fn title(&self) -> &'static str {
+        "Unable to access folder"
+    }
+}
+
+/// Inline editor occupying a row (rename) or a sentinel first row (create).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineEdit {
+    Rename {
+        path: String,
+        original: String,
+        is_dir: bool,
+        error: Option<String>,
+    },
+    Create {
+        is_dir: bool,
+        error: Option<String>,
+    },
+}
+
+impl InlineEdit {
+    pub fn set_error(&mut self, message: Option<String>) {
+        match self {
+            InlineEdit::Rename { error, .. } | InlineEdit::Create { error, .. } => *error = message,
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        match self {
+            InlineEdit::Rename { error, .. } | InlineEdit::Create { error, .. } => error.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PaneState {
+    history: NavHistory,
+    listing: Option<PaneModel>,
+    /// Visible position by entry name for the current projection.
+    positions: HashMap<String, u32>,
+    pending: Option<LoadRequest>,
+    next_ticket: u64,
+    error: Option<LoadError>,
+    sort_by_dir: HashMap<String, SortSpec>,
+    /// Folders sorted by Length or Date opened (`domain::meta_sort`):
+    /// these win over `sort_by_dir` for their folder.
+    meta_sort_by_dir: HashMap<String, (MetaField, SortDirection)>,
+    /// The listing's indices in that order, once the pane supplied the
+    /// values ([`Self::set_meta_values`]); `None` shows the listing's own.
+    meta_order: Option<Vec<u32>>,
+    /// Manually hidden names (`domain::manual_hidden`), and whether they
+    /// are shown (ghosted) anyway.
+    manual_hidden: Arc<ManualHidden>,
+    show_manually_hidden: bool,
+    /// The shown order with this folder's manually hidden entries left
+    /// out; `None` when none is hidden here.
+    shown: Option<Vec<u32>>,
+    show_hidden: bool,
+    filter: String,
+    pub filter_open: bool,
+    /// The AI filter (#1506): while it owns the listing it replaces the
+    /// substring filter, showing everything while it loads and only its
+    /// matches once applied.
+    ai: crate::domain::ai_filter::State,
+    pub view: ViewMode,
+    pub selection: Selection,
+    pub edit: Option<InlineEdit>,
+    type_ahead: String,
+    type_ahead_at: Option<Instant>,
+    /// Folder Peek: the expanded set, peek listings and their memory.
+    pub peek: PeekSession,
+    capability: PeekCapability,
+    /// The projected tree while a peek is open or the filter is on, else
+    /// `None` (the flat listing is the tree).
+    tree: Option<Tree>,
+    /// The clock the last peek update saw (decides "Loading…").
+    peek_now: Instant,
+    /// While a marquee drags, the selection content loaders (the preview)
+    /// keep seeing: the one from before the drag (#1169).
+    settled: Option<PaneSelection>,
+    /// This pane's Miller layer count, or `None` while it follows Settings
+    /// (`millerLayersOverride`, #229, #1964).
+    pub miller: Option<u8>,
+    /// The Details and List row geometry, from Settings (row thumbnails,
+    /// #1465): every row height, cursor reveal and List slot reads it.
+    pub row_metrics: RowMetrics,
+    /// The Tiles geometry, from the Thumbnail Size setting.
+    pub tile_layout: TileLayout,
+}
+
+impl PaneState {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            history: NavHistory::new(path),
+            listing: None,
+            positions: HashMap::new(),
+            pending: None,
+            next_ticket: 1,
+            error: None,
+            sort_by_dir: HashMap::new(),
+            meta_sort_by_dir: HashMap::new(),
+            meta_order: None,
+            manual_hidden: Arc::default(),
+            show_manually_hidden: false,
+            shown: None,
+            show_hidden: false,
+            filter: String::new(),
+            filter_open: false,
+            ai: Default::default(),
+            view: ViewMode::Details,
+            selection: Selection::default(),
+            edit: None,
+            type_ahead: String::new(),
+            type_ahead_at: None,
+            peek: PeekSession::default(),
+            capability: PeekCapability::None,
+            tree: None,
+            peek_now: Instant::now(),
+            settled: None,
+            miller: None,
+            row_metrics: RowMetrics::default(),
+            tile_layout: TileLayout::default(),
+        }
+    }
+
+    /// A pane opened from `source`: same location and view options.
+    pub fn split_from(source: &PaneState) -> Self {
+        let mut pane = Self::new(source.path());
+        pane.show_hidden = source.show_hidden;
+        pane.view = source.view;
+        pane.sort_by_dir = source.sort_by_dir.clone();
+        pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
+        pane.miller = source.miller;
+        pane.row_metrics = source.row_metrics;
+        pane.tile_layout = source.tile_layout;
+        if let Some(listing) = &source.listing {
+            pane.install(PaneModel::new(
+                Arc::clone(listing.arena()),
+                source.sort(),
+                source.show_hidden,
+                String::new(),
+            ));
+            pane.select_first_unless_chosen();
+        }
+        pane
+    }
+
+    /// A folder just listed selects its first displayed entry, cursor and
+    /// anchor on it, unless the user already chose something while it
+    /// loaded (`explorer.svelte.ts`: "ordinary navigation still selects the
+    /// first item"; a seeded pane does the same, `selectFirstDisplayed`).
+    /// An empty folder selects nothing.
+    fn select_first_unless_chosen(&mut self) {
+        if !self.selection.is_empty() || self.is_empty() {
+            return;
+        }
+        let first = self.path_at(0);
+        self.selection.select_only(first);
+    }
+
+    // ── Location & loading ────────────────────────────────────────────────
+
+    pub fn path(&self) -> &str {
+        self.history.current()
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.history.can_go_back()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.history.can_go_forward()
+    }
+
+    pub fn can_go_up(&self) -> bool {
+        paths::parent(self.path()).is_some()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn error(&self) -> Option<&LoadError> {
+        self.error.as_ref()
+    }
+
+    /// The scan for the current location (first load and refresh).
+    pub fn reload(&mut self) -> LoadRequest {
+        let request = LoadRequest {
+            ticket: self.next_ticket,
+            path: self.path().to_string(),
+        };
+        self.next_ticket += 1;
+        self.pending = Some(request.clone());
+        request
+    }
+
+    pub fn navigate(&mut self, path: &str) -> LoadRequest {
+        if path != self.path() {
+            self.history.push(path);
+            self.leave_location();
+        }
+        self.reload()
+    }
+
+    pub fn back(&mut self) -> Option<LoadRequest> {
+        self.history.back()?;
+        self.leave_location();
+        Some(self.reload())
+    }
+
+    pub fn forward(&mut self) -> Option<LoadRequest> {
+        self.history.forward()?;
+        self.leave_location();
+        Some(self.reload())
+    }
+
+    pub fn up(&mut self) -> Option<LoadRequest> {
+        let parent = paths::parent(self.path())?;
+        Some(self.navigate(&parent))
+    }
+
+    fn leave_location(&mut self) {
+        self.selection.reset();
+        self.edit = None;
+        self.filter.clear();
+        self.filter_open = false;
+        self.ai = Default::default();
+        self.type_ahead.clear();
+        // Expansions outlive navigation (paths are absolute); their listings
+        // are re-read on return.
+        self.peek.drop_filter_scan();
+        self.peek.mark_all_stale();
+        self.tree = None;
+    }
+
+    /// The current location vanished: move to `ancestor` in place of it
+    /// (no new history step) when scan `ticket` is still the current one.
+    pub fn fall_back(&mut self, ticket: u64, ancestor: &str) -> Option<LoadRequest> {
+        if self.pending.as_ref().map(|p| p.ticket) != Some(ticket) {
+            return None;
+        }
+        self.history.replace_current(ancestor);
+        self.leave_location();
+        Some(self.reload())
+    }
+
+    /// Applies a finished scan. Returns false for a stale ticket (superseded
+    /// by a later navigation or refresh) or a scan of another directory.
+    pub fn apply_load(&mut self, ticket: u64, result: Result<DirArena, LoadError>) -> bool {
+        match &self.pending {
+            Some(p) if p.ticket == ticket => {}
+            _ => return false,
+        }
+        let request = self.pending.take().expect("checked above");
+        match result {
+            Err(e) => {
+                self.error = Some(e);
+                self.listing = None;
+                self.positions.clear();
+                self.tree = None;
+            }
+            Ok(arena) => {
+                if arena.dir_path_wire() != request.path {
+                    self.pending = Some(request);
+                    return false;
+                }
+                self.error = None;
+                let arena = Arc::new(arena);
+                let same_dir = self
+                    .listing
+                    .as_ref()
+                    .is_some_and(|l| l.path_wire() == request.path);
+                if same_dir {
+                    let listing = self.listing.as_mut().expect("checked above");
+                    if listing.reconcile_arena(arena, usize::MAX) != ReconcileOutcome::Unchanged {
+                        self.rebuild_positions();
+                    }
+                } else {
+                    self.install(PaneModel::new(
+                        arena,
+                        self.sort(),
+                        self.show_hidden,
+                        self.effective_filter(),
+                    ));
+                }
+                if let Some(listing) = &self.listing {
+                    let arena = Arc::clone(listing.arena());
+                    self.peek.prune_root(&request.path, &arena);
+                }
+                self.rebuild_tree();
+                if !same_dir {
+                    self.select_first_unless_chosen();
+                }
+            }
+        }
+        true
+    }
+
+    fn install(&mut self, model: PaneModel) {
+        self.listing = Some(model);
+        self.rebuild_positions();
+    }
+
+    /// The listing's shown indices in display order.
+    fn order(&self) -> &[u32] {
+        if let Some(shown) = &self.shown {
+            return shown;
+        }
+        match (&self.meta_order, &self.listing) {
+            (Some(order), _) => order,
+            (None, Some(listing)) => listing.visible_order(),
+            (None, None) => &[],
+        }
+    }
+
+    fn rebuild_positions(&mut self) {
+        self.positions.clear();
+        // A changed listing outdates the metadata order until the pane
+        // supplies the values again (before it next draws).
+        if let (Some(order), Some(listing)) = (&self.meta_order, &self.listing) {
+            let shown: std::collections::HashSet<u32> =
+                listing.visible_order().iter().copied().collect();
+            if order.len() != shown.len() || !order.iter().all(|i| shown.contains(i)) {
+                self.meta_order = None;
+            }
+        }
+        self.shown = None;
+        if let Some(listing) = &self.listing {
+            let arena = listing.arena();
+            let order = match &self.meta_order {
+                Some(order) => order.as_slice(),
+                None => listing.visible_order(),
+            };
+            let hidden = (!self.show_manually_hidden)
+                .then(|| self.manual_hidden.names_in(listing.path_wire()))
+                .flatten()
+                .filter(|names| !names.is_empty());
+            if let Some(names) = hidden {
+                self.shown = Some(
+                    order
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            !names.contains(&crate::domain::wire::display(
+                                &arena.row_unchecked(i).name_wire(),
+                            ))
+                        })
+                        .collect(),
+                );
+            }
+            if let Some(names) = self.ai.names() {
+                let base = self.shown.as_deref().unwrap_or(order);
+                self.shown = Some(
+                    base.iter()
+                        .copied()
+                        .filter(|&i| {
+                            names.contains(&crate::domain::wire::display(
+                                &arena.row_unchecked(i).name_wire(),
+                            ))
+                        })
+                        .collect(),
+                );
+            }
+            let order = self.shown.as_deref().unwrap_or(order);
+            self.positions.reserve(order.len());
+            for (pos, &idx) in order.iter().enumerate() {
+                self.positions.insert(
+                    arena.row_unchecked(idx).name_wire().into_owned(),
+                    pos as u32,
+                );
+            }
+        }
+    }
+
+    // ── View options ──────────────────────────────────────────────────────
+
+    /// The listing's sort: by name while a metadata sort orders the folder
+    /// (its ties go by name, and peeked folders list by name).
+    pub fn sort(&self) -> SortSpec {
+        if self.meta_sort().is_some() {
+            return SortSpec::default();
+        }
+        self.sort_by_dir
+            .get(self.path())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The folder's Length or Date opened sort, if it has one.
+    pub fn meta_sort(&self) -> Option<(MetaField, SortDirection)> {
+        self.meta_sort_by_dir.get(self.path()).copied()
+    }
+
+    /// Header click: same column toggles direction, another column sorts
+    /// ascending. Persisted per directory.
+    pub fn click_sort(&mut self, field: SortField) {
+        let current = self.sort();
+        let direction = if self.meta_sort().is_none()
+            && current.field == field
+            && current.direction == SortDirection::Asc
+        {
+            SortDirection::Desc
+        } else {
+            SortDirection::Asc
+        };
+        self.set_sort(SortSpec { field, direction });
+    }
+
+    pub fn set_sort(&mut self, spec: SortSpec) {
+        let path = self.path().to_string();
+        self.meta_sort_by_dir.remove(&path);
+        self.meta_order = None;
+        self.sort_by_dir.insert(self.path().to_string(), spec);
+        self.reproject();
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// [`Self::click_sort`] for Length or Date opened. The order follows
+    /// once the pane supplies the values ([`Self::set_meta_values`]).
+    pub fn click_meta_sort(&mut self, field: MetaField) {
+        let direction = match self.meta_sort() {
+            Some((current, SortDirection::Asc)) if current == field => SortDirection::Desc,
+            _ => SortDirection::Asc,
+        };
+        self.meta_sort_by_dir
+            .insert(self.path().to_string(), (field, direction));
+        self.meta_order = None;
+        self.reproject();
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// Orders the folder by its metadata sort with `value` per row (seconds
+    /// or epoch ms; `None` while unknown). True when the order changed.
+    pub fn set_meta_values(&mut self, value: impl Fn(&RowRef<'_>) -> Option<f64>) -> bool {
+        let Some((field, direction)) = self.meta_sort() else {
+            return false;
+        };
+        let Some(listing) = &self.listing else {
+            return false;
+        };
+        let arena = listing.arena();
+        let rows: Vec<MetaRow> = listing
+            .visible_order()
+            .iter()
+            .enumerate()
+            // The listing is in name order while a metadata sort is on
+            // (`sort`): its position is the tie-break.
+            .filter_map(|(name_rank, &index)| {
+                let row = arena.row(index)?;
+                Some(MetaRow {
+                    index,
+                    is_dir: row.is_dir(),
+                    name_rank,
+                    value: value(&row),
+                })
+            })
+            .collect();
+        let order = meta_order(rows, field, direction);
+        if self.meta_order.as_ref() == Some(&order) {
+            return false;
+        }
+        self.meta_order = Some(order);
+        self.rebuild_positions();
+        self.rebuild_tree();
+        true
+    }
+
+    /// The manually hidden names and whether they show. Re-projects only
+    /// when either changed.
+    pub fn set_manual_hidden(&mut self, hidden: &Arc<ManualHidden>, show: bool) {
+        if Arc::ptr_eq(&self.manual_hidden, hidden) && self.show_manually_hidden == show {
+            return;
+        }
+        let cursor_at = self.cursor();
+        let cursor_path = cursor_at.map(|i| self.path_at(i));
+        self.manual_hidden = Arc::clone(hidden);
+        self.show_manually_hidden = show;
+        self.rebuild_positions();
+        self.rebuild_tree();
+        let rows = self.rows();
+        let mut sel = self.selection.clone();
+        // A hidden cursor row hands the cursor to the row now in its place,
+        // so the keyboard carries on from there.
+        let unlisted = cursor_path.is_some_and(|c| rows.index_of(&c).is_none());
+        sel.retain_listed(&rows);
+        if unlisted {
+            let len = self.len();
+            match cursor_at.map(|i| i.min(len.saturating_sub(1))) {
+                Some(i) if len > 0 => sel.set_cursor(self.path_at(i)),
+                _ => sel.reset(),
+            }
+        }
+        self.selection = sel;
+    }
+
+    /// Whether `name` in `folder` is manually hidden (shown ghosted).
+    pub fn is_manually_hidden(&self, folder: &str, name: &str) -> bool {
+        self.manual_hidden.is_hidden(folder, name)
+    }
+
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    pub fn set_show_hidden(&mut self, show: bool) {
+        self.show_hidden = show;
+        self.reproject();
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// The substring the listing matches: none while the AI filter owns it
+    /// (its query is in the box, not a name fragment).
+    fn effective_filter(&self) -> String {
+        if self.ai.owns_listing() {
+            String::new()
+        } else {
+            self.filter.clone()
+        }
+    }
+
+    pub fn ai_filter(&self) -> &crate::domain::ai_filter::State {
+        &self.ai
+    }
+
+    /// Starts an AI filter request: the whole folder shows until it settles.
+    pub fn begin_ai_filter(&mut self, target: crate::domain::ai_filter::Target) {
+        self.ai = crate::domain::ai_filter::State::Loading(target);
+        self.reproject_all();
+    }
+
+    /// Settles request `request_id`; `None` when it is stale (superseded,
+    /// cleared or for another folder). Applied matches select the first one.
+    pub fn settle_ai_filter(
+        &mut self,
+        request_id: &str,
+        outcome: crate::domain::ai_filter::Outcome,
+    ) -> Option<crate::domain::ai_filter::State> {
+        let next = self.ai.settle(request_id, self.path(), outcome)?;
+        self.ai = next.clone();
+        self.reproject_all();
+        if self.ai.names().is_some_and(|n| !n.is_empty()) {
+            let first = self.path_at(0);
+            self.selection.select_only(first);
+        }
+        Some(next)
+    }
+
+    /// Ends the AI filter, returning the listing to the box's text. Gives
+    /// the request id still loading, for the caller to cancel.
+    pub fn clear_ai_filter(&mut self) -> Option<String> {
+        let loading = match &self.ai {
+            crate::domain::ai_filter::State::Loading(t) => Some(t.request_id.clone()),
+            _ => None,
+        };
+        if self.ai != crate::domain::ai_filter::State::Idle {
+            let owned = self.ai.owns_listing();
+            self.ai = Default::default();
+            if owned {
+                self.reproject_all();
+            }
+        }
+        loading
+    }
+
+    /// The folder's shown entries in display order, as the AI filter's
+    /// prompt describes them.
+    pub fn ai_filter_entries(&self) -> Vec<crate::domain::ai_filter::Entry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        self.order()
+            .iter()
+            .filter_map(|&idx| listing.arena().row(idx))
+            .map(|row| crate::domain::ai_filter::Entry {
+                name: crate::domain::wire::display(&row.name_wire()),
+                is_dir: row.is_dir(),
+                size: row.size(),
+                modified: row
+                    .mtime_secs()
+                    .map(|s| explorer_core::format_local_iso(s).replace('T', " "))
+                    .map(|s| s.chars().take(16).collect())
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// Re-projects after the AI filter changed what the listing matches.
+    fn reproject_all(&mut self) {
+        let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.effective_filter());
+        if let Some(listing) = &mut self.listing {
+            listing.update_view(sort, hidden, filter);
+        }
+        self.meta_order = None;
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// Live substring filter; re-selects the first displayed entry.
+    /// Filters the listing (`filter-auto-select`): a non-empty query selects
+    /// the first match; clearing it, or matching nothing, clears selection.
+    pub fn set_filter(&mut self, filter: &str) {
+        self.filter = filter.to_string();
+        // Editing the query returns to the ordinary substring filter.
+        if self.ai != crate::domain::ai_filter::State::Idle {
+            self.ai = Default::default();
+        }
+        self.reproject();
+        if self.filter.is_empty() || self.is_empty() {
+            self.selection.clear();
+        } else {
+            let first = self.path_at(0);
+            self.selection.select_only(first);
+        }
+    }
+
+    pub fn close_filter(&mut self) {
+        self.filter_open = false;
+        let ai = self.ai.owns_listing();
+        self.ai = Default::default();
+        if !self.filter.is_empty() || ai {
+            self.filter.clear();
+            self.reproject_all();
+        }
+    }
+
+    fn reproject(&mut self) {
+        let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.effective_filter());
+        if let Some(listing) = &mut self.listing {
+            if listing.update_view(sort, hidden, filter) {
+                self.meta_order = None;
+                self.rebuild_positions();
+                self.rebuild_tree();
+            }
+        }
+    }
+
+    // ── Folder Peek ───────────────────────────────────────────────────────
+
+    pub fn capability(&self) -> PeekCapability {
+        self.capability
+    }
+
+    /// The setting, the view or the location changed what may peek.
+    pub fn set_capability(&mut self, capability: PeekCapability) {
+        if self.capability != capability {
+            self.capability = capability;
+            self.rebuild_tree();
+        }
+    }
+
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree.as_ref()
+    }
+
+    /// Re-projects the peek tree and drops selected rows it no longer
+    /// shows. Remembered membership survives a capability of "none".
+    fn rebuild_tree(&mut self) {
+        let active = self.capability != PeekCapability::None
+            && (!self.peek.expanded.is_empty() || !self.effective_filter().trim().is_empty());
+        self.tree = match (&self.listing, active) {
+            (Some(listing), true) if listing.path_wire() == self.path() => {
+                let manual = &self.manual_hidden;
+                let hidden = |folder: &str, name: &str| {
+                    !self.show_manually_hidden && manual.is_hidden(folder, name)
+                };
+                Some(peek::build_tree_in(
+                    listing,
+                    self.shown.as_deref().or(self.meta_order.as_deref()),
+                    &self.peek,
+                    self.capability,
+                    self.sort(),
+                    self.show_hidden,
+                    &self.effective_filter(),
+                    self.peek_now,
+                    &hidden,
+                ))
+            }
+            _ => None,
+        };
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain_listed(&RowsView(self));
+        selection.lift_to_listed(&RowsView(self));
+        self.selection = selection;
+    }
+
+    /// Opens or closes the peek of `path`. Closing moves a cursor inside it
+    /// to the folder (#1365's header keeps focus). Returns whether it opened.
+    pub fn toggle_peek(&mut self, path: &str) -> bool {
+        if self.capability == PeekCapability::None {
+            return false;
+        }
+        let open = self.peek.toggle(path);
+        self.rebuild_tree();
+        if !open
+            && self
+                .selection
+                .cursor()
+                .is_some_and(|c| c != path && paths::is_within(c, path))
+        {
+            self.selection.set_cursor(path.to_string());
+        }
+        open
+    }
+
+    pub fn collapse_all_peeks(&mut self) {
+        let cursor_top = self
+            .selection
+            .cursor()
+            .and_then(|c| self.place_of(c))
+            .and_then(|place| self.top_level_ancestor(&place.path));
+        self.peek.collapse_all();
+        self.rebuild_tree();
+        if let Some(top) = cursor_top {
+            self.selection.set_cursor(top);
+        }
+    }
+
+    fn top_level_ancestor(&self, path: &str) -> Option<String> {
+        let root = self.path();
+        let mut current = path.to_string();
+        loop {
+            let parent = paths::parent(&current)?;
+            if parent == root {
+                return Some(current);
+            }
+            current = parent;
+        }
+    }
+
+    /// Advances the peek clock (a "Loading…" row appears once its delay
+    /// passes).
+    pub fn peek_tick(&mut self, now: Instant) {
+        self.peek_now = now;
+        if self.tree.is_some() {
+            self.rebuild_tree();
+        }
+    }
+
+    /// Scans to start for reachable open folders.
+    pub fn peek_loads(&mut self, now: Instant) -> Vec<PeekLoad> {
+        self.peek_now = now;
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        let loads = self.peek.loads(&reachable, now);
+        if !loads.is_empty() {
+            self.rebuild_tree();
+        }
+        loads
+    }
+
+    pub fn apply_peek_load(
+        &mut self,
+        ticket: u64,
+        path: &str,
+        result: Result<DirArena, String>,
+    ) -> bool {
+        if !self.peek.apply_load(ticket, path, result) {
+            return false;
+        }
+        self.rebuild_tree();
+        true
+    }
+
+    pub fn apply_filter_scan(
+        &mut self,
+        ticket: u64,
+        listings: HashMap<String, Vec<folder_peek::ScanEntry>>,
+    ) -> bool {
+        if !self.peek.apply_filter_scan(ticket, listings) {
+            return false;
+        }
+        self.rebuild_tree();
+        true
+    }
+
+    /// Open folders to watch, newest first, at most [`folder_peek::PEEK_WATCH_CAP`].
+    pub fn peek_watch_targets(&self) -> Vec<String> {
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        folder_peek::choose_peek_watches(
+            &reachable,
+            &self.peek.expanded,
+            folder_peek::PEEK_WATCH_CAP,
+        )
+    }
+
+    /// An entry's tree place (depth 0 under the pane's folder when flat).
+    pub fn place_of(&self, path: &str) -> Option<TreePlace> {
+        let pos = self.position_of(path)?;
+        self.place(pos)
+    }
+
+    pub fn place(&self, pos: usize) -> Option<TreePlace> {
+        match &self.tree {
+            Some(tree) => match tree.entry_row(pos)? {
+                PeekRow::Entry {
+                    path,
+                    parent,
+                    depth,
+                    is_dir,
+                    ..
+                } => Some(TreePlace {
+                    path: path.clone(),
+                    parent: parent.clone(),
+                    depth: *depth,
+                    is_dir: *is_dir,
+                }),
+                PeekRow::State { .. } => None,
+            },
+            None => {
+                let row = self.row(pos)?;
+                Some(TreePlace {
+                    path: row.path_wire(),
+                    parent: self.path().to_string(),
+                    depth: 0,
+                    is_dir: row.is_dir(),
+                })
+            }
+        }
+    }
+
+    pub fn is_expanded(&self, path: &str) -> bool {
+        self.capability != PeekCapability::None && self.peek.expanded.contains(path)
+    }
+
+    /// The folder "Peek into Folder" toggles for the cursor.
+    pub fn peek_command_target(&self) -> Option<String> {
+        let place = self.cursor().and_then(|c| self.place(c));
+        folder_peek::resolve_peek_command_target(self.capability, place.as_ref())
+    }
+
+    /// The peek a second Escape closes: the one holding the cursor.
+    pub fn peek_escape_target(&self) -> Option<String> {
+        if self.capability == PeekCapability::None {
+            return None;
+        }
+        let cursor = self.selection.cursor().and_then(|c| self.place_of(c));
+        folder_peek::resolve_peek_escape(cursor.as_ref())
+    }
+
+    /// Ctrl+A: the folder's own items, never peeked children.
+    pub fn select_all(&mut self) {
+        let paths: Vec<String> = (0..self.len())
+            .filter(|&i| self.tree.as_ref().is_none_or(|t| t.depth(i) == 0))
+            .map(|i| self.path_at(i))
+            .collect();
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.set_selected(paths);
+        self.selection = selection;
+    }
+
+    /// The selection reduced to operation roots: a child inside a selected
+    /// folder moves with it.
+    pub fn operation_roots(&self) -> Vec<String> {
+        folder_peek::operation_roots(&self.selection.ordered(&self.rows()))
+    }
+
+    // ── Rows ──────────────────────────────────────────────────────────────
+
+    pub fn listing(&self) -> Option<&PaneModel> {
+        self.listing.as_ref()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn len(&self) -> usize {
+        if let Some(tree) = &self.tree {
+            return tree.len();
+        }
+        self.listing.as_ref().map_or(0, |_| self.order().len())
+    }
+
+    pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
+        if let Some(tree) = &self.tree {
+            return tree.row(pos);
+        }
+        let listing = self.listing.as_ref()?;
+        let idx = *self.order().get(pos)?;
+        listing.arena().row(idx)
+    }
+
+    pub fn path_at(&self, pos: usize) -> String {
+        self.row(pos).map(|r| r.path_wire()).unwrap_or_default()
+    }
+
+    pub fn position_of(&self, path: &str) -> Option<usize> {
+        if let Some(tree) = &self.tree {
+            return tree.position_of(path);
+        }
+        let listing = self.listing.as_ref()?;
+        let name = path.strip_prefix(listing.arena().path_prefix())?;
+        self.positions.get(name).map(|&p| p as usize)
+    }
+
+    pub fn position_of_name(&self, name: &str) -> Option<usize> {
+        let path = paths::join(self.path(), name);
+        self.position_of(&path)
+    }
+
+    /// The folder's own shown entries (hidden and filter rules applied, no
+    /// peek rows): Quick Open matches them at once (`ownDisplayEntries`).
+    pub fn own_entries(&self) -> Vec<crate::domain::quick_open::PaneEntry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        self.order()
+            .iter()
+            .filter_map(|&idx| listing.arena().row(idx))
+            .map(|row| crate::domain::quick_open::PaneEntry {
+                name: crate::domain::wire::display(&row.name_wire()),
+                path: row.path_wire(),
+                is_dir: row.is_dir(),
+            })
+            .collect()
+    }
+
+    /// Borrowed [`VisibleRows`] adapter for selection operations.
+    pub fn rows(&self) -> RowsView<'_> {
+        RowsView(self)
+    }
+
+    pub fn listing_counts(&self) -> KindCounts {
+        self.listing.as_ref().map_or_else(KindCounts::default, |l| {
+            let t = l.totals();
+            KindCounts {
+                folders: t.dir_count,
+                files: t.file_count,
+                file_bytes: t.total_bytes,
+            }
+        })
+    }
+
+    pub fn selection_counts(&self) -> KindCounts {
+        let mut counts = KindCounts::default();
+        for path in self.selection.ordered(&self.rows()) {
+            if let Some(row) = self.position_of(&path).and_then(|p| self.row(p)) {
+                if row.is_dir() {
+                    counts.folders += 1;
+                } else {
+                    counts.files += 1;
+                    counts.file_bytes = counts.file_bytes.saturating_add(row.size());
+                }
+            }
+        }
+        counts
+    }
+
+    /// Selected entries in display order as `(path, is_dir)`.
+    pub fn selected_entries(&self) -> Vec<(String, bool)> {
+        self.selection
+            .ordered(&self.rows())
+            .into_iter()
+            .filter_map(|p| {
+                let is_dir = self.position_of(&p).and_then(|i| self.row(i))?.is_dir();
+                Some((p, is_dir))
+            })
+            .collect()
+    }
+
+    /// Starts a selection gesture (a marquee drag): until it ends, the
+    /// preview keeps the selection from before it, so a band crossing one
+    /// file on its way loads nothing (#1169). The live selection, its
+    /// highlight and the status bar count still update every move.
+    pub fn begin_selection_gesture(&mut self) {
+        if self.settled.is_none() {
+            self.settled = Some(self.live_preview_selection());
+        }
+    }
+
+    /// Ends the gesture: the preview follows the settled selection.
+    pub fn end_selection_gesture(&mut self) {
+        self.settled = None;
+    }
+
+    pub fn selection_gesture_active(&self) -> bool {
+        self.settled.is_some()
+    }
+
+    /// The selection as the preview sees it (cheap for large selections):
+    /// the pre-gesture one while a marquee drags.
+    pub fn preview_selection(&self) -> PaneSelection {
+        match &self.settled {
+            Some(settled) => settled.clone(),
+            None => self.live_preview_selection(),
+        }
+    }
+
+    fn live_preview_selection(&self) -> PaneSelection {
+        match self.selection.count() {
+            0 => PaneSelection::Nothing,
+            1 => self
+                .selection
+                .ordered(&self.rows())
+                .into_iter()
+                .next()
+                .and_then(|p| {
+                    let row = self.position_of(&p).and_then(|i| self.row(i))?;
+                    Some(PaneSelection::One(PreviewSubject {
+                        name: row.name_wire().into_owned(),
+                        is_dir: row.is_dir(),
+                        size: row.size(),
+                        mtime_secs: row.mtime_secs(),
+                        path: p,
+                    }))
+                })
+                .unwrap_or(PaneSelection::Nothing),
+            _ => PaneSelection::Many,
+        }
+    }
+
+    /// True until the listing for the current location has arrived (a new
+    /// tab or split, or a navigation in flight).
+    pub fn awaiting_first_listing(&self) -> bool {
+        self.listing
+            .as_ref()
+            .is_none_or(|l| l.path_wire() != self.path())
+    }
+
+    /// Selects the previous/next file (skipping folders, wrapping) from
+    /// `path`. Returns the newly selected path.
+    pub fn select_sibling_file(&mut self, path: &str, delta: i32) -> Option<String> {
+        let from = self.position_of(path)?;
+        let is_dir: Vec<bool> = (0..self.len())
+            .map(|i| self.row(i).is_some_and(|r| r.is_dir()))
+            .collect();
+        let next = self.path_at(sibling_file_index(&is_dir, from, delta)?);
+        self.selection.select_only(next.clone());
+        Some(next)
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        self.selection.cursor_index(&self.rows())
+    }
+
+    // ── Type-ahead ────────────────────────────────────────────────────────
+
+    /// Appends `ch` to the type-ahead buffer and selects the first entry
+    /// whose lowercased name starts with it. Space only extends a non-empty
+    /// buffer. Returns the selected position.
+    pub fn type_ahead(&mut self, ch: char, now: Instant) -> Option<usize> {
+        if self
+            .type_ahead_at
+            .is_some_and(|t| now.duration_since(t) > TYPE_AHEAD_RESET)
+        {
+            self.type_ahead.clear();
+        }
+        if ch == ' ' && self.type_ahead.is_empty() {
+            return None;
+        }
+        self.type_ahead_at = Some(now);
+        self.type_ahead.extend(ch.to_lowercase());
+        // Type-ahead stays at the folder's own level, never a peeked child.
+        let found = (0..self.len()).find(|&i| {
+            self.tree.as_ref().is_none_or(|t| t.depth(i) == 0)
+                && self
+                    .row(i)
+                    .is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
+        })?;
+        let path = self.path_at(found);
+        self.selection.select_only(path);
+        Some(found)
+    }
+
+    pub fn type_ahead_active(&self, now: Instant) -> bool {
+        !self.type_ahead.is_empty()
+            && self
+                .type_ahead_at
+                .is_some_and(|t| now.duration_since(t) <= TYPE_AHEAD_RESET)
+    }
+}
+
+/// [`VisibleRows`] over a pane's current projection.
+pub struct RowsView<'a>(&'a PaneState);
+
+impl VisibleRows for RowsView<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn path(&self, index: usize) -> String {
+        self.0.path_at(index)
+    }
+    fn index_of(&self, path: &str) -> Option<usize> {
+        self.0.position_of(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use explorer_core::{MemoryVfs, ScanOptions, Vfs};
+
+    fn vfs() -> MemoryVfs {
+        let v = MemoryVfs::new();
+        v.create_dir("/root");
+        v.upsert_subdir("/root", "docs", false, 10);
+        v.upsert_subdir("/root", "src", false, 10);
+        v.upsert_file("/root", "b.txt", 2048, 10);
+        v.upsert_file("/root", "a.txt", 10, 20);
+        v.upsert_file("/root", ".hidden", 1, 30);
+        v.create_dir("/root/docs");
+        v.upsert_file("/root/docs", "readme.md", 5, 1);
+        v
+    }
+
+    fn scan(v: &MemoryVfs, path: &str) -> Result<DirArena, LoadError> {
+        v.scan_dir(path, &ScanOptions::default())
+            .map(|(a, _)| a)
+            .map_err(|_| LoadError::NotFound)
+    }
+
+    fn load(pane: &mut PaneState, v: &MemoryVfs, req: LoadRequest) {
+        let result = scan(v, &req.path);
+        assert!(pane.apply_load(req.ticket, result));
+    }
+
+    fn names(p: &PaneState) -> Vec<String> {
+        (0..p.len())
+            .map(|i| p.row(i).unwrap().name_wire().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn lists_directories_first_and_hides_dotfiles() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(names(&p), ["docs", "src", "a.txt", "b.txt"]);
+        p.set_show_hidden(true);
+        assert_eq!(names(&p), ["docs", "src", ".hidden", "a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn a_selection_gesture_keeps_the_preview_on_the_settled_selection() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.selection.select_only("/root/a.txt".into());
+        p.begin_selection_gesture();
+        // The band crosses b.txt alone, then both files.
+        p.selection.apply_band(vec!["/root/b.txt".into()], false);
+        assert_eq!(
+            p.selection.count(),
+            1,
+            "the live selection follows the band"
+        );
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.selection
+            .apply_band(vec!["/root/a.txt".into(), "/root/b.txt".into()], false);
+        p.selection.apply_band(vec!["/root/b.txt".into()], false);
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.end_selection_gesture();
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "b.txt"));
+    }
+
+    #[test]
+    fn preview_subjects_awaiting_listing_and_sibling_files() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        assert!(p.awaiting_first_listing());
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(!p.awaiting_first_listing());
+        p.selection.select_only("/root/a.txt".into());
+        let PaneSelection::One(subject) = p.preview_selection() else {
+            panic!("one entry selected");
+        };
+        assert_eq!(
+            (subject.name.as_str(), subject.is_dir, subject.size),
+            ("a.txt", false, 10)
+        );
+        // docs, src, a.txt, b.txt: stepping skips folders and wraps.
+        assert_eq!(
+            p.select_sibling_file("/root/a.txt", 1).as_deref(),
+            Some("/root/b.txt")
+        );
+        assert_eq!(
+            p.select_sibling_file("/root/b.txt", 1).as_deref(),
+            Some("/root/a.txt")
+        );
+        assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
+        p.selection
+            .select_paths(vec!["/root/a.txt".into(), "/root/b.txt".into()]);
+        assert_eq!(p.preview_selection(), PaneSelection::Many);
+        assert_eq!(p.select_sibling_file("/root/docs", 1), None);
+        p.navigate("/root/docs");
+        assert!(p.awaiting_first_listing(), "a navigation in flight");
+    }
+
+    #[test]
+    fn header_clicks_toggle_and_persist_per_directory() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.click_sort(SortField::Size);
+        assert_eq!(names(&p), ["docs", "src", "a.txt", "b.txt"]);
+        p.click_sort(SortField::Size);
+        assert_eq!(p.sort().direction, SortDirection::Desc);
+        assert_eq!(names(&p)[2..], ["b.txt", "a.txt"]);
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert_eq!(p.sort(), SortSpec::default(), "sort is per directory");
+        let req = p.back().unwrap();
+        load(&mut p, &v, req);
+        assert_eq!(p.sort().field, SortField::Size);
+    }
+
+    #[test]
+    fn stale_scans_are_ignored() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let first = p.reload();
+        let second = p.navigate("/root/docs");
+        assert!(
+            !p.apply_load(first.ticket, scan(&v, "/root")),
+            "superseded ticket"
+        );
+        assert!(p.listing().is_none());
+        load(&mut p, &v, second);
+        assert_eq!(names(&p), ["readme.md"]);
+    }
+
+    #[test]
+    fn a_folder_just_listed_selects_its_first_entry() {
+        let v = vfs();
+        v.create_dir("/root/src");
+        v.create_dir("/empty");
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/docs"]);
+        assert_eq!(p.selection.cursor(), Some("/root/docs"));
+        assert_eq!(p.selection.anchor(), Some("/root/docs"));
+        // A refresh of the same folder keeps what the user chose.
+        p.selection.select_only("/root/a.txt".into());
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+        // Navigation selects the new folder's first entry.
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/docs/readme.md"]);
+        // A choice made while the folder loaded is kept.
+        let req = p.back().unwrap();
+        p.selection.select_only("/root/b.txt".into());
+        load(&mut p, &v, req);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/b.txt"]);
+        // An empty folder, or one that fails, selects nothing.
+        let req = p.navigate("/empty");
+        load(&mut p, &v, req);
+        assert!(p.selection.is_empty());
+        let req = p.navigate("/missing");
+        assert!(p.apply_load(req.ticket, scan(&v, "/missing")));
+        assert!(p.selection.is_empty());
+        // A split pane, seeded from this one's listing, selects too.
+        let req = p.navigate("/root");
+        load(&mut p, &v, req);
+        p.selection.select_only("/root/src".into());
+        let split = PaneState::split_from(&p);
+        assert_eq!(split.selection.ordered(&split.rows()), ["/root/docs"]);
+    }
+
+    #[test]
+    fn refresh_keeps_selection_and_drops_deleted_entries() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.selection
+            .select_paths(["/root/a.txt".to_string(), "/root/b.txt".to_string()]);
+        v.remove_entry("/root", "b.txt");
+        v.upsert_file("/root", "c.txt", 1, 1);
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(names(&p), ["docs", "src", "a.txt", "c.txt"]);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+    }
+
+    #[test]
+    fn the_ai_filter_shows_everything_while_loading_then_only_its_matches() {
+        use crate::domain::ai_filter::{Outcome, State, Target};
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.filter_open = true;
+        // The box holds the request, which matches no name as a substring.
+        p.set_filter("text files");
+        assert!(names(&p).is_empty());
+        let target = |id: &str| Target {
+            request_id: id.into(),
+            query: "text files".into(),
+            path: "/root".into(),
+        };
+        p.begin_ai_filter(target("r1"));
+        assert_eq!(names(&p).len(), 4, "a pending request shows the folder");
+        let sent: Vec<String> = p.ai_filter_entries().into_iter().map(|e| e.name).collect();
+        assert_eq!(sent, ["docs", "src", "a.txt", "b.txt"]);
+        let matched = |names: &[&str]| Outcome::Matched {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            sent: 4,
+            total: 4,
+            truncated: false,
+        };
+        assert!(p.settle_ai_filter("stale", matched(&["a.txt"])).is_none());
+        p.settle_ai_filter("r1", matched(&["b.txt", "a.txt"]))
+            .unwrap();
+        assert_eq!(names(&p), ["a.txt", "b.txt"]);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+        // Typing returns to the substring filter.
+        p.set_filter("b");
+        assert_eq!(p.ai_filter(), &State::Idle);
+        assert_eq!(names(&p), ["b.txt"]);
+        // A pending request is handed back for cancelling, and closing the
+        // box restores the folder.
+        p.begin_ai_filter(Target {
+            query: "b".into(),
+            ..target("r2")
+        });
+        assert_eq!(p.clear_ai_filter().as_deref(), Some("r2"));
+        p.begin_ai_filter(target("r3"));
+        p.settle_ai_filter("r3", matched(&["docs"])).unwrap();
+        p.close_filter();
+        assert_eq!(names(&p).len(), 4);
+        // A result for a folder the pane left is dropped.
+        p.begin_ai_filter(target("r4"));
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert!(p.settle_ai_filter("r4", matched(&["readme.md"])).is_none());
+        assert_eq!(names(&p), ["readme.md"]);
+    }
+
+    #[test]
+    fn navigation_resets_selection_filter_and_reports_errors() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.filter_open = true;
+        p.set_filter("txt");
+        assert_eq!(names(&p), ["a.txt", "b.txt"]);
+        assert_eq!(
+            p.selection.ordered(&p.rows()),
+            ["/root/a.txt"],
+            "filter re-selects the first row"
+        );
+        p.set_filter("zzz");
+        assert!(p.selection.is_empty(), "no match clears the selection");
+        p.set_filter("txt");
+        p.set_filter("");
+        assert!(
+            p.selection.is_empty(),
+            "clearing the query clears the selection"
+        );
+        assert_eq!(names(&p).len(), 4);
+        let req = p.navigate("/missing");
+        assert!(p.apply_load(req.ticket, scan(&v, "/missing")));
+        assert_eq!(p.error(), Some(&LoadError::NotFound));
+        assert!(p.selection.is_empty() && p.filter().is_empty() && !p.filter_open);
+        let req = p.up().unwrap();
+        assert_eq!(req.path, "/");
+    }
+
+    #[test]
+    fn status_counts() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(
+            p.listing_counts(),
+            KindCounts {
+                folders: 2,
+                files: 2,
+                file_bytes: 2058
+            }
+        );
+        p.selection
+            .select_paths(["/root/docs".to_string(), "/root/b.txt".to_string()]);
+        assert_eq!(
+            p.selection_counts(),
+            KindCounts {
+                folders: 1,
+                files: 1,
+                file_bytes: 2048
+            }
+        );
+    }
+
+    #[test]
+    fn type_ahead_prefix_and_idle_reset() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        let t0 = Instant::now();
+        assert_eq!(p.type_ahead(' ', t0), None, "space cannot start a search");
+        assert_eq!(p.type_ahead('S', t0), Some(1));
+        assert_eq!(p.type_ahead('x', t0 + Duration::from_millis(100)), None);
+        assert_eq!(
+            p.type_ahead('b', t0 + Duration::from_secs(2)),
+            Some(3),
+            "buffer reset after idle"
+        );
+    }
+
+    #[test]
+    fn split_copies_location_and_listing() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.view = ViewMode::Tiles;
+        let q = PaneState::split_from(&p);
+        assert_eq!(q.path(), "/root");
+        assert_eq!(names(&q), names(&p));
+        assert_eq!(q.view, ViewMode::Tiles);
+        assert!(!q.can_go_back());
+    }
+}

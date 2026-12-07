@@ -1,0 +1,608 @@
+//! Delete-to-trash and the Recycle Bin against the real platform backend
+//! (#2022, #2028): a real XDG trash under a private `XDG_DATA_HOME`, real
+//! temp dirs, the shell's views driven by simulated input. Each test
+//! asserts what the user sees and what is on disk.
+//!
+//! The platform's trash work runs on the shell's Tokio runtime, off GPUI's
+//! test scheduler, so these tests wait for outcomes with a bounded poll
+//! ([`wait_for`]) instead of `run_until_parked` alone.
+//!
+//! Linux only: elsewhere the platform trashes through the OS (Finder, the
+//! Recycle Bin), which a private `XDG_DATA_HOME` does not redirect.
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::model::trash::TrashEntry;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+/// The private data home every test in this binary shares, under Cargo's
+/// per-target scratch directory (one per test process). It is set once,
+/// before any test touches the platform, so no test can reach the user's
+/// own trash. Integration tests run in their own process, so this binary's
+/// environment is its own.
+fn data_home() -> &'static Path {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-trash");
+        // Earlier runs' homes, unless their process is still running.
+        for stale in fs::read_dir(&base).into_iter().flatten().flatten() {
+            let pid = stale.file_name();
+            if !Path::new("/proc").join(&pid).exists() {
+                let _ = fs::remove_dir_all(stale.path());
+            }
+        }
+        let dir = base.join(std::process::id().to_string());
+        let _ = fs::remove_dir_all(&dir);
+        for (var, sub) in [
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            let path = dir.join(sub);
+            fs::create_dir_all(&path).unwrap();
+            std::env::set_var(var, &path);
+        }
+        fs::canonicalize(dir.join("data")).unwrap()
+    })
+}
+
+fn home_trash() -> PathBuf {
+    data_home().join("Trash")
+}
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{alpha/, notes.txt, zeta.md}, in the same filesystem as the data
+/// home, so its trash is the home trash.
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let home = data_home();
+    let dir = tempfile::Builder::new()
+        .prefix("files")
+        .tempdir_in(home.parent().unwrap())
+        .unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("alpha")).unwrap();
+    fs::write(root.join("alpha/inner.txt"), "inner").unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    // The platform's trash work wakes GPUI's scheduler from its own threads.
+    cx.executor().allow_parking();
+    let start = s(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+/// Settles until `done` holds, for up to 10 s of real time.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext, &Fixture) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx, fx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: String) {
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// Confirms the open dialog with Enter. OK closes it with an exit
+/// animation and gives focus back when that ends, so fake time moves past it.
+fn confirm(cx: &mut TestAppContext, fx: &Fixture) {
+    press(cx, fx, "enter");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx);
+}
+
+fn has_dialog(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, cx| w.has_active_dialog(cx))
+        .unwrap()
+}
+
+fn rendered(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).is_some())
+        .unwrap()
+}
+
+/// Selects the file-list row for `path` with a click.
+fn select_file(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    click(cx, fx, format!("entry-{}", s(path)));
+}
+
+/// The bin entries this test trashed (the listing also holds whatever other
+/// tests in this binary, or other mounts' trashes, contain).
+fn bin_entries(cx: &mut TestAppContext, fx: &Fixture) -> Vec<TrashEntry> {
+    let root = s(&fx.root);
+    fx.ws.read_with(cx, |ws, cx| {
+        let pane = ws.active_pane().read(cx);
+        if !pane.in_bin() {
+            return Vec::new();
+        }
+        pane.bin_entries()
+            .into_iter()
+            .filter(|e| {
+                e.original_path
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with(&root))
+            })
+            .collect()
+    })
+}
+
+fn names_in_bin(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let mut names: Vec<String> = bin_entries(cx, fx).into_iter().map(|e| e.name).collect();
+    names.sort();
+    names
+}
+
+fn listed(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+type Toasts = Rc<std::cell::RefCell<Vec<(ToastKind, String)>>>;
+
+fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
+    let toasts: Toasts = Rc::default();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(&pane, move |_, ev: &PaneEvent, _| {
+            if let PaneEvent::Toast(kind, msg) = ev {
+                sink.borrow_mut().push((*kind, msg.clone()));
+            }
+        })
+        .detach()
+    });
+    toasts
+}
+
+/// Trashes `path` through the file list (Delete, then the confirmation),
+/// and waits until it has left its folder.
+fn trash(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    select_file(cx, fx, path);
+    keys(cx, fx, "delete");
+    assert!(has_dialog(cx, fx), "Delete asks first by default");
+    confirm(cx, fx);
+    let name = explorer_gpui::domain::paths::basename(&s(path)).to_string();
+    let path = path.to_path_buf();
+    // Gone from disk, and from the listing the delete's completion reloads.
+    wait_for(cx, fx, "the item to leave its folder", move |cx, fx| {
+        !path.exists() && !listed(cx, fx).contains(&name)
+    });
+}
+
+fn open_bin(cx: &mut TestAppContext, fx: &Fixture, expect: usize) {
+    run(cx, fx, CommandId::OpenRecycleBin);
+    wait_for(cx, fx, "the bin to list the trashed items", |cx, fx| {
+        bin_entries(cx, fx).len() == expect
+    });
+}
+
+fn bin_row(entry: &TrashEntry) -> String {
+    format!("bin-row-{}", entry.id)
+}
+
+/// Delete moves the item into the XDG trash (not `remove`), with a
+/// `.trashinfo` naming its origin, and the Recycle Bin lists it with that
+/// origin (L:863, L:739). Restore puts the same bytes back where they were.
+#[gpui_kit::test]
+fn delete_trashes_the_item_and_the_bin_lists_and_restores_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    trash(cx, &fx, &notes);
+    let info = fs::read_dir(home_trash().join("info"))
+        .unwrap()
+        .filter_map(|e| fs::read_to_string(e.unwrap().path()).ok())
+        .find(|text| text.contains(&s(&notes)));
+    assert!(info.is_some(), "a .trashinfo records the original path");
+    wait_for(cx, &fx, "the listing to drop it", |cx, fx| {
+        listed(cx, fx) == ["alpha", "zeta.md"]
+    });
+
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    assert_eq!(entry.name, "notes.txt");
+    assert!(rendered(cx, &fx, &bin_row(&entry)), "the row is painted");
+    let painted: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        explorer_gpui::model::trash::location_text(&entry),
+        s(&fx.root)
+    );
+    assert!(
+        painted.contains(&s(&fx.root)),
+        "the row shows the original folder: {painted:?}"
+    );
+
+    click(cx, &fx, bin_row(&entry));
+    click(cx, &fx, "bin-restore".into());
+    wait_for(cx, &fx, "the restore", |cx, fx| {
+        notes.exists() && bin_entries(cx, fx).is_empty()
+    });
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "notes");
+}
+
+/// Restore never overwrites: an item whose original name is taken again
+/// stays in the bin, the new file is untouched, and the user is told why
+/// (A:052, `097169015`).
+#[gpui_kit::test]
+fn restore_refuses_an_occupied_destination(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    trash(cx, &fx, &notes);
+    fs::write(&notes, "a new notes file").unwrap();
+    open_bin(cx, &fx, 1);
+    let toasts = record_toasts(cx, &fx);
+    let entry = bin_entries(cx, &fx).remove(0);
+    click(cx, &fx, bin_row(&entry));
+    click(cx, &fx, "bin-restore".into());
+    wait_for(cx, &fx, "the refusal", |_, _| !toasts.borrow().is_empty());
+    let (kind, message) = toasts.borrow()[0].clone();
+    assert_eq!(kind, ToastKind::Error, "{message}");
+    assert!(message.contains("notes.txt"), "{message}");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "a new notes file");
+    // The bin lists it again after the attempt, still there.
+    wait_for(cx, &fx, "the bin to relist", |cx, fx| {
+        names_in_bin(cx, fx) == ["notes.txt"]
+    });
+}
+
+/// Delete in the bin asks, then removes the trashed payload and its record
+/// by ID; Escape leaves it (L:546, `c0ea4a86a`).
+#[gpui_kit::test]
+fn deleting_from_the_bin_asks_then_purges_the_payload(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    trash(cx, &fx, &alpha);
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    assert_eq!((entry.name.as_str(), entry.kind), ("alpha", "directory"));
+    click(cx, &fx, bin_row(&entry));
+    keys(cx, &fx, "delete");
+    assert!(has_dialog(cx, &fx), "purging asks first");
+    press(cx, &fx, "escape");
+    assert_eq!(names_in_bin(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "delete");
+    confirm(cx, &fx);
+    wait_for(cx, &fx, "the purge", |cx, fx| {
+        bin_entries(cx, fx).is_empty()
+    });
+    let leftover = fs::read_dir(home_trash().join("files"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| fs::read_to_string(e.path().join("inner.txt")).is_ok_and(|t| t == "inner"));
+    assert!(!leftover, "the trashed folder is gone from Trash/files");
+    assert!(!alpha.exists(), "and was not restored");
+}
+
+/// File commands do nothing inside the bin: nothing can be created in or
+/// pasted into the trash, and a `trash://` location never becomes a
+/// relative `trash:` folder (L:863).
+#[gpui_kit::test]
+fn file_commands_cannot_write_into_the_bin(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // A file on the clipboard, then the bin with an item selected.
+    select_file(cx, &fx, &fx.root.join("notes.txt"));
+    keys(cx, &fx, "ctrl-c");
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    click(cx, &fx, bin_row(&entry));
+    let toasts = record_toasts(cx, &fx);
+    for id in [
+        CommandId::Paste,
+        CommandId::NewFolder,
+        CommandId::NewFile,
+        CommandId::Rename,
+    ] {
+        run(cx, &fx, id);
+    }
+    keys(cx, &fx, "enter");
+    assert_eq!(names_in_bin(cx, &fx), ["zeta.md"]);
+    let errors: Vec<String> = toasts
+        .borrow()
+        .iter()
+        .filter(|(kind, _)| *kind == ToastKind::Error)
+        .map(|(_, m)| m.clone())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "the commands are not attempted: {errors:?}"
+    );
+    let cwd = std::env::current_dir().unwrap();
+    assert!(
+        !cwd.join("trash:").exists(),
+        "no relative `trash:` folder was created in {cwd:?}"
+    );
+}
+
+/// Shift+Delete removes the item for good through the platform's
+/// identity-checked delete: nothing lands in the trash (L:1508).
+#[gpui_kit::test]
+fn permanent_delete_skips_the_trash(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let zeta = fx.root.join("zeta.md");
+    select_file(cx, &fx, &zeta);
+    keys(cx, &fx, "shift-delete");
+    assert!(has_dialog(cx, &fx));
+    confirm(cx, &fx);
+    let gone = zeta.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
+    wait_for(cx, &fx, "the listing", |cx, fx| {
+        listed(cx, fx) == ["alpha", "notes.txt"]
+    });
+    let info_dir = home_trash().join("info");
+    let recorded = fs::read_dir(&info_dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| fs::read_to_string(e.unwrap().path()).ok())
+        .any(|text| text.contains(&s(&zeta)));
+    assert!(!recorded, "a permanent delete writes no trash record");
+}
+
+/// The delete confirmation has Cancel and Delete buttons, not only keys
+/// (`DeleteDialog.svelte`): Cancel leaves the file, Delete trashes it.
+#[gpui_kit::test]
+fn the_delete_dialog_buttons_cancel_and_confirm(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    select_file(cx, &fx, &notes);
+    keys(cx, &fx, "delete");
+    assert!(rendered(cx, &fx, "confirm-ok") && rendered(cx, &fx, "confirm-cancel"));
+    click(cx, &fx, "confirm-cancel".into());
+    assert!(!has_dialog(cx, &fx), "Cancel closes the dialog");
+    assert!(notes.exists(), "and deletes nothing");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    select_file(cx, &fx, &notes);
+    keys(cx, &fx, "delete");
+    click(cx, &fx, "confirm-ok".into());
+    let gone = notes.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
+}
+
+/// Bin rows span the list (less its inset) and each cell sits under its
+/// column header, as Details rows do; rows sized to their content were a
+/// release-binary bug the headless suite had missed.
+#[gpui_kit::test]
+fn bin_rows_span_the_list_and_cells_sit_under_their_headers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    let bounds = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(fx.handle, |_, w, _| w.find(id).bounds())
+            .unwrap()
+    };
+    // The list spans the bin view (`bin`, the pane-wide container).
+    let list = bounds(cx, "bin".into());
+    let row = bounds(cx, bin_row(&entry));
+    let near =
+        |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
+    assert!(
+        near(row.left(), list.left() + px(8.)) && near(row.right(), list.right() - px(8.)),
+        "the row spans the list: {row:?} in {list:?}"
+    );
+    for label in ["Name", "Original location", "Date deleted", "Size"] {
+        let head = bounds(cx, format!("bin-col-{label}"));
+        let cell = bounds(cx, format!("bin-cell-{label}-{}", entry.id));
+        assert!(
+            near(head.left(), cell.left()) && near(head.right(), cell.right()),
+            "{label}: header {head:?} vs cell {cell:?}"
+        );
+    }
+}
+
+/// The status bar counts the bin's items and selection, not the empty
+/// listing behind it.
+#[gpui_kit::test]
+fn the_status_bar_counts_the_bin(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    let shown = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap()
+    };
+    let total = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).bin_entries().len());
+    let want = if total == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{total} items")
+    };
+    let texts = shown(cx);
+    assert!(
+        texts.iter().any(|t| t.starts_with(&want)),
+        "{want} in {texts:?}"
+    );
+}
+
+/// Toasts on screen, from any pane.
+fn ws_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+/// Drags `from` (a bin row) to near the start of `to`: a Details row is as
+/// wide as its grid, which can reach under the pane beside it.
+fn drag_row(cx: &mut TestAppContext, fx: &Fixture, from: String, to: String) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        let (a, b) = (w.find(from).bounds(), w.find(to).bounds());
+        let start = a.center();
+        let end = gpui_kit::point(b.origin.x + gpui_kit::px(40.), b.center().y);
+        w.drag(start, end, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// `trash-drag-restore.spec.ts` (#1554, L:1554): bin rows dragged onto a
+/// folder in another pane restore into that folder by ID (never a move by
+/// path); an occupied name is refused and the item stays in the bin.
+#[gpui_kit::test]
+fn dragging_bin_rows_onto_a_folder_restores_them_there(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    let zeta = fx.root.join("zeta.md");
+    trash(cx, &fx, &notes);
+    trash(cx, &fx, &zeta);
+    keys(cx, &fx, "ctrl-shift-d");
+    open_bin(cx, &fx, 2);
+    let alpha = fx.root.join("alpha");
+    // An occupied name first: zeta.md already exists in alpha.
+    fs::write(alpha.join("zeta.md"), "already here").unwrap();
+    let entries = bin_entries(cx, &fx);
+    let zeta_entry = entries
+        .iter()
+        .find(|e| e.name == "zeta.md")
+        .unwrap()
+        .clone();
+    let notes_entry = entries
+        .iter()
+        .find(|e| e.name == "notes.txt")
+        .unwrap()
+        .clone();
+    let target = format!("entry-{}", s(&alpha));
+    drag_row(cx, &fx, bin_row(&zeta_entry), target.clone());
+    assert_eq!(
+        fs::read_to_string(alpha.join("zeta.md")).unwrap(),
+        "already here"
+    );
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error
+                && m.starts_with("Could not restore 1 item: zeta.md")),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+    assert_eq!(
+        bin_entries(cx, &fx).len(),
+        2,
+        "the refused item stays in the bin"
+    );
+
+    drag_row(cx, &fx, bin_row(&notes_entry), target.clone());
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        !notes.exists(),
+        "restored into the drop target, not its origin"
+    );
+    wait_for(cx, &fx, "the bin to drop it", |cx, fx| {
+        bin_entries(cx, fx).len() == 1
+    });
+    let restored = format!("Restored notes.txt to {}", s(&alpha.join("notes.txt")));
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Success && *m == restored),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+}

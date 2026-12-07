@@ -1,0 +1,762 @@
+//! Process-wide state shared by every window: settings, the persisted
+//! store, the home directory and the file clipboard.
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{App, BackgroundExecutor, Global, Task};
+
+use crate::domain::coalesce::Coalesce;
+use crate::domain::keybindings::Overrides;
+use crate::domain::settings::Settings;
+use crate::model::git_graph_ops::UndoLedger;
+use crate::model::settings_file::{self, Legacy, SettingsFile};
+use crate::model::store::Store;
+use crate::model::watch::{DirWatcher, NotifyWatcher};
+
+pub struct AppState {
+    /// Live settings, shared with the WebView through `settings.json`.
+    pub settings: Settings,
+    settings_file: Option<SettingsFile>,
+    /// Why the last settings save failed (shown in the Settings dialog).
+    pub settings_error: Option<String>,
+    pub store: Store,
+    store_path: Option<PathBuf>,
+    pub home: String,
+    /// The file clipboard as last observed (`ui::clipboard` keeps it).
+    pub clipboard: crate::domain::clipboard::Mirror,
+    /// Clipboard-image pastes still running, per window (#722).
+    pub image_pastes: crate::domain::clipboard::ImagePastes,
+    /// The OS file clipboard. [`AppState::new`] gives an in-process one,
+    /// so tests never touch the user's clipboard; the app installs the
+    /// platform's (`ui::run`).
+    pub os_clipboard: Rc<dyn crate::model::clipboard::OsClipboard>,
+    /// Directory change source; tests swap in `ManualWatcher`.
+    pub watcher: Rc<dyn DirWatcher>,
+    /// Config autoreload's change source (the platform's config watcher);
+    /// tests swap in `ManualConfigWatcher`.
+    pub config_watcher: Rc<dyn crate::model::config_watch::ConfigWatcher>,
+    /// Opens a file with its default application; tests record instead.
+    pub launcher: Launcher,
+    /// Open with…: the installed applications for a file and the launch of
+    /// one; tests record launches instead (`model::open_with`).
+    pub open_with: crate::model::open_with::Apps,
+    /// The Date opened history (`model::open_history`) and where it is kept:
+    /// in memory here, the shared `open-history.json` in the app (`ui::run`).
+    pub open_history: crate::model::open_history::OpenHistory,
+    pub open_history_file: crate::model::open_history::Persistence,
+    /// Held by the running paste/move; the next one waits for it.
+    pub transfers: Rc<futures::lock::Mutex<()>>,
+    /// Session-only git graph undo receipts, per repository (#513).
+    pub git_undo: UndoLedger,
+    /// Session-wide LRU git graph snapshot cache (#505).
+    pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
+    /// Test seam: each folder listing returns this much (executor) time
+    /// after it read the disk, as a slow mount would. Zero in the app.
+    pub listing_latency: std::time::Duration,
+    /// History prunes: one existence probe in flight at a time.
+    prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
+    /// Where blocking filesystem work (listings, probes, transfers) runs.
+    pub blocking: BlockingPool,
+    /// Bumped whenever this process changes the trash (delete, restore,
+    /// purge); panes showing the Recycle Bin list it again.
+    pub trash_revision: u64,
+    /// Folders whose contents this process just changed (transfers,
+    /// deletes, renames, creates), each with a sequence number, newest
+    /// last. Views that list folders outside their pane (Miller columns)
+    /// re-read them at once instead of waiting for a watcher (#598).
+    pub dir_changes: Vec<(u64, String)>,
+    /// The platform's drive list (`ui::drives` keeps it current).
+    pub drives: Vec<explorer_platform::files::drives::Drive>,
+    /// The caret-less double-click notice's window-wide rate limit (#1307).
+    pub peek_notice: crate::domain::folder_peek::NoticeCooldown,
+    /// Where crash reports are written and offered from (`model::crash`);
+    /// `None` (tests, and no data dir) offers none.
+    pub crash_dir: Option<std::path::PathBuf>,
+    /// File mutations and their Undo history (`model::mutations`), shared
+    /// by every window; each window is one history client
+    /// (`ui::mutations::session`).
+    pub mutations: Arc<crate::model::mutations::Mutations>,
+    /// Window id -> its workspace, for toasts that must reach it whatever
+    /// has focus (`ui::mutations::toast`).
+    pub(crate) workspaces:
+        std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// The Report Issue draft (`ui::report`), app-wide like the WebView's.
+    pub report: crate::model::user_report::Drafts,
+    /// Where the draft's text persists; `None` keeps it in memory.
+    pub report_draft_file: Option<PathBuf>,
+    /// Draft writes, one at a time (`ui::report::persist_draft`).
+    pub(crate) report_writer: crate::ui::report::DraftWriter,
+    /// Sends reports: the relay in the app, never in tests.
+    pub report_sender: crate::ui::report::ReportSender,
+    /// Opens the GitHub fallback in a browser.
+    pub url_opener: crate::ui::report::UrlOpener,
+    /// The recent-errors excerpt the dialog offers.
+    pub recent_errors: crate::ui::report::ErrorsSource,
+    /// The recent-actions trail the dialog offers.
+    pub recent_actions: crate::ui::report::ActionsSource,
+    /// Report attachments on the OS clipboard.
+    pub report_clipboard: crate::ui::report::ReportClipboard,
+    /// The crash the notice handed to Report Issue.
+    pub attached_crash: Option<crate::ui::report::AttachedCrash>,
+    /// An entry drag in flight, as other windows may receive it
+    /// (`ui::mutations::AppDrag`).
+    pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
+    /// Window id -> the lifetime that window's sessions follow.
+    pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
+    /// Platform mutations in flight from this process, and how many of
+    /// them wait on the user (a conflict prompt). Tests settle until they
+    /// are equal (`ui::mutations::settled`).
+    pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
+    pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
+    /// Listings the recovery runtime changed, from its workers; `ui::init`
+    /// drains it into [`AppState::dirs_changed`].
+    pub(crate) runtime_changes: Option<futures::channel::mpsc::UnboundedReceiver<Vec<String>>>,
+    /// Interrupted operations the recovery runtime lists (`ui::recovery`).
+    pub recovery: crate::model::recovery::Recovery,
+    /// The lifetime of the app's recovery subscription.
+    pub(crate) recovery_owner: Option<explorer_platform::lifetime::Owner>,
+    /// Where the recovery runtime keeps its records.
+    pub recovery_storage: PathBuf,
+    /// The recovery runtime's directory-change port.
+    changed_dirs: crate::model::mutations::ChangedDirs,
+    /// The private recovery storage, removed with the state.
+    private_storage: Option<PrivateStorage>,
+    /// Running file operations (`ui::jobs`).
+    pub jobs: crate::model::jobs::Jobs,
+    /// Manually hidden entries (`domain::manual_hidden`), replaced whole on
+    /// each change so panes notice by pointer.
+    pub manual_hidden: Arc<crate::domain::manual_hidden::ManualHidden>,
+    /// `manual-hidden.json`, the WebView's file; `None` keeps it in memory.
+    pub manual_hidden_file: Option<PathBuf>,
+    /// Sets the desktop wallpaper (the platform's backends in the app; a
+    /// recording double in tests, never the real desktop).
+    pub wallpaper: crate::ui::file_actions::WallpaperSetter,
+    /// Opens the user's terminal at a folder: the platform's launcher in the
+    /// app, one that refuses otherwise; tests record instead.
+    pub terminal: crate::ui::file_actions::TerminalLauncher,
+    pub(crate) job_controls: crate::ui::jobs::Controls,
+    pub(crate) jobs_ticking: bool,
+    /// The colour themes: the bundled ones and the user's
+    /// (`<config>/themes/*.css`).
+    pub themes: crate::domain::theme::ThemeCatalog,
+    /// Where user themes are read from: `themes/` beside `settings.json`
+    /// (`None` in tests unless they set one).
+    pub themes_dir: Option<PathBuf>,
+    /// Bumped when the theme catalog changes, so windows redraw with it.
+    pub themes_revision: u64,
+    /// The newest user-theme read; an older one landing late is dropped.
+    themes_generation: u64,
+    /// The layout themes: the built-ins and the user's
+    /// (`<config>/layouts/*.css`, `domain::layout`).
+    pub layouts: crate::domain::layout::LayoutCatalog,
+    /// `layouts/` beside `settings.json` (`None` in tests unless set).
+    pub layouts_dir: Option<PathBuf>,
+    /// Bumped when the layout catalog changes.
+    pub layouts_revision: u64,
+    layouts_generation: u64,
+    /// The host text service (`model::ai`): the platform's in the app
+    /// (`ui::run`), one that refuses everything otherwise, so no test can
+    /// reach a provider or the OS keyring unless it installs a fake.
+    pub ai: Arc<dyn crate::model::ai::TextService>,
+    /// The plugin host: built-in plugins' contributions (`ui::plugins`).
+    pub plugins: crate::ui::plugins::Host,
+    /// Installed packages (`model::plugins`): the shared lifecycle in the
+    /// app, an in-memory catalogue otherwise.
+    pub packages: Arc<dyn crate::model::plugins::Packages>,
+    /// Bumped when packages change (here or `plugins:changed` from the
+    /// host); open Plugins dialogs list again.
+    pub packages_revision: u64,
+    /// Package failures shown on their rows (#1597).
+    pub package_failures: crate::model::plugins::Failures,
+    /// Events from the plugin host (`model::plugins::HostSink`); `ui::init`
+    /// drains them.
+    pub(crate) plugin_events:
+        Option<futures::channel::mpsc::UnboundedReceiver<(String, serde_json::Value)>>,
+    /// Each window's AI lifetime (`WindowAi`), by its session client, so
+    /// views inside a window (the rename box) take the same owner check.
+    pub(crate) ai_owners: std::collections::HashMap<u64, crate::model::ai::WindowOwner>,
+    /// The built-in image jobs (`model::image_jobs`): the platform's job
+    /// entry points in the app, a port that refuses otherwise.
+    pub image_jobs: Arc<dyn crate::model::image_jobs::ImageJobs>,
+    /// The image editor's capture and save (`model::image_crop`).
+    pub image_crop: Arc<dyn crate::model::image_crop::ImageCrop>,
+    /// Their API keys: the shared plugin storage in the app, memory
+    /// otherwise, so no test reads a real key.
+    pub plugin_keys: Arc<dyn crate::model::image_jobs::PluginKeys>,
+    /// The durable package job bridge: the platform's in the app, none
+    /// otherwise.
+    pub package_jobs: Arc<dyn crate::model::image_jobs::PackageJobs>,
+    /// The wall clock at the executor instant it was read: job times are
+    /// epoch milliseconds that follow the executor's clock (tests advance it).
+    pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+}
+
+/// A recovery storage folder of this process's own, under the temp
+/// directory, removed when its state drops. The first one a process makes
+/// also removes those of processes that have exited (Linux).
+struct PrivateStorage(PathBuf);
+
+impl PrivateStorage {
+    const PREFIX: &'static str = "explorer-gpui-recovery-";
+
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SWEEP: std::sync::Once = std::sync::Once::new();
+        let tmp = std::env::temp_dir();
+        SWEEP.call_once(|| Self::sweep(&tmp));
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(tmp.join(format!("{}{}-{n}", Self::PREFIX, std::process::id())))
+    }
+
+    /// Removes storage folders whose process is gone.
+    fn sweep(tmp: &Path) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        for entry in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(Self::PREFIX)) else {
+                continue;
+            };
+            let Some(pid) = rest.split('-').next().filter(|p| p.parse::<u32>().is_ok()) else {
+                continue;
+            };
+            if !Path::new("/proc").join(pid).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+impl Drop for PrivateStorage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Where [`AppState::spawn_blocking`] runs its job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockingPool {
+    /// The platform runtime's growing blocking pool (`model::platform`), so
+    /// a job stuck on a hung mount never holds one of GPUI's fixed threads.
+    Platform,
+    /// GPUI's background executor. Headless UI tests use it: the test
+    /// scheduler runs it deterministically on the test thread.
+    Executor,
+}
+
+impl BlockingPool {
+    /// Runs `work` on this pool; `executor` awaits it (and runs it, for
+    /// [`BlockingPool::Executor`]).
+    pub fn spawn<R, F>(self, executor: &BackgroundExecutor, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        match self {
+            BlockingPool::Platform => executor.spawn(crate::model::platform::spawn_blocking(work)),
+            BlockingPool::Executor => executor.spawn(async move { work() }),
+        }
+    }
+}
+
+/// Opens a file with its default application, at a line when one is given
+/// (content search results).
+pub type Launcher = Arc<dyn Fn(&Path, Option<u32>) -> Result<(), String> + Send + Sync>;
+
+/// Opens a file the way the WebView does (`files::external_apps::open_file`,
+/// or `open_file_at_line` for a content search hit): on Linux the handler
+/// comes from the extension through xdg-mime and gtk-launch (`e2ed5bb44`),
+/// not from xdg-open's content sniffing.
+pub fn system_launcher() -> Launcher {
+    use explorer_platform::files::external_apps::{open_file, open_file_at_line};
+    Arc::new(|path: &Path, line: Option<u32>| {
+        let wire = crate::domain::wire::to_wire(path);
+        let opened = match line {
+            Some(line) => futures::executor::block_on(crate::model::platform::spawn(
+                open_file_at_line(wire, line),
+            )),
+            None => futures::executor::block_on(crate::model::platform::spawn(open_file(wire))),
+        };
+        opened.map_err(|e| e.to_string())
+    })
+}
+
+impl Global for AppState {}
+
+impl AppState {
+    /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
+    /// it; `None` keeps everything in memory (tests).
+    pub fn new(store_path: Option<PathBuf>) -> Self {
+        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let mut settings = Settings::default();
+        let mut settings_file = None;
+        if let Some(store_path) = &store_path {
+            let path = store_path.with_file_name(settings_file::FILE_NAME);
+            let (mut file, loaded, legacy) =
+                SettingsFile::load(path, store.legacy_settings.as_ref());
+            // The old settings move to settings.json once; keep them while
+            // that write fails or the file is unusable.
+            let migrated = match legacy {
+                Legacy::Obsolete => true,
+                Legacy::Pending => file.save(&loaded).is_ok(),
+                Legacy::Keep => false,
+            };
+            if migrated && store.legacy_settings.take().is_some() {
+                if let Err(e) = store.save(store_path) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            }
+            settings = loaded;
+            settings_file = Some(file);
+        }
+        let themes_dir = settings_file
+            .as_ref()
+            .and_then(|f: &SettingsFile| f.path().parent().map(|d| d.join("themes")));
+        let layouts_dir = themes_dir
+            .as_ref()
+            .and_then(|d| d.parent())
+            .map(|d| d.join("layouts"));
+        let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
+        let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
+            let _ = changes_tx.unbounded_send(dirs);
+        });
+        // A private recovery storage per state, and default budgets: tests
+        // (even those with a store path) never touch the user's recovery
+        // records. The app switches to the shared ones (`with_app_recovery`).
+        let private_storage = PrivateStorage::new();
+        let storage = private_storage.0.clone();
+        let runtime = crate::model::mutations::runtime(storage.clone(), false, changed.clone());
+        let home = dirs::home_dir()
+            .map(|h| crate::domain::wire::to_wire(&h))
+            .unwrap_or_else(|| "/".into());
+        Self {
+            settings,
+            settings_file,
+            settings_error: None,
+            store,
+            store_path,
+            home,
+            clipboard: Default::default(),
+            image_pastes: Default::default(),
+            os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
+            watcher: Rc::new(NotifyWatcher),
+            config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
+            launcher: system_launcher(),
+            open_with: crate::model::open_with::Apps::system(),
+            open_history: Default::default(),
+            open_history_file: crate::model::open_history::Persistence::memory().0,
+            transfers: Rc::new(futures::lock::Mutex::new(())),
+            git_undo: UndoLedger::default(),
+            git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
+            listing_latency: std::time::Duration::ZERO,
+            prune: Coalesce::default(),
+            blocking: BlockingPool::Platform,
+            trash_revision: 0,
+            dir_changes: Vec::new(),
+            drives: Vec::new(),
+            peek_notice: Default::default(),
+            crash_dir: None,
+            mutations: crate::model::mutations::Mutations::new(runtime),
+            sessions: Default::default(),
+            app_drag: None,
+            report: Default::default(),
+            report_draft_file: None,
+            report_writer: Default::default(),
+            report_sender: crate::ui::report::refusing_sender(),
+            url_opener: crate::ui::report::refusing_opener(),
+            recent_errors: crate::ui::report::no_errors(),
+            recent_actions: crate::ui::report::process_actions(),
+            report_clipboard: crate::ui::report::no_clipboard(),
+            attached_crash: None,
+            workspaces: Default::default(),
+            platform_work: Default::default(),
+            platform_prompts: Default::default(),
+            runtime_changes: Some(changes_rx),
+            recovery: Default::default(),
+            recovery_owner: None,
+            recovery_storage: storage,
+            changed_dirs: changed,
+            private_storage: Some(private_storage),
+            jobs: Default::default(),
+            manual_hidden: Default::default(),
+            manual_hidden_file: None,
+            wallpaper: crate::ui::file_actions::refusing_wallpaper(),
+            terminal: crate::ui::file_actions::refusing_terminal(),
+            job_controls: Default::default(),
+            jobs_ticking: false,
+            themes: Default::default(),
+            themes_dir,
+            themes_revision: 0,
+            themes_generation: 0,
+            layouts: Default::default(),
+            layouts_dir,
+            layouts_revision: 0,
+            layouts_generation: 0,
+            ai: Arc::new(crate::model::ai::Refusing),
+            plugins: Default::default(),
+            packages: Arc::new(crate::model::plugins::Memory::default()),
+            packages_revision: 0,
+            package_failures: Default::default(),
+            plugin_events: None,
+            ai_owners: Default::default(),
+            image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            image_crop: Arc::new(crate::model::image_crop::Native),
+            plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
+            package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),
+            clock_base: Default::default(),
+        }
+    }
+
+    /// Now, in epoch milliseconds on the executor's clock (job times).
+    pub fn clock_ms(cx: &App) -> u64 {
+        let now = cx.background_executor().now();
+        let state = Self::get(cx);
+        let (epoch, at) = state.clock_base.get().unwrap_or_else(|| {
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            state.clock_base.set(Some((epoch, now)));
+            (epoch, now)
+        });
+        epoch + now.saturating_duration_since(at).as_millis() as u64
+    }
+
+    /// Reads the user themes before the first window draws (no flash of the
+    /// fallback theme). Bounded reads: the platform skips files over
+    /// 512 KiB, FIFOs and anything unreadable.
+    pub fn load_user_themes_now(&mut self) {
+        if let Some(dir) = &self.themes_dir {
+            let files = read_user_themes(dir);
+            self.themes = crate::domain::theme::ThemeCatalog::new(&files);
+        }
+    }
+
+    /// A user theme file changed: re-reads the folder off the UI thread.
+    /// Reads overlap freely; only the newest one's result is adopted, so a
+    /// slow read can never replace a newer catalog.
+    pub fn reload_user_themes(cx: &mut App) {
+        let Some(dir) = AppState::get(cx).themes_dir.clone() else {
+            return;
+        };
+        let state = cx.global_mut::<AppState>();
+        state.themes_generation += 1;
+        let generation = state.themes_generation;
+        // Reading and parsing both stay off the UI thread.
+        let read = AppState::spawn_blocking(cx, move || {
+            crate::domain::theme::ThemeCatalog::new(&read_user_themes(&dir))
+        });
+        cx.spawn(async move |cx| {
+            let catalog = read.await;
+            cx.update(|cx| {
+                if AppState::get(cx).themes_generation != generation {
+                    return;
+                }
+                let state = cx.global_mut::<AppState>();
+                if state.themes != catalog {
+                    state.themes = catalog;
+                    state.themes_revision += 1;
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// Reads the user layouts before the first window draws, so a user
+    /// layout paints on the first frame.
+    pub fn load_user_layouts_now(&mut self) {
+        if let Some(dir) = &self.layouts_dir {
+            self.layouts = crate::domain::layout::LayoutCatalog::new(&read_user_layouts(dir));
+        }
+    }
+
+    /// A user layout file changed: re-reads the folder off the UI thread;
+    /// only the newest read is adopted (as [`Self::reload_user_themes`]).
+    pub fn reload_user_layouts(cx: &mut App) {
+        let Some(dir) = AppState::get(cx).layouts_dir.clone() else {
+            return;
+        };
+        let state = cx.global_mut::<AppState>();
+        state.layouts_generation += 1;
+        let generation = state.layouts_generation;
+        let read = AppState::spawn_blocking(cx, move || {
+            crate::domain::layout::LayoutCatalog::new(&read_user_layouts(&dir))
+        });
+        cx.spawn(async move |cx| {
+            let catalog = read.await;
+            cx.update(|cx| {
+                if AppState::get(cx).layouts_generation != generation {
+                    return;
+                }
+                let state = cx.global_mut::<AppState>();
+                if state.layouts != catalog {
+                    state.layouts = catalog;
+                    state.layouts_revision += 1;
+                    cx.refresh_windows();
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// The app's file mutations: the Tauri app's recovery storage (so an
+    /// operation interrupted in either shell is listed in both, and their
+    /// admission lock arbitrates between them) and its budgets from the
+    /// shared `settings.json`. Call before `ui::init`; without a data
+    /// directory the private storage stays.
+    pub fn with_app_recovery(mut self) -> Self {
+        if let Some(storage) = crate::model::mutations::app_recovery_storage() {
+            let runtime =
+                crate::model::mutations::runtime(storage.clone(), true, self.changed_dirs.clone());
+            self.mutations = crate::model::mutations::Mutations::new(runtime);
+            self.recovery_storage = storage;
+            self.private_storage = None;
+        }
+        self
+    }
+
+    /// Something in this process changed the trash.
+    pub fn trash_changed(cx: &mut App) {
+        cx.global_mut::<AppState>().trash_revision += 1;
+    }
+
+    /// This process changed the contents of `dirs` (wire paths).
+    pub fn dirs_changed(cx: &mut App, dirs: impl IntoIterator<Item = String>) {
+        /// Enough for every view to catch up between two notifications.
+        const KEPT: usize = 256;
+        let state = cx.global_mut::<AppState>();
+        let mut seq = state.dir_changes.last().map_or(0, |(s, _)| *s);
+        // One entry per folder: a batch moving many files out of one folder
+        // must not push its destination out of the kept window.
+        let mut seen = std::collections::HashSet::new();
+        for dir in dirs {
+            if seen.insert(dir.clone()) {
+                seq += 1;
+                state.dir_changes.push((seq, dir));
+            }
+        }
+        let excess = state.dir_changes.len().saturating_sub(KEPT);
+        state.dir_changes.drain(..excess);
+        let changed: Vec<String> = seen.into_iter().collect();
+        crate::ui::resolutions::contents_changed(changed.iter().map(String::as_str), cx);
+    }
+
+    /// The newest [`AppState::dir_changes`] sequence number.
+    pub fn dir_change_seq(cx: &App) -> u64 {
+        Self::get(cx).dir_changes.last().map_or(0, |(s, _)| *s)
+    }
+
+    /// Runs blocking filesystem work off the UI thread, on the pool
+    /// [`AppState::blocking`] names.
+    pub fn spawn_blocking<R, F>(cx: &App, work: F) -> Task<R>
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        Self::get(cx).blocking.spawn(cx.background_executor(), work)
+    }
+
+    pub fn get(cx: &App) -> &AppState {
+        cx.global::<AppState>()
+    }
+
+    /// Hides or shows entries by hand, and saves `manual-hidden.json`.
+    pub fn update_manual_hidden(
+        cx: &mut App,
+        f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
+    ) {
+        let state = cx.global_mut::<AppState>();
+        // The WebView writes the same file: start from what is on disk, so
+        // a change it made since this shell read the file is kept.
+        let on_disk = state
+            .manual_hidden_file
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json));
+        let mut next = on_disk.unwrap_or_else(|| (*state.manual_hidden).clone());
+        if !f(&mut next) {
+            if *state.manual_hidden != next {
+                state.manual_hidden = Arc::new(next);
+                cx.refresh_windows();
+            }
+            return;
+        }
+        let json = next.to_json();
+        state.manual_hidden = Arc::new(next);
+        // Written in place, in order, like the store: a few hundred bytes.
+        if let Some(path) = &state.manual_hidden_file {
+            if let Err(e) = crate::model::user_report::write(path, &json) {
+                log::warn!("manual-hidden.json not saved: {e}");
+            }
+        }
+        cx.refresh_windows();
+    }
+
+    /// Mutates and persists the store.
+    pub fn update_store(cx: &mut App, f: impl FnOnce(&mut Store)) {
+        let state = cx.global_mut::<AppState>();
+        f(&mut state.store);
+        if let Some(path) = &state.store_path {
+            if let Err(e) = state.store.save(path) {
+                eprintln!("explorer-gpui: failed to save state: {e}");
+            }
+        }
+    }
+
+    /// No draft write is running or waiting (tests).
+    pub fn report_draft_idle(&self) -> bool {
+        self.report_writer.idle()
+    }
+
+    /// Changes the Report Issue draft and saves its text if it changed.
+    pub fn update_report(cx: &mut App, f: impl FnOnce(&mut crate::model::user_report::Drafts)) {
+        f(&mut cx.global_mut::<AppState>().report);
+        crate::ui::report::persist_draft(cx);
+    }
+
+    /// Mutates the settings and persists the change to `settings.json`.
+    /// Window views observe `AppState` and apply what changed.
+    pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = state.settings.clone();
+        f(&mut next);
+        next.sanitize();
+        if next == state.settings {
+            return;
+        }
+        state.settings = next;
+        state.save_settings();
+    }
+
+    fn save_settings(&mut self) {
+        let Some(file) = &mut self.settings_file else {
+            return;
+        };
+        self.settings_error = file.save(&self.settings).err();
+        if let Some(e) = &self.settings_error {
+            eprintln!("explorer-gpui: settings not saved: {e}");
+        }
+    }
+
+    /// Re-reads `settings.json` after it changed on disk (the other shell or
+    /// a hand edit) and adopts it; our own writes read back unchanged.
+    pub fn reload_settings(cx: &mut App) {
+        let state = cx.global::<AppState>();
+        let Some(mut file) = state.settings_file.clone() else {
+            return;
+        };
+        let adopted = file.reload(&state.settings);
+        let state = cx.global_mut::<AppState>();
+        state.settings_file = Some(file);
+        if let Some(settings) = adopted {
+            state.settings = settings;
+        }
+        // Changes a failed save left pending go out now, if the file is
+        // usable again; with none pending this clears the error.
+        state.save_settings();
+    }
+
+    /// `settings.json`'s path, for the config watch.
+    pub fn settings_path(&self) -> Option<PathBuf> {
+        self.settings_file.as_ref().map(|f| f.path().to_path_buf())
+    }
+
+    /// The directory `settings.json` lives in, for the config watch.
+    pub fn settings_dir(&self) -> Option<PathBuf> {
+        self.settings_file
+            .as_ref()
+            .and_then(|f| f.path().parent().map(Path::to_path_buf))
+    }
+
+    /// Replaces the keybinding overrides, persists them and rebinds keys.
+    pub fn set_keybindings(cx: &mut App, overrides: Overrides) {
+        if AppState::get(cx).store.keybindings == overrides {
+            return;
+        }
+        AppState::update_store(cx, |s| s.keybindings = overrides);
+        crate::ui::actions::rebind(cx);
+    }
+
+    /// Drops recent and frecency entries whose paths no longer exist
+    /// (`pruneNonExistent`, A:034/A:051/A:168), and resolves to whether
+    /// anything was dropped. The existence checks run on the background
+    /// executor; a path that cannot be checked (permission, I/O error) is
+    /// kept. Run when Quick Open opens, at startup, when the window regains
+    /// focus and after this shell removes or renames entries.
+    ///
+    /// A probe can block for as long as a hung mount does, so at most one
+    /// runs at a time; requests made meanwhile share one follow-up run
+    /// (`domain::coalesce`).
+    pub fn prune_history(cx: &mut App) -> impl std::future::Future<Output = bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        Self::request_prune_with(cx, Some(tx));
+        async move { rx.await.unwrap_or(false) }
+    }
+
+    /// [`AppState::prune_history`] when nobody waits for the outcome.
+    pub fn request_prune(cx: &mut App) {
+        Self::request_prune_with(cx, None);
+    }
+
+    fn request_prune_with(cx: &mut App, waiter: Option<futures::channel::oneshot::Sender<bool>>) {
+        if cx.global_mut::<AppState>().prune.request(waiter) {
+            Self::run_prune(cx);
+        }
+    }
+
+    fn run_prune(cx: &mut App) {
+        let paths = AppState::get(cx).store.history_paths();
+        let check = Self::spawn_blocking(cx, move || {
+            paths
+                .into_iter()
+                .filter(|p| matches!(crate::domain::wire::native(p).try_exists(), Ok(false)))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |cx| {
+            let missing = check.await;
+            cx.update(|cx| {
+                let mut changed = false;
+                if !missing.is_empty() {
+                    AppState::update_store(cx, |s| changed = s.prune(&missing));
+                }
+                let (served, again) = cx.global_mut::<AppState>().prune.finish();
+                for waiter in served {
+                    waiter.send(changed).ok();
+                }
+                if again {
+                    Self::run_prune(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
+/// The user layouts in `dir`. The platform's theme listing applies the
+/// layouts folder's per-file rules too (512 KiB, regular UTF-8 files, a bad
+/// file skipped without hiding the others); a skipped layout then reads as
+/// missing, which falls back to Default as an invalid one does.
+fn read_user_layouts(dir: &Path) -> Vec<(String, String)> {
+    explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
+        eprintln!("explorer-gpui: user layouts not read: {e}");
+        Vec::new()
+    })
+}
+
+/// The user themes in `dir` (none when it cannot be listed).
+fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
+    explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
+        eprintln!("explorer-gpui: user themes not read: {e}");
+        Vec::new()
+    })
+}

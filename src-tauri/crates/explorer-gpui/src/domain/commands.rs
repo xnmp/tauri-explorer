@@ -1,0 +1,1587 @@
+//! Command registry: the single source for palette rows, default key
+//! bindings and menu shortcut hints. Labels, ids, categories, default chords
+//! and keywords match the WebView shell (`src/lib/commands/*`,
+//! `domain/command-keywords.ts`); scoring is `domain/command-score.ts`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandId {
+    // Navigation
+    GoBack,
+    GoForward,
+    GoUp,
+    GoHome,
+    Refresh,
+    FocusAddressBar,
+    OpenRecycleBin,
+    // File
+    CropImage,
+    NewFolder,
+    NewFile,
+    Rename,
+    Delete,
+    PermanentDelete,
+    OpenSelected,
+    CopyToOtherPane,
+    MoveToOtherPane,
+    // Edit
+    Copy,
+    Cut,
+    Paste,
+    PasteImage,
+    Undo,
+    Redo,
+    RedoAlt,
+    // Selection
+    SelectAll,
+    ClearSelection,
+    // View
+    ViewDetails,
+    ViewList,
+    ViewTiles,
+    SortByName,
+    SortByModified,
+    SortBySize,
+    SortByType,
+    SortByLength,
+    ToggleHidden,
+    ToggleManuallyHidden,
+    ToggleSidebar,
+    ToggleAddressBar,
+    ToggleStatusBar,
+    ToggleWindowControls,
+    TogglePreviewPane,
+    TogglePreviewInfo,
+    ToggleGitStatus,
+    ToggleScmPanel,
+    // Folder Peek
+    PeekFolder,
+    CollapseAllPeeks,
+    ToggleFolderPeek,
+    ToggleFolderPeekCarets,
+    // Miller columns (#229)
+    ToggleMillerColumns,
+    MillerLayers0,
+    MillerLayers1,
+    MillerLayers2,
+    MillerLayers3,
+    ToggleMillerHideEmpty,
+    // Git graph
+    GitShowGraph,
+    GitFetch,
+    ToggleF5SyncsLocalBranches,
+    GitGraphRefresh,
+    GitGraphSelectOlderOnLine,
+    GitGraphSelectNewerOnLine,
+    GitGraphUndo,
+    CyclePreviewPanePosition,
+    PreviewPanePositionRight,
+    PreviewPanePositionBottom,
+    PreviewPanePositionTop,
+    PreviewPanePositionAuto,
+    ToggleTheme,
+    SwitchTheme,
+    SwitchLayout,
+    ToggleFloatingIslands,
+    ToggleCompact,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleDualPane,
+    FocusNextPane,
+    NewPane,
+    SplitLeft,
+    SplitRight,
+    SplitUp,
+    SplitDown,
+    FocusPaneLeft,
+    FocusPaneRight,
+    FocusPaneUp,
+    FocusPaneDown,
+    ClosePane,
+    // General
+    NewWindow,
+    NewTab,
+    CloseSurface,
+    CloseTab,
+    RestoreClosedTab,
+    NextTab,
+    PrevTab,
+    QuickOpen,
+    CommandPalette,
+    OpenContentSearch,
+    FilterCurrentDir,
+    OpenSettings,
+    OpenKeybindings,
+    ShortcutCheatsheet,
+    FileRecovery,
+    About,
+    ReportIssue,
+    OpenJobsPanel,
+    // Terminal (#139)
+    OpenTerminal,
+    ToggleTerminal,
+    InsertPathsIntoTerminal,
+    // Bookmarks
+    BookmarkCurrent,
+    RemoveCurrentBookmark,
+    // Plugins (ADR 0033)
+    OpenPlugins,
+    InstallPlugin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    Navigation,
+    File,
+    Edit,
+    View,
+    Selection,
+    Bookmarks,
+    General,
+    Plugins,
+}
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Navigation => "Navigation",
+            Category::File => "File",
+            Category::Edit => "Edit",
+            Category::View => "View",
+            Category::Selection => "Selection",
+            Category::Bookmarks => "Bookmarks",
+            Category::General => "General",
+            Category::Plugins => "Plugins",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CommandSpec {
+    pub id: CommandId,
+    /// The WebView command id (`file.newFolder`), used for persisted
+    /// frecency and keybinding overrides.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub category: Category,
+    /// Default chord in GPUI keystroke syntax ("ctrl-shift-p"), if any.
+    pub shortcut: Option<&'static str>,
+    pub keywords: &'static [&'static str],
+}
+
+macro_rules! cmd {
+    ($id:ident, $key:literal, $label:literal, $cat:ident, $sc:expr, [$($kw:literal),*]) => {
+        CommandSpec { id: CommandId::$id, key: $key, label: $label, category: Category::$cat, shortcut: $sc, keywords: &[$($kw),*] }
+    };
+}
+
+pub const COMMANDS: &[CommandSpec] = &[
+    cmd!(
+        OpenRecycleBin,
+        "navigation.openRecycleBin",
+        "Open Recycle Bin",
+        Navigation,
+        None,
+        ["trash", "deleted files", "bin"]
+    ),
+    cmd!(
+        FocusAddressBar,
+        "navigation.focusAddressBar",
+        "Focus Address Bar",
+        Navigation,
+        Some("ctrl-l"),
+        ["path", "location bar", "url"]
+    ),
+    cmd!(
+        GoBack,
+        "navigation.goBack",
+        "Go Back",
+        Navigation,
+        Some("ctrl-alt-left"),
+        []
+    ),
+    cmd!(
+        GoForward,
+        "navigation.goForward",
+        "Go Forward",
+        Navigation,
+        Some("ctrl-alt-right"),
+        []
+    ),
+    cmd!(
+        GoUp,
+        "navigation.goUp",
+        "Go Up",
+        Navigation,
+        Some("ctrl-alt-up"),
+        ["parent", "up one level"]
+    ),
+    cmd!(
+        GoHome,
+        "navigation.goHome",
+        "Go to Home",
+        Navigation,
+        None,
+        ["home directory", "user folder"]
+    ),
+    cmd!(
+        Refresh,
+        "navigation.refresh",
+        "Refresh",
+        Navigation,
+        Some("f5"),
+        ["reload", "update"]
+    ),
+    cmd!(
+        CropImage,
+        "file.cropImage",
+        "Crop Image\u{2026}",
+        File,
+        None,
+        []
+    ),
+    cmd!(
+        NewFolder,
+        "file.newFolder",
+        "New Folder",
+        File,
+        Some("ctrl-shift-n"),
+        ["mkdir", "create directory", "make folder", "new directory"]
+    ),
+    cmd!(
+        NewFile,
+        "file.newFile",
+        "New File",
+        File,
+        Some("ctrl-alt-n"),
+        ["touch", "create file", "make file"]
+    ),
+    cmd!(
+        Rename,
+        "file.rename",
+        "Rename",
+        File,
+        Some("f2"),
+        ["move", "retitle"]
+    ),
+    cmd!(
+        Delete,
+        "file.delete",
+        "Delete",
+        File,
+        Some("delete"),
+        ["remove", "trash", "erase"]
+    ),
+    cmd!(
+        PermanentDelete,
+        "file.permanentDelete",
+        "Permanently Delete",
+        File,
+        Some("shift-delete"),
+        ["remove", "erase", "destroy"]
+    ),
+    cmd!(
+        OpenSelected,
+        "file.openSelected",
+        "Open",
+        File,
+        Some("enter"),
+        []
+    ),
+    cmd!(
+        CopyToOtherPane,
+        "pane.copyToOther",
+        "Copy to Other Pane",
+        File,
+        Some("ctrl-shift-f5"),
+        []
+    ),
+    cmd!(
+        MoveToOtherPane,
+        "pane.moveToOther",
+        "Move to Other Pane",
+        File,
+        Some("f6"),
+        []
+    ),
+    cmd!(
+        Copy,
+        "edit.copy",
+        "Copy",
+        Edit,
+        Some("ctrl-c"),
+        ["duplicate"]
+    ),
+    cmd!(Cut, "edit.cut", "Cut", Edit, Some("ctrl-x"), []),
+    cmd!(Paste, "edit.paste", "Paste", Edit, Some("ctrl-v"), []),
+    cmd!(
+        PasteImage,
+        "edit.pasteImage",
+        "Paste Image from Clipboard",
+        Edit,
+        Some("ctrl-shift-v"),
+        []
+    ),
+    cmd!(Undo, "edit.undo", "Undo", Edit, Some("ctrl-z"), []),
+    cmd!(Redo, "edit.redo", "Redo", Edit, Some("ctrl-y"), []),
+    cmd!(
+        RedoAlt,
+        "edit.redo2",
+        "Redo (Alt)",
+        Edit,
+        Some("ctrl-shift-z"),
+        []
+    ),
+    cmd!(
+        SelectAll,
+        "selection.selectAll",
+        "Select All",
+        Selection,
+        Some("ctrl-a"),
+        []
+    ),
+    cmd!(
+        ClearSelection,
+        "selection.clearSelection",
+        "Clear Selection",
+        Selection,
+        Some("escape"),
+        []
+    ),
+    cmd!(
+        ViewDetails,
+        "view.details",
+        "Details View",
+        View,
+        None,
+        ["table", "columns"]
+    ),
+    cmd!(ViewList, "view.list", "List View", View, None, ["compact"]),
+    cmd!(
+        ViewTiles,
+        "view.tiles",
+        "Tiles View",
+        View,
+        None,
+        ["thumbnails", "icons", "grid"]
+    ),
+    cmd!(
+        SortByName,
+        "view.sortByName",
+        "Sort by Name",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SortByModified,
+        "view.sortByDateModified",
+        "Sort by Date Modified",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SortBySize,
+        "view.sortBySize",
+        "Sort by Size",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SortByType,
+        "view.sortByType",
+        "Sort by Type",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SortByLength,
+        "view.sortByLength",
+        "Sort by Length",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleHidden,
+        "view.toggleHidden",
+        "Toggle Hidden Files",
+        View,
+        Some("ctrl-h"),
+        []
+    ),
+    cmd!(
+        ToggleManuallyHidden,
+        "view.toggleManuallyHidden",
+        "Toggle Manually Hidden Files",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleSidebar,
+        "view.toggleSidebar",
+        "Toggle Sidebar",
+        View,
+        Some("alt-m b"),
+        []
+    ),
+    cmd!(
+        ToggleWindowControls,
+        "view.toggleWindowControls",
+        "Toggle Window Controls",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleAddressBar,
+        "view.toggleAddressBar",
+        "Toggle Address Bar",
+        View,
+        Some("alt-m d"),
+        []
+    ),
+    cmd!(
+        ToggleStatusBar,
+        "view.toggleStatusBar",
+        "Toggle Status Bar",
+        View,
+        Some("alt-m u"),
+        []
+    ),
+    cmd!(
+        TogglePreviewPane,
+        "view.togglePreviewPane",
+        "Toggle Preview Pane",
+        View,
+        Some("space"),
+        ["preview", "inspector"]
+    ),
+    cmd!(
+        TogglePreviewInfo,
+        "view.togglePreviewInfo",
+        "Toggle Preview Info",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleGitStatus,
+        "view.toggleGitStatus",
+        "Toggle Git Status Indicators",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PeekFolder,
+        "view.peekFolder",
+        "Peek into Folder",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        CollapseAllPeeks,
+        "view.collapseAllPeeks",
+        "Collapse All Peeks",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleFolderPeek,
+        "view.toggleFolderPeek",
+        "Toggle Folder Peek",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleFolderPeekCarets,
+        "view.toggleFolderPeekCarets",
+        "Toggle Folder Peek Carets",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleMillerColumns,
+        "view.toggleMillerColumns",
+        "Toggle Miller Columns",
+        View,
+        Some("alt-m e"),
+        []
+    ),
+    cmd!(
+        MillerLayers0,
+        "view.millerLayers0",
+        "Miller Columns: Off",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers1,
+        "view.millerLayers1",
+        "Miller Columns: 1 Layer",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers2,
+        "view.millerLayers2",
+        "Miller Columns: 2 Layers",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        MillerLayers3,
+        "view.millerLayers3",
+        "Miller Columns: 3 Layers",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleScmPanel,
+        "view.toggleScmPanel",
+        "Toggle Source Control Panel",
+        View,
+        Some("alt-m g"),
+        []
+    ),
+    cmd!(
+        GitShowGraph,
+        "git.showGraph",
+        "Git: Toggle Commit Graph",
+        General,
+        Some("ctrl-alt-g"),
+        []
+    ),
+    cmd!(
+        GitFetch,
+        "git.fetch",
+        "Git: Fetch from Origin",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleF5SyncsLocalBranches,
+        "view.toggleF5SyncsLocalBranches",
+        "Toggle Git Graph F5 Syncs Local Branches",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        GitGraphRefresh,
+        "gitGraph.refresh",
+        "Git Graph: Refresh (fetch from remotes)",
+        Navigation,
+        Some("f5"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectOlderOnLine,
+        "gitGraph.selectOlderOnLine",
+        "Git Graph: Select Older Commit on Branch Line",
+        Navigation,
+        Some("ctrl-down"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectNewerOnLine,
+        "gitGraph.selectNewerOnLine",
+        "Git Graph: Select Newer Commit on Branch Line",
+        Navigation,
+        Some("ctrl-up"),
+        []
+    ),
+    cmd!(
+        GitGraphUndo,
+        "gitGraph.undo",
+        "Git Graph: Undo Last Operation",
+        Edit,
+        Some("ctrl-z"),
+        []
+    ),
+    cmd!(
+        CyclePreviewPanePosition,
+        "view.cyclePreviewPanePosition",
+        "Cycle Preview Pane Position",
+        View,
+        Some("alt-shift-p"),
+        []
+    ),
+    cmd!(
+        PreviewPanePositionRight,
+        "view.previewPanePositionRight",
+        "Dock Preview Pane Right",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionBottom,
+        "view.previewPanePositionBottom",
+        "Dock Preview Pane Bottom",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionTop,
+        "view.previewPanePositionTop",
+        "Dock Preview Pane Top",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionAuto,
+        "view.previewPanePositionAuto",
+        "Dock Preview Pane Auto",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SwitchTheme,
+        "view.switchTheme",
+        "Switch Theme...",
+        View,
+        None,
+        ["colors", "appearance", "color scheme", "skin"]
+    ),
+    cmd!(
+        SwitchLayout,
+        "view.switchLayout",
+        "Switch Layout...",
+        View,
+        None,
+        ["layout theme", "islands", "appearance"]
+    ),
+    // Keeps the retired floatingIslands toggle's id, so its keybindings
+    // still work; it switches the layout theme (#1306).
+    cmd!(
+        ToggleFloatingIslands,
+        "setting.toggle.floatingIslands",
+        "Toggle Floating Islands Layout",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleTheme,
+        "view.toggleTheme",
+        "Toggle Dark/Light Theme",
+        View,
+        None,
+        ["dark mode", "light mode", "appearance", "colors"]
+    ),
+    // Generated settings toggles follow the hand-written view commands
+    // (`generateToggleCommands`), so a tie in the palette goes to those.
+    cmd!(
+        ToggleCompact,
+        "view.toggleCompact",
+        "Toggle Compact Mode",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleMillerHideEmpty,
+        "view.toggleMillerHideEmpty",
+        "Miller Columns: Toggle Hide Empty Folders",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ZoomIn,
+        "view.zoomIn",
+        "Zoom In",
+        View,
+        Some("ctrl-="),
+        ["font size", "scale", "bigger", "magnify"]
+    ),
+    cmd!(
+        ZoomOut,
+        "view.zoomOut",
+        "Zoom Out",
+        View,
+        Some("ctrl--"),
+        ["font size", "scale", "smaller"]
+    ),
+    cmd!(
+        ZoomReset,
+        "view.zoomReset",
+        "Reset Zoom",
+        View,
+        Some("ctrl-0"),
+        ["font size", "scale", "actual size"]
+    ),
+    cmd!(
+        ToggleDualPane,
+        "view.toggleDualPane",
+        "Toggle Dual Pane",
+        View,
+        Some("ctrl-shift-d"),
+        ["split", "two panes", "side by side"]
+    ),
+    cmd!(
+        FocusNextPane,
+        "view.switchPane",
+        "Focus Next Pane",
+        View,
+        Some("alt-right"),
+        []
+    ),
+    cmd!(NewPane, "pane.new", "New Pane", View, Some("ctrl-m"), []),
+    cmd!(
+        SplitLeft,
+        "pane.splitLeft",
+        "Split Pane Left",
+        View,
+        Some("cmd-alt-l"),
+        ["split", "pane"]
+    ),
+    cmd!(
+        SplitRight,
+        "pane.splitRight",
+        "Split Pane Right",
+        View,
+        Some("cmd-alt-'"),
+        ["split", "pane", "side by side"]
+    ),
+    cmd!(
+        SplitUp,
+        "pane.splitUp",
+        "Split Pane Up",
+        View,
+        Some("cmd-alt-p"),
+        ["split", "pane"]
+    ),
+    cmd!(
+        SplitDown,
+        "pane.splitDown",
+        "Split Pane Down",
+        View,
+        Some("cmd-alt-;"),
+        ["split", "pane"]
+    ),
+    cmd!(
+        FocusPaneLeft,
+        "pane.focusLeft",
+        "Focus Pane Left",
+        View,
+        Some("alt-l"),
+        []
+    ),
+    cmd!(
+        FocusPaneRight,
+        "pane.focusRight",
+        "Focus Pane Right",
+        View,
+        Some("alt-'"),
+        []
+    ),
+    cmd!(
+        FocusPaneUp,
+        "pane.focusUp",
+        "Focus Pane Up",
+        View,
+        Some("alt-p"),
+        []
+    ),
+    cmd!(
+        FocusPaneDown,
+        "pane.focusDown",
+        "Focus Pane Down",
+        View,
+        Some("alt-;"),
+        []
+    ),
+    cmd!(ClosePane, "pane.close", "Close Pane", View, None, []),
+    cmd!(
+        NewWindow,
+        "window.newWindow",
+        "New Window",
+        General,
+        Some("ctrl-n"),
+        ["open window"]
+    ),
+    cmd!(
+        NewTab,
+        "tabs.newTab",
+        "New Tab",
+        General,
+        Some("ctrl-t"),
+        ["open tab"]
+    ),
+    cmd!(
+        CloseSurface,
+        "surface.close",
+        "Close Surface",
+        General,
+        Some("ctrl-w"),
+        []
+    ),
+    cmd!(
+        CloseTab,
+        "tabs.closeTab",
+        "Close Tab",
+        General,
+        Some("ctrl-shift-w"),
+        []
+    ),
+    cmd!(
+        RestoreClosedTab,
+        "tabs.restoreClosedTab",
+        "Restore Closed Pane or Tab",
+        General,
+        Some("ctrl-shift-t"),
+        []
+    ),
+    cmd!(
+        NextTab,
+        "tabs.nextTab",
+        "Next Tab",
+        General,
+        Some("ctrl-tab"),
+        []
+    ),
+    cmd!(
+        PrevTab,
+        "tabs.prevTab",
+        "Previous Tab",
+        General,
+        Some("ctrl-shift-tab"),
+        []
+    ),
+    cmd!(
+        QuickOpen,
+        "general.openQuickOpen",
+        "Quick Open",
+        General,
+        Some("ctrl-p"),
+        ["go to file", "find file", "open file", "fuzzy finder"]
+    ),
+    cmd!(
+        CommandPalette,
+        "general.openCommandPalette",
+        "Command Palette",
+        General,
+        Some("ctrl-shift-p"),
+        []
+    ),
+    cmd!(
+        OpenContentSearch,
+        "general.openContentSearch",
+        "Search in Files",
+        General,
+        Some("ctrl-shift-f"),
+        ["grep", "find in files", "search text", "ripgrep"]
+    ),
+    cmd!(
+        FilterCurrentDir,
+        "general.filterCurrentDir",
+        "Filter Current Directory",
+        General,
+        Some("ctrl-f"),
+        ["filter", "find in folder"]
+    ),
+    cmd!(
+        OpenSettings,
+        "general.openSettings",
+        "Settings",
+        General,
+        None,
+        ["preferences", "options", "configuration"]
+    ),
+    cmd!(
+        OpenKeybindings,
+        "general.openKeybindings",
+        "Keyboard Shortcuts",
+        General,
+        None,
+        ["keybindings", "hotkeys", "rebind"]
+    ),
+    cmd!(
+        ShortcutCheatsheet,
+        "help.shortcuts",
+        "Keyboard Shortcut Reference",
+        General,
+        Some("ctrl-/"),
+        ["cheatsheet", "keybindings", "hotkeys", "help"]
+    ),
+    cmd!(
+        FileRecovery,
+        "general.fileRecovery",
+        "File Recovery",
+        General,
+        None,
+        ["recover", "interrupted", "restore", "crash"]
+    ),
+    cmd!(About, "help.about", "About", General, None, []),
+    cmd!(
+        OpenJobsPanel,
+        "general.openJobsPanel",
+        "Jobs Panel",
+        General,
+        None,
+        ["background jobs", "progress", "image generation"]
+    ),
+    cmd!(
+        ReportIssue,
+        "help.reportIssue",
+        "Report Issue",
+        General,
+        Some("alt-i"),
+        []
+    ),
+    cmd!(
+        OpenTerminal,
+        "general.openTerminal",
+        "Terminal Here",
+        General,
+        Some("alt-m t"),
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        ToggleTerminal,
+        "view.toggleTerminal",
+        "Toggle Terminal",
+        View,
+        None,
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        InsertPathsIntoTerminal,
+        "general.insertPathsIntoTerminal",
+        "Insert Selected Paths into Terminal",
+        General,
+        Some("alt-t"),
+        []
+    ),
+    cmd!(
+        BookmarkCurrent,
+        "bookmarks.addCurrent",
+        "Bookmark Current Folder",
+        Bookmarks,
+        None,
+        ["favorites", "favourites", "pin", "star"]
+    ),
+    cmd!(
+        RemoveCurrentBookmark,
+        "bookmarks.removeCurrent",
+        "Remove Current Bookmark",
+        Bookmarks,
+        None,
+        ["unfavorite", "unpin", "unstar"]
+    ),
+    cmd!(
+        OpenPlugins,
+        "plugins.openSettings",
+        "Plugins",
+        Plugins,
+        None,
+        ["extensions", "packages", "add-ons"]
+    ),
+    cmd!(
+        InstallPlugin,
+        "plugins.installPackage",
+        "Install Plugin\u{2026}",
+        Plugins,
+        None,
+        ["teplugin", "package", "extension"]
+    ),
+];
+
+/// Fixed secondary chords (`tabs.nextTab` alt Ctrl+PageDown, and the
+/// WebView's hard-wired window keys: Ctrl+, opens Settings and Ctrl+J the
+/// Jobs Panel, `window-keys.ts`).
+/// They are not rebindable; a user binding on the same keys takes them over
+/// (`domain/keybindings.rs`).
+pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
+    (CommandId::NextTab, "ctrl-pagedown"),
+    (CommandId::PrevTab, "ctrl-pageup"),
+    (CommandId::ToggleDualPane, "ctrl-\\"),
+    (CommandId::OpenSettings, "ctrl-,"),
+    (CommandId::OpenJobsPanel, "ctrl-j"),
+];
+
+/// Commands that exist only while the active pane shows the commit graph
+/// (the WebView's `when: activePaneIsGraph()`); their keys bind in the
+/// graph's key context, where they shadow the window's (F5 refreshes the
+/// graph, not the hidden listing).
+pub fn is_git_graph_scoped(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(
+        id,
+        GitGraphRefresh | GitGraphSelectOlderOnLine | GitGraphSelectNewerOnLine | GitGraphUndo
+    )
+}
+
+/// What command availability depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Availability {
+    /// The active pane shows the commit graph.
+    pub graph_active: bool,
+    /// The `enableGitGraph` feature flag.
+    pub git_graph_enabled: bool,
+    /// The address bar is hidden (`showAddressBar` off), so Ctrl+L has no
+    /// field to focus.
+    pub address_bar_hidden: bool,
+    /// The active pane can peek (Folder Peek on, a plain folder).
+    pub peek_enabled: bool,
+    /// The active pane's cursor has a folder to peek or a peek to close.
+    pub peek_target: bool,
+    /// Escape would close a peek: the cursor sits inside one
+    /// (`canEscapePeek`, `resolvePeekEscape`).
+    pub peek_escape: bool,
+    /// The `enableTerminal` feature flag (default on).
+    pub terminal_enabled: bool,
+    /// The active pane's history and location: Go Back, Go Forward and Go
+    /// Up are offered only when they can move (`navigation-commands.ts`).
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub can_go_up: bool,
+    /// The active pane has a selection (`file-commands.ts`: rename,
+    /// delete, open, copy, cut need one).
+    pub has_selection: bool,
+    /// The window has more than one tab (next / previous tab).
+    pub several_tabs: bool,
+    /// A closed tab can be reopened.
+    pub can_restore_tab: bool,
+    /// The active tab is split (switch, focus, close and cross-pane
+    /// commands need a second pane).
+    pub split: bool,
+    /// The active pane's selection is one image the crop encoder keeps
+    /// (`selectedCropImage`).
+    pub crop_target: bool,
+}
+
+/// Whether `id` is offered right now. Graph commands need the graph; the
+/// file list's Refresh gives F5 to the graph while it is shown; the graph
+/// toggle needs its feature flag (`when: settingsStore.enableGitGraph`).
+pub fn available(id: CommandId, ctx: Availability) -> bool {
+    if is_git_graph_scoped(id) {
+        ctx.graph_active
+    } else if matches!(
+        id,
+        CommandId::Refresh | CommandId::Undo | CommandId::Redo | CommandId::RedoAlt
+    ) {
+        // `when: !activePaneIsGraph()`: the graph has its own Undo.
+        !ctx.graph_active
+    } else if id == CommandId::GitShowGraph {
+        ctx.git_graph_enabled
+    } else if matches!(
+        id,
+        CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal
+    ) {
+        // `when: settingsStore.enableTerminal`. "Terminal Here" stays: with
+        // the panel off the WebView opens the external terminal app.
+        ctx.terminal_enabled
+    } else if id == CommandId::FocusAddressBar {
+        !ctx.address_bar_hidden
+    } else if id == CommandId::GoBack {
+        ctx.can_go_back
+    } else if id == CommandId::GoForward {
+        ctx.can_go_forward
+    } else if id == CommandId::GoUp {
+        ctx.can_go_up
+    } else if matches!(
+        id,
+        CommandId::Rename
+            | CommandId::Delete
+            | CommandId::PermanentDelete
+            | CommandId::OpenSelected
+            | CommandId::Copy
+            | CommandId::Cut
+    ) {
+        ctx.has_selection
+    } else if id == CommandId::ClearSelection {
+        // `canEscapePeek`: Escape also closes the peek the cursor is in.
+        ctx.has_selection || ctx.peek_escape
+    } else if matches!(id, CommandId::NextTab | CommandId::PrevTab) {
+        ctx.several_tabs
+    } else if id == CommandId::RestoreClosedTab {
+        ctx.can_restore_tab
+    } else if matches!(
+        id,
+        CommandId::FocusNextPane
+            | CommandId::FocusPaneLeft
+            | CommandId::FocusPaneRight
+            | CommandId::FocusPaneUp
+            | CommandId::FocusPaneDown
+            | CommandId::ClosePane
+            | CommandId::CopyToOtherPane
+            | CommandId::MoveToOtherPane
+    ) {
+        ctx.split
+    } else if id == CommandId::PeekFolder {
+        ctx.peek_target
+    } else if id == CommandId::CollapseAllPeeks {
+        ctx.peek_enabled
+    } else if id == CommandId::CropImage {
+        ctx.crop_target
+    } else {
+        true
+    }
+}
+
+pub fn spec(id: CommandId) -> &'static CommandSpec {
+    COMMANDS
+        .iter()
+        .find(|c| c.id == id)
+        .expect("every CommandId has a spec")
+}
+
+/// "ctrl-shift-p" → "Ctrl+Shift+P"; chords join with a space ("Alt+M B").
+pub fn display_shortcut(keystrokes: &str) -> String {
+    keystrokes
+        .split(' ')
+        .map(|stroke| {
+            // A trailing "-" is the minus key itself ("ctrl--").
+            let (mods, key) = match stroke.strip_suffix("--") {
+                Some(m) => (m, "-"),
+                None if stroke == "-" => ("", "-"),
+                None => stroke
+                    .rsplit_once('-')
+                    .map_or(("", stroke), |(m, k)| (m, k)),
+            };
+            let mut parts: Vec<String> = mods
+                .split('-')
+                .filter(|m| !m.is_empty())
+                .map(|m| match m {
+                    "ctrl" => "Ctrl".to_string(),
+                    "shift" => "Shift".to_string(),
+                    "alt" => "Alt".to_string(),
+                    "cmd" | "super" => "Cmd".to_string(),
+                    other => other.to_string(),
+                })
+                .collect();
+            parts.push(display_key(key));
+            parts.join("+")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A shortcut as the WebView *shows* it (`formatShortcut`'s
+/// `DISPLAY_NAMES`): arrows as glyphs, "Esc" and "Del". The cheatsheet,
+/// the context menu and the palette print this; [`display_shortcut`] stays
+/// the persisted spelling ("Ctrl+Alt+Left", "Shift+Delete").
+pub fn shortcut_label(keystrokes: &str) -> String {
+    display_shortcut(keystrokes)
+        .split(' ')
+        .map(|stroke| {
+            let (mods, key) = match stroke.rsplit_once('+') {
+                // "Ctrl++" is the plus key itself.
+                Some((m, "")) => (Some(m), "+"),
+                Some((m, k)) => (Some(m), k),
+                None => (None, stroke),
+            };
+            let shown = match key {
+                "Left" => "\u{2190}",
+                "Right" => "\u{2192}",
+                "Up" => "\u{2191}",
+                "Down" => "\u{2193}",
+                "Escape" => "Esc",
+                "Delete" => "Del",
+                k => k,
+            };
+            match mods {
+                Some(m) => format!("{m}+{shown}"),
+                None => shown.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn display_key(key: &str) -> String {
+    match key {
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "enter" => "Enter".into(),
+        "escape" => "Escape".into(),
+        "delete" => "Delete".into(),
+        "tab" => "Tab".into(),
+        "space" => "Space".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        "backspace" => "Backspace".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "insert" => "Insert".into(),
+        k if k.len() > 1 && k.starts_with('f') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
+            k.to_uppercase()
+        }
+        k => k.to_uppercase(),
+    }
+}
+
+fn subsequence_len(query: &str, text: &str) -> usize {
+    let q: Vec<char> = query.chars().collect();
+    let mut qi = 0;
+    for ch in text.chars() {
+        if qi < q.len() && ch == q[qi] {
+            qi += 1;
+        }
+    }
+    qi
+}
+
+/// `scoreCommand`: 0 means filtered out. All inputs must be lowercased.
+pub fn score_command(
+    label: &str,
+    category: &str,
+    shortcut: &str,
+    keywords: &[&str],
+    query: &str,
+    frecency: f64,
+) -> u32 {
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    if tokens.is_empty() {
+        return 0;
+    }
+    let mut score = 0u32;
+    if label.contains(query) {
+        score += 100;
+        if label.starts_with(query) {
+            score += 50;
+        }
+    }
+    if category.contains(query) {
+        score += 30;
+    }
+    if shortcut.contains(query) {
+        score += 40;
+    }
+    if keywords.iter().any(|k| k.contains(query)) {
+        score += 25;
+    }
+    for token in tokens {
+        let len = token.chars().count();
+        if subsequence_len(token, label) == len {
+            score += 5 * len as u32;
+        } else if category.contains(token) || shortcut.contains(token) {
+            score += 10;
+        } else if keywords.contains(&token) {
+            score += 8;
+        } else {
+            return 0;
+        }
+    }
+    score + ((frecency * 10.0).round().clamp(0.0, 30.0) as u32)
+}
+
+/// Palette results for `query` over the default shortcuts, best first. An
+/// empty query lists every command in registry order (frecency ordering is
+/// applied by the caller).
+pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
+    search_all(
+        query,
+        available,
+        |id| spec(id).shortcut.map(str::to_string),
+        &[],
+    )
+    .into_iter()
+    .filter_map(|hit| match hit {
+        Hit::Command(id) => Some(id),
+        Hit::Extra(_) => None,
+    })
+    .collect()
+}
+
+/// A palette row: a registry command or the `n`th extra (dynamic) entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Command(CommandId),
+    Extra(usize),
+}
+
+/// Registry commands and dynamic entries (the commit graph's Git targets,
+/// #520) ranked together by the same score; extras sort after registry
+/// commands on ties and list after them for an empty query. Extras are
+/// labels in the General category with no shortcut. `shortcut` gives each
+/// command's effective binding (GPUI spelling), which the query also matches.
+pub fn search_all(
+    query: &str,
+    available: impl Fn(CommandId) -> bool,
+    shortcut: impl Fn(CommandId) -> Option<String>,
+    extras: &[String],
+) -> Vec<Hit> {
+    let q = query.trim().to_lowercase();
+    let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
+        .iter()
+        .filter(|c| available(c.id))
+        .map(|c| {
+            let shortcut = shortcut(c.id)
+                .map(|k| display_shortcut(&k))
+                .unwrap_or_default()
+                .to_lowercase();
+            (
+                Hit::Command(c.id),
+                c.label.to_lowercase(),
+                c.category.label(),
+                shortcut,
+                c.keywords,
+            )
+        })
+        .chain(extras.iter().enumerate().map(|(i, label)| {
+            (
+                Hit::Extra(i),
+                label.to_lowercase(),
+                Category::General.label(),
+                String::new(),
+                &[][..],
+            )
+        }))
+        .collect();
+    if q.is_empty() {
+        return candidates.into_iter().map(|c| c.0).collect();
+    }
+    let mut scored: Vec<(u32, usize, Hit)> = candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, (hit, label, category, shortcut, keywords))| {
+            let s = score_command(
+                &label,
+                &category.to_lowercase(),
+                &shortcut,
+                keywords,
+                &q,
+                0.0,
+            );
+            (s > 0).then_some((s, order, hit))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, hit)| hit).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_generated_setting_toggle_loses_palette_ties_to_hand_written_commands() {
+        // "toggle theme" is a subsequence of "Miller Columns: Toggle Hide
+        // Empty Folders" too; the WebView lists generated toggles last.
+        assert_eq!(search("toggle theme", |_| true)[0], CommandId::ToggleTheme);
+    }
+
+    #[test]
+    fn every_id_has_exactly_one_spec_and_unique_keys() {
+        let mut keys: Vec<&str> = COMMANDS.iter().map(|c| c.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), COMMANDS.len());
+        for c in COMMANDS {
+            assert_eq!(spec(c.id).key, c.key);
+        }
+    }
+
+    #[test]
+    fn no_two_commands_share_a_default_chord_within_a_key_scope() {
+        let mut chords: Vec<(bool, &str)> = COMMANDS
+            .iter()
+            .filter_map(|c| c.shortcut.map(|s| (is_git_graph_scoped(c.id), s)))
+            .chain(
+                ALT_SHORTCUTS
+                    .iter()
+                    .map(|(id, s)| (is_git_graph_scoped(*id), *s)),
+            )
+            .collect();
+        let total = chords.len();
+        chords.sort_unstable();
+        chords.dedup();
+        assert_eq!(chords.len(), total);
+    }
+
+    #[test]
+    fn graph_commands_are_offered_only_with_the_graph_and_take_over_f5() {
+        let plain = Availability {
+            git_graph_enabled: true,
+            ..Availability::default()
+        };
+        let graph = Availability {
+            graph_active: true,
+            ..plain
+        };
+        assert!(!available(CommandId::GitGraphRefresh, plain));
+        assert!(available(CommandId::GitGraphRefresh, graph));
+        assert!(available(CommandId::Refresh, plain));
+        assert!(!available(CommandId::Refresh, graph));
+        assert!(available(CommandId::GitShowGraph, plain));
+        assert!(
+            !available(CommandId::GitShowGraph, Availability::default()),
+            "the graph toggle needs its feature flag"
+        );
+        assert_eq!(spec(CommandId::GitGraphRefresh).shortcut, Some("f5"));
+        assert_eq!(spec(CommandId::GitShowGraph).shortcut, Some("ctrl-alt-g"));
+    }
+
+    #[test]
+    fn the_address_bar_command_needs_a_visible_address_bar() {
+        assert!(available(
+            CommandId::FocusAddressBar,
+            Availability::default()
+        ));
+        let hidden = Availability {
+            address_bar_hidden: true,
+            ..Availability::default()
+        };
+        assert!(!available(CommandId::FocusAddressBar, hidden));
+        assert!(available(CommandId::QuickOpen, hidden));
+    }
+
+    #[test]
+    fn commands_that_cannot_run_are_not_offered() {
+        let fresh = Availability::default();
+        for id in [
+            CommandId::GoBack,
+            CommandId::GoForward,
+            CommandId::GoUp,
+            CommandId::Rename,
+            CommandId::Delete,
+            CommandId::Copy,
+            CommandId::ClearSelection,
+            CommandId::NextTab,
+            CommandId::RestoreClosedTab,
+            CommandId::FocusNextPane,
+            CommandId::CopyToOtherPane,
+        ] {
+            assert!(!available(id, fresh), "{id:?} with nothing to act on");
+        }
+        let able = Availability {
+            can_go_back: true,
+            can_go_forward: true,
+            can_go_up: true,
+            has_selection: true,
+            several_tabs: true,
+            can_restore_tab: true,
+            split: true,
+            ..fresh
+        };
+        for id in [
+            CommandId::GoBack,
+            CommandId::GoForward,
+            CommandId::GoUp,
+            CommandId::Rename,
+            CommandId::Delete,
+            CommandId::Copy,
+            CommandId::ClearSelection,
+            CommandId::NextTab,
+            CommandId::RestoreClosedTab,
+            CommandId::FocusNextPane,
+            CommandId::CopyToOtherPane,
+        ] {
+            assert!(available(id, able), "{id:?}");
+        }
+        // Always offered.
+        for id in [CommandId::NewFolder, CommandId::QuickOpen, CommandId::Paste] {
+            assert!(available(id, fresh), "{id:?}");
+        }
+        // Escape closing the peek the cursor is in counts as clearing; a
+        // cursor on a folder that could be peeked does not.
+        let inside = Availability {
+            peek_escape: true,
+            ..fresh
+        };
+        assert!(available(CommandId::ClearSelection, inside));
+        let peekable = Availability {
+            peek_target: true,
+            ..fresh
+        };
+        assert!(!available(CommandId::ClearSelection, peekable));
+    }
+
+    #[test]
+    fn extras_rank_with_registry_commands() {
+        let extras = vec![
+            "Git: Checkout Branch feature".to_string(),
+            "Git: Merge Branch feature".to_string(),
+        ];
+        let none = |_| None;
+        let hits = search_all("checkout feature", |_| true, none, &extras);
+        assert_eq!(hits.first(), Some(&Hit::Extra(0)));
+        let hits = search_all("git:", |_| true, none, &extras);
+        assert!(hits.contains(&Hit::Command(CommandId::GitShowGraph)));
+        assert!(hits.contains(&Hit::Extra(1)));
+        // Unavailable registry commands never show; extras always list.
+        let hits = search_all("", |id| id != CommandId::Paste, none, &extras);
+        assert!(!hits.contains(&Hit::Command(CommandId::Paste)));
+        assert_eq!(hits.last(), Some(&Hit::Extra(1)));
+        assert!(search_all("zzzz", |_| true, none, &extras).is_empty());
+    }
+
+    #[test]
+    fn shortcut_display() {
+        assert_eq!(display_shortcut("ctrl-shift-p"), "Ctrl+Shift+P");
+        assert_eq!(display_shortcut("alt-m b"), "Alt+M B");
+        assert_eq!(display_shortcut("ctrl--"), "Ctrl+-");
+        assert_eq!(display_shortcut("f2"), "F2");
+        assert_eq!(display_shortcut("space"), "Space");
+        assert_eq!(display_shortcut("alt-shift-p"), "Alt+Shift+P");
+        assert_eq!(display_shortcut("ctrl-alt-left"), "Ctrl+Alt+Left");
+        // What the WebView shows (the parity report: "Delete" vs "Del"),
+        // while the persisted spelling above stays.
+        assert_eq!(shortcut_label("delete"), "Del");
+        assert_eq!(shortcut_label("shift-delete"), "Shift+Del");
+        assert_eq!(shortcut_label("escape"), "Esc");
+        assert_eq!(shortcut_label("ctrl-alt-left"), "Ctrl+Alt+\u{2190}");
+        assert_eq!(shortcut_label("alt-m down"), "Alt+M \u{2193}");
+        assert_eq!(shortcut_label("ctrl-shift-p"), "Ctrl+Shift+P");
+        assert_eq!(shortcut_label("ctrl--"), "Ctrl+-");
+    }
+
+    #[test]
+    fn label_matches_outrank_keyword_matches() {
+        let results = search("trash", |_| true);
+        assert_eq!(results.first(), Some(&CommandId::OpenRecycleBin));
+        assert!(
+            results.contains(&CommandId::Delete),
+            "keyword-only hit still listed"
+        );
+        let results = search("new fol", |_| true);
+        assert_eq!(results.first(), Some(&CommandId::NewFolder));
+    }
+
+    #[test]
+    fn unmatched_tokens_filter_out_and_availability_is_respected() {
+        assert!(search("zzzz", |_| true).is_empty());
+        assert!(!search("paste", |id| id != CommandId::Paste).contains(&CommandId::Paste));
+        assert_eq!(search("   ", |_| true).len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn score_matches_the_webview_formula() {
+        // label contains (100) + startsWith (50) + token subsequence 5*4
+        assert_eq!(
+            score_command("copy", "edit", "ctrl+c", &[], "copy", 0.0),
+            170
+        );
+        assert_eq!(
+            score_command("copy", "edit", "ctrl+c", &[], "copy", 9.0),
+            200
+        );
+        assert_eq!(
+            score_command("copy", "edit", "ctrl+c", &["duplicate"], "duplicate", 0.0),
+            25 + 8
+        );
+    }
+}

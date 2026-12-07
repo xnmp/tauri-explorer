@@ -1,0 +1,1347 @@
+# GPUI parity backlog (#2022)
+
+Generated 2026-12-07 from `docs/gpui-parity-ledger.md`, `docs/gpui-polish-spec.md`, `docs/gpui-scar-tissue-ledger.md`, `docs/gpui-lessons-index.tsv`, the crate README's "Not ported yet" list and ADR 0033. Branch `feat/gpui-migration` only: no dev merge, PR or release until the user has tested it.
+
+## 1. Goal and rule
+
+**Goal:** full UX and visual parity of the native GPUI shell with the WebView app.
+
+**Rule:** every item below ends **Ported** (with the proof named in its "Done when" column) or **N/A with a stated reason the maintainer accepted**. A batch that defers an item puts it back in this file, with the reason. Nothing is deleted from this file; a finished item keeps its row and gets a status and a commit.
+
+Statuses used here: `Open`, `In progress (<batch agent>)`, `Ported (<commit>)`, `N/A accepted (<reason>, <who>)`, `Deferred (<reason>)`, `Reopened (was N/A)`. A row is never silently removed.
+
+**Done-when codes** (every item carries one; the batch default is shown in the batch heading):
+
+- **T**: a headless `gpui_kit::test` in `src-tauri/crates/explorer-gpui/tests/ui_*.rs` (or a unit test over `domain/`/`model/`) that fails without the change. Name it in the commit and in the item's status.
+- **P**: a pixel check through the capture harness (`examples/capture_pointer`, `scripts/`, comparison PNGs under `screenshots/feat/gpui-migration/compare/`) against the WebView capture. A headless layout assertion alone does not satisfy P; "headless-verified; pixel check pending" is not done.
+- **R**: a run on the real thing that headless tests cannot see (a real compositor, a second window, the OS drag, a Windows or macOS host). Attach the evidence path.
+- Native-suite rows (`LN:`) also need the behaviour the `e2e-tauri/specs/` file asserts, judged against the real backend, not a mock.
+
+### Totals
+
+| Source | Open items | Detail |
+|---|---|---|
+| Parity ledger, Browser (`e2e/`) | 190 | 49 Gap, 141 Partial |
+| Parity ledger, Native (`e2e-tauri/specs/`) | 44 | 13 Gap, 31 Partial |
+| **Parity ledger total** | **234** | 62 Gap, 172 Partial; each appears exactly once in section 3 as `LB:`/`LN:` |
+| Polish spec residuals (`PS-`) | 30 | from items 1-50; plus the closed residuals in section 8 |
+| README "Not ported yet" residuals (`RM-`) | 34 | those with no ledger row of their own; ones that mirror a ledger row say so |
+| Reopened N/A rows (`RN-`) | 2 | `context-menu-island-position`, `tab-outline-matrix-islands` |
+| Pixel-check-pending Ported items (`PX-`) | 5 | Ported in the ledger or polish spec, but not pixel-verified |
+| Scar tissue: not yet HONOURED-TESTED or SHARED-BACKEND | 449 | 242 FEATURE-NOT-PORTED, 185 HONOURED-UNTESTED, 21 UNCLEAR, 1 VIOLATED |
+| **All items** | **754** | |
+
+Scar tissue counts come from `docs/gpui-lessons-index.tsv` (1,702 rows; RULE rows whose status is not HONOURED-TESTED). The ledger's own Counts table says 447 (196 untested, 227 not ported, 23 unclear, 1 violated); the TSV has one more lesson row and different tallies, so the TSV is treated as authoritative here and the scar ledger's counts need a refresh in the first batch that touches it. `N/A-WEBVIEW`, `N/A-INFRA`, `DUP` and `SHARED-BACKEND` scar rows are not open work. The scar ledger's "Must fix" table (one VIOLATED row left, A:203) is the same row counted here.
+
+Other counts: ledger rows Ported 103 (Browser 88, Native 15, not in this file) and N/A (WebView) 48 (section 6). `docs/handoffs/gpui-migration-2026-12-07.md` does not exist yet; the latest handoff is `docs/handoffs/gpui-migration-2026-12-05.md`, and the later batch reports are recorded in the ledger headers, the polish spec and the README, which this file covers.
+
+## 2. Batch order
+
+Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar` items; scar rows in a feature batch are mostly FEATURE-NOT-PORTED or UNCLEAR rows that the same work closes, so they cost little extra. The `T` batches at the end only add tests for behaviour that already exists (HONOURED-UNTESTED).
+
+| Order | Batch | Title | Ledger | Other | Scar | Total | Default proof |
+|---|---|---|---|---|---|---|---|
+| 1 | **L** | Layouts, island mode and appearance | 8 | 4 | 7 | 19 | T+P |
+| 2 | **W** | Multi-window and tab transfer | 10 | 2 | 13 | 25 | T+R |
+| 3 | **W2** | Window chrome, title bar and platform materials | 5 | 2 | 11 | 18 | T+R |
+| 4 | **IE** | Image editor, clipboard images and image jobs | 7 | 1 | 4 | 12 | T+P |
+| 5 | **PV** | PDF, video, audio and math viewers | 13 | 1 | 19 | 33 | T+P |
+| 6 | **GG** | Git graph: layout, commit panel and reference UX | 15 | 6 | 7 | 28 | T+P |
+| 7 | **GG2** | Git graph: network, avatars and PR features | 9 | 2 | 11 | 22 | T+P |
+| 8 | **SC** | Source control panel | 6 | 8 | 17 | 31 | T+P |
+| 9 | **SC2** | Git status badges, chips and repository icons | 4 | 0 | 2 | 6 | T+P |
+| 10 | **PR1** | Preview pane and dock | 12 | 0 | 3 | 15 | T+P |
+| 11 | **PR2** | Preview content and thumbnails | 13 | 4 | 4 | 21 | T+P |
+| 12 | **FP** | Folder Peek extras | 14 | 4 | 12 | 30 | T+P |
+| 13 | **ST** | Settings, keybindings, palette and Quick Open | 17 | 5 | 7 | 29 | T |
+| 14 | **DD** | Drag and drop, clipboard and conflicts | 7 | 0 | 21 | 28 | T+R |
+| 15 | **DV** | Details, List and Tiles view residuals | 20 | 2 | 7 | 29 | T+P |
+| 16 | **DV2** | Icons, sorting and Miller columns | 7 | 3 | 0 | 10 | T+P |
+| 17 | **NV** | Navigation, tabs, panes, address bar and zoom | 14 | 5 | 8 | 27 | T |
+| 18 | **NV2** | Sidebar, resize contracts and keyboard focus | 4 | 1 | 9 | 14 | T |
+| 19 | **FO** | File operations, jobs, trash and undo | 12 | 2 | 15 | 29 | T |
+| 20 | **FO2** | Recovery, listing and watcher lifetimes | 14 | 0 | 3 | 17 | T |
+| 21 | **TM** | Terminal | 2 | 4 | 19 | 25 | T+R |
+| 22 | **PL** | Plugins, AI and extensions | 5 | 0 | 13 | 18 | T |
+| 23 | **RD** | Reports, diagnostics, crash and updater | 10 | 5 | 15 | 30 | T |
+| 24 | **OS** | OS integration: volumes, Google Drive, Open with, macOS | 9 | 0 | 16 | 25 | T+R |
+| 25 | **WP** | Windows, WSL and path portability | 0 | 0 | 27 | 27 | T+R |
+| 26 | **PX** | Polish residuals and the pixel-check pass | 1 | 10 | 0 | 11 | P |
+| 27 | **T1** | Test hardening: file-list-views, dnd, marquee | 0 | 0 | 23 | 23 | T |
+| 28 | **T2** | Test hardening: file-ops, selection, miller-columns | 0 | 0 | 23 | 23 | T |
+| 29 | **T3** | Test hardening: watcher-refresh, file-ops, trash | 0 | 0 | 23 | 23 | T |
+| 30 | **T4** | Test hardening: keyboard-focus, folder-peek, breadcrumbs-address | 0 | 0 | 23 | 23 | T |
+| 31 | **T5** | Test hardening: sidebar-bookmarks, keyboard-focus, tabs-panes | 0 | 0 | 23 | 23 | T |
+| 32 | **T6** | Test hardening: plugins, preview, thumbnails | 0 | 0 | 23 | 23 | T |
+| 33 | **T7** | Test hardening: keybindings, scm, palette-commands | 0 | 0 | 23 | 23 | T |
+| 34 | **T8** | Test hardening: quick-open, startup-session, settings | 0 | 0 | 24 | 24 | T |
+| | | **Sum** | 238 | 71 | 455 | 764 | |
+
+Batch L is already in progress and is first. `W`/`W2` (windows), `IE`, `PV` follow because they are whole missing features. `PX` (polish residuals and the pixel pass) runs last before the test-hardening batches, but its pixel checks should be done by each batch for its own items as it lands.
+
+## 3. Batches
+
+Columns: **ID** (`LB:` browser ledger row, `LN:` native ledger row, `PS-` polish, `RM-` README, `RN-` reopened, `PX-` pixel pending), **Spec / ref**, **Status**, **Current note** (the ledger text, shortened; the ledger has the full note), **Done when**. For a Gap, done means the whole spec behaviour is Ported. For a Partial, done means every missing detail named in the note is Ported and the spec's remaining "unverified" checks have a test.
+
+### Batch L: Layouts, island mode and appearance
+
+Batch L, in progress: layout themes (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact, user layouts), island chrome, tab outlines per layout, theme controls, theme from image, translucency. Layouts are resolved from the WebView's own stylesheets (`domain::layout`, README § Layout themes); what is left is listed per row. Items: 8 ledger, 4 polish/README/other, 7 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:floating-islands` | `e2e/floating-islands.spec.ts` | Partial | Islands and the tab seam resolved from the stylesheet and drawn (T: `tests/ui_layouts.rs`, `domain::island_seam`; P: island scenes, `compare.py --geometry`). Left: tab slide frames, the narrow-window band before the first tab, overflow fades, the selected tab's right edge (2 device px short in `islands-tabs-3`), a split pane's own navigation bar (the shell draws one above both), a neighbour's shadow through a translucent island fill (GPUI shadows are not clipped outside their box), top corner radii reading 1.0 device px tighter, the body 3-4 levels darker outside some corners in light themes, the preview's and terminal's grips reaching the gutter. Geometry (hardened checker, every corner of every island): zoom100 and default-main pass every check, the rest fail only on those items (`screenshots/feat/gpui-migration/parity/islands-2026-12-07/`) | Ported; T+P |
+| `LB:interaction-theme-controls` | `e2e/interaction-theme-controls.spec.ts` | Gap | No custom theme controls | Ported; T+P |
+| `LB:island-panel-layout` | `e2e/island-panel-layout.spec.ts` | Partial | Terminal and split-pane islands (T). Left: a navigation bar per split pane (the shell has one above the panes), Miller island hoisting | Ported; T+P |
+| `LB:layout-themes` | `e2e/layout-themes.spec.ts` | Partial | Switch Layout..., user layouts with reload, fallback reasons, the islands and Compact toggles (T). Left: Compact's row and chrome heights; Soft Cards' and Hairline Ledger's component restyles (34px bar and tab shape, ledger monospace, row insets, sidebar markers); the fallback notice's Reset; pixel scenes for Soft Cards and Hairline Ledger | Ported; T+P |
+| `LB:theme-accessibility` | `e2e/theme-accessibility.spec.ts` | Partial | Every WebView theme is drawn from its own CSS; the WCAG gate (domain::theme text_meets_wcag_aa_on_every_surface) covers light and dark only | Gaps in note Ported; T+P |
+| `LB:theme-from-image` | `e2e/theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in the Tauri crate (src-tauri/src/palette.rs), not explorer-platform; needs that extraction first | Ported; T+P |
+| `LB:theme-from-image-selection` | `e2e/theme-from-image-selection.spec.ts` | Gap | No theme-from-image (see theme-from-image.spec.ts) | Ported; T+P |
+| `LB:translucency-opacity` | `e2e/translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting | Ported; T+P |
+| `RM-18` | Layouts (README not-ported) | Open | Miller island hoisting. | T+P |
+| `RM-36` | Context menu (ledger context-menu section) | Open | Not offered: Create Theme from Image. | T+P |
+| `RN-1` | `e2e/context-menu-island-position.spec.ts` (ledger N/A audit) | Partial | The menu is an overlay above every island, opened at the pointer (P: `islands-context-menu`); no headless assertion of its stacking over islands yet. | T+P |
+| `RN-2` | `e2e/tab-outline-matrix-islands.spec.ts` (ledger N/A audit) | Partial | The island seam raster at rest (T: `domain::island_seam`; P: `islands-tabs-3`, `islands-zoom100`). Left: hover and slide frames, 12-tab overflow. | T+P |
+
+Scar rows (7):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1552-horizon-git-folder-red` | UNCLEAR | themes-zoom | #1552 — Horizon repository folders read as errors |
+| `L:791-generated-theme-contrast` | FEATURE-NOT-PORTED | themes-zoom | 791 — Generated-theme text contrast |
+| `C:d52cb1cd5` | FEATURE-NOT-PORTED | themes-zoom | fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998) |
+| `C:39435d5dc` | FEATURE-NOT-PORTED | themes-zoom | fix: generated-theme-contrast — solve Theme from Image text tokens for WCAG AA (#791) (#1042) |
+| `C:7324c5b0e` | FEATURE-NOT-PORTED | themes-zoom | fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585) |
+| `C:ee9a12f75` | FEATURE-NOT-PORTED | themes-zoom | fix: theme-dedupe-dialog-crash-guard (#585) |
+| `C:cbd66be53` | FEATURE-NOT-PORTED | themes-zoom | fix: theme picker scroll follows keyboard selection |
+
+### Batch W: Multi-window and tab transfer
+
+Tab tear-off and transfer between windows (#2007), warm windows, reopen closed window, session windows, per-window lifetimes. Items: 10 ledger, 2 polish/README/other, 13 scar. Default proof: **T+R**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:new-window-address-bar-focus` | `e2e/new-window-address-bar-focus.spec.ts` | Partial | New Window opens with its address bar focused and the path selected, typing replaces it (ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected, typing_over_the_selection_navigates_only_the_new_window), a late first listing keeps the typing (a_late_first_listing_keeps_what_was_typed); the URL-parameter launch and … (full note in ledger) | Gaps in note Ported; T+R |
+| `LB:pane-session-lifecycle` | `e2e/pane-session-lifecycle.spec.ts` | Partial | Persisted store; per-tab restore of split panes unverified | Gaps in note Ported; T+R |
+| `LB:window-tab-close-lifetime` | `e2e/window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified | Gaps in note Ported; T+R |
+| `LN:clipboard-cross-window` | `e2e-tauri/specs/clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) | Gaps in note Ported; T+R |
+| `LN:file-history-lifetime` | `e2e-tauri/specs/file-history-lifetime.spec.ts` | Partial | Per-window histories (ui_history::each_window_undoes_only_its_own_operations), retired with the window; work started in a closed window still settles and refreshes the others (closing_the_window_mid_transfer_still_refreshes_and_ends_the_job, closing_the_window_right_after_a_delete_still_refreshes); a drag between windows is a … (full note in ledger) | Gaps in note Ported; T+R |
+| `LN:new-window-address-selection` | `e2e-tauri/specs/new-window-address-selection.spec.ts` | Partial | Ctrl+N and the palette's New Window select the inherited path in a focused field of a window at the opener's size offset 30 px (ui_windows tests, headless platform windows); warm windows and the held-listing gate are N/A; tab tear-off and closed-window restore are not ported | Gaps in note Ported; T+R |
+| `LN:warm-window-lifetime` | `e2e-tauri/specs/warm-window-lifetime.spec.ts` | Gap | No warm window pool | Ported; T+R |
+| `LN:warm-window` | `e2e-tauri/specs/warm-window.spec.ts` | Gap | No warm window pool | Ported; T+R |
+| `LN:window-transfer-lifetime` | `e2e-tauri/specs/window-transfer-lifetime.spec.ts` | Gap | No tab detach or window transfer | Ported; T+R |
+| `LN:window-transfer-rejection` | `e2e-tauri/specs/window-transfer-rejection.spec.ts` | Gap | No tab detach or window transfer | Ported; T+R |
+| `RM-29` | Windowing (README not-ported) | Open | Reopening a closed window. | T+R |
+| `RM-30` | Windowing (README not-ported) | Open | Restoring a session's windows. | T+R |
+
+Scar rows (13):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `A:122` | FEATURE-NOT-PORTED | multi-window | fix/undo-window-close: Cross-Window Tab Restore |
+| `A:164` | FEATURE-NOT-PORTED | multi-window | tauri-8gpm: New Window Inherits from Last Focused Window |
+| `A:182` | FEATURE-NOT-PORTED | multi-window | 2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool |
+| `C:f39b21d6f` | FEATURE-NOT-PORTED | multi-window | fix: focus address bar in new windows (#622) |
+| `C:b4eaa1212` | FEATURE-NOT-PORTED | multi-window | fix: spawn new window at parent size, offset 30px to bottom-right |
+| `C:0e3484c02` | FEATURE-NOT-PORTED | multi-window | fix: child windows skip saved-state restoration, use URL path |
+| `C:52d0022ae` | FEATURE-NOT-PORTED | multi-window | fix: new windows inherit path/viewMode from last focused window |
+| `C:7880e21fc` | FEATURE-NOT-PORTED | multi-window | fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0) |
+| `C:b6a94a912` | FEATURE-NOT-PORTED | multi-window | fix: cross-window file change notifications via BroadcastChannel |
+| `C:d9c8e661a` | FEATURE-NOT-PORTED | multi-window | fix: Ctrl+Shift+T opens new window when restoring from closed window |
+| `C:6c9d750f5` | FEATURE-NOT-PORTED | multi-window | fix: refresh source pane after cross-window drag-and-drop |
+| `C:0687569f4` | FEATURE-NOT-PORTED | multi-window | fix: make clipboard app-global via Tauri inter-window events |
+| `R:state-12` | FEATURE-NOT-PORTED | multi-window | Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c |
+
+### Batch W2: Window chrome, title bar and platform materials
+
+Integrated title bar, macOS controls and vibrancy, window material, Windows caption path, startup. Items: 5 ledger, 2 polish/README/other, 11 scar. Default proof: **T+R**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:integrated-titlebar` | `e2e/integrated-titlebar.spec.ts` | Gap | No integrated title bar | Ported; T+R |
+| `LB:macos-vibrancy` | `e2e/macos-vibrancy.spec.ts` | Gap | No macOS vibrancy | Ported; T+R |
+| `LB:macos-window-controls` | `e2e/macos-window-controls.spec.ts` | Gap | No custom window controls | Ported; T+R |
+| `LB:window-material` | `e2e/window-material.spec.ts` | Partial | `explorer_platform::translucency`'s material maps onto `WindowBackgroundAppearance` (vibrancy/acrylic → Blurred, Mica → MicaBackdrop, off or none → Opaque) at window creation and on change (unit-tested; no window opened). Surfaces are painted opaque, so the material is not visible until they adopt the 0.82 coverage | Gaps in note Ported; T+R |
+| `LN:window-chrome` | `e2e-tauri/specs/window-chrome.spec.ts` | Partial | Native window; maximize/restore not tested | Gaps in note Ported; T+R |
+| `PS-1a` | Window chrome (spec s1, s2) (polish #1) | Open | Windows caption buttons act through the native caption hit test only; unverified until a Windows run. | T+R |
+| `PS-1b` | Tab strip, title bar (polish #35 notes) | Open | Tab strip start offset (`tabStripStart`, ~5px) and the title bar shade (#1b2023 vs #1b1f23) are not matched. | T+R |
+
+Scar rows (11):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1006-tab-address-focus` | FEATURE-NOT-PORTED | startup-session | #1006 — Launch address-bar focus replayed on tab activation |
+| `L:1691-appimage-launch-cwd` | FEATURE-NOT-PORTED | startup-session | #1691 — AppImage launches opened their own mount |
+| `L:1757-unified-translucency` | FEATURE-NOT-PORTED | window-chrome | #1757: one Translucency setting across platforms |
+| `L:1903-windows-backdrop-inactive` | FEATURE-NOT-PORTED | window-chrome | #1903: Windows Acrylic/Mica went solid when the window lost focus |
+| `C:b0664a76d` | FEATURE-NOT-PORTED | window-chrome | fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922) |
+| `C:2af32d350` | FEATURE-NOT-PORTED | startup-session | fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721) |
+| `C:3122da509` | FEATURE-NOT-PORTED | startup-session | fix: stop replaying address-bar focus on tab activation (#1006) (#1009) |
+| `C:a04284eb3` | FEATURE-NOT-PORTED | startup-session | fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167) |
+| `C:5ca49d760` | FEATURE-NOT-PORTED | window-chrome | fix: keep tab bar visible with one tab when window controls are on (#34) |
+| `C:671c1abdc` | UNCLEAR | window-chrome | fix: context menu and submenus always appear fully within the window |
+| `C:0b18a53d8` | FEATURE-NOT-PORTED | startup-session | fix: eliminate navigation race when launched from CLI with stale saved state |
+
+### Batch IE: Image editor, clipboard images and image jobs
+
+Crop and edit, image paste with progress, the Nano Banana and Upscale providers, thumbnail refresh after an edit. Batch IE ran 2026-12-07 (`9e1100211`): 4 items ported, 4 back with their remaining proof (P for transient or provider-bound surfaces, R for the real clipboard), 5 scar rows tested, `C:151002923` moved to SHARED-BACKEND. Items: 7 ledger, 1 polish/README/other, 4 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:clipboard-image-progress` | `e2e/clipboard-image-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Paste and Paste Image (Ctrl+Shift+V) show the WebView's pending card ("Pasting clipboard image into …", the full path, the striped indeterminate bar) from before the clipboard probe until the write settles, then refresh the captured destination and toast; probe and read failures are reported apart from an empty clipboard (T: `ui_clipboard::a_clipboard_image_paste_shows_progress_until_it_is_saved`, `the_image_paste_card_fits_a_narrow_window`, `paste_image_reports_what_went_wrong`, `a_failed_image_probe_is_reported_and_ends_the_progress`). Left: P. The card shows only while a paste is in flight, and the harness cannot hold a real clipboard read (it needs a slow clipboard source in the cage, or a hold hook in the shell) | Ported; T+P |
+| `LB:image-crop` | `e2e/image-crop.spec.ts` | Ported (`9e1100211`) | Crop Image… for one croppable image: edge, corner and selection drags, keyboard steps, pixel fields (commit on blur or Enter, Up/Down and spin buttons), zoom, Fit and pan, Reset, Save copy and confirmed Replace through the platform encoder (T: `tests/ui_image_crop.rs`; P: parity scenes `crop-editor` 0.928 and `crop-editor-narrow` 0.867, from a local run of those two scenes; the committed full-run summary predates them) | Ported; T+P |
+| `LB:image-editor` | `e2e/image-editor.spec.ts` | Ported (`9e1100211`) | The core editor without packages: no AI edit button or tool group, Right edge ArrowLeft, Save copy writes 511×384 (T: `ui_image_crop::dragged_edges_save_exactly_the_selected_pixels`, `the_keyboard_reaches_every_control_and_stays_inside`; P: `crop-editor`). Cases 2 and 3 mount a package's Svelte editor tool: N/A (WebView) under ADR 0033 | Ported; T+P |
+| `LB:image-generation-progress` | `e2e/image-generation-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Batch IE asserts the estimate text, the panel at the bottom right, the Ctrl+J listing and the bar-less Complete row (`ui_image_jobs::generate_starts_the_job_with_the_stored_key_and_shows_its_progress`). Left: P, since a job needs a provider and the harness runs without network or keys. The progress panel ("Image generation", "Background Operations" beside file jobs) shows each image job with "Nm Ns elapsed", a bar and "Estimate · ~Ns remaining" / "longer than usual" capped at 95% (keyed cohort median, then the kind's, then 2 min), freezes the elapsed time at Complete and drops the bar; Ctrl+J lists the same … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:thumbnail-crop-refresh` | `e2e/thumbnail-crop-refresh.spec.ts` | Ported (`9e1100211`) | Confirmed Replace rewrites the image, and the Tiles thumbnail and the preview redraw from the new pixels without a watcher event (T: `ui_image_crop::replacing_asks_first_and_refreshes_what_shows_the_image`, which samples the drawn images). P: `crop-editor`; the tile and preview draw through the renderers the `images-tiles` and `preview-image` scenes check | Gaps in note Ported; T+P |
+| `LN:clipboard-image-progress` | `e2e-tauri/specs/clipboard-image-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Paste and Paste Image save the clipboard image through the platform's `clipboard_paste_image` behind the pending card (T as `LB:clipboard-image-progress`, over the in-process clipboard double). Left: R, a real OS clipboard holding an image on a private display (the platform's fake backend serves no image reads), and P | Ported; T+P |
+| `LN:image-crop` | `e2e-tauri/specs/image-crop.spec.ts` | Ported (`9e1100211`) | The real platform encoder and save behind the editor: every raster format to its exact pixels, ICNS/SVG/AVIF kept, EXIF-oriented originals cropped upright, verified Replace, a changed source and a bad copy name refused (T: `tests/platform_image_crop.rs`, 9 tests on the native spec's fixtures; `tests/ui_image_crop.rs`). P: `crop-editor` | Ported; T+P |
+| `PS-14a` | Toasts (spec s11) (polish #14) | Partial (batch IE, `9e1100211`) | The image-paste card is drawn (T: see `LB:clipboard-image-progress`). Left: P, as there. | T+P |
+
+Scar rows (4):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:681-format-preserving-crop` | HONOURED-TESTED (batch IE) | image-editor | #681: format-preserving crop codecs |
+| `L:982-crop-editor-ux` | HONOURED-TESTED (batch IE) | image-editor | #982: crop editor controls and opening responsiveness |
+| `C:151002923` | SHARED-BACKEND (batch IE) | image-editor | fix: discover Codex for desktop-launched image editing (#990) |
+| `C:7d13f05d4` | HONOURED-TESTED (batch IE) | image-editor | fix: polish crop editor and reduce opening delay (#982) (#984) |
+
+### Batch PV: PDF, video, audio and math viewers
+
+Preview viewers the shell lacks. PDF and video are claimed out of scope by the ledger; that claim needs maintainer acceptance (see section 6). Items: 13 ledger, 1 polish/README/other, 19 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:html-preview` | `e2e/html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width | Gaps in note Ported; T+P |
+| `LB:markdown-math` | `e2e/markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView | Ported; T+P |
+| `LB:pdf-fullscreen-arrows` | `e2e/pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
+| `LB:pdf-preview` | `e2e/pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
+| `LB:pdf-preview-narrow-controls` | `e2e/pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
+| `LB:video-click-fullscreen` | `e2e/video-click-fullscreen.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LB:video-indicators` | `e2e/video-indicators.spec.ts` | Gap | No video markers | Ported; T+P |
+| `LB:video-preview` | `e2e/video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LB:video-preview-resolution` | `e2e/video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LN:pdf-preview` | `e2e-tauri/specs/pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
+| `LN:video-companion-audio` | `e2e-tauri/specs/video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LN:video-preview-lifecycle` | `e2e-tauri/specs/video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LN:video-preview` | `e2e-tauri/specs/video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `RM-14` | Thumbnails (README not-ported) | Open | Video frames as thumbnails. | T+P |
+
+Scar rows (19):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1010-fullscreen-pdf-arrows` | FEATURE-NOT-PORTED | preview | #1010: fullscreen PDF arrows select rendered pages |
+| `L:1058-video-click-fullscreen` | FEATURE-NOT-PORTED | preview | Video preview click toggles fullscreen |
+| `L:1418-markdown-preview-navigation-lag` | UNCLEAR | preview | #1418: arrowing through Markdown with the preview open lagged, worst with math |
+| `L:1926-fullscreen-video-click` | FEATURE-NOT-PORTED | preview | Fullscreen video click paused nothing and exited fullscreen |
+| `L:2010-fullscreen-video-double-click` | FEATURE-NOT-PORTED | preview | #2010 — Double-clicking a fullscreen video leaves fullscreen |
+| `L:607-video-preview-frame` | FEATURE-NOT-PORTED | preview | Video preview frame (#607) |
+| `L:664-video-preview-resolution` | FEATURE-NOT-PORTED | preview | 664 — Video preview resolution |
+| `L:728-pdf-centered-zoom` | FEATURE-NOT-PORTED | preview | #728: PDF zoom coordinates belong to the measured viewport |
+| `L:729-pdf-pan-and-link-ownership` | FEATURE-NOT-PORTED | preview | #729: PDF pointer capture must preserve link intent |
+| `L:823-video-frame-indicator` | FEATURE-NOT-PORTED | thumbnails | #823: video frames need an explicit type indicator |
+| `L:970-bounded-native-video-preview` | FEATURE-NOT-PORTED | preview | #970 — native video playback without whole-file buffering |
+| `L:972-minimum-video-dock-containment` | FEATURE-NOT-PORTED | preview | Minimum video docks must retain reachable controls |
+| `C:547c951a4` | FEATURE-NOT-PORTED | preview | fix: double-clicking a fullscreen video leaves fullscreen (#2010) (#2013) |
+| `C:f8f41aa1b` | FEATURE-NOT-PORTED | preview | fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929) |
+| `C:af8594065` | FEATURE-NOT-PORTED | preview | fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730) |
+| `C:9c699ba77` | FEATURE-NOT-PORTED | preview | fix: request preview-sized video frames (#665) |
+| `C:a284dfade` | FEATURE-NOT-PORTED | thumbnails | fix(windows): ffmpeg discovery (winget glob + FFmpeg-path setting) + folder thumbnail tab visible |
+| `R:comp-30` | FEATURE-NOT-PORTED | preview | Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s page selection before zoomed pan or sibling na |
+| `R:state-15` | FEATURE-NOT-PORTED | preview | Previews: Video frames in `PreviewPane.svelte` come from `getVideoThumbnailData`, not the tile component. Keep |
+
+### Batch GG: Git graph: layout, commit panel and reference UX
+
+Header zoom and columns, gutter resize, merge-base, long names, reference actions, branch-status badges. Items: 15 ledger, 6 polish/README/other, 7 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:git-graph` | `e2e/git-graph.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs`: `inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`, `filter_popover_branch_search_authors_and_persistence`, `lineage_tracing_lights_first_parent_chain_on_hover_and_select_and_toggles`, `f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_worktree`, `snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5`, `gutter_and_column_resize_drag_keyboard_zoom_and_retire`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox (scenes `git-graph`, `git-graph-uncommitted`, `git-graph-detail`, `git-graph-narrow` added in `scripts/parity/scenes.py`). PR badges/CI logs belong to Batch GG2 | Gaps in note Ported; T+P |
+| `LB:git-graph-base-update-merges` | `e2e/git-graph-base-update-merges.spec.ts` | Partial | Logic + toggle ported (`domain::git_graph::base_update_merge_oids`, `tests/ui_git_graph.rs::base_update_merge_muting_is_independent_and_persists`); inert in production until Batch GG2 supplies open PRs (`R:gg-04` stays `FEATURE-NOT-PORTED`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `LB:git-graph-branch-line-jump` | `e2e/git-graph-branch-line-jump.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs`: `ctrl_up_and_down_follow_the_selected_line`, `branch_line_jump_skips_stashes_noops_at_ends_and_keeps_file_selection`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-branch-status` | `e2e/git-graph-branch-status.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs::branch_status_badges_are_trunk_aware_and_independent_of_merge_muting`, `domain::git_graph::branch_status_badge`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `LB:git-graph-cache-remount` | `e2e/git-graph-cache-remount.spec.ts` | Partial | Ported (`model::git_graph::GraphSnapshotCache` stale-while-revalidate + SCM/F5/watcher eviction, `tests/ui_git_graph.rs::snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5`, `reopening_a_hidden_graph_includes_external_and_scm_commits`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-changed-files-font` | `e2e/git-graph-changed-files-font.spec.ts` | Partial | Ported (`ui/git_graph/detail.rs`: regular app font on changed-files list, monospace on `graph-file-diff-lines`; `tests/ui_git_graph.rs::inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-changed-files-overflow` | `e2e/git-graph-changed-files-overflow.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs::changed_files_overflow_stays_bounded_and_scrolls_to_last_file`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-commit-panel` | `e2e/git-graph-commit-panel.spec.ts` | Partial | Ported (`ui/git_graph/detail.rs` inline commit box + groups, `tests/ui_git_graph.rs::inline_commit_panel_stages_and_commits_from_uncommitted_row`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-header-layout` | `e2e/git-graph-header-layout.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs`: `header_columns_align_across_zooms_parent_toggle_and_horizontal_scroll`, `chip_scoped_and_scroll_anchored_reference_menus`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `LB:git-graph-long-file-names` | `e2e/git-graph-long-file-names.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs`: `a_long_changed_file_path_truncates_on_one_line_keeping_its_name`, `long_file_names_stay_single_line_at_wide_and_narrow_windows`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Gaps in note Ported; T+P |
+| `LB:git-graph-merge-base` | `e2e/git-graph-merge-base.spec.ts` | Partial | Ported (`model::git_graph::MergeBaseStep`, `tests/ui_git_graph.rs::merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_race`, `merge_base_jump_pages_through_700_commits_to_reveal_fork_point`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `LB:git-graph-reference-scroll` | `e2e/git-graph-reference-scroll.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs::chip_scoped_and_scroll_anchored_reference_menus`, `keyboard_scrolling_dismisses_scroll_anchored_reference_menu`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `LB:git-graph-undo` | `e2e/git-graph-undo.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs`: `undo_covers_branch_rename_stays_repo_scoped_and_keeps_file_undo_outside_graph`, `merge_then_undo_restores_the_branch`, `deleting_an_unmerged_branch_needs_force_and_can_be_undone`, `deleting_a_tag_can_be_undone`, `undo_is_refused_when_the_branch_moved_since`, `hiding_the_graph_mid_operation_keeps_its_undo`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox (pull undo belongs to Batch GG2) | Gaps in note Ported; T+P |
+| `LB:git-open-issues` | `e2e/git-open-issues.spec.ts` | Deferred | Deferred (needs shared change: extract `git_issues_url_for_root`, `selected_remote`, and `parse_github_remote` from `src-tauri/src/github.rs` into `explorer-platform`) | Ported; T+P |
+| `LB:graph-gutter-resize` | `e2e/graph-gutter-resize.spec.ts` | Partial | Ported (`tests/ui_git_graph.rs::gutter_and_column_resize_drag_keyboard_zoom_and_retire`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | Ported; T+P |
+| `PS-43b` | Git graph: merged badge (polish #43) | Partial | Ported (`tests/ui_git_graph.rs::branch_status_badges_are_trunk_aware_and_independent_of_merge_muting`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+| `PS-43c` | Git graph: per-ref actions (polish #43) | Partial | Ported (`tests/ui_git_graph.rs::chip_scoped_and_scroll_anchored_reference_menus`, `keyboard_scrolling_dismisses_scroll_anchored_reference_menu`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+| `PS-43d` | Git graph: dates (polish #43) | Partial | Ported (`domain::git_graph::format_graph_date_locale` + `model::git_graph::system_date_locale` for 18 non-English locales & macOS/Windows region fallback, unit-tested in `domain::git_graph::tests::dates_localise_month_names_outside_english`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+| `RM-5` | Git graph (README not-ported) | Partial | Ported (`f5SyncsLocalBranches` setting + `CommandId::ToggleF5SyncsLocalBranches` + `tests/ui_git_graph.rs::f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_worktree`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+| `RM-6` | Git graph (README not-ported) | Partial | Ported (`domain::git_graph::trace_branch_lineage`, cached in `model::git_graph::GraphState::sync_trace`, `tests/ui_git_graph.rs::lineage_tracing_lights_first_parent_chain_on_hover_and_select_and_toggles`, `lineage_trace_is_computed_once_per_selection_change_across_many_rows`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+| `RM-7` | Git graph (README not-ported) | Partial | Ported (`tests/ui_git_graph.rs::filter_popover_branch_search_authors_and_persistence`); pixel check pending: `scripts/parity/run.sh --no-build --dry-run` aborted exit 3 (`SAFETY ABORT: hyprctl clients failed`) in sandbox | T+P |
+
+Scar rows (7):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1081-trunk-aware-branch-status` | HONOURED-TESTED | git-graph | #1081 — trunk-aware branch status (`tests/ui_git_graph.rs::branch_status_badges_are_trunk_aware_and_independent_of_merge_muting`) |
+| `L:1281-merge-base-jump-filter-reload-race` | HONOURED-TESTED | git-graph | 1281: a debounced path-filter reload retired the merge-base jump (`tests/ui_git_graph.rs::merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_race`) |
+| `L:1590-sync-branches-linked-worktree` | HONOURED-TESTED | git-graph | Branch sync must not move a branch any worktree is using (#1590; `model::git_graph_ops::tests::sync_local_branches_fast_forwards_reports_diverged_and_protects_linked_worktree`, `tests/ui_git_graph.rs::f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_worktree`) |
+| `C:afe5cc888` | HONOURED-TESTED | git-graph | fix: cancel pending path-filter reload when merge-base jump starts (#1281/#1286; `tests/ui_git_graph.rs::merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_race`) |
+| `C:87aa3b6f4` | HONOURED-TESTED | git-graph | fix: stretched merge edges cross out of the child dot immediately (#390; `domain::git_graph::tests::stretched_merge_edges_cross_out_of_child_dot_immediately`, `tests/ui_git_graph.rs::inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`) |
+| `C:ae0bf3c5b` | HONOURED-TESTED | git-graph | fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221; `tests/ui_git_graph.rs::inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`, `long_file_names_stay_single_line_at_wide_and_narrow_windows`) |
+| `R:gg-02` | HONOURED-TESTED | git-graph | History and lineage: fork-point lookup uses exact `refs/heads/` or `refs/remotes/` identities (`domain::git_graph::branch_ref`, `domain::git_graph::tests::author_filter_and_exact_branch_refs`, `tests/ui_git_graph.rs::merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_race`, `merge_base_jump_pages_through_700_commits_to_reveal_fork_point`) |
+
+### Batch GG2: Git graph: network, avatars and PR features
+
+Avatars, PR actions and conversation, pull/push with Cancel, graph cache. The ledger calls the PR and avatar features out of scope; that needs maintainer acceptance (section 6). Items: 9 ledger, 2 polish/README/other, 11 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:git-graph-author-avatars` | `e2e/git-graph-author-avatars.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-graph-avatar-narrow-layout` | `e2e/git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-graph-pr-actions` | `e2e/git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-graph-pr-conversation` | `e2e/git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-graph-pr-mutation-repair` | `e2e/git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-network-cancellation` | `e2e/git-network-cancellation.spec.ts` | Gap | No pull/push and no Cancel UI for graph network operations (fetch is uncancellable from the UI) | Ported; T+P |
+| `LN:git-author-avatar` | `e2e-tauri/specs/git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) | Ported; T+P |
+| `LN:git-cache-lifetime` | `e2e-tauri/specs/git-cache-lifetime.spec.ts` | Partial | Stale-while-revalidate `GraphSnapshotCache` hydrates frame 0 synchronously and refreshes in background, with eviction on watcher, F5, SCM commit/stage, and graph mutations (`tests/ui_git_graph.rs::reopening_a_hidden_graph_includes_external_and_scm_commits`, `snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5`); hidden-watch lease and pixel check pending | Ported; T+P |
+| `LN:git-graph-pull` | `e2e-tauri/specs/git-graph-pull.spec.ts` | Gap | Git graph: no pull (out of scope) | Ported; T+P |
+| `PS-43a` | Git graph: avatars (polish #43) | Open | Avatars (network); same feature as git-graph-author-avatars. | T+P |
+| `RM-8` | Git graph (README not-ported) | Open | Pull/push and remote branch delete with their Cancel UI (overlaps git-network-cancellation, git-graph-pull). | T+P |
+
+Scar rows (11):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1082-pr-action-verification` | FEATURE-NOT-PORTED | git-graph | #1082: PR mutation verification and suite contention |
+| `L:505-git-graph-tab-cache-capacity` | FEATURE-NOT-PORTED | git-graph | Git graph tab cache capacity |
+| `L:514-git-avatar-image-validation` | FEATURE-NOT-PORTED | git-graph | #514: Avatar cache validation must decode pixel data |
+| `A:203` | VIOLATED | git-graph | fix/git-graph-perf (#431): Author scan, coupled status scans, commit-file cache, cursor paging |
+| `C:f6691c7bf` | FEATURE-NOT-PORTED | git-graph | fix(git-graph): cancel hung network operations (#643) |
+| `C:3f6b61ed4` | FEATURE-NOT-PORTED | git-graph | fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468) |
+| `R:gg-04` | FEATURE-NOT-PORTED | git-graph | History and lineage: - Base-update merge muting follows an open PR's first-parent chain and checks each non-fi |
+| `R:gg-08` | FEATURE-NOT-PORTED | git-graph | Mutations, undo and network operations: - Git-graph fetch, pull, and remote-branch push share one client-ID ne |
+| `R:gg-09` | FEATURE-NOT-PORTED | git-graph | GitHub PR mutations (ADR 0005, ADR 0006): Git Graph PR mutations use `git_pr_action` through `gh` with an expl |
+| `R:gg-10` | FEATURE-NOT-PORTED | git-graph | GitHub PR mutations (ADR 0005, ADR 0006): GitHub PR mutations (#1082): keep `--repo github.com/owner/name` exp |
+| `R:gg-12` | FEATURE-NOT-PORTED | git-graph | Author avatars (ADR 0027): Git Graph author avatars keep display preference separate from third-party consent: |
+
+### Batch SC: Source control panel
+
+SCM panel residuals: discard, hunk staging, init, ignore actions, abort/continue, row selection, filter, diff view. Items: 6 ledger, 8 polish/README/other, 17 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:audit-frontend-batch` | `e2e/audit-frontend-batch.spec.ts` | Partial | Context-menu hints come from the live keymap, which rebinding regenerates (unverified by a test); the failed-unstage toast and SCM hover checks are absent | Gaps in note Ported; T+P |
+| `LB:scm-diff-view` | `e2e/scm-diff-view.spec.ts` | Partial | A clicked row shows its staged/unstaged diff in the preview (name, badge, coloured lines, repo-relative path), switching rows updates it and an explorer selection closes it (ui_scm::a_clicked_row_shows_its_diff_until_the_explorer_selects); status reloads re-check it so outside edits show … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:scm-filter` | `e2e/scm-filter.spec.ts` | Partial | Fuzzy filter with no-match versus clean under a stale query, Escape clears, Commit unaffected (ui_scm::the_filter_narrows_fuzzily_and_escape_restores_the_list, a_stale_filter_over_a_clean_folder_reads_as_clean, filtering_never_changes_what_a_commit_takes); no tree view | Gaps in note Ported; T+P |
+| `LB:scm-merge-conflict` | `e2e/scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue | Gaps in note Ported; T+P |
+| `LB:scm-operations` | `e2e/scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging | Gaps in note Ported; T+P |
+| `LB:scm-panel` | `e2e/scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); the Tree/List toggle groups rows under collapsible folders, row buttons show on hover, status letters take the WebView's mixed colours (`the_scm_panel_draws_and_groups_like_the_webview`); no row selection or arrow keys (so no buttons on … (full note in ledger) | Gaps in note Ported; T+P |
+| `PS-42a` | SCM panel (polish #42) | Open | The message box has no resize grip. | T+P |
+| `PS-42b` | SCM palette (polish #42) | Open | No palette Toggle SCM Tree View command. | T+P |
+| `PS-42c` | SCM rows (polish #42) | Open | Buttons on a selected or focused row; the panel has no row selection (README: row keyboard selection). | T+P |
+| `RM-9` | SCM (README not-ported) | Open | Discard and remove UI (safety logic exists in `explorer_platform::git_discard`). | T+P |
+| `RM-10` | SCM (README not-ported) | Open | Hunk staging and the diff view's actions. | T+P |
+| `RM-11` | SCM / graph (README not-ported) | Open | Commit diffs from the graph. | T+P |
+| `RM-12` | SCM (README not-ported) | Open | Initialize Repository. | T+P |
+| `RM-13` | SCM (README not-ported) | Open | Archive, Trash and ignore actions. | T+P |
+
+Scar rows (17):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1591-gitignore-entry-escaping` | FEATURE-NOT-PORTED | scm | .gitignore entries must be escaped and anchored (#1591) |
+| `L:1604-discard-typechange-symlink` | FEATURE-NOT-PORTED | scm | Discarding a file replaced by a symlink wrote through the link (#1604) |
+| `L:1605-discard-worktree-rename` | FEATURE-NOT-PORTED | scm | A worktree rename row had no correct discard (#1605) |
+| `L:1606-discard-deleted-file-directory` | FEATURE-NOT-PORTED | scm | Discarding a deleted file must not delete a directory now in its place (#1606) |
+| `L:1615-discard-nested-repository` | FEATURE-NOT-PORTED | scm | Remove must never delete another repository or ignored files (#1615) |
+| `L:1616-discard-filter-drivers` | FEATURE-NOT-PORTED | scm | Discard wrote the raw blob instead of running smudge filters (#1616) |
+| `A:006` | FEATURE-NOT-PORTED | scm | 2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces |
+| `A:022` | FEATURE-NOT-PORTED | scm | fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh |
+| `A:037` | FEATURE-NOT-PORTED | scm | feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust |
+| `A:041` | FEATURE-NOT-PORTED | scm | feat/scm-confirmation-for-remove-restore: Same backend, different copy |
+| `A:184` | FEATURE-NOT-PORTED | scm | fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces |
+| `A:220` | FEATURE-NOT-PORTED | scm | feat/517 SCM sidebar fuzzy filter: a filter that hides rows must also disarm the things that hide rows |
+| `C:be29c3284` | FEATURE-NOT-PORTED | scm | fix: run smudge filter drivers when discarding (#1616) (#1632) |
+| `C:b6064b392` | FEATURE-NOT-PORTED | scm | fix: sidebar SCM diffs reach the preview pane (#386) |
+| `C:472672bbe` | FEATURE-NOT-PORTED | scm | fix: git panel stability pass + comprehensive E2E coverage (#156) |
+| `C:4f366b2ad` | FEATURE-NOT-PORTED | scm | fix: prevent diff view blinking on refresh (#98) |
+| `R:comp-24` | FEATURE-NOT-PORTED | scm | SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor |
+
+### Batch SC2: Git status badges, chips and repository icons
+
+Repo badges and per-theme icon variants, status chips, activity bar. Items: 4 ledger, 0 polish/README/other, 2 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:activity-bar` | `e2e/activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it | Gaps in note Ported; T+P |
+| `LB:git-repo-icon-theme` | `e2e/git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked | Gaps in note Ported; T+P |
+| `LB:git-repository-badge` | `e2e/git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge | Gaps in note Ported; T+P |
+| `LB:git-status-chips` | `e2e/git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend | Gaps in note Ported; T+P |
+
+Scar rows (2):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `R:comp-10` | FEATURE-NOT-PORTED | git-status | File-list views and panes: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep |
+| `R:comp-11` | FEATURE-NOT-PORTED | git-status | File-list views and panes: - Repository-folder Git badges are rendered directly by `FileIcon.svelte` in every  |
+
+### Batch PR1: Preview pane and dock
+
+Preview docking, resize contract, available height, info rows, fullscreen docks, selection stability. Items: 12 ledger, 0 polish/README/other, 3 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:preview-available-height` | `e2e/preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height | Gaps in note Ported; T+P |
+| `LB:preview-command` | `e2e/preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported | Gaps in note Ported; T+P |
+| `LB:preview-containment` | `e2e/preview-containment.spec.ts` | Partial | Image fit, bounded text and the frontmatter panel (markdown_frontmatter_shows_as_a_properties_panel); narrow-dock frontmatter stacking, zoom levels and SCM diffs unverified | Gaps in note Ported; T+P |
+| `LB:preview-fullscreen-docks` | `e2e/preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested | Gaps in note Ported; T+P |
+| `LB:preview-image-revisit` | `e2e/preview-image-revisit.spec.ts` | Partial | A changed file reloads (an_edited_file_reloads_after_the_folder_refreshes); no revisit cache, so a revisit re-reads | Gaps in note Ported; T+P |
+| `LB:preview-image-stable-info` | `e2e/preview-image-stable-info.spec.ts` | Partial | Info sits beside the header in vertical docks; identical image rect and scrollable long info unverified | Gaps in note Ported; T+P |
+| `LB:preview-info-vertical-dock` | `e2e/preview-info-vertical-dock.spec.ts` | Partial | Info is one row beside the header in Top/Bottom docks; plugin target and too-small-dock cases unported | Gaps in note Ported; T+P |
+| `LB:preview-pane-position` | `e2e/preview-pane-position.spec.ts` | Partial | dock_commands_move_the_pane_and_show_it (cycle and direct docks), bottom height drag persists; auto re-dock on window resize untested | Gaps in note Ported; T+P |
+| `LB:preview-resize-contract` | `e2e/preview-resize-contract.spec.ts` | Partial | Drag commits once on release; keyboard resize, blur/scroll retirement and dock-switch drafts unported | Gaps in note Ported; T+P |
+| `LB:preview-selection-stability` | `e2e/preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner | Gaps in note Ported; T+P |
+| `LB:tiles-preview-layout` | `e2e/tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified | Gaps in note Ported; T+P |
+| `LN:preview-resize` | `e2e-tauri/specs/preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported | Gaps in note Ported; T+P |
+
+Scar rows (3):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1361-html-zoom-reflow` | FEATURE-NOT-PORTED | preview | #1361 — HTML preview zoom reflowed instead of magnifying |
+| `A:185` | UNCLEAR | preview | 2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208) |
+| `C:f2f5b3a0c` | FEATURE-NOT-PORTED | preview | fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363) |
+
+### Batch PR2: Preview content and thumbnails
+
+Image, text, code, Markdown, CSV, folder previews; thumbnail cache and loads; folder thumbnails. Items: 13 ledger, 4 polish/README/other, 4 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:code-preview-font` | `e2e/code-preview-font.spec.ts` | Partial | Code previews and Markdown fences are syntax-highlighted (syntect grammars in the hljs GitHub palettes; `PreviewContent::Code` for highlight.js's registered languages under 50,000 characters) and wrap like `.preview-text` (`code_and_text_wrap_inside_the_preview_and_code_is_highlighted`); grammars syntect lacks (Kotlin, Swift, … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:csv-preview` | `e2e/csv-preview.spec.ts` | Partial | csv_shows_a_table_and_malformed_csv_stays_text; drawn as the WebView's table (no stripes, 28px rows, solid sticky header, shared column template: `csv_rows_are_plain_28px_lines_under_a_solid_header`); 200-row bound; wide-column horizontal reach unverified | Gaps in note Ported; T+P |
+| `LB:folder-preview-virtualization` | `e2e/folder-preview-virtualization.spec.ts` | Partial | Folder and ZIP children use uniform_list (windowed); no 5000-entry test | Gaps in note Ported; T+P |
+| `LB:folder-thumbnails` | `e2e/folder-thumbnails.spec.ts` | Partial | At Large/Extra Large a folder with images shows up to three photos from the platform's folder preview; an imageless folder keeps a plain icon of the same glyph size; Small/Medium never preview (ui_thumbnail_size folder tests); a watched folder refreshes its preview when a photo is rewritten or a first image added … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:image-preview-fullscreen` | `e2e/image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified | Gaps in note Ported; T+P |
+| `LB:image-resolution` | `e2e/image-resolution.spec.ts` | Partial | Resolution reads "W × H px" from `explorer_platform::files::image_resolution`, keyed by path and content version (`resolution_shows_the_image_header_size`, headless-verified; pixel check pending); the column menu toggle persists (length_resolution_and_date_opened_follow_their_toggles); no sort by resolution | Gaps in note Ported; T+P |
+| `LB:markdown-preview-colours` | `e2e/markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link colours stay TextView's; tables (left-aligned, as `th, td { text-align: left }` makes them), blockquotes … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:markdown-preview-navigation` | `e2e/markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified | Gaps in note Ported; T+P |
+| `LB:new-features-3` | `e2e/new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; Markdown fences are highlighted, plain code previews are not | Gaps in note Ported; T+P |
+| `LB:preview-content-regressions` | `e2e/preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified | Gaps in note Ported; T+P |
+| `LB:text-preview-fullscreen` | `e2e/text-preview-fullscreen.spec.ts` | Partial | double_clicking_text_goes_fullscreen_and_the_close_button_exits; Up/Down scroll in fullscreen; no wheel zoom | Gaps in note Ported; T+P |
+| `LB:thumbnail-cache` | `e2e/thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test | Gaps in note Ported; T+P |
+| `LB:thumbnail-loads` | `e2e/thumbnail-loads.spec.ts` | Partial | A queued key is requested once, waiters leave with keys that fail or drop out of the queue, and on-screen bitmaps are never evicted past capacity (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised | Gaps in note Ported; T+P |
+| `PS-11` | Preview header and markdown (spec s8) (polish #11) | Open | Item still reads PARTIAL; heading and code-block work is headless-verified, pixel check pending. Confirm what is left, close or list it. | T+P |
+| `PS-38` | Markdown tables and task lists (polish #38) | Open | Table cells keep one line (the WebView wraps before scrolling); the task box is not the native checkbox rendering. | T+P |
+| `RM-15` | Thumbnails (README not-ported) | Open | Folder previews' tilted photos and emblems (check against folder-thumbnails, which draws up to three photos). | T+P |
+| `RM-16` | Thumbnails (README not-ported) | Open | Per-folder thumbnail size. | T+P |
+
+Scar rows (4):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1014-preview-revisit-reload` | UNCLEAR | preview | #1014: going back to a large image showed the spinner again |
+| `L:1099-preview-actions-pane-admission` | FEATURE-NOT-PORTED | preview | 1099: shared Preview actions must be admitted against the owning pane |
+| `C:9e0a71f9c` | UNCLEAR | preview | fix: security audit Tier 1 — decode limits, selection contract, hardening (#208) |
+| `C:479e8c2c7` | FEATURE-NOT-PORTED | preview | fix: adapt syntax highlighting colors to light/dark theme (#fix/light-theme-preview) |
+
+### Batch FP: Folder Peek extras
+
+Spring-open peeks during a drag, lineage peeks, List and Tiles residuals, keyboard separator, loading/filter UI tests. Items: 14 ledger, 4 polish/README/other, 12 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:folder-peek-caret-option` | `e2e/folder-peek-caret-option.spec.ts` | Partial | Caretless click toggles and selects, refused double-click notice with 60s cooldown, carets setting and palette toggle live, hover Open action, restored tabs keep peeks (`tests/ui_peek.rs` `caretless_rows_toggle_on_click_and_refuse_double_click`, `a_restored_tab_reopens_its_peeks_and_a_new_tab_has_none`); Open placement under … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:folder-peek-filter` | `e2e/folder-peek-filter.spec.ts` | Partial | Filter keeps folders with a match up to 3 levels deep (bounded walk, `domain::folder_peek::filter_keeps` unit tests); no UI test | Gaps in note Ported; T+P |
+| `LB:folder-peek-interactions` | `e2e/folder-peek-interactions.spec.ts` | Partial | Ctrl+A root-only, two-step Escape, collapse pruning, operation roots, drop on nested rows (a folder dropped into itself or below is skipped, the rest proceed, as on Linux: `drops_into_an_items_own_folder_or_below_itself_follow_the_webview`), type-ahead at root, split pane independent (`tests/ui_peek.rs`); marquee takes nested … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:folder-peek-list` | `e2e/folder-peek-list.spec.ts` | Partial | Cards in the column flow with scroll, guides, +N more, grip resize (remembered), keyboard through cards (`tests/ui_peek.rs` `list_cards_scroll_under_their_folder_and_more_spills_then_less_returns`, `list_arrows_walk_into_a_card_and_stop_at_the_column_end`), fade masks on scrolled edges … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:folder-peek-loading` | `e2e/folder-peek-loading.spec.ts` | Partial | Loading only after 150ms, remembered listing while revalidating (`model::peek` unit tests); no UI test | Gaps in note Ported; T+P |
+| `LB:folder-peek-setting` | `e2e/folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); no List Columns submenu or Set List View Column Count command | Gaps in note Ported; T+P |
+| `LB:folder-peek-spring-load` | `e2e/folder-peek-spring-load.spec.ts` | Gap | Drops into permanent peeks work; temporary spring-open peeks during a drag are not ported | Ported; T+P |
+| `LB:folder-peek-tiles` | `e2e/folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:lineage-peek` | `e2e/lineage-peek.spec.ts` | Gap | No lineage peek | Ported; T+P |
+| `LB:lineage-prompt-labels` | `e2e/lineage-prompt-labels.spec.ts` | Gap | No lineage or AI prompt labels | Ported; T+P |
+| `LB:list-peek-in-place` | `e2e/list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); marquee clips card rows to their card (`tests/ui_marquee.rs`); marquee across the spill's column break untested | Gaps in note Ported; T+P |
+| `LB:list-peek-lineage` | `e2e/list-peek-lineage.spec.ts` | Gap | Folder Peek not implemented | Ported; T+P |
+| `LB:peek-refinements` | `e2e/peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified | Gaps in note Ported; T+P |
+| `LN:folder-peek-watch` | `e2e-tauri/specs/folder-peek-watch.spec.ts` | Partial | Open peeks are watched (16 newest) and rescanned after a 150ms debounce; no native or UI test | Gaps in note Ported; T+P |
+| `PS-39a` | Folder Peek: Tiles panel grip (polish #39) | Open | The grip has no keyboard separator (arrows, Home/End). | T+P |
+| `PS-39b` | Folder Peek: status loads (polish #39) | Open | Each peek folder runs its own uncancellable status load. | T+P |
+| `RM-19` | Folder Peek (README not-ported) | Open | Panel motion, stacked panels' ribbons and Tiles panel fade masks. | T+P |
+| `RM-35` | Context menu (ledger context-menu section) | Open | Not offered: lineage options. | T+P |
+
+Scar rows (12):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1242-folder-peek-spring-load` | FEATURE-NOT-PORTED | folder-peek | Spring-loaded peeks (#1242, folder peek phase 5) |
+| `L:1260-peek-overflow-ancestor-notifications` | FEATURE-NOT-PORTED | folder-peek | 1260 — An evicted peek can receive an ancestor refresh |
+| `L:1269-spring-load-gesture-identity` | FEATURE-NOT-PORTED | folder-peek | #1269: spring-load follow-ups |
+| `L:1431-lineage-peek` | FEATURE-NOT-PORTED | folder-peek | Lineage peek: occurrences, mocks and perf baselines |
+| `L:1443-lineage-peek-reveal-race` | FEATURE-NOT-PORTED | folder-peek | #1443 — a reveal that beat the lineage load was hidden by grouping |
+| `L:1448-lineage-peek-caretless-affordance` | FEATURE-NOT-PORTED | folder-peek | #1448 — caret-less peek hid lineage edits with no pointer way in |
+| `C:17b277e31` | FEATURE-NOT-PORTED | folder-peek | fix: caret-less peek gives lineage parents a toggle (#1448) (#1451) |
+| `C:fe727306c` | FEATURE-NOT-PORTED | folder-peek | fix: a reveal that beats the lineage load opens it when grouping lands (#1443) (#1453) |
+| `C:7a323751a` | FEATURE-NOT-PORTED | folder-peek | fix: refine folder peeks and Preview content (#1326) |
+| `C:af653188c` | FEATURE-NOT-PORTED | folder-peek | fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282) |
+| `C:d7ff25b27` | FEATURE-NOT-PORTED | folder-peek | fix: make native peek overflow check follow ancestor notifications (#1260) (#1261) |
+| `R:e2etauri-08` | FEATURE-NOT-PORTED | folder-peek | WebDriver sessions and probes: A peek without its own directory lease can still refresh through a root notific |
+
+### Batch ST: Settings, keybindings, palette and Quick Open
+
+Settings rows and controls, shortcut editor residuals, tooltips, modal navigation, palette and Quick Open details. Items: 17 ledger, 5 polish/README/other, 7 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:custom-chord-recording` | `e2e/custom-chord-recording.spec.ts` | Partial | Two-step chords record with the prefix shown and run after both keys (a_recorded_chord_runs_after_both_keys); explicit unbindings persist as `null`; chord labels reach the palette and cheatsheet; window blur cancels recording (unverified). No export/import, no recorder timeout or outside-click cancel, no terminal | Gaps in note Ported; T |
+| `LB:keyboard` | `e2e/keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo | Gaps in note Ported; T |
+| `LB:language-models-settings` | `e2e/language-models-settings.spec.ts` | Partial | Add/edit/delete profiles, protocol, API root, environment credential, default, save with revision and conflict, check and test generation, write-only key replace/clear (ui_language_models::*). Choices are segmented controls, not selects; the 320px keyboard pass and field-level validation messages (the service's are shown) are … (full note in ledger) | Gaps in note Ported; T |
+| `LB:modal-input-ownership` | `e2e/modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable | Gaps in note Ported; T |
+| `LB:modal-navigation` | `e2e/modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect | Gaps in note Ported; T |
+| `LB:navigation-shortcut-tooltips` | `e2e/navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test | Gaps in note Ported; T |
+| `LB:new-features` | `e2e/new-features.spec.ts` | Partial | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); themes are light/dark/system only and there is no reset-all-settings | Gaps in note Ported; T |
+| `LB:numeric-settings` | `e2e/numeric-settings.spec.ts` | Partial | Number rows clamp to their bounds (recent_items_stepper_clamps_to_its_bounds) and malformed preview widths normalize (preview_settings_persist_and_malformed_values_are_repaired); no List column-count setting | Gaps in note Ported; T |
+| `LB:palette-page-keys` | `e2e/palette-page-keys.spec.ts` | Partial | PageUp/PageDown supported; spec's 10-row jump and clamp unverified | Gaps in note Ported; T |
+| `LB:plugins-settings-menu` | `e2e/plugins-settings-menu.spec.ts` | Partial | Settings → Open Plugins, the palette's Plugins, Escape, the filter, rows inside the dialog at 480-1600px (ui_plugins_dialog::settings_opens_plugins_and_escape_closes_it, the_dialog_keeps_its_rows_inside_it_at_any_width); no Gemini API key rows (the AI built-ins use the default text profile) | Gaps in note Ported; T |
+| `LB:quick-open-large-directory` | `e2e/quick-open-large-directory.spec.ts` | Partial | Walk is explorer-platform streaming search, capped at 20 rows; latency unmeasured | Gaps in note Ported; T |
+| `LB:recent-count-menu` | `e2e/recent-count-menu.spec.ts` | Partial | The Recent header menu lists 3/5/10/15/20 plus the current count, checks the current one, and changes and saves recentItemsCount (ui_workspace::the_recent_header_menu_changes_how_many_recents_are_listed); the Bookmarks header menu's Restore exists; menu placement at zoom unverified | Gaps in note Ported; T |
+| `LB:recent-location-downvote` | `e2e/recent-location-downvote.spec.ts` | Partial | Dismissing a Recent row downvotes it with dismissal, persisted, and the next file action restores it (store::a_downvote_lowers_the_score_now_and_recovers_with_use); recovery after a file preview and the per-view browse/reload cases unverified | Gaps in note Ported; T |
+| `LB:separate-shortcut-settings` | `e2e/separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified | Gaps in note Ported; T |
+| `LB:settings-toggle-styling` | `e2e/settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported | Gaps in note Ported; T |
+| `LB:window-keyboard` | `e2e/window-keyboard.spec.ts` | Partial | Bindings are user-rebindable and window blur cancels recording; a focused terminal owns its keys (ui_terminal); terminal-conflict rules for user bindings unverified | Gaps in note Ported; T |
+| `LN:smoke` | `e2e-tauri/specs/smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check | Gaps in note Ported; T |
+| `RM-22` | Settings (README not-ported) | Open | `osRecentSources` has a Settings row but no palette toggle. | T |
+| `RM-25` | Settings (README not-ported) | Open | Settings rows for unported features (columns, translucency and so on). | T |
+| `RM-26` | Settings (README not-ported) | Open | The Theme row offers light, dark and system only (the picker offers every theme). | T |
+| `RM-27` | Settings (README not-ported) | Open | Reset All Settings button. | T |
+| `RM-28` | Settings (README not-ported) | Open | Choice rows are segmented controls rather than dropdowns; preview font size is a stepper rather than a slider. | T |
+
+Scar rows (7):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `A:032` | FEATURE-NOT-PORTED | palette-commands | fix/command-palette-toggle-settings (#87): All toggleable settings in command palette |
+| `C:3d7a9db1c` | FEATURE-NOT-PORTED | palette-commands | fix: add About command showing the running app version (#999) |
+| `C:7c747ee83` | FEATURE-NOT-PORTED | quick-open | fix: quickopen downvote focus-trap and keyboard regressions, modal focusable query (#438) |
+| `C:3b5f07426` | FEATURE-NOT-PORTED | quick-open | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) |
+| `R:files-03` | FEATURE-NOT-PORTED | quick-open | Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Completed walks are cac |
+| `R:files-04` | FEATURE-NOT-PORTED | quick-open | Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Quick Open cancellation |
+| `R:files-05` | FEATURE-NOT-PORTED | quick-open | Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Recursive recovery must |
+
+### Batch DD: Drag and drop, clipboard and conflicts
+
+Breadcrumb drop, drag carrier, Bin restore drags, cross-pane selection, conflict details, clipboard residuals. Items: 7 ledger, 0 polish/README/other, 21 scar. Default proof: **T+R**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:breadcrumb-drop` | `e2e/breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets | Ported; T+R |
+| `LB:clipboard-paste` | `e2e/clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file | Gaps in note Ported; T+R |
+| `LB:conflict-dialog-details` | `e2e/conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison | Gaps in note Ported; T+R |
+| `LB:cross-pane-selection` | `e2e/cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection | Ported; T+R |
+| `LB:file-drag-carrier` | `e2e/file-drag-carrier.spec.ts` | Partial | Drag-out carries paths; carrier mechanics are WebView-specific | Gaps in note Ported; T+R |
+| `LB:trash-drag-restore` | `e2e/trash-drag-restore.spec.ts` | Partial | Bin rows dropped on a folder in another pane restore there by ID, an occupied name is refused (ui_trash::dragging_bin_rows_onto_a_folder_restores_them_there); bookmarks take no drops yet | Gaps in note Ported; T+R |
+| `LN:file-drag` | `e2e-tauri/specs/file-drag.spec.ts` | Partial | Drag to folders/panes and Miller entries/columns; no peek drop targets in the spec sense, no cancel-retry coverage | Gaps in note Ported; T+R |
+
+Scar rows (21):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1100-wayland-drag-intent` | FEATURE-NOT-PORTED | dnd | GNOME Wayland drag intent needs a fresh source snapshot |
+| `L:1704-native-drop-position-scale` | FEATURE-NOT-PORTED | dnd | #1704: native drag targets resolved at cursor ÷ scale on HiDPI displays |
+| `L:1806-gtk-delayed-selection-ack` | UNCLEAR | dnd | Acknowledge GTK file data without another pointer motion |
+| `L:29-drop-policy-differential` | UNCLEAR | dnd | #29: differential drop policy and gesture identity |
+| `L:675-bookmark-file-drop-destination` | FEATURE-NOT-PORTED | dnd | Bookmark file-drop destinations |
+| `L:722-clipboard-image-progress` | HONOURED-TESTED (batch IE) | clipboard | Clipboard-image paste must own its progress lifetime (#722) |
+| `A:067` | FEATURE-NOT-PORTED | dnd | feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target |
+| `A:115` | FEATURE-NOT-PORTED | dnd | fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves |
+| `C:d9bb4389d` | FEATURE-NOT-PORTED | dnd | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) |
+| `C:70f5c0b81` | HONOURED-TESTED (batch IE) | clipboard | fix: show immediate progress while pasting clipboard images (#722) (#961) |
+| `C:703ec8222` | FEATURE-NOT-PORTED | dnd | fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161) |
+| `C:3036c54bb` | FEATURE-NOT-PORTED | dnd | fix: show not-allowed cursor when dragging Recent items outside Bookmarks |
+| `C:c45ffa6ec` | FEATURE-NOT-PORTED | dnd | fix: restore drag-and-drop from Miller columns and Recent into Bookmarks on macOS |
+| `C:503ba7e55` | FEATURE-NOT-PORTED | dnd | fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms |
+| `C:a191fe490` | FEATURE-NOT-PORTED | dnd | fix: drag and drop into bookmarks from all sources on all platforms |
+| `C:f1576f961` | FEATURE-NOT-PORTED | dnd | fix: drag folders to bookmarks works again (#fix/drag-to-bookmarks) |
+| `C:33343e527` | FEATURE-NOT-PORTED | dnd | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) |
+| `R:comp-25` | FEATURE-NOT-PORTED | dnd | Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo |
+| `R:domain-07` | FEATURE-NOT-PORTED | dnd | Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al |
+| `R:nfd-01` | FEATURE-NOT-PORTED | dnd | Native file drag rules: GNOME Wayland native drags consume keyboard events in Mutter. In-app copy intent comes |
+| `R:nfd-02` | FEATURE-NOT-PORTED | dnd | Native file drag rules: On Linux Tauri, JS never writes `file://` into `text/uri-list` (WebKitGTK 2.54.4+ omit |
+
+### Batch DV: Details, List and Tiles view residuals
+
+Columns, resolution, ghosting, list flow, tiles rename, layout stability. Items: 20 ledger, 2 polish/README/other, 7 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:details-column-separators` | `e2e/details-column-separators.spec.ts` | Partial | A 1px `--divider` hairline inset 20% at each column edge (it had zero height before: a percentage padding resolved against the column width; `header_separators_draw_a_hairline_at_each_column_edge`, headless-verified; pixel check pending); hover tint on the resize strip | Gaps in note Ported; T+P |
+| `LB:details-opened-column` | `e2e/details-opened-column.spec.ts` | Partial | Hidden by default and toggled from the menu; opening fills the cell and saves the shared `open-history.json` (ui_details_metadata::opening_a_file_fills_its_date_opened_and_saves_the_history, a_failed_launch_records_no_open), sorting both ways (sorting_by_date_opened_keeps_never_opened_files_last); "survives reload" only through … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:details-resize-contract` | `e2e/details-resize-contract.spec.ts` | Partial | Column resize exists; blur/queued-sample drag contract unverified | Gaps in note Ported; T+P |
+| `LB:details-resolution-focus` | `e2e/details-resolution-focus.spec.ts` | Partial | focusing_a_wide_grid_keeps_the_name_and_ring_in_view; cell text now comes from `explorer_platform::files::image_resolution` (`resolution_shows_the_image_header_size`) | Gaps in note Ported; T+P |
+| `LB:details-resolution-scroll` | `e2e/details-resolution-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (horizontal offset kept across moves; a sideways wheel no longer scrolls rows vertically); resolution text blocked on #2023 | Gaps in note Ported; T+P |
+| `LB:details-resolution-virtual-scroll` | `e2e/details-resolution-virtual-scroll.spec.ts` | Partial | keyboard_moves_keep_the_grid_scrolled_sideways (Ctrl+End/Ctrl+Home across a 300-row virtual list keep the offset); resolution text blocked on #2023 | Gaps in note Ported; T+P |
+| `LB:details-sort-by-length` | `e2e/details-sort-by-length.spec.ts` | Partial | Header click and reverse, palette "Sort by Length", sort with the column hidden (ui_details_metadata::clicking_length_orders_rows_by_duration_and_again_reverses, sort_by_length_works_with_the_column_hidden); the per-folder sort does not persist across reloads (no sort does); the plugin case is N/A | Gaps in note Ported; T+P |
+| `LB:empty-folder-markers` | `e2e/empty-folder-markers.spec.ts` | Partial | Empty folders are probed lazily as rows draw (listings carry no emptiness) and ghosted with hidden and cut entries in Details, List, Tiles and Miller (`hidden_empty_and_cut_entries_are_ghosted_in_every_view`, headless-verified; pixel check pending); Hide/Unhide work for the pane's own listing, and Toggle Manually Hidden Files … (full note in ledger) | Gaps in note Ported; T+P |
+| `LB:empty-folder-move` | `e2e/empty-folder-move.spec.ts` | Partial | Dimming exists; marker clearing after move in all views unverified | Gaps in note Ported; T+P |
+| `LB:filelist` | `e2e/filelist.spec.ts` | Partial | click_modifiers_toggle_and_extend_selection; no view-switch clipboard styling checks | Gaps in note Ported; T+P |
+| `LB:inline-mutation-lifetime` | `e2e/inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified | Gaps in note Ported; T+P |
+| `LB:linked-folder-tile-size` | `e2e/linked-folder-tile-size.spec.ts` | Partial | Symlink indicator exists; tile-size icon parity unverified | Gaps in note Ported; T+P |
+| `LB:list-column-flow` | `e2e/list-column-flow.spec.ts` | Partial | List is column-major with horizontal scroll; no windowing or wheel mapping | Gaps in note Ported; T+P |
+| `LB:list-layout-stable` | `e2e/list-layout-stable.spec.ts` | Partial | List renders; rename layout-shift behaviour unverified | Gaps in note Ported; T+P |
+| `LB:listing-revisions` | `e2e/listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata | Gaps in note Ported; T+P |
+| `LB:palette-icon-view` | `e2e/palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands | Gaps in note Ported; T+P |
+| `LB:rename-per-pane` | `e2e/rename-per-pane.spec.ts` | Partial | f2_renames_selecting_only_the_stem; same-folder-two-pane ownership unverified | Gaps in note Ported; T+P |
+| `LB:tiles-rename-no-shift` | `e2e/tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified | Gaps in note Ported; T+P |
+| `LN:empty-folder-move` | `e2e-tauri/specs/empty-folder-move.spec.ts` | Partial | Empty-folder dimming exists; move cue refresh unverified | Gaps in note Ported; T+P |
+| `LN:scaled-marquee` | `e2e-tauri/specs/scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling | Gaps in note Ported; T+P |
+| `PS-35c` | Details list (polish #35 notes) | Open | The horizontal scrollbar overlaps the last half row. | T+P |
+| `RM-34` | Context menu (ledger context-menu section) | Open | Not offered: file views in the View section, List Columns and Tiles Icon Size submenus. | T+P |
+
+Scar rows (7):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:678-empty-folder-marker-invalidation` | FEATURE-NOT-PORTED | file-list-views | Empty-folder marker invalidation |
+| `L:994-details-image-resolution` | FEATURE-NOT-PORTED | file-list-views | Details image resolution |
+| `L:trace-31-cross-pane-selection` | UNCLEAR | selection | TraceExplorer #31: cross-pane selection without focus transfer |
+| `L:trace-virtual-viewport` | UNCLEAR | file-list-views | Trace inspector and virtual viewport geometry |
+| `A:181` | UNCLEAR | file-list-views | 2026-06-23 UI batch (rename box, auto-enter, SVG preview, frecency, history menu) |
+| `C:b9b1da095` | FEATURE-NOT-PORTED | file-list-views | fix: clear stale empty-folder markers after moves (#678) |
+| `R:comp-13` | FEATURE-NOT-PORTED | file-list-views | Details image metadata (#994): Resolution uses `files::image_resolution::get_image_resolution`, a header-only  |
+
+### Batch DV2: Icons, sorting and Miller columns
+
+Per-type and special-folder icons, sort commands, Miller mutations and menus. Items: 7 ledger, 3 polish/README/other, 0 scar. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:default-file-icons` | `e2e/default-file-icons.spec.ts` | Gap | No icon picker or per-type file icons | Ported; T+P |
+| `LB:html-document-icons` | `e2e/html-document-icons.spec.ts` | Gap | No per-type document icons | Ported; T+P |
+| `LB:miller-columns-mutations` | `e2e/miller-columns-mutations.spec.ts` | Partial | A moved sibling leaves its source column at once (tests/ui_miller.rs drops_move_into_entries_and_column_folders, via drag). Column entries have no context menu, so Delete/Cut from one is not ported | Gaps in note Ported; T+P |
+| `LB:sorting` | `e2e/sorting.spec.ts` | Partial | Name/Size/Modified header sort; no Type sort or palette sort commands | Gaps in note Ported; T+P |
+| `LB:special-folder-badges` | `e2e/special-folder-badges.spec.ts` | Partial | Special folders carry their kind badge bottom-left in every view through the shared icon renderer (domain::special_folders badge geometry tests); clearance from the caret and the Git chip, and per-pack variants, unverified headlessly | Gaps in note Ported; T+P |
+| `LB:special-folder-icons` | `e2e/special-folder-icons.spec.ts` | Partial | System-folder colours exist; no per-pack special-folder icons | Gaps in note Ported; T+P |
+| `LB:special-folder-icons-everywhere` | `e2e/special-folder-icons-everywhere.spec.ts` | Partial | Home and system folders coloured; no pack-native special icons | Gaps in note Ported; T+P |
+| `RM-17` | Miller (README not-ported) | Open | Context menu and keyboard focus on Miller column entries. | T+P |
+| `RM-21` | Sorting (README not-ported) | Open | Every sort is session-only; the WebView persists per-folder sort. | T+P |
+| `RM-24` | Icons (README not-ported) | Open | Icon packs. | T+P |
+
+### Batch NV: Navigation, tabs, panes, address bar and zoom
+
+Address bar, breadcrumbs, tabs, split panes, startup and launch. Items: 14 ledger, 5 polish/README/other, 8 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:address-bar` | `e2e/address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state | Gaps in note Ported; T |
+| `LB:address-bar-shortcuts` | `e2e/address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified | Gaps in note Ported; T |
+| `LB:context-menu-zoom-placement` | `e2e/context-menu-zoom-placement.spec.ts` | Partial | Context menu and zoom exist; pointer-placement clamping at zoom unverified | Gaps in note Ported; T |
+| `LB:navigation-hover-feedback` | `e2e/navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable | Gaps in note Ported; T |
+| `LB:new-tab-preview` | `e2e/new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified | Gaps in note Ported; T |
+| `LB:new-tab-selection` | `e2e/new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified | Gaps in note Ported; T |
+| `LB:pane-resize-lifetime` | `e2e/pane-resize-lifetime.spec.ts` | Partial | Resizable splits exist; ratio persistence unverified | Gaps in note Ported; T |
+| `LB:pane-tabs` | `e2e/pane-tabs.spec.ts` | Partial | Tabs, panes, Ctrl+W order covered; no tab renaming | Gaps in note Ported; T |
+| `LB:split-tab-title` | `e2e/split-tab-title.spec.ts` | Partial | Disambiguated titles; focus-following pane highlight unverified | Gaps in note Ported; T |
+| `LB:tab-overflow` | `e2e/tab-overflow.spec.ts` | Partial | tests/ui_tabs.rs crowded_tabs_shrink_to_icons_and_keep_the_controls_reachable, tab_search_appears_only_once_tabs_crowd, an_overflowing_strip_reveals_the_active_tab_through_every_change, arrows_and_the_wheel_browse_tabs_without_activating_them, tab_search_filters_by_path_and_activates_an_offscreen_tab, … (full note in ledger) | Gaps in note Ported; T |
+| `LB:tab-switch-retained` | `e2e/tab-switch-retained.spec.ts` | Partial | Tabs switch; scroll offset and row reuse retention unverified | Gaps in note Ported; T |
+| `LB:tab-title-git-root-legacy-settings` | `e2e/tab-title-git-root-legacy-settings.spec.ts` | Gap | No git repo tab icon or settings migration | Ported; T |
+| `LB:windows-fixes` | `e2e/windows-fixes.spec.ts` | Partial | Back/Forward exist; no history popup menu; List sort rule unverified | Gaps in note Ported; T |
+| `LB:zoom-positioning` | `e2e/zoom-positioning.spec.ts` | Partial | Zoom exists; overlay positioning under zoom unverified | Gaps in note Ported; T |
+| `PS-12b` | Tab menu (polish #12) | Open | The tab menu still uses gpui-component PopupMenu, not `FileMenu`; its geometry and type differ. | T |
+| `PS-32` | Selection and focus (polish #32) | Open | Navigating to the folder already shown keeps its selection; the WebView reselects the first entry. | T |
+| `PS-35a` | Split panes: navigation bar (polish #35 notes) | Open | Split panes share one navigation bar; the WebView has one per pane and hides its buttons per pane. | T |
+| `PS-35b` | Split panes: active pane treatment (polish #35 notes) | Open | Active split pane glow, inactive pane 0.7 opacity and hover border are not drawn. | T |
+| `PS-47` | Focus ring (polish #47) | Open | Behaviour for Tab into the list and a keyboard pane switch was not captured from the WebView. (The per-window modality half is done: 87b4462b5.) | T |
+
+Scar rows (8):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1173-tab-switch-remount` | UNCLEAR | tabs-panes | Tab switches rebuilt the whole pane tree (#1173) |
+| `L:1703-pane-continuity` | UNCLEAR | tabs-panes | 1703: pane continuity requires stable DOM ancestry |
+| `A:077` | UNCLEAR | tabs-panes | fix/tab-flash-content: Tab Content Flash on New Tab |
+| `C:c2802e606` | FEATURE-NOT-PORTED | tabs-panes | fix: enable git-root tab decoration by default — git icon on repo tabs (#471) |
+| `C:ecf6c33c2` | FEATURE-NOT-PORTED | navigation-history | fix(explorer): up-one-level shouldn't auto-enter single subfolder |
+| `C:3527762c7` | FEATURE-NOT-PORTED | navigation-history | fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs |
+| `C:4ae846196` | FEATURE-NOT-PORTED | breadcrumbs-address | fix: breadcrumb drop always moves, never copies |
+| `C:698b1f82b` | UNCLEAR | breadcrumbs-address | fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons) |
+
+### Batch NV2: Sidebar, resize contracts and keyboard focus
+
+Sidebar and panel resize, keyboard focus model, pane lifetime. Items: 4 ledger, 1 polish/README/other, 9 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:panel-resize-contract` | `e2e/panel-resize-contract.spec.ts` | Partial | The sidebar's edge drags in design pixels at 100% and 150% and saves `sidebarWidth` on release, clamps to 180..400, and takes Left/Right/Home/End once focused without moving the file selection (`tests/ui_chrome.rs` `dragging_the_sidebar_edge_resizes_it_and_saves_the_width`, `the_sidebar_handle_resizes_from_the_keyboard`, … (full note in ledger) | Gaps in note Ported; T |
+| `LB:resize-handle` | `e2e/resize-handle.spec.ts` | Partial | The sidebar's handle follows the contract: a 10px strip reaching 3px over the list (a press there resizes, not a marquee), a 1px divider at rest, a 3px accent bar after 250ms of hover or while dragged (`ui/sidebar/resize.rs`, `tests/ui_chrome.rs`). The preview, terminal and Miller handles still use gpui-kit's band | Gaps in note Ported; T |
+| `LN:file-list-focus` | `e2e-tauri/specs/file-list-focus.spec.ts` | Partial | Keyboard navigation and F2 exist; DOM Tab focus model not applicable | Gaps in note Ported; T |
+| `LN:pane-lifetime` | `e2e-tauri/specs/pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable | Gaps in note Ported; T |
+| `PS-31` | Sidebar resize handle (polish #31) | Open | The handle has no keyboard ring and no Tab stop (and no 250ms delay under keyboard focus). | T |
+
+Scar rows (9):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:797-keyboard-traversal` | UNCLEAR | keyboard-focus | 797 — Keyboard traversal: measure the ring the user sees |
+| `C:9ca896d5f` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: discover and mount Linux removable volumes before opening Thunar (#726) |
+| `C:ea256aafe` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: move files onto bookmarked folders (#676) |
+| `C:bbff4cd1d` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: reload bookmark and folder-view config changes (#613) |
+| `C:14c3e2162` | FEATURE-NOT-PORTED | other | fix: restore macOS support for set as desktop background |
+| `C:93db9546b` | FEATURE-NOT-PORTED | other | fix: add macOS support for set as desktop background |
+| `C:1ae317f46` | FEATURE-NOT-PORTED | other | fix: pass terminalApp setting from command palette, use open -a on macOS |
+| `C:441c1658d` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: add native drop handler for drag-to-quick-access bookmarking |
+| `R:comp-23` | FEATURE-NOT-PORTED | other | About command (#755): The About surface uses the existing `AppInfo` contract and `getAppInfo()` bridge (`get_a |
+
+### Batch FO: File operations, jobs, trash and undo
+
+Delete/restore, undo and redo, jobs panel, trash view, hostile names, cancellation. Items: 12 ledger, 2 polish/README/other, 15 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:compress-refresh` | `e2e/compress-refresh.spec.ts` | Partial | Compress and extract refresh the listing through the published affected folders (ui_workspace::compress_and_extract_run_over_the_platform_archive_engine); no cross-window refresh check | Gaps in note Ported; T |
+| `LB:context-menu-actions` | `e2e/context-menu-actions.spec.ts` | Partial | Compress to ZIP, Extract Here (refuses to overwrite), Extract to Folder, Cancel from the jobs panel, Create Symlink, Set as Desktop Background and Hide/Unhide (ui_workspace: compress_and_extract_run_over_the_platform_archive_engine, a_cancelled_compression_leaves_nothing_and_says_so, create_symlink_links_the_entry_beside_it, … (full note in ledger) | Gaps in note Ported; T |
+| `LB:delete-dialog-retained-tab` | `e2e/delete-dialog-retained-tab.spec.ts` | Partial | Delete dialog exists; hidden-tab ownership not covered | Gaps in note Ported; T |
+| `LB:delete-restore` | `e2e/delete-restore.spec.ts` | Partial | Trash delete with confirm; no undo or restore UI | Gaps in note Ported; T |
+| `LB:file-operations` | `e2e/file-operations.spec.ts` | Partial | Rename/copy/cut/delete covered by ui_workspace tests; no clipboard banner or undo | Gaps in note Ported; T |
+| `LB:jobs-panel` | `e2e/jobs-panel.spec.ts` | Partial | "File Operations" after the 1.5 s gate with progress, Complete and Cancel (ui_history::a_long_copy_shows_in_the_jobs_panel_and_completes, cancelling_a_job_stops_the_copy); image jobs join it as "Background Operations" and package job costs show on completed rows (ui_image_jobs); Show image (reveal) not ported; layout invariants … (full note in ledger) | Gaps in note Ported; T |
+| `LB:trash-view` | `e2e/trash-view.spec.ts` | Partial | In-pane Recycle Bin with origins, restore, refusal and confirmed purge (tests/ui_trash.rs); Details only (no List/Tiles), no Enter explanation for trashed folders | Gaps in note Ported; T |
+| `LN:cross-device-move-history` | `e2e-tauri/specs/cross-device-move-history.spec.ts` | Partial | ui_history::a_move_across_filesystems_is_undone (a file to /dev/shm and back); the folder case is untested | Gaps in note Ported; T |
+| `LN:file-batch-outcome` | `e2e-tauri/specs/file-batch-outcome.spec.ts` | Partial | Delete undo/redo through the platform (ui_history::undo_restores_a_trashed_file_and_redo_trashes_it_again); partial-failure batches and restores through missing parents are platform behaviour without a shell test | Gaps in note Ported; T |
+| `LN:file-forward-history` | `e2e-tauri/specs/file-forward-history.spec.ts` | Partial | Forward operations reserve history and settle on the platform runtime even if their window closes (`model/mutations.rs`); ui_history::a_new_operation_discards_redo. Renderer-publication cases are N/A | Gaps in note Ported; T |
+| `LN:hostile-filenames` | `e2e-tauri/specs/hostile-filenames.spec.ts` | Partial | Non-UTF-8 identity covered; quoted/emoji/URL-hostile names untested | Gaps in note Ported; T |
+| `LN:session-cancellation` | `e2e-tauri/specs/session-cancellation.spec.ts` | Gap | No operation cancellation or jobs | Ported; T |
+| `PS-49` | Menu actions (polish #49) | Open | The jobs panel has no Retry for archive jobs. | T |
+| `RM-20` | Selection and history (README not-ported) | Open | Undo for archive operations. | T |
+
+Scar rows (15):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1208-recycle-bin-hidden-extensions` | FEATURE-NOT-PORTED | trash | 1208: Recycle Bin display names are not restore filenames |
+| `L:1746-rename-word-punctuation` | UNCLEAR | file-ops | #1746 Rename word movement stopped only at a few separators |
+| `L:686-archive-admission-coverage` | FEATURE-NOT-PORTED | file-ops | 686 — Extending admission is mostly an inventory problem |
+| `C:8aefcc39b` | UNCLEAR | file-ops | fix: rename word movement stops at every punctuation character (#1746) (#1761) |
+| `C:ebd351f3f` | FEATURE-NOT-PORTED | trash | fix: restore Linux drag/drop and add Trash actions (#1218) |
+| `C:3c1a121ad` | FEATURE-NOT-PORTED | trash | fix: open Linux recycle bin without trash URI (#673) |
+| `C:cbfeb3b48` | FEATURE-NOT-PORTED | trash | fix: fall back when Linux Recycle Bin URI is unavailable (#662) |
+| `C:f40004d61` | FEATURE-NOT-PORTED | file-ops | fix: pre-release security hardening residuals (#303) |
+| `C:ba0bcff2b` | FEATURE-NOT-PORTED | file-ops | fix(security): harden ZIP extraction against symlink zip-slip and zip bombs |
+| `C:8b8cb3cd5` | UNCLEAR | file-ops | fix: details view name overflow + custom word-nav in rename input |
+| `R:state-09` | FEATURE-NOT-PORTED | trash | Watchers and listings: - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the bu |
+| `R:files-07` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): In-app `trash://` listing and restore: `src/lib/state/CLAUDE.md`. |
+| `R:files-08` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): - The external Recycle Bin launch (Trash view → "Open in System File Manager |
+| `R:files-09` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): - Do not use generic `gio open trash:///` or `xdg-open` on `Trash/files` as  |
+| `R:files-10` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): Windows Recycle Bin inventory must read `System.FileName` (`PKEY_FileName`)  |
+
+### Batch FO2: Recovery, listing and watcher lifetimes
+
+File recovery, durable moves, listing errors, watch recovery and coalescing. Items: 14 ledger, 0 polish/README/other, 3 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:file-recovery` | `e2e/file-recovery.spec.ts` | Partial | Notice, dialog, Inspect and Restore over the platform runtime (ui_recovery::an_interrupted_replacement_is_listed_inspected_and_restored, the_palette_command_opens_file_recovery); no Retry button for a failed subscription (Refresh and the error show instead), no focus restoration after an action, widths unverified | Gaps in note Ported; T |
+| `LB:file-recovery-edited-move` | `e2e/file-recovery-edited-move.spec.ts` | Gap | No file recovery | Ported; T |
+| `LN:directory-identity` | `e2e-tauri/specs/directory-identity.spec.ts` | Partial | Wire-path identity covered; shared pane identity/watch registration not | Gaps in note Ported; T |
+| `LN:directory-listing-errors` | `e2e-tauri/specs/directory-listing-errors.spec.ts` | Partial | "Unable to access folder" state with Go back; untested in GPUI suite | Gaps in note Ported; T |
+| `LN:directory-listing-handoff` | `e2e-tauri/specs/directory-listing-handoff.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; first-scan handoff not covered | Gaps in note Ported; T |
+| `LN:directory-watch-lifetime` | `e2e-tauri/specs/directory-watch-lifetime.spec.ts` | Partial | Directory watcher exists; lease reclamation across windows not applicable | Gaps in note Ported; T |
+| `LN:directory-watch-recovery` | `e2e-tauri/specs/directory-watch-recovery.spec.ts` | Partial | Watcher refresh exists; recreated-directory reattach unverified | Gaps in note Ported; T |
+| `LN:file-move-recovery` | `e2e-tauri/specs/file-move-recovery.spec.ts` | Partial | A multi-item move is one undo (ui_history::one_undo_reverts_a_multi_item_drop); durable move records need the opt-in `durable-recovery` feature, as in the app | Gaps in note Ported; T |
+| `LN:file-recovery` | `e2e-tauri/specs/file-recovery.spec.ts` | Partial | Restore through the dialog (ui_recovery), conflict Cancel keeps the copied prefix undoable (ui_history::cancelling_at_a_conflict_keeps_the_prefix_undoable); renderer-channel cases are N/A; overwrite journaling needs `durable-recovery` | Gaps in note Ported; T |
+| `LN:listener-races` | `e2e-tauri/specs/listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a | Gaps in note Ported; T |
+| `LN:local-mutation-lifetime` | `e2e-tauri/specs/local-mutation-lifetime.spec.ts` | Partial | Create/watch exist; navigation-lifetime of mutation unverified | Gaps in note Ported; T |
+| `LN:move-retirement` | `e2e-tauri/specs/move-retirement.spec.ts` | Gap | Discard and Reclaim space exist in File recovery, but cross-volume durable move records need the opt-in `durable-recovery` feature; untested | Ported; T |
+| `LN:search-watch-isolation` | `e2e-tauri/specs/search-watch-isolation.spec.ts` | Partial | Quick Open now covers its last searched root with `explorer_platform::files::search_watch::SearchCacheWatch` and releases it when another root is searched (`model::quick_open` coverage tests: an external change invalidates the cached listing; a retarget releases the old root); isolation from the directory watches under load is … (full note in ledger) | Gaps in note Ported; T |
+| `LN:watcher-refresh-coalescing` | `e2e-tauri/specs/watcher-refresh-coalescing.spec.ts` | Partial | 150 ms debounce exists; slow-listing backoff untested | Gaps in note Ported; T |
+
+Scar rows (3):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1416-large-folder-memory` | UNCLEAR | listing-backend | #1416 — large-folder memory: what the 2.37 GB was, and what held it |
+| `L:1417-large-folder-pipeline` | UNCLEAR | listing-backend | #1417 — large-folder pipeline: where a 100k-500k open spent its time |
+| `C:62370dd2b` | FEATURE-NOT-PORTED | undo-redo | fix: enable undo for cross-window drag-and-drop operations |
+
+### Batch TM: Terminal
+
+Terminal residuals: selection and copy, line editing, external terminal, drops, resize. Items: 2 ledger, 4 polish/README/other, 19 scar. Default proof: **T+R**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:terminal-resize-contract` | `e2e/terminal-resize-contract.spec.ts` | Partial | The top edge follows the pointer, commits terminalPanelHeight on release and the grid and PTY follow (ui_terminal::the_grid_fits_the_panel_and_the_shell_sees_the_size); turning the flag off ends the shell; keyboard resizing of the separator and zoom variants not ported | Gaps in note Ported; T+R |
+| `LN:terminal-resize` | `e2e-tauri/specs/terminal-resize.spec.ts` | Partial | A drag resizes the grid and the PTY (stty size matches) with the shell usable afterwards; zoomed drags and keyboard resizing unverified | Gaps in note Ported; T+R |
+| `RM-1` | Terminal (README not-ported) | Open | Text selection and copy in the terminal. | T+R |
+| `RM-2` | Terminal (README not-ported) | Open | Line-editing shortcut settings. | T+R |
+| `RM-3` | Terminal (README not-ported) | Open | External terminal app (Terminal Here with the panel off). | T+R |
+| `RM-4` | Terminal (README not-ported) | Open | Dropping files onto the terminal. | T+R |
+
+Scar rows (19):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `A:197` | FEATURE-NOT-PORTED | terminal | 2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused |
+| `C:c9248d576` | FEATURE-NOT-PORTED | terminal | fix: quote PowerShell terminal paths verbatim (#1597) (#1912) |
+| `C:a75672a26` | FEATURE-NOT-PORTED | terminal | fix: prune stale zsh shims and isolate PTY tests (#883) (#904) |
+| `C:5cef5c6a4` | FEATURE-NOT-PORTED | terminal | fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780) |
+| `C:7a734c62e` | FEATURE-NOT-PORTED | terminal | fix: keep Alt+M T available from terminal focus (#618) |
+| `C:6e9c930e1` | FEATURE-NOT-PORTED | terminal | fix: let terminal apps own non-core keybindings (#583) |
+| `C:1a526c2e2` | FEATURE-NOT-PORTED | terminal | fix: terminal keeps primary-modifier clipboard combos on mac (#403) |
+| `C:6ee2fdb60` | FEATURE-NOT-PORTED | terminal | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) |
+| `C:8ab1d9886` | FEATURE-NOT-PORTED | terminal | fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378) |
+| `C:261efaed0` | FEATURE-NOT-PORTED | terminal | fix: terminal-focused Ctrl+C copies selection, Ctrl+V pastes into shell (#374) |
+| `C:72eb4bab6` | FEATURE-NOT-PORTED | terminal | fix: count injected terminal cds so stale echoes can't drag tabs (#364) |
+| `C:305772604` | FEATURE-NOT-PORTED | terminal | fix: terminal cwd sync no longer races fast tab switches (#266) |
+| `C:c2c582d3d` | FEATURE-NOT-PORTED | terminal | fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260) |
+| `C:cdc1655ac` | FEATURE-NOT-PORTED | terminal | fix: app shortcuts take precedence over the shell while terminal focused (#249) |
+| `C:d61d9c11b` | FEATURE-NOT-PORTED | terminal | fix: Alt+M T toggles the integrated terminal instead of only opening it (#250) |
+| `C:b7e53d755` | FEATURE-NOT-PORTED | terminal | fix: terminal opened blank when the prompt raced listener registration (#201) |
+| `C:044673a8f` | FEATURE-NOT-PORTED | terminal | fix: terminal/plugin hardening batch (#154) |
+| `C:304b53b65` | FEATURE-NOT-PORTED | terminal | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) |
+| `C:175b99bcb` | FEATURE-NOT-PORTED | terminal | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) |
+
+### Batch PL: Plugins, AI and extensions
+
+Plugin icons and Details columns, AI-generated columns, plugin system residuals, AI presentation. Items: 5 ledger, 0 polish/README/other, 13 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:ai-context-menu` | `e2e/ai-context-menu.spec.ts` | Partial | The `AI ›` row opens a submenu (hover, click, Right; Left/Escape close it) holding Suggest rename…, Suggest destination…, Edit with Nano Banana (one raster image) and Upscale Image (one JPG/PNG/WebP), none at the top level, closed on reopen (ui_plugins::ai_actions_share_one_submenu_and_none_sit_at_the_top_level, … (full note in ledger) | Gaps in note Ported; T |
+| `LB:ai-generated-column` | `e2e/ai-generated-column.spec.ts` | Gap | No AI columns: the folder-agent service (`ai_agent_run`) is not wired and the Details view has no plugin column provider | Ported; T |
+| `LB:native-ai-presentation` | `e2e/native-ai-presentation.spec.ts` | Partial | Durable package jobs from the shared bridge (snapshot, `plugin-jobs:changed`) merge under the host's revision rules: a recovering job shows "Recovering original operation" without a bar, Cancel waits for the bridge and reads "· cancellation requested", a forged owner or a stale update changes nothing, Complete lands, a refused … (full note in ledger) | Gaps in note Ported; T |
+| `LB:plugin-file-icons-columns` | `e2e/plugin-file-icons-columns.spec.ts` | Gap | The contribution registry has no icon or Details-column kinds yet; the demo's `demo://` provider is not ported | Ported; T |
+| `LB:plugin-system` | `e2e/plugin-system.spec.ts` | Partial | Enabling the demo offers Demo: Hello and Demo: Greet Selection, disabling removes them (ui_plugins::enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them); Install Plugin… opens the picker (ui_plugins_dialog::install_plugin_picks_a_package_file_and_lists_it), but a picker failure shows in the dialog, not … (full note in ledger) | Gaps in note Ported; T |
+
+Scar rows (13):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1172-process-custody-inference` | FEATURE-NOT-PORTED | plugins | Process custody must be explicit, never inferred from unreleased admissions |
+| `L:881-plugin-move-ordered-session` | FEATURE-NOT-PORTED | plugins | #881: Plugin moves must preserve admission and worker cancellation |
+| `L:ai-ops-auto-settle-review` | FEATURE-NOT-PORTED | ai | Automatic AI settlement must reconcile custody before releasing claims |
+| `L:ai-ops-bound-spool-sweep` | FEATURE-NOT-PORTED | ai | Acquisition release cancels a pending bound host spool |
+| `L:ai-ops-custody-tenth-review` | FEATURE-NOT-PORTED | ai | AI custody must follow OS completion and artifact authority |
+| `L:ai-ops-durable-completion-ordering` | FEATURE-NOT-PORTED | ai | AI success commits through the sealed completion sidecar |
+| `L:ai-ops-released-preparation-settlement` | FEATURE-NOT-PORTED | ai | Released preparation custody does not settle presentation |
+| `L:trace-32-image-estimates` | FEATURE-NOT-PORTED | plugins | TraceExplorer #32: image timing cohorts |
+| `L:view-eligibility-barrier-lifetimes` | FEATURE-NOT-PORTED | plugins | File-view eligibility barrier lifetimes |
+| `C:3a9d03de7` | FEATURE-NOT-PORTED | plugins | fix: host.process.run never infers operation custody (#1172) (#1177) |
+| `C:6958d3d3d` | FEATURE-NOT-PORTED | ai | fix: move Create Theme from Image into AI submenu (#1041) |
+| `C:6732c4e8f` | FEATURE-NOT-PORTED | plugins | fix: fullscreen for plugin Preview target images (#1033) (#1034) |
+| `R:comp-19` | FEATURE-NOT-PORTED | ai | Overlays, menus and dialogs: - The Theme from Image context-menu action also belongs in that shared AI submenu |
+
+### Batch RD: Reports, diagnostics, crash and updater
+
+Report Issue residuals, slow-load diagnostics, crash notice, and the auto-updater. Items: 10 ledger, 5 polish/README/other, 15 scar. Default proof: **T**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:auto-update` | `e2e/auto-update.spec.ts` | Gap | No updater | Ported; T |
+| `LB:bug-report` | `e2e/bug-report.spec.ts` | Partial | Report Issue (Alt+I, palette) over the platform `user_report` with this shell's version, through a recording sender in tests (tests/ui_report.rs): bug/feature, title-only reports, optimistic close with the "Submitting report…" progress toast that other toasts never replace and that retires before the outcome … (full note in ledger) | Gaps in note Ported; T |
+| `LB:crash-notice` | `e2e/crash-notice.spec.ts` | Partial | The shell records panics into its own crash folder (`model/crash.rs`, `explorer_platform::crash_report`) and offers the newest unseen report once in the CrashNotice banner (`a_crash_report_is_offered_once_in_the_notice_banner`, headless-verified; pixel check pending); Report… opens Report Issue with the crash attached and the … (full note in ledger) | Gaps in note Ported; T |
+| `LB:report-fallback-opacity` | `e2e/report-fallback-opacity.spec.ts` | Partial | Toasts are painted on the solid window background (`ui/workspace/notices.rs`), so the fallback toast is opaque by construction; pixel check pending | Gaps in note Ported; T |
+| `LB:report-trails` | `e2e/report-trails.spec.ts` | Partial | Recent errors are previewed, off on every open, sent only when ticked as exactly the previewed text, and not offered for a feature (ui_report::recent_errors_are_opt_in_and_sent_as_previewed); the app installs the platform's `RingLog`, so lines are redacted (home as ~). Recent actions: commands (by WebView id) and navigations … (full note in ledger) | Gaps in note Ported; T |
+| `LB:slow-load-diagnostics` | `e2e/slow-load-diagnostics.spec.ts` | Gap | Report Issue exists, but the shell has no slow-load watchdog or report formatter (`domain/load-diagnostics.ts`), so no slow-load section | Ported; T |
+| `LB:update-notice` | `e2e/update-notice.spec.ts` | Gap | No updater | Ported; T |
+| `LB:update-notice-theme` | `e2e/update-notice-theme.spec.ts` | Gap | No updater | Ported; T |
+| `LB:user-report-draft-persistence` | `e2e/user-report-draft-persistence.spec.ts` | Partial | A pending report is sent once and a newer draft survives it, on disk (ui_report::a_pending_report_is_sent_once_and_a_newer_draft_survives_it), text survives a restart until sent (the_text_survives_a_restart_until_it_is_sent), failures keep text and attachments (a_video_survives_a_failed_report_and_is_sent_on_retry); the draft … (full note in ledger) | Gaps in note Ported; T |
+| `LB:user-report-video` | `e2e/user-report-video.spec.ts` | Partial | A picked video survives close and a failed report and is sent on retry (ui_report::a_video_survives_a_failed_report_and_is_sent_on_retry); size limits explained locally (domain::user_report tests). A copied video attaches through the platform's clipboard routing (ui_report::a_copied_video_attaches_from_the_clipboard_and_is_sent) | Gaps in note Ported; T |
+| `PS-14b` | Toasts: links (polish #14) | Open | Toast links (clickable issue link in the report success toast). | T |
+| `PS-14c` | Update notice (polish #14) | Open | The update notice toast; this shell has no release channel. | T |
+| `PS-50` | Report attachments (polish #50) | Open | The dialog does not re-probe the clipboard while it stays open (the WebView probes on open too). | T |
+| `RM-32` | Reports (README not-ported) | Open | GitHub-token route and Open Logs Folder. | T |
+| `RM-33` | Reports (README not-ported) | Open | Image thumbnails in the attachment list. | T |
+
+Scar rows (15):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1059-report-video-attachments` | FEATURE-NOT-PORTED | reports-diagnostics | 1059-report-video-attachments.md |
+| `L:497-preview-navigation-diagnostics` | FEATURE-NOT-PORTED | reports-diagnostics | Preview and navigation diagnostics |
+| `L:595-remove-recent-logs-from-user-reports` | FEATURE-NOT-PORTED | reports-diagnostics | #595 — "Recent logs" made every in-app report worse |
+| `L:596-in-flight-report-toast` | FEATURE-NOT-PORTED | reports-diagnostics | #596 — an optimistic close needs an in-flight signal |
+| `L:661-user-report-draft-persistence` | FEATURE-NOT-PORTED | reports-diagnostics | Keep unsent report text outside the dialog |
+| `L:851-pending-report-draft-ownership` | FEATURE-NOT-PORTED | reports-diagnostics | Report submission outlives the dialog |
+| `C:1becff3b2` | FEATURE-NOT-PORTED | reports-diagnostics | fix: allow videos in issue report attachments (#1074) |
+| `C:7167ded7a` | FEATURE-NOT-PORTED | reports-diagnostics | fix: preserve report submission and draft ownership (#852) |
+| `C:a96550529` | FEATURE-NOT-PORTED | reports-diagnostics | fix: persist unsent report text (#663) |
+| `C:d4520600a` | FEATURE-NOT-PORTED | reports-diagnostics | fix: keep the in-flight report toast from being displaced or overlapped (#596) |
+| `C:e33d92462` | FEATURE-NOT-PORTED | reports-diagnostics | fix: announce an in-flight issue report with a toast (#596) |
+| `C:2442dadd9` | FEATURE-NOT-PORTED | reports-diagnostics | fix: drop the "Recent logs" section from in-app issue reports (#595) |
+| `C:3823962ef` | FEATURE-NOT-PORTED | reports-diagnostics | fix: upload report images through gh-image (#587) |
+| `C:ade07b3ca` | FEATURE-NOT-PORTED | reports-diagnostics | fix(security): host-pin open_external_url and randomize AI job temp dirs |
+| `R:tauri-04` | FEATURE-NOT-PORTED | reports-diagnostics | Unclean-exit marker (`session_marker.rs`, #1686): Every orderly exit path must run `release_process_resources` |
+
+### Batch OS: OS integration: volumes, Google Drive, Open with, macOS
+
+Removable volumes, Google Drive, Recycle Bin launch, Open with, platform specifics. Items: 9 ledger, 0 polish/README/other, 16 scar. Default proof: **T+R**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:file-picker` | `e2e/file-picker.spec.ts` | Gap | No file picker mode | Ported; T+R |
+| `LB:gdrive-folder-icon` | `e2e/gdrive-folder-icon.spec.ts` | Gap | No Google Drive support | Ported; T+R |
+| `LB:google-drive-sidebar` | `e2e/google-drive-sidebar.spec.ts` | Partial | Cloud & Remote lists the GVfs/rclone Google Drive on every platform with the Google mark (`cloud_and_remote_lists_google_drive_on_every_platform_with_its_mark`, #2056); the spec's refresh/reload cases are unverified here | Gaps in note Ported; T+R |
+| `LB:linux-removable-volumes` | `e2e/linux-removable-volumes.spec.ts` | Partial | Removable Drives listed; no mount/unmount or polkit flow | Gaps in note Ported; T+R |
+| `LB:linux-volume-review-evidence` | `e2e/linux-volume-review-evidence.spec.ts` | Partial | Removable Drives listed; no mount flow or UDisks handling | Gaps in note Ported; T+R |
+| `LB:open-with` | `e2e/open-with.spec.ts` | Partial | The WebView's chooser over the platform's catalogue: lists, keyboard, Cancel, list/launch failures, empty catalogue, disabled with a reason for folders and multiple files, input kept during a launch, a late catalogue reopens nothing (tests/ui_open_with.rs); zoom/theme/narrow geometry pending visual check | Gaps in note Ported; T+R |
+| `LB:recycle-bin-feedback` | `e2e/recycle-bin-feedback.spec.ts` | Partial | Recycle Bin opens trash dir; no distinct icon or launcher-failure toast | Gaps in note Ported; T+R |
+| `LN:linux-trash-opener` | `e2e-tauri/specs/linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered | Gaps in note Ported; T+R |
+| `LN:open-with` | `e2e-tauri/specs/open-with.spec.ts` | Partial | Cancel launches nothing and a deleted file reports its error (tests/ui_open_with.rs); the real launch receipt and association checks need a real launch, which headless tests never do | Gaps in note Ported; T+R |
+
+Scar rows (16):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1441-macos-wallpaper-all-spaces` | FEATURE-NOT-PORTED | macos | #1441 — macOS "Set as Wallpaper" on every display and Space |
+| `L:1660-udisks-auth-message` | FEATURE-NOT-PORTED | linux-desktop-integration | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` |
+| `L:1731-macos-wallpaper-all-spaces` | FEATURE-NOT-PORTED | macos | #1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces |
+| `L:1733-macos-vibrancy-material` | FEATURE-NOT-PORTED | macos | macOS vibrancy: material, every window, and a theme tint (#1733) |
+| `L:1995-portal-login-deadlock` | FEATURE-NOT-PORTED | linux-desktop-integration | Portal backend must own its name before GTK starts |
+| `L:677-linux-unmounted-volumes` | FEATURE-NOT-PORTED | linux-desktop-integration | Linux removable volumes before mounting (#677) |
+| `L:888-linux-volume-dbus-subscription` | FEATURE-NOT-PORTED | linux-desktop-integration | Subscribe to UDisks2 once; do not reconnect per poll (#888) |
+| `A:093` | FEATURE-NOT-PORTED | linux-desktop-integration | fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode |
+| `C:03c98b5ed` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997) |
+| `C:9274a0284` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: explain UDisks polkit refusals when mounting a drive (#1660) (#1822) |
+| `C:3abf67bda` | FEATURE-NOT-PORTED | macos | fix: re-land Set as Wallpaper on macOS 26 displays and Spaces (#1731) (#1782) |
+| `C:2b6288874` | FEATURE-NOT-PORTED | macos | fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745) |
+| `C:bc54a2cf3` | FEATURE-NOT-PORTED | macos | fix: macOS Set as Wallpaper reaches every display and Space (#1441) (#1442) |
+| `C:5be3712e8` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode) |
+| `C:bbe1ee481` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: suppress hyprpaper stdout/stderr when restarting |
+| `C:da3141f5f` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: restart hyprpaper instead of IPC for reliable wallpaper changes |
+
+### Batch WP: Windows, WSL and path portability
+
+Scar rows for Windows, WSL and non-UTF-8 paths (the shell is unverified on Windows). Items: 0 ledger, 0 polish/README/other, 27 scar. Default proof: **T+R**.
+
+Scar rows (27):
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:480-slow-mount-git-repo-probes` | FEATURE-NOT-PORTED | wsl-windows-paths | Issue 480: Keep optional Git folder decoration off slow listings |
+| `L:793-windows-directory-reopen-fat32` | FEATURE-NOT-PORTED | wsl-windows-paths | #793: reopening a Windows directory must not depend on file IDs |
+| `L:799-windows-native-identity` | FEATURE-NOT-PORTED | wsl-windows-paths | 799 — Directory spellings converge before listing and watch ownership |
+| `A:001` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-18 fix/touro-usb-hdd-removable: external USB hard drives report DriveType 3 (fixed), not 2 (#430) |
+| `A:002` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-18 fix/wsl-git-badge-delegation: delegate ALL git over `\\wsl.localhost` to native git; never open lib |
+| `A:005` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-17 fix/quickfind-wsl-deep-folders: `wsl.exe -- cmd` runs through the distro user's login shell |
+| `A:009` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths |
+| `A:070` | FEATURE-NOT-PORTED | wsl-windows-paths | fix/normalize-bare-drive-letter: Drive root must carry a separator |
+| `C:00a02b13f` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: classify USB hard drives as removable, not fixed (#430) |
+| `C:c98441bad` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: quickfind WSL deep folders - use wsl.exe --exec for find delegation (#423) |
+| `C:f79c12042` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: Quick Open delegates WSL UNC walks to the distro's find (#414) |
+| `C:6d8ead01f` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): allow deleting files on WSL/UNC paths |
+| `C:aebf309f7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): standardize path separators to fix Ctrl+P duplicates |
+| `C:ed335689d` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): batch of explorer UX fixes |
+| `C:ba7810715` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): suppress console windows from drive enumeration |
+| `C:8f9e017a0` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, G |
+| `C:7e8f89040` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): hide system folders by default + preview on removable/Google Drive/WSL |
+| `C:b76e26494` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): suppress console-window flash from spawned CLI processes |
+| `C:11ce212e4` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): manual hide failed due to mixed path separators |
+| `C:51b75c1af` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows dnd): separator-agnostic path equality for no-op drops |
+| `C:03cea04e8` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): resolve deferred Windows issues + marquee zoom offset |
+| `C:de435b529` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): UNC paths now drag through the plugin |
+| `C:00579f8f7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): engage native OLE drag and avoid UNC-path panics |
+| `C:834237fa4` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: handle UNC paths in breadcrumb/parent-path navigation |
+| `C:51d4a6e47` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: normalize bare drive letters in address bar (#33) |
+| `C:84ae52ca6` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: show home icon and resolve "Root" button on Windows paths |
+| `C:8e8b3d6e7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: handle Windows drive-letter paths in breadcrumb navigation |
+
+### Batch PX: Polish residuals and the pixel-check pass
+
+Typography tracking, backdrop blur, scrollbars everywhere, every "pixel check pending" claim, and polish-spec residuals with no feature home. Items: 1 ledger, 10 polish/README/other, 0 scar. Default proof: **P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `LB:themed-scrollbars` | `e2e/themed-scrollbars.spec.ts` | Partial | The thin pill scrollbar (`ui/scrollbar.rs`, spec § 12) sits on the file lists, palette, Quick Open, Search in Files, Settings, keybinding editor and cheatsheet (`every_scroller_carries_the_thin_scrollbar`, headless-verified; pixel check pending); peek cards and panels, Miller columns, the sidebar and the preview have none; no … (full note in ledger) | Gaps in note Ported; P |
+| `PS-2` | Typeface and header tracking (spec s12) (polish #2, #4) | Open | GPUI has no letter-spacing: the -0.01em body and 0.04em header tracking is absent. Needs gpui text-style support or an upstream patch. | P |
+| `PS-12a` | Context menu (spec s10) (polish #12) | Open | The reveal wipe is not drawn. | P |
+| `PS-15` | Dialog chrome (spec s11) (polish #15) | Open | Item PARTIAL: no backdrop blur (GPUI has no element backdrop filter). Decide: native blur path, or accept as N/A with a stated reason. | P |
+| `PS-23` | Scrollbars (spec s12) (polish #23) | Open | Thin pill scrollbar missing on peek cards and panels, Miller columns, the sidebar and the preview; the "scroller hovered" thumb state. | P |
+| `PS-35d` | Measurement callbacks (polish #35 notes) | Open | Pane viewport and Details header measurement callbacks still call `window.refresh()` mid-frame, which GPUI ignores; the navigation bar and breadcrumbs schedule the redraw after the frame, the others do not. | P |
+| `PX-1` | `e2e/single-tab-window-controls.spec.ts` (ledger Ported, pixel pending) | Ported, pixel check pending | Window controls beside a single tab; headless-verified only. | P |
+| `PX-2` | `e2e/user-report-small-window.spec.ts` (ledger Ported, pixel pending) | Ported, pixel check pending | Report dialog header and footer inside 480x360 at 125%; headless-verified only. | P |
+| `PX-3` | Tab fillets, hover pill, title fade (polish batch D) | Ported, pixel check pending | Batch D tab strip (fillets, inset hover pill, 16px title fade) is headless-verified; pixel check pending. | P |
+| `PX-4` | Context menu icons and column chooser (polish batch D / #12) | Ported, pixel check pending | 16px stroke icons on every item and the `.column-menu` style; pixel check pending. | P |
+| `PX-5` | Window controls under server decorations (polish batch D / #1) | Ported, pixel check pending | `window_controls_draw_under_server_decorations`; pixel check pending on Hyprland. | P |
+
+## 4. Test-hardening batches (HONOURED-UNTESTED scar rows)
+
+The code honours each rule, but no test would catch a regression. Done means a named test that fails if the rule is broken, then the scar ledger row moves to HONOURED-TESTED in the same commit. A rule found broken while writing the test is a defect: fix it and say so.
+
+### Batch T1 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `C:beeb9d157` | HONOURED-UNTESTED | clipboard | fix(clipboard): await native copy before closing menu |
+| `L:927-wayland-cut-per-write-identity` | HONOURED-UNTESTED | clipboard | #927 — Wayland Cut needs per-write identity, not matching bytes |
+| `A:061` | HONOURED-UNTESTED | dnd | fix/reenable-native-drag-drop: External drops need Tauri's native handler |
+| `A:123` | HONOURED-UNTESTED | dnd | fix/multi-file-drag-drop: Multi-File Drag and Drop |
+| `A:148` | HONOURED-UNTESTED | dnd | tauri-gkwz: Can't Drag Folders in Tiles View |
+| `A:196` | HONOURED-UNTESTED | dnd | 2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover |
+| `A:200` | HONOURED-UNTESTED | dnd | 2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path |
+| `C:781670d86` | HONOURED-UNTESTED | dnd | fix: suppress drop-target highlight when dragging to same folder |
+| `C:a2d7f5d3a` | HONOURED-UNTESTED | dnd | fix: fix multi-file drag and drop (#fix/multi-file-drag-drop) |
+| `C:bd4ada48b` | HONOURED-UNTESTED | dnd | fix(views): double-drop, rename guards, progressive rendering, view parity |
+| `A:146` | HONOURED-UNTESTED | file-list-views | tauri-8ytw / tauri-j9aa: Context Menu Not Appearing on Second Click / Missing for Files |
+| `A:210` | HONOURED-UNTESTED | file-list-views | chore/file-list-scroll-jank-investigation (#469): residual scroll jank = Details view rendered EVERY row (virt |
+| `C:0feffaecc` | HONOURED-UNTESTED | file-list-views | fix: Details view scroll jank — flex min-height:auto defeated virtualization, all rows rendered (#469) |
+| `C:57b78535b` | HONOURED-UNTESTED | file-list-views | fix: label every media-thumbnail extension as media (#1597) (#1908) |
+| `C:6949f9ac6` | HONOURED-UNTESTED | file-list-views | fix: correct context menu position with CSS zoom and viewport clamping |
+| `C:9ce5e90bc` | HONOURED-UNTESTED | file-list-views | fix bugs |
+| `L:1597-media-extension-tables` | HONOURED-UNTESTED | file-list-views | Media extension tables disagreed (#1597) |
+| `L:821-html-web-document-icon` | HONOURED-UNTESTED | file-list-views | HTML web-document icons |
+| `R:comp-03` | HONOURED-UNTESTED | file-list-views | File-list views and panes: - Keep high-frequency hover feedback on file entries, sidebar navigation, and tabs  |
+| `C:4422cd756` | HONOURED-UNTESTED | marquee | fix: remove 32px marquee boundary in list/tiles views |
+| `L:1387-marquee-drag-end-initial-time` | HONOURED-UNTESTED | marquee | #1387 — first clicks after page load read as a marquee drag release |
+| `R:comp-09` | HONOURED-UNTESTED | marquee | File-list views and panes: - The marquee band is five container-sized layers that only ever change `transform` |
+| `A:086` | HONOURED-UNTESTED | miller-columns | feat/miller-arrow-nav: Miller View Arrow Key Navigation |
+
+### Batch T2 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `C:6e7012013` | HONOURED-UNTESTED | miller-columns | fix: arrow select-first works with miller view (#fix/arrow-select-first-v2) |
+| `C:04b784b31` | HONOURED-UNTESTED | selection | fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename) |
+| `C:218f24210` | HONOURED-UNTESTED | selection | fix: use tick + rAF for type-ahead scroll timing |
+| `R:comp-06` | HONOURED-UNTESTED | selection | File-list views and panes: - ExplorerPane owns window-level file-list shortcuts, but FileList owns each virtua |
+| `A:007` | HONOURED-UNTESTED | file-ops | 2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites |
+| `A:044` | HONOURED-UNTESTED | file-ops | fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args |
+| `A:045` | HONOURED-UNTESTED | file-ops | fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background |
+| `A:079` | HONOURED-UNTESTED | file-ops | fix/disable-slow-click-rename: Remove Slow-Click-to-Rename |
+| `A:088` | HONOURED-UNTESTED | file-ops | fix/new-folder-empty-dir: New Folder in Empty Directory |
+| `A:136` | HONOURED-UNTESTED | file-ops | tauri-qz5t: Copy/Paste Folder with Files Not Working |
+| `A:151` | HONOURED-UNTESTED | file-ops | Mock `create_directory` Missing Duplicate Check |
+| `A:175` | HONOURED-UNTESTED | file-ops | fix/context-menu-close-on-cut-copy: Context menu not closing after Cut/Copy |
+| `C:1d503adc1` | HONOURED-UNTESTED | file-ops | fix: directory-into-itself guard fails closed when canonicalization fails |
+| `C:44d53520e` | HONOURED-UNTESTED | file-ops | fix: bind permanent deletion to the selected object (#739) (#762) |
+| `C:48a999321` | HONOURED-UNTESTED | file-ops | fix: pass entries to confirmDelete after dialog closes |
+| `C:48ea0feac` | HONOURED-UNTESTED | file-ops | fix: inline new-folder editor renders inside the virtual list (#257) |
+| `C:4d9895cc3` | HONOURED-UNTESTED | file-ops | fix: allow new folder creation in empty directories (#fix/new-folder-empty-dir) |
+| `C:644c8390e` | HONOURED-UNTESTED | file-ops | fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands) |
+| `C:7fb49e5f0` | HONOURED-UNTESTED | file-ops | fix: add inline rename to list and tiles views |
+| `C:9294fd112` | HONOURED-UNTESTED | file-ops | fix: inline rename is pane-owned, so other panes never cancel it (#1960) (#1962) |
+| `C:a7a5bdc13` | HONOURED-UNTESTED | file-ops | fix: delete confirmation is pane-owned, so it never opens in a hidden tab (#1956) (#1958) |
+| `C:b9765cd60` | HONOURED-UNTESTED | file-ops | fix: Use content_only mode for recursive directory copy/move |
+| `C:f47f110a1` | HONOURED-UNTESTED | file-ops | fix: dismiss delete modal immediately, move progress to toast |
+
+### Batch T3 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1594-symlink-into-own-target` | HONOURED-UNTESTED | file-ops | Moving a symlink into its own target is not "into itself" (#1594) |
+| `L:1956-delete-dialog-per-pane` | HONOURED-UNTESTED | file-ops | #1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts |
+| `L:1960-rename-per-pane` | HONOURED-UNTESTED | file-ops | #1960 — Inline rename was window-global and matched by path in every pane |
+| `L:739-permanent-delete-identity` | HONOURED-UNTESTED | file-ops | #739 — permanent deletion must bind to the selected object |
+| `C:23cb322ef` | HONOURED-UNTESTED | listing-backend | fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181) |
+| `C:c52d99173` | HONOURED-UNTESTED | trash | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) |
+| `L:1919-recycle-bin-label` | HONOURED-UNTESTED | trash | #1919 — "Trash" shown on Windows instead of "Recycle Bin" |
+| `L:660-linux-recycle-bin-launcher-fallback` | HONOURED-UNTESTED | trash | Linux Recycle Bin launcher fallback |
+| `L:757-linux-trash-directory-terminal-handler` | HONOURED-UNTESTED | trash | Linux Trash can open a terminal through the directory MIME default (#757) |
+| `C:6f8b86fde` | HONOURED-UNTESTED | undo-redo | fix: share entry admission with native rename inverses (#751) |
+| `C:db0bf7ac5` | HONOURED-UNTESTED | undo-redo | fix: admit exact native Trash Undo and Redo effects (#750) |
+| `L:740-inverse-trash-admission` | HONOURED-UNTESTED | undo-redo | #740: Native history ownership does not exclude filesystem mutations |
+| `L:749-inverse-rename-admission` | HONOURED-UNTESTED | undo-redo | #749: Rename history needs filesystem admission too |
+| `A:046` | HONOURED-UNTESTED | watcher-refresh | fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs |
+| `A:149` | HONOURED-UNTESTED | watcher-refresh | tauri-nweq: Cross-Window Drag Doesn't Refresh Source Window |
+| `C:1b8c576d0` | HONOURED-UNTESTED | watcher-refresh | fix: avoid UI flash on refresh when nothing changed |
+| `C:882263e1c` | HONOURED-UNTESTED | watcher-refresh | fix: isolate recursive search watches from navigation; release v1.11.6 (#1028) |
+| `C:b8a536be2` | HONOURED-UNTESTED | watcher-refresh | fix: quick-open-watch-navigation-stall — directories can remain Loading for ~30 seconds (#1157) |
+| `L:1028-recursive-watch-navigation-isolation` | HONOURED-UNTESTED | watcher-refresh | Recursive search watching must not own the navigation lock (#1028) |
+| `L:1593-watcher-debounce-starvation` | HONOURED-UNTESTED | watcher-refresh | Watcher debounce needs a maximum wait (#1593) |
+| `R:state-07` | HONOURED-UNTESTED | watcher-refresh | Watchers and listings: - Watcher callbacks are delayed work: capture the explorer path when queuing a refresh  |
+| `C:1a1503a20` | HONOURED-UNTESTED | folder-peek | fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296) |
+| `C:5ea389e46` | HONOURED-UNTESTED | folder-peek | fix: add hover navigation to caretless folder peeks (#1316) (#1321) |
+
+### Batch T4 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `L:1240-folder-peek-list` | HONOURED-UNTESTED | folder-peek | List cards (#1240, folder peek phase 3) |
+| `L:1294-tiles-peek-tab-and-tile-size` | HONOURED-UNTESTED | folder-peek | #1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles |
+| `L:1316-caretless-folder-open` | HONOURED-UNTESTED | folder-peek | #1316 — Mouse navigation with peek carets hidden |
+| `L:1323-permanent-peek-drop` | HONOURED-UNTESTED | folder-peek | Permanent peek drop destinations |
+| `L:1330-list-peek-lineage` | HONOURED-UNTESTED | folder-peek | List peek lineage |
+| `A:202` | HONOURED-UNTESTED | git-graph | fix/git-graph-refresh-and-remotes (#432): Graph refresh race, F5 ownership, remote checkout |
+| `A:219` | HONOURED-UNTESTED | git-graph | fix/500 long changed-file names: `word-break: break-all` is not a truncation strategy, and `flex-shrink` weigh |
+| `C:9e95a6f6a` | HONOURED-UNTESTED | themes-zoom | fix: theme Git repository badge colour (#646) |
+| `A:062` | HONOURED-UNTESTED | breadcrumbs-address | fix/address-bar-hides-nav-buttons: Hide the whole navigation bar, not just the address portion |
+| `C:178784539` | HONOURED-UNTESTED | breadcrumbs-address | fix: address bar autocomplete shows only folders (#fix/addressbar-folder-only) |
+| `C:280173c3b` | HONOURED-UNTESTED | breadcrumbs-address | fix: auto-select first suggestion in address bar autocomplete |
+| `C:652c88d0b` | HONOURED-UNTESTED | breadcrumbs-address | fix: hide nav buttons when address bar is hidden (#37 follow-up) |
+| `L:711-address-bar-enter-prefers-typed-path` | HONOURED-UNTESTED | breadcrumbs-address | 711: Enter must confirm the typed address-bar path |
+| `A:091` | HONOURED-UNTESTED | keyboard-focus | fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead |
+| `A:137` | HONOURED-UNTESTED | keyboard-focus | tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times |
+| `A:152` | HONOURED-UNTESTED | keyboard-focus | Enter Key Leaking Through Modal Dialogs to Global Command Handler |
+| `C:0fb88710d` | HONOURED-UNTESTED | keyboard-focus | fix: a window Modal in a hidden tab never owns input (#1959) (#1961) |
+| `C:29091632a` | HONOURED-UNTESTED | keyboard-focus | fix: ignore keyboard events from inputs in ExplorerPane handler |
+| `C:31fa14a9f` | HONOURED-UNTESTED | keyboard-focus | fix: window shortcuts from text fields and Option+punctuation on macOS (#1741) |
+| `C:76ceaea96` | HONOURED-UNTESTED | keyboard-focus | fix: PageUp/Down skips file nav when any modifier held, add Ctrl+PgUp/Down bindings |
+| `C:909e1528c` | HONOURED-UNTESTED | keyboard-focus | fix: close context menu after Cut/Copy actions |
+| `C:a3d087e8d` | HONOURED-UNTESTED | keyboard-focus | fix: prevent type-ahead from hijacking keystrokes during inline rename |
+| `C:e925fe206` | HONOURED-UNTESTED | keyboard-focus | fix: prevent chord suffix keys from triggering type-ahead navigation (#fix/chord-key-leak) |
+
+### Batch T5 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `C:ed8b42f8e` | HONOURED-UNTESTED | keyboard-focus | fix: focus selected item after navigation for arrow key support |
+| `C:ffbe23a46` | HONOURED-UNTESTED | keyboard-focus | fix: ArrowLeft goes up even in empty folders in miller+details (#fix/arrow-select-first-v2) |
+| `L:1730-field-shortcuts` | HONOURED-UNTESTED | keyboard-focus | #1730 — Window shortcuts from text fields; Option+punctuation on macOS |
+| `L:1959-modal-hidden-tab-ownership` | HONOURED-UNTESTED | keyboard-focus | #1959 — A window Modal inside a hidden tab owned input and locked every shortcut |
+| `L:29-pane-dialog-lifetimes` | HONOURED-UNTESTED | keyboard-focus | TraceExplorer #29: pane dialog lifetime and input ownership |
+| `L:624-file-list-boundary-shortcuts` | HONOURED-UNTESTED | keyboard-focus | #624: Boundary shortcuts must own selection and virtualization together |
+| `C:f08a28e79` | HONOURED-UNTESTED | navigation-history | fix: change empty folder button from "Go up" to "Go back" |
+| `C:57613bf34` | HONOURED-UNTESTED | other | fix: no panics on poisoned mutexes (#110) |
+| `A:017` | HONOURED-UNTESTED | sidebar-bookmarks | fix/sidebar-ux-polish (#101): Sidebar toggle, activity bar removal, X button styling |
+| `A:052` | HONOURED-UNTESTED | sidebar-bookmarks | fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll |
+| `C:7f11b38d6` | HONOURED-UNTESTED | sidebar-bookmarks | fix: include recycle bin in sidebar (#616) |
+| `C:a44bdfc30` | HONOURED-UNTESTED | sidebar-bookmarks | fix: refresh drives sidebar on mount-base fs events |
+| `C:c0ea4a86a` | HONOURED-UNTESTED | sidebar-bookmarks | fix: enumerate Linux removable drives from mount table (#630) |
+| `L:546-linux-mount-table-drive-enumeration` | HONOURED-UNTESTED | sidebar-bookmarks | Linux mount-table drive enumeration (#546) |
+| `R:files-11` | HONOURED-UNTESTED | sidebar-bookmarks | Linux volumes (#677, #888; ADR 0025): Linux removable-volume discovery combines a single mount-table snapshot  |
+| `C:3c3860740` | HONOURED-UNTESTED | tabs-panes | fix: refresh inactive-tab explorers on directory-changed |
+| `C:4c7370e92` | HONOURED-UNTESTED | tabs-panes | fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006) |
+| `C:e3b736a5e` | HONOURED-UNTESTED | tabs-panes | fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984) |
+| `L:1729-new-tab-selection-flash` | HONOURED-UNTESTED | tabs-panes | #1729 — Ctrl+T dropped the selection highlight and preview for a frame |
+| `L:1983-pane-click-reveal-scroll` | HONOURED-UNTESTED | tabs-panes | #1983 — clicking a pane scrolled an overflowing workspace |
+| `L:2005-split-panes-shrink-to-fit` | HONOURED-UNTESTED | tabs-panes | #2005 — Split panes shrink to fit; the workspace never scrolls |
+| `A:071` | HONOURED-UNTESTED | linux-desktop-integration | feat/sidebar-removable-drives: Platform-specific volume enumeration |
+| `C:e2ed5bb44` | HONOURED-UNTESTED | linux-desktop-integration | fix: resolve correct xdg handler for files by extension, not content |
+
+### Batch T6 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `C:377cdd833` | HONOURED-UNTESTED | ai | fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209) |
+| `C:7ae5a921f` | HONOURED-UNTESTED | plugins | fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540) |
+| `C:e1d4b8ad3` | HONOURED-UNTESTED | plugins | fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038) |
+| `C:f57df1adb` | HONOURED-UNTESTED | plugins | fix: plugin enable/disable race leaving a disabled plugin active (#151) |
+| `L:1037-plugin-profile-lock-release` | HONOURED-UNTESTED | plugins | Plugin profile ownership must release the lock explicitly |
+| `L:1433-plugin-profile-owner` | HONOURED-UNTESTED | plugins | Naming the plugin profile owner |
+| `L:1528-pending-plugin-queue-late-ownership` | HONOURED-UNTESTED | plugins | Queued plugin installs wait for ownership, not for startup |
+| `A:048` | HONOURED-UNTESTED | preview | fix/cached-previews-update-when-file-changes: Bust mtime through both layers |
+| `C:3ebfba579` | HONOURED-UNTESTED | preview | fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043) |
+| `L:1040-preview-large-folder-lag` | HONOURED-UNTESTED | preview | #1040 — Previewing a huge folder lagged the UI |
+| `L:1332-html-preview` | HONOURED-UNTESTED | preview | HTML preview needs a document boundary |
+| `R:comp-32` | HONOURED-UNTESTED | preview | Previews: HTML previews use a sandboxed `srcdoc` iframe in `HtmlPreview.svelte`, with no script or same-origin |
+| `R:state-14` | HONOURED-UNTESTED | preview | Previews: Preview file-kind precedence lives only in `domain/preview-kind.ts`. File loaders, image holds/cache |
+| `A:025` | HONOURED-UNTESTED | thumbnails | fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload |
+| `A:135` | HONOURED-UNTESTED | thumbnails | tauri-1rzt: Laggy Image Previews |
+| `C:2390084e4` | HONOURED-UNTESTED | thumbnails | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux |
+| `C:91d49e193` | HONOURED-UNTESTED | thumbnails | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) |
+| `C:d66fce459` | HONOURED-UNTESTED | thumbnails | fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248) |
+| `C:1bc42db42` | HONOURED-UNTESTED | git-status | fix: git status loading flag stays set until all pane fetches settle |
+| `C:35c642de2` | HONOURED-UNTESTED | git-status | fix: delegate all WSL git to native git, dedup fetches, hold loading state (#425, #426) |
+| `L:426-git-status-cancellation` | HONOURED-UNTESTED | git-status | Issue 426: cancelling abandoned Git status scans |
+| `A:019` | HONOURED-UNTESTED | scm | feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions |
+| `A:030` | HONOURED-UNTESTED | scm | fix/disable-git-source-control-option (#92): Fully disable git SCM |
+
+### Batch T7 (23 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `A:038` | HONOURED-UNTESTED | scm | feat/scm-commit-button-enabled-with-empty-message (#79): Affordance follow-up |
+| `C:1d76df8bd` | HONOURED-UNTESTED | scm | fix: prevent stale watcher refresh from overwriting SCM state on navigation |
+| `C:399f18757` | HONOURED-UNTESTED | scm | fix: audit-frontend-batch frontend leads (#1823) (#1828) |
+| `C:97e3383cc` | HONOURED-UNTESTED | scm | fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466) |
+| `C:a51964d28` | HONOURED-UNTESTED | scm | fix: add stopPropagation to SCM commit Enter handler |
+| `L:1823-audit-frontend-batch` | HONOURED-UNTESTED | scm | #1823 audit-frontend-batch |
+| `C:5ed3e1224` | HONOURED-UNTESTED | content-search | fix: Eliminate content search lag with virtual scrolling and time-based batching |
+| `C:75a4b74d7` | HONOURED-UNTESTED | content-search | fix: suppress autocomplete pill on content search inputs |
+| `A:035` | HONOURED-UNTESTED | keybindings | refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands |
+| `C:08e3d437d` | HONOURED-UNTESTED | keybindings | fix: Capture keyboard events during shortcut recording |
+| `C:1ac6b0172` | HONOURED-UNTESTED | keybindings | fix: change Ctrl+M chords back to Alt+M (#fix/revert-chord-prefix) |
+| `C:57d91c031` | HONOURED-UNTESTED | keybindings | fix: directional pane split defaults move to Cmd/Super+Alt+P/L/;/' (#239) |
+| `C:5ce57099c` | HONOURED-UNTESTED | keybindings | fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313) |
+| `C:d2e47c3bf` | HONOURED-UNTESTED | keybindings | fix: show effective navigation shortcuts in tooltips (#997) |
+| `C:fdf7d29b2` | HONOURED-UNTESTED | keybindings | fix: Super+Alt pane-split hotkeys work on Linux/WebKitGTK (#244) |
+| `L:1174-keydown-availability-cost` | HONOURED-UNTESTED | keybindings | Keydown routing must match keys before evaluating availability (#1174) |
+| `L:1309-legacy-sidebar-binding` | HONOURED-UNTESTED | keybindings | #1309 — Old Files Sidebar binding conflicts with Terminal |
+| `L:848-navigation-shortcut-tooltips` | HONOURED-UNTESTED | keybindings | Navigation shortcut tooltips must use effective bindings |
+| `R:comp-20` | HONOURED-UNTESTED | keybindings | Overlays, menus and dialogs: - Shortcut hints in command-owned UI must come from `getCommandShortcut(commandId |
+| `A:050` | HONOURED-UNTESTED | palette-commands | feat/command-palette-sort-modifiers: piggyback existing toggle semantics |
+| `A:191` | HONOURED-UNTESTED | palette-commands | 2026-07-10 fix/command-palette-lag (#234): palette felt ~150ms slow to open |
+| `C:5892db517` | HONOURED-UNTESTED | palette-commands | fix: separate file and background context menus |
+| `C:9482140ed` | HONOURED-UNTESTED | palette-commands | fix: prevent spurious selection jump in QuickOpen/CommandPalette on open |
+
+### Batch T8 (24 rows)
+
+| Scar row | Status | Feature | Rule or fix |
+|---|---|---|---|
+| `A:004` | HONOURED-UNTESTED | quick-open | 2026-07-18 fix/quickfind-deferred-exact-match: penalties must not apply to exact matches |
+| `A:072` | HONOURED-UNTESTED | quick-open | fix/quickopen-hover-selection: Don't let initial hover override keyboard selection |
+| `C:3da123d53` | HONOURED-UNTESTED | quick-open | fix: add safety cap for non-streaming search, keep streaming uncapped |
+| `C:411486345` | HONOURED-UNTESTED | quick-open | fix: exempt exact name matches from the quickfind deferred penalty (#427) |
+| `C:55913e428` | HONOURED-UNTESTED | quick-open | fix: QuickOpen/CommandPalette mouseMoved guard fails on macOS |
+| `C:68973e310` | HONOURED-UNTESTED | quick-open | fix: remove arbitrary walk entry limit from search |
+| `C:6a9033b32` | HONOURED-UNTESTED | quick-open | fix: speed up Quick Open in large directories (#653) |
+| `C:b3d087495` | HONOURED-UNTESTED | quick-open | fix(quick-open): stop selection jumping to the cursor on results re-render |
+| `C:b59c7c76c` | HONOURED-UNTESTED | quick-open | fix: debounce recursive Quick Open searches (#615) |
+| `C:c44d33e22` | HONOURED-UNTESTED | quick-open | fix: keep dev builds in foreground and search from CWD in QuickOpen |
+| `C:fa156dcc4` | HONOURED-UNTESTED | quick-open | fix: improve Ctrl+P search to find items in large directory trees |
+| `A:066` | HONOURED-UNTESTED | settings | feat/allow-hiding-address-bar: New setting + command |
+| `A:216` | HONOURED-UNTESTED | settings | fix/506-git-repo-folder-icon (#506): flipping a default is a no-op for every existing install |
+| `C:02b181f3f` | HONOURED-UNTESTED | settings | fix(backend): harden aux modules; enable CSP and trim capabilities |
+| `L:605-config-autoreload-writer-ownership` | HONOURED-UNTESTED | settings | #605: config autoreload needs end-to-end ownership and watcher coverage |
+| `A:014` | HONOURED-UNTESTED | terminal | 2026-07-05 fix/terminal-output-race: reserve event ids before spawning emitters |
+| `C:efe4dbeff` | HONOURED-UNTESTED | terminal | fix: use correct terminal-specific args for open in terminal |
+| `A:215` | HONOURED-UNTESTED | startup-session | fix/481 debounce-tab-state-persistence: `localStorage.setItem` is a UI-thread fsync under WebKitGTK, and the f |
+| `C:1bcd5dd4c` | HONOURED-UNTESTED | startup-session | fix: navigate to launch cwd even when restoring saved state |
+| `C:7a8649c1b` | HONOURED-UNTESTED | startup-session | fix: skip cwd override when launched from desktop (cwd=/ or $HOME) |
+| `C:b0908b763` | HONOURED-UNTESTED | startup-session | fix: capture cwd in main() before Tauri changes it, support CLI arg |
+| `C:f46ac7c66` | HONOURED-UNTESTED | startup-session | fix: ignore launcher-artifact cwd on startup (#408) |
+| `C:25dbea7d0` | HONOURED-UNTESTED | window-chrome | fix: stack toast notifications instead of overlapping |
+| `R:state-11` | HONOURED-UNTESTED | window-chrome | Windows: titles, launch and startup: - Native window titles have two phases: every creation path (Rust main, f |
+
+## 5. Shared-crate prerequisites
+
+Items below need code to move into `explorer-core` or `explorer-platform` (a dev PR, merged and synced into this branch through a `dev-sync-*` branch) before the GPUI side can be built. The batch agent opens that PR first. "Verify" means the ledger or README names the dependency but a later commit may already have moved it; check the code before opening a PR.
+
+| # | Needed by | What must move or exist | Evidence | State |
+|---|---|---|---|---|
+| 1 | L (`LB:theme-from-image`, `LB:theme-from-image-selection`, `RM-36`) | Palette extraction (median cut) from `src-tauri/src/palette.rs` into `explorer-platform` | ledger `theme-from-image.spec.ts`: "needs that extraction first" | Open: dev PR first |
+| 2 | L (layouts) | Layout definitions (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact, user layouts) are CSS in `src/lib/themes`; a native layout model (`domain::layout`) with the geometry tokens, and the user-layout file listing, ideally shared in `explorer-core` | ledger `layout-themes`, `floating-islands`; `docs/layout-themes.md` | Open: design first |
+| 3 | PV (`LB:pdf-*`, `LN:pdf-preview`) | A PDF renderer. `explorer-platform` has the byte transport only; pick a renderer (pdfium, mupdf) and put page rasterisation behind a platform service | README "Content views" | Open: library decision first |
+| 4 | PV (`LB:video-*`, `LN:video-*`, `RM-14`) | A video decoder and audio path; `explorer-platform` has codec sniffing and `media_duration` only. Frame extraction for thumbnails also needs it | README "Content views" | Open: library decision first |
+| 5 | PV (`LB:markdown-math`) | KaTeX-class math layout (no GPUI crate does this); either a Rust LaTeX layout crate or rasterise through a platform service | ledger `markdown-math` | Open: decision |
+| 6 | PL (`LB:ai-generated-column`) | The folder-agent service (`ai_agent_run`) behind a platform seam, and a Details column provider contract | ledger `ai-generated-column` | Open: dev PR first |
+| 7 | PL (`LB:plugin-file-icons-columns`) | Icon and Details-column contribution kinds in the plugin contribution registry; the demo `demo://` provider | ledger `plugin-file-icons-columns` | Open: registry first |
+| 8 | FO2 (`LN:move-retirement`, `LN:file-move-recovery`, `LN:file-recovery`) | Enabling the platform `durable-recovery` feature for the GPUI build (it is opt-in in the app too); decision plus a test pass | ledger native rows | Open: decision |
+| 9 | RD (`LB:slow-load-diagnostics`) | `src/lib/domain/load-diagnostics.ts` (watchdog and report formatter) ported to Rust in `explorer-core`/`explorer-platform`, shared with the app's eventual use | ledger `slow-load-diagnostics` | Open: dev PR first |
+| 10 | RD (`LB:auto-update`, `LB:update-notice*`) | An updater service independent of `tauri-plugin-updater` (channel, signature check, install), in `explorer-platform` | ledger `auto-update` | Open: design first |
+| 11 | GG2 (`LB:git-network-cancellation`, `LN:git-graph-pull`, `RM-8`) | Pull/push/remote-branch-delete operations with a cancellable job handle, from the graph Rust commands in `src-tauri` into `explorer-platform` | ledger `git-network-cancellation`, README | Verify, then dev PR |
+| 12 | GG2 (`LB:git-graph-pr-*`, avatars) | GitHub PR reads and mutations and the avatar cache, from `src-tauri` into `explorer-platform` | ledger "out of scope for the port" | Open: scope decision (section 6) |
+| 13 | GG (`LB:git-graph-merge-base`, `RM-6`, `LB:git-open-issues`) | Merge-base / fork-point and lineage queries already live in `explorer-platform` (`git_history::{merge_base, branch_authors, commit_file_diff_at}`, `git_branch_status::classify_branches`, `git_actions::git_sync_local_branches`); `LB:git-open-issues` still needs `git_issues_url_for_root`, `selected_remote`, and `parse_github_remote` extracted from `src-tauri/src/github.rs` into `explorer-platform` | ledger `git-graph-merge-base`, `git-open-issues` | Verified (GG queries present; `git-open-issues` needs dev PR) |
+| 14 | DV2 (`RM-24`) | Icon-pack data and selection (`default-file-icons`) in `explorer-core` | ledger `default-file-icons` | Open |
+| 15 | DV2 (`RM-21`) | Per-folder sort persistence and the shared sort setting document | README "Selection and history" | Open |
+| 16 | SC (`RM-9`..`RM-13`) | Archive/Trash/ignore and Initialize Repository operations; `git_discard` already exists in `explorer-platform` | README "SCM" | Verify |
+| 17 | IE (`LB:image-editor`, `LB:image-crop`) | Image edit operations (crop, rotate, save-as-version) as a platform service, as the app's editor commands | ledger `image-editor` | Verified 2026-12-07 (batch IE): capture, encoding, source verification, staging and verified replace are platform code (`explorer_platform::image_crop`, `files::image_crop`, `replacement::replace_verified`); the core editor only crops (rotate and versions are package tools, ADR 0033). Open: the save orchestration (`SavePlan` in `src-tauri/src/files/image_crop.rs`) is app code, ported into the shell's `model/image_crop.rs` with a `Retire-when`; move it into `explorer-platform` in a dev PR so both shells share it |
+| 18 | OS (`LB:file-picker`) | The WebView's file-picker mode is a launch/IPC contract (`docs/1003-picker-source-navigation`); decide the native contract (portal or in-app) | ledger `file-picker` | Open: design |
+| 19 | FP (`LB:lineage-peek`, `LB:list-peek-lineage`, `LB:lineage-prompt-labels`) | Entry lineage contract (`docs/plugin-entry-lineage.md`) and its provider seam in the shared host | ledger `lineage-peek` | Open: design (partly ADR 0033) |
+
+Already moved (no prerequisite left): image providers and AI prompt seams (#2076), report clipboard routing and the recent-actions trail (`9ec74deda`), collation (#2073), `image_resolution`, `media_duration`, `open_history` (#2023).
+
+## 6. N/A (WebView) audit list
+
+The ledger marks 48 rows N/A (WebView): 42 Browser and 6 Native. The 8 rows that cite ADR 0033 are in section 7, not here. The maintainer audits the rest: **Verdict** is the agent's suggestion, not a decision. Nothing in this table is open work until the maintainer reopens it.
+
+| Row | Ledger reason | Verdict |
+|---|---|---|
+| `e2e/context-menu-island-position.spec.ts` | Island layout/material CSS stacking | REOPENED (RN-1): the menu inside the island layout is user-visible. |
+| `e2e/details-virtualization.spec.ts` | DOM row windowing contract | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/file-list-backward-focus.spec.ts` | DOM Shift+Tab focus traversal engine | SUSPICIOUS: Shift+Tab out of the list is real behaviour; see PS-47. |
+| `e2e/file-list-focus.spec.ts` | DOM composite focus and tabindex model | SUSPICIOUS: the native keyboard contract is covered, but Tab into/out of the list is not captured (see PS-47). |
+| `e2e/folder-peek-renderer.spec.ts` | Lazy renderer focus ownership; the native views are not loaded lazily | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/git-graph-detail-layout.spec.ts` | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel | SUSPICIOUS: the native detail panel is a different layout (bottom panel vs inline details); a user-visible divergence that needs an accepted reason. |
+| `e2e/hover-responsiveness.spec.ts` | CSS animated hover settling | Low: hover settling is visible; the native hover is immediate. Accept with that reason. |
+| `e2e/icon-shadow-filter.spec.ts` | CSS filter on icons | SUSPICIOUS: icon drop shadow is visible; check the native icons draw it. |
+| `e2e/image-preview-pan-performance.spec.ts` | Compositor-backed CSS transform pan | Low: pan smoothness matters natively too; needs a perf measurement, not a CSS test. |
+| `e2e/keyboard-traversal.spec.ts` | DOM Tab order across regions | SUSPICIOUS: Tab order across regions is real behaviour (accessibility); the native shell needs its own tab-order contract. |
+| `e2e/lazy-dialog-failure.spec.ts` | Lazy JS chunk load failure | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/lazy-dialog-lifetime.spec.ts` | Lazy JS chunk dialog teardown | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/lazy-git-graph.spec.ts` | Lazy JS chunk loading of graph | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/marquee-compositor-only-scrollbar.spec.ts` | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/modal-focus-trap.spec.ts` | DOM focus trap primitive | SUSPICIOUS: a native modal must also trap focus; needs a test of its own. |
+| `e2e/modal-hidden-tab-ownership.spec.ts` | WebView modal-ownership across hidden tabs | SUSPICIOUS: which tab owns a modal is user-visible (delete dialog row `delete-dialog-retained-tab` is Partial for the same reason). |
+| `e2e/modal-opening.spec.ts` | Composited CSS entrance animations | SUSPICIOUS: entrance animation is visible motion; accept or build. |
+| `e2e/overlay-stacking.spec.ts` | DOM layering over title bar | Low: layering over the title bar is visible; cover with a layout test. |
+| `e2e/pane-creation-motion.spec.ts` | Animated reveal coordination in the DOM | SUSPICIOUS: animated pane reveal is visible motion; accept or build. |
+| `e2e/pane-creation-perf.spec.ts` | DOM layout settling during animated pane creation | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/pane-dialogs.spec.ts` | Window child dialog lifetime per pane | SUSPICIOUS: dialog lifetime per pane is user-visible (closing a pane must close its dialog). |
+| `e2e/pane-materialization.spec.ts` | DOM initial-paint bounding of 64 panes | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/pane-viewport.spec.ts` | CSS fractional-zoom scrollbar fit | Low: fractional-zoom scrollbar fit; check at 125/150% zoom. |
+| `e2e/performance.spec.ts` | WebView startup and render timing budgets | SUSPICIOUS: startup and render budgets still matter; track as a native perf budget (ADR 0032 gates), not as N/A. |
+| `e2e/startup-phase-ready.spec.ts` | JS startup phase markers | Accept (JS phase markers) but the native startup measurements need an equivalent. |
+| `e2e/startup-ready.spec.ts` | JS startup readiness reporting | Accept (JS readiness reporting). |
+| `e2e/tab-outline-matrix-compact.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the same matrix for Compact; reopen with Batch L if the native tab outline varies per layout. |
+| `e2e/tab-outline-matrix-default.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the default outline is native (tab fillets exist); keep N/A only if the fillet tests cover the matrix cases. |
+| `e2e/tab-outline-matrix-islands.spec.ts` | CSS tab outline rendering matrix | REOPENED (RN-2): tab outline in island mode is user-visible. |
+| `e2e/tab-outline-matrix-ledger.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the same matrix for Hairline Ledger; reopen with Batch L. |
+| `e2e/tab-state-write-coalescing.spec.ts` | localStorage write coalescing | Accept: pure DOM/CSS/JS artefact. |
+| `e2e/theme-no-flash.spec.ts` | Pre-paint theme application in WebView | Low: the native window must open on the theme background; check on a real compositor. |
+| `e2e/tiles-fullscreen-exit-frames.spec.ts` | Fullscreen preview exit frame sequencing | Low: exit flicker is visible; check natively. |
+| `e2e/tiles-perf-logging.spec.ts` | DOM onscroll handler wiring | Accept. |
+| `e2e/tiles-scroll-perf.spec.ts` | WebView scroll jank measure | Low: scroll jank applies natively; needs a measurement. |
+| `e2e/virtualization-windowing.spec.ts` | DOM virtualization contract | Accept: pure DOM/CSS/JS artefact. |
+| `e2e-tauri/specs/gated-describe.ts` | Shared WebDriver helper, no tests | Accept: pure DOM/CSS/JS artefact. |
+| `e2e-tauri/specs/git-watch-renderer-crash.spec.ts` | Renderer crash lease reclaim; no renderer process | Accept: pure DOM/CSS/JS artefact. |
+| `e2e-tauri/specs/helpers.ts` | Shared WebDriver helper, no tests | Accept: pure DOM/CSS/JS artefact. |
+| `e2e-tauri/specs/panel-layout.spec.ts` | Inline WebView panels and separator keys | Low: "separator keys" are ported for the sidebar (panel_resize.rs); confirm for the other panels. |
+
+### Scope-out claims awaiting maintainer acceptance
+
+These are open Gap rows whose ledger note says the feature is "out of scope for the port". The goal is full parity, so they stay open until the maintainer accepts the exclusion in writing (record it in the item's status).
+
+| Items | Claim | Where |
+|---|---|---|
+| `LB:pdf-preview`, `LB:pdf-preview-narrow-controls`, `LB:pdf-fullscreen-arrows`, `LN:pdf-preview` | "No PDF viewer (out of scope for the preview port)" | Batch PV |
+| `LB:video-preview`, `LB:video-click-fullscreen`, `LB:video-preview-resolution`, `LN:video-preview`, `LN:video-preview-lifecycle`, `LN:video-companion-audio` | "No video player (out of scope for the preview port)" | Batch PV |
+| `LB:git-graph-author-avatars`, `LB:git-graph-avatar-narrow-layout`, `LB:git-graph-pr-actions`, `LB:git-graph-pr-conversation`, `LB:git-graph-pr-mutation-repair`, `LN:git-author-avatar` | "network avatars and GitHub PR features are out of scope for the port" | Batch GG2 |
+| `LN:git-graph-pull`, `LN:git-cache-lifetime` | "out of scope" | Batch GG2 |
+| `LB:auto-update`, `LB:update-notice`, `LB:update-notice-theme` | "No updater" / "this shell has no release channel" | Batch RD |
+
+## 7. Deferred by decision (#2078 toolbox)
+
+ADR 0033 (accepted) makes web-content plugin surfaces N/A: the shell hosts the plugin backend and data contributions, not a package's Svelte UI. These rows are not open work; they move to the #2078 toolbox. Each stays listed so the decision can be revisited.
+
+| Row | Ledger note |
+|---|---|
+| `e2e/plugin-file-drop.spec.ts` | ADR 0033: plugin web UI is not hosted natively (file drop targets are package Svelte components) |
+| `e2e/plugin-file-tile.spec.ts` | ADR 0033: plugin web UI is not hosted natively (an SDK Svelte component) |
+| `e2e/plugin-file-tiles.spec.ts` | ADR 0033: plugin web UI is not hosted natively (an SDK Svelte component) |
+| `e2e/plugin-file-view-eligibility.spec.ts` | ADR 0033: plugin web UI is not hosted natively (plugin file views); a saved package view shows the listing |
+| `e2e/plugin-file-views.spec.ts` | ADR 0033: plugin web UI is not hosted natively (file views, Preview-info sections and targets are package UI) |
+| `e2e/plugin-preview-target-fullscreen.spec.ts` | ADR 0033: plugin web UI is not hosted natively (Preview targets are package UI) |
+| `e2e-tauri/specs/installed-plugin-file-view.spec.ts` | ADR 0033: plugin web UI is not hosted natively (Trace Explorer's view is package UI; its backend and jobs would run) |
+| `e2e-tauri/specs/shared-ai-services.spec.ts` | ADR 0033: plugin web UI is not hosted natively (the spec drives Trace Explorer's and Image Generation's web UI); the text service itself is exercised by tests/platform_ai_plugins.rs |
+
+Partial and Gap rows that mention ADR 0033 only for their web-UI half (`LB:plugin-system`, `LB:ai-context-menu`, `LB:plugin-file-icons-columns`, `LB:native-ai-presentation`) stay in Batch PL for their native half.
+
+## 8. Closed residuals (stale text in the specs)
+
+The polish spec and README still say "not done" for these, but later commits closed them. They have a status here so nothing is dropped: the first batch that edits those docs refreshes the text.
+
+| Residual | Where it still reads open | Closed by | Status |
+|---|---|---|---|
+| Folder Peek carets on folders | polish #5 | Folder Peek port (`tests/ui_peek.rs`) | Ported |
+| Quick Open Downvote and Debug hints | polish #8 | `da216a43b` | Ported |
+| Settings AI section and language models | polish #46, README | `1dddae714` | Ported |
+| AI submenu row stays disabled | polish #49 | `3c27ff78d`, `ui_plugins` | Ported |
+| Open in Terminal disabled | polish #49 | `c6e05a611` | Ported |
+| Manually hidden names kept out of peek levels and Miller columns | polish #49 | `053b88158` | Ported |
+| Focus ring modality per window | polish #47 | `87b4462b5` | Ported |
+| Cloud & Remote sidebar section | polish #35 notes | `606669382` | Ported |
+| Attach from clipboard and the Recent actions section | README "Reports" | `42f192263`, `9ec74deda` | Ported (README stale) |
+| Nano Banana and Upscale providers in the Tauri crate | README "Extensions" | `3a74fc648` (#2076), `ebfe1a12e` | Ported (README stale) |
+| Resolution and Length text "blocked on #2023" | ledger `details-resolution-scroll`, `details-resolution-virtual-scroll` | `image_resolution` now from `explorer-platform` (`resolution_shows_the_image_header_size`) | Ported (note stale; rows stay open for their other gaps) |
+| Image-job progress, AI operations panel, package jobs in the jobs panel | README "Extensions" | `ebfe1a12e` | Ported (README stale) |
+
+## 9. Pixel-check pending, cross-reference
+
+These ledger rows are in other batches but carry "headless-verified; pixel check pending". The batch that owns the row must close the pixel check as part of its **P** proof; this list lets `PX` verify that none was missed.
+
+`LB:crash-notice`, `LB:details-column-separators`, `LB:empty-folder-markers`, `LB:image-resolution`, `LB:markdown-preview-colours`, `LB:report-fallback-opacity`, `LB:themed-scrollbars` (and `PX-1`..`PX-5` above). Polish items #1, #11, #12 and the batch D toast, tab and menu claims are the same check.
+
+## 10. How to use
+
+1. **Coordinator:** take the next batch in section 2 whose status is `Open`. Check the shared-crate prerequisites (section 5) for it first; if one applies, the batch starts with that dev PR, merged through a `dev-sync-*` branch (never merge dev into the feature branch directly).
+2. **Batch agent:** work only the batch's items. For each item write the test (T), the capture (P) or the real run (R) that its "Done when" names, then port. Repro-first: for a Gap, the test fails before.
+3. **Same commit:** update the item's status in this file (`Ported (<sha or test name>)`) **and** the source row in the ledger, polish spec or scar ledger (and `gpui-lessons-index.tsv` for scar rows), plus the README "Not ported yet" list. A commit that ports something without the status updates is incomplete.
+4. **Deferring:** if an item cannot be finished, set `Deferred (<reason>)` and leave it in the batch; add anything the batch discovers as a new row with a source. Never delete a row, never mark N/A without the maintainer's accepted reason and name.
+5. **New work:** items found later (a review finding, a new WebView feature) are appended to the best-fitting batch with their source.
+6. **Counting:** Check: the totals in section 1 must equal the sum of rows by status. Before ending a batch, grep this file for `Open` in the batch's tables; the batch is finished when none remain except explicitly `Deferred`.
+7. **Pixel and real-compositor checks** follow `src-tauri/crates/explorer-gpui/README.md` and `CLAUDE.md` (hidden output; no windows on the user's screen; stop only your own PIDs).
+
+## 11. Verification of counts
+
+- Ledger open rows: Browser 52 Gap + 141 Partial = 193; Native 15 Gap + 30 Partial = 45; total 238. Rows listed in section 3 with an `LB:`/`LN:` id: 238.
+- Scar open rows: 455 = 270 in feature batches + 185 in T batches.
+- Every item id is unique within section 3 (checked when this file was generated; sections 5-9 only cross-reference ids).
+
+## Added after batch K (2026-12-07)
+
+Batch PL takes these. They come from batch K's leftovers and are not covered above.
+
+| Id | Item | Done when |
+|---|---|---|
+| K-1 | Migrate the legacy `geminiApiKey` setting into the shared plugin key storage, as the WebView does | T |
+| K-2 | Validate native jobs like the WebView's `validNativeJob`: reject `ownershipEpoch: null`, and validate `runId` and `sourceRevision` | T |
+| K-3 | Add a shared cancel entry point for `start_nano_banana_job`/`start_upscale_job` (a job-id registry over `JobControl`) and wire Cancel in the jobs panel. Shared prerequisite, dev PR first | T |
+| K-4 | Redact the gemini CLI stderr in Nano Banana error text. Optional shared change | T |

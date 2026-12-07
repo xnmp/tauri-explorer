@@ -982,6 +982,30 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
 }
 
+/// `fixedMenuPosition(..., 12)`: a menu that would overflow the window is
+/// clamped 12px inside its edge (the parity capture: the WebView's menu
+/// ends 12px above the window's bottom; GPUI's `anchored` kept 8px plus the
+/// frame's client inset, even when the window is tiled).
+#[gpui_kit::test]
+fn a_menu_near_the_bottom_is_clamped_twelve_pixels_inside_the_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.simulate_window_resize(fx.handle, size(px(1200.), px(560.)));
+    settle(cx, &fx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    assert!(
+        near(menu.bottom(), window.height - px(12.), 0.5),
+        "bottom {:?} in a {:?}-high window",
+        menu.bottom(),
+        window.height
+    );
+}
+
 /// Items whose feature is not ported are shown disabled: a click runs
 /// nothing and leaves the menu open.
 #[gpui_kit::test]

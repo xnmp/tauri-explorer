@@ -3539,10 +3539,12 @@ impl Render for PaneView {
                 cx.notify();
             }))
             .children(self.file_menu.as_ref().map(|(menu, at, _)| {
+                // `fixedMenuPosition(..., 12)`: at the pointer, clamped 12px
+                // inside the window. The kit's positioner leaves out the
+                // client inset along tiled edges, which `anchored` adds.
                 deferred(
-                    anchored()
-                        .position(*at)
-                        .snap_to_window_with_margin(px(8.))
+                    gpui_kit::base::Positioner::corner(Anchor::TopLeft, *at)
+                        .margin(px(12.))
                         .child(menu.clone()),
                 )
                 .with_priority(1)

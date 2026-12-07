@@ -1525,7 +1525,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
 - `src/domain/contributions.rs` — the native plugin contribution registry (ADR 0033): owners with list positions, commands, file-menu actions (`MenuGroup::Ai` submenu, `Applies` selection rules), columns; revision for live surfaces; dispose by owner; `failure_message` (`<Plugin>: <message>`).
 - `src/domain/ai_filter.rs` — AI filter (#1506, `domain/ai-filter.ts`): bounded listing prompt, reply validation against the names sent, request state machine, status/notice texts (#1522), Alt+Enter key test.
-- `src/domain/ai_suggest.rs` — AI Rename / AI Organize requests over the default text profile (split instructions/input), content hint eligibility and cut, destination candidates, `sanitize_chosen`.
+- `src/domain/ai_suggest.rs` — AI Rename / AI Organize over the default text profile (prompts are the platform's `ai_rename`/`ai_organize::text_prompt`): content hint eligibility and cut, destination candidates, `sanitize_chosen`.
+- `src/domain/native_jobs.rs` — durable package job records (`native-plugin-jobs.ts`): validation, snapshot adoption and revision-ordered merge with tombstones; image job elapsed-time estimates (`image-job-progress.ts`) and cost formatting.
 - `src/domain/text_connections.rs` — Settings → AI → Language models draft over the service's JSON (profiles, transports, credential sources, add/delete/edit, key presence), UI strings.
 - `src/domain/content_search.rs` — Search in Files results (port of `content-search-flatten.ts`): `Results::ingest` of streamed batches, five matches per file then an expandable more row, filenames-only rows, the result filter, UTF-16 highlight offsets and CSS-collapsed `display_parts`, stats/progress text.
 - `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
@@ -1580,6 +1581,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/trash_label.rs` — "Recycle Bin" on Windows, "Trash" elsewhere for trash messages (port of `domain/trash-label.ts`, #1919).
 - `src/domain/wire.rs` — ADR 0031 boundary: `native()` for fs calls, `display()` for text, `to_wire()` from native.
 - `src/model/mod.rs` — stateful GPUI-free models.
+- `src/model/background_jobs.rs` — one window's background jobs: built-in image jobs (early outcomes buffered, applied once, Retry), durable package jobs and their controls, and the rows both job surfaces draw.
+- `src/model/image_jobs.rs` — seams for image jobs (`ImageJobs`: the platform's `start_nano_banana_job`/`start_upscale_job` over a per-window `PluginJobEvents` channel), their keys (`PluginKeys`: shared `plugin.<id>.json`) and the package job bridge (`PackageJobs`); refusing/in-memory doubles.
 - `src/model/clipboard.rs` — `OsClipboard` seam over explorer-platform's clipboard worker (`Platform`: publish/snapshot/claim/release/compare-and-clear/rekey/image paste on the platform runtime, snapshots read through serde) and `Memory`, the in-process double with the same Cut lease rules for tests.
 - `src/model/content_search.rs` — Search in Files over explorer-platform `content_search` (ripgrep): per-search channel and cancel-on-drop stream of result batches.
 - `src/model/crash.rs` — local crash capture for this shell: its own crash folder, the panic hook publishing reports through `explorer_platform::crash_report`, and `take` for the notice banner.
@@ -1664,6 +1667,10 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/open_with.rs` — the Open with… chooser (`OpenWithDialog.svelte`, #822), catalogue loaded off the UI thread.
 - `src/ui/plugins.rs` — the plugin host: built-in plugins (Demo, AI Rename, AI Organize), enablement (persisted in the store), activation/disposal, `run` with failure isolation (#782).
 - `src/ui/plugins_dialog.rs` — the Plugins dialog (`PluginsDialog.svelte`): built-in switches, AI Rename settings, installed packages (install via picker, enable, disable, remove), row failures.
+- `src/ui/background_jobs.rs` — a window's jobs: start/Retry built-in image jobs over its own outcome channel (closed with the window), package job controls and snapshots, `plugin-jobs:changed` fan-out.
+- `src/ui/image_jobs.rs` — Nano Banana / Upscale request dialogs and their built-in plugin registrations (AI submenu, palette).
+- `src/ui/jobs_panel.rs` — job rows of the progress panel and the Background Jobs dialog (Ctrl+J, `JobsPanel.svelte`): Cancel, Retry, Dismiss, Clear Completed, Reload.
+- `src/ui/plugin_keys.rs` — Settings → AI: the Nano Banana and Upscale API keys, masked and write-only, into the shared plugin storage.
 - `src/ui/ai/mod.rs` — AI built-ins' contributions (AI submenu items, palette commands).
 - `src/ui/ai/suggest.rs` — "Suggest rename" / "Suggest destination" dialog: ask, list, rename or move, failure row with Retry; bounded text-head read.
 - `src/ui/ai/language_models.rs` — Settings → AI → Language models editor: profiles, save with revision, check, test generation, write-only key replace/clear.
@@ -1692,6 +1699,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_ai_filter.rs` — headless AI filter suite (#1506, #1522) over the scripted service, including window-close cancellation.
 - `tests/ui_plugins.rs` — plugin host suite: late palette registration, demo enable/disable, failure isolation, the AI submenu, AI Rename/Organize on disk, the rename box suggestion.
 - `tests/ui_plugins_dialog.rs` — Plugins dialog suite over in-memory packages: list/filter, enable/disable/remove, install via picker, row failures (#1597), layout invariants.
+- `tests/platform_image_jobs.rs` — the real platform job runner with a stub CLI on `PATH`: a timed-out Nano Banana job is reaped and publishes nothing (unix; `e2e-hooks` dev feature).
+- `tests/ui_image_jobs.rs` — image jobs and job surfaces over fakes: AI submenu items, dialogs, keys, progress/estimate, early outcomes, Retry, window close, package job Cancel/Dismiss, layout invariants.
 - `tests/ui_language_models.rs` — Language models settings suite: profile edits and saves, conflict, check/test, write-only keys, test cancelled on close.
 - `tests/platform_ai_plugins.rs` — the shell's platform ports against the real shared services in a private XDG profile (loopback OpenAI-compatible fake, installed-package index).
 - `tests/common/paint.rs` — the last frame's painted quads and a quad-shader model: which colour is on top at a point (title row and chrome suites).

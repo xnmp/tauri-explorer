@@ -239,6 +239,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "chevron" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 3L7 6L4 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
+        // A textarea's vertical resizer (the SCM message box's grip).
+        "resize-grip" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M9 3L3 9M9 6.5L6.5 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#
+        }
         "chevron-down" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4L6 7L9 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }

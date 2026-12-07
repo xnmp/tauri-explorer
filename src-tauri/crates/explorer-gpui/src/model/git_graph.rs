@@ -1197,6 +1197,15 @@ impl GraphState {
         Some(self.diff_tickets.issue())
     }
 
+    /// Collapses the inline diff, if any (it moved to the preview).
+    pub fn close_file_diff(&mut self) {
+        if let Some(detail) = self.detail.as_mut() {
+            if detail.open_diff.take().is_some() {
+                self.diff_tickets.cancel();
+            }
+        }
+    }
+
     pub fn apply_file_diff(
         &mut self,
         ticket: u64,

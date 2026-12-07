@@ -70,6 +70,7 @@ pub enum CommandId {
     GitFetch,
     GitOpenIssues,
     ToggleF5SyncsLocalBranches,
+    ToggleScmTreeView,
     GitGraphRefresh,
     GitGraphSelectOlderOnLine,
     GitGraphSelectNewerOnLine,
@@ -587,6 +588,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         ToggleF5SyncsLocalBranches,
         "view.toggleF5SyncsLocalBranches",
         "Toggle Git Graph F5 Syncs Local Branches",
+        View,
+        None,
+        []
+    ),
+    // `settings-toggles.ts`: the Source Control panel's list / tree switch.
+    cmd!(
+        ToggleScmTreeView,
+        "view.toggleScmTreeView",
+        "Toggle SCM Tree View",
         View,
         None,
         []

@@ -142,12 +142,54 @@ impl Section {
 }
 
 /// A row action. Discard of an untracked file is "Remove" (it deletes the
-/// file from disk).
+/// file from disk). Archive, Trash and Ignore are offered on untracked rows
+/// only (`ScmSection.svelte`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowAction {
     Stage,
     Unstage,
     Discard,
+    Archive,
+    Trash,
+    Ignore,
+}
+
+impl RowAction {
+    /// Stable id fragment for element ids.
+    pub fn key(self) -> &'static str {
+        match self {
+            RowAction::Stage => "stage",
+            RowAction::Unstage => "unstage",
+            RowAction::Discard => "discard",
+            RowAction::Archive => "archive",
+            RowAction::Trash => "trash",
+            RowAction::Ignore => "ignore",
+        }
+    }
+
+    /// The button's tooltip on a file row (`folder`: on a tree folder).
+    pub fn title(self, section: Section, folder: bool) -> String {
+        let untracked = section == Section::Untracked;
+        match (self, folder) {
+            (RowAction::Stage, false) => "Stage".into(),
+            (RowAction::Stage, true) => "Stage folder".into(),
+            (RowAction::Unstage, false) => "Unstage".into(),
+            (RowAction::Unstage, true) => "Unstage folder".into(),
+            (RowAction::Discard, false) if untracked => "Remove file".into(),
+            (RowAction::Discard, false) => "Discard changes".into(),
+            (RowAction::Discard, true) if untracked => "Remove folder".into(),
+            (RowAction::Discard, true) => "Discard folder changes".into(),
+            (RowAction::Archive, _) => "Archive to .archive".into(),
+            (RowAction::Trash, _) => trash_text("Move to Trash"),
+            (RowAction::Ignore, false) => "Add to .gitignore".into(),
+            (RowAction::Ignore, true) => "Add folder to .gitignore".into(),
+        }
+    }
+
+    /// Discard and Remove change the working tree irrecoverably.
+    pub fn destructive(self) -> bool {
+        self == RowAction::Discard
+    }
 }
 
 /// `canDiscardScmRow`: Changes rows (except intent-to-add additions, whose
@@ -160,7 +202,8 @@ pub fn can_discard(section: Section, status: GitStatusCode) -> bool {
     }
 }
 
-/// The actions a row offers, in display order (`ScmSection.svelte`).
+/// The actions a row offers, in display order (`ScmSection.svelte`'s
+/// `fileActions`; the history button is the view's own).
 pub fn row_actions(section: Section, status: GitStatusCode) -> Vec<RowAction> {
     match section {
         Section::Staged => vec![RowAction::Unstage],
@@ -170,15 +213,36 @@ pub fn row_actions(section: Section, status: GitStatusCode) -> Vec<RowAction> {
             if can_discard(section, status) {
                 out.push(RowAction::Discard);
             }
+            if section == Section::Untracked {
+                out.extend([RowAction::Archive, RowAction::Trash, RowAction::Ignore]);
+            }
             out.push(RowAction::Stage);
             out
         }
     }
 }
 
-/// The paths a section-wide action sends: like a tree-view folder action, a
-/// Discard skips rows that cannot be discarded so one intent-to-add file does
-/// not get the whole batch refused (`discardableScmPaths`).
+/// A tree folder's actions, in display order (`folder-actions`). Discard
+/// is shown only while the folder has a discardable row (the caller checks
+/// [`section_paths`]).
+pub fn folder_actions(section: Section) -> &'static [RowAction] {
+    match section {
+        Section::Staged => &[RowAction::Unstage],
+        Section::Merge => &[RowAction::Stage],
+        Section::Changes => &[RowAction::Discard, RowAction::Stage],
+        Section::Untracked => &[
+            RowAction::Discard,
+            RowAction::Archive,
+            RowAction::Trash,
+            RowAction::Ignore,
+            RowAction::Stage,
+        ],
+    }
+}
+
+/// The paths a folder or section-wide action sends: a Discard skips rows
+/// that cannot be discarded so one intent-to-add file does not get the
+/// whole batch refused (`discardableScmPaths`).
 pub fn section_paths(section: Section, rows: &[GitFileEntry], action: RowAction) -> Vec<String> {
     rows.iter()
         .filter(|r| action != RowAction::Discard || can_discard(section, r.status))
@@ -186,14 +250,205 @@ pub fn section_paths(section: Section, rows: &[GitFileEntry], action: RowAction)
         .collect()
 }
 
-/// The section-wide actions (the tree view's folder actions applied to the
-/// section root).
+/// The section header's actions, shown on hover: Stage or Unstage every
+/// row of the section. Destructive actions stay on rows and folders, behind
+/// their confirmation, as in the WebView (whose headers have none).
 pub fn section_actions(section: Section) -> &'static [RowAction] {
     match section {
         Section::Staged => &[RowAction::Unstage],
-        Section::Merge => &[RowAction::Stage],
-        Section::Changes | Section::Untracked => &[RowAction::Discard, RowAction::Stage],
+        Section::Merge | Section::Changes | Section::Untracked => &[RowAction::Stage],
     }
+}
+
+/// "Recycle Bin" for "Trash" on Windows (`trashText`, #1919).
+pub fn trash_text(text: &str) -> String {
+    trash_text_for(text, cfg!(windows))
+}
+
+/// [`trash_text`] for a given platform: whole words "Trash"/"trash" only.
+pub fn trash_text_for(text: &str, windows: bool) -> String {
+    if !windows {
+        return text.to_string();
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['T', 't']) {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let whole = tail.get(1..5) == Some("rash")
+            && !out.chars().next_back().is_some_and(word)
+            && !tail[5..].chars().next().is_some_and(word);
+        if whole {
+            out.push_str("Recycle Bin");
+            rest = &tail[5..];
+        } else {
+            out.push_str(&tail[..1]);
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One path, or "N files" (`countLabel`).
+fn count_label(paths: &[String]) -> String {
+    match paths {
+        [one] => one.clone(),
+        _ => format!("{} files", paths.len()),
+    }
+}
+
+/// "N item(s)" (`itemCount`).
+pub fn item_count(n: usize) -> String {
+    format!("{n} item{}", if n == 1 { "" } else { "s" })
+}
+
+/// The Discard / Remove confirmation (`ScmSidebarView.svelte`): title,
+/// body and the danger button's label. Untracked files are deleted from
+/// disk, which the copy says (A:041).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscardPrompt {
+    pub title: String,
+    pub body: String,
+    pub ok: &'static str,
+}
+
+pub fn discard_prompt(paths: &[String], untracked: bool) -> DiscardPrompt {
+    let n = paths.len();
+    let subject = count_label(paths);
+    if untracked {
+        DiscardPrompt {
+            title: if n == 1 {
+                "Remove untracked file?".into()
+            } else {
+                format!("Remove {n} untracked files?")
+            },
+            body: format!(
+                "{subject} will be permanently deleted from disk \u{2014} this is not just an unstage and cannot be undone."
+            ),
+            ok: "Remove File",
+        }
+    } else {
+        DiscardPrompt {
+            title: if n == 1 {
+                "Discard change?".into()
+            } else {
+                format!("Discard {n} changes?")
+            },
+            body: format!(
+                "Working-tree changes to {subject} will be reverted. This cannot be undone."
+            ),
+            ok: "Discard Changes",
+        }
+    }
+}
+
+/// The toast after a Discard / Remove (`scm-sidebar-actions.ts`).
+pub fn discard_outcome(
+    paths: &[String],
+    untracked: bool,
+    result: &Result<(), String>,
+) -> (bool, String) {
+    match result {
+        Ok(()) if untracked => (true, format!("Removed {}", count_label(paths))),
+        Ok(()) => (true, format!("Discarded changes in {}", count_label(paths))),
+        Err(e) if untracked => (false, format!("Remove failed: {e}")),
+        Err(e) => (false, format!("Discard failed: {e}")),
+    }
+}
+
+/// A working-tree diff operation from the preview (`preview-diff-actions.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffOp {
+    Stage,
+    Unstage,
+    Discard,
+    StageHunk,
+    UnstageHunk,
+    DiscardHunk,
+}
+
+impl DiffOp {
+    /// The failure toast's prefix: "Stage failed", "Stage hunk failed".
+    pub fn label(self) -> &'static str {
+        match self {
+            DiffOp::Stage => "Stage",
+            DiffOp::Unstage => "Unstage",
+            DiffOp::Discard => "Discard",
+            DiffOp::StageHunk => "Stage hunk",
+            DiffOp::UnstageHunk => "Unstage hunk",
+            DiffOp::DiscardHunk => "Discard hunk",
+        }
+    }
+}
+
+/// What the open diff does once an operation on its file landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffFollow {
+    Stay,
+    /// Show the file's staged (`true`) or unstaged diff instead.
+    Open(bool),
+    Close,
+}
+
+/// `createPreviewDiffActions`: the diff follows its file across the index,
+/// so a stage never leaves an empty "unstaged" diff. A hunk operation only
+/// switches sides when it exhausted the side shown; `summary` is the
+/// repository-wide status after the operation.
+pub fn diff_follow(op: DiffOp, path: &str, summary: &GitStatusSummary) -> DiffFollow {
+    let has = |rows: &[GitFileEntry]| rows.iter().any(|e| e.path == path);
+    let staged = has(&summary.staged);
+    let unstaged = has(&summary.changes);
+    match op {
+        DiffOp::Stage if staged => DiffFollow::Open(true),
+        DiffOp::Unstage if unstaged || has(&summary.untracked) => DiffFollow::Open(false),
+        DiffOp::Discard => DiffFollow::Close,
+        DiffOp::StageHunk if !unstaged && staged => DiffFollow::Open(true),
+        DiffOp::UnstageHunk if !staged && unstaged => DiffFollow::Open(false),
+        DiffOp::DiscardHunk if !unstaged => DiffFollow::Close,
+        _ => DiffFollow::Stay,
+    }
+}
+
+/// The in-progress operation the banner's Abort undoes (`abortByOp`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpAbort {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+pub fn op_abort(op_state: &str) -> Option<OpAbort> {
+    match op_state {
+        "merge" => Some(OpAbort::Merge),
+        "rebase" => Some(OpAbort::Rebase),
+        "cherry_pick" => Some(OpAbort::CherryPick),
+        "revert" => Some(OpAbort::Revert),
+        _ => None,
+    }
+}
+
+/// `nextScmSelection`: the row an Up/Down step selects. From no (or a
+/// vanished) selection, Down starts at the first row and Up at the last;
+/// otherwise it clamps at the ends.
+pub fn next_scm_selection<T: PartialEq + Clone>(
+    rows: &[T],
+    selected: Option<&T>,
+    down: bool,
+) -> Option<T> {
+    if rows.is_empty() {
+        return None;
+    }
+    let at = selected.and_then(|s| rows.iter().position(|r| r == s));
+    let next = match at {
+        None if down => 0,
+        None => rows.len() - 1,
+        Some(i) if down => (i + 1).min(rows.len() - 1),
+        Some(i) => i.saturating_sub(1),
+    };
+    rows.get(next).cloned()
 }
 
 /// `filterEntriesToDir` over repo-relative paths: rows inside
@@ -614,8 +869,137 @@ mod tests {
         assert_eq!(row_actions(Section::Changes, GitStatusCode::Added), [Stage]);
         assert_eq!(
             row_actions(Section::Untracked, GitStatusCode::Untracked),
-            [Discard, Stage]
+            [Discard, Archive, Trash, Ignore, Stage]
         );
+        assert_eq!(folder_actions(Section::Changes), [Discard, Stage]);
+        assert_eq!(
+            section_actions(Section::Changes),
+            [Stage],
+            "no destructive header action"
+        );
+        assert_eq!(Discard.title(Section::Untracked, false), "Remove file");
+        assert_eq!(
+            Discard.title(Section::Changes, true),
+            "Discard folder changes"
+        );
+        assert_eq!(
+            Ignore.title(Section::Untracked, true),
+            "Add folder to .gitignore"
+        );
+    }
+
+    #[test]
+    fn trash_reads_recycle_bin_on_windows_whole_words_only() {
+        assert_eq!(trash_text_for("Move to Trash", false), "Move to Trash");
+        assert_eq!(trash_text_for("Move to Trash", true), "Move to Recycle Bin");
+        assert_eq!(
+            trash_text_for("Move to Trash failed: trash is full", true),
+            "Move to Recycle Bin failed: Recycle Bin is full"
+        );
+        assert_eq!(trash_text_for("Trashed trashy", true), "Trashed trashy");
+        assert_eq!(trash_text_for("", true), "");
+    }
+
+    /// The confirmation copy (A:041): a Remove says the files leave the
+    /// disk; a Discard says the changes are reverted.
+    #[test]
+    fn discard_prompts_and_outcomes_name_what_happens() {
+        let one = ["src/a.txt".to_string()];
+        let two = ["a".to_string(), "b".to_string()];
+        let p = discard_prompt(&one, true);
+        assert_eq!(p.title, "Remove untracked file?");
+        assert!(p
+            .body
+            .starts_with("src/a.txt will be permanently deleted from disk"));
+        assert_eq!(p.ok, "Remove File");
+        let p = discard_prompt(&two, false);
+        assert_eq!(p.title, "Discard 2 changes?");
+        assert_eq!(
+            p.body,
+            "Working-tree changes to 2 files will be reverted. This cannot be undone."
+        );
+        assert_eq!(p.ok, "Discard Changes");
+        assert_eq!(
+            discard_prompt(&two, true).title,
+            "Remove 2 untracked files?"
+        );
+        assert_eq!(
+            discard_outcome(&one, false, &Ok(())),
+            (true, "Discarded changes in src/a.txt".into())
+        );
+        assert_eq!(
+            discard_outcome(&two, true, &Err("x".into())),
+            (false, "Remove failed: x".into())
+        );
+        assert_eq!(item_count(1), "1 item");
+        assert_eq!(item_count(3), "3 items");
+    }
+
+    /// `preview-diff-actions.ts`: the diff follows its file across the
+    /// index, and a hunk switches sides only when it emptied the side shown.
+    #[test]
+    fn the_diff_follows_its_file_after_an_operation() {
+        let mut s = summary();
+        s.staged = vec![entry("f", GitStatusCode::Modified)];
+        assert_eq!(diff_follow(DiffOp::Stage, "f", &s), DiffFollow::Open(true));
+        assert_eq!(
+            diff_follow(DiffOp::StageHunk, "f", &s),
+            DiffFollow::Open(true)
+        );
+        assert_eq!(diff_follow(DiffOp::UnstageHunk, "f", &s), DiffFollow::Stay);
+        assert_eq!(diff_follow(DiffOp::DiscardHunk, "f", &s), DiffFollow::Close);
+        s.changes = vec![entry("f", GitStatusCode::Modified)];
+        assert_eq!(
+            diff_follow(DiffOp::StageHunk, "f", &s),
+            DiffFollow::Stay,
+            "both sides"
+        );
+        assert_eq!(diff_follow(DiffOp::DiscardHunk, "f", &s), DiffFollow::Stay);
+        assert_eq!(
+            diff_follow(DiffOp::Unstage, "f", &s),
+            DiffFollow::Open(false)
+        );
+        s.staged.clear();
+        assert_eq!(
+            diff_follow(DiffOp::UnstageHunk, "f", &s),
+            DiffFollow::Open(false)
+        );
+        assert_eq!(
+            diff_follow(DiffOp::Stage, "f", &s),
+            DiffFollow::Stay,
+            "the stage failed"
+        );
+        assert_eq!(diff_follow(DiffOp::Discard, "f", &s), DiffFollow::Close);
+        s.changes.clear();
+        s.untracked = vec![entry("f", GitStatusCode::Untracked)];
+        assert_eq!(
+            diff_follow(DiffOp::Unstage, "f", &s),
+            DiffFollow::Open(false)
+        );
+        assert_eq!(DiffOp::StageHunk.label(), "Stage hunk");
+    }
+
+    #[test]
+    fn abort_follows_the_operation_in_progress() {
+        assert_eq!(op_abort("merge"), Some(OpAbort::Merge));
+        assert_eq!(op_abort("rebase"), Some(OpAbort::Rebase));
+        assert_eq!(op_abort("cherry_pick"), Some(OpAbort::CherryPick));
+        assert_eq!(op_abort("revert"), Some(OpAbort::Revert));
+        assert_eq!(op_abort("clean"), None);
+    }
+
+    /// `nextScmSelection`: Down from nothing starts at the top, Up at the
+    /// bottom, and steps clamp at both ends; a vanished selection restarts.
+    #[test]
+    fn arrow_keys_step_and_clamp_the_selection() {
+        let rows = ["a", "b", "c"];
+        assert_eq!(next_scm_selection(&rows, None, true), Some("a"));
+        assert_eq!(next_scm_selection(&rows, None, false), Some("c"));
+        assert_eq!(next_scm_selection(&rows, Some(&"a"), true), Some("b"));
+        assert_eq!(next_scm_selection(&rows, Some(&"c"), true), Some("c"));
+        assert_eq!(next_scm_selection(&rows, Some(&"a"), false), Some("a"));
+        assert_eq!(next_scm_selection(&rows, Some(&"gone"), false), Some("c"));
+        assert_eq!(next_scm_selection::<&str>(&[], None, true), None);
     }
 
     #[test]

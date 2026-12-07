@@ -113,6 +113,32 @@ fn confirm_danger(
     cx: &mut App,
     confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
+    open_danger(title, body, ok, true, window, cx, confirm)
+}
+
+/// A destructive confirmation whose default is Cancel (the Source Control
+/// panel's Discard / Remove, `ScmSidebarView.svelte`, focuses Cancel): only
+/// the danger button confirms; Enter and Escape both cancel.
+pub fn confirm_cancel_first(
+    title: String,
+    body: Vec<String>,
+    ok: String,
+    window: &mut Window,
+    cx: &mut App,
+    confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    open_danger(title, body, ok, false, window, cx, confirm)
+}
+
+fn open_danger(
+    title: String,
+    body: Vec<String>,
+    ok: String,
+    enter_confirms: bool,
+    window: &mut Window,
+    cx: &mut App,
+    confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
     let confirm = Rc::new(confirm);
     window.open_dialog(cx, move |dialog, _, _| {
         let on_ok = confirm.clone();
@@ -135,7 +161,9 @@ fn confirm_danger(
                     .show_cancel(true),
             )
             .on_ok(move |_, window, cx| {
-                on_ok(window, cx);
+                if enter_confirms {
+                    on_ok(window, cx);
+                }
                 true
             })
             .footer(

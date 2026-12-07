@@ -332,42 +332,42 @@ SCM panel residuals: discard, hunk staging, init, ignore actions, abort/continue
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:audit-frontend-batch` | `e2e/audit-frontend-batch.spec.ts` | Partial | Context-menu hints come from the live keymap, which rebinding regenerates (unverified by a test); the failed-unstage toast and SCM hover checks are absent | Gaps in note Ported; T+P |
-| `LB:scm-diff-view` | `e2e/scm-diff-view.spec.ts` | Partial | A clicked row shows its staged/unstaged diff in the preview (name, badge, coloured lines, repo-relative path), switching rows updates it and an explorer selection closes it (ui_scm::a_clicked_row_shows_its_diff_until_the_explorer_selects); status reloads re-check it so outside edits show … (full note in ledger) | Gaps in note Ported; T+P |
-| `LB:scm-filter` | `e2e/scm-filter.spec.ts` | Partial | Fuzzy filter with no-match versus clean under a stale query, Escape clears, Commit unaffected (ui_scm::the_filter_narrows_fuzzily_and_escape_restores_the_list, a_stale_filter_over_a_clean_folder_reads_as_clean, filtering_never_changes_what_a_commit_takes); no tree view | Gaps in note Ported; T+P |
-| `LB:scm-merge-conflict` | `e2e/scm-merge-conflict.spec.ts` | Partial | Conflict rows, in-progress banner and blocked commit (`a_merge_conflict_shows_the_banner_and_blocks_the_commit`); no Abort / Continue | Gaps in note Ported; T+P |
-| `LB:scm-operations` | `e2e/scm-operations.spec.ts` | Partial | Stage/unstage moves rows and changes the real index, commit clears the box and records the message, Enter commits, amend, branch name, external change refresh, clean tree (`ui_git.rs`); no archive, Trash, Initialize Repository, discard or hunk staging | Gaps in note Ported; T+P |
-| `LB:scm-panel` | `e2e/scm-panel.spec.ts` | Partial | Per-pane panel, sections with counts, status letters, commit needs a message (`ui_git.rs`); the Tree/List toggle groups rows under collapsible folders, row buttons show on hover, status letters take the WebView's mixed colours (`the_scm_panel_draws_and_groups_like_the_webview`); no row selection or arrow keys (so no buttons on … (full note in ledger) | Gaps in note Ported; T+P |
-| `PS-42a` | SCM panel (polish #42) | Open | The message box has no resize grip. | T+P |
-| `PS-42b` | SCM palette (polish #42) | Open | No palette Toggle SCM Tree View command. | T+P |
-| `PS-42c` | SCM rows (polish #42) | Open | Buttons on a selected or focused row; the panel has no row selection (README: row keyboard selection). | T+P |
-| `RM-9` | SCM (README not-ported) | Open | Discard and remove UI (safety logic exists in `explorer_platform::git_discard`). | T+P |
-| `RM-10` | SCM (README not-ported) | Open | Hunk staging and the diff view's actions. | T+P |
-| `RM-11` | SCM / graph (README not-ported) | Open | Commit diffs from the graph. | T+P |
-| `RM-12` | SCM (README not-ported) | Open | Initialize Repository. | T+P |
-| `RM-13` | SCM (README not-ported) | Open | Archive, Trash and ignore actions. | T+P |
+| `LB:audit-frontend-batch` | `e2e/audit-frontend-batch.spec.ts` | Partial | Ported: menu hints follow a rebound / unbound key (`ui_workspace::context_menu_hints_follow_rebound_and_unbound_commands`), a failed unstage toasts and the row stays staged (`ui_scm_actions::a_failed_unstage_toasts_and_the_row_stays`), SCM hover fills on the first frame (`a_selected_row_keeps_its_buttons_and_hover_is_immediate`); pixel check pending: coordinator, scene `scm` | Gaps in note Ported; T+P |
+| `LB:scm-diff-view` | `e2e/scm-diff-view.spec.ts` | Partial | Ported: the diff view's Open File / Stage / Unstage / Discard / Close bar and per-hunk Stage / Unstage / Discard (through `git_apply_patch`), the diff following its file (`ui_scm_actions::the_diff_follows_its_file_through_stage_unstage_and_discard`, `open_file_and_close_from_the_diff`, `an_untracked_file_from_its_diff`, `one_hunk_stages_and_unstages_alone`, `one_hunk_discards_after_confirmation`), WebView gutters, sigils and line colours; pixel check pending: coordinator, no scene yet (opening a diff needs a pointer target on an SCM row, which `locate.py` does not offer) | Gaps in note Ported; T+P |
+| `LB:scm-filter` | `e2e/scm-filter.spec.ts` | Partial | Ported: the tree view's filter shows matches inside collapsed folders and clearing it restores the collapse (`ui_scm_actions::a_filter_reveals_matches_in_collapsed_folders`); pixel check pending: coordinator, scene `scm-tree` | Gaps in note Ported; T+P |
+| `LB:scm-merge-conflict` | `e2e/scm-merge-conflict.spec.ts` | Partial | Ported: the banner's Abort (merge, rebase, cherry-pick, revert through `git_actions`) and Continue (rebase only, disabled while conflicts remain) (`ui_scm_actions::abort_undoes_a_conflicted_merge`, `continue_finishes_a_rebase_once_resolved`); pixel check pending: coordinator, no scene yet (the parity fixture has no conflicted repository) | Gaps in note Ported; T+P |
+| `LB:scm-operations` | `e2e/scm-operations.spec.ts` | Partial | Ported: Discard / Remove with the WebView's confirmation through `git_discard` (`discard_asks_first_and_enter_keeps_the_change`, `remove_deletes_an_untracked_file_after_its_own_warning`), Archive (`archive_keeps_the_path_under_an_ignored_archive`), Trash (`trash::trash_moves_an_untracked_file_to_the_trash`, Linux), Add to .gitignore (`ignore_writes_an_anchored_escaped_entry_once`, `a_tree_folder_ignores_its_directory`), Initialize Repository (`initialize_repository_makes_the_folder_a_repository`), hunk staging (`one_hunk_stages_and_unstages_alone`), all in `tests/ui_scm_actions.rs`; pixel check pending: coordinator, scenes `scm`, `scm-not-repo` | Gaps in note Ported; T+P |
+| `LB:scm-panel` | `e2e/scm-panel.spec.ts` | Partial | Ported: row selection by click and Up/Down (clamped), Enter opens the selected diff (`ui_scm_actions::arrow_keys_move_the_row_selection_and_enter_opens_it`), buttons on the selected row (`a_selected_row_keeps_its_buttons_and_hover_is_immediate`), Initialize Repository (`initialize_repository_makes_the_folder_a_repository`), the loading skeleton (`the_panel_shows_a_skeleton_until_the_first_status`); pixel check pending: coordinator, scenes `scm`, `scm-not-repo` | Gaps in note Ported; T+P |
+| `PS-42a` | SCM panel (polish #42) | Partial (pixel check pending: coordinator, scene `scm`) | Ported: the message box's corner grip resizes it with the pointer, never under 52px (`ui_scm_actions::the_message_grip_resizes_the_box`). | T+P |
+| `PS-42b` | SCM palette (polish #42) | Partial (pixel check pending: coordinator, scene `scm-tree`) | Ported: palette "Toggle SCM Tree View" (`view.toggleScmTreeView`) (`ui_scm_actions::the_palette_toggles_the_scm_tree_view`). | T+P |
+| `PS-42c` | SCM rows (polish #42) | Partial (pixel check pending: coordinator, no scene yet: selecting a row needs a pointer target) | Ported: row selection; the selected row keeps its buttons (`ui_scm_actions::a_selected_row_keeps_its_buttons_and_hover_is_immediate`, `arrow_keys_move_the_row_selection_and_enter_opens_it`). | T+P |
+| `RM-9` | SCM (README not-ported) | Partial (pixel check pending: coordinator, no scene yet: the dialog needs a pointer target) | Ported: Discard / Remove rows and the diff's Discard, confirmed in the WebView's words (Cancel first), through the shared `git_discard` (`discard_asks_first_and_enter_keeps_the_change`, `remove_deletes_an_untracked_file_after_its_own_warning`, scar tests for #1604–#1616 in `tests/ui_scm_actions.rs`). | T+P |
+| `RM-10` | SCM (README not-ported) | Partial (pixel check pending: coordinator, no scene yet: opening a diff needs a pointer target) | Ported: hunk Stage / Unstage / Discard and the diff view's actions (`one_hunk_stages_and_unstages_alone`, `one_hunk_discards_after_confirmation`, `the_diff_follows_its_file_through_stage_unstage_and_discard`). | T+P |
+| `RM-11` | SCM / graph (README not-ported) | Partial (pixel check pending: coordinator, no scene yet: needs a pointer target on a graph file) | Ported: with the preview pane open a committed file in the graph's detail opens its diff in the preview, read-only (commit badge, Close only) (`ui_git_graph::a_commit_file_diff_opens_in_the_preview_when_it_is_open`). Uncommitted files keep the inline diff (the WebView routes them to the SCM store when it owns the repository). | T+P |
+| `RM-12` | SCM (README not-ported) | Partial (pixel check pending: coordinator, scene `scm-not-repo`) | Ported: Initialize Repository outside a repository (`ui_scm_actions::initialize_repository_makes_the_folder_a_repository`). | T+P |
+| `RM-13` | SCM (README not-ported) | Partial (pixel check pending: coordinator, scene `scm`) | Ported: Archive, Move to Trash, Add to .gitignore per file and per tree folder (`archive_keeps_the_path_under_an_ignored_archive`, `trash::trash_moves_an_untracked_file_to_the_trash`, `ignore_writes_an_anchored_escaped_entry_once`, `a_tree_folder_ignores_its_directory`). | T+P |
 
 Scar rows (17):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1591-gitignore-entry-escaping` | FEATURE-NOT-PORTED | scm | .gitignore entries must be escaped and anchored (#1591) |
-| `L:1604-discard-typechange-symlink` | FEATURE-NOT-PORTED | scm | Discarding a file replaced by a symlink wrote through the link (#1604) |
-| `L:1605-discard-worktree-rename` | FEATURE-NOT-PORTED | scm | A worktree rename row had no correct discard (#1605) |
-| `L:1606-discard-deleted-file-directory` | FEATURE-NOT-PORTED | scm | Discarding a deleted file must not delete a directory now in its place (#1606) |
-| `L:1615-discard-nested-repository` | FEATURE-NOT-PORTED | scm | Remove must never delete another repository or ignored files (#1615) |
-| `L:1616-discard-filter-drivers` | FEATURE-NOT-PORTED | scm | Discard wrote the raw blob instead of running smudge filters (#1616) |
-| `A:006` | FEATURE-NOT-PORTED | scm | 2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces |
-| `A:022` | FEATURE-NOT-PORTED | scm | fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh |
-| `A:037` | FEATURE-NOT-PORTED | scm | feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust |
-| `A:041` | FEATURE-NOT-PORTED | scm | feat/scm-confirmation-for-remove-restore: Same backend, different copy |
-| `A:184` | FEATURE-NOT-PORTED | scm | fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces |
-| `A:220` | FEATURE-NOT-PORTED | scm | feat/517 SCM sidebar fuzzy filter: a filter that hides rows must also disarm the things that hide rows |
-| `C:be29c3284` | FEATURE-NOT-PORTED | scm | fix: run smudge filter drivers when discarding (#1616) (#1632) |
-| `C:b6064b392` | FEATURE-NOT-PORTED | scm | fix: sidebar SCM diffs reach the preview pane (#386) |
-| `C:472672bbe` | FEATURE-NOT-PORTED | scm | fix: git panel stability pass + comprehensive E2E coverage (#156) |
-| `C:4f366b2ad` | FEATURE-NOT-PORTED | scm | fix: prevent diff view blinking on refresh (#98) |
-| `R:comp-24` | FEATURE-NOT-PORTED | scm | SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor |
+| `L:1591-gitignore-entry-escaping` | HONOURED-TESTED | scm | .gitignore entries must be escaped and anchored (#1591) |
+| `L:1604-discard-typechange-symlink` | HONOURED-TESTED | scm | Discarding a file replaced by a symlink wrote through the link (#1604) |
+| `L:1605-discard-worktree-rename` | HONOURED-TESTED | scm | A worktree rename row had no correct discard (#1605) |
+| `L:1606-discard-deleted-file-directory` | HONOURED-TESTED | scm | Discarding a deleted file must not delete a directory now in its place (#1606) |
+| `L:1615-discard-nested-repository` | HONOURED-TESTED | scm | Remove must never delete another repository or ignored files (#1615) |
+| `L:1616-discard-filter-drivers` | HONOURED-TESTED | scm | Discard wrote the raw blob instead of running smudge filters (#1616) |
+| `A:006` | HONOURED-TESTED | scm | 2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces |
+| `A:022` | HONOURED-TESTED | scm | fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh |
+| `A:037` | HONOURED-TESTED | scm | feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust |
+| `A:041` | HONOURED-TESTED | scm | feat/scm-confirmation-for-remove-restore: Same backend, different copy |
+| `A:184` | HONOURED-TESTED | scm | fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces |
+| `A:220` | HONOURED-TESTED | scm | feat/517 SCM sidebar fuzzy filter: a filter that hides rows must also disarm the things that hide rows |
+| `C:be29c3284` | HONOURED-TESTED | scm | fix: run smudge filter drivers when discarding (#1616) (#1632) |
+| `C:b6064b392` | HONOURED-TESTED | scm | fix: sidebar SCM diffs reach the preview pane (#386) |
+| `C:472672bbe` | HONOURED-TESTED | scm | fix: git panel stability pass + comprehensive E2E coverage (#156) |
+| `C:4f366b2ad` | HONOURED-TESTED | scm | fix: prevent diff view blinking on refresh (#98) |
+| `R:comp-24` | HONOURED-TESTED | scm | SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor |
 
 ### Batch SC2: Git status badges, chips and repository icons
 

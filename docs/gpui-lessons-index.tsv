@@ -137,7 +137,7 @@ L:1583-pdf-preview-controls-wrap	lesson	#1583 — PDF preview controls wrapped i
 L:1588-save-copy-same-file	lesson	save_file_copy must compare file identity, not path text (#1588)	fs::copy truncates dest before reading source	copy onto self,empty file,symlink,data loss	RULE	HONOURED-TESTED	-	file-ops
 L:1589-git-pathspec-glob-literal-paths	lesson	Git: user-selected file names are not pathspecs (#1589)	libgit2 pathspec parses brackets/globs	glob filename,discard wrong file,stage,f[1].txt	SHARED-BACKEND	SHARED	-	scm
 L:1590-sync-branches-linked-worktree	lesson	Branch sync must not move a branch any worktree is using (#1590)	update-ref on branch checked out in worktree	sync branches,worktree,rebase,cannot lock ref	RULE	HONOURED-TESTED	-	git-graph
-L:1591-gitignore-entry-escaping	lesson	.gitignore entries must be escaped and anchored (#1591)	add-to-gitignore wrote raw path; needs / anchor and escaping	gitignore,comment,glob,negation,anchor	RULE	FEATURE-NOT-PORTED	-	scm
+L:1591-gitignore-entry-escaping	lesson	.gitignore entries must be escaped and anchored (#1591)	add-to-gitignore wrote raw path; needs / anchor and escaping	gitignore,comment,glob,negation,anchor	RULE	HONOURED-TESTED	-	scm
 L:1592-non-utf8-filenames	lesson	Non-UTF-8 file names (#1592)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
 L:1593-watcher-debounce-starvation	lesson	Watcher debounce needs a maximum wait (#1593)	trailing debounce starved by continuous writes	stale listing,continuous writes,debounce,never refreshes	RULE	HONOURED-UNTESTED	-	watcher-refresh
 L:1594-symlink-into-own-target	lesson	Moving a symlink into its own target is not "into itself" (#1594)	guard canonicalised symlink source and rejected valid move	symlink,paste rejected,into itself,move	RULE	HONOURED-UNTESTED	-	file-ops
@@ -149,11 +149,11 @@ L:1597-powershell-terminal-quoting	lesson	PowerShell terminal paths were double-
 L:1597-undeclared-dev-imports	lesson	#1597 — undeclared test imports and an unfrozen CI install	undeclared deps and non-frozen bun install	missing module,lockfile,ci install	N/A-INFRA	-	-	other
 L:1597-windows-autocomplete-and-remote-branch-suffix	lesson	#1597: Windows address-bar autocomplete and remote-branch suffix matching	backslash split only for drive/UNC paths; exact remote prefix	backslash,autocomplete,breadcrumb,remote branch	RULE	HONOURED-TESTED	-	breadcrumbs-address
 L:1599-windows-native-contract-regression	lesson	Windows native contract regression	test fixture used non-absolute Windows paths	windows ci,fixture,tempdir,batch plan	N/A-INFRA	-	-	other
-L:1604-discard-typechange-symlink	lesson	Discarding a file replaced by a symlink wrote through the link (#1604)	forced checkout followed symlink at tracked path	discard,symlink,typechange,wrote target	RULE	FEATURE-NOT-PORTED	-	scm
-L:1605-discard-worktree-rename	lesson	A worktree rename row had no correct discard (#1605)	renames_index_to_workdir paired rename; discard deleted edits	rename row,discard,deleted file,untracked	RULE	FEATURE-NOT-PORTED	-	scm
-L:1606-discard-deleted-file-directory	lesson	Discarding a deleted file must not delete a directory now in its place (#1606)	forced checkout removed untracked dir at path	discard,directory replaced,data loss	RULE	FEATURE-NOT-PORTED	-	scm
-L:1615-discard-nested-repository	lesson	Remove must never delete another repository or ignored files (#1615)	Remove ran remove_dir_all over nested repo/ignored files	nested repo,.git,remove,ignored files	RULE	FEATURE-NOT-PORTED	-	scm
-L:1616-discard-filter-drivers	lesson	Discard wrote the raw blob instead of running smudge filters (#1616)	libgit2 checkout skips external filter drivers	lfs pointer,smudge,discard,filter driver	RULE	FEATURE-NOT-PORTED	-	scm
+L:1604-discard-typechange-symlink	lesson	Discarding a file replaced by a symlink wrote through the link (#1604)	forced checkout followed symlink at tracked path	discard,symlink,typechange,wrote target	RULE	HONOURED-TESTED	-	scm
+L:1605-discard-worktree-rename	lesson	A worktree rename row had no correct discard (#1605)	renames_index_to_workdir paired rename; discard deleted edits	rename row,discard,deleted file,untracked	RULE	HONOURED-TESTED	-	scm
+L:1606-discard-deleted-file-directory	lesson	Discarding a deleted file must not delete a directory now in its place (#1606)	forced checkout removed untracked dir at path	discard,directory replaced,data loss	RULE	HONOURED-TESTED	-	scm
+L:1615-discard-nested-repository	lesson	Remove must never delete another repository or ignored files (#1615)	Remove ran remove_dir_all over nested repo/ignored files	nested repo,.git,remove,ignored files	RULE	HONOURED-TESTED	-	scm
+L:1616-discard-filter-drivers	lesson	Discard wrote the raw blob instead of running smudge filters (#1616)	libgit2 checkout skips external filter drivers	lfs pointer,smudge,discard,filter driver	RULE	HONOURED-TESTED	-	scm
 L:1617-index-lock-across-read-plan-write	lesson	#1617 — libgit2 index writers must hold `index.lock` from read to write	index written without lock lost concurrent git add	lost stage,index.lock,concurrent git,unstage	SHARED-BACKEND	SHARED	-	scm
 L:1619-native-wsl-status-parity	lesson	Native and WSL status rows disagreed with git (#1619)	libgit2 classifier differed from git for intent-to-add, rm --cached	status rows,intent-to-add,rm --cached,wsl	SHARED-BACKEND	SHARED	-	git-status
 L:1625-rust-fixture-platform-portability	lesson	#1625 — Rust git fixtures must not depend on the host filesystem or git config	case-distinct fixtures and autocrlf broke macOS/Windows CI	ignorecase,autocrlf,fixture,macos ci	N/A-INFRA	-	-	other
@@ -419,7 +419,7 @@ A:002	archive	2026-07-18 fix/wsl-git-badge-delegation: delegate ALL git over `\\
 A:003	archive	2026-07-18 fix/local-tests-navigator-platform: Node/Bun now ship a real-OS `navigator` global	Node/Bun navigator.platform sniffing in vitest	vitest,navigator,platform	N/A-INFRA	-	-	other
 A:004	archive	2026-07-18 fix/quickfind-deferred-exact-match: penalties must not apply to exact matches	Exact-name matches exempt from deferred-dir penalty	quick open,exact match,buried,target dir	RULE	HONOURED-UNTESTED	-	quick-open
 A:005	archive	2026-07-17 fix/quickfind-wsl-deep-folders: `wsl.exe -- cmd` runs through the distro user's login shell	wsl.exe -- joins argv into login shell; use --exec	wsl,find,zsh,quick open,deep folders	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-A:006	archive	2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces	Pane-keyed diff store unreachable from pane-less sidebar SCM	scm,diff,sidebar,preview,empty	RULE	FEATURE-NOT-PORTED	-	scm
+A:006	archive	2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces	Pane-keyed diff store unreachable from pane-less sidebar SCM	scm,diff,sidebar,preview,empty	RULE	HONOURED-TESTED	-	scm
 A:007	archive	2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites	Don't gate copy start on estimateSize walk	paste,frozen,progress,big copy	RULE	HONOURED-UNTESTED	-	file-ops
 A:008	archive	2026-07-13 fix/windows-fullscreen-preview-edges: backdrop-filter creates a fixed-position containing block on 	backdrop-filter makes fixed overlay containing block	fullscreen,preview,clipped,windows	N/A-WEBVIEW	-	-	preview
 A:009	archive	2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths	git2 forward-slash paths vs Windows backslash compare	windows,scm,no changes,path compare	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -435,7 +435,7 @@ A:018	archive	fix/git-scm-behavioral-fixes (#102): SCM badges, commit, diff togg
 A:019	archive	feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions	SCM tree view depth guides, folder batch actions	scm,tree view,depth guides,folder stage	RULE	HONOURED-UNTESTED	-	scm
 A:020	archive	feat/git-scm-own-panel (#96): SCM as independent panel instead of sidebar tab	SCM as independent panel not sidebar tab	scm,panel,activity bar,layout	N/A-WEBVIEW	-	-	scm
 A:021	archive	fix/zoom-drag-drop-marquee-broken (#88): Zoom breaks drag-drop hit detection, column resize, and marquee	CSS zoom coordinate spaces differ in WebKitGTK	zoom,drag drop,marquee,hit test	N/A-WEBVIEW	-	-	themes-zoom
-A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh	Diff view must not flash Loading on refresh	diff,blinking,loading,refresh	RULE	FEATURE-NOT-PORTED	-	scm
+A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff…" on refresh	Diff view must not flash Loading on refresh	diff,blinking,loading,refresh	RULE	HONOURED-TESTED	-	scm
 A:023	archive	fix/git-badges-not-updating (#93): Git status badges stale after file changes	Git badges must refresh on watcher events, bypass cache	badges,stale,git status,watcher	RULE	HONOURED-TESTED	-	git-status
 A:024	archive	fix/miller-column-drop-empty-space (#84): Drop onto empty space in miller columns	Drop onto empty space of Miller column	miller,drop,empty space,dragleave	RULE	HONOURED-TESTED	-	miller-columns
 A:025	archive	fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload	Suppress watcher refresh after local mutation (thumbnail flash)	thumbnails,reload,flash,delete,rename	RULE	HONOURED-UNTESTED	-	thumbnails
@@ -450,11 +450,11 @@ A:033	archive	fix/rename-layout-shift (#86): Inline rename input shifts layout	I
 A:034	archive	fix/recent-folders-stale-entries (#85): Reactive pruning of recent folders	Prune recent folders after file mutations	recent,stale,deleted folder,frecency	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:035	archive	refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands	Separate focus-files vs focus-SCM view chords	alt+m g,alt+m b,sidebar,scm focus	RULE	HONOURED-UNTESTED	-	keybindings
 A:036	archive	feat/scm-tree-view-group-files-by-folder (#76): Snippet-based recursion	SCM tree collapse state Set keyed by path	scm,tree,collapse,recursion	RULE	HONOURED-TESTED	-	scm
-A:037	archive	feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust	git_add_to_gitignore idempotent append	gitignore,ignore button,duplicate	RULE	FEATURE-NOT-PORTED	-	scm
+A:037	archive	feat/scm-ignore-button-add-entry-to-gitignore (#77): Idempotent append in Rust	git_add_to_gitignore idempotent append	gitignore,ignore button,duplicate	RULE	HONOURED-TESTED	-	scm
 A:038	archive	feat/scm-commit-button-enabled-with-empty-message (#79): Affordance follow-up	Show amend affordance live in placeholder	amend,placeholder,commit,affordance	RULE	HONOURED-UNTESTED	-	scm
 A:039	archive	feat/scm-ctrl-enter-on-empty-message-does-amend-commit (and #79): Implicit amend-no-edit	Empty message with staged files amends (Ctrl+Enter)	amend,ctrl+enter,empty message,commit	RULE	HONOURED-TESTED	-	scm
 A:040	archive	fix/scm-file-row-expands-to-two-lines-on-hover: Two grid items in the same column collide	Two grid items colliding in same column on hover	scm,hover,two lines,grid	N/A-WEBVIEW	-	-	scm
-A:041	archive	feat/scm-confirmation-for-remove-restore: Same backend, different copy	Discard on untracked rows deletes from disk; confirm copy	discard,untracked,remove,confirm	RULE	FEATURE-NOT-PORTED	-	scm
+A:041	archive	feat/scm-confirmation-for-remove-restore: Same backend, different copy	Discard on untracked rows deletes from disk; confirm copy	discard,untracked,remove,confirm	RULE	HONOURED-TESTED	-	scm
 A:042	archive	test/update-scm-commit-button-test-for-amend-no-edit (#83): Update tests when behaviour changes	Update tests when behaviour changes	e2e,commit button,test update	N/A-INFRA	-	-	other
 A:043	archive	chore/improve-preview-pane-and-progress-dialog-screenshots (#82): Mock parity unlocks UI verification	Mock parity for new backend commands	mock-invoke,unknown command,ignore	N/A-WEBVIEW	-	-	other
 A:044	archive	fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args	Capture dialog state before closing, pass as args	delete,confirm,race,dialog state	RULE	HONOURED-UNTESTED	-	file-ops
@@ -597,7 +597,7 @@ A:180	archive	2026-06-16 Windows fixes batch (context menu, history, drives, pre
 A:181	archive	2026-06-23 UI batch (rename box, auto-enter, SVG preview, frecency, history menu)	Fixed-width rename input; measure text to size	rename,box,width,long name	RULE	UNCLEAR	-	file-list-views
 A:182	archive	2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool	Label prefix used for lifecycle; closing original killed app	ctrl+n,close window,app exits,warm	RULE	FEATURE-NOT-PORTED	-	multi-window
 A:183	archive	2026-07-04 feat/plugin-api-foundation: plugin system (#142)	Disposer removing by object identity fails on proxy	plugin toggle,menu item remains	N/A-WEBVIEW	-	-	plugins
-A:184	archive	fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces	Orphaned component; diff actions not in new surface	diff,stage,unstage,discard	RULE	FEATURE-NOT-PORTED	-	scm
+A:184	archive	fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces	Orphaned component; diff actions not in new surface	diff,stage,unstage,discard	RULE	HONOURED-TESTED	-	scm
 A:185	archive	2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208)	Crafted image header allocates huge buffer before resize	image,decompression,oom,huge dimensions	RULE	UNCLEAR	-	preview
 A:186	archive	2026-07-05 fix/git-graph-polish (#221): zoom clamps and inline graph details	Fixed anchor and clamp bounds in different coordinate spaces	menu,zoom,clamp,drift	N/A-WEBVIEW	-	-	themes-zoom
 A:187	archive	2026-07-10 fix/git-graph-crossing (#232): edge crossings smear when commit details are open	Lane change spans stretched row; leftmost lane re-claim	graph,edge,diagonal,staircase,lanes	RULE	HONOURED-TESTED	-	git-graph
@@ -633,7 +633,7 @@ A:216	archive	fix/506-git-repo-folder-icon (#506): flipping a default is a no-op
 A:217	archive	fix/499 changed-files font: `var(--token, fallback)` fails silently when the token is never defined	Undefined CSS custom property falls back to generic	font,monospace,token,undefined	N/A-WEBVIEW	-	-	themes-zoom
 A:218	archive	fix/501-directional-pane-focus (#501): pane "focus" is a state id, and the split cluster's key tokens don't al	Geometric directional focus from layout rects	pane focus,direction,split,alt arrows	RULE	HONOURED-TESTED	-	tabs-panes
 A:219	archive	fix/500 long changed-file names: `word-break: break-all` is not a truncation strategy, and `flex-shrink` weigh	Wrapped long paths ballooned inline panel	long path,wrap,panel,truncate	RULE	HONOURED-UNTESTED	-	git-graph
-A:220	archive	feat/517 SCM sidebar fuzzy filter: a filter that hides rows must also disarm the things that hide rows	Filter match hidden by collapsed folder; ambiguous empty state	filter,collapsed,empty state,scm	RULE	FEATURE-NOT-PORTED	-	scm
+A:220	archive	feat/517 SCM sidebar fuzzy filter: a filter that hides rows must also disarm the things that hide rows	Filter match hidden by collapsed folder; ambiguous empty state	filter,collapsed,empty state,scm	RULE	HONOURED-TESTED	-	scm
 A:221	archive	fix/515 bulk-hide remote-only branches: a second filter axis, not a rewrite of the first	Remote-only hide must subtract, not rewrite selection	remote-only,branch filter,toggle	RULE	HONOURED-TESTED	-	git-graph
 A:222	archive	feat/524 standing detached-HEAD badge: the flag has to come from the repo, not from a missing branch name	head_branch null also on unborn branch	detached head,badge,unborn,init	RULE	HONOURED-TESTED	-	git-graph
 C:008ad2e29	commit	fix(dnd): restore Linux file drag on WebKitGTK 2.54.4+ and reactive drop-target epoch (#2020) (#2021)	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
@@ -706,7 +706,7 @@ C:c5cab48a3	commit	fix(ci): use filter-aware Git status in discard regression (#
 C:d5c629abf	commit	fix(ci): stabilize GitHub PR subprocess fixtures (#1629)	stabilize GitHub PR subprocess fixtures	ci,flake,build,test	N/A-INFRA	-	-	git-graph
 C:b18870f4b	commit	fix(git): hold index.lock across read-plan-write for every libgit2 index writer (#1617) (#1633)	index written without lock lost concurrent git add	lost stage,index.lock,concurrent git,unstage	SHARED-BACKEND	SHARED	-	scm
 C:d7581ee41	commit	fix: native status rows match git for intent-to-add, rm --cached and status.renames (#1619) (#1634)	libgit2 classifier differed from git for intent-to-add, rm --cached	status rows,intent-to-add,rm --cached,wsl	SHARED-BACKEND	SHARED	-	git-status
-C:be29c3284	commit	fix: run smudge filter drivers when discarding (#1616) (#1632)	libgit2 checkout skips external filter drivers	lfs pointer,smudge,discard,filter driver	RULE	FEATURE-NOT-PORTED	-	scm
+C:be29c3284	commit	fix: run smudge filter drivers when discarding (#1616) (#1632)	libgit2 checkout skips external filter drivers	lfs pointer,smudge,discard,filter driver	RULE	HONOURED-TESTED	-	scm
 C:2cad48461	commit	fix: make Rust git fixtures portable to macOS and Windows runners (#1625) (#1630)	case-distinct fixtures and autocrlf broke macOS/Windows CI	ignorecase,autocrlf,fixture,macos ci	N/A-INFRA	-	-	other
 C:faa60d6e7	commit	fix: theme order test no longer relies on case-distinct filenames (#1627) (#1628)	theme order test avoids case-distinct filenames	ci,flake,build,test	N/A-INFRA	-	-	other
 C:8f8b3c251	commit	fix: git mutation safety — literal paths, exact-case index, contained removals, safe branch sync (#1589, #1590	libgit2 pathspec parses brackets/globs	glob filename,discard wrong file,stage,f[1].txt	SHARED-BACKEND	SHARED	-	scm
@@ -955,7 +955,7 @@ C:c4f973878	commit	fix: SCM rows with empty diffs dropped; diffs survive poll re
 C:3c49a9814	commit	fix: Quick Open can reach build-output folders again (#393)	deferred dirs searched in second pass	node_modules,target,build,quick open	RULE	HONOURED-TESTED	-	quick-open
 C:9d98a9834	commit	fix: SCM panel no longer invents modified files on Windows (#392)	ignore filemode on Windows	scm,windows,filemode,phantom	SHARED-BACKEND	SHARED	-	scm
 C:938a54c58	commit	fix: fullscreen preview stays opaque in island/Mica mode (#391)	CSS transparency	fullscreen,transparent,mica	N/A-WEBVIEW	-	-	preview
-C:b6064b392	commit	fix: sidebar SCM diffs reach the preview pane (#386)	SCM diff routing to preview	scm,diff,preview,windows	RULE	FEATURE-NOT-PORTED	-	scm
+C:b6064b392	commit	fix: sidebar SCM diffs reach the preview pane (#386)	SCM diff routing to preview	scm,diff,preview,windows	RULE	HONOURED-TESTED	-	scm
 C:0bda1c4b4	commit	fix: Quick Open always finds the cwd's own entries (#385)	cwd entries merged client-side	quick open,cwd,missing folder	RULE	HONOURED-TESTED	-	quick-open
 C:baaf15ef9	commit	fix: SCM panel live updates — watcher key symmetry + polling for UNC repos (#387)	repo watcher key and poll fallback	scm,live update,unc,watcher	RULE	HONOURED-TESTED	-	watcher-refresh
 C:87aa3b6f4	commit	fix: stretched merge edges cross out of the child dot immediately (#390)	edge geometry under inline expansion	git graph,merge edge,expansion,line	RULE	HONOURED-TESTED	-	git-graph
@@ -1043,7 +1043,7 @@ C:9c4a90d94	commit	fix: perf-check must use the perf vitest config (#170)	test c
 C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	FEATURE-NOT-PORTED	-	startup-session
 C:e4276bb70	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
-C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	FEATURE-NOT-PORTED	-	scm
+C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	HONOURED-TESTED	-	scm
 C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	SHARED-BACKEND	SHARED	-	clipboard
 C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	FEATURE-NOT-PORTED	-	dnd
 C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	FEATURE-NOT-PORTED	-	terminal
@@ -1193,7 +1193,7 @@ C:1071b7c88	commit	fix: git SCM behavioral fixes — badges, commit, diff toggle
 C:a922d8d8a	commit	fix: bump flaky view-mode-toggle perf threshold from 200ms to 300ms	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	file-list-views
 C:bda54677b	commit	fix: sidebar UX polish — toggle, remove activity bar, fix x-button styling (#101)	sidebar chrome polish	visual,coordinates,webview	N/A-WEBVIEW	-	-	sidebar-bookmarks
 C:bf810b19f	commit	fix: adjust coordinates for CSS zoom in drag-drop, hit detection, and column resize (#88)	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	themes-zoom
-C:4f366b2ad	commit	fix: prevent diff view blinking on refresh (#98)	SCM diff view	diff,blink,refresh	RULE	FEATURE-NOT-PORTED	-	scm
+C:4f366b2ad	commit	fix: prevent diff view blinking on refresh (#98)	SCM diff view	diff,blink,refresh	RULE	HONOURED-TESTED	-	scm
 C:c4f120ea6	commit	fix: refresh git status badges on file changes (#93)	repo watcher refreshes badges	git,badges,refresh,watcher	RULE	HONOURED-TESTED	-	git-status
 C:ece9df02e	commit	fix: allow dropping files onto empty space in miller columns (#84)	Miller drop empty space	missing,feature	RULE	HONOURED-TESTED	-	miller-columns
 C:91d49e193	commit	fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90)	thumbnail mutation cooldown	thumbnails,reload,watcher	RULE	HONOURED-UNTESTED	-	thumbnails
@@ -1537,7 +1537,7 @@ R:comp-20	rule	Overlays, menus and dialogs: - Shortcut hints in command-owned UI
 R:comp-21	rule	Overlays, menus and dialogs: - Progress toasts must bypass the generic opacity entrance animation so accepted 	WebKit strands animation at zero opacity	toast,progress,invisible	N/A-WEBVIEW	-	-	file-ops
 R:comp-22	rule	Overlays, menus and dialogs: - The floating update notice uses the shared `modal-card` and `btn` control chrom	globally scoped dialog styles	update notice,styles,missing css	N/A-WEBVIEW	-	-	updater
 R:comp-23	rule	About command (#755): The About surface uses the existing `AppInfo` contract and `getAppInfo()` bridge (`get_a	get_app_info, overlay registry	about,version,dialog	RULE	FEATURE-NOT-PORTED	-	other
-R:comp-24	rule	SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor	archive path, add .archive to .gitignore	archive,untracked,gitignore	RULE	FEATURE-NOT-PORTED	-	scm
+R:comp-24	rule	SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor	archive path, add .archive to .gitignore	archive,untracked,gitignore	RULE	HONOURED-TESTED	-	scm
 R:comp-25	rule	Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo	specific row preserves identity; files transfer folders pin	bookmark drop,dnd,pin folder	RULE	FEATURE-NOT-PORTED	-	dnd
 R:comp-26	rule	Previews: Preview content loading and video frames: `src/lib/state/CLAUDE.md`. Markdown frontmatter: `src/lib/	pointer	pointer,index	N/A-INFRA	-	-	preview
 R:comp-27	rule	Previews: - Zoomed image previews update their `transform` for every pointer move. Keep the compositor hint sc	will-change only on .zoomed	image pan,smoothness,layers	N/A-WEBVIEW	-	-	preview

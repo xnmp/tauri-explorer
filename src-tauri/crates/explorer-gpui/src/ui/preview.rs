@@ -53,6 +53,17 @@ pub enum PreviewEvent {
     StepSibling(i32),
     /// Fullscreen ended; focus returns to the file list.
     ExitedFullscreen,
+    /// A button of the working-tree diff (`PreviewDiffView.svelte`).
+    Diff(crate::model::git::DiffTarget, DiffRequest),
+}
+
+/// What a diff button asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DiffRequest {
+    OpenFile,
+    Close,
+    /// Stage, unstage or discard the file, or one hunk (`patch`).
+    Op(crate::domain::git::DiffOp, Option<String>),
 }
 
 /// The concrete dock edge for the stored mode and the window's shape.
@@ -1199,7 +1210,7 @@ impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let mono = crate::ui::theme::mono_font(cx);
-        if let Some(diff) = self.render_diff(&tk, mono) {
+        if let Some(diff) = self.render_diff(&tk, mono, cx) {
             return diff;
         }
         self.render_file(window, cx).into_any_element()

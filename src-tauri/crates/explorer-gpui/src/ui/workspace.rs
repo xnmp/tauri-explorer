@@ -538,6 +538,12 @@ impl WorkspaceView {
         // also belongs to its Source Control panel, whose reloads keep it
         // current: closing the panel (or turning Git status off) closes it,
         // so it can never go stale (review of batch G).
+        // A commit's diff (from the graph, #366) needs no panel.
+        let commit = self
+            .preview
+            .read(cx)
+            .diff_target()
+            .is_some_and(|t| t.commit.is_some());
         let stale = self
             .diff_anchor
             .borrow()
@@ -545,13 +551,18 @@ impl WorkspaceView {
             .is_some_and(|(id, selected)| {
                 *id != self.model.active_pane()
                     || self.selected_path(*id, cx) != *selected
-                    || self
-                        .panes
-                        .get(id)
-                        .is_none_or(|p| p.read(cx).scm_panel(cx).is_none())
+                    || (!commit
+                        && self
+                            .panes
+                            .get(id)
+                            .is_none_or(|p| p.read(cx).scm_panel(cx).is_none()))
             });
         if stale {
-            self.diff_anchor.replace(None);
+            if let Some((id, _)) = self.diff_anchor.replace(None) {
+                if let Some(pane) = self.panes.get(&id).cloned() {
+                    pane.update(cx, |p, cx| p.scm_diff_closed(cx));
+                }
+            }
             self.preview.update(cx, |p, cx| p.close_diff(cx));
         }
         let subject = if AppState::get(cx).settings.show_preview_pane {
@@ -587,7 +598,53 @@ impl WorkspaceView {
                     .update(cx, |p, cx| p.select_sibling_file(&path, *delta, cx));
             }
             PreviewEvent::ExitedFullscreen => self.focus_active(window, cx),
+            PreviewEvent::Diff(target, request) => {
+                self.on_diff_request(target.clone(), request.clone(), window, cx)
+            }
         }
+    }
+
+    /// A diff button: the pane whose Source Control panel opened the diff
+    /// owns it (`ownerPaneId`), and its panel runs the operation.
+    fn on_diff_request(
+        &mut self,
+        target: crate::model::git::DiffTarget,
+        request: preview::DiffRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = self
+            .diff_anchor
+            .borrow()
+            .as_ref()
+            .and_then(|(id, _)| self.panes.get(id).cloned());
+        match request {
+            preview::DiffRequest::Close => self.close_scm_diff(cx),
+            preview::DiffRequest::OpenFile => {
+                if let Some(pane) = owner {
+                    let path = paths::join(&target.root, &target.path);
+                    pane.update(cx, |p, cx| p.open_file(path, cx));
+                }
+            }
+            preview::DiffRequest::Op(op, patch) => {
+                if let Some(pane) = owner {
+                    pane.update(cx, |p, cx| {
+                        p.scm_diff_action(target.path, op, patch, window, cx)
+                    });
+                }
+            }
+        }
+    }
+
+    /// Closes the preview's diff and clears its row in the panel that
+    /// opened it.
+    fn close_scm_diff(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.diff_anchor.replace(None) {
+            if let Some(pane) = self.panes.get(&id).cloned() {
+                pane.update(cx, |p, cx| p.scm_diff_closed(cx));
+            }
+        }
+        self.preview.update(cx, |p, cx| p.close_diff(cx));
     }
 
     /// Shows the preview (if hidden) docked at `mode`.
@@ -670,6 +727,14 @@ impl WorkspaceView {
             }
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::OpenDiff(target) => {
+                // The diff this replaces loses its row in the panel that
+                // opened it, unless that panel is opening the new one.
+                let previous = self.diff_anchor.borrow().as_ref().map(|(p, _)| *p);
+                if let Some(prev) = previous.filter(|p| *p != id || target.commit.is_some()) {
+                    if let Some(pane) = self.panes.get(&prev).cloned() {
+                        pane.update(cx, |p, cx| p.scm_diff_closed(cx));
+                    }
+                }
                 self.diff_anchor
                     .replace(Some((id, self.selected_path(id, cx))));
                 // `settingsStore.openPreviewPane()`.
@@ -678,6 +743,16 @@ impl WorkspaceView {
                 }
                 let target = target.clone();
                 self.preview.update(cx, |p, cx| p.open_diff(target, cx));
+            }
+            PaneEvent::CloseDiff => {
+                if self
+                    .diff_anchor
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(anchor, _)| *anchor == id)
+                {
+                    self.close_scm_diff(cx);
+                }
             }
             PaneEvent::ScmLoaded(root) => {
                 let root = root.clone();
@@ -905,6 +980,9 @@ impl WorkspaceView {
             ToggleF5SyncsLocalBranches => AppState::update_settings(cx, |s| {
                 s.f5_syncs_local_branches = !s.f5_syncs_local_branches
             }),
+            ToggleScmTreeView => {
+                AppState::update_settings(cx, |s| s.scm_tree_view = !s.scm_tree_view)
+            }
             ToggleFolderPeek => AppState::update_settings(cx, |s| s.folder_peek = !s.folder_peek),
             ToggleMillerHideEmpty => {
                 AppState::update_settings(cx, |s| s.miller_hide_empty = !s.miller_hide_empty)

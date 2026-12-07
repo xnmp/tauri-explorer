@@ -70,6 +70,13 @@ pub enum GraphEvent {
     RepoChanged,
     /// The palette's live Git targets changed (#1236).
     TargetsChanged,
+    /// A committed file was clicked while the preview pane is open: its
+    /// diff shows there (`toggleFileDiff`, #366).
+    OpenCommitDiff {
+        root: String,
+        oid: String,
+        path: String,
+    },
 }
 
 /// A commit context menu entry.

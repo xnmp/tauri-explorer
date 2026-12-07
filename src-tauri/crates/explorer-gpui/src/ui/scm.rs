@@ -1,10 +1,15 @@
 //! Source Control panel (`ScmSidebarView.svelte`, `ScmSection.svelte`,
 //! `ScmCommitPanel.svelte`): branch line, commit message with Amend, and the
 //! Merge / Staged / Changes / Untracked sections of the pane's folder, each
-//! with per-row and section-wide stage and unstage actions. Loads
-//! and mutations run off the UI thread; loads are ticketed through
-//! [`ScmState`], and mutations run one at a time per panel.
+//! with per-row, per-folder and section-wide actions (stage, unstage,
+//! discard / remove behind a confirmation, archive, trash, ignore), keyboard
+//! row selection, the in-progress banner's Abort / Continue and Initialize
+//! Repository. Loads and mutations run off the UI thread; loads are ticketed
+//! through [`ScmState`], and mutations run one at a time per panel. Every
+//! repository operation is the shared `explorer_platform::git` service's
+//! (`model::git`), never a private one.
 
+use std::future::Future;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -15,8 +20,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::git::{
-    self as git, branch_label, can_commit, commit_request, op_label, row_actions, section_actions,
-    section_paths, split_path, RowAction, Section,
+    self as git, branch_label, can_commit, commit_request, diff_follow, discard_outcome,
+    discard_prompt, folder_actions, item_count, op_abort, op_label, row_actions, section_actions,
+    section_paths, split_path, trash_text, DiffFollow, DiffOp, RowAction, Section,
 };
 use crate::domain::theme::Rgba;
 use crate::domain::wire;
@@ -27,6 +33,9 @@ use crate::ui::theme::Tokens;
 
 /// Default panel width (`SCM_PANEL_WIDTH.default`).
 pub const SCM_PANEL_WIDTH: f32 = 280.0;
+
+/// `.commit-message { min-height: 52px; resize: vertical }`.
+pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 
 #[derive(Debug, Clone)]
 pub enum ScmEvent {
@@ -40,6 +49,9 @@ pub enum ScmEvent {
         path: String,
         staged: bool,
     },
+    /// The diff shown from this panel is gone (its file was discarded, or a
+    /// hunk discard emptied it): the preview closes it (`closeDiff`).
+    CloseDiff,
     /// "Show history for <path>" (#518): the pane's graph, filtered to it.
     ShowHistory {
         root: String,
@@ -52,6 +64,23 @@ pub enum ScmEvent {
     },
 }
 
+/// The message box's grip being dragged (`resize: vertical`).
+struct MessageGrip;
+
+impl Render for MessageGrip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A diff-follow waiting for the status load issued after its operation
+/// (`ticket` or newer): what ran, on which file.
+struct Follow {
+    ticket: u64,
+    op: DiffOp,
+    path: String,
+}
+
 pub struct ScmPanel {
     state: ScmState,
     message: Entity<TextareaState>,
@@ -62,9 +91,22 @@ pub struct ScmPanel {
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     scroll: ScrollHandle,
+    /// The panel's own focus: arrow keys walk the rows while it has it.
+    focus: FocusHandle,
+    /// The message box's height once its grip was dragged (design px).
+    message_height: Option<f32>,
+    /// A grip drag: the pointer's start y and the height then.
+    grip_origin: Option<(f32, f32)>,
+    follow: Option<Follow>,
 }
 
 impl EventEmitter<ScmEvent> for ScmPanel {}
+
+impl Focusable for ScmPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
 
 impl ScmPanel {
     pub fn new(dir: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -100,6 +142,10 @@ impl ScmPanel {
             load_task: None,
             ops: Rc::default(),
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            message_height: None,
+            grip_origin: None,
+            follow: None,
         };
         panel.load(dir, cx);
         panel
@@ -130,8 +176,35 @@ impl ScmPanel {
         }
     }
 
-    /// Loads (or reloads) the summary for the pane's folder `dir`.
-    pub fn load(&mut self, dir: &str, cx: &mut Context<Self>) {
+    /// Up / Down move the row selection over the visible rows and Enter
+    /// opens the selected row's diff (`onRowKeydown`), while the panel
+    /// itself has focus: the message box and the filter keep their keys.
+    fn row_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &e.keystroke.modifiers;
+        if !self.focus.is_focused(window) || m.control || m.alt || m.platform || m.shift {
+            return;
+        }
+        let tree = AppState::get(cx).settings.scm_tree_view;
+        match e.keystroke.key.as_str() {
+            "down" | "up" => {
+                cx.stop_propagation();
+                if self.state.step_selection(tree, e.keystroke.key == "down") {
+                    cx.notify();
+                }
+            }
+            "enter" => {
+                if let Some((section, path)) = self.state.selected().cloned() {
+                    cx.stop_propagation();
+                    self.open_row_diff(section, path, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Loads (or reloads) the summary for the pane's folder `dir`; the
+    /// load's ticket.
+    pub fn load(&mut self, dir: &str, cx: &mut Context<Self>) -> u64 {
         let ticket = self.state.request(dir);
         let dir = dir.to_string();
         let job = cx
@@ -141,6 +214,7 @@ impl ScmPanel {
             let result = job.await;
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, result) {
+                    this.run_follow(ticket, cx);
                     if let Some(root) = this.state.repo_root() {
                         cx.emit(ScmEvent::Loaded {
                             root: root.to_string(),
@@ -152,56 +226,358 @@ impl ScmPanel {
             .ok();
         }));
         cx.notify();
+        ticket
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) -> u64 {
         let dir = self.state.dir().to_string();
-        self.load(&dir, cx);
+        self.load(&dir, cx)
     }
 
-    /// Runs `action` on repo-relative `paths`.
-    pub fn act(&mut self, action: RowAction, paths: Vec<String>, cx: &mut Context<Self>) {
+    /// A row was clicked or Enter pressed on it: it is selected and the
+    /// preview shows its diff, staged for a Staged row.
+    fn open_row_diff(&mut self, section: Section, path: String, cx: &mut Context<Self>) {
+        let Some(root) = self.state.repo_root().map(str::to_string) else {
+            return;
+        };
+        let staged = section == Section::Staged;
+        self.state.set_active_diff(section, &path, staged);
+        cx.emit(ScmEvent::OpenDiff { root, path, staged });
+        cx.notify();
+    }
+
+    /// The preview closed this panel's diff (an explorer selection, its
+    /// Close button): the row loses its active-diff fill.
+    pub fn diff_closed(&mut self, cx: &mut Context<Self>) {
+        if self.state.active_diff().is_some() {
+            self.state.clear_active_diff();
+            cx.notify();
+        }
+    }
+
+    /// A status load newer than an operation's landed: the open diff
+    /// follows its file (`createPreviewDiffActions`), while it still shows
+    /// that file.
+    fn run_follow(&mut self, ticket: u64, cx: &mut Context<Self>) {
+        if !self.follow.as_ref().is_some_and(|f| ticket >= f.ticket) {
+            return;
+        }
+        let Some(Follow { op, path, .. }) = self.follow.take() else {
+            return;
+        };
+        if !self.state.active_diff().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        let Some(summary) = self.state.summary().cloned() else {
+            return;
+        };
+        match diff_follow(op, &path, &summary) {
+            DiffFollow::Stay => {}
+            DiffFollow::Open(staged) => {
+                let section = if staged {
+                    Section::Staged
+                } else if summary.untracked.iter().any(|e| e.path == path) {
+                    Section::Untracked
+                } else {
+                    Section::Changes
+                };
+                self.open_row_diff(section, path, cx);
+            }
+            DiffFollow::Close => {
+                self.state.clear_active_diff();
+                cx.emit(ScmEvent::CloseDiff);
+            }
+        }
+    }
+
+    /// Runs `action` on repo-relative `paths` (a folder's Ignore: its
+    /// directory). Discard and Remove ask first.
+    pub fn act(
+        &mut self,
+        action: RowAction,
+        section: Section,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
             return;
         }
-        match action {
-            RowAction::Stage => self.mutate("Stage", move |root| model::stage(root, &paths), cx),
-            RowAction::Unstage => {
-                self.mutate("Unstage", move |root| model::unstage(root, &paths), cx)
+        let fail = |label: &'static str| {
+            move |this: &mut Self, r: Result<(), String>, _: u64, cx: &mut Context<Self>| {
+                if let Err(e) = r {
+                    this.toast(ToastKind::Error, format!("{label} failed: {e}"), cx);
+                }
             }
-            // Not offered (see `offered`).
-            RowAction::Discard => {}
+        };
+        match action {
+            RowAction::Stage => self.mutate(
+                move |root| model_blocking(move || model::stage(&root, &paths)),
+                fail("Stage"),
+                cx,
+            ),
+            RowAction::Unstage => self.mutate(
+                move |root| model_blocking(move || model::unstage(&root, &paths)),
+                fail("Unstage"),
+                cx,
+            ),
+            RowAction::Discard => {
+                self.request_discard(paths, section == Section::Untracked, window, cx)
+            }
+            RowAction::Archive => {
+                let n = paths.len();
+                self.mutate(
+                    move |root| model::archive(root, paths),
+                    move |this, r, _, cx| match r {
+                        Ok(()) => this.toast(
+                            ToastKind::Success,
+                            format!("Archived {} to .archive", item_count(n)),
+                            cx,
+                        ),
+                        Err(e) => this.toast(ToastKind::Error, format!("Archive failed: {e}"), cx),
+                    },
+                    cx,
+                )
+            }
+            RowAction::Trash => {
+                let n = paths.len();
+                self.mutate(
+                    move |root| model::trash(root, paths),
+                    move |this, r, _, cx| match r {
+                        Ok(()) => this.toast(
+                            ToastKind::Success,
+                            trash_text(&format!("Moved {} to Trash", item_count(n))),
+                            cx,
+                        ),
+                        Err(e) => this.toast(
+                            ToastKind::Error,
+                            trash_text(&format!("Move to Trash failed: {e}")),
+                            cx,
+                        ),
+                    },
+                    cx,
+                )
+            }
+            RowAction::Ignore => {
+                let entry = paths[0].clone();
+                self.mutate(
+                    move |root| model::ignore(root, entry),
+                    move |this, r, _, cx| match r {
+                        Ok(shown) => this.toast(
+                            ToastKind::Success,
+                            format!("Added {shown} to .gitignore"),
+                            cx,
+                        ),
+                        Err(e) => this.toast(ToastKind::Error, format!("Ignore failed: {e}"), cx),
+                    },
+                    cx,
+                )
+            }
         }
     }
 
-    /// Runs a repository mutation after any earlier one, then reloads.
-    /// Failures toast as "<label> failed: <error>".
-    fn mutate(
+    fn toast(&mut self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
+        cx.emit(ScmEvent::Toast(kind, message));
+    }
+
+    /// Discard (tracked changes) or Remove (untracked files) asks first, in
+    /// the WebView's words (A:041); Cancel is the default, so Enter keeps
+    /// the files.
+    fn request_discard(
         &mut self,
-        label: &'static str,
-        op: impl FnOnce(&str) -> Result<(), String> + Send + 'static,
+        paths: Vec<String>,
+        untracked: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let prompt = discard_prompt(&paths, untracked);
+        let this = cx.entity().downgrade();
+        crate::ui::dialogs::confirm_cancel_first(
+            prompt.title,
+            vec![prompt.body],
+            prompt.ok.to_string(),
+            window,
+            cx,
+            move |_, cx| {
+                let paths = paths.clone();
+                this.update(cx, |p, cx| p.discard(paths, untracked, cx))
+                    .ok();
+            },
+        );
+    }
+
+    /// Discards or removes `paths` through the shared `git_discard`.
+    pub fn discard(&mut self, paths: Vec<String>, untracked: bool, cx: &mut Context<Self>) {
+        let sent = paths.clone();
+        self.mutate(
+            move |root| model::discard(root, sent),
+            move |this, r, _, cx| {
+                let (ok, message) = discard_outcome(&paths, untracked, &r);
+                this.toast(
+                    if ok {
+                        ToastKind::Success
+                    } else {
+                        ToastKind::Error
+                    },
+                    message,
+                    cx,
+                );
+            },
+            cx,
+        );
+    }
+
+    /// An action from the diff the preview shows from this panel
+    /// (`preview-diff-actions.ts`): a file or one hunk (`patch`) staged,
+    /// unstaged or discarded; the diff then follows the file.
+    pub fn diff_action(
+        &mut self,
+        path: String,
+        op: DiffOp,
+        patch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if op == DiffOp::DiscardHunk {
+            let this = cx.entity().downgrade();
+            crate::ui::dialogs::confirm_cancel_first(
+                "Discard hunk?".into(),
+                vec!["Discard this hunk? This cannot be undone.".into()],
+                "Discard".into(),
+                window,
+                cx,
+                move |_, cx| {
+                    let (path, patch) = (path.clone(), patch.clone());
+                    this.update(cx, |p, cx| p.run_diff_op(path, op, patch, cx))
+                        .ok();
+                },
+            );
+            return;
+        }
+        // An untracked file's diff is empty, so the WebView still offers
+        // Discard, which deletes the file without a word. A:041 holds that
+        // deleting an untracked file always gets its own warning: ask as
+        // the row's Remove does. A tracked file's Discard runs at once, as
+        // in the WebView.
+        let untracked = self
+            .state
+            .summary()
+            .is_some_and(|s| s.untracked.iter().any(|e| e.path == path));
+        if op == DiffOp::Discard && untracked {
+            let prompt = discard_prompt(std::slice::from_ref(&path), true);
+            let this = cx.entity().downgrade();
+            crate::ui::dialogs::confirm_cancel_first(
+                prompt.title,
+                vec![prompt.body],
+                prompt.ok.to_string(),
+                window,
+                cx,
+                move |_, cx| {
+                    let path = path.clone();
+                    this.update(cx, |p, cx| p.run_diff_op(path, op, None, cx))
+                        .ok();
+                },
+            );
+            return;
+        }
+        self.run_diff_op(path, op, patch, cx);
+    }
+
+    fn run_diff_op(
+        &mut self,
+        path: String,
+        op: DiffOp,
+        patch: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let done = {
+            let path = path.clone();
+            move |this: &mut Self, r: Result<(), String>, ticket: u64, cx: &mut Context<Self>| {
+                match r {
+                    Ok(()) => this.follow = Some(Follow { ticket, op, path }),
+                    Err(e) => {
+                        this.toast(ToastKind::Error, format!("{} failed: {e}", op.label()), cx)
+                    }
+                }
+            }
+        };
+        let paths = vec![path];
+        match (op, patch) {
+            (DiffOp::Stage, _) => self.mutate(
+                move |root| model_blocking(move || model::stage(&root, &paths)),
+                done,
+                cx,
+            ),
+            (DiffOp::Unstage, _) => self.mutate(
+                move |root| model_blocking(move || model::unstage(&root, &paths)),
+                done,
+                cx,
+            ),
+            (DiffOp::Discard, _) => self.mutate(move |root| model::discard(root, paths), done, cx),
+            (_, Some(patch)) => {
+                self.mutate(move |root| model::apply_patch(root, patch, op), done, cx)
+            }
+            (_, None) => {}
+        }
+    }
+
+    /// Runs a repository operation on the platform runtime after any earlier
+    /// one, then reloads; `done` gets its result and the reload's ticket.
+    fn mutate<T: 'static, F>(
+        &mut self,
+        op: impl FnOnce(String) -> F + 'static,
+        done: impl FnOnce(&mut Self, Result<T, String>, u64, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<T, String>> + 'static,
+    {
         let Some(root) = self.state.repo_root().map(str::to_string) else {
             return;
         };
         let ops = self.ops.clone();
-        let background = cx.background_executor().clone();
+        let op_root = root.clone();
+        let work = crate::ui::mutations::tracked(
+            async move {
+                let _turn = ops.lock().await;
+                op(op_root).await
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
-            let _turn = ops.lock().await;
-            let op_root = root.clone();
-            let result = background.spawn(async move { op(&op_root) }).await;
+            let result = work.await;
             cx.update(|cx| {
                 cx.global_mut::<AppState>()
                     .git_graph_cache
                     .evict_repo(&root);
             });
             this.update(cx, |this, cx| {
-                if let Err(e) = result {
-                    cx.emit(ScmEvent::Toast(
-                        ToastKind::Error,
-                        format!("{label} failed: {e}"),
-                    ));
+                cx.emit(ScmEvent::RepoChanged);
+                let ticket = this.refresh(cx);
+                done(this, result, ticket, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Initialize Repository (`initRepo`): `git init` in the pane's folder,
+    /// then the panel reloads as a repository.
+    pub fn init_repo(&mut self, cx: &mut Context<Self>) {
+        let dir = self.state.dir().to_string();
+        if dir.is_empty() {
+            return;
+        }
+        let work = crate::ui::mutations::tracked(model::init(dir), cx);
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(root) => this.toast(
+                        ToastKind::Success,
+                        format!("Initialized git repository at {}", wire::display(&root)),
+                        cx,
+                    ),
+                    Err(e) => this.toast(ToastKind::Error, format!("git init failed: {e}"), cx),
                 }
                 cx.emit(ScmEvent::RepoChanged);
                 this.refresh(cx);
@@ -209,6 +585,38 @@ impl ScmPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// The banner's Abort: the in-progress merge, rebase, cherry-pick or
+    /// revert is undone (`abortOperation`).
+    pub fn abort_operation(&mut self, cx: &mut Context<Self>) {
+        let Some(summary) = self.state.summary() else {
+            return;
+        };
+        let Some(which) = op_abort(&summary.op_state) else {
+            return;
+        };
+        let label = op_label(&summary.op_state);
+        self.mutate(
+            move |root| model::abort(root, which),
+            move |this, r, _, cx| match r {
+                Ok(()) => this.toast(ToastKind::Success, format!("{label} aborted"), cx),
+                Err(e) => this.toast(ToastKind::Error, format!("Abort failed: {e}"), cx),
+            },
+            cx,
+        );
+    }
+
+    /// The banner's Continue (rebase only, conflicts resolved).
+    pub fn continue_rebase(&mut self, cx: &mut Context<Self>) {
+        self.mutate(
+            model::rebase_continue,
+            |this, r, _, cx| match r {
+                Ok(()) => this.toast(ToastKind::Success, "Rebase continued".into(), cx),
+                Err(e) => this.toast(ToastKind::Error, format!("Rebase continue failed: {e}"), cx),
+            },
+            cx,
+        );
     }
 
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,11 +702,12 @@ impl ScmPanel {
     fn button(
         &self,
         id: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         icon: IconName,
         destructive: bool,
         tk: &Tokens,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let label: SharedString = label.into();
         let pill = tk.c(|t| t.control_fill_secondary);
         let critical = tk.c(|t| t.critical);
         let primary = tk.c(|t| t.text_primary);
@@ -319,42 +728,49 @@ impl ScmPanel {
                     s.bg(pill).text_color(primary)
                 }
             })
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+            .tooltip(move |w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+            })
             .child(Icon::new(icon).with_size(tk.px(12.)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn action_button(
         &self,
         id: String,
         action: RowAction,
         section: Section,
         paths: Vec<String>,
+        folder: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let untracked = section == Section::Untracked;
-        let (label, icon, destructive) = match action {
-            RowAction::Stage => ("Stage", IconName::Plus, false),
-            RowAction::Unstage => ("Unstage", IconName::Minus, false),
-            RowAction::Discard if untracked => ("Remove file", IconName::Trash, true),
-            RowAction::Discard => ("Discard changes", IconName::Undo2, true),
+        let icon = match action {
+            RowAction::Stage => IconName::Plus,
+            RowAction::Unstage => IconName::Minus,
+            RowAction::Discard => IconName::Undo2,
+            RowAction::Archive => IconName::Archive,
+            RowAction::Trash => IconName::Trash,
+            RowAction::Ignore => IconName::Ban,
         };
-        self.button(id, label, icon, destructive, tk)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        let title: SharedString = action.title(section, folder).into();
+        self.button(id, title, icon, action.destructive(), tk)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.act(action, paths.clone(), cx);
+                this.act(action, section, paths.clone(), window, cx);
             }))
             .into_any_element()
     }
 
     /// `.row-actions`: the row's buttons, shown while the row is hovered
-    /// (`.row:hover .row-actions { display: flex }`), over a fade into the
-    /// hover fill so they never sit on the row's text.
+    /// or selected (`.row:hover .row-actions, .row.selected .row-actions`),
+    /// over a fade into the hover fill so they never sit on the row's text.
     fn hover_actions(
         id: String,
         group: &'static str,
         right: f32,
         actions: Vec<AnyElement>,
+        shown: bool,
         tk: &Tokens,
     ) -> AnyElement {
         let fill = tk.c(|t| t.hover);
@@ -375,7 +791,7 @@ impl ScmPanel {
                 linear_color_stop(fill.opacity(0.), 0.),
                 linear_color_stop(fill, 0.3),
             ))
-            .opacity(0.)
+            .opacity(if shown { 1. } else { 0. })
             .group_hover(group, |s| s.opacity(1.))
             .children(actions)
             .into_any_element()
@@ -416,12 +832,11 @@ impl ScmPanel {
         let owned: Vec<git::GitFileEntry> = rows.into_iter().cloned().collect();
         let header_actions: Vec<AnyElement> = section_actions(section)
             .iter()
-            .filter(|a| offered(**a))
             .filter_map(|action| {
                 let paths = section_paths(section, &owned, *action);
                 (!paths.is_empty()).then(|| {
-                    let id = format!("scm-{}-all-{key}", action_key(*action));
-                    self.action_button(id, *action, section, paths, tk, cx)
+                    let id = format!("scm-{}-all-{key}", action.key());
+                    self.action_button(id, *action, section, paths, false, tk, cx)
                 })
             })
             .collect();
@@ -473,6 +888,7 @@ impl ScmPanel {
                     "scm-section",
                     36.,
                     header_actions,
+                    false,
                     tk,
                 ))
             });
@@ -553,27 +969,28 @@ impl ScmPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = section.key();
-        let actions: Vec<AnyElement> = section_actions(section)
+        let entries: Vec<git::GitFileEntry> = paths
             .iter()
-            .filter(|a| offered(**a))
+            .filter_map(|p| {
+                self.state
+                    .rows(section)
+                    .into_iter()
+                    .find(|r| &r.path == p)
+                    .cloned()
+            })
+            .collect();
+        let actions: Vec<AnyElement> = folder_actions(section)
+            .iter()
             .filter_map(|action| {
-                let paths = section_paths(
-                    section,
-                    &paths
-                        .iter()
-                        .filter_map(|p| {
-                            self.state
-                                .rows(section)
-                                .into_iter()
-                                .find(|r| &r.path == p)
-                                .cloned()
-                        })
-                        .collect::<Vec<_>>(),
-                    *action,
-                );
+                // A folder's Ignore adds the folder itself (`child.fullDir`).
+                let paths = if *action == RowAction::Ignore {
+                    vec![dir.to_string()]
+                } else {
+                    section_paths(section, &entries, *action)
+                };
                 (!paths.is_empty()).then(|| {
-                    let id = format!("scm-{}-folder-{key}-{dir}", action_key(*action));
-                    self.action_button(id, *action, section, paths, tk, cx)
+                    let id = format!("scm-{}-folder-{key}-{dir}", action.key());
+                    self.action_button(id, *action, section, paths, true, tk, cx)
                 })
             })
             .collect();
@@ -624,6 +1041,7 @@ impl ScmPanel {
                     "scm-row",
                     0.,
                     actions,
+                    false,
                     tk,
                 ))
             })
@@ -644,9 +1062,9 @@ impl ScmPanel {
         let (dir, name) = split_path(&row.path);
         let key = section.key();
         let mut actions: Vec<AnyElement> = Vec::new();
-        let root = self.state.repo_root().unwrap_or_default().to_string();
         if section != Section::Untracked {
-            let (root, path) = (root.clone(), row.path.clone());
+            let root = self.state.repo_root().unwrap_or_default().to_string();
+            let path = row.path.clone();
             actions.push(
                 self.button(
                     format!("scm-history-{key}-{}", row.path),
@@ -665,31 +1083,36 @@ impl ScmPanel {
                 .into_any_element(),
             );
         }
-        actions.extend(
-            row_actions(section, row.status)
-                .into_iter()
-                .filter(|a| offered(*a))
-                .map(|action| {
-                    let id = format!("scm-{}-{key}-{}", action_key(action), row.path);
-                    self.action_button(id, action, section, vec![row.path.clone()], tk, cx)
-                }),
-        );
+        actions.extend(row_actions(section, row.status).into_iter().map(|action| {
+            let id = format!("scm-{}-{key}-{}", action.key(), row.path);
+            self.action_button(id, action, section, vec![row.path.clone()], false, tk, cx)
+        }));
         let hover = tk.c(|t| t.hover);
         let tip: SharedString = wire::display(&row.path).into();
-        let (diff_root, diff_path) = (root, row.path.clone());
-        let staged = section == Section::Staged;
+        let row_path = row.path.clone();
         let shown_name = wire::display(name);
+        let selected = self.state.is_selected(&row.path);
+        let active = self
+            .state
+            .active_diff()
+            .is_some_and(|(p, _)| *p == row.path);
+        // `.row.selected` (accent 15%) and `.row.active-diff` (accent 25%,
+        // medium weight); hover keeps its own fill under neither.
+        let fill = if active {
+            Some(tk.c(|t| t.accent.mix_transparent(25.0)))
+        } else if selected {
+            Some(tk.c(|t| t.accent.mix_transparent(15.0)))
+        } else {
+            None
+        };
         div()
             .id(SharedString::from(format!("scm-row-{key}-{}", row.path)))
             .test_support()
             .relative()
             .group("scm-row")
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                cx.emit(ScmEvent::OpenDiff {
-                    root: diff_root.clone(),
-                    path: diff_path.clone(),
-                    staged,
-                });
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus.focus(window, cx);
+                this.open_row_diff(section, row_path.clone(), cx);
             }))
             .flex()
             .items_center()
@@ -701,7 +1124,11 @@ impl ScmPanel {
             .h(tk.px(22.))
             .rounded(tk.px(4.))
             .text_size(tk.px(13.))
-            .hover(move |s| s.bg(hover))
+            .map(|d| match fill {
+                Some(fill) => d.bg(fill),
+                None => d.hover(move |s| s.bg(hover)),
+            })
+            .when(active, |d| d.font_weight(FontWeight::MEDIUM))
             .tooltip(move |w, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
             })
@@ -722,7 +1149,9 @@ impl ScmPanel {
                             .text_color(tk.c(|t| t.text_primary))
                             .child(shown_name.clone().test_text(shown_name)),
                     )
-                    .when(depth.is_none() && !dir.is_empty(), |d| {
+                    // `.row:hover .file-dir, .row.selected .file-dir
+                    // { display: none }`: the buttons take its place.
+                    .when(depth.is_none() && !dir.is_empty() && !selected, |d| {
                         d.child(
                             div()
                                 .ml(tk.px(6.))
@@ -732,6 +1161,7 @@ impl ScmPanel {
                                 .overflow_hidden()
                                 .text_size(tk.px(13. * 0.9))
                                 .text_color(tk.c(|t| t.text_tertiary))
+                                .group_hover("scm-row", |s| s.opacity(0.))
                                 .child(wire::display(dir)),
                         )
                     }),
@@ -748,6 +1178,7 @@ impl ScmPanel {
                     "scm-row",
                     16.,
                     actions,
+                    selected,
                     tk,
                 ))
             })
@@ -837,14 +1268,17 @@ impl ScmPanel {
                             }),
                     ),
             )
-            .child(
+            .child({
                 // `.commit-message`: control fill, divider border, 4px
-                // radius, 8px 10px padding, 13px text, at least 52px.
+                // radius, 8px 10px padding, 13px text, at least 52px, and
+                // `resize: vertical`: the corner grip drags its height.
+                let height = self.message_height.unwrap_or(MESSAGE_MIN_HEIGHT);
                 div()
                     .id("scm-message")
                     .test_support()
+                    .relative()
                     .w_full()
-                    .min_h(tk.px(52.))
+                    .h(tk.px(height))
                     .rounded(tk.px(4.))
                     .border_1()
                     .border_color(tk.c(|t| t.divider))
@@ -852,8 +1286,13 @@ impl ScmPanel {
                     .px(tk.px(10.))
                     .py(tk.px(8.))
                     .text_size(tk.px(13.))
-                    .child(Textarea::new(&self.message).appearance(false).h(tk.px(34.))),
-            )
+                    .child(
+                        Textarea::new(&self.message)
+                            .appearance(false)
+                            .h(tk.px(height - 18.)),
+                    )
+                    .child(self.render_grip(tk, cx))
+            })
             .children(self.state.commit_error.clone().map(|e| {
                 div()
                     .id("scm-commit-error")
@@ -941,7 +1380,94 @@ impl ScmPanel {
             .into_any_element()
     }
 
-    fn render_banner(&self, summary: &git::GitStatusSummary, tk: &Tokens) -> Option<AnyElement> {
+    /// `.loading-state`: four pulsing bars with a letter stub, 10px apart.
+    fn skeleton(tk: &Tokens) -> AnyElement {
+        let fill = tk.c(|t| t.hover);
+        div()
+            .id("scm-loading")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(tk.px(10.))
+            .py(tk.px(12.))
+            .px(tk.px(10.))
+            .children([62., 44., 71., 53.].into_iter().map(|pct| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .h(tk.px(10.))
+                            .w(relative(pct / 100.))
+                            .rounded(tk.px(5.))
+                            .bg(fill),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(tk.px(10.))
+                            .w(tk.px(10.))
+                            .rounded(tk.px(5.))
+                            .bg(fill),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    /// The message box's resize grip: the textarea's corner resizer, two
+    /// short diagonal strokes in tertiary text.
+    fn render_grip(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let stroke = tk.t.text_tertiary;
+        div()
+            .id("scm-message-grip")
+            .test_support()
+            .absolute()
+            .right(tk.px(1.))
+            .bottom(tk.px(1.))
+            .size(tk.px(10.))
+            .cursor(CursorStyle::ResizeUpDown)
+            .child(crate::ui::icons::artwork_image(
+                crate::ui::icons::glyph("resize-grip", stroke),
+                f32::from(tk.px(10.)),
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    let height = this.message_height.unwrap_or(MESSAGE_MIN_HEIGHT);
+                    this.grip_origin = Some((f32::from(e.position.y), height));
+                    cx.stop_propagation();
+                }),
+            )
+            .on_drag(MessageGrip, |_, _, _, cx| cx.new(|_| MessageGrip))
+            .into_any_element()
+    }
+
+    /// The grip moved: the box follows the pointer, never under 52px.
+    fn drag_grip(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some((y0, h0)) = self.grip_origin else {
+            return;
+        };
+        let scale = Tokens::get(cx).scale;
+        let next = (h0 + (y - y0) / scale).max(MESSAGE_MIN_HEIGHT);
+        if self.message_height != Some(next) {
+            self.message_height = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// The box's drawn height (tests).
+    pub fn message_height(&self) -> f32 {
+        self.message_height.unwrap_or(MESSAGE_MIN_HEIGHT)
+    }
+
+    fn render_banner(
+        &self,
+        summary: &git::GitStatusSummary,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let label = op_label(&summary.op_state);
         if label.is_empty() {
             return None;
@@ -962,39 +1488,137 @@ impl ScmPanel {
         } else {
             "conflicts resolved \u{2014} commit to finish".into()
         };
+        let rebase = summary.op_state == "rebase";
+        let critical = tk.t.critical;
+        let caution = tk.t.caution;
+        let card = tk.t.card.over(tk.t.background);
+        let hover_fill = tk.c(|t| t.text_primary.mix(card, 8.0));
+        // `.op-banner-btn`: 24px, 0 10px, 11px medium, a divider outline
+        // on the card; Abort in the critical colour, Continue in the
+        // accent, disabled at 40% while conflicts remain.
+        let button =
+            |id: &'static str, label: &'static str, tip: String, border: Rgba, text: Rgba| {
+                div()
+                    .id(id)
+                    .test_support()
+                    .flex_none()
+                    .h(tk.px(24.))
+                    .px(tk.px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(tk.px(4.))
+                    .border_1()
+                    .border_color(crate::ui::theme::hsla(border))
+                    .bg(crate::ui::theme::hsla(card))
+                    .text_color(crate::ui::theme::hsla(text))
+                    .text_size(tk.px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    })
+                    .child(label.test_text(label))
+            };
+        let blocked = conflicts > 0;
+        let continue_btn = rebase.then(|| {
+            button(
+                "scm-op-continue",
+                "Continue",
+                if blocked {
+                    "Resolve all conflicts first".into()
+                } else {
+                    "git rebase --continue".into()
+                },
+                tk.t.accent,
+                tk.t.status_text.accent,
+            )
+            .map(|d| {
+                if blocked {
+                    d.opacity(0.4)
+                } else {
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(hover_fill))
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.continue_rebase(cx)),
+                        )
+                }
+            })
+        });
+        let abort_btn = button(
+            "scm-op-abort",
+            "Abort",
+            format!(
+                "Abort the {} and restore the previous state",
+                label.to_lowercase()
+            ),
+            critical.mix(tk.t.divider, 50.0),
+            tk.t.status_text.critical,
+        )
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_fill))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.abort_operation(cx)));
         Some(
             div()
                 .id("scm-op-banner")
                 .test_support()
                 .flex()
-                .flex_col()
-                .p(tk.px(8.))
-                .bg(tk.c(|t| t.caution.mix_transparent(12.0)))
-                .text_size(tk.px(12.))
+                .items_start()
+                .justify_between()
+                .gap(tk.px(10.))
+                .relative()
+                .py(tk.px(8.))
+                .pr(tk.px(12.))
+                .pl(tk.px(15.))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(crate::ui::theme::hsla(caution.mix(card, 14.0)))
+                // `border-left: 3px solid var(--system-caution)`.
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{label} in progress")),
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(tk.px(3.))
+                        .bg(crate::ui::theme::hsla(caution)),
                 )
-                .child(div().text_color(tk.c(|t| t.text_secondary)).child(detail))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(2.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(tk.px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child(format!("{label} in progress")),
+                        )
+                        .child(
+                            div()
+                                .text_size(tk.px(11.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(detail),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(tk.px(6.))
+                        .children(continue_btn)
+                        .child(abort_btn),
+                )
                 .into_any_element(),
         )
     }
 }
 
-/// Discard and Remove need the WebView's `git_discard` safety (contained,
-/// link-refusing removal), which is not yet shared with this shell, so their
-/// buttons are not offered.
-fn offered(action: RowAction) -> bool {
-    action != RowAction::Discard
-}
-
-fn action_key(action: RowAction) -> &'static str {
-    match action {
-        RowAction::Stage => "stage",
-        RowAction::Unstage => "unstage",
-        RowAction::Discard => "discard",
-    }
+/// A blocking `model::git` call on the platform's blocking pool.
+fn model_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> impl Future<Output = Result<T, String>> + Send + 'static {
+    crate::model::platform::spawn_blocking(work)
 }
 
 impl Render for ScmPanel {
@@ -1010,7 +1634,23 @@ impl Render for ScmPanel {
             .h_full()
             .flex()
             .flex_col()
-            .text_color(tk.c(|t| t.text_primary));
+            .text_color(tk.c(|t| t.text_primary))
+            .key_context("ScmPanel")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::row_key))
+            .on_drag_move::<MessageGrip>(cx.listener(
+                |this, e: &DragMoveEvent<MessageGrip>, _, cx| {
+                    this.drag_grip(f32::from(e.event.position.y), cx)
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.grip_origin = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.grip_origin = None),
+            );
         let root = if lt.scm.is_island() {
             let [mt, mr, mb, ml] = lt.scm_margin;
             crate::ui::layout::panel(
@@ -1028,6 +1668,8 @@ impl Render for ScmPanel {
                 .border_color(tk.c(|t| t.divider))
                 .bg(tk.c(|t| t.card_secondary))
         };
+        // `.empty-state`: 48px 20px padding, 12px apart, a 13px semibold
+        // title over a 12px tertiary hint.
         let note = |title: &str, hint: Option<&str>| {
             let title = title.to_string();
             div()
@@ -1036,34 +1678,65 @@ impl Render for ScmPanel {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(tk.px(8.))
-                .p(tk.px(20.))
-                .text_size(tk.px(13.))
+                .gap(tk.px(12.))
+                .py(tk.px(48.))
+                .px(tk.px(20.))
+                .text_center()
                 .child(
                     div()
+                        .text_size(tk.px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_primary))
                         .child(title.clone().test_text(title)),
                 )
                 .children(hint.map(|h| {
                     div()
                         .text_size(tk.px(12.))
-                        .text_color(tk.c(|t| t.text_secondary))
+                        .line_height(tk.px(18.))
+                        .text_color(tk.c(|t| t.text_tertiary))
                         .child(h.to_string())
                 }))
-                .into_any_element()
         };
         if self.state.pending() {
-            return root.child(note("Loading git status\u{2026}", None));
+            // Repo detection or the first summary is in flight (#271):
+            // skeleton rows, never a premature "Not a git repository".
+            return root.child(Self::skeleton(&tk));
         }
         let Some(summary) = self.state.summary().cloned() else {
             let error = self.state.load_error.clone().unwrap_or_default();
             return root.child(note("Git status failed", Some(&error)));
         };
         if !summary.is_repo {
-            return root.child(note(
-                "Not a git repository",
-                Some("The current folder isn't tracked by git."),
-            ));
+            let accent = tk.c(|t| t.accent);
+            let pressed = tk.c(|t| t.accent.mix(Rgba(0, 0, 0, 255), 85.0));
+            return root.child(
+                note(
+                    "Not a git repository",
+                    Some(
+                        "The current folder isn't tracked by git. Initialize a new \
+                         repository to start tracking changes.",
+                    ),
+                )
+                .child(
+                    // `.init-button`: accent, white 12px medium text, 8px
+                    // 16px, 8px above.
+                    div()
+                        .id("scm-init")
+                        .test_support()
+                        .mt(tk.px(8.))
+                        .px(tk.px(16.))
+                        .py(tk.px(8.))
+                        .rounded(tk.px(4.))
+                        .bg(accent)
+                        .text_color(gpui_kit::white())
+                        .text_size(tk.px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pressed))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.init_repo(cx)))
+                        .child("Initialize Repository".test_text("Initialize Repository")),
+                ),
+            );
         }
         let tree = AppState::get(cx).settings.scm_tree_view;
         let sections: Vec<AnyElement> = Section::ALL
@@ -1119,7 +1792,7 @@ impl Render for ScmPanel {
                         .test_text("No changed files match the filter"),
                 )
         });
-        root.children(self.render_banner(&summary, &tk))
+        root.children(self.render_banner(&summary, &tk, cx))
             .child(self.render_commit(&summary, &tk, cx))
             .children(filter)
             .child(

@@ -670,10 +670,20 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
     let fx = open(cx, dir, root);
     run(cx, &fx, CommandId::GitShowGraph);
     assert_eq!(row_oids(cx, &fx)[0], "*");
-    assert_eq!(
-        texts_in(cx, &fx, &row("*")),
-        ["Uncommitted Changes (1)", ""]
-    );
+    assert_eq!(texts_in(cx, &fx, &row("*")), ["Uncommitted Changes (1)"]);
+    // Like the WebView's synthetic row (GitGraphCommitRow.svelte), it draws
+    // only its label: no author ("*" placeholder), date, commit or parent cell.
+    for cell in [
+        "graph-author-*",
+        "graph-date-*",
+        "graph-oid-*",
+        "graph-parent-*",
+    ] {
+        assert!(
+            !exists(cx, &fx, cell),
+            "{cell} is drawn on the uncommitted row"
+        );
+    }
     click(cx, &fx, &row("*"));
     assert_eq!(texts_in(cx, &fx, "graph-detail"), ["M a.txt"]);
 }

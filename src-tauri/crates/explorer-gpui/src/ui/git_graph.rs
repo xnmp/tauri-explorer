@@ -1580,7 +1580,7 @@ impl GitGraphView {
                     )
                     .children(refs_button),
             )
-            .when(prefs.show_author, |d| {
+            .when(prefs.show_author && !synthetic, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-author-{}", commit.oid)))
@@ -1596,7 +1596,7 @@ impl GitGraphView {
                         .child(commit.author_name.clone()),
                 )
             })
-            .when(prefs.show_date, |d| {
+            .when(prefs.show_date && !synthetic, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-date-{}", commit.oid)))
@@ -1610,7 +1610,7 @@ impl GitGraphView {
                         .child(date.clone().test_text(date)),
                 )
             })
-            .when(prefs.show_commit, |d| {
+            .when(prefs.show_commit && !synthetic, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-oid-{}", commit.oid)))
@@ -1622,14 +1622,10 @@ impl GitGraphView {
                         .font_family(mono.clone())
                         .text_color(tk.c(|t| t.text_tertiary))
                         .opacity(text_opacity)
-                        .child(if synthetic {
-                            String::new()
-                        } else {
-                            commit.short_oid.clone()
-                        }),
+                        .child(commit.short_oid.clone()),
                 )
             })
-            .when(prefs.show_parent, |d| {
+            .when(prefs.show_parent && !synthetic, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-parent-{}", commit.oid)))

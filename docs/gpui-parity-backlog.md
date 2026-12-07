@@ -48,6 +48,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 5 | **PV** | PDF, video, audio and math viewers | 13 | 1 | 19 | 33 | T+P |
 | 6 | **GG** | Git graph: layout, commit panel and reference UX | 15 | 6 | 7 | 28 | T+P |
 | 7 | **GG2** | Git graph: network, avatars and PR features | 9 | 2 | 11 | 22 | T+P |
+| 7b | **GG3** | Git graph: pixel residuals (harness, 2026-12-08) | 0 | 8 | 0 | 8 | T+P |
 | 8 | **SC** | Source control panel | 6 | 8 | 17 | 31 | T+P |
 | 9 | **SC2** | Git status badges, chips and repository icons | 4 | 0 | 2 | 6 | T+P |
 | 10 | **PR1** | Preview pane and dock | 12 | 0 | 3 | 15 | T+P |
@@ -325,6 +326,23 @@ Scar rows (11):
 | `R:gg-09` | FEATURE-NOT-PORTED | git-graph | GitHub PR mutations (ADR 0005, ADR 0006): Git Graph PR mutations use `git_pr_action` through `gh` with an expl |
 | `R:gg-10` | FEATURE-NOT-PORTED | git-graph | GitHub PR mutations (ADR 0005, ADR 0006): GitHub PR mutations (#1082): keep `--repo github.com/owner/name` exp |
 | `R:gg-12` | FEATURE-NOT-PORTED | git-graph | Author avatars (ADR 0027): Git Graph author avatars keep display preference separate from third-party consent: |
+
+### Batch GG3: Git graph pixel residuals (harness, 2026-12-08)
+
+Found by the pixel harness on the merged tree (`1c800b9de` + the uncommitted-row fix), scenes `git-graph`, `git-graph-uncommitted`, `git-graph-detail`, `git-graph-narrow`, after those scenes were changed to click rows (the WebView graph has no arrow-key row navigation, so the earlier Down-key captures compared different states). Reference: `GitGraphCommitPanel*.svelte` / `GitGraphCommitRow.svelte` / `GitGraphLanes.svelte` CSS under `src/lib/components/git-graph/`. Items: 8 other. Default proof: **T+P**.
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `GG3-1` | inline commit panel group headers | Open | WebView: uppercase, letter-spaced, regular-weight "STAGED CHANGES 1" / "CHANGES" / "UNTRACKED"; GPUI: bold title case | Matches the CSS; T+P |
+| `GG3-2` | inline commit panel row and group spacing | Open | WebView file rows and group gaps are taller (about 28 vs 22 CSS px rows at the user's zoom), so its panel is taller | Row/group metrics from the CSS; bounds test; T+P |
+| `GG3-3` | inline commit panel message box | Open | WebView box is taller, has the bottom bar inside it and a resize grip; GPUI's is a plain box | Matches; T+P |
+| `GG3-4` | inline commit panel close button | Open | WebView panel has a close (x) at its top right; GPUI has none | Ported with click-closes test; T+P |
+| `GG3-5` | inline commit panel row buttons | Open | GPUI shows per-row stage/unstage (+/-) at rest; the WebView shows them only on hover/focus | Matches; T+P |
+| `GG3-6` | inline commit panel fill, border and Commit disabled state | Open | WebView panel fill is the darker card colour with a lighter border, and an empty message dims Commit; GPUI's panel is lighter and Commit looks enabled | Colours from the CSS tokens; disabled-state test; T+P |
+| `GG3-7` | uncommitted row connector | Open | WebView joins the hollow uncommitted dot to HEAD with a dashed grey connector (`GitGraphLanes.svelte`); GPUI draws a solid lane-coloured curve | Matches; T+P |
+| `GG3-8` | initials avatar fallback | Open | WebView draws the deterministic local initials avatar ("P" circle) left of Author when avatars are shown, with no network; GPUI draws none. The network lookup stays in GG2 (`LB:git-graph-author-avatars`) | Local fallback ported, narrow-layout rule (avatar borrows from the message cell); T+P |
+
+Note: the WebView's Date column wraps "17 Nov 2026" onto two lines at 1600x1000 with Commit shown; GPUI keeps it on one line. That is a WebView defect, not a GPUI gap: do not copy it.
 
 ### Batch SC: Source control panel
 

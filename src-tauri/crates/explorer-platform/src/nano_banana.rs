@@ -15,8 +15,192 @@
 
 use crate::error::AppError;
 use crate::plugin_job::{self, CommitTraced, PluginJobEvents};
+use crate::report_redaction::Redactor;
+use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+const MAX_CLI_OUTPUT_SCAN_BYTES: usize = 16 * 1024;
+const MAX_CLI_ERROR_CHARS: usize = 400;
+
+struct CliRedactionPatterns {
+    ansi: Regex,
+    auth_header: Regex,
+    bearer: Regex,
+    named_secret: Regex,
+    generic_assign: Regex,
+    json_secret: Regex,
+    google_api_key: Regex,
+    google_oauth: Regex,
+    sk_key: Regex,
+    github_token: Regex,
+    jwt: Regex,
+    file_url: Regex,
+    windows_path: Regex,
+    unix_or_tilde_path: Regex,
+}
+
+static CLI_REDACTION: LazyLock<CliRedactionPatterns> = LazyLock::new(|| {
+    CliRedactionPatterns {
+    ansi: Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap(),
+    auth_header: Regex::new(
+        r#"(?i)\b(authorization)\s*([=:])\s*(?:(bearer|basic|token|key)\s+)?([^\s"'`,;)}\]]+)"#,
+    )
+    .unwrap(),
+    bearer: Regex::new(r#"(?i)\b(bearer)\s+([^\s"'`,;)}\]]+)"#).unwrap(),
+    named_secret: Regex::new(
+        r#"(?i)\b(x-goog-api-key|x-api-key|api[_-]?key|gemini_api_key|google_api_key|fal_key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|client[_-]?secret)\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\s&"'`,;)}\]]+)"#,
+    )
+    .unwrap(),
+    generic_assign: Regex::new(
+        r#"(?i)\b(key|token|secret|password|passwd|auth)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s&"'`,;)}\]]+)"#,
+    )
+    .unwrap(),
+    json_secret: Regex::new(
+        r#"(?i)"(api[_-]?key|apikey|access[_-]?token|accesstoken|refresh[_-]?token|refreshtoken|id[_-]?token|client[_-]?secret|secret|token|authorization|key)"\s*:\s*"[^"]*""#,
+    )
+    .unwrap(),
+    google_api_key: Regex::new(r"AIza[0-9A-Za-z_-]{10,}").unwrap(),
+    google_oauth: Regex::new(r"ya29\.[0-9A-Za-z._-]{8,}").unwrap(),
+    sk_key: Regex::new(r"\bsk-(?:proj-|ant-|live-|test-)?[0-9A-Za-z_-]{16,}\b").unwrap(),
+    github_token: Regex::new(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[0-9A-Za-z_]{16,}\b").unwrap(),
+    jwt: Regex::new(r"\beyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}\b").unwrap(),
+    file_url: Regex::new(r#"(?i)file://[^\s"'`<>()\[\]{},;]+"#).unwrap(),
+    windows_path: Regex::new(r#"(?i)\b[A-Za-z]:(?:\\\\|\\|/)[^\s"'`<>()\[\]{},;]*"#).unwrap(),
+    unix_or_tilde_path: Regex::new(
+        r#"(^|[\s"'`(=:,;\[{])((?:/(?:home|Users|root|tmp|var|private|etc|opt|mnt|run|media)(?:/[^\s"'`<>()\[\]{}:,;]*)?|~(?:/|\\)[^\s"'`<>()\[\]{}:,;]*))"#,
+    )
+    .unwrap(),
+}
+});
+
+/// Redact secrets, tokens, API keys and local/home paths from raw `gemini` CLI
+/// stderr bytes and truncate to a short, user-facing summary.
+pub fn redact_cli_stderr(stderr: &[u8]) -> String {
+    redact_cli_output(stderr, &Redactor::for_current_user(), None)
+}
+
+fn redact_cli_output(raw: &[u8], home_redactor: &Redactor, api_key: Option<&str>) -> String {
+    let input_truncated = raw.len() > MAX_CLI_OUTPUT_SCAN_BYTES;
+    let slice = &raw[..raw.len().min(MAX_CLI_OUTPUT_SCAN_BYTES)];
+    let mut text = String::from_utf8_lossy(slice).into_owned();
+    if input_truncated {
+        // Drop a possibly split trailing token at the hard scan boundary so a
+        // secret straddling MAX_CLI_OUTPUT_SCAN_BYTES cannot survive partially.
+        if let Some(last_ws) = text.rfind(char::is_whitespace) {
+            text.truncate(last_ws);
+        }
+    }
+
+    let patterns = &*CLI_REDACTION;
+    text = patterns.ansi.replace_all(&text, "").into_owned();
+    if let Some(key) = api_key.filter(|key| !key.is_empty()) {
+        text = text.replace(key, "[REDACTED]");
+    }
+    text = home_redactor.redact(&text);
+    text = patterns
+        .auth_header
+        .replace_all(&text, "$1$2 [REDACTED]")
+        .into_owned();
+    text = patterns
+        .bearer
+        .replace_all(&text, "$1 [REDACTED]")
+        .into_owned();
+    text = patterns
+        .named_secret
+        .replace_all(&text, "$1$2[REDACTED]")
+        .into_owned();
+    text = patterns
+        .generic_assign
+        .replace_all(&text, "$1=[REDACTED]")
+        .into_owned();
+    text = patterns
+        .json_secret
+        .replace_all(&text, r#""$1":"[REDACTED]""#)
+        .into_owned();
+    text = patterns
+        .google_api_key
+        .replace_all(&text, "[REDACTED]")
+        .into_owned();
+    text = patterns
+        .google_oauth
+        .replace_all(&text, "[REDACTED]")
+        .into_owned();
+    text = patterns
+        .sk_key
+        .replace_all(&text, "[REDACTED]")
+        .into_owned();
+    text = patterns
+        .github_token
+        .replace_all(&text, "[REDACTED]")
+        .into_owned();
+    text = patterns.jwt.replace_all(&text, "[REDACTED]").into_owned();
+    text = patterns.file_url.replace_all(&text, "[path]").into_owned();
+    text = patterns
+        .windows_path
+        .replace_all(&text, "[path]")
+        .into_owned();
+    text = patterns
+        .unix_or_tilde_path
+        .replace_all(&text, "${1}[path]")
+        .into_owned();
+
+    // Collapse control characters and runs of whitespace into single spaces.
+    let mut normalized = String::with_capacity(text.len().min(MAX_CLI_ERROR_CHARS + 16));
+    let mut prev_space = true;
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            if !prev_space {
+                normalized.push(' ');
+                prev_space = true;
+            }
+        } else {
+            normalized.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = normalized.trim_end();
+
+    let mut char_indices = trimmed.char_indices();
+    if let Some((cut, _)) = char_indices.nth(MAX_CLI_ERROR_CHARS) {
+        let mut out = trimmed[..cut].trim_end().to_owned();
+        out.push_str("...");
+        out
+    } else if input_truncated && !trimmed.is_empty() {
+        let mut out = trimmed.to_owned();
+        out.push_str("...");
+        out
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn read_bounded_bytes(path: &Path, limit: usize) -> Vec<u8> {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut buf = Vec::new();
+    let _ = file.take(limit as u64 + 1).read_to_end(&mut buf);
+    buf
+}
+
+fn format_gemini_exit_error(
+    status: std::process::ExitStatus,
+    stderr: &[u8],
+    stdout: &[u8],
+    home_redactor: &Redactor,
+    api_key: Option<&str>,
+) -> String {
+    let stderr = redact_cli_output(stderr, home_redactor, api_key);
+    let stdout = redact_cli_output(stdout, home_redactor, api_key);
+    match (stderr.is_empty(), stdout.is_empty()) {
+        (true, true) => format!("gemini exited with {status}"),
+        (false, true) => format!("gemini exited with {status}: {stderr}"),
+        (true, false) => format!("gemini exited with {status}: {stdout}"),
+        (false, false) => format!("gemini exited with {status}: {stderr}\nstdout: {stdout}"),
+    }
+}
 
 async fn wait_for_child(
     child: &mut tokio::process::Child,
@@ -249,19 +433,16 @@ async fn run_gemini_edit(
         ))
     })?;
     let status = wait_for_child(&mut child, control).await?;
-    let stdout = std::fs::read_to_string(stdout_path).unwrap_or_default();
-    let stderr = std::fs::read_to_string(stderr_path).unwrap_or_default();
+    let stdout = read_bounded_bytes(&stdout_path, MAX_CLI_OUTPUT_SCAN_BYTES);
+    let stderr = read_bounded_bytes(&stderr_path, MAX_CLI_OUTPUT_SCAN_BYTES);
 
     if !status.success() {
-        return Err(AppError::Other(format!(
-            "gemini exited with {}: {}{}",
+        return Err(AppError::Other(format_gemini_exit_error(
             status,
-            stderr,
-            if stdout.is_empty() {
-                String::new()
-            } else {
-                format!("\nstdout: {}", stdout)
-            }
+            &stderr,
+            &stdout,
+            &Redactor::for_current_user(),
+            Some(api_key),
         )));
     }
 
@@ -463,6 +644,168 @@ mod tests {
             (-1, Some(libc::ESRCH)),
             "cancelled CLI {pid} was not reaped"
         );
+    }
+
+    #[test]
+    fn redact_cli_stderr_strips_secrets_tokens_and_paths_while_keeping_useful_text() {
+        struct Case {
+            name: &'static str,
+            input: &'static [u8],
+            must_contain: &'static [&'static str],
+            must_not_contain: &'static [&'static str],
+        }
+
+        let cases = [
+            Case {
+                name: "plain_useful_error_preserved",
+                input: b"Error: 429 RESOURCE_EXHAUSTED: Quota exceeded for model gemini-2.5-flash",
+                must_contain: &["429 RESOURCE_EXHAUSTED", "Quota exceeded", "gemini-2.5-flash"],
+                must_not_contain: &["[REDACTED]", "[path]"],
+            },
+            Case {
+                name: "google_api_key_inline",
+                input: b"Request failed with key AIzaSyD-1234567890abcdefGHIJKLMNO (403 Forbidden)",
+                must_contain: &["403 Forbidden", "[REDACTED]"],
+                must_not_contain: &["AIzaSyD-1234567890abcdefGHIJKLMNO"],
+            },
+            Case {
+                name: "query_param_key_and_token",
+                input: b"GET https://generativelanguage.googleapis.com/v1beta/models?key=super_secret_val&token=tok_999 failed: 401",
+                must_contain: &[
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    "key=[REDACTED]",
+                    "token=[REDACTED]",
+                    "401",
+                ],
+                must_not_contain: &["super_secret_val", "tok_999"],
+            },
+            Case {
+                name: "bearer_and_authorization_header",
+                input: b"Authorization: Bearer ya29.a0AfH6SMBxSecretToken12345 rejected\nBearer another_tok_xyz",
+                must_contain: &["Authorization:", "rejected", "[REDACTED]"],
+                must_not_contain: &["ya29.a0AfH6SMBxSecretToken12345", "another_tok_xyz"],
+            },
+            Case {
+                name: "env_and_header_api_keys",
+                input: b"GEMINI_API_KEY=my-gemini-secret x-goog-api-key: hdr-secret-val api_key=foo123",
+                must_contain: &["GEMINI_API_KEY=[REDACTED]", "x-goog-api-key:[REDACTED]", "api_key=[REDACTED]"],
+                must_not_contain: &["my-gemini-secret", "hdr-secret-val", "foo123"],
+            },
+            Case {
+                name: "json_and_jwt_and_sk_and_github_tokens",
+                input: br#"{"error":"denied","apiKey":"json-key-777"} sk-proj-abcdef0123456789ABCDEF ghp_0123456789abcdef0123456789 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart1234"#,
+                must_contain: &[r#""error":"denied""#, r#""apiKey":"[REDACTED]""#],
+                must_not_contain: &[
+                    "json-key-777",
+                    "sk-proj-abcdef0123456789ABCDEF",
+                    "ghp_0123456789abcdef0123456789",
+                    "eyJhbGciOiJIUzI1NiJ9",
+                    "signaturepart1234",
+                ],
+            },
+            Case {
+                name: "linux_macos_windows_home_and_temp_paths",
+                input: br"ENOENT open '/home/alice/.gemini/oauth_creds.json' and /Users/bob/Pictures/private.png and C:\Users\Carol\.gemini\key.json and C:/Users/Dan/photo.png and /tmp/tauri-explorer-nanobanana-1-xyz/source.png",
+                must_contain: &["ENOENT", "[path]"],
+                must_not_contain: &[
+                    "alice",
+                    "oauth_creds.json",
+                    "bob",
+                    "private.png",
+                    "Carol",
+                    "key.json",
+                    "Dan",
+                    "photo.png",
+                    "tauri-explorer-nanobanana",
+                ],
+            },
+            Case {
+                name: "file_url_and_tilde_path",
+                input: b"Failed to load file:///home/alice/secret.png from ~/.gemini/settings.json",
+                must_contain: &["Failed to load", "[path]"],
+                must_not_contain: &["alice", "secret.png", "settings.json"],
+            },
+            Case {
+                name: "ansi_escapes_and_multiline_noise",
+                input: b"\x1b[31mError:\x1b[0m   invalid\r\n\trequest\x00body  ",
+                must_contain: &["Error: invalid request body"],
+                must_not_contain: &["\x1b", "\n", "\r", "\0"],
+            },
+            Case {
+                name: "non_utf8_bytes_with_secrets_and_home_path",
+                input: b"bad \xff\xfe bytes key=leaked_non_utf8_key Bearer tok_non_utf8 /home/alice/secret.png done",
+                must_contain: &["bad", "bytes", "key=[REDACTED]", "Bearer [REDACTED]", "[path]", "done"],
+                must_not_contain: &["leaked_non_utf8_key", "tok_non_utf8", "alice", "secret.png"],
+            },
+            Case {
+                name: "whitespace_only_becomes_empty",
+                input: b"  \n\t\r\n  ",
+                must_contain: &[""],
+                must_not_contain: &["[REDACTED]"],
+            },
+        ];
+
+        for case in cases {
+            let actual = redact_cli_stderr(case.input);
+            if case.name == "whitespace_only_becomes_empty" {
+                assert!(actual.is_empty(), "{}: got {actual:?}", case.name);
+                continue;
+            }
+            for expected in case.must_contain {
+                assert!(
+                    actual.contains(expected),
+                    "{}: expected {expected:?} in {actual:?}",
+                    case.name
+                );
+            }
+            for forbidden in case.must_not_contain {
+                assert!(
+                    !actual.contains(forbidden),
+                    "{}: forbidden {forbidden:?} leaked in {actual:?}",
+                    case.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn redact_cli_stderr_bounds_very_long_output_without_leaking_secrets() {
+        // Place a secret near the 400-char truncation boundary and another far
+        // past MAX_CLI_OUTPUT_SCAN_BYTES.
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"Error: ");
+        raw.extend(std::iter::repeat_n(b'a', 380));
+        raw.extend_from_slice(b" Bearer boundary_secret_token_999999 ");
+        raw.extend(std::iter::repeat_n(b'b', MAX_CLI_OUTPUT_SCAN_BYTES + 4096));
+        raw.extend_from_slice(b" AIzaSyTailSecretThatMustNeverAppear ");
+
+        let redacted = redact_cli_stderr(&raw);
+        assert!(
+            redacted.ends_with("..."),
+            "long stderr should end with ellipsis: {redacted:?}"
+        );
+        assert!(
+            redacted.chars().count() <= MAX_CLI_ERROR_CHARS + 3,
+            "redacted length {} exceeded cap",
+            redacted.chars().count()
+        );
+        assert!(redacted.starts_with("Error: "));
+        assert!(!redacted.contains("boundary_secret_token"));
+        assert!(!redacted.contains("AIzaSyTailSecretThatMustNeverAppear"));
+    }
+
+    #[test]
+    fn redact_cli_output_strips_custom_home_and_explicit_api_key() {
+        let redactor = Redactor::new(&["/srv/custom-user".to_string()], false);
+        let raw = b"failed using opaque-custom-key-42 reading /srv/custom-user/work/pic.png";
+        let redacted = redact_cli_output(raw, &redactor, Some("opaque-custom-key-42"));
+        assert!(
+            redacted.contains("failed using [REDACTED] reading [path]"),
+            "{redacted:?}"
+        );
+        assert!(!redacted.contains("opaque-custom-key-42"));
+        assert!(!redacted.contains("custom-user"));
+        assert!(!redacted.contains("pic.png"));
     }
 
     // Output-filename traversal rejection is covered by plugin_job::tests.

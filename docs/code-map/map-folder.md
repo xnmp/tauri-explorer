@@ -1422,7 +1422,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 ### src-tauri/crates/explorer-platform/src/ — built-in image providers (#2076; the app keeps their Tauri commands and its `TauriJobEvents` sink).
 
 - `src-tauri/crates/explorer-platform/src/github_remote.rs` — pure GitHub remote URL parser (`parse_github_remote`), `origin`-first remote selection (`selected_remote`/`remote_url`) and `git_issues_url_for_root` shared with the GPUI shell (#2079); re-exported by `src-tauri/src/github.rs`.
-- `src-tauri/crates/explorer-platform/src/nano_banana.rs` — Nano Banana image editing via the Gemini CLI: staged neutral-name source, `--allowed-tools edit_image`, cancellation kills and reaps the child, output staged through `plugin_job`.
+- `src-tauri/crates/explorer-platform/src/nano_banana.rs` — Nano Banana image editing via the Gemini CLI: staged neutral-name source, `--allowed-tools edit_image`, cancellation kills and reaps the child, `redact_cli_stderr` strips API keys/Bearer tokens/query keys/local paths and bounds CLI error output (#2079), output staged through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/upscale.rs` — `start_upscale_job`: uploads the image, runs the SeedVR2 queue job via `fal.rs`, stages the result through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/fal.rs` — fal.ai REST helpers: API-key resolution (`FAL_KEY` fallback), CDN upload, queue submit/poll, result download, 30 s request bound.
 - `src-tauri/crates/explorer-platform/src/image_operation.rs` — immutable provider input snapshots, mandatory traced image publication and worker terminal settlement shared by the Gemini and fal producers; `trace:changed` goes through the shell's `PluginJobEvents`.

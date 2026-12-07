@@ -114,9 +114,28 @@ async function command(label: string): Promise<void> {
   await item.click();
   await $(".command-palette-dialog").waitForDisplayed({ reverse: true });
 }
+/** Evidence captures that did not finish; recorded in the outcomes JSON. */
+const missedScreenshots: string[] = [];
+/**
+ * Evidence only, never an assertion. On the CI runner's WebKitGTK the
+ * WebDriver screenshot after the connections child closes never returns,
+ * while the page keeps rendering (requestAnimationFrame at 60 fps) and other
+ * WebDriver commands keep working (#2045). Bound the capture and record a miss
+ * instead of letting it consume the case's timeout.
+ */
 async function screenshot(name: string): Promise<void> {
   fs.mkdirSync(evidence, { recursive: true });
-  await browser.saveScreenshot(path.join(evidence, `${present ? "present" : "absent"}-${name}.png`));
+  const file = path.join(evidence, `${present ? "present" : "absent"}-${name}.png`);
+  let timer: NodeJS.Timeout | undefined;
+  const captured = await Promise.race([
+    // A late rejection (session teardown) must not surface as unhandled.
+    browser.saveScreenshot(file).then(() => true, () => false),
+    new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 15_000); }),
+  ]).finally(() => clearTimeout(timer));
+  if (!captured) {
+    missedScreenshots.push(name);
+    console.warn(`evidence screenshot ${name} did not complete within 15 s; continuing`);
+  }
 }
 /** Chooses an option in a native <select> or a WAI-ARIA select-only combobox, detected by feature. */
 async function chooseOption(trigger: ChainablePromiseElement, value: string): Promise<void> {
@@ -393,7 +412,7 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     releaseText();
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     fs.mkdirSync(evidence, { recursive: true });
-    fs.writeFileSync(path.join(evidence, `${present ? "present" : "absent"}-outcomes.json`), JSON.stringify({ qualification: "dirty-working-snapshot", privateProcesses: privateProcesses(), requests, textRequests, providerPresent: present, generationEnabled: generate }, null, 2));
+    fs.writeFileSync(path.join(evidence, `${present ? "present" : "absent"}-outcomes.json`), JSON.stringify({ qualification: "dirty-working-snapshot", privateProcesses: privateProcesses(), requests, textRequests, providerPresent: present, generationEnabled: generate, missedScreenshots }, null, 2));
   });
   it("cold starts installed SDK3 packages with shipped CSP and styles in the private process tree", async () => {
     await browser.waitUntil(async () => {
@@ -489,22 +508,6 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     expect(saved.profiles.length).toBe(2);
     expect(saved.defaultConnectionId).not.toBe(connectionA);
     expect(saved.profiles.every((p: any) => p.credential.kind === "none")).toBe(true);
-    // DIAG2045 (temporary): why does this screenshot hang on CI WebKitGTK?
-    console.log("DIAG2045 state", JSON.stringify(await browser.execute(() => ({
-      visibility: document.visibilityState, hasFocus: document.hasFocus(),
-      animations: document.getAnimations().map(a => ({ id: (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? a.id, state: a.playState, target: ((a.effect as KeyframeEffect | null)?.target as Element | null)?.className?.toString().slice(0, 80) })),
-      popovers: [...document.querySelectorAll(":popover-open")].map(e => e.className.toString().slice(0, 80)),
-      dialogs: [...document.querySelectorAll("dialog[open]")].map(e => e.className.toString().slice(0, 80)),
-      inert: [...document.querySelectorAll("[inert]")].length,
-    }))));
-    console.log("DIAG2045 raf", JSON.stringify(await browser.executeAsync((done: (v: unknown) => void) => {
-      const t = performance.now(); let frames = 0;
-      const tick = () => { frames++; if (performance.now() - t < 1000) requestAnimationFrame(tick); };
-      requestAnimationFrame(tick); setTimeout(() => done({ frames, elapsed: performance.now() - t }), 1200);
-    })));
-    const diagShot = browser.saveScreenshot("/tmp/diag2045.png").then(() => "ok", (e: unknown) => String(e));
-    console.log("DIAG2045 shot", await Promise.race([diagShot, new Promise(r => setTimeout(() => r("pending after 15s"), 15_000))]));
-    console.log("DIAG2045 after", JSON.stringify(await Promise.race([browser.execute(() => document.title).then(t => `execute ok ${t}`), new Promise(r => setTimeout(() => r("execute pending after 10s"), 10_000))])));
     await screenshot("caller-draft-returned");
     settingsReady = true;
   });

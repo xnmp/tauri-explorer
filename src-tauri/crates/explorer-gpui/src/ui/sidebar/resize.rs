@@ -1,0 +1,194 @@
+//! The sidebar's resize handle (`ResizeHandle.svelte`, #1925; the width
+//! rules are `domain::panel_resize`, persisted as `sidebarWidth`).
+//!
+//! The hit area is a 10px strip reaching 3px past the sidebar's edge
+//! (`--resize-hit`, `--resize-outward`), so a press 5px into the file list
+//! is still the list's (#756). At rest it draws a 1px divider on the edge's
+//! inner pixel; hovered for 250ms, keyboard-focused or dragged it grows to a
+//! 3px accent bar centred on that pixel (a drag at once). It paints and
+//! hit-tests above the pane beside it (`z-index: 10`). A drag follows the
+//! pointer in design pixels and is saved when it ends; Left/Right step 10px
+//! and Home/End jump to the bounds while it has focus.
+
+use std::time::Duration;
+
+use gpui_kit::*;
+
+use crate::domain::panel_resize::{ResizeKey, SIDEBAR};
+use crate::ui::app_state::AppState;
+use crate::ui::theme::Tokens;
+use crate::ui::workspace::WorkspaceView;
+
+/// `--resize-hit`: the strip's width.
+pub const HIT: f32 = 10.0;
+/// `--resize-outward`: how far it reaches past the sidebar's edge.
+pub const OUTWARD: f32 = 3.0;
+/// `--resize-active-width`: the bar while hot.
+pub const ACTIVE_WIDTH: f32 = 3.0;
+/// `--resize-hover-delay`.
+const HOVER_DELAY: Duration = Duration::from_millis(250);
+
+/// The drag payload.
+#[derive(Clone, Copy)]
+pub struct SidebarDrag;
+
+struct NoGhost;
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+pub struct SidebarResize {
+    focus: FocusHandle,
+    /// The pointer's x (window pixels) and the width when the press began.
+    origin: Option<(f32, f32)>,
+    /// The width while a drag is under way; saved when it ends.
+    draft: Option<f32>,
+    /// Hovered for the delay.
+    hovered: bool,
+    hover_task: Option<Task<()>>,
+}
+
+impl SidebarResize {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            origin: None,
+            draft: None,
+            hovered: false,
+            hover_task: None,
+        }
+    }
+
+    /// The width to lay out: the drag's, else the stored one.
+    pub fn width(&self, stored: f32) -> f32 {
+        SIDEBAR.clamp(self.draft.unwrap_or(stored))
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    fn hot(&self, window: &Window) -> bool {
+        // `:focus-visible`: a press focuses the handle too, but only
+        // keyboard focus shows the bar.
+        self.dragging()
+            || self.hovered
+            || (self.focus.is_focused(window) && window.last_input_was_keyboard())
+    }
+
+    pub(crate) fn handle(
+        &self,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<WorkspaceView>,
+    ) -> AnyElement {
+        let hot = self.hot(window);
+        let scale = tk.scale;
+        let line = if hot {
+            // Centred on the rest line's pixel, the sidebar's last.
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(tk.px(ACTIVE_WIDTH))
+                .right(tk.px(OUTWARD) - (tk.px(ACTIVE_WIDTH) - px(1.)) / 2.)
+                .bg(tk.c(|t| t.accent))
+        } else {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .right(tk.px(OUTWARD))
+                .bg(tk.c(|t| t.divider))
+        };
+        let handle = div()
+            .id("sidebar-resize")
+            .test_support()
+            .key_context("SidebarResize")
+            .track_focus(&self.focus)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(-tk.px(OUTWARD))
+            .w(tk.px(HIT))
+            .occlude()
+            .cursor(CursorStyle::ResizeColumn)
+            .child(line.id("sidebar-resize-line").test_support())
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                let r = &mut this.sidebar_resize;
+                if *over {
+                    let executor = cx.background_executor().clone();
+                    r.hover_task = Some(cx.spawn(async move |this, cx| {
+                        executor.timer(HOVER_DELAY).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.sidebar_resize.hovered = true;
+                            cx.notify();
+                        });
+                    }));
+                } else {
+                    r.hover_task = None;
+                    r.hovered = false;
+                }
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    let stored = AppState::get(cx).settings.sidebar_width;
+                    let r = &mut this.sidebar_resize;
+                    r.origin = Some((f32::from(e.position.x), r.width(stored)));
+                    r.focus.focus(window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_drag(SidebarDrag, |_, _, _, cx| cx.new(|_| NoGhost))
+            .on_drag_move::<SidebarDrag>(cx.listener(
+                move |this, e: &DragMoveEvent<SidebarDrag>, _, cx| {
+                    let r = &mut this.sidebar_resize;
+                    if let Some((x0, w0)) = r.origin {
+                        let delta = f32::from(e.event.position.x) - x0;
+                        r.draft = Some(SIDEBAR.dragged(w0, delta, scale));
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::commit))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let m = &e.keystroke.modifiers;
+                if m.control || m.alt || m.shift || m.platform {
+                    return;
+                }
+                let Some(key) = ResizeKey::from_key(&e.keystroke.key) else {
+                    return;
+                };
+                let stored = AppState::get(cx).settings.sidebar_width;
+                let next = SIDEBAR.after_key(this.sidebar_resize.width(stored), key);
+                AppState::update_settings(cx, |s| s.sidebar_width = next);
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        // Above the pane beside it, for both paint and the 3px it reaches
+        // over the list.
+        deferred(handle).into_any_element()
+    }
+
+    /// The press ended: a drag saves its width once.
+    fn commit(
+        this: &mut WorkspaceView,
+        _: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<WorkspaceView>,
+    ) {
+        let r = &mut this.sidebar_resize;
+        r.origin = None;
+        if let Some(width) = r.draft.take() {
+            AppState::update_settings(cx, |s| s.sidebar_width = width);
+            cx.notify();
+        }
+    }
+}

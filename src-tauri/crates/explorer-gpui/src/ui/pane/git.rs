@@ -1,0 +1,462 @@
+//! A pane's Git layer: badge statuses for its folder, the repository watch
+//! that refreshes them (and the SCM panel), and the per-pane SCM panel.
+//! Badge loads run on the background executor and land through
+//! [`GitBadges`]' tickets; a newer load also cancels the older git process.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use gpui_kit::*;
+
+use super::{PaneEvent, PaneView};
+use crate::domain::git::{presentation, GitStatusCode, Presentation};
+use crate::domain::wire::native;
+use crate::model::git::{load_badges, scope, GitBadges, PeekBadges};
+use crate::model::git_graph_ops::{self as graph_ops, GraphOp};
+use crate::model::watch::WatchGuard;
+use crate::ui::app_state::AppState;
+use crate::ui::git_graph::{GitGraphView, GraphEvent};
+use crate::ui::pane::ToastKind;
+use crate::ui::scm::{ScmEvent, ScmPanel};
+
+/// Coalesces a burst of repository changes (a checkout, a build) into one
+/// status pass.
+const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+pub(super) struct PaneGit {
+    badges: GitBadges,
+    /// Open peek folders' statuses, each from its own repository.
+    peek: PeekBadges,
+    load: Option<Task<()>>,
+    cancel: Option<Arc<AtomicBool>>,
+    /// The watched repository root and its watch.
+    repo_watch: Option<(String, WatchGuard, Task<()>)>,
+    /// Watches on the repositories open peek folders belong to, other than
+    /// the pane's own: a stage or commit there refreshes their statuses.
+    peek_watches: std::collections::HashMap<String, (WatchGuard, Task<()>)>,
+    scm: Option<(Entity<ScmPanel>, Subscription)>,
+    scm_visible: bool,
+    /// The commit graph shown in place of the file list.
+    graph: Option<(Entity<GitGraphView>, Subscription)>,
+    /// The graph was replaced or closed without a window at hand: the next
+    /// render gives focus back if it went with the old graph.
+    refocus: bool,
+    /// The repository lookup a toggle started, by sequence number; a
+    /// second toggle before it lands cancels it.
+    graph_lookup: Option<u64>,
+    lookup_seq: u64,
+}
+
+impl PaneGit {
+    fn cancel_load(&mut self) {
+        if let Some(flag) = self.cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.load = None;
+    }
+}
+
+impl Drop for PaneGit {
+    fn drop(&mut self) {
+        self.cancel_load();
+    }
+}
+
+impl PaneView {
+    fn git_enabled(cx: &App) -> bool {
+        AppState::get(cx).settings.show_git_status
+    }
+
+    /// Reloads the badges for the pane's folder (and the SCM panel, when
+    /// shown). With indicators off, drops everything instead.
+    pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        if !Self::git_enabled(cx) {
+            self.git.cancel_load();
+            self.git.badges.clear();
+            self.git.peek.clear();
+            self.git.peek_watches.clear();
+            self.git.repo_watch = None;
+            return;
+        }
+        for dir in self.git.peek.dirs() {
+            self.refresh_peek_git(&dir, cx);
+        }
+        let dir = self.state.path().to_string();
+        self.git.cancel_load();
+        let ticket = self.git.badges.request(&dir);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.git.cancel = Some(cancelled.clone());
+        let job = cx.background_executor().spawn({
+            let dir = dir.clone();
+            async move { load_badges(&dir, &cancelled) }
+        });
+        self.git.load = Some(cx.spawn(async move |this, cx| {
+            let Ok(snapshot) = job.await else {
+                return; // cancelled by a newer load
+            };
+            this.update(cx, |this, cx| {
+                let root = snapshot.repo_root.clone();
+                if this.git.badges.apply(ticket, snapshot) {
+                    this.git.cancel = None;
+                    this.watch_repo(root, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        if let Some((panel, _)) = &self.git.scm {
+            if self.git.scm_visible {
+                panel.update(cx, |p, cx| p.load(&dir, cx));
+            }
+        }
+    }
+
+    /// Watches the pane's repository so edits anywhere in it (and staging or
+    /// commits from outside) refresh the badges and the SCM panel.
+    fn watch_repo(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        let same = match (&self.git.repo_watch, &root) {
+            (Some((watched, _, _)), Some(root)) => watched == root,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.git.repo_watch = None;
+        let Some(root) = root else {
+            return;
+        };
+        let watcher = AppState::get(cx).watcher.clone();
+        let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                cx.background_executor().timer(REPO_DEBOUNCE).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.refresh_git(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.git.repo_watch = Some((root, guard, task));
+    }
+
+    /// The Git status of the listed entry `name_wire` (`None` when clean,
+    /// outside a repo or with indicators off, or while the listing on screen
+    /// is not the folder the statuses were loaded for).
+    pub fn git_status_of(&self, name_wire: &str) -> Option<GitStatusCode> {
+        let listing = self.state.listing()?;
+        self.git.badges.status(listing.path_wire(), name_wire)
+    }
+
+    pub(super) fn git_presentation(&self, name_wire: &str, cx: &App) -> Option<Presentation> {
+        if !Self::git_enabled(cx) {
+            return None;
+        }
+        presentation(self.git_status_of(name_wire))
+    }
+
+    /// A peeked entry's Git presentation: the status of `name_wire` in the
+    /// peek folder `dir` that lists it.
+    pub(super) fn peek_git_presentation(
+        &self,
+        dir: &str,
+        name_wire: &str,
+        cx: &App,
+    ) -> Option<Presentation> {
+        if !Self::git_enabled(cx) {
+            return None;
+        }
+        presentation(self.git.peek.status(dir, name_wire))
+    }
+
+    /// Loads the statuses of open peek folder `dir` (its listing landed, or
+    /// the pane's repository changed). The folder's own repository answers,
+    /// so a repository peeked from outside it shows its chips and tints.
+    pub(super) fn refresh_peek_git(&mut self, dir: &str, cx: &mut Context<Self>) {
+        if !Self::git_enabled(cx) {
+            return;
+        }
+        let ticket = self.git.peek.request(dir);
+        let owned = dir.to_string();
+        let job = cx.background_executor().spawn({
+            let dir = owned.clone();
+            async move { load_badges(&dir, &AtomicBool::new(false)) }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(snapshot) = job.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.git.peek.apply(&owned, ticket, snapshot) {
+                    this.watch_peek_repos(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the statuses of peek folders that closed, and the watches
+    /// of repositories no open peek belongs to any more.
+    pub(super) fn prune_peek_git(&mut self) {
+        let state = &self.state;
+        self.git.peek.retain(|dir| state.is_expanded(dir));
+        let roots = self.git.peek.roots();
+        self.git.peek_watches.retain(|root, _| roots.contains(root));
+    }
+
+    /// Keeps a watch on every repository an open peek folder belongs to
+    /// (the pane's own repository is watched already): a change there
+    /// reloads the open peek folders' statuses, debounced like the pane's.
+    fn watch_peek_repos(&mut self, cx: &mut Context<Self>) {
+        let own = self
+            .git
+            .repo_watch
+            .as_ref()
+            .map(|(root, _, _)| root.clone());
+        let roots = self.git.peek.roots();
+        self.git.peek_watches.retain(|root, _| roots.contains(root));
+        for root in roots {
+            if Some(&root) == own.as_ref() || self.git.peek_watches.contains_key(&root) {
+                continue;
+            }
+            let watcher = AppState::get(cx).watcher.clone();
+            let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+                continue;
+            };
+            let task = cx.spawn(async move |this, cx| {
+                while rx.next().await.is_some() {
+                    cx.background_executor().timer(REPO_DEBOUNCE).await;
+                    while rx.try_recv().is_ok() {}
+                    let alive = this.update(cx, |this, cx| {
+                        for dir in this.git.peek.dirs() {
+                            this.refresh_peek_git(&dir, cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            });
+            self.git.peek_watches.insert(root, (guard, task));
+        }
+    }
+
+    /// The Git status indicators setting changed.
+    pub fn git_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Self::git_enabled(cx) && self.git.scm_visible && self.git.scm.is_none() {
+            self.open_scm(window, cx);
+        }
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    /// Shows or hides this pane's Source Control panel (`view.toggleScmPanel`
+    /// is per pane, #434). Returns whether it is now shown.
+    pub fn toggle_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.git.scm_visible = !self.git.scm_visible;
+        if self.git.scm_visible {
+            self.open_scm(window, cx);
+        } else {
+            self.git.scm = None;
+        }
+        cx.notify();
+        self.git.scm_visible
+    }
+
+    fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.state.path().to_string();
+        let panel = cx.new(|cx| ScmPanel::new(&dir, window, cx));
+        let sub = cx.subscribe_in(
+            &panel,
+            window,
+            |this: &mut Self, _, ev: &ScmEvent, window, cx| match ev {
+                ScmEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
+                ScmEvent::RepoChanged => this.refresh_badges_only(cx),
+                ScmEvent::OpenDiff { root, path, staged } => {
+                    cx.emit(PaneEvent::OpenDiff(crate::model::git::DiffTarget {
+                        root: root.clone(),
+                        path: path.clone(),
+                        staged: *staged,
+                    }))
+                }
+                ScmEvent::ShowHistory { root, path } => {
+                    this.show_file_history(root, path, window, cx)
+                }
+                ScmEvent::Loaded { root } => cx.emit(PaneEvent::ScmLoaded(root.clone())),
+            },
+        );
+        self.git.scm = Some((panel, sub));
+    }
+
+    /// After the panel's own mutation: the panel reloads itself, the badges
+    /// follow.
+    fn refresh_badges_only(&mut self, cx: &mut Context<Self>) {
+        let panel = self.git.scm.take();
+        self.refresh_git(cx);
+        self.git.scm = panel;
+    }
+
+    /// The SCM panel, when shown (with indicators on, as in the WebView).
+    pub fn scm_panel(&self, cx: &App) -> Option<Entity<ScmPanel>> {
+        if !(self.git.scm_visible && Self::git_enabled(cx)) {
+            return None;
+        }
+        self.git.scm.as_ref().map(|(p, _)| p.clone())
+    }
+
+    /// `git.showGraph` (#272): shows the commit graph of the repository the
+    /// pane is browsing in place of its file list, or hides it again.
+    /// Outside a repository it toasts instead. Finding the repository reads
+    /// the disk, so showing waits for that off the UI thread (A:098).
+    pub fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.graph.take().is_some() {
+            self.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.git.graph_lookup.take().is_some() {
+            return; // toggled off before the lookup landed
+        }
+        self.git.lookup_seq += 1;
+        let seq = self.git.lookup_seq;
+        self.git.graph_lookup = Some(seq);
+        let path = self.state.path().to_string();
+        let lookup = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { scope(&path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let repo = lookup.await;
+            this.update_in(cx, |this, window, cx| {
+                if this.git.graph_lookup != Some(seq) {
+                    return; // toggled off, or toggled again, meanwhile
+                }
+                this.git.graph_lookup = None;
+                if this.state.path() != path || this.git.graph.is_some() {
+                    return; // navigated meanwhile
+                }
+                let Some(repo) = repo else {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Info,
+                        "Not inside a git repository".into(),
+                    ));
+                    return;
+                };
+                this.show_graph(&repo.root, cx);
+                this.focus(window, cx);
+                cx.emit(PaneEvent::GraphTargetsChanged);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `showFileHistoryInPane` (#518): this pane's graph of `root`, opened
+    /// if needed, filtered to the repo-relative `path`.
+    pub fn show_file_history(
+        &mut self,
+        root: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if root.is_empty() || path.trim().is_empty() {
+            return;
+        }
+        if self
+            .graph()
+            .map(|g| g.read(cx).root().to_string())
+            .as_deref()
+            != Some(root)
+        {
+            self.git.graph_lookup = None;
+            self.show_graph(root, cx);
+            cx.emit(PaneEvent::GraphTargetsChanged);
+        }
+        if let Some(graph) = self.graph() {
+            graph.update(cx, |g, cx| g.show_file_history(path, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
+        let graph = cx.new(|cx| GitGraphView::new(root, cx));
+        let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
+            GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
+            GraphEvent::RepoChanged => this.refresh_git(cx),
+            GraphEvent::TargetsChanged => cx.emit(PaneEvent::GraphTargetsChanged),
+        });
+        self.git.graph = Some((graph, sub));
+    }
+
+    /// The listed folder's repository is `root` (`None`: outside any). An
+    /// open graph of another repository follows it there, or closes back to
+    /// the listing (`34f6e2730`).
+    pub(super) fn follow_graph(&mut self, root: Option<&str>, cx: &mut Context<Self>) {
+        let Some(shown) = self.graph().map(|g| g.read(cx).root().to_string()) else {
+            return;
+        };
+        if root == Some(shown.as_str()) {
+            return;
+        }
+        match root {
+            Some(root) => self.show_graph(root, cx),
+            None => self.git.graph = None,
+        }
+        self.git.refocus = true;
+        cx.emit(PaneEvent::GraphTargetsChanged);
+        cx.notify();
+    }
+
+    /// After [`Self::follow_graph`]: focus that went with the old graph's
+    /// handle comes back to the pane (a focus handle that is not rendered
+    /// swallows keys).
+    pub(super) fn restore_graph_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.git.refocus) && window.focused(cx).is_none() {
+            self.focus(window, cx);
+        }
+    }
+
+    /// The commit graph, when the pane shows it.
+    pub fn graph(&self) -> Option<Entity<GitGraphView>> {
+        self.git.graph.as_ref().map(|(g, _)| g.clone())
+    }
+
+    /// `git.fetch`: fetch from every remote of the pane's repository (the
+    /// graph runs it when shown, so it reloads too).
+    pub fn git_fetch(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph() {
+            graph.update(cx, |g, cx| g.run_op(GraphOp::Fetch, cx));
+            return;
+        }
+        let path = self.state.path().to_string();
+        let job = cx.background_executor().spawn(async move {
+            let repo = scope(&path).ok_or_else(|| "Not inside a git repository".to_string())?;
+            graph_ops::run(&repo.root, &GraphOp::Fetch, &AtomicBool::new(false))
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => cx.emit(PaneEvent::Toast(
+                        ToastKind::Success,
+                        GraphOp::Fetch.success_message(),
+                    )),
+                    Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
+                }
+                this.refresh_git(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+}

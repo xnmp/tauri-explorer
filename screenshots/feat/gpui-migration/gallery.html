@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPUI shell — visual gallery (#2022)</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e8ee;
+    --muted: #9aa3b2; --accent: #6aa7ff; --warn: #f0b45a; --bad: #ff7a7a; --ok: #6fd39a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 32px 40px 8px; max-width: 1600px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { margin: 48px 0 6px; font-size: 18px; font-weight: 600; }
+  p.lead { color: var(--muted); margin: 0; max-width: 900px; }
+  main { padding: 0 40px 80px; max-width: 1600px; margin: 0 auto; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 0; }
+  nav a { color: var(--muted); text-decoration: none; border: 1px solid var(--line);
+          padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+  nav a:hover { color: var(--text); border-color: var(--accent); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  @media (max-width: 1100px) { .pair { grid-template-columns: 1fr; } }
+  figure { margin: 0; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; overflow: hidden; }
+  figure img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+  figcaption { padding: 8px 12px; font-size: 12px; color: var(--muted);
+               display: flex; justify-content: space-between; gap: 12px; }
+  .tag { font-weight: 600; color: var(--text); }
+  .tag.webview { color: var(--accent); }
+  .tag.gpui { color: var(--ok); }
+  ul.gaps { margin: 10px 0 0; padding-left: 18px; color: var(--muted); }
+  ul.gaps li { margin: 3px 0; }
+  ul.gaps b.bad { color: var(--bad); font-weight: 600; }
+  ul.gaps b.warn { color: var(--warn); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+          gap: 16px; margin-top: 12px; }
+  .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: none;
+              align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
+  .lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; }
+  .lightbox.open { display: flex; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 12px; background: #1d1a12;
+          color: #e9d8b4; border-radius: 4px; margin-top: 16px; max-width: 1000px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GPUI shell — visual gallery</h1>
+  <p class="lead">Branch <code>feat/gpui-migration</code> (#2022). Left: the shipping WebView app
+  (installed v0.37.3). Right: the native GPUI shell's release build. Same folder, same light theme,
+  same 1920×1080 output, captured on a hidden Hyprland workspace. Click any image to enlarge.</p>
+  <nav>
+    <a href="#details">Details view</a><a href="#peek">Folder Peek</a><a href="#marquee">Marquee</a><a href="#miller">Miller columns</a><a href="#columns">Details columns</a><a href="#tabs">Tab strip</a><a href="#preview">Preview</a><a href="#palette">Command palette</a>
+    <a href="#quickopen">Quick Open</a><a href="#contentsearch">Search in Files</a><a href="#thumbnails">Thumbnails</a><a href="#previewformats">Renditions, frontmatter, zoom</a><a href="#menu">Context menu</a><a href="#settings">Settings</a>
+    <a href="#cheatsheet">Shortcut cheatsheet</a><a href="#features">GPUI features</a>
+  </nav>
+  <div class="note">After the 2026-12-05 polish pass, the GPUI shell matches the WebView's silhouette.
+  It has a 38px title bar with a tab strip, the Inter typeface, Material two-tone icons, full-width
+  Details selection with uppercase headers and six columns, the WebView's palette and Quick Open
+  layout, a pill address bar and the sidebar sections. The <b>Remaining</b> items under each pair are
+  the open gaps; <code>docs/gpui-polish-spec.md</code> § Punch list has the status of each item.
+  <br><br><b>Translucency (round 2):</b> neither app is translucent on Linux. Tauri requests
+  <code>transparent</code> only on macOS and Windows (<code>src-tauri/src/lib.rs:851-855</code>). On
+  the capture machine, Hyprland's <code>tauriexpl-opacity</code> rule sets opacity 0.9 on the
+  <code>tauri-explorer</code> class, and the compositor blurs the wallpaper behind it. The GPUI shell's
+  class is <code>tauri-explorer-gpui</code>, which that rule does not match. The GPUI shots therefore
+  add the same 0.9 rule at runtime for that class only, so both sides show the same see-through
+  window (details in <code>docs/gpui-polish-spec.md</code> § 1).</div>
+</header>
+<main>
+
+<section id="details">
+  <h2>Details view</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-details.png" alt="WebView Details view"><figcaption><span class="tag webview">WebView</span><span>Translucent window, tab strip, uppercase headers</span></figcaption></figure>
+    <figure><img src="compare/gpui-details.png" alt="GPUI Details view"><figcaption><span class="tag gpui">GPUI</span><span>Same compositor opacity; repo tab label, special-folder badges</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> 38px title bar with an always-visible tab strip and "+"; uppercase 11px/600 headers; Length and Resolution columns with "—"; right-aligned Size; 32px full-width rows with an 8% accent tint and a 3px bar; a narrow pane scrolls sideways instead of clipping; 240px sidebar with BOOKMARKS and RECENT chevron headers, coloured glyphs, Recycle Bin and no Home row; pill address bar with the current crumb in accent.</li>
+    <li><b class="warn">Round 2:</b> the WebView's special-folder table (<code>special-folders.ts</code>: 28 kinds) draws the bottom-left badge on assets, docs and src. A tab inside a repository shows the branch glyph and "repo › folder", with the repository name dimmed and ellipsized first ("g… › claude-polish-demo"). Other tabs keep the accent folder, or a special folder's icon.</li>
+    <li><b class="bad">Remaining:</b> no window controls in this capture. Hyprland grants server-side decorations, and gpui-component draws its controls only under client-side ones (GNOME, Windows). Also missing: tab fillets and image resolution data. Folder Peek carets are now ported (see Folder Peek below).</li>
+    <li><b class="warn">Typography:</b> Inter at the WebView's sizes and weights, but GPUI cannot track letters, so the 0.04em header tracking is missing.</li>
+  </ul>
+</section>
+
+<section id="peek">
+  <h2>Folder Peek (Details, List, Tiles)</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-details.png" alt="WebView Details with nested peeks"><figcaption><span class="tag webview">WebView</span><span>src and src/components peeked in place</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-details.png" alt="GPUI Details with nested peeks"><figcaption><span class="tag gpui">GPUI</span><span>Same carets, 22px indent per level and guide lines</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-list.png" alt="WebView List with peek cards"><figcaption><span class="tag webview">WebView</span><span>docs card capped with "+3 more" and a grip; src card fits</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-list.png" alt="GPUI List with peek cards"><figcaption><span class="tag gpui">GPUI</span><span>Same card flow, cap, "+3 more" and grip; the capped card's last row fades</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-peek-tiles.png" alt="WebView Tiles with a panel"><figcaption><span class="tag webview">WebView</span><span>src opens a panel in the band below its tile</span></figcaption></figure>
+    <figure><img src="compare/gpui-peek-tiles.png" alt="GPUI Tiles with a panel"><figcaption><span class="tag gpui">GPUI</span><span>Same band and panel placement; the open tile and its panel share one tab-and-page outline with fillets and a fading accent</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> carets and caret-less toggling, nested peeks with loading/empty/error rows, the List card flow with spill/full stages and the grip, Tiles panels in bands with stacked labels and the tab-and-page outline, List card fade masks, drops into a folder's own tree as on Linux, arrow-key navigation into peeks, restored tabs reopening their peeks, and the setting (off restores the flat listing and row-major List).</li>
+    <li><b class="bad">Remaining:</b> band grips, motion, stacked panels' ribbons and parent highlight, Tiles panel fade masks, spring-open peeks during drags, and lineage peeks.</li>
+  </ul>
+</section>
+
+<section id="marquee">
+  <h2>Marquee selection (Details, List, Tiles)</h2>
+  <p>Mid-drag, played into the GPUI window by the <code>capture_pointer</code> example (GPUI's own input
+  dispatch, so the user's cursor never moves). The WebView has no equivalent driver short of moving the real
+  pointer, so these have no WebView pair; the WebView contract is <code>marquee-selection-acceptance.spec.ts</code>.</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-marquee-details.png" alt="GPUI Details marquee"><figcaption><span class="tag gpui">Details</span><span>Band clamped below the header; peeked rows count</span></figcaption></figure>
+    <figure><img src="compare/gpui-marquee-list.png" alt="GPUI List marquee"><figcaption><span class="tag gpui">List</span><span>Rows inside the src card; clipped card rows cannot be hit</span></figcaption></figure>
+    <figure><img src="compare/gpui-marquee-tiles.png" alt="GPUI Tiles marquee"><figcaption><span class="tag gpui">Tiles</span><span>Tiles inside the open assets panel</span></figcaption></figure>
+  </div>
+</section>
+
+<section id="miller">
+  <h2>Miller columns</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-miller.png" alt="WebView Miller columns"><figcaption><span class="tag webview">WebView</span><span>Two layers: projects and explorer, the path highlighted</span></figcaption></figure>
+    <figure><img src="compare/gpui-miller.png" alt="GPUI Miller columns"><figcaption><span class="tag gpui">GPUI</span><span>Same 200px panel, equal columns, 27px row pitch, accent row and chevron</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> per-pane layer count (Alt+M E, Off/1/2/3) over the Settings default, inherited by splits and new tabs; folders only, hidden ones with hidden files on; hide empty folders except the one on the path; click navigates; drag out and drop in (entries and column backgrounds, Ctrl copies); watched columns, immediate re-reads after this app's own changes; the resizable 120-600px width.</li>
+    <li><b class="bad">Remaining:</b> the context menu on column entries (so <code>miller-columns-mutations</code> is only partly covered), and island hoisting (no island layout in this shell).</li>
+  </ul>
+</section>
+
+<section id="columns">
+  <h2>Details columns</h2>
+  <p>Right-click on the header, played into the GPUI window by <code>capture_pointer</code> (no WebView pair: driving the
+  WebView's context menu would move the user's pointer). The WebView contract is <code>details-column-menu-zoom.spec.ts</code>.</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-details-column-menu.png" alt="GPUI Details column menu"><figcaption><span class="tag gpui">GPUI</span><span>Column menu at the pointer, kept onscreen; Date opened switched on</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> the column menu (Date modified, Type, Size, Length, Resolution, Date opened) at the pointer under any zoom; the choice is a setting shared by every pane and old settings files gain the new columns; each column resizes on its own; a sideways scroll survives keyboard moves and Ctrl+End/Home, and a sideways wheel no longer scrolls rows vertically.</li>
+    <li><b class="bad">Remaining:</b> Length, Resolution and Date opened values are blank until <code>media_duration</code>, <code>image_resolution</code> and <code>open_history</code> move into <code>explorer-platform</code> (#2023); sorting by Length; OS open times.</li>
+  </ul>
+</section>
+
+<section id="tabs">
+  <h2>Tab strip: overflow, search, drag-reorder</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-tabs-overflow.png" alt="WebView with 18 tabs"><figcaption><span class="tag webview">WebView</span><span>18 tabs: equal inactive tabs, the active one wider (its window controls take the right end)</span></figcaption></figure>
+    <figure><img src="compare/gpui-tabs-overflow.png" alt="GPUI with 18 tabs"><figcaption><span class="tag gpui">GPUI</span><span>Same sizing rule; no window controls under Hyprland's server-side decorations</span></figcaption></figure>
+  </div>
+  <p>Crowded and dragged, played into the GPUI window by <code>capture_pointer</code> (the WebView's tab drag and
+  search button need the real pointer, so they have no pair).</p>
+  <div class="grid">
+    <figure><img src="compare/gpui-tabs-search.png" alt="GPUI tab search"><figcaption><span class="tag gpui">GPUI</span><span>35 tabs: icon-only inactive tabs, the search under its button</span></figcaption></figure>
+    <figure><img src="compare/gpui-tabs-drag.png" alt="GPUI tab drag"><figcaption><span class="tag gpui">GPUI</span><span>Mid-drag: tabs moved aside, the dimmed placeholder at slot 2, the ghost at the pointer</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> Chrome-style sizing (220px cap, 120px active, 32px icon targets, icon-only under 64px), scrolling with arrows and the wheel, the active tab revealed on every change, New tab and tab search always reachable, tab search by title and path, drag-reorder with live displacement, edge scrolling and Escape, the tab menu.</li>
+    <li><b class="bad">Remaining:</b> tab slide and drop-glide motion, the active tab's fillets and the strip's edge fade, title fade (titles clip), dragging a tab out into a new window.</li>
+  </ul>
+</section>
+
+<section id="preview">
+  <h2>Preview pane</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview.png" alt="WebView preview"><figcaption><span class="tag webview">WebView</span><span>The "did not exit cleanly" notice is a WebView crash-marker artifact of the killed capture runs; it is not part of the design and is deliberately not ported</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview.png" alt="GPUI preview"><figcaption><span class="tag gpui">GPUI</span><span>Name over an uppercase accent pill, then a divider</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> the header stacks the name over the uppercase type pill; the selected row spans the list.</li>
+    <li><b class="bad">Remaining:</b> Markdown headings keep the text colour rather than <code>--accent-light</code> with an underline. gpui-component's TextView has no hook for heading colour.</li>
+  </ul>
+</section>
+
+<section id="palette">
+  <h2>Command palette</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-palette.png" alt="WebView palette"><figcaption><span class="tag webview">WebView</span><span>Category column, key chips, footer hints</span></figcaption></figure>
+    <figure><img src="compare/gpui-palette.png" alt="GPUI palette"><figcaption><span class="tag gpui">GPUI</span><span>Same layout: ">" prompt, category column, chips, footer</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> 600px box with a 16px radius and a 0.4 backdrop at 15vh; borderless input with ">"; uppercase category column; right-aligned key chips with "+"; an accent-filled selected row spanning the list; the Navigate / Execute / Close footer; 400px list cap.</li>
+    <li><b class="bad">Remaining:</b> no letter-spacing on the category column, and the WebView's backdrop blur is not reproduced.</li>
+  </ul>
+</section>
+
+<section id="quickopen">
+  <h2>Quick Open</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-quickopen.png" alt="WebView Quick Open"><figcaption><span class="tag webview">WebView</span><span>Ctrl+P, empty query</span></figcaption></figure>
+    <figure><img src="compare/gpui-quickopen.png" alt="GPUI Quick Open"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+P, empty query: RECENT rows</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> RECENT label, two-line rows (name over path), a gold left border on folders, a "recent" pill and the footer.</li>
+    <li><b class="bad">Remaining:</b> the footer omits Downvote and Debug, because those features are not ported. The GPUI demo profile has one recent folder, so it shows fewer rows.</li>
+  </ul>
+</section>
+
+<section id="contentsearch">
+  <h2>Quick Open with a query, and Search in Files (batch C, 2026-12-06)</h2>
+  <p>Both shells on the same synthetic folder (<code>/tmp/claude-batchc/claude-polish-demo</code>), release
+  binaries, captured on a hidden output. Keys go to the GPUI window through <code>capture_pointer</code>'s
+  <code>key:</code>/<code>type:</code> steps and to the WebView through Hyprland's <code>send_shortcut</code>.</p>
+  <div class="pair">
+    <figure><img src="compare/tauri-quickopen-query.png" alt="WebView Quick Open with a query"><figcaption><span class="tag webview">WebView</span><span>Ctrl+P "todo": the file at 314% (the raw score, as the WebView prints it), then the start folder from the recent list</span></figcaption></figure>
+    <figure><img src="compare/gpui-quickopen-query.png" alt="GPUI Quick Open with a query"><figcaption><span class="tag gpui">GPUI</span><span>Same rows, scores and order from the shared platform search and the ported ranking</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-content-search.png" alt="WebView Search in Files"><figcaption><span class="tag webview">WebView</span><span>Ctrl+Shift+F "todo": three files, monospace match lines, the results area at its 200px minimum</span></figcaption></figure>
+    <figure><img src="compare/gpui-content-search.png" alt="GPUI Search in Files"><figcaption><span class="tag gpui">GPUI</span><span>Same dialog. Files stream in the order ripgrep finishes them in both shells, so the order differs between runs</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> Quick Open on <code>explorer-platform</code>'s streaming search with the WebView's ranking, and the start folder in the recent list (it was missing until this capture). Search in Files with the 200&ndash;500px content-sized results area, whitespace collapsed as <code>white-space: nowrap</code> shows it, the installed monospace family, and the 15% folder tag tint (it rendered solid).</li>
+    <li><b class="bad">Remaining:</b> Quick Open's downvote button and Ctrl+Del / Alt+D footer hints (downvote and the score debug view are not ported).</li>
+  </ul>
+</section>
+
+<section id="thumbnails">
+  <h2>Tile thumbnails</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-thumbnails-tiles.png" alt="WebView Tiles thumbnails"><figcaption><span class="tag webview">WebView</span><span>Tiles: JPEG, PNG and WebP thumbnails, CSV keeps its icon</span></figcaption></figure>
+    <figure><img src="compare/gpui-thumbnails-tiles.png" alt="GPUI Tiles thumbnails"><figcaption><span class="tag gpui">GPUI</span><span>Same thumbnails from the shared thumbnail service and disk cache, with the 8px <code>--radius-sm</code> corners</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> 48px cover-fit thumbnails decoded off the UI thread, keyed by modification time and size so an edited image refreshes; the 8px corner radius (square until this capture).</li>
+    <li><b class="bad">Remaining:</b> long tile names wrap by character ("mandelbrot-4 / 000.jpg") instead of the WebView's hyphen break and two-line ellipsis; no Thumbnail Size setting, folder thumbnails or row thumbnails.</li>
+  </ul>
+</section>
+
+<section id="previewformats">
+  <h2>Preview: large-image rendition, frontmatter, fullscreen zoom</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview-rendition.png" alt="WebView large image preview"><figcaption><span class="tag webview">WebView</span><span>A 4000&times;3000 JPEG: a display-sized rendition, 20px padding, rounded with a card shadow</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview-rendition.png" alt="GPUI large image preview"><figcaption><span class="tag gpui">GPUI</span><span>The same platform rendition; Pixels still describe the original</span></figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img src="compare/tauri-preview-frontmatter.png" alt="WebView frontmatter"><figcaption><span class="tag webview">WebView</span><span>Frontmatter as a properties panel, lists as chips</span></figcaption></figure>
+    <figure><img src="compare/gpui-preview-frontmatter.png" alt="GPUI frontmatter"><figcaption><span class="tag gpui">GPUI</span><span>Same panel; the body is the Markdown after the header</span></figcaption></figure>
+  </div>
+  <div class="grid">
+    <figure><img src="compare/gpui-fullscreen-zoom.png" alt="GPUI fullscreen zoom"><figcaption><span class="tag gpui">Fullscreen zoom</span><span>Four "+" presses and a drag pan on the original; the zoom readout pill at the bottom. The WebView pair needs a real pointer click, so none was captured</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> renditions for large JPEG/PNG/WebP/BMP (fullscreen draws the original), the docked image's padding, radius and shadow (edge to edge until this capture), frontmatter, zoom and pan with the readout.</li>
+    <li><b class="bad">Remaining:</b> Markdown headings keep the text colour (TextView has no heading hook); no PDF, video, syntax highlighting or math.</li>
+  </ul>
+</section>
+
+<section id="menu">
+  <h2>Context menu (Shift+F10)</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-contextmenu.png" alt="WebView context menu"><figcaption><span class="tag webview">WebView</span><span>The capture shows no menu; spec § 10 has the CSS values</span></figcaption></figure>
+    <figure><img src="compare/gpui-contextmenu.png" alt="GPUI context menu"><figcaption><span class="tag gpui">GPUI</span><span>Shift+F10: opens under the selected row; 38px items, 16px radius, Delete in red</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Round 2:</b> the file list now draws its own menu (<code>ui/menus.rs</code>), because gpui-component's PopupMenu fixes the row height and container radius. It has a 220px minimum, 9/14px item padding (37.5px rows), a 16px radius with the flyout shadow and stroke, plain-text hints in WebView spelling, Delete in <code>--system-critical</code>, uppercase section labels and a check mark. A keyboard-opened menu anchors under the cursor row with its first item lit; Up and Down skip separators. Menus elsewhere (tabs, sidebar, git graph) still use PopupMenu.</li>
+    <li><b class="bad">Remaining:</b> the WebView capture holds no open menu, so the reference is the CSS in spec § 10. No 140ms reveal wipe, no item icons, no submenus.</li>
+  </ul>
+</section>
+
+<section id="settings">
+  <h2>Settings</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-settings.png" alt="WebView settings"><figcaption><span class="tag webview">WebView</span><span>Opens on the AI section</span></figcaption></figure>
+    <figure><img src="compare/gpui-settings.png" alt="GPUI settings"><figcaption><span class="tag gpui">GPUI</span><span>Opens on Appearance, so the panes differ by section</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Done:</b> modal backdrop (black at 0.3, or 0.5 in dark), semibold Inter section headers.</li>
+    <li><b class="bad">Remaining:</b> the two shots open on different sections, so compare chrome rather than content. No backdrop blur.</li>
+  </ul>
+</section>
+
+<section id="cheatsheet">
+  <h2>Shortcut cheatsheet</h2>
+  <div class="pair">
+    <figure><img src="compare/tauri-cheatsheet.png" alt="WebView shortcut cheatsheet"><figcaption><span class="tag webview">WebView</span><span>Ctrl+/</span></figcaption></figure>
+    <figure><img src="compare/gpui-cheatsheet.png" alt="GPUI shortcut cheatsheet"><figcaption><span class="tag gpui">GPUI</span><span>Ctrl+/: a 480px card at 80vh, one scrolling column</span></figcaption></figure>
+  </div>
+  <ul class="gaps">
+    <li><b class="warn">Round 2:</b> the WebView asks for <code>min(860px, 100vw - 48px)</code> with 250px columns, but <code>.modal-card</code> caps it at 480px, so it renders one column. GPUI now does the same: a 480px card, max height 80vh, centred at the same frame (720–1200 × 118–962 in both captures).</li>
+    <li><b class="bad">Remaining:</b> the categories differ because the command sets differ. GPUI lists Copy/Move to Other Pane; the WebView lists Undo/Redo and Paste Image, which are not ported. The WebView's focused "Edit Keyboard Shortcuts" button draws a focus ring; GPUI's link does not.</li>
+  </ul>
+</section>
+
+<section id="features">
+  <h2>GPUI features (no WebView pair)</h2>
+  <div class="grid">
+    <figure><img src="gpui-git-graph.png" alt="Git graph"><figcaption><span class="tag gpui">Git graph</span><span>Lanes, ref chips, commit details</span></figcaption></figure>
+    <figure><img src="gpui-git-scm-panel.png" alt="SCM panel"><figcaption><span class="tag gpui">Source control</span><span>Groups, badges, folder roll-up</span></figcaption></figure>
+    <figure><img src="gpui-preview-bottom-image.png" alt="Image preview"><figcaption><span class="tag gpui">Image preview</span><span>Bottom dock, fitted</span></figcaption></figure>
+    <figure><img src="gpui-preview-right-csv.png" alt="CSV preview"><figcaption><span class="tag gpui">CSV preview</span><span>Table</span></figcaption></figure>
+    <figure><img src="gpui-preview-right-markdown.png" alt="Markdown preview"><figcaption><span class="tag gpui">Markdown preview</span><span>Dark theme</span></figcaption></figure>
+    <figure><img src="gpui-tabs-dual-pane.png" alt="Tabs and dual pane"><figcaption><span class="tag gpui">Tabs + dual pane</span><span></span></figcaption></figure>
+    <figure><img src="gpui-inline-rename.png" alt="Inline rename"><figcaption><span class="tag gpui">Inline rename</span><span></span></figcaption></figure>
+    <figure><img src="gpui-context-menu.png" alt="Context menu"><figcaption><span class="tag gpui">Context menu</span><span>Live shortcut hints</span></figcaption></figure>
+  </div>
+</section>
+</main>
+<div class="lightbox" id="lb"><img alt=""></div>
+<script>
+  const lb = document.getElementById('lb'), lbImg = lb.querySelector('img');
+  document.querySelectorAll('figure img').forEach(img => img.addEventListener('click', () => {
+    lbImg.src = img.src; lbImg.alt = img.alt; lb.classList.add('open');
+  }));
+  lb.addEventListener('click', () => lb.classList.remove('open'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+</script>
+</body>
+</html>

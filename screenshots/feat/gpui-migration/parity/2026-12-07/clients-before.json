@@ -1,0 +1,22 @@
+[
+ {
+  "address": "0x563187bc1ab0",
+  "pid": 6150,
+  "class": "tauri-explorer"
+ },
+ {
+  "address": "0x563184544430",
+  "pid": 2416,
+  "class": "com.mitchellh.ghostty"
+ },
+ {
+  "address": "0x563187be7ba0",
+  "pid": 1765178,
+  "class": "md.obsidian.Obsidian"
+ },
+ {
+  "address": "0x563187b1d100",
+  "pid": 2416,
+  "class": "com.mitchellh.ghostty"
+ }
+]

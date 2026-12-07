@@ -1,0 +1,128 @@
+# Visual parity harness (#2022)
+
+Captures the WebView app and the GPUI shell in the same states, on a private
+invisible display, and writes a pixel-diff report.
+
+```sh
+src-tauri/crates/explorer-gpui/scripts/parity/run.sh              # build, capture, report
+src-tauri/crates/explorer-gpui/scripts/parity/run.sh --no-build   # reuse target-parity/ binaries
+src-tauri/crates/explorer-gpui/scripts/parity/run.sh --no-build --only settings,palette
+src-tauri/crates/explorer-gpui/scripts/parity/run.sh --dry-run    # safety dry run only
+PARITY_CLEAN=1 ...run.sh                                          # delete target-parity/ afterwards
+```
+
+Output goes to `screenshots/feat/gpui-migration/parity/<date>/`: `report.html`
+(side by side, delta heatmap, SSIM, the largest changed regions), `img/`,
+`scores.json`, `runs.json` (what ran, what was skipped and why) and the leak
+monitor's `clients-before.json` / `clients-after.json`. A hand-written
+`findings.json` (`{scene: text}`) in that folder is folded into the report.
+
+Needs: `cage` (wlroots 0.18+ with output management, virtual pointer and
+screencopy), `grim`, `wtype`, `dbus-run-session`, `gcc`, `wayland-scanner`,
+`pkg-config` with `wayland-client`, `uv` (supplies Pillow and numpy), and the
+Vulkan lavapipe ICD at `/usr/share/vulkan/icd.d/lvp_icd.json`. `oxipng` is
+used to shrink the report images when present. Linux only.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `run.sh` | one-command entry: builds both release binaries into `target-parity/`, runs the capture, then `compare.py` |
+| `run_parity.py` | orchestrator: per scene and app, a fresh profile, a fresh cage, launch, input, capture, kill |
+| `sandbox.py` | the private display, environment allow-list, process tokens and kills, the leak monitor |
+| `scenes.py` | the compared surfaces and the input that reaches each one |
+| `fixtures.py` | the deterministic fixture tree (images, Markdown, code, CSV, PDF, long names, a git repo with staged, modified and untracked files) |
+| `compare.py` | SSIM, delta heatmaps, changed regions, the HTML report |
+| `parityctl.c` + `protocols/` | tiny Wayland client built at run time: sets the headless output's size (`zwlr_output_manager_v1`) and drives a virtual pointer (`zwlr_virtual_pointer_v1`) |
+
+## How a scene runs
+
+1. The user's `~/.config/tauri-explorer/settings.json` (read only), with
+   `scenes.BASE_OVERRIDES` and the scene's `settings` on top, is written to a
+   fresh private config dir, with copies of the user's `themes/` and `layouts/`.
+   Both shells read that same file. The same three bookmarks are seeded into
+   both shells' stores.
+2. A new headless cage starts and `parityctl mode W H` sizes its output, so
+   the maximized window is exactly the scene size (1600x1000, or 900x700 for
+   the narrow scenes).
+3. The app starts under `dbus-run-session` (private bus, no activatable
+   services) with the fixture folder as its argument. GPUI renders through
+   lavapipe; WebKitGTK runs with the DMA-BUF renderer off.
+4. Input: keys with `wtype` (each run pauses 200 ms first, or clients drop
+   the first key while switching to wtype's keymap), clicks with `parityctl`.
+   Palette commands are typed by label, which both shells share. Clicks use
+   coordinates measured from captures (`context-menu`, `image-fullscreen`);
+   re-measure them when the layout moves.
+5. A capture is taken once two consecutive grabs are identical, then every
+   process of that launch is killed by PID.
+
+The WebView's release binary forks and `setsid`s at start, so its window
+lives outside the launcher's tree. Every child carries a run token and a
+per-launch token in its environment; kills and the leak monitor find
+processes by those tokens as well as by ancestry, and the orchestrator is a
+child subreaper.
+
+## Safety rules (non-negotiable)
+
+These are the rules the harness was specified under, verbatim. The code
+enforces each one; `sandbox.py` names where.
+
+1. **Never use the user's Hyprland session.**
+   - Every process you start gets an environment with `WAYLAND_DISPLAY`, `DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `HYPRLAND_CMD`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS` and `XDG_CURRENT_DESKTOP` all unset. Use `env -i` with a minimal allow-list (`PATH`, `HOME`, `LANG`, `USER`, plus what you set explicitly), or explicit `env -u …`.
+   - Never run `hyprctl` except in the read-only monitor in rule 4.
+2. **Private compositor.**
+   - Run `cage` with `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1`, and `WLR_RENDERER=pixman` if needed.
+   - Give it its own `XDG_RUNTIME_DIR` (a fresh `mktemp -d` with mode 0700).
+   - The headless backend has no outputs on the real display. Because `WAYLAND_DISPLAY` is unset, wlroots cannot autodetect a nested Wayland backend. Set `WLR_HEADLESS_OUTPUTS=1` and size the output to 1920x1080 (`wlr-randr` is not installed, so use cage's or wlroots' environment options, or `-s`).
+   - Apps inside it get `WAYLAND_DISPLAY=<cage socket>` and `XDG_RUNTIME_DIR=<private dir>`. Disable Xwayland in cage, or make sure no `DISPLAY` leaks.
+3. **Private D-Bus and config.**
+   - Launch every app under `dbus-run-session`. The Tauri app's single-instance plugin uses the session bus; without a private bus it could forward to the user's running instance and open a window in their session.
+   - Private `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` under a temp dir.
+   - Copy the user's `~/.config/tauri-explorer/settings.json` (Everforest dark, `premiumTheme: true`) and their `themes/`/`layouts/` dirs, if present, into that private config. Never write to the real `~/.config`, `~/.local/share`, or the user's recovery storage.
+   - Put stub `xdg-open`, `gio`, `gtk-launch`, `$EDITOR` and `$VISUAL` (scripts that log and exit 0) first on `PATH`.
+4. **Leak monitor.**
+   - Before anything starts, record the user's Hyprland client list with `hyprctl clients -j` (the one allowed read-only call, run with the user's real environment).
+   - Run a background loop that rechecks it every second during the whole run. If any client appears whose PID belongs to your process tree, or whose class is `tauri-explorer-gpui`, `tauri-explorer`, `tauri-pr*` or `cage`, or whose title contains your fixture names, kill your process tree by PID immediately and abort.
+   - The user's own `tauri-explorer` window, already present, is the baseline. Never touch it.
+5. **Process hygiene.** Kill only PIDs you started, including the WebView's `--te-wayland-clipboard-owner-v1` helper child. Never `pkill -f` or `killall`. When done, remove the temp dirs.
+6. **Before the real run, do a dry run with a trivial client** (for example a `foot` terminal if installed, or the GPUI binary itself) for 5 seconds, with the leak monitor on. Confirm with `grim` against the private socket that a capture works, and that the user's Hyprland client list is unchanged.
+
+How the code meets them:
+
+- Rule 1: `Sandbox.child_env` builds every child environment from
+  `PATH`/`LANG`/`USER` plus explicit values (a private `HOME` too, holding the
+  fixtures), and `assert_private_env` refuses forbidden variables, a
+  non-private `XDG_RUNTIME_DIR`, or any XDG/HOME path in the real home's
+  `.config`/`.local`. `hyprctl` appears only in `LeakMonitor._clients`.
+- Rule 2: `Compositor` runs `cage -d` with those variables and the private
+  runtime dir (0700). cage's own child is an inert `sleep`; apps are started
+  separately, so they never inherit cage's `DISPLAY` for its lazy Xwayland,
+  and no X client ever connects to it. The output is sized per scene
+  (1600x1000 or 900x700, the scene sizes) by `parityctl mode`, since
+  wlroots' headless outputs start at 1280x720 and have no size variable.
+- Rule 3: the bus config lists one empty service dir; XDG dirs live under
+  the temp root; the user's config is only read; stubs (logged to
+  `logs/stubs.log`) come first on `PATH`; `GTK_USE_PORTAL=0`,
+  `GDK_DEBUG=no-portals`, `NO_AT_BRIDGE=1`.
+- Rule 4: `LeakMonitor` runs in a thread from before the first child to
+  after the last kill, plus a synchronous check after each launch and
+  capture. A failed `hyprctl` read also aborts (safety cannot be verified).
+  The abort SIGKILLs every PID in the tree or carrying the run token and
+  exits with status 3.
+- Rule 5: `kill_launch`/`kill_pids` signal PIDs gathered from `/proc`
+  ancestry and environment tokens; the clipboard owner helper inherits the
+  token. The temp root is removed unless `--keep-tmp`.
+- Rule 6: `--dry-run` (GPUI for 5 s, a grim capture, the monitor on). Do it
+  before the first real run on a machine.
+
+Hardening beyond the rules: if Hyprland is running for this user but the
+launching shell lacks `HYPRLAND_INSTANCE_SIGNATURE` (tmux, ssh, an agent
+shell), the run refuses to start (exit 3) unless `--no-leak-monitor` is
+passed; any exception inside a monitor check aborts the run, and the main
+loop aborts if the monitor thread has died. Every spawned child gets
+`PR_SET_PDEATHSIG` (SIGKILL), so an OOM-killed orchestrator takes its cage
+and apps with it; a second signal during cleanup is ignored. A scene whose
+app crashed, never settled, or captured blank is recorded as an error
+(exit 1, report still built) and its old images are removed, never reused.
+On a machine without Hyprland the monitor has nothing to read and says so;
+the environment rules still keep every child off the user's display.

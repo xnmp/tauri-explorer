@@ -1,0 +1,504 @@
+//! Headless UI tests for Miller columns (`miller-columns`,
+//! `miller-columns-mutations`, `miller-resize`, `miller-to-bookmarks`, native
+//! `miller-column-freshness`): real temp dirs, real views, the manual
+//! watcher. Each test asserts what the user sees: which columns show, what
+//! they list, where they sit, and what a click or a drop does.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::pane::PaneState;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{a/{b/{c/{leaf.txt}, empty/}, Beta/, .hidden/, dots/{.only}, empty/,
+/// file.txt}, top.txt}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for d in [
+        "a/b/c",
+        "a/b/empty",
+        "a/Beta",
+        "a/.hidden",
+        "a/dots",
+        "a/empty",
+    ] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    fs::write(root.join("a/b/c/leaf.txt"), "leaf").unwrap();
+    fs::write(root.join("a/dots/.only"), "").unwrap();
+    fs::write(root.join("a/file.txt"), "f").unwrap();
+    fs::write(root.join("top.txt"), "t").unwrap();
+    let start = s(&root.join("a/b/c"));
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn settings(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&mut Settings)) {
+    cx.update(|cx| AppState::update_settings(cx, f));
+    settle(cx, fx);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn pane_state<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PaneState) -> R) -> R {
+    fx.ws
+        .read_with(cx, |ws, cx| f(&ws.active_pane().read(cx).state))
+}
+
+fn pane_id(cx: &mut TestAppContext, fx: &Fixture) -> u64 {
+    fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id)
+}
+
+fn navigate(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    let path = s(path);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&path, cx))
+    });
+    settle(cx, fx);
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, move |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn id(text: String) -> SharedString {
+    SharedString::from(text)
+}
+
+fn panel(cx: &mut TestAppContext, fx: &Fixture, pane: u64) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("miller-{pane}")))
+}
+
+fn column(cx: &mut TestAppContext, fx: &Fixture, pane: u64, i: usize) -> Option<Bounds<Pixels>> {
+    find(cx, fx, id(format!("miller-col-{pane}-{i}")))
+}
+
+fn entry_id(path: &Path) -> SharedString {
+    id(format!("miller-entry-{}", s(path)))
+}
+
+fn list_entry_id(path: &Path) -> SharedString {
+    id(format!("entry-{}", s(path)))
+}
+
+/// The texts drawn inside `bounds`, top to bottom.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, bounds: Bounds<Pixels>) -> Vec<String> {
+    let mut found: Vec<(Pixels, String)> = with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| bounds.contains(&t.bounds().center()))
+            .map(|t| (t.bounds().origin.y, t.text().to_string()))
+            .collect()
+    });
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
+/// What column `i` shows: its header, then its folders.
+fn column_texts(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Vec<String> {
+    let pane = pane_id(cx, fx);
+    let bounds = column(cx, fx, pane, i).expect("column");
+    texts_in(cx, fx, bounds)
+}
+
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
+/// Toggling shows the nearest ancestors as columns left of the list: the
+/// root is never one, each lists its folders by name without hidden ones,
+/// the columns share the panel and span its height, and the entries span
+/// their column (`miller-columns.spec` "appear", "header contiguous").
+#[gpui_kit::test]
+fn toggling_shows_the_ancestor_columns_left_of_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane = pane_id(cx, &fx);
+    assert!(panel(cx, &fx, pane).is_none(), "off by default");
+
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let p = panel(cx, &fx, pane).expect("the panel shows");
+    let list = find(cx, &fx, id(format!("pane-{pane}"))).unwrap();
+    assert!(
+        p.right() <= list.left() + px(1.),
+        "left of the list: {p:?} {list:?}"
+    );
+    assert!(near(p.size.width, px(200.), 1.), "default width: {p:?}");
+    assert!(near(p.size.height, list.size.height, 1.), "full height");
+    // The preferred count (2): a lists b, b lists c.
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", "b", "Beta", "dots", "empty"],
+        "folders only, by name, no hidden ones"
+    );
+    assert_eq!(column_texts(cx, &fx, 1), ["B", "c", "empty"]);
+    assert!(column(cx, &fx, pane, 2).is_none());
+    let (c0, c1) = (
+        column(cx, &fx, pane, 0).unwrap(),
+        column(cx, &fx, pane, 1).unwrap(),
+    );
+    assert!(near(c0.left(), p.left(), 1.) && near(c1.right(), p.right(), 1.));
+    assert!(near(c0.right(), c1.left(), 1.), "contiguous");
+    assert!(near(c0.size.width, c1.size.width, 1.), "equal shares");
+    assert!(near(c0.size.height, p.size.height, 1.));
+    let b = find(cx, &fx, entry_id(&fx.root.join("a/b"))).unwrap();
+    let header = find(cx, &fx, id(format!("miller-header-{pane}-0"))).unwrap();
+    assert!(
+        near(b.top(), header.bottom(), 1.),
+        "the header sits on the first entry (#89): {header:?} {b:?}"
+    );
+    assert!(near(header.top(), c0.top(), 1.));
+    assert!(
+        near(b.left(), c0.left() + px(4.), 1.5) && near(b.right(), c0.right() - px(4.), 1.5),
+        "entries span the column inside its padding: {b:?} in {c0:?}"
+    );
+
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert!(panel(cx, &fx, pane).is_none(), "toggled off");
+    run(cx, &fx, CommandId::MillerLayers3);
+    assert_eq!(
+        column_texts(cx, &fx, 0)[0],
+        s(&fx.root).rsplit('/').next().unwrap().to_uppercase()
+    );
+    navigate(cx, &fx, &fx.root);
+    let top = fx.root.parent().unwrap();
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.miller),
+        Some(3),
+        "the choice survives navigation"
+    );
+    if top != Path::new("/") {
+        assert!(panel(cx, &fx, pane).is_some());
+    }
+}
+
+/// Hidden folders show with hidden files on (A:053), using the file list's
+/// rule, and turn off again with it.
+#[gpui_kit::test]
+fn hidden_folders_follow_the_hidden_setting(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert!(!column_texts(cx, &fx, 0).contains(&".hidden".into()));
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", ".hidden", "b", "Beta", "dots", "empty"]
+    );
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert!(!column_texts(cx, &fx, 0).contains(&".hidden".into()));
+}
+
+/// A click navigates the pane; the columns follow the new folder.
+#[gpui_kit::test]
+fn clicking_a_column_entry_navigates_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let beta = fx.root.join("a/Beta");
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&beta), cx));
+    settle(cx, &fx);
+    assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&beta));
+    let root_name = s(&fx.root).rsplit('/').next().unwrap().to_uppercase();
+    assert_eq!(column_texts(cx, &fx, 0)[0], root_name);
+    assert_eq!(column_texts(cx, &fx, 1)[0], "A");
+}
+
+/// The layer count is per pane: a pane without a choice follows Settings,
+/// a choice overrides it, and split panes and new tabs inherit the choice
+/// (#229, #1964).
+#[gpui_kit::test]
+fn the_choice_is_per_pane_and_new_panes_inherit_it(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| s.miller_layers = 1);
+    let first = pane_id(cx, &fx);
+    assert_eq!(column_texts(cx, &fx, 0)[0], "B", "Settings: one layer");
+    assert!(column(cx, &fx, first, 1).is_none());
+
+    run(cx, &fx, CommandId::MillerLayers3);
+    run(cx, &fx, CommandId::SplitRight);
+    let second = pane_id(cx, &fx);
+    assert_ne!(first, second);
+    assert!(column(cx, &fx, second, 2).is_some(), "a split inherits 3");
+    run(cx, &fx, CommandId::MillerLayers0);
+    assert!(panel(cx, &fx, second).is_none());
+    assert!(
+        column(cx, &fx, first, 2).is_some(),
+        "the other pane keeps its own"
+    );
+
+    run(cx, &fx, CommandId::NewTab);
+    let third = pane_id(cx, &fx);
+    assert!(panel(cx, &fx, third).is_none(), "a new tab inherits off");
+    // Settings no longer reach panes with a choice.
+    settings(cx, &fx, |s| s.miller_layers = 2);
+    assert!(panel(cx, &fx, third).is_none());
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert!(
+        column(cx, &fx, third, 1).is_some() && column(cx, &fx, third, 2).is_none(),
+        "toggle restores the preferred count"
+    );
+}
+
+/// A watched column re-reads after the watcher reports a change, after
+/// its debounce; a hidden column is not watched (native
+/// `miller-column-freshness`, A:056, A:097).
+#[gpui_kit::test]
+fn a_watched_column_rereads_after_an_outside_change(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    fs::create_dir(fx.root.join("a/new")).unwrap();
+    settle(cx, &fx);
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"new".into()),
+        "not yet seen"
+    );
+    assert_eq!(
+        fx.watcher.changed(&fx.root.join("a")),
+        1,
+        "the column is watched"
+    );
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(column_texts(cx, &fx, 0).contains(&"new".into()));
+
+    run(cx, &fx, CommandId::MillerLayers1);
+    assert_eq!(
+        fx.watcher.changed(&fx.root.join("a")),
+        0,
+        "a column out of view is not watched"
+    );
+}
+
+/// A drop moves into the folder: onto an entry, into that folder; onto a
+/// column's background, into the column's folder (`miller-columns.spec`
+/// "background drop", A:024). The change shows at once in every column
+/// that lists the affected folders, with no watcher event (#598).
+#[gpui_kit::test]
+fn drops_move_into_entries_and_column_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = pane_id(cx, &fx);
+    // A Miller entry dragged onto a folder in another column.
+    let beta = entry_id(&fx.root.join("a/Beta"));
+    let empty = entry_id(&fx.root.join("a/b/empty"));
+    with_window(cx, &fx, |w, cx| w.drag_to(beta.clone(), empty.clone(), cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("a/b/empty/Beta").is_dir(), "moved in");
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"Beta".into()),
+        "its old column re-read without a watcher"
+    );
+
+    // A list entry dropped on a column's empty space.
+    let leaf = list_entry_id(&fx.root.join("a/b/c/leaf.txt"));
+    let col = id(format!("miller-col-{pane}-0"));
+    with_window(cx, &fx, |w, cx| w.drag_to(leaf.clone(), col.clone(), cx));
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("a/leaf.txt").is_file(),
+        "into the column's folder"
+    );
+    assert!(!fx.root.join("a/b/c/leaf.txt").exists());
+}
+
+/// An ancestor dragged from a column onto the list's background (the folder
+/// it contains) is skipped, not reported as a failed paste; the folder
+/// stays where it is.
+#[gpui_kit::test]
+fn an_ancestor_dropped_on_the_list_background_is_skipped(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let toasts: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(
+            &pane,
+            move |_, ev: &explorer_gpui::ui::pane::PaneEvent, _| {
+                if let explorer_gpui::ui::pane::PaneEvent::Toast(_, msg) = ev {
+                    sink.borrow_mut().push(msg.to_string());
+                }
+            },
+        )
+        .detach()
+    });
+    let b = find(cx, &fx, entry_id(&fx.root.join("a/b"))).expect("a/b in a column");
+    let leaf = find(cx, &fx, list_entry_id(&fx.root.join("a/b/c/leaf.txt"))).unwrap();
+    let background = gpui_kit::point(leaf.center().x, leaf.bottom() + px(120.));
+    with_window(cx, &fx, |w, cx| w.drag(b.center(), background, cx));
+    settle(cx, &fx);
+    assert!(toasts.borrow().is_empty(), "{:?}", toasts.borrow());
+    assert!(fx.root.join("a/b/c/leaf.txt").is_file());
+    assert_eq!(
+        pane_state(cx, &fx, |p| p.path().to_string()),
+        s(&fx.root.join("a/b/c"))
+    );
+}
+
+/// Hide empty folders leaves out folders with no visible entries, but never
+/// the one on the path; what counts as visible follows the hidden setting.
+#[gpui_kit::test]
+fn hide_empty_leaves_out_empty_folders_but_never_the_path(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    navigate(cx, &fx, &fx.root.join("a/b/empty"));
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert_eq!(column_texts(cx, &fx, 1), ["B", "c", "empty"]);
+    run(cx, &fx, CommandId::ToggleMillerHideEmpty);
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", "b"],
+        "empty/, dots/ (hidden only) and Beta/ are empty"
+    );
+    assert_eq!(
+        column_texts(cx, &fx, 1),
+        ["B", "c", "empty"],
+        "the folder on the path stays"
+    );
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", "b", "dots"],
+        "with hidden files on, dots/ has an entry (.hidden/ itself is empty)"
+    );
+    run(cx, &fx, CommandId::ToggleMillerHideEmpty);
+    assert_eq!(
+        column_texts(cx, &fx, 0),
+        ["A", ".hidden", "b", "Beta", "dots", "empty"],
+        "off again: every folder"
+    );
+}
+
+/// The right edge resizes the panel within 120-600 px and the width is
+/// saved on release (`miller-resize.spec`).
+#[gpui_kit::test]
+fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = pane_id(cx, &fx);
+    let stored = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |_, cx| AppState::get(cx).settings.miller_width)
+    };
+    let drag_by = |cx: &mut TestAppContext, to_x: Pixels| {
+        let p = panel(cx, &fx, pane).unwrap();
+        let y = p.origin.y + p.size.height / 2.;
+        let edge = p.right() - px(2.);
+        with_window(cx, &fx, |w, cx| {
+            w.drag(Point::new(edge, y), Point::new(to_x, y), cx)
+        });
+        settle(cx, &fx);
+        panel(cx, &fx, pane).unwrap()
+    };
+    let p = panel(cx, &fx, pane).unwrap();
+    let wider = drag_by(cx, p.right() + px(100.));
+    assert!(near(wider.size.width, px(300.), 3.), "grew: {wider:?}");
+    assert!(near(px(stored(cx)), wider.size.width, 0.5), "saved");
+    let narrow = drag_by(cx, p.left() + px(10.));
+    assert_eq!(narrow.size.width, px(120.), "held at the minimum");
+    assert_eq!(stored(cx), 120.);
+    let wide = drag_by(cx, px(1190.));
+    assert_eq!(wide.size.width, px(600.), "capped at the maximum");
+    assert_eq!(stored(cx), 600.);
+}
+
+/// `.col-chevron`: each entry ends in the WebView's 7px chevron, centred
+/// in its row at the row's right padding.
+#[gpui_kit::test]
+fn miller_entries_end_in_the_7px_chevron(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    for name in ["a/b", "a/Beta"] {
+        let path = fx.root.join(name);
+        let row = find(cx, &fx, entry_id(&path)).expect("entry");
+        let chevron = find(cx, &fx, id(format!("miller-chevron-{}", s(&path))))
+            .unwrap_or_else(|| panic!("{name} chevron"));
+        assert_eq!(chevron.size, gpui_kit::size(px(7.), px(7.)), "{chevron:?}");
+        assert!(
+            near(chevron.center().y, row.center().y, 0.5),
+            "centred: {chevron:?}"
+        );
+        assert!(
+            near(chevron.right(), row.right() - px(9.), 0.5),
+            "8px padding + border: {chevron:?} in {row:?}"
+        );
+    }
+}

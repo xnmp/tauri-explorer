@@ -195,6 +195,14 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
     settle(cx, fx);
 }
 
+/// Moves the pointer over element `id` and settles.
+fn hover_on(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, cx| w.hover(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
 fn exists(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
     let id = id.to_string();
     cx.update_window(fx.handle, |_, w, _| w.try_find(id).is_some())
@@ -685,7 +693,7 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
         );
     }
     click(cx, &fx, &row("*"));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["M a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["CHANGES", "M a.txt"]);
 }
 
 /// A long changed-file path stays on one line: the folder part truncates
@@ -710,7 +718,8 @@ fn a_long_changed_file_path_truncates_on_one_line_keeping_its_name(cx: &mut Test
     let panel = bounds(cx, "graph-detail".into());
     let row_box = bounds(cx, format!("graph-file-{path}"));
     let shown_name = bounds(cx, format!("graph-file-name-{path}"));
-    assert!(row_box.size.height <= px(21.), "one line: {row_box:?}");
+    // One 21px body line plus 2px padding (two lines would be 46px).
+    assert!(row_box.size.height <= px(25.), "one line: {row_box:?}");
     assert!(
         shown_name.right() <= panel.right() && shown_name.left() >= panel.left(),
         "the name stays inside the panel: {shown_name:?} in {panel:?}"
@@ -1585,7 +1594,7 @@ fn long_file_names_stay_single_line_at_wide_and_narrow_windows(cx: &mut TestAppC
         let name_b = bounds_of(cx, &fx, &format!("graph-file-name-{deep}"));
         let list_b = bounds_of(cx, &fx, "graph-detail-files");
         assert!(
-            row_b.size.height <= px(24.),
+            row_b.size.height <= px(25.),
             "single line at {width}px: {row_b:?}"
         );
         assert!(
@@ -1621,7 +1630,9 @@ fn inline_commit_panel_stages_and_commits_from_uncommitted_row(cx: &mut TestAppC
         .iter()
         .any(|t| t.contains("+modified")));
 
-    // Stage a.txt -> moves to Staged Changes and updates Commit (1).
+    // Stage a.txt -> moves to Staged Changes and updates Commit (1). The
+    // button shows on its row's hover (GG3-5).
+    hover_on(cx, &fx, "graph-file-a.txt");
     click(cx, &fx, "graph-stage-a.txt");
     assert!(exists(cx, &fx, "graph-unstage-a.txt"));
     assert_eq!(
@@ -1650,6 +1661,7 @@ fn inline_commit_panel_stages_and_commits_from_uncommitted_row(cx: &mut TestAppC
 
     // Uncommitted row stays expanded with remaining new.txt; stage it and commit via Ctrl+Enter.
     assert!(exists(cx, &fx, "graph-stage-new.txt"));
+    hover_on(cx, &fx, "graph-file-new.txt");
     click(cx, &fx, "graph-stage-new.txt");
     let input2 = g
         .read_with(cx, |g, _| g.commit_message_input())
@@ -3032,4 +3044,263 @@ fn uncommitted_and_stash_marks_follow_the_lane_svg(cx: &mut TestAppContext) {
             && (centre.bounds.center().y - ring.bounds.center().y).abs() < 0.5,
         "concentric"
     );
+}
+
+/// A working tree with one staged file (`c.txt`), two changed (`a.txt`,
+/// `b.txt`) and one untracked (`new.txt`), its inline commit panel open.
+fn commit_panel(cx: &mut TestAppContext) -> (Fixture, Entity<GitGraphView>) {
+    let (fx, _) = shown(cx);
+    fs::write(fx.root.join("a.txt"), "a\nchanged\n").unwrap();
+    fs::write(fx.root.join("b.txt"), "b\nchanged\n").unwrap();
+    fs::write(fx.root.join("c.txt"), "staged\n").unwrap();
+    git(&fx.root, &["add", "c.txt"]);
+    fs::write(fx.root.join("new.txt"), "untracked\n").unwrap();
+    repo_changed(cx, &fx);
+    click(
+        cx,
+        &fx,
+        &row(explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+    );
+    assert!(exists(cx, &fx, "graph-commit-box"));
+    // The list measures the expanded row's new height on the next frame.
+    settle(cx, &fx);
+    let g = graph(cx, &fx);
+    (fx, g)
+}
+
+fn snapshot(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> (bool, Option<bool>) {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| {
+        w.try_find(id).map(|e| (e.visible(), e.disabled()))
+    })
+    .unwrap()
+    .expect("element painted")
+}
+
+/// The topmost solid colour painted at `p`.
+fn paint_at(cx: &mut TestAppContext, fx: &Fixture, p: Point<f32>) -> Option<gpui_kit::Hsla> {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    match common::paint::top_paint(&quads, scale, p) {
+        Some(common::paint::Paint::Solid(c)) => Some(c),
+        _ => None,
+    }
+}
+
+fn drag_y(cx: &mut TestAppContext, fx: &Fixture, id: &str, dy: f32) {
+    let from = bounds_of(cx, fx, id).center();
+    let to = Point::new(from.x, from.y + px(dy));
+    cx.update_window(fx.handle, |_, w, cx| w.drag(from, to, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// GG3-1, GG3-2, GG3-3, GG3-6 (`GitGraphCommitDetail.svelte`,
+/// `GitGraphView.svelte` `.commit-detail-inline`): group heads read
+/// uppercase; file rows are one 21px body line plus 2px padding, 3px
+/// apart, groups 8px apart; the panel is the window background in a
+/// divider border; the message box is the textarea's two rows (48px) in
+/// the window background with a corner grip that resizes it, never under
+/// 44px; an empty message dims Commit to half and marks it disabled.
+#[gpui_kit::test]
+fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
+    let (fx, g) = commit_panel(cx);
+    for (section, label) in [
+        ("staged", "STAGED CHANGES"),
+        ("changes", "CHANGES"),
+        ("untracked", "UNTRACKED"),
+    ] {
+        assert_eq!(
+            texts_in(cx, &fx, &format!("graph-stage-label-{section}")),
+            [label]
+        );
+    }
+
+    // Rows: 25px each, 28px apart.
+    let a = bounds_of(cx, &fx, "graph-file-a.txt");
+    let b = bounds_of(cx, &fx, "graph-file-b.txt");
+    assert!((a.size.height - px(25.)).abs() < px(0.6), "{a:?}");
+    assert!(
+        (b.top() - a.top() - px(28.)).abs() < px(0.6),
+        "rows 3px apart: {a:?} {b:?}"
+    );
+    // Groups: 8px below the last row; heads 2px around the Stage all
+    // button's 16.5px caption line and 1px border (22.5px).
+    let staged = bounds_of(cx, &fx, "graph-stage-group-staged");
+    let changes = bounds_of(cx, &fx, "graph-stage-group-changes");
+    assert!(
+        (changes.top() - staged.bottom() - px(8.)).abs() < px(0.6),
+        "{staged:?} {changes:?}"
+    );
+    let head = bounds_of(cx, &fx, "graph-stage-head-changes");
+    assert!(
+        head.size.height >= px(22.) && head.size.height <= px(23.),
+        "{head:?}"
+    );
+    assert!(
+        (a.top() - head.bottom()).abs() < px(0.6),
+        "rows follow the head"
+    );
+
+    // The panel: window background inside a divider border.
+    let (background, divider) = cx.read(|cx| {
+        let tk = explorer_gpui::ui::theme::Tokens::get(cx);
+        (tk.c(|t| t.background), tk.c(|t| t.divider))
+    });
+    let panel = common::paint::f32_bounds(bounds_of(cx, &fx, "graph-detail"));
+    let inside = Point::new(panel.origin.x + 12., panel.origin.y + 5.);
+    let fill = paint_at(cx, &fx, inside).expect("the panel paints");
+    assert!(common::paint::same(fill, background), "fill {fill:?}");
+    let edge = Point::new(panel.origin.x + 40., panel.origin.y + 0.5);
+    let border = paint_at(cx, &fx, edge).expect("the border paints");
+    assert!(common::paint::same(border, divider), "border {border:?}");
+
+    // The message box.
+    let message = bounds_of(cx, &fx, "graph-commit-message");
+    assert!(
+        (message.size.height - px(48.)).abs() < px(0.6),
+        "{message:?}"
+    );
+    let m = common::paint::f32_bounds(message);
+    let box_fill = paint_at(cx, &fx, Point::new(m.origin.x + 3., m.center().y)).unwrap();
+    assert!(common::paint::same(box_fill, background), "{box_fill:?}");
+    let grip = bounds_of(cx, &fx, "graph-commit-grip");
+    assert!(
+        grip.right() <= message.right() && grip.bottom() <= message.bottom(),
+        "the grip sits in the box's corner: {grip:?} in {message:?}"
+    );
+    drag_y(cx, &fx, "graph-commit-grip", 40.);
+    assert!((g.read_with(cx, |g, _| g.commit_box_height()) - 88.).abs() < 1.);
+    let grown = bounds_of(cx, &fx, "graph-commit-message");
+    assert!((grown.size.height - px(88.)).abs() < px(1.), "{grown:?}");
+    let a_after = bounds_of(cx, &fx, "graph-file-a.txt");
+    assert!(a_after.top() >= a.top(), "the files keep their place");
+    drag_y(cx, &fx, "graph-commit-grip", -300.);
+    assert_eq!(
+        g.read_with(cx, |g, _| g.commit_box_height()),
+        44.,
+        "clamped"
+    );
+
+    // Commit (1) with an empty message: disabled, at half opacity.
+    assert_eq!(
+        g.read_with(cx, |g, _| g.commit_button_label()),
+        "Commit (1)"
+    );
+    assert_eq!(snapshot(cx, &fx, "graph-commit-btn").1, Some(true));
+    let btn = common::paint::f32_bounds(bounds_of(cx, &fx, "graph-commit-btn"));
+    let dimmed = paint_at(cx, &fx, Point::new(btn.origin.x + 3., btn.center().y)).unwrap();
+    assert!((dimmed.a - 0.5).abs() < 0.02, "dimmed: {dimmed:?}");
+    let input = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |s, cx| s.set_value("feat: ready", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_ne!(snapshot(cx, &fx, "graph-commit-btn").1, Some(true));
+    let lit = paint_at(cx, &fx, Point::new(btn.origin.x + 3., btn.center().y)).unwrap();
+    assert!((lit.a - 1.).abs() < 0.02, "enabled: {lit:?}");
+
+    for zoom in [100, 140] {
+        set_zoom(cx, &fx, zoom);
+        let name = format!("inline commit panel at {zoom}%");
+        let surface = collect_graph_surface(cx, &fx, &name);
+        common::layout::assert_clean(&surface, &name);
+    }
+}
+
+/// `canCommit`: unresolved conflicts keep Commit disabled even with a
+/// message and staged files.
+#[gpui_kit::test]
+fn a_conflict_keeps_the_inline_commit_disabled(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    // Conflict a.txt between main and a side branch.
+    git(&fx.root, &["switch", "-q", "-c", "side"]);
+    commit(&fx.root, "a.txt", "side\n", "side", T0 + 400);
+    git(&fx.root, &["switch", "-q", "main"]);
+    commit(&fx.root, "a.txt", "main\n", "main", T0 + 500);
+    let _ = Command::new("git")
+        .args(["merge", "-q", "side"])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    fs::write(fx.root.join("c.txt"), "staged\n").unwrap();
+    git(&fx.root, &["add", "c.txt"]);
+    repo_changed(cx, &fx);
+    click(
+        cx,
+        &fx,
+        &row(explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+    );
+    let g = graph(cx, &fx);
+    let input = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |s, cx| s.set_value("merge", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        exists(cx, &fx, "graph-stage-group-merge"),
+        "a conflict listed"
+    );
+    assert!(!g.read_with(cx, |g, cx| g.commit_enabled(cx)));
+    assert_eq!(snapshot(cx, &fx, "graph-commit-btn").1, Some(true));
+}
+
+/// GG3-4 (`.detail-close`): the inline detail's close (x) sits 8px from its
+/// top and 10px from its right, and closes it like Escape, on a commit and
+/// on the uncommitted panel.
+#[gpui_kit::test]
+fn the_inline_detail_close_button_closes_it(cx: &mut TestAppContext) {
+    let (fx, _) = commit_panel(cx);
+    let second = rev(&fx.root, "HEAD");
+    let panel = bounds_of(cx, &fx, "graph-detail");
+    let close = bounds_of(cx, &fx, "graph-detail-close");
+    assert!(
+        close.top() - panel.top() >= px(8.) && close.top() - panel.top() <= px(10.),
+        "8px from the top: {close:?} in {panel:?}"
+    );
+    assert!(
+        panel.right() - close.right() >= px(10.) && panel.right() - close.right() <= px(12.),
+        "10px from the right: {close:?} in {panel:?}"
+    );
+    click(cx, &fx, "graph-detail-close");
+    assert!(!exists(cx, &fx, "graph-detail"), "closed");
+
+    click(cx, &fx, &row(&second));
+    assert!(exists(cx, &fx, "graph-detail"));
+    click(cx, &fx, "graph-detail-close");
+    assert!(
+        !exists(cx, &fx, "graph-detail"),
+        "a commit's detail closes too"
+    );
+    assert!(exists(cx, &fx, &row(&second)), "the row stays");
+}
+
+/// GG3-5 (`.stage-btn { opacity: 0 }`, `.detail-file-row:hover
+/// .stage-btn { opacity: 1 }`): a row's stage/unstage button is invisible
+/// at rest and shows while its row is hovered.
+#[gpui_kit::test]
+fn inline_stage_buttons_show_on_row_hover_only(cx: &mut TestAppContext) {
+    let (fx, _) = commit_panel(cx);
+    hover_on(cx, &fx, "graph-header");
+    for id in [
+        "graph-stage-a.txt",
+        "graph-unstage-c.txt",
+        "graph-stage-new.txt",
+    ] {
+        assert!(!snapshot(cx, &fx, id).0, "{id} hidden at rest");
+    }
+    hover_on(cx, &fx, "graph-file-a.txt");
+    assert!(snapshot(cx, &fx, "graph-stage-a.txt").0, "shown on hover");
+    assert!(
+        !snapshot(cx, &fx, "graph-stage-b.txt").0,
+        "another row's stays hidden"
+    );
+    hover_on(cx, &fx, "graph-file-staged-c.txt");
+    assert!(snapshot(cx, &fx, "graph-unstage-c.txt").0);
+    assert!(!snapshot(cx, &fx, "graph-stage-a.txt").0);
 }

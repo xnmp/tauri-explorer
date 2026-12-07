@@ -223,6 +223,10 @@ pub struct GitGraphView {
     commit_input: Option<(Entity<TextareaState>, Subscription)>,
     commit_error: Option<String>,
     committing: bool,
+    /// The commit box's height once its grip was dragged (design px).
+    commit_box_height: Option<f32>,
+    /// A commit-box grip drag: the pointer's start y and the height then.
+    commit_grip: Option<(f32, f32)>,
     hovered_oid: Option<String>,
     hydrated_from_cache: bool,
     resize_drag: Option<ResizeDrag>,
@@ -316,6 +320,8 @@ impl GitGraphView {
             commit_input: None,
             commit_error: None,
             committing: false,
+            commit_box_height: None,
+            commit_grip: None,
             hovered_oid: None,
             hydrated_from_cache: hydrated,
             resize_drag: None,
@@ -882,12 +888,7 @@ impl GitGraphView {
                 if self.graph.detail().is_none() {
                     return;
                 }
-                let old = self.graph.selected_row();
-                self.graph.close_detail();
-                if let Some(r) = old {
-                    self.invalidate_row_height(r);
-                }
-                cx.notify();
+                self.close_inline_detail(cx);
                 cx.stop_propagation();
                 return;
             }
@@ -2832,11 +2833,21 @@ impl Render for GitGraphView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.commit_grip = None;
                     if this.resize_drag.is_some() {
                         this.commit_resize(cx);
                     }
                 }),
             )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.commit_grip = None),
+            )
+            .on_drag_move::<detail::CommitGrip>(cx.listener(
+                |this, e: &DragMoveEvent<detail::CommitGrip>, _, cx| {
+                    this.drag_commit_grip(f32::from(e.event.position.y), cx)
+                },
+            ))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.notify_scroll_position(cx);
             }))

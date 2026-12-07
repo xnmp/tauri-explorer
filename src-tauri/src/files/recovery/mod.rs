@@ -9,10 +9,12 @@ pub(crate) use model::{ReplacementDirection, ReplacementHistory, ReplacementOutc
 #[path = "../../../test_support/file_recovery_native.rs"]
 pub(crate) mod native_probe;
 #[cfg(target_os = "linux")]
-pub(crate) use explorer_platform::files::recovery::{Access, ResourceRequest, Runtime, Scope};
+pub(crate) use explorer_platform::files::recovery::Runtime;
 // Admission tests in the app hold claims through the platform coordinator.
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use explorer_platform::files::recovery::{resources, MutationAdmission};
+pub(crate) use explorer_platform::files::recovery::{
+    resources, Access, MutationAdmission, ResourceRequest, Scope,
+};
 
 /// Completed copies and moves refresh the listings they changed through the
 /// app's watcher queue and directory caches.

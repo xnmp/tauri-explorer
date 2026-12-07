@@ -805,6 +805,74 @@ fn replacing_asks_first_and_refreshes_what_shows_the_image(cx: &mut TestAppConte
     });
 }
 
+/// `@media (max-width: 700px)`: "Selected:" follows the pixel fields
+/// instead of sitting at the row's end, and a wheel over a zoomed image
+/// already panned to its edge scrolls the card instead.
+#[gpui_kit::test]
+fn narrow_rows_and_wheel_chaining_follow_the_browser(cx: &mut TestAppContext) {
+    let fx = fixture_sized(cx, 640., 480.);
+    open(cx, &fx);
+    let bottom = bounds(cx, &fx, name("crop-field-bottom")).unwrap();
+    let output = bounds(cx, &fx, name("crop-output")).unwrap();
+    assert!(
+        (output.origin.x - bottom.right() - px(8.)).abs() < px(0.5),
+        "{bottom:?} {output:?}"
+    );
+    click(cx, &fx, "crop-zoom-in");
+    settle(cx, &fx);
+    let stage = bounds(cx, &fx, name("crop-stage")).unwrap();
+    // Scrolling down pans the image to its edge, then scrolls the card.
+    for _ in 0..20 {
+        wheel(cx, &fx, stage.center(), point(px(0.), px(-200.)));
+    }
+    settle(cx, &fx);
+    let after = bounds(cx, &fx, name("crop-stage")).unwrap();
+    assert!(
+        after.origin.y < stage.origin.y,
+        "the card scrolled: {stage:?} → {after:?}"
+    );
+}
+
+/// The picture the editor shows while the original is captured comes from
+/// the app's image cache; closing the editor evicts it, so a preview opened
+/// after a Replace decodes the new pixels, not the cached original.
+#[gpui_kit::test]
+fn a_replaced_image_is_not_served_from_the_opening_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let source = path(&fx, "screenshot.png");
+    let release = fx.crop.hold_capture();
+    select(cx, &fx, "sc");
+    cx.dispatch_action(fx.handle, Run(CommandId::CropImage));
+    pump(cx, &fx);
+    assert!(bounds(cx, &fx, name("crop-provisional")).is_some());
+    release.send(Ok(())).unwrap();
+    settle(cx, &fx);
+    type_field(cx, &fx, Edge::Left, "200", "enter");
+    click(cx, &fx, "crop-replace");
+    click(cx, &fx, "crop-confirm");
+    settle(cx, &fx);
+    assert!(editor(cx, &fx).is_none());
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
+    let resource = gpui_kit::Resource::from(explorer_gpui::domain::wire::native(&source));
+    wait_for(
+        cx,
+        &fx,
+        "the preview's picture of the replaced file",
+        |cx| {
+            cx.update_window(fx.handle, |_, w, cx| {
+                match w.get_asset::<gpui_kit::ImgResourceLoader>(&resource, cx) {
+                    Some(Ok(image)) => {
+                        assert_eq!(image.size(0).width.0, 312, "the cached original was served");
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .unwrap()
+        },
+    );
+}
+
 fn wait_for(
     cx: &mut TestAppContext,
     fx: &Fixture,
@@ -921,6 +989,10 @@ fn a_failed_capture_is_reported(cx: &mut TestAppContext) {
     assert_eq!(read(cx, &fx, |v| v.phase()), Phase::Editing);
     assert!(read(cx, &fx, |v| v.rect()).is_none());
     assert_eq!(texts_in(cx, &fx, "crop-error").len(), 1);
+    assert!(
+        bounds(cx, &fx, name("crop-stage")).is_none(),
+        "no picture, no stage"
+    );
     assert!(bounds(cx, &fx, name("crop-save")).is_some());
     click(cx, &fx, "crop-save");
     settle(cx, &fx);

@@ -422,7 +422,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `git-watch-window-lifetime.spec.ts` | Ported | Closing a window releases its folder and repository watches and the other window keeps listing and watching (ui_windows::closing_a_window_releases_its_watches_and_the_other_keeps_working); the renderer-reload case is N/A |
 | `helpers.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
 | `hostile-filenames.spec.ts` | Partial | Non-UTF-8 identity covered; quoted/emoji/URL-hostile names untested |
-| `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): the platform crop encoder and save on the spec's fixtures: exact pixels per format, ICO/ICNS/SVG/AVIF kept, EXIF orientation, verified Replace, changed-source and bad-name refusal (tests/platform_image_crop.rs) behind the editor (tests/ui_image_crop.rs) |
+| `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): the platform crop encoder and save on the spec's fixtures: exact pixels per format, ICNS/SVG/AVIF kept, EXIF orientation, verified Replace, changed-source and bad-name refusal (tests/platform_image_crop.rs) behind the editor (tests/ui_image_crop.rs) |
 | `installed-plugin-file-view.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Trace Explorer's view is package UI; its backend and jobs would run) |
 | `linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered |
 | `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |

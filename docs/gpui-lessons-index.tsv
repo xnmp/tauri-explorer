@@ -799,7 +799,7 @@ C:e1d4b8ad3	commit	fix(plugins): release profile ownership with inherited descri
 C:6732c4e8f	commit	fix: fullscreen for plugin Preview target images (#1033) (#1034)	fullscreen for plugin Preview target images	plugin,preview,fullscreen	RULE	FEATURE-NOT-PORTED	-	plugins
 C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
 C:e0bd2ea42	commit	fix: keep address bar in view when a lone pane is shorter than the pane minimum (#1005)	lone pane min height hides address bar in short window	address bar,short window,scroll	N/A-WEBVIEW	-	-	window-chrome
-C:151002923	commit	fix: discover Codex for desktop-launched image editing (#990)	discover Codex CLI for desktop-launched image editing	codex,path,desktop launch,image editor	RULE	FEATURE-NOT-PORTED	-	image-editor
+C:151002923	commit	fix: discover Codex for desktop-launched image editing (#990)	discover Codex CLI for desktop-launched image editing	codex,path,desktop launch,image editor	RULE	SHARED-BACKEND	-	image-editor
 C:5b9eaf972	commit	fix: skip unchanged Arch frontend rebuilds (#989)	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
 C:bde6081d3	commit	fix: authenticate Arch installer before building (#988)	sudo -v before makepkg with refresher	password prompt at end,sudo expiry	N/A-INFRA	-	-	other
 C:7d13f05d4	commit	fix: polish crop editor and reduce opening delay (#982) (#984)	button styling and provisional preview	crop toolbar,slow open,gray buttons	RULE	HONOURED-TESTED	-	image-editor

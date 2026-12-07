@@ -46,3 +46,10 @@ on its spin buttons, firing `change` at once; a GPUI `Input` does neither.
 `gpui_kit::base::NumberInput` with `controls_right()` and an `on_step` that
 commits gives both (`domain::image_crop::step_text` holds the HTML
 `stepUp`/`stepDown` rules).
+
+**`img(path)` caches app-wide.** The opening picture drawn with `img(path)`
+stays decoded in the app's asset cache under that path. After a Replace,
+the preview pane then served the pre-crop pixels (and every opened image
+stayed resident). Closing the editor drops the atlas entry and removes the
+asset, as `PreviewView::evict_images` does
+(`a_replaced_image_is_not_served_from_the_opening_picture`).

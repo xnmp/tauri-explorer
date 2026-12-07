@@ -765,11 +765,19 @@ impl ImageEditorView {
         .detach();
     }
 
-    /// The opening went away: its picture leaves the GPU atlas.
-    pub fn release(&mut self, window: &mut Window) {
+    /// The opening went away: its picture leaves the GPU atlas, and the
+    /// opening picture (`img` of the source path, in the app's image cache)
+    /// is evicted, so nothing later serves the pre-edit pixels for a file a
+    /// Replace rewrote, and a closed editor keeps no full-size decode.
+    pub fn release(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(picture) = self.picture.take() {
             window.drop_image(picture).ok();
         }
+        let resource = Resource::from(wire::native(&self.source));
+        if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
+            cx.drop_image(image, Some(window));
+        }
+        cx.remove_asset::<ImgResourceLoader>(&resource);
     }
 }
 
@@ -1191,17 +1199,9 @@ impl ImageEditorView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (Some(picture), Some(size)) = (self.picture.clone(), self.session.size) else {
-            // A failed capture keeps the empty stage under its error.
-            return div()
-                .id("crop-stage")
-                .test_support()
-                .flex_none()
-                .h(tk.px(stage_height))
-                .border_1()
-                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                .rounded(tk.px(RADIUS_SM))
-                .bg(stage_fill(tk))
-                .into_any_element();
+            // A failed capture has no picture URL, so the WebView draws no
+            // stage (`{:else if editorState.url}`); only the error shows.
+            return div().into_any_element();
         };
         let overlay = match self.session.rect {
             Some(rect) => self.render_selection(rect, size, tk, window, cx),
@@ -1299,10 +1299,16 @@ impl ImageEditorView {
                     return;
                 }
                 let delta = e.delta.pixel_delta(w.line_height());
-                this.pan = point(
+                let pan = point(
                     (this.pan.x - delta.x).clamp(px(0.), overflow.width),
                     (this.pan.y - delta.y).clamp(px(0.), overflow.height),
                 );
+                // A scroller at its limit hands the wheel on to the card,
+                // as the browser chains scrolling.
+                if pan == this.pan {
+                    return;
+                }
+                this.pan = pan;
                 cx.stop_propagation();
                 cx.notify();
             }))
@@ -1395,6 +1401,8 @@ impl ImageEditorView {
         let editable = self.editable();
         let output = rect.output();
         let selected = format!("Selected: {} \u{d7} {} px", output.width, output.height);
+        // `@media (max-width: 700px)`: `.crop-output { margin-left: 0 }`.
+        let narrow = f32::from(window.viewport_size().width) <= 700.;
         div()
             .id("crop-dimensions")
             .test_support()
@@ -1418,7 +1426,7 @@ impl ImageEditorView {
                 div()
                     .id("crop-output")
                     .test_support()
-                    .ml_auto()
+                    .when(!narrow, |d| d.ml_auto())
                     .my_auto()
                     .text_size(tk.px(11.))
                     .text_color(tk.c(|t| t.text_secondary))

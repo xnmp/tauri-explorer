@@ -1118,7 +1118,7 @@ impl WorkspaceView {
             }
             Overlay::ImageEditor(v) => {
                 cx.subscribe_in(v, window, move |this, v, ev: &DialogEvent, w, cx| {
-                    v.update(cx, |v, _| v.release(w));
+                    v.update(cx, |v, cx| v.release(w, cx));
                     on_event(this, ev, w, cx)
                 })
             }

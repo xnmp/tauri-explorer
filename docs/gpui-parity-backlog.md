@@ -28,8 +28,8 @@ Statuses used here: `Open`, `In progress (<batch agent>)`, `Ported (<commit>)`, 
 | README "Not ported yet" residuals (`RM-`) | 34 | those with no ledger row of their own; ones that mirror a ledger row say so |
 | Reopened N/A rows (`RN-`) | 2 | `context-menu-island-position`, `tab-outline-matrix-islands` |
 | Pixel-check-pending Ported items (`PX-`) | 5 | Ported in the ledger or polish spec, but not pixel-verified |
-| Scar tissue: not yet HONOURED-TESTED or SHARED-BACKEND | 450 | 243 FEATURE-NOT-PORTED, 185 HONOURED-UNTESTED, 21 UNCLEAR, 1 VIOLATED |
-| **All items** | **755** | |
+| Scar tissue: not yet HONOURED-TESTED or SHARED-BACKEND | 449 | 242 FEATURE-NOT-PORTED, 185 HONOURED-UNTESTED, 21 UNCLEAR, 1 VIOLATED |
+| **All items** | **754** | |
 
 Scar tissue counts come from `docs/gpui-lessons-index.tsv` (1,702 rows; RULE rows whose status is not HONOURED-TESTED). The ledger's own Counts table says 447 (196 untested, 227 not ported, 23 unclear, 1 violated); the TSV has one more lesson row and different tallies, so the TSV is treated as authoritative here and the scar ledger's counts need a refresh in the first batch that touches it. `N/A-WEBVIEW`, `N/A-INFRA`, `DUP` and `SHARED-BACKEND` scar rows are not open work. The scar ledger's "Must fix" table (one VIOLATED row left, A:203) is the same row counted here.
 
@@ -183,17 +183,17 @@ Scar rows (11):
 
 ### Batch IE: Image editor, clipboard images and image jobs
 
-Crop and edit, image paste with progress, the Nano Banana and Upscale providers, thumbnail refresh after an edit. Batch IE ran 2026-12-07 (`9e1100211`): 4 items ported, 4 back with their remaining proof (P for transient or provider-bound surfaces, R for the real clipboard), 5 scar rows tested, `C:151002923` awaiting an N/A decision (section 6). Items: 7 ledger, 1 polish/README/other, 4 scar. Default proof: **T+P**.
+Crop and edit, image paste with progress, the Nano Banana and Upscale providers, thumbnail refresh after an edit. Batch IE ran 2026-12-07 (`9e1100211`): 4 items ported, 4 back with their remaining proof (P for transient or provider-bound surfaces, R for the real clipboard), 5 scar rows tested, `C:151002923` moved to SHARED-BACKEND. Items: 7 ledger, 1 polish/README/other, 4 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
 | `LB:clipboard-image-progress` | `e2e/clipboard-image-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Paste and Paste Image (Ctrl+Shift+V) show the WebView's pending card ("Pasting clipboard image into …", the full path, the striped indeterminate bar) from before the clipboard probe until the write settles, then refresh the captured destination and toast; probe and read failures are reported apart from an empty clipboard (T: `ui_clipboard::a_clipboard_image_paste_shows_progress_until_it_is_saved`, `the_image_paste_card_fits_a_narrow_window`, `paste_image_reports_what_went_wrong`, `a_failed_image_probe_is_reported_and_ends_the_progress`). Left: P. The card shows only while a paste is in flight, and the harness cannot hold a real clipboard read (it needs a slow clipboard source in the cage, or a hold hook in the shell) | Ported; T+P |
-| `LB:image-crop` | `e2e/image-crop.spec.ts` | Ported (`9e1100211`) | Crop Image… for one croppable image: edge, corner and selection drags, keyboard steps, pixel fields (commit on blur or Enter, Up/Down and spin buttons), zoom, Fit and pan, Reset, Save copy and confirmed Replace through the platform encoder (T: `tests/ui_image_crop.rs`, 14 tests; P: parity scenes `crop-editor` 0.928 and `crop-editor-narrow` 0.867) | Ported; T+P |
+| `LB:image-crop` | `e2e/image-crop.spec.ts` | Ported (`9e1100211`) | Crop Image… for one croppable image: edge, corner and selection drags, keyboard steps, pixel fields (commit on blur or Enter, Up/Down and spin buttons), zoom, Fit and pan, Reset, Save copy and confirmed Replace through the platform encoder (T: `tests/ui_image_crop.rs`; P: parity scenes `crop-editor` 0.928 and `crop-editor-narrow` 0.867, from a local run of those two scenes; the committed full-run summary predates them) | Ported; T+P |
 | `LB:image-editor` | `e2e/image-editor.spec.ts` | Ported (`9e1100211`) | The core editor without packages: no AI edit button or tool group, Right edge ArrowLeft, Save copy writes 511×384 (T: `ui_image_crop::dragged_edges_save_exactly_the_selected_pixels`, `the_keyboard_reaches_every_control_and_stays_inside`; P: `crop-editor`). Cases 2 and 3 mount a package's Svelte editor tool: N/A (WebView) under ADR 0033 | Ported; T+P |
 | `LB:image-generation-progress` | `e2e/image-generation-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Batch IE asserts the estimate text, the panel at the bottom right, the Ctrl+J listing and the bar-less Complete row (`ui_image_jobs::generate_starts_the_job_with_the_stored_key_and_shows_its_progress`). Left: P, since a job needs a provider and the harness runs without network or keys. The progress panel ("Image generation", "Background Operations" beside file jobs) shows each image job with "Nm Ns elapsed", a bar and "Estimate · ~Ns remaining" / "longer than usual" capped at 95% (keyed cohort median, then the kind's, then 2 min), freezes the elapsed time at Complete and drops the bar; Ctrl+J lists the same … (full note in ledger) | Gaps in note Ported; T+P |
 | `LB:thumbnail-crop-refresh` | `e2e/thumbnail-crop-refresh.spec.ts` | Ported (`9e1100211`) | Confirmed Replace rewrites the image, and the Tiles thumbnail and the preview redraw from the new pixels without a watcher event (T: `ui_image_crop::replacing_asks_first_and_refreshes_what_shows_the_image`, which samples the drawn images). P: `crop-editor`; the tile and preview draw through the renderers the `images-tiles` and `preview-image` scenes check | Gaps in note Ported; T+P |
 | `LN:clipboard-image-progress` | `e2e-tauri/specs/clipboard-image-progress.spec.ts` | Partial (batch IE, `9e1100211`) | Paste and Paste Image save the clipboard image through the platform's `clipboard_paste_image` behind the pending card (T as `LB:clipboard-image-progress`, over the in-process clipboard double). Left: R, a real OS clipboard holding an image on a private display (the platform's fake backend serves no image reads), and P | Ported; T+P |
-| `LN:image-crop` | `e2e-tauri/specs/image-crop.spec.ts` | Ported (`9e1100211`) | The real platform encoder and save behind the editor: every raster format to its exact pixels, ICO/ICNS/SVG/AVIF kept, EXIF-oriented originals cropped upright, verified Replace, a changed source and a bad copy name refused (T: `tests/platform_image_crop.rs`, 9 tests on the native spec's fixtures; `tests/ui_image_crop.rs`). P: `crop-editor` | Ported; T+P |
+| `LN:image-crop` | `e2e-tauri/specs/image-crop.spec.ts` | Ported (`9e1100211`) | The real platform encoder and save behind the editor: every raster format to its exact pixels, ICNS/SVG/AVIF kept, EXIF-oriented originals cropped upright, verified Replace, a changed source and a bad copy name refused (T: `tests/platform_image_crop.rs`, 9 tests on the native spec's fixtures; `tests/ui_image_crop.rs`). P: `crop-editor` | Ported; T+P |
 | `PS-14a` | Toasts (spec s11) (polish #14) | Partial (batch IE, `9e1100211`) | The image-paste card is drawn (T: see `LB:clipboard-image-progress`). Left: P, as there. | T+P |
 
 Scar rows (4):
@@ -202,7 +202,7 @@ Scar rows (4):
 |---|---|---|---|
 | `L:681-format-preserving-crop` | HONOURED-TESTED (batch IE) | image-editor | #681: format-preserving crop codecs |
 | `L:982-crop-editor-ux` | HONOURED-TESTED (batch IE) | image-editor | #982: crop editor controls and opening responsiveness |
-| `C:151002923` | FEATURE-NOT-PORTED (N/A proposed, section 6) | image-editor | fix: discover Codex for desktop-launched image editing (#990) |
+| `C:151002923` | SHARED-BACKEND (batch IE) | image-editor | fix: discover Codex for desktop-launched image editing (#990) |
 | `C:7d13f05d4` | HONOURED-TESTED (batch IE) | image-editor | fix: polish crop editor and reduce opening delay (#982) (#984) |
 
 ### Batch PV: PDF, video, audio and math viewers
@@ -1276,7 +1276,6 @@ These are open Gap rows whose ledger note says the feature is "out of scope for 
 | `LB:git-graph-author-avatars`, `LB:git-graph-avatar-narrow-layout`, `LB:git-graph-pr-actions`, `LB:git-graph-pr-conversation`, `LB:git-graph-pr-mutation-repair`, `LN:git-author-avatar` | "network avatars and GitHub PR features are out of scope for the port" | Batch GG2 |
 | `LN:git-graph-pull`, `LN:git-cache-lifetime` | "out of scope" | Batch GG2 |
 | `LB:auto-update`, `LB:update-notice`, `LB:update-notice-theme` | "No updater" / "this shell has no release channel" | Batch RD |
-| `C:151002923` (scar row) | "Codex discovery for desktop-launched image editing": the Codex-backed image editing (`openai_image`, TraceExplorer) left the app for an installable package in #996, and nothing in the core editor or the shell launches Codex; proposed N/A (package, ADR 0033) | Batch IE |
 
 ## 7. Deferred by decision (#2078 toolbox)
 

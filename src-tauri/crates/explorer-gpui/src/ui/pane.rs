@@ -569,6 +569,7 @@ impl PaneView {
                     this.schedule_refresh(delay, cx);
                 }
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
+                    explorer_platform::recent_actions::record("nav:parent-fallback");
                     cx.emit(PaneEvent::Navigated(request.path.clone()));
                     this.load(request, LoadOrigin::Navigate, cx);
                     return;
@@ -656,6 +657,8 @@ impl PaneView {
     }
 
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        // The kind of navigation, never its path (#1688).
+        explorer_platform::recent_actions::record("nav:navigate");
         self.cancel_edit();
         let request = self.state.navigate(path);
         cx.emit(PaneEvent::Navigated(path.to_string()));
@@ -665,6 +668,7 @@ impl PaneView {
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.cancel_edit();
         if let Some(r) = self.state.back() {
+            explorer_platform::recent_actions::record("nav:history");
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -673,6 +677,7 @@ impl PaneView {
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
+            explorer_platform::recent_actions::record("nav:history");
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -682,6 +687,7 @@ impl PaneView {
         let from = self.state.path().to_string();
         self.cancel_edit();
         if let Some(r) = self.state.up() {
+            explorer_platform::recent_actions::record("nav:navigate");
             // Going up selects the folder we came from.
             self.pending_select = vec![from];
             cx.emit(PaneEvent::Navigated(r.path.clone()));

@@ -66,6 +66,22 @@ pub fn media_type_for(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The attachment media types the report accepts, as `'static` names: a
+/// clipboard attachment's type from the platform maps onto one, or is
+/// refused.
+pub fn known_media_type(media_type: &str) -> Option<&'static str> {
+    [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "video/mp4",
+        "video/webm",
+        "video/quicktime",
+    ]
+    .into_iter()
+    .find(|known| *known == media_type)
+}
+
 /// A picked file before its bytes are read (`UserReportAttachmentFile`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickedFile {

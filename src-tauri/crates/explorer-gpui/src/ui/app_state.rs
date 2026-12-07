@@ -91,6 +91,10 @@ pub struct AppState {
     pub url_opener: crate::ui::report::UrlOpener,
     /// The recent-errors excerpt the dialog offers.
     pub recent_errors: crate::ui::report::ErrorsSource,
+    /// The recent-actions trail the dialog offers.
+    pub recent_actions: crate::ui::report::ActionsSource,
+    /// Report attachments on the OS clipboard.
+    pub report_clipboard: crate::ui::report::ReportClipboard,
     /// The crash the notice handed to Report Issue.
     pub attached_crash: Option<crate::ui::report::AttachedCrash>,
     /// An entry drag in flight, as other windows may receive it
@@ -309,6 +313,8 @@ impl AppState {
             report_sender: crate::ui::report::refusing_sender(),
             url_opener: crate::ui::report::refusing_opener(),
             recent_errors: crate::ui::report::no_errors(),
+            recent_actions: crate::ui::report::process_actions(),
+            report_clipboard: crate::ui::report::no_clipboard(),
             attached_crash: None,
             workspaces: Default::default(),
             platform_work: Default::default(),

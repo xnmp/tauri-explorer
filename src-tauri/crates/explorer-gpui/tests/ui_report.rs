@@ -60,6 +60,7 @@ struct Fixture {
 
 struct Options {
     errors: String,
+    clipboard: Option<explorer_gpui::ui::report::ReportClipboard>,
     crash_dir: Option<PathBuf>,
     draft_file: Option<PathBuf>,
     window: (f32, f32),
@@ -69,6 +70,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             errors: String::new(),
+            clipboard: None,
             crash_dir: None,
             draft_file: None,
             window: (1200., 900.),
@@ -127,6 +129,9 @@ fn fixture_with(cx: &mut TestAppContext, options: Options) -> Fixture {
             log.borrow_mut().push(url.to_string());
             Ok(())
         });
+        if let Some(clipboard) = options.clipboard.clone() {
+            state.report_clipboard = clipboard;
+        }
         let errors = options.errors.clone();
         state.recent_errors = Rc::new(move || {
             let errors = errors.clone();
@@ -680,6 +685,151 @@ fn recent_errors_are_opt_in_and_sent_as_previewed(cx: &mut TestAppContext) {
     open(cx, &fx);
     click(cx, &fx, "report-kind-feature");
     assert!(!texts(cx, &fx).contains(&"Include recent errors".to_string()));
+}
+
+/// `report-trails.spec.ts` (#1688): the shell records every command it runs
+/// and every navigation by kind into the process trail, never a path; the
+/// dialog offers it as "Recent actions", off on every open, sent only when
+/// ticked, and only for a bug.
+#[gpui_kit::test]
+fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::ViewList),
+    );
+    settle(cx, &fx);
+    let sub = explorer_gpui::domain::wire::to_wire(&fx.root.join("sub"));
+    fs::create_dir(fx.root.join("sub")).unwrap();
+    cx.dispatch_action(fx.handle, explorer_gpui::ui::workspace::NavigateTo(sub));
+    settle(cx, &fx);
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::GoBack),
+    );
+    settle(cx, &fx);
+    open(cx, &fx);
+    click(cx, &fx, "report-section-recent-actions-show");
+    let shown = texts(cx, &fx).join("\n");
+    for recorded in ["view.list", "nav:navigate", "nav:history"] {
+        assert!(shown.contains(recorded), "{recorded} in {shown}");
+    }
+    let root = explorer_gpui::domain::wire::to_wire(&fx.root);
+    assert!(!shown.contains(&root), "never a path");
+    fill(cx, &fx, Field::Title, "Ticked");
+    click(cx, &fx, "report-include-recent-actions");
+    keys(cx, &fx, "ctrl-enter");
+    let diagnostics = sent(&fx)[0].diagnostics.clone().unwrap();
+    assert!(
+        diagnostics.iter().any(|d| d.text.contains("view.list")),
+        "{diagnostics:?}"
+    );
+
+    open(cx, &fx);
+    fill(cx, &fx, Field::Title, "Unticked");
+    keys(cx, &fx, "ctrl-enter");
+    assert!(sent(&fx)[1].diagnostics.is_none(), "off on every open");
+    open(cx, &fx);
+    click(cx, &fx, "report-kind-feature");
+    assert!(!texts(cx, &fx).contains(&"Include my recent actions".to_string()));
+}
+
+fn clipboard_with(
+    has: bool,
+    read: Result<(&'static str, &'static str, Vec<u8>), &'static str>,
+) -> explorer_gpui::ui::report::ReportClipboard {
+    use base64::Engine as _;
+    let read = Rc::new(read);
+    explorer_gpui::ui::report::ReportClipboard {
+        has: Rc::new(move || Box::pin(async move { has })),
+        read: Rc::new(move || {
+            let read = read.clone();
+            Box::pin(async move {
+                match &*read {
+                    Ok((name, media_type, bytes)) => {
+                        Ok(explorer_platform::user_report::ReportAttachment {
+                            name: name.to_string(),
+                            media_type: media_type.to_string(),
+                            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+                        })
+                    }
+                    Err(message) => Err(SubmitReportError::new("clipboard_unavailable", *message)),
+                }
+            })
+        }),
+    }
+}
+
+/// `user-report-video.spec.ts` / `bug-report.spec.ts` clipboard paths
+/// (#2070): Attach from clipboard adds the copied video (or screenshot)
+/// through the platform's routing, hides itself while that attachment
+/// stays, and the report sends it.
+#[gpui_kit::test]
+fn a_copied_video_attaches_from_the_clipboard_and_is_sent(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            clipboard: Some(clipboard_with(true, Ok(("screen.mp4", "video/mp4", mp4())))),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    assert!(texts(cx, &fx).contains(&"Attach from clipboard".to_string()));
+    click(cx, &fx, "report-attach-clipboard");
+    let attached = cx.read(|cx| {
+        AppState::get(cx)
+            .report
+            .attachments()
+            .iter()
+            .map(|a| (a.name.clone(), a.media_type))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(attached, [("screen.mp4".to_string(), "video/mp4")]);
+    assert!(
+        !texts(cx, &fx).contains(&"Attach from clipboard".to_string()),
+        "offered once while it stays attached"
+    );
+    fill(cx, &fx, Field::Title, "With a recording");
+    keys(cx, &fx, "ctrl-enter");
+    let sent = sent(&fx);
+    let attachments = sent[0].attachments.clone().unwrap();
+    assert_eq!(attachments[0].name, "screen.mp4");
+    assert_eq!(attachments[0].media_type, "video/mp4");
+}
+
+/// With nothing usable on the clipboard the button is inert; a read the
+/// platform refuses shows its message under the buttons (next test).
+#[gpui_kit::test]
+fn the_clipboard_button_is_inert_when_empty_and_shows_a_refusal(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            clipboard: Some(clipboard_with(false, Err("No image data in clipboard"))),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    click(cx, &fx, "report-attach-clipboard");
+    assert!(cx.read(|cx| AppState::get(cx).report.attachments().is_empty()));
+    assert!(!texts(cx, &fx)
+        .iter()
+        .any(|t| t == "No image data in clipboard"));
+}
+
+#[gpui_kit::test]
+fn a_refused_clipboard_read_shows_its_message(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            clipboard: Some(clipboard_with(true, Err("Copy one video file at a time"))),
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    click(cx, &fx, "report-attach-clipboard");
+    assert!(texts(cx, &fx)
+        .iter()
+        .any(|t| t == "Copy one video file at a time"));
 }
 
 /// `crash-notice.spec.ts` Report… path (#1684): the banner hands the crash

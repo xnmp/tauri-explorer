@@ -67,6 +67,11 @@ pub struct Drafts {
     next_submission: u64,
     /// The text changed since it was last written.
     dirty: bool,
+    /// Clipboard reads in flight (`activeReads.clipboard`).
+    clipboard_reads: usize,
+    /// The bytes the last clipboard attach added (`clipboardAttachmentData`):
+    /// while they are attached, the dialog offers no second clipboard attach.
+    clipboard_data: Option<Vec<u8>>,
 }
 
 impl Drafts {
@@ -164,6 +169,44 @@ impl Drafts {
         None
     }
 
+    /// Starts reading the clipboard: refused while a report is being sent.
+    pub fn begin_clipboard_read(&mut self) -> Option<ReadToken> {
+        let token = self.begin_read()?;
+        self.clipboard_reads += 1;
+        Some(token)
+    }
+
+    /// A clipboard read finished (`attachClipboard`): admitted against the
+    /// attachments as they are now. Returns the error to show, if any; a
+    /// read a clear made stale changes nothing.
+    pub fn finish_clipboard_read(
+        &mut self,
+        token: ReadToken,
+        read: Result<(String, &'static str, Vec<u8>), String>,
+    ) -> Option<String> {
+        if token.generation != self.generation {
+            return None;
+        }
+        self.clipboard_reads = self.clipboard_reads.saturating_sub(1);
+        let bytes = read.as_ref().ok().map(|(_, _, b)| b.clone());
+        let error = self.finish_read(token, read.map(|one| vec![one]));
+        if error.is_none() {
+            self.clipboard_data = bytes;
+        }
+        error
+    }
+
+    pub fn reading_clipboard(&self) -> bool {
+        self.clipboard_reads > 0
+    }
+
+    /// The last clipboard attachment is still in the draft.
+    pub fn clipboard_attached(&self) -> bool {
+        self.clipboard_data
+            .as_ref()
+            .is_some_and(|data| self.attachments.iter().any(|a| &a.bytes == data))
+    }
+
     pub fn remove_attachment(&mut self, index: usize) {
         if index < self.attachments.len() {
             self.attachments.remove(index);
@@ -210,6 +253,8 @@ impl Drafts {
         self.attachments.clear();
         self.generation += 1;
         self.reads = 0;
+        self.clipboard_reads = 0;
+        self.clipboard_data = None;
         self.revision += 1;
         self.dirty = true;
     }
@@ -341,5 +386,36 @@ mod tests {
         d.update(|t| t.title = "x".repeat(500));
         assert_eq!(d.text().title.len(), 120);
         assert!(!d.update(|t| t.title = "x".repeat(500)), "unchanged");
+    }
+
+    /// `attachClipboard`: one read at a time is tracked as the clipboard's,
+    /// its attachment is remembered while it stays in the draft, a clear
+    /// drops a read in flight, and a failed read reports its message.
+    #[test]
+    fn a_clipboard_read_is_admitted_remembered_and_dropped_by_a_clear() {
+        let mut d = Drafts::default();
+        let t = d.begin_clipboard_read().unwrap();
+        assert!(d.reading_clipboard() && d.reading());
+        assert_eq!(
+            d.finish_clipboard_read(t, Ok(png("Clipboard screenshot.png"))),
+            None
+        );
+        assert!(!d.reading_clipboard() && !d.reading());
+        assert!(d.clipboard_attached());
+        d.remove_attachment(0);
+        assert!(!d.clipboard_attached(), "removed: offered again");
+
+        let t = d.begin_clipboard_read().unwrap();
+        d.clear();
+        assert_eq!(d.finish_clipboard_read(t, Ok(png("late.png"))), None);
+        assert!(d.attachments().is_empty() && !d.reading_clipboard());
+
+        let t = d.begin_clipboard_read().unwrap();
+        assert_eq!(
+            d.finish_clipboard_read(t, Err("No image data in clipboard".into()))
+                .as_deref(),
+            Some("No image data in clipboard")
+        );
+        assert!(!d.reading_clipboard());
     }
 }

@@ -43,6 +43,58 @@ pub type UrlOpener = Rc<dyn Fn(&str, &mut App) -> Result<(), String>>;
 /// The redacted recent-errors excerpt (`recent_errors::recent_errors`).
 pub type ErrorsSource = Rc<dyn Fn() -> LocalBoxFuture<'static, String>>;
 
+/// The recent-actions trail (`recent_actions::render`).
+pub type ActionsSource = Rc<dyn Fn() -> String>;
+
+/// The process trail the shell records into (`ui::trail`); in tests too,
+/// since recording is in-process and identifier-only.
+pub fn process_actions() -> ActionsSource {
+    Rc::new(explorer_platform::recent_actions::render)
+}
+
+/// Report attachments on the OS clipboard (`clipboard::report`): whether
+/// there is one (a screenshot, or one copied video file), and reading it.
+#[derive(Clone)]
+pub struct ReportClipboard {
+    pub has: Rc<dyn Fn() -> LocalBoxFuture<'static, bool>>,
+    pub read: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<ReportAttachment, SubmitReportError>>>,
+}
+
+/// Outside the app: nothing on the clipboard.
+pub fn no_clipboard() -> ReportClipboard {
+    ReportClipboard {
+        has: Rc::new(|| Box::pin(async { false })),
+        read: Rc::new(|| {
+            Box::pin(async {
+                Err(SubmitReportError::new(
+                    "clipboard_unavailable",
+                    "No image data in clipboard",
+                ))
+            })
+        }),
+    }
+}
+
+/// The app's wiring: the platform's clipboard routing (#2070), as the
+/// app's `clipboard_has_report_attachment` / `_read_` commands forward.
+pub fn app_clipboard() -> ReportClipboard {
+    use explorer_platform::clipboard::report;
+    ReportClipboard {
+        has: Rc::new(|| {
+            Box::pin(async {
+                crate::model::platform::spawn(report::clipboard_has_report_attachment())
+                    .await
+                    .unwrap_or(false)
+            })
+        }),
+        read: Rc::new(|| {
+            Box::pin(crate::model::platform::spawn(
+                report::clipboard_read_report_attachment(),
+            ))
+        }),
+    }
+}
+
 /// The defaults outside the app: nothing is ever sent or opened.
 pub fn refusing_sender() -> ReportSender {
     Rc::new(|_, _| {
@@ -123,8 +175,12 @@ pub struct ReportView {
     /// "Show what will be sent" expanded, per section.
     shown: Vec<DiagnosticKind>,
     recent_errors: String,
+    recent_actions: String,
+    /// The clipboard holds a report attachment (probed on open).
+    clipboard_available: bool,
     scroll: ScrollHandle,
     _errors: Task<()>,
+    _probe: Task<()>,
 }
 
 impl EventEmitter<DialogEvent> for ReportView {}
@@ -173,6 +229,16 @@ impl ReportView {
             })
             .ok();
         });
+        let has = AppState::get(cx).report_clipboard.has.clone();
+        let probe = cx.spawn(async move |this, cx| {
+            let available = has().await;
+            this.update(cx, |this, cx| {
+                this.clipboard_available = available;
+                cx.notify();
+            })
+            .ok();
+        });
+        let recent_actions = (AppState::get(cx).recent_actions)();
         Self {
             focus: cx.focus_handle(),
             title,
@@ -184,8 +250,11 @@ impl ReportView {
             ticked: Vec::new(),
             shown: Vec::new(),
             recent_errors: String::new(),
+            recent_actions,
+            clipboard_available: false,
             scroll: ScrollHandle::new(),
             _errors: errors,
+            _probe: probe,
         }
     }
 
@@ -265,7 +334,10 @@ impl ReportView {
             budget
         };
         let candidates = if text.kind == Kind::Bug {
-            vec![(DiagnosticKind::RecentErrors, self.recent_errors.clone())]
+            vec![
+                (DiagnosticKind::RecentErrors, self.recent_errors.clone()),
+                (DiagnosticKind::RecentActions, self.recent_actions.clone()),
+            ]
         } else {
             Vec::new()
         };
@@ -388,6 +460,37 @@ impl ReportView {
         .detach();
     }
 
+    /// Attach from clipboard (`attachClipboardAttachment`): one screenshot
+    /// or one copied video, read off the UI thread and admitted against the
+    /// attachments as they are by then.
+    pub fn attach_clipboard(&mut self, cx: &mut Context<Self>) {
+        if AppState::get(cx).report.reading_clipboard() {
+            return;
+        }
+        let Some(token) = cx.global_mut::<AppState>().report.begin_clipboard_read() else {
+            return;
+        };
+        self.error = None;
+        let read = (AppState::get(cx).report_clipboard.read)();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let read = read.await.map_err(|e| e.message).and_then(from_platform);
+            // The read belongs to the draft: it settles even if the dialog
+            // closed meanwhile.
+            let error = cx.update(|cx| {
+                cx.global_mut::<AppState>()
+                    .report
+                    .finish_clipboard_read(token, read)
+            });
+            this.update(cx, |this, cx| {
+                this.error = error;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
         AppState::update_report(cx, |d| d.remove_attachment(index));
         self.error = None;
@@ -470,6 +573,18 @@ fn write_draft(file: std::path::PathBuf, json: String, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// The platform's attachment (base64) as the draft holds it.
+fn from_platform(a: ReportAttachment) -> Result<(String, &'static str, Vec<u8>), String> {
+    use base64::Engine as _;
+    const UNREADABLE: &str =
+        "Could not read the clipboard attachment. Try saving it and selecting the file.";
+    let media_type = rules::known_media_type(&a.media_type).ok_or(UNREADABLE)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(a.data.as_bytes())
+        .map_err(|_| UNREADABLE.to_string())?;
+    Ok((a.name, media_type, bytes))
 }
 
 fn to_platform(a: &Attachment) -> ReportAttachment {
@@ -725,6 +840,8 @@ impl Render for ReportView {
             .collect();
         let submitting = state.report.submitting();
         let reading = state.report.reading();
+        let reading_clipboard = state.report.reading_clipboard();
+        let clipboard_attached = state.report.clipboard_attached();
         let crash = state.attached_crash.clone();
         let can_submit = self.can_submit(cx);
         let diagnostics = self.diagnostics(cx);
@@ -817,11 +934,45 @@ impl Render for ReportView {
                     .justify_between()
                     .child(label("Images and videos (optional)", &tk))
                     .child(
-                        text_button("report-add-files", "Add images and videos", &tk)
-                            .test_support()
-                            .when(!submitting, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
-                            }),
+                        div()
+                            .flex()
+                            .gap(tk.px(8.))
+                            .when(!clipboard_attached, |d| {
+                                let enabled =
+                                    !submitting && !reading_clipboard && self.clipboard_available;
+                                let text = if reading_clipboard {
+                                    "Reading clipboard\u{2026}"
+                                } else {
+                                    "Attach from clipboard"
+                                };
+                                d.child(
+                                    text_button("report-attach-clipboard", text, &tk)
+                                        .test_support()
+                                        .when(!enabled, |b| b.opacity(0.5))
+                                        .when(!self.clipboard_available, |b| {
+                                            b.tooltip(|w, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                    "No image or copied file in clipboard",
+                                                )
+                                                .build(w, cx)
+                                            })
+                                        })
+                                        .when(enabled, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| {
+                                                this.attach_clipboard(cx)
+                                            }))
+                                        }),
+                                )
+                            })
+                            .child(
+                                text_button("report-add-files", "Add images and videos", &tk)
+                                    .test_support()
+                                    .when(!submitting, |b| {
+                                        b.on_click(
+                                            cx.listener(|this, _, _, cx| this.pick_files(cx)),
+                                        )
+                                    }),
+                            ),
                     ),
             )
             .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));

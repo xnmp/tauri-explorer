@@ -31,7 +31,7 @@ use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 
 mod diff;
-mod fit;
+pub(crate) mod fit;
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {

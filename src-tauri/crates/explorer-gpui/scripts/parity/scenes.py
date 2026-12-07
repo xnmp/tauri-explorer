@@ -119,6 +119,15 @@ scene("context-menu", "File context menu",
       steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
       notes="Right-click on notes.md (selected by type-ahead) in Details.")
 
+# The image editor (batch IE): Crop Image… on the selected landscape.jpg,
+# full width and in a narrow window (the footer wraps under 700px).
+CROP = select("landscape") + palette("Crop Image") + [("wait", 2.0)]
+scene("crop-editor", "Image editor (Crop Image\u2026)", steps=CROP, final_wait=2.0,
+      notes="Header, the fitted image with its shade, outline, edge bars and corner marks, "
+            "the hint and zoom buttons, the pixel fields, Selected size, the footer.")
+scene("crop-editor-narrow", "Image editor, narrow window", size=NARROW, steps=CROP, final_wait=2.0,
+      notes="The stage at its short-window height; the copy name on its own line.")
+
 scene("palette", "Command palette", steps=[("key", "ctrl+shift+p"), ("wait", 1.0)])
 scene("quick-open", "Quick Open", steps=[("key", "ctrl+p"), ("wait", 0.8), ("type", "notes"), ("wait", 2.0)])
 scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 1.5)])

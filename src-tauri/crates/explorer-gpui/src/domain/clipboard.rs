@@ -210,6 +210,43 @@ impl Mirror {
     }
 }
 
+/// Clipboard-image pastes still running (`clipboard-image-progress.svelte.ts`,
+/// #722): each captured its folder and stays shown until its inspection,
+/// read and write settle, whatever else happens meanwhile (other toasts,
+/// overlapping pastes, navigation). Keyed by window, since each window
+/// draws its own.
+#[derive(Debug, Default)]
+pub struct ImagePastes {
+    next: u64,
+    pending: Vec<(u64, u64, String)>,
+}
+
+impl ImagePastes {
+    /// A paste into `directory` (wire) began in window `client`.
+    pub fn begin(&mut self, client: u64, directory: String) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.pending.push((id, client, directory));
+        id
+    }
+
+    /// Paste `id` settled; a second end changes nothing.
+    pub fn end(&mut self, id: u64) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|(i, _, _)| *i != id);
+        before != self.pending.len()
+    }
+
+    /// The folders `client`'s pastes are writing into, oldest first.
+    pub fn pending(&self, client: u64) -> Vec<(u64, String)> {
+        self.pending
+            .iter()
+            .filter(|(_, c, _)| *c == client)
+            .map(|(i, _, d)| (*i, d.clone()))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +400,21 @@ mod tests {
             assert_eq!(Op::parse(op.as_str()), Some(op));
         }
         assert_eq!(Op::parse("move"), None);
+    }
+
+    #[test]
+    fn image_pastes_stay_until_each_settles_in_their_own_window() {
+        let mut p = ImagePastes::default();
+        let a = p.begin(1, "/music".into());
+        let b = p.begin(1, "/pictures".into());
+        let c = p.begin(2, "/other".into());
+        assert_eq!(
+            p.pending(1),
+            vec![(a, "/music".to_string()), (b, "/pictures".to_string())]
+        );
+        assert!(p.end(a));
+        assert!(!p.end(a), "settles once");
+        assert_eq!(p.pending(1), vec![(b, "/pictures".to_string())]);
+        assert_eq!(p.pending(2), vec![(c, "/other".to_string())]);
     }
 }

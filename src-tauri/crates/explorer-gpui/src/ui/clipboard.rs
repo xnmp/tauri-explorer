@@ -3,10 +3,15 @@
 //! step with the platform worker, as `state/clipboard.svelte.ts` does. Every
 //! window shares the one state, so a change repaints them all.
 
-use gpui_kit::{App, AsyncApp, Task};
+use std::rc::Rc;
+
+use gpui_kit::{App, AsyncApp, AsyncWindowContext, Task, WeakEntity};
 
 use crate::domain::clipboard::{Content, Op, Snapshot};
+use crate::domain::wire;
+use crate::model::clipboard::OsClipboard;
 use crate::ui::app_state::AppState;
+use crate::ui::pane::{PaneEvent, PaneView, ToastKind};
 
 /// Applies an observation and repaints every window when it changed.
 pub fn apply(snapshot: &Snapshot, cx: &mut App) {
@@ -70,4 +75,106 @@ pub fn rekey(old: String, new: String, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// How a clipboard-image paste ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImagePaste {
+    /// The probe found no image: Paste goes on to "Nothing in clipboard".
+    Absent,
+    Saved,
+    Failed,
+}
+
+/// `pasteImageAt`: saves the clipboard image into `dest` (wire), with its
+/// progress shown in window `client` from before the inspection until the
+/// write settles (#722). `probe` (Paste, not Paste Image) first asks
+/// whether there is an image at all. The captured folder is refreshed
+/// wherever it is shown; the pane is never navigated.
+pub async fn paste_image(
+    os: Rc<dyn OsClipboard>,
+    dest: String,
+    probe: bool,
+    client: u64,
+    pane: WeakEntity<PaneView>,
+    cx: &mut AsyncWindowContext,
+) -> ImagePaste {
+    let Ok(id) = cx.update(|_, cx| {
+        let id = cx
+            .global_mut::<AppState>()
+            .image_pastes
+            .begin(client, dest.clone());
+        cx.refresh_windows();
+        id
+    }) else {
+        return ImagePaste::Failed;
+    };
+    let name = wire::display(crate::domain::paths::basename(&dest));
+    let name = if name.is_empty() { dest.clone() } else { name };
+    let outcome = async {
+        if probe {
+            match os.has_image().await {
+                Err(e) => {
+                    return (
+                        ImagePaste::Failed,
+                        Some((
+                            ToastKind::Error,
+                            format!("Could not read clipboard image: {e}"),
+                        )),
+                    )
+                }
+                Ok(false) => return (ImagePaste::Absent, None),
+                Ok(true) => {}
+            }
+        }
+        match os.paste_image(dest.clone()).await {
+            Ok(_) => (
+                ImagePaste::Saved,
+                Some((
+                    ToastKind::Success,
+                    format!("Clipboard image saved to {name}"),
+                )),
+            ),
+            Err(e) => (
+                ImagePaste::Failed,
+                Some((
+                    ToastKind::Error,
+                    format!("Could not paste clipboard image into {name}: {e}"),
+                )),
+            ),
+        }
+    }
+    .await;
+    let (result, toast) = outcome;
+    // The window may have closed meanwhile: its progress still ends, and a
+    // saved image still reaches the other windows showing the folder.
+    let app: &AsyncApp = cx;
+    app.update(|cx| {
+        if cx.global_mut::<AppState>().image_pastes.end(id) {
+            cx.refresh_windows();
+        }
+        if result == ImagePaste::Saved {
+            AppState::dirs_changed(cx, [dest.clone()]);
+        }
+    });
+    cx.update(|_, cx| {
+        if result == ImagePaste::Saved {
+            pane.update(cx, |p, cx| {
+                if p.state.path() == dest {
+                    p.refresh(cx);
+                }
+            })
+            .ok();
+        }
+        if let Some((kind, message)) = toast {
+            let shown = pane
+                .update(cx, |_, cx| cx.emit(PaneEvent::Toast(kind, message.clone())))
+                .is_ok();
+            if !shown {
+                crate::ui::mutations::toast(client, kind, message, cx);
+            }
+        }
+    })
+    .ok();
+    result
 }

@@ -10,6 +10,7 @@ pub mod crash;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
+pub mod image_crop;
 pub mod image_jobs;
 pub mod jobs;
 pub mod launch;

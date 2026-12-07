@@ -14,6 +14,7 @@ pub mod drives;
 pub mod file_actions;
 pub mod git_graph;
 pub mod icons;
+pub mod image_editor;
 pub mod image_jobs;
 pub mod jobs;
 pub mod jobs_panel;
@@ -80,6 +81,7 @@ pub fn init(store: AppState, cx: &mut App) {
     theme::apply(tokens, &def.id, zoom, cx);
     actions::bind(cx);
     open_with::bind(cx);
+    image_editor::bind(cx);
     watch_settings(cx);
     drain_runtime_changes(cx);
     recovery::start(cx);

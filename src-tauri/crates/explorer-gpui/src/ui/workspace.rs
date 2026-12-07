@@ -92,6 +92,7 @@ pub enum Overlay {
     Plugins(Entity<crate::ui::plugins_dialog::PluginsView>),
     Jobs(Entity<crate::ui::jobs_panel::JobsView>),
     ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
+    ImageEditor(Entity<crate::ui::image_editor::ImageEditorView>),
 }
 
 impl Overlay {
@@ -109,6 +110,7 @@ impl Overlay {
             Overlay::Plugins(v) => v.clone().into(),
             Overlay::Jobs(v) => v.clone().into(),
             Overlay::ImageJob(v) => v.clone().into(),
+            Overlay::ImageEditor(v) => v.clone().into(),
         }
     }
 }
@@ -917,6 +919,7 @@ impl WorkspaceView {
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
             OpenPlugins => self.open_overlay(OverlayKind::Plugins, window, cx),
             OpenJobsPanel => self.open_overlay(OverlayKind::Jobs, window, cx),
+            CropImage => self.open_image_editor(window, cx),
             InstallPlugin => {
                 self.open_overlay(OverlayKind::Plugins, window, cx);
                 if let Some((Overlay::Plugins(v), _)) = &self.overlay {
@@ -1012,6 +1015,7 @@ impl WorkspaceView {
             several_tabs: self.model.tabs().len() > 1,
             can_restore_tab: !self.closed.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
+            crop_target: self.crop_target(cx).is_some(),
         }
     }
 
@@ -1109,6 +1113,12 @@ impl WorkspaceView {
             }
             Overlay::ImageJob(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::ImageEditor(v) => {
+                cx.subscribe_in(v, window, move |this, v, ev: &DialogEvent, w, cx| {
+                    v.update(cx, |v, _| v.release(w));
                     on_event(this, ev, w, cx)
                 })
             }
@@ -2200,7 +2210,7 @@ impl Render for WorkspaceView {
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
-        let toasts = self.render_toasts(&tk, cx);
+        let toasts = self.render_toasts(&tk, window, cx);
         let jobs = crate::ui::jobs::render(
             &tk,
             self.jobs.model.rows(AppState::clock_ms(cx)),
@@ -2356,6 +2366,31 @@ impl WorkspaceView {
         let view =
             cx.new(|cx| crate::ui::image_jobs::ImageJobView::new(kind, source, me, window, cx));
         self.set_overlay(Overlay::ImageJob(view), window, cx);
+    }
+
+    /// "Crop Image…" for the active pane's one croppable image.
+    pub fn open_image_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.crop_target(cx) else {
+            return;
+        };
+        let view = cx.new(|cx| crate::ui::image_editor::ImageEditorView::new(source, window, cx));
+        self.set_overlay(Overlay::ImageEditor(view), window, cx);
+    }
+
+    /// `selectedCropImage`: exactly one selected file the crop encoder
+    /// keeps, in a real folder.
+    fn crop_target(&self, cx: &App) -> Option<String> {
+        let pane = self.active_pane().read(cx);
+        if pane.in_bin() || pane.graph().is_some() {
+            return None;
+        }
+        let selected = pane.state.selected_entries();
+        let [(path, false)] = selected.as_slice() else {
+            return None;
+        };
+        (!path.contains("://")
+            && crate::domain::image_crop::croppable(&wire::display(paths::basename(path))))
+        .then(|| path.clone())
     }
 
     /// The window's job rows, as both job surfaces draw them.

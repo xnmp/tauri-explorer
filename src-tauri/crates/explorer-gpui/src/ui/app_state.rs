@@ -27,6 +27,8 @@ pub struct AppState {
     pub home: String,
     /// The file clipboard as last observed (`ui::clipboard` keeps it).
     pub clipboard: crate::domain::clipboard::Mirror,
+    /// Clipboard-image pastes still running, per window (#722).
+    pub image_pastes: crate::domain::clipboard::ImagePastes,
     /// The OS file clipboard. [`AppState::new`] gives an in-process one,
     /// so tests never touch the user's clipboard; the app installs the
     /// platform's (`ui::run`).
@@ -169,6 +171,8 @@ pub struct AppState {
     /// The built-in image jobs (`model::image_jobs`): the platform's job
     /// entry points in the app, a port that refuses otherwise.
     pub image_jobs: Arc<dyn crate::model::image_jobs::ImageJobs>,
+    /// The image editor's capture and save (`model::image_crop`).
+    pub image_crop: Arc<dyn crate::model::image_crop::ImageCrop>,
     /// Their API keys: the shared plugin storage in the app, memory
     /// otherwise, so no test reads a real key.
     pub plugin_keys: Arc<dyn crate::model::image_jobs::PluginKeys>,
@@ -323,6 +327,7 @@ impl AppState {
             store_path,
             home,
             clipboard: Default::default(),
+            image_pastes: Default::default(),
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
             watcher: Rc::new(NotifyWatcher),
             config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
@@ -380,6 +385,7 @@ impl AppState {
             plugin_events: None,
             ai_owners: Default::default(),
             image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            image_crop: Arc::new(crate::model::image_crop::Native),
             plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
             package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),
             clock_base: Default::default(),

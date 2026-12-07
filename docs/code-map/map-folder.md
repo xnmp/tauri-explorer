@@ -1544,6 +1544,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/history.rs` — back/forward navigation history.
 - `src/domain/image_zoom.rs` — fullscreen image zoom and pan (#219/#236, `image-viewer-zoom.ts`): clamped zoom, cursor-anchored `zoom_around`, wheel and key steps, arrows pan while zoomed, drag slop, the zoom readout, and `placement`: the picture's box in its area (fitted without upscaling, centred, zoomed and panned).
 - `src/domain/image_resolution.rs` — Details Resolution (#994): `supported` (png/jpeg/gif/webp/bmp), `format` ("W × H px" or the dash), the content-version `Key` and its lazy cache.
+- `src/domain/image_crop.rs` — the crop editor's rules (#681, #982): `CropRect` edges, drag/key/typed edits (`set_edge`, `translate`, `set_corner`, `key_edge`, `key_selection`, `commit_text`), pointer-to-pixel mapping, fit scale and zoom steps, `croppable`, the copy name, and the editor `Session` (loading, editing, saving).
 - `src/domain/lazy_cache.rs` — `LazyCache`: lazily read row metadata (one read per key in flight, waiters told on finish, bounded oldest-first), shared by Resolution and empty-folder ghosting.
 - `src/domain/keybindings.rs` — user shortcut overrides (WebView `explorer-keybindings` spelling): parse/format, effective bindings, conflicts and displacement, reset, editor groups, cheatsheet groups, single-key/chord `Recording`.
 - `src/domain/list_flow.rs` — List column flow (#1240/#1360/#1365): slot packing with `SPRING_CARD_FIT`, cards, spill/full stages and `ListPeekMemory`, "+N more" and card scroll/wheel/reveal/grip rules, `resolve_move` keyboard, classic row-major column count.
@@ -1583,6 +1584,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/mod.rs` — stateful GPUI-free models.
 - `src/model/background_jobs.rs` — one window's background jobs: built-in image jobs (early outcomes buffered, applied once, Retry), durable package jobs and their controls, and the rows both job surfaces draw.
 - `src/model/image_jobs.rs` — seams for image jobs (`ImageJobs`: the platform's `start_nano_banana_job`/`start_upscale_job` over a per-window `PluginJobEvents` channel), their keys (`PluginKeys`: shared `plugin.<id>.json`) and the package job bridge (`PackageJobs`); refusing/in-memory doubles.
+- `src/model/image_crop.rs` — the image editor's backend (`ImageCrop`, `Native`): capture through `files::image_crop::read_source` with an upright preview (EXIF normalized), and the save plan (verify, encode with `image_crop::encode_with_viewport`, stage, publish or `replace_verified`) under a forward history reservation. Retire-when: the plan moves into `explorer-platform` (backlog prerequisite 17).
 - `src/model/clipboard.rs` — `OsClipboard` seam over explorer-platform's clipboard worker (`Platform`: publish/snapshot/claim/release/compare-and-clear/rekey/image paste on the platform runtime, snapshots read through serde) and `Memory`, the in-process double with the same Cut lease rules for tests.
 - `src/model/content_search.rs` — Search in Files over explorer-platform `content_search` (ripgrep): per-search channel and cancel-on-drop stream of result batches.
 - `src/model/crash.rs` — local crash capture for this shell: its own crash folder, the panic hook publishing reports through `explorer_platform::crash_report`, and `take` for the notice banner.
@@ -1669,6 +1671,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/plugins_dialog.rs` — the Plugins dialog (`PluginsDialog.svelte`): built-in switches, AI Rename settings, installed packages (install via picker, enable, disable, remove), row failures.
 - `src/ui/background_jobs.rs` — a window's jobs: start/Retry built-in image jobs over its own outcome channel (closed with the window), package job controls and snapshots, `plugin-jobs:changed` fan-out.
 - `src/ui/image_jobs.rs` — Nano Banana / Upscale request dialogs and their built-in plugin registrations (AI submenu, palette).
+- `src/ui/image_editor.rs` — the image editor (Crop Image…, `ImageCropEditor.svelte`): loading stage, fitted/zoomed canvas with shade, grid and handles, pointer and keyboard edits, pixel fields, Save copy / Replace original… with confirmation, its own Tab order (`FocusNext`/`FocusPrev`).
 - `src/ui/jobs_panel.rs` — job rows of the progress panel and the Background Jobs dialog (Ctrl+J, `JobsPanel.svelte`): Cancel, Retry, Dismiss, Clear Completed, Reload.
 - `src/ui/plugin_keys.rs` — Settings → AI: the Nano Banana and Upscale API keys, masked and write-only, into the shared plugin storage.
 - `src/ui/ai/mod.rs` — AI built-ins' contributions (AI submenu items, palette commands).
@@ -1701,6 +1704,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_plugins_dialog.rs` — Plugins dialog suite over in-memory packages: list/filter, enable/disable/remove, install via picker, row failures (#1597), layout invariants.
 - `tests/platform_image_jobs.rs` — the real platform job runner with a stub CLI on `PATH`: a timed-out Nano Banana job is reaped and publishes nothing (unix; `e2e-hooks` dev feature).
 - `tests/ui_image_jobs.rs` — image jobs and job surfaces over fakes: AI submenu items, dialogs, keys, progress/estimate, early outcomes, Retry, window close, package job Cancel/Dismiss, layout invariants.
+- `tests/ui_image_crop.rs` — headless image editor suite on real PNGs: palette availability, edge/corner/move drags and keys, typed fields, zoom and pan mapping, Save copy pixels, Replace with confirmation plus preview/thumbnail refresh, held capture/save, layout invariants.
+- `tests/platform_image_crop.rs` — `model::image_crop::Native` against the native spec's fixtures: every format's saved pixels, EXIF-oriented PNG/JPEG/AVIF, replace, changed-source and bad-name refusals.
 - `tests/ui_language_models.rs` — Language models settings suite: profile edits and saves, conflict, check/test, write-only keys, test cancelled on close.
 - `tests/platform_ai_plugins.rs` — the shell's platform ports against the real shared services in a private XDG profile (loopback OpenAI-compatible fake, installed-package index).
 - `tests/common/paint.rs` — the last frame's painted quads and a quad-shader model: which colour is on top at a point (title row and chrome suites).

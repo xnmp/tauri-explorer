@@ -14,6 +14,7 @@ pub enum CommandId {
     FocusAddressBar,
     OpenRecycleBin,
     // File
+    CropImage,
     NewFolder,
     NewFile,
     Rename,
@@ -26,6 +27,7 @@ pub enum CommandId {
     Copy,
     Cut,
     Paste,
+    PasteImage,
     Undo,
     Redo,
     RedoAlt,
@@ -227,6 +229,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["reload", "update"]
     ),
     cmd!(
+        CropImage,
+        "file.cropImage",
+        "Crop Image\u{2026}",
+        File,
+        None,
+        []
+    ),
+    cmd!(
         NewFolder,
         "file.newFolder",
         "New Folder",
@@ -300,6 +310,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(Cut, "edit.cut", "Cut", Edit, Some("ctrl-x"), []),
     cmd!(Paste, "edit.paste", "Paste", Edit, Some("ctrl-v"), []),
+    cmd!(
+        PasteImage,
+        "edit.pasteImage",
+        "Paste Image from Clipboard",
+        Edit,
+        Some("ctrl-shift-v"),
+        []
+    ),
     cmd!(Undo, "edit.undo", "Undo", Edit, Some("ctrl-z"), []),
     cmd!(Redo, "edit.redo", "Redo", Edit, Some("ctrl-y"), []),
     cmd!(
@@ -1009,6 +1027,9 @@ pub struct Availability {
     /// The active tab is split (switch, focus, close and cross-pane
     /// commands need a second pane).
     pub split: bool,
+    /// The active pane's selection is one image the crop encoder keeps
+    /// (`selectedCropImage`).
+    pub crop_target: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1073,6 +1094,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.peek_target
     } else if id == CommandId::CollapseAllPeeks {
         ctx.peek_enabled
+    } else if id == CommandId::CropImage {
+        ctx.crop_target
     } else {
         true
     }

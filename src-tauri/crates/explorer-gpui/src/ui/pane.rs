@@ -810,6 +810,7 @@ impl PaneView {
             NewFile => self.begin_create(false, window, cx),
             Copy | Cut => self.copy_to_clipboard(id == Cut, cx),
             Paste => self.paste(window, cx),
+            PasteImage => self.paste_image(window, cx),
             Delete => self.request_delete(false, window, cx),
             PermanentDelete => self.request_delete(true, window, cx),
             CopyToOtherPane | MoveToOtherPane => {
@@ -960,6 +961,7 @@ impl PaneView {
         let os = AppState::get(cx).os_clipboard.clone();
         let read = os.snapshot();
         let pane = cx.entity().downgrade();
+        let client = self.client;
         let toast = {
             let pane = pane.clone();
             move |cx: &mut App, kind: ToastKind, message: String| {
@@ -1066,37 +1068,16 @@ impl PaneView {
                     }
                     PasteSource::None => {
                         // Fall back to a copied image, saved into the folder.
-                        let has_image = match os.has_image().await {
-                            Ok(has) => has,
-                            Err(e) => {
-                                let message = format!("Could not read clipboard image: {e}");
-                                cx.update(|_, cx| toast(cx, ToastKind::Error, message)).ok();
-                                return;
-                            }
-                        };
-                        if has_image {
-                            let name = wire::display(paths::basename(&dest));
-                            let message = match os.paste_image(dest.clone()).await {
-                                Ok(_) => (
-                                    ToastKind::Success,
-                                    format!("Clipboard image saved to {name}"),
-                                ),
-                                Err(e) => (
-                                    ToastKind::Error,
-                                    format!("Could not paste clipboard image into {name}: {e}"),
-                                ),
-                            };
-                            cx.update(|_, cx| {
-                                AppState::dirs_changed(cx, [dest.clone()]);
-                                pane.update(cx, |p, cx| {
-                                    if p.state.path() == dest {
-                                        p.refresh(cx);
-                                    }
-                                })
-                                .ok();
-                                toast(cx, message.0, message.1);
-                            })
-                            .ok();
+                        let image = crate::ui::clipboard::paste_image(
+                            os.clone(),
+                            dest.clone(),
+                            true,
+                            client,
+                            pane.clone(),
+                            cx,
+                        )
+                        .await;
+                        if image != crate::ui::clipboard::ImagePaste::Absent {
                             return;
                         }
                         // Only now is a failed read worth reporting (#401).
@@ -1107,6 +1088,23 @@ impl PaneView {
                         cx.update(|_, cx| toast(cx, ToastKind::Error, message)).ok();
                     }
                 }
+            })
+            .detach();
+    }
+
+    /// Paste Image (Ctrl+Shift+V, `pasteImage`): the clipboard image only,
+    /// without probing for files first.
+    fn paste_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dest = self.state.path().to_string();
+        if dest.contains("://") {
+            return;
+        }
+        let os = AppState::get(cx).os_clipboard.clone();
+        let pane = cx.entity().downgrade();
+        let client = self.client;
+        window
+            .spawn(cx, async move |cx| {
+                crate::ui::clipboard::paste_image(os, dest, false, client, pane, cx).await;
             })
             .detach();
     }

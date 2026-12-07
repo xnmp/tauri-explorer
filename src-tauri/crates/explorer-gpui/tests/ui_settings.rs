@@ -208,6 +208,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::Plugins(_) => "plugins",
             Overlay::Jobs(_) => "jobs",
             Overlay::ImageJob(_) => "image-job",
+            Overlay::ImageEditor(_) => "image-editor",
         })
     })
 }

@@ -150,6 +150,9 @@ struct MemoryState {
     refuse_cut: Option<String>,
     claim_error: Option<String>,
     image: Option<Vec<u8>>,
+    image_probe_error: Option<String>,
+    image_paste_error: Option<String>,
+    image_gate: Option<futures::channel::oneshot::Receiver<()>>,
 }
 
 impl MemoryState {
@@ -205,6 +208,24 @@ impl Memory {
     /// Another program copied a PNG image.
     pub fn set_image(&self, png: Option<Vec<u8>>) {
         self.with(|s| s.image = png);
+    }
+
+    /// Asking whether the clipboard holds an image fails.
+    pub fn fail_image_probe(&self, error: Option<&str>) {
+        self.with(|s| s.image_probe_error = error.map(str::to_string));
+    }
+
+    /// Saving the clipboard image fails.
+    pub fn fail_image_paste(&self, error: Option<&str>) {
+        self.with(|s| s.image_paste_error = error.map(str::to_string));
+    }
+
+    /// The next image probe or paste waits until the returned sender fires
+    /// (or is dropped), as a slow clipboard read would.
+    pub fn hold_image_paste(&self) -> futures::channel::oneshot::Sender<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.with(|s| s.image_gate = Some(rx));
+        tx
     }
 }
 
@@ -284,18 +305,38 @@ impl OsClipboard for Memory {
     }
 
     fn has_image(&self) -> ClipFuture<bool> {
-        ready(Ok(self.with(|s| s.image.is_some())))
+        let gate = self.with(|s| s.image_gate.take());
+        let state = self.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.await.ok();
+            }
+            state.with(|s| match &s.image_probe_error {
+                Some(e) => Err(e.clone()),
+                None => Ok(s.image.is_some()),
+            })
+        })
     }
 
     fn paste_image(&self, dir: String) -> ClipFuture<String> {
-        let image = self.with(|s| s.image.clone());
-        ready(match image {
-            None => Err("No image data in clipboard".into()),
-            Some(bytes) => {
-                let path = crate::domain::wire::native(&dir).join("img-clipboard.png");
-                std::fs::write(&path, bytes)
-                    .map(|()| crate::domain::wire::to_wire(&path))
-                    .map_err(|e| format!("Failed to write image: {e}"))
+        let gate = self.with(|s| s.image_gate.take());
+        let state = self.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.await.ok();
+            }
+            let (image, error) = state.with(|s| (s.image.clone(), s.image_paste_error.clone()));
+            if let Some(e) = error {
+                return Err(e);
+            }
+            match image {
+                None => Err("No image data in clipboard".into()),
+                Some(bytes) => {
+                    let path = crate::domain::wire::native(&dir).join("img-clipboard.png");
+                    std::fs::write(&path, bytes)
+                        .map(|()| crate::domain::wire::to_wire(&path))
+                        .map_err(|e| format!("Failed to write image: {e}"))
+                }
             }
         })
     }

@@ -115,9 +115,15 @@ impl WorkspaceView {
         .detach();
     }
 
-    pub(super) fn render_toasts(&self, tk: &Tokens, cx: &App) -> Option<AnyElement> {
+    pub(super) fn render_toasts(
+        &self,
+        tk: &Tokens,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let items = self.toasts.items();
-        if items.is_empty() {
+        let pastes = cx.global::<AppState>().image_pastes.pending(self.ai.client);
+        if items.is_empty() && pastes.is_empty() {
             return None;
         }
         let animate = !cx.reduce_motion();
@@ -140,6 +146,13 @@ impl WorkspaceView {
                 .flex_col_reverse()
                 .items_end()
                 .gap(tk.px(8.))
+                // `clipboardImageProgress.pending` precede the toasts in
+                // the column-reverse stack, so they sit nearest the corner.
+                .children(
+                    pastes.into_iter().map(|(id, dir)| {
+                        render_image_paste(tk, id, &dir, &shadow, window, animate)
+                    }),
+                )
                 .children(items.iter().rev().map(|t| {
                     let (text, border) = toast::colors(t.kind, &tk.t);
                     let message = t.text();
@@ -286,6 +299,104 @@ impl WorkspaceView {
 }
 
 /// `--shadow-tooltip`: `0 4px 12px` black at 10% (light) or 45% (dark).
+/// `.toast.progress.image-paste` (#722): a 12px-radius card, at most
+/// 320px wide (100vw − 64 in narrow windows), with the lead line, the
+/// destination's full path ellipsized, and a 5px indeterminate striped bar.
+/// Progress toasts never animate in: they must show at once.
+fn render_image_paste(
+    tk: &Tokens,
+    id: u64,
+    dir: &str,
+    shadow: &BoxShadow,
+    window: &Window,
+    animate: bool,
+) -> AnyElement {
+    let shown = crate::domain::wire::display(dir);
+    let base = crate::domain::wire::display(crate::domain::paths::basename(dir));
+    let lead = format!(
+        "Pasting clipboard image into {}\u{2026}",
+        if base.is_empty() { &shown } else { &base }
+    );
+    let width = tk
+        .px(320.)
+        .min(window.viewport_size().width - tk.px(64.))
+        .max(px(0.));
+    div()
+        .id(("image-paste", id as usize))
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap(tk.px(6.))
+        .w(width)
+        .px(tk.px(16.))
+        .py(tk.px(8.))
+        .rounded(tk.px(12.))
+        .bg(tk.c(|t| t.background))
+        .border_1()
+        .border_color(tk.c(|t| t.surface_stroke))
+        .shadow(vec![shadow.clone()])
+        .text_size(tk.px(11.))
+        .line_height(relative(1.5))
+        .text_color(tk.c(|t| t.text_secondary))
+        .child(div().child(lead.clone().test_text(lead)))
+        .child(
+            div()
+                .id(("image-paste-destination", id as usize))
+                .test_support()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(shown.clone().test_text(shown)),
+        )
+        .child(paste_bar(tk, id, animate))
+        .into_any_element()
+}
+
+/// `.image-paste-bar`: accent and surface-stroke stripes 14px apart along
+/// 110deg in a 30px tile, sliding one tile a second. The 5px-tall bar's
+/// 1.8px slant is drawn upright.
+fn paste_bar(tk: &Tokens, id: u64, animate: bool) -> AnyElement {
+    let tile = tk.px(30.);
+    // A 110deg stripe 14px thick crosses ~14.9px of a horizontal line.
+    let accent_w = tk.px(15.);
+    let stroke_w = tile - accent_w;
+    let (accent, stroke) = (tk.c(|t| t.accent), tk.c(|t| t.surface_stroke));
+    let stripes = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(-tile)
+        .flex()
+        .children((0..14).flat_map(move |_| {
+            [
+                div().flex_none().h_full().w(accent_w).bg(accent),
+                div().flex_none().h_full().w(stroke_w).bg(stroke),
+            ]
+        }));
+    let stripes = if animate {
+        stripes
+            .with_animation(
+                ("image-paste-stripes", id as usize),
+                Animation::new(Duration::from_secs(1)).repeat(),
+                move |el, delta| el.left(-tile + tile * delta),
+            )
+            .into_any_element()
+    } else {
+        stripes.into_any_element()
+    };
+    div()
+        .id(("image-paste-bar", id as usize))
+        .test_support()
+        .relative()
+        .overflow_hidden()
+        .h(tk.px(5.))
+        .w_full()
+        .rounded_full()
+        .bg(stroke)
+        .child(stripes)
+        .into_any_element()
+}
+
 fn hsla_shadow(dark: bool) -> Hsla {
     gpui_kit::hsla(0., 0., 0., if dark { 0.45 } else { 0.1 })
 }

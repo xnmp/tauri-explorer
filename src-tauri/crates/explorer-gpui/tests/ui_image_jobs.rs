@@ -376,6 +376,29 @@ fn generate_starts_the_job_with_the_stored_key_and_shows_its_progress(cx: &mut T
     assert_eq!(row.label, "image.png");
     assert_eq!(row.detail, "Make it daytime");
     assert_eq!(row.progress.as_ref().map(|p| p.0), Some(0));
+    let panel = fx.texts_in(cx, "jobs-panel");
+    assert!(
+        panel.iter().any(|t| t.starts_with("Estimate \u{b7}")),
+        "an explicit estimate: {panel:?}"
+    );
+    // The panel sits in the window's bottom-right corner.
+    let (panel_box, viewport) = fx.with_window(cx, |w, _| {
+        (w.find("jobs-panel").bounds(), w.viewport_size())
+    });
+    assert!(
+        viewport.width - panel_box.right() < gpui_kit::px(25.)
+            && viewport.height - panel_box.bottom() < gpui_kit::px(25.),
+        "{panel_box:?} in {viewport:?}"
+    );
+    // Ctrl+J lists the same job; closing it leaves the panel.
+    fx.keys(cx, "ctrl-j");
+    assert!(fx
+        .texts_in(cx, "background-jobs-body")
+        .contains(&"image.png".to_string()));
+    fx.keys(cx, "escape");
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"image.png".to_string()));
     cx.executor().advance_clock(Duration::from_secs(61));
     fx.settle(cx);
     let row = &rows(cx, fx)[0];
@@ -408,6 +431,11 @@ fn generate_starts_the_job_with_the_stored_key_and_shows_its_progress(cx: &mut T
     )));
     let panel = fx.texts_in(cx, "jobs-panel");
     assert!(panel.contains(&"Complete".to_string()), "{panel:?}");
+    assert_eq!(rows(cx, fx)[0].progress, None, "the bar goes at Complete");
+    assert!(
+        !panel.iter().any(|t| t.starts_with("Estimate")),
+        "no estimate once complete: {panel:?}"
+    );
     cx.executor().advance_clock(Duration::from_secs(60));
     fx.settle(cx);
     assert_eq!(

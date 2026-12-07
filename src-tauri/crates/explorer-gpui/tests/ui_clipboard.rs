@@ -355,3 +355,156 @@ fn a_renamed_cut_item_moves_under_its_new_name(cx: &mut TestAppContext) {
     assert!(fx.root.join("alpha/renamed.txt").exists());
     assert!(!fx.root.join("renamed.txt").exists());
 }
+
+// ── Clipboard image progress (#722, `ClipboardImageProgress`) ──────────────
+
+/// Each image-paste progress card drawn now: its texts, its bounds and its
+/// bar's bounds, in drawing order.
+fn image_pastes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(Vec<String>, Bounds2, Bounds2)> {
+    cx.update_window(fx.handle, |_, w, _| {
+        let all = common::layout::observed(w, "toasts");
+        let cards: Vec<_> = all
+            .iter()
+            .filter(|o| {
+                o.id().starts_with("image-paste-")
+                    && !o.id().starts_with("image-paste-bar-")
+                    && !o.id().starts_with("image-paste-destination-")
+            })
+            .collect();
+        cards
+            .iter()
+            .map(|card| {
+                let id = card.id().to_string();
+                let texts = gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .filter(|t| t.path().iter().any(|e| e.to_string() == id))
+                    .map(|t| t.text().to_string())
+                    .collect();
+                let bar = all
+                    .iter()
+                    .find(|o| o.id().starts_with("image-paste-bar-") && o.path.contains(&id))
+                    .map(|o| o.rect)
+                    .expect("a progress card draws its bar");
+                (texts, card.rect, bar)
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+type Bounds2 = common::layout::Rect;
+
+/// Paste falls back to the copied image: its progress card shows before
+/// the image is written, names the captured folder, keeps naming it after
+/// the pane moves on, and leaves once the image is saved there.
+#[gpui_kit::test]
+fn a_clipboard_image_paste_shows_progress_until_it_is_saved(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fx.clipboard.set_image(Some(b"\x89PNG fake".to_vec()));
+    let gate = fx.clipboard.hold_image_paste();
+    keys(cx, &fx, "ctrl-v");
+    let root = s(&fx.root);
+    let shown = image_pastes(cx, &fx);
+    assert_eq!(shown.len(), 1, "one paste in flight: {shown:?}");
+    let (texts, card, bar) = &shown[0];
+    assert_eq!(
+        texts,
+        &vec![
+            "Pasting clipboard image into root\u{2026}".to_string(),
+            root.clone()
+        ]
+    );
+    assert_eq!(card.width(), 320., "min(320px, 100vw - 64px) at 1200px");
+    assert_eq!(bar.height(), 5., "the 5px striped bar");
+    assert!(
+        bar.x0 > card.x0 && bar.x1 < card.x1,
+        "the bar sits inside the card's padding"
+    );
+    assert!(!fx.root.join("img-clipboard.png").exists());
+    // The pane navigates away; the paste still names (and writes into) root.
+    open(cx, &fx, "a");
+    assert_eq!(image_pastes(cx, &fx)[0].0[1], root);
+    gate.send(()).unwrap();
+    settle(cx, &fx);
+    assert!(
+        image_pastes(cx, &fx).is_empty(),
+        "progress leaves when saved"
+    );
+    assert!(fx.root.join("img-clipboard.png").is_file());
+    assert!(!fx.root.join("alpha/img-clipboard.png").exists());
+    assert_eq!(
+        toasts(&fx).last(),
+        Some(&(
+            ToastKind::Success,
+            "Clipboard image saved to root".to_string()
+        ))
+    );
+}
+
+/// In a narrow window the card shrinks to the window less 64px.
+#[gpui_kit::test]
+fn the_image_paste_card_fits_a_narrow_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.simulate_window_resize(fx.handle, size(px(300.), px(600.)));
+    settle(cx, &fx);
+    fx.clipboard.set_image(Some(b"\x89PNG fake".to_vec()));
+    let gate = fx.clipboard.hold_image_paste();
+    keys(cx, &fx, "ctrl-shift-v");
+    let shown = image_pastes(cx, &fx);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].1.width(), 236., "100vw - 64px");
+    assert!(
+        shown[0].1.x1 <= 300. - 16. + 0.5,
+        "16px inside the right edge"
+    );
+    drop(gate);
+    settle(cx, &fx);
+    assert!(image_pastes(cx, &fx).is_empty());
+}
+
+/// Paste Image (Ctrl+Shift+V) saves the image without probing for files,
+/// and its failures are reported by folder and end the progress.
+#[gpui_kit::test]
+fn paste_image_reports_what_went_wrong(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-v");
+    assert!(image_pastes(cx, &fx).is_empty());
+    assert_eq!(
+        toasts(&fx).last(),
+        Some(&(
+            ToastKind::Error,
+            "Could not paste clipboard image into root: No image data in clipboard".to_string()
+        ))
+    );
+    fx.clipboard.set_image(Some(b"\x89PNG fake".to_vec()));
+    fx.clipboard.fail_image_paste(Some("disk full"));
+    run(cx, &fx, CommandId::PasteImage);
+    assert_eq!(
+        toasts(&fx).last(),
+        Some(&(
+            ToastKind::Error,
+            "Could not paste clipboard image into root: disk full".to_string()
+        ))
+    );
+    fx.clipboard.fail_image_paste(None);
+    keys(cx, &fx, "ctrl-shift-v");
+    assert!(fx.root.join("img-clipboard.png").is_file());
+    assert!(image_pastes(cx, &fx).is_empty());
+}
+
+/// Paste's image probe failing is reported as such, not as an empty
+/// clipboard, and ends the progress the probe began under.
+#[gpui_kit::test]
+fn a_failed_image_probe_is_reported_and_ends_the_progress(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fx.clipboard.fail_image_probe(Some("no wl-paste"));
+    keys(cx, &fx, "ctrl-v");
+    assert!(image_pastes(cx, &fx).is_empty());
+    assert_eq!(
+        toasts(&fx),
+        [(
+            ToastKind::Error,
+            "Could not read clipboard image: no wl-paste".to_string()
+        )]
+    );
+}

@@ -895,6 +895,7 @@ impl WorkspaceView {
                 }
             }
             GitFetch => self.active_pane().update(cx, |p, cx| p.git_fetch(cx)),
+            GitOpenIssues => self.active_pane().update(cx, |p, cx| p.git_open_issues(cx)),
             GitGraphRefresh
             | GitGraphSelectOlderOnLine
             | GitGraphSelectNewerOnLine

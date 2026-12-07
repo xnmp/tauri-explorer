@@ -68,6 +68,7 @@ pub enum CommandId {
     // Git graph
     GitShowGraph,
     GitFetch,
+    GitOpenIssues,
     ToggleF5SyncsLocalBranches,
     GitGraphRefresh,
     GitGraphSelectOlderOnLine,
@@ -569,6 +570,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         GitFetch,
         "git.fetch",
         "Git: Fetch from Origin",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        GitOpenIssues,
+        "git.openIssues",
+        "Git: Open Issues in Browser",
         General,
         None,
         []

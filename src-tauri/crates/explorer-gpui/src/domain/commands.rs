@@ -68,6 +68,7 @@ pub enum CommandId {
     // Git graph
     GitShowGraph,
     GitFetch,
+    ToggleF5SyncsLocalBranches,
     GitGraphRefresh,
     GitGraphSelectOlderOnLine,
     GitGraphSelectNewerOnLine,
@@ -569,6 +570,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "git.fetch",
         "Git: Fetch from Origin",
         General,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleF5SyncsLocalBranches,
+        "view.toggleF5SyncsLocalBranches",
+        "Toggle Git Graph F5 Syncs Local Branches",
+        View,
         None,
         []
     ),

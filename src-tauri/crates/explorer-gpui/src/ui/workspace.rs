@@ -876,6 +876,9 @@ impl WorkspaceView {
             ToggleGitStatus => {
                 AppState::update_settings(cx, |s| s.show_git_status = !s.show_git_status)
             }
+            ToggleF5SyncsLocalBranches => AppState::update_settings(cx, |s| {
+                s.f5_syncs_local_branches = !s.f5_syncs_local_branches
+            }),
             ToggleFolderPeek => AppState::update_settings(cx, |s| s.folder_peek = !s.folder_peek),
             ToggleMillerHideEmpty => {
                 AppState::update_settings(cx, |s| s.miller_hide_empty = !s.miller_hide_empty)

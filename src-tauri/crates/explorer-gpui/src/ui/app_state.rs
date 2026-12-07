@@ -51,6 +51,8 @@ pub struct AppState {
     pub transfers: Rc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
     pub git_undo: UndoLedger,
+    /// Session-wide LRU git graph snapshot cache (#505).
+    pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
     /// Test seam: each folder listing returns this much (executor) time
     /// after it read the disk, as a slow mount would. Zero in the app.
     pub listing_latency: std::time::Duration,
@@ -349,6 +351,7 @@ impl AppState {
             open_history_file: crate::model::open_history::Persistence::memory().0,
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
+            git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,

@@ -189,7 +189,13 @@ impl ScmPanel {
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let _turn = ops.lock().await;
-            let result = background.spawn(async move { op(&root) }).await;
+            let op_root = root.clone();
+            let result = background.spawn(async move { op(&op_root) }).await;
+            cx.update(|cx| {
+                cx.global_mut::<AppState>()
+                    .git_graph_cache
+                    .evict_repo(&root);
+            });
             this.update(cx, |this, cx| {
                 if let Err(e) = result {
                     cx.emit(ScmEvent::Toast(
@@ -245,9 +251,16 @@ impl ScmPanel {
         cx.spawn_in(window, async move |this, cx| {
             let _turn = ops.lock().await;
             let amend = request.amend;
+            let op_root = root.clone();
             let result = background
-                .spawn(async move { model::commit(&root, &request) })
+                .spawn(async move { model::commit(&op_root, &request) })
                 .await;
+            cx.update(|_, cx| {
+                cx.global_mut::<AppState>()
+                    .git_graph_cache
+                    .evict_repo(&root);
+            })
+            .ok();
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(_) => {

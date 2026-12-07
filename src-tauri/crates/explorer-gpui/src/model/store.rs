@@ -73,6 +73,60 @@ pub struct Store {
     pub ai_rename_count: Option<u8>,
     #[serde(deserialize_with = "lenient_option")]
     pub ai_rename_inline: Option<bool>,
+    /// Persisted git-graph layout preferences and per-repo filter curation
+    /// (`state/git-graph-view-prefs.svelte.ts`, `git-graph-col-*`, #341, #372,
+    /// #402, #458, #527).
+    #[serde(default)]
+    pub git_graph: GitGraphPrefs,
+}
+
+/// Persisted git-graph layout preferences and column widths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GitGraphPrefs {
+    pub show_author: bool,
+    pub show_date: bool,
+    pub show_commit: bool,
+    pub show_parent: bool,
+    pub show_detail_meta: bool,
+    pub mute_merges: bool,
+    pub mute_base_update_merges: bool,
+    pub branch_tracing: bool,
+    /// Manual graph gutter width; `None` follows lane count automatically.
+    pub graph_width: Option<f32>,
+    pub author_width: f32,
+    pub date_width: f32,
+    /// Per-repo persisted branch filter curation (#342, #381, #515).
+    pub repo_filters: std::collections::BTreeMap<String, SavedGraphFilter>,
+}
+
+impl Default for GitGraphPrefs {
+    fn default() -> Self {
+        Self {
+            show_author: true,
+            show_date: true,
+            show_commit: true,
+            show_parent: false,
+            show_detail_meta: false,
+            mute_merges: true,
+            mute_base_update_merges: true,
+            branch_tracing: true,
+            graph_width: None,
+            author_width: crate::domain::git_graph::AUTHOR_COL_RESIZE.default,
+            date_width: crate::domain::git_graph::DATE_COL_RESIZE.default,
+            repo_filters: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+/// Per-repository persisted branch filter curation (excludes file_path, which
+/// is transient like the WebView's `git-graph-history-filter.svelte.ts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedGraphFilter {
+    pub branches: Option<Vec<String>>,
+    pub local_only: bool,
+    pub hide_remote_only: bool,
 }
 
 /// A value of the wrong type reads as unset instead of failing the store.

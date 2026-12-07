@@ -132,6 +132,9 @@ pub struct Settings {
     /// Feature flag: the commit graph and its palette command (default off,
     /// #1675).
     pub enable_git_graph: bool,
+    /// In the git graph, F5 also fast-forwards local branches strictly behind
+    /// their upstream (#432, #1590).
+    pub f5_syncs_local_branches: bool,
     /// Quick Open shows each result's score breakdown (Alt+D).
     pub quick_open_debug: bool,
     /// Feature flag: the integrated terminal panel (default on).
@@ -193,6 +196,7 @@ impl Default for Settings {
             miller_hide_empty: false,
             miller_width: crate::domain::miller::WIDTH_DEFAULT,
             enable_git_graph: false,
+            f5_syncs_local_branches: false,
             quick_open_debug: false,
             enable_terminal: true,
             terminal_panel_height: TERMINAL_HEIGHT_DEFAULT,
@@ -372,6 +376,7 @@ impl Settings {
             ShowPreviewInfo => Bool(self.show_preview_info),
             PreviewPosition => Choice(self.preview_pane_position.clone()),
             EnableGitGraph => Bool(self.enable_git_graph),
+            F5SyncsLocalBranches => Bool(self.f5_syncs_local_branches),
             EnableTerminal => Bool(self.enable_terminal),
             TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
             ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
@@ -410,6 +415,7 @@ impl Settings {
                     ConfirmDelete => &mut next.confirm_delete,
                     ShowPreviewInfo => &mut next.show_preview_info,
                     EnableGitGraph => &mut next.enable_git_graph,
+                    F5SyncsLocalBranches => &mut next.f5_syncs_local_branches,
                     EnableTerminal => &mut next.enable_terminal,
                     TerminalFollowsExplorer => &mut next.terminal_follows_explorer,
                     ExplorerFollowsTerminal => &mut next.explorer_follows_terminal,
@@ -479,6 +485,7 @@ pub enum SettingKey {
     ShowPreviewInfo,
     PreviewPosition,
     EnableGitGraph,
+    F5SyncsLocalBranches,
     EnableTerminal,
     TerminalFollowsExplorer,
     ExplorerFollowsTerminal,
@@ -601,6 +608,7 @@ impl SettingRow {
             ShowPreviewInfo => "preview-info",
             PreviewPosition => "preview-position",
             EnableGitGraph => "enable-git-graph",
+            F5SyncsLocalBranches => "f5-syncs-local-branches",
             EnableTerminal => "enable-terminal",
             TerminalFollowsExplorer => "terminal-follows-explorer",
             ExplorerFollowsTerminal => "explorer-follows-terminal",
@@ -669,6 +677,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(TabTitleGitRoot, Behavior, "Git Repo Root in Tab Title", "When the folder is inside a git repository, show the repo's root folder name in the tab title", [], TOGGLE),
     row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
     row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
+    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
     row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),
     row!(RecycleBin, Behavior, "Recycle Bin in Sidebar", "Show a shortcut to the system recycle bin below Bookmarks", [], TOGGLE),
     row!(ConfirmDelete, Behavior, "Confirm before deleting", "Show confirmation dialog when moving files to trash", [], TOGGLE),

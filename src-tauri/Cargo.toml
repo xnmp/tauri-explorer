@@ -45,6 +45,10 @@ harness = false
 name = "sort_entries"
 harness = false
 
+[[bench]]
+name = "arena_sort"
+harness = false
+
 [dependencies]
 explorer-core = { path = "crates/explorer-core" }
 explorer-platform = { path = "crates/explorer-platform" }

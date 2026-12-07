@@ -1,0 +1,336 @@
+//! The Name order both shells display (#2073).
+//!
+//! The WebView sorts names with `new Intl.Collator()` (the user's locale,
+//! default options) over lowercased names (`src/lib/domain/file.ts`,
+//! `sortEntries`). This module reproduces that order with ICU4X so the GPUI
+//! shell, which shows explorer-core's order directly, sorts like the WebView,
+//! and the WebView's already-sorted check passes on core's listings:
+//!
+//! * names are compared in their wire form ([`crate::wire_path`]), lowercased
+//!   with `str::to_lowercase` (the same Unicode mapping as JS `toLowerCase`);
+//! * the collator uses ICU's defaults, which are `Intl.Collator`'s: tertiary
+//!   strength, no numeric ordering ("file10" < "file2"), non-ignorable
+//!   punctuation unless the locale's data says otherwise;
+//! * the locale is the user's preferred UI language (`sys-locale`: `LANGUAGE`,
+//!   `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the preferred UI languages on
+//!   Windows and macOS), which is what WebKitGTK, WebView2 and WKWebView
+//!   resolve `Intl.Collator()` against;
+//! * names the collator calls equal ("README" and "readme", "é" and
+//!   "e\u{301}") fall back to code point order of their wire names, so the
+//!   order is total and the same in every shell.
+//!
+//! The arena's hot path stays on integer compares for ASCII: each locale's
+//! collator is probed once for a per-character rank of printable ASCII, which
+//! is used only when the probe proves the locale orders ASCII names
+//! character by character (`derive_ascii_ranks`), and sorts build each
+//! non-ASCII name's collation key once ([`NameSortKeys`]).
+
+use crate::wire_path;
+use icu_collator::options::CollatorOptions;
+use icu_collator::CollatorBorrowed;
+use icu_locale_core::Locale;
+use std::cmp::Ordering;
+use std::sync::OnceLock;
+
+/// Printable ASCII: the bytes the rank table may cover. Controls are
+/// completely ignorable in collation, so they always take the collator.
+const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7E;
+
+/// A locale's name order: [`NameCollator::compare_wire`] is the contract.
+pub struct NameCollator {
+    collator: CollatorBorrowed<'static>,
+    locale: Locale,
+    /// 1-based collation rank of each printable ASCII byte (an uppercase
+    /// letter shares its lowercase letter's rank); 0 sends a name to the
+    /// collator. All zero when the locale's ASCII order is not a
+    /// per-character ranking (a contraction such as Danish "aa", or
+    /// punctuation the locale ignores). 256 entries so a lookup needs no
+    /// bounds check; bytes from 0x80 are always 0.
+    ascii_ranks: [u8; 256],
+}
+
+impl std::fmt::Debug for NameCollator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NameCollator")
+            .field("locale", &self.locale.to_string())
+            .field("ascii_fast_path", &self.has_ascii_fast_path())
+            .finish()
+    }
+}
+
+impl NameCollator {
+    /// The collator for `locale`, falling back to the CLDR root order when the
+    /// compiled data has nothing for it.
+    pub fn new(locale: &Locale) -> Self {
+        let collator = CollatorBorrowed::try_new(locale.into(), CollatorOptions::default())
+            .or_else(|_| CollatorBorrowed::try_new(Default::default(), CollatorOptions::default()))
+            // Compiled data always carries the root collation.
+            .expect("ICU4X compiled data includes the root collation");
+        let ascii_ranks = derive_ascii_ranks(&collator);
+        Self {
+            collator,
+            locale: locale.clone(),
+            ascii_ranks,
+        }
+    }
+
+    /// The process-wide collator for the user's locale, built on first use.
+    pub fn system() -> &'static NameCollator {
+        static SYSTEM: OnceLock<NameCollator> = OnceLock::new();
+        SYSTEM.get_or_init(|| NameCollator::new(&system_locale()))
+    }
+
+    /// The locale this collator was built for (`und` for the root order).
+    pub fn locale(&self) -> &Locale {
+        &self.locale
+    }
+
+    /// Whether ASCII names compare through the rank table.
+    pub fn has_ascii_fast_path(&self) -> bool {
+        self.ascii_ranks[usize::from(b'a')] != 0
+    }
+
+    /// Total order of two wire names: `Intl.Collator` order of the lowercased
+    /// names, then code point order of the names themselves.
+    pub fn compare_wire(&self, a: &str, b: &str) -> Ordering {
+        self.collate_wire(a, b).then_with(|| a.cmp(b))
+    }
+
+    /// [`Self::compare_wire`] for native name bytes (as the arena stores them).
+    pub fn compare_native(&self, a: &[u8], b: &[u8]) -> Ordering {
+        // ASCII bytes are their own wire form, so the fast path and its byte
+        // tie-break need no encoding.
+        if let Some(ord) = self.ascii_order(a, b) {
+            return ord.then_with(|| a.cmp(b));
+        }
+        self.compare_wire(&wire_path::encode_bytes(a), &wire_path::encode_bytes(b))
+    }
+
+    /// `Intl.Collator` order alone: `Equal` for names it does not distinguish.
+    pub fn collate_wire(&self, a: &str, b: &str) -> Ordering {
+        if let Some(ord) = self.ascii_order(a.as_bytes(), b.as_bytes()) {
+            return ord;
+        }
+        self.collator.compare(&a.to_lowercase(), &b.to_lowercase())
+    }
+
+    /// The collation sort key of a wire name: byte order of two keys is
+    /// [`Self::collate_wire`] order of their names. For sorts that would
+    /// otherwise call the collator many times per name ([`NameSortKeys`]).
+    pub fn sort_key(&self, wire: &str) -> Box<[u8]> {
+        let mut key = Vec::with_capacity(wire.len() * 3);
+        let Ok(()) = self
+            .collator
+            .write_sort_key_to(&wire.to_lowercase(), &mut key);
+        key.into_boxed_slice()
+    }
+
+    /// Whether the rank table orders `name` against any other ranked name,
+    /// so no comparison involving two such names needs a collation key.
+    pub fn is_ranked(&self, name: &[u8]) -> bool {
+        name.iter().all(|&byte| self.rank(byte) != 0)
+    }
+
+    #[inline]
+    fn rank(&self, byte: u8) -> u8 {
+        self.ascii_ranks[usize::from(byte)]
+    }
+
+    /// Packs the ranks of the first 7 bytes of `name` into bits 55..0 (big
+    /// endian, 0 past the end) and reports whether two such keys may decide an
+    /// order on their own: every byte up to the 8th must be ranked, since a
+    /// difference at byte `i` is final only when byte `i + 1` cannot combine
+    /// with it (a combining mark after an ASCII letter forms a contraction in
+    /// many locales, e.g. Swedish "a\u{30A}" = "å").
+    #[inline]
+    pub(crate) fn prefix_key(&self, name: &[u8]) -> (u64, bool) {
+        let mut key = 0u64;
+        for (i, &byte) in name.iter().take(8).enumerate() {
+            let rank = self.rank(byte);
+            if rank == 0 {
+                return (key, false);
+            }
+            if i < 7 {
+                key |= u64::from(rank) << (48 - i * 8);
+            }
+        }
+        (key, true)
+    }
+
+    /// The order of two names decided by the rank table, or `None` when the
+    /// collator must decide. A difference at byte `i` is final when both
+    /// names are ranked through byte `i + 1` (or end before it); a name that
+    /// is a prefix of the other sorts first, as the shorter collation-element
+    /// sequence does.
+    #[inline]
+    pub(crate) fn ascii_order(&self, a: &[u8], b: &[u8]) -> Option<Ordering> {
+        let common = a.len().min(b.len());
+        for i in 0..common {
+            let (ra, rb) = (self.rank(a[i]), self.rank(b[i]));
+            if ra == 0 || rb == 0 {
+                return None;
+            }
+            if ra != rb {
+                return (self.ranked_or_end(a, i + 1) && self.ranked_or_end(b, i + 1))
+                    .then(|| ra.cmp(&rb));
+            }
+        }
+        match a.len().cmp(&b.len()) {
+            Ordering::Equal => Some(Ordering::Equal),
+            Ordering::Less => self.longer_sorts_after(b, common).then_some(Ordering::Less),
+            Ordering::Greater => self
+                .longer_sorts_after(a, common)
+                .then_some(Ordering::Greater),
+        }
+    }
+
+    #[inline]
+    fn ranked_or_end(&self, name: &[u8], i: usize) -> bool {
+        name.get(i).is_none_or(|&byte| self.rank(byte) != 0)
+    }
+
+    /// Whether `name`, extending a shorter name that ends at `at`, sorts after
+    /// it: its next byte is ranked (never ignorable) and cannot combine with
+    /// the byte after it.
+    #[inline]
+    fn longer_sorts_after(&self, name: &[u8], at: usize) -> bool {
+        self.rank(name[at]) != 0 && self.ranked_or_end(name, at + 1)
+    }
+}
+
+/// Name comparisons over one batch of names (a directory being sorted) with
+/// each name's collation key computed at most once, on first need: ASCII
+/// pairs the rank table decides never build a key, so an ASCII directory
+/// allocates nothing. Names are addressed by a caller-chosen slot (the
+/// arena index, a listing position) below `len`. `Sync`, for rayon sorts.
+pub struct NameSortKeys<'a> {
+    names: &'a NameCollator,
+    len: usize,
+    /// One lazily built key per slot; the table itself is allocated only
+    /// when some comparison first needs a key.
+    keys: OnceLock<Box<[LazyKey]>>,
+}
+
+type LazyKey = OnceLock<Box<[u8]>>;
+
+impl<'a> NameSortKeys<'a> {
+    pub fn new(names: &'a NameCollator, len: usize) -> Self {
+        Self {
+            names,
+            len,
+            keys: OnceLock::new(),
+        }
+    }
+
+    /// [`NameCollator::compare_native`] of the names in slots `ia` and `ib`.
+    #[inline]
+    pub fn compare_native(&self, ia: usize, a: &[u8], ib: usize, b: &[u8]) -> Ordering {
+        if let Some(ord) = self.names.ascii_order(a, b) {
+            return ord.then_with(|| a.cmp(b));
+        }
+        self.key(ia, || wire_path::encode_bytes(a))
+            .cmp(self.key(ib, || wire_path::encode_bytes(b)))
+            .then_with(|| wire_path::encode_bytes(a).cmp(&wire_path::encode_bytes(b)))
+    }
+
+    /// [`NameCollator::compare_wire`] of the names in slots `ia` and `ib`.
+    #[inline]
+    pub fn compare_wire(&self, ia: usize, a: &str, ib: usize, b: &str) -> Ordering {
+        if let Some(ord) = self.names.ascii_order(a.as_bytes(), b.as_bytes()) {
+            return ord.then_with(|| a.cmp(b));
+        }
+        self.key(ia, || a.into())
+            .cmp(self.key(ib, || b.into()))
+            .then_with(|| a.cmp(b))
+    }
+
+    /// Builds the key of the native name in `slot` now, so a later
+    /// comparison finds it ready. For one-thread algorithms (top-k selection)
+    /// whose callers can build the keys in parallel first.
+    pub fn prepare_native(&self, slot: usize, name: &[u8]) {
+        self.key(slot, || wire_path::encode_bytes(name));
+    }
+
+    fn key<'w>(&self, slot: usize, wire: impl FnOnce() -> std::borrow::Cow<'w, str>) -> &[u8] {
+        let keys = self
+            .keys
+            .get_or_init(|| (0..self.len).map(|_| OnceLock::new()).collect());
+        keys[slot].get_or_init(|| self.names.sort_key(&wire()))
+    }
+}
+
+/// Total order of two wire names under the user's locale (see the module docs).
+pub fn cmp_wire_names(a: &str, b: &str) -> Ordering {
+    NameCollator::system().compare_wire(a, b)
+}
+
+/// Total order of two native names under the user's locale.
+pub fn cmp_native_names(a: &[u8], b: &[u8]) -> Ordering {
+    NameCollator::system().compare_native(a, b)
+}
+
+/// Ranks printable ASCII by the collator, then proves the ranking is the
+/// collator's order: every name of one or two ranked characters, listed in
+/// rank-lexicographic order, must compare strictly increasing. That rejects
+/// contractions ("aa" in Danish, "ch" in Czech), characters that differ only
+/// at a secondary level, and punctuation the locale ignores (Thai), any of
+/// which makes ASCII order depend on more than one character at a time.
+/// Assumes no locale contracts three or more ASCII characters without also
+/// contracting their first two, which holds for CLDR's tailorings.
+fn derive_ascii_ranks(collator: &CollatorBorrowed<'_>) -> [u8; 256] {
+    let as_str = |bytes: &[u8]| -> String { bytes.iter().map(|&b| char::from(b)).collect() };
+    let mut chars: Vec<u8> = PRINTABLE.filter(|b| !b.is_ascii_uppercase()).collect();
+    chars.sort_by(|&x, &y| collator.compare(&as_str(&[x]), &as_str(&[y])));
+
+    let mut previous: Option<String> = None;
+    for &first in &chars {
+        let probes =
+            std::iter::once(as_str(&[first])).chain(chars.iter().map(|&s| as_str(&[first, s])));
+        for probe in probes {
+            if let Some(prev) = &previous {
+                if collator.compare(prev, &probe) != Ordering::Less {
+                    return [0; 256];
+                }
+            }
+            previous = Some(probe);
+        }
+    }
+
+    let mut ranks = [0u8; 256];
+    for (i, &c) in chars.iter().enumerate() {
+        // At most 69 printable non-uppercase bytes, so ranks fit in a byte.
+        let rank = u8::try_from(i + 1).unwrap_or(u8::MAX);
+        ranks[usize::from(c)] = rank;
+        ranks[usize::from(c.to_ascii_uppercase())] = rank;
+    }
+    ranks
+}
+
+/// The user's preferred locale, or root when it names none.
+#[cfg(not(test))]
+fn system_locale() -> Locale {
+    sys_locale::get_locale()
+        .and_then(|tag| parse_locale_tag(&tag))
+        .unwrap_or(Locale::UNKNOWN)
+}
+
+/// Unit tests sort under the root order whatever the host's locale, so their
+/// expectations do not depend on the machine running them.
+#[cfg(test)]
+fn system_locale() -> Locale {
+    Locale::UNKNOWN
+}
+
+/// Parses a BCP 47 tag or a POSIX locale name (`sv_SE.UTF-8@euro`); `C` and
+/// `POSIX` name no language and give `None`.
+pub fn parse_locale_tag(tag: &str) -> Option<Locale> {
+    let base = tag.split(['.', '@']).next().unwrap_or("").trim();
+    if base.is_empty() || base.eq_ignore_ascii_case("c") || base.eq_ignore_ascii_case("posix") {
+        return None;
+    }
+    base.replace('_', "-").parse().ok()
+}
+
+#[cfg(test)]
+#[path = "../test_support/collation_test.rs"]
+mod tests;

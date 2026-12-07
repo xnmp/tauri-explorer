@@ -1097,8 +1097,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `docs/testing/interactive-mac-startup-runbook.md` — operator procedure for producing the interactive Mac startup evidence JSON the qualification report ingests.
 
 - `src-tauri/crates/explorer-platform/src/image_crop.rs` — bounded full-resolution crop encoding and EXIF orientation normalization (#681; save/UI integration pending).
-- `src-tauri/src/files/image_crop.rs` — bounded immutable crop capture command, admitted staged copy and confirmed replacement execution.
-- `src-tauri/crates/explorer-platform/src/files/image_crop.rs` — the crop `SourceRevision`: one retained handle observes, reads and re-verifies the source (#2043).
+- `src-tauri/src/files/image_crop.rs` — `capture_image_crop` Tauri command and `pub(crate)` re-exports over `src-tauri/crates/explorer-platform/src/files/image_crop.rs` (#2079).
+- `src-tauri/crates/explorer-platform/src/files/image_crop.rs` — the crop `SourceRevision` (one retained handle observes, reads and re-verifies the source, #2043), plus bounded immutable capture, `SavePlan`, admitted staged copy and confirmed replacement execution behind `native-codecs` (#2079). Tests: `src-tauri/crates/explorer-platform/test_support/image_crop_capture.rs`.
 - `src/lib/api/image-crop.ts` — typed crop capture/save IPC and native history settlement.
 - `src/lib/api/mock-image-crop.ts` — synthetic PNG/JPEG browser fixtures that save actual cropped pixels into the mock listing; native formats and file safety are verified separately.
 - `src/lib/state/image-crop-session.ts` — editor opening, crop coordinates, blob ownership and accepted-save lifetime.
@@ -1513,3 +1513,4 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/wayland_data_control_compositor.rs` — drives the Wayland Cut owner over the real wire protocol against `clipboard/linux/test_compositor.rs` (offers, token, replacement, no-data-control exit, request framing; #927).
 - `src-tauri/crates/explorer-platform/test_support/clipboard_order.rs` — controlled native-worker write gates for ordered clipboard publication.
 - `src-tauri/crates/explorer-platform/test_support/image_crop.rs` — crop encoder contracts over the checked-in fixtures (formats, orientation, animation, bounds).
+- `src-tauri/crates/explorer-platform/test_support/image_crop_capture.rs` — crop capture, `SavePlan` validation, staged copy, confirmed replacement and AVIF/APNG/WebP/GIF animation contracts (moved from `src-tauri/test_support/`, #2079).

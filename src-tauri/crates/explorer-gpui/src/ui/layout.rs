@@ -219,7 +219,18 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
     }
     let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
     if let Some(b) = p.border {
-        el = el.border(border).border_color(hsla(b.color));
+        // GPUI blends a border over its quad's own fill. Where a child
+        // paints the card inside the border (`Panel::edge_fill`), the
+        // WebView's edge lies over the container's fill instead: give the
+        // border that composite, opaque, over an opaque body.
+        let color = match p.edge_fill {
+            Some(edge) if under.3 == 255 => {
+                use crate::domain::layout::over_any;
+                over_any(b.color, over_any(edge, under))
+            }
+            _ => b.color,
+        };
+        el = el.border(border).border_color(hsla(color));
     }
     let own = if border > px(0.0) {
         outer

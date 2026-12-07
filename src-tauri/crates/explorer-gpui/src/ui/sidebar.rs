@@ -272,7 +272,7 @@ pub fn render(
                                 .flex()
                                 .items_center()
                                 .gap(tk.px(6.))
-                                .px(tk.px(8.))
+                                .px(tk.px(style.section_pad_x))
                                 .pt(tk.px(style.section_pad_top))
                                 .pb(tk.px(style.section_pad_bottom))
                                 .rounded(tk.px(style.section_radius))

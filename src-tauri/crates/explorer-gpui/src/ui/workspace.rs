@@ -53,8 +53,6 @@ const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
 /// Address-bar autocomplete trailing debounce (`BreadcrumbAutocomplete`).
 const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 
-/// The subfolder names of `dir`, symlinked folders included (A:127).
-/// Unreadable folders give none. Runs on the background executor.
 /// One navigation bar's measured widths, in design pixels.
 #[derive(Clone)]
 struct NavMeasure {
@@ -74,6 +72,8 @@ impl Default for NavMeasure {
     }
 }
 
+/// The subfolder names of `dir`, symlinked folders included (A:127).
+/// Unreadable folders give none. Runs on the background executor.
 fn subfolder_names(dir: &std::path::Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -963,8 +963,19 @@ impl WorkspaceView {
             }),
             ToggleCompact => AppState::update_settings(cx, |s| s.compact = !s.compact),
             ToggleTranslucency => {
-                if AppState::get(cx).platform_material.is_some() {
+                let material = AppState::get(cx).platform_material;
+                if material.is_some() {
                     AppState::update_settings(cx, |s| s.translucency = !s.translucency);
+                }
+                // Every window keeps the material it was built with; the
+                // WebView says so on Windows only (`toggleTranslucency`).
+                if matches!(
+                    material,
+                    Some(
+                        explorer_platform::translucency::Material::Acrylic
+                            | explorer_platform::translucency::Material::Mica
+                    )
+                ) {
                     self.show_toast(
                         crate::domain::toast::ToastKind::Info,
                         "Translucency changes apply to new windows.".into(),
@@ -1748,7 +1759,10 @@ impl WorkspaceView {
             self.close_filter(cx);
             self.end_address_edit(window, cx);
             self.model.focus_pane(id);
-            self.sync_preview(cx);
+            // The pane the toolbar now acts on takes the keyboard too
+            // (`focus_active` syncs the preview); an address press then
+            // moves it on to the input.
+            self.focus_active(window, cx);
             cx.notify();
         }
     }
@@ -2093,6 +2107,9 @@ impl WorkspaceView {
             .id("nav-bar")
             .test_support()
             .relative()
+            // A press anywhere on another pane's bar makes it the active
+            // pane, as a press on that pane does.
+            .on_click(cx.listener(move |this, _, w, cx| this.activate_pane(pane_id, w, cx)))
             .child(
                 canvas(
                     move |bounds, window, _| {

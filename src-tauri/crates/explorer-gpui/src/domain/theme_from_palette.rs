@@ -264,8 +264,10 @@ fn rgba(c: Rgb, a: f64) -> String {
 
 /// A filesystem- and CSS-safe theme id from an arbitrary image name.
 pub fn theme_id_from_name(image_name: &str) -> String {
+    // TS `replace(/\.[^.]+$/, "")`: the last dot and what follows it,
+    // even a leading one (`.png` has no stem).
     let stem = match image_name.rfind('.') {
-        Some(i) if i > 0 => &image_name[..i],
+        Some(i) if i + 1 < image_name.len() => &image_name[..i],
         _ => image_name,
     };
     let mut slug = String::new();
@@ -374,7 +376,10 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
     let text_faint = solve(
         mix(ink, bg, 0.68),
         worst_contrast(mix(ink, bg, 0.68), &surfaces)
-            .clamp(TEXT_CONTRAST_TARGET, max_contrast / 1.4),
+            // TS `clamp`: `Math.max(lo, Math.min(hi, v))`, which gives `lo`
+            // (never panics) when the surfaces leave less headroom than it.
+            .min(max_contrast / 1.4)
+            .max(TEXT_CONTRAST_TARGET),
     );
     let faint_ratio = worst_contrast(text_faint, &surfaces);
     let text_dim = solve(
@@ -579,6 +584,8 @@ mod tests {
             "img-sunset-over-ocean"
         );
         assert_eq!(theme_id_from_name("!!!.png"), "img-theme");
+        assert_eq!(theme_id_from_name(".png"), "img-theme");
+        assert_eq!(theme_id_from_name("archive."), "img-archive");
     }
 
     /// Golden check against `e2e/theme-from-image.spec.ts`'s mock palette.

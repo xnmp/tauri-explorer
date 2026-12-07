@@ -637,6 +637,7 @@ impl WorkspaceView {
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
         let active_border = lt.tab.active_border;
+        let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
         let show_separator = lt.tab.show_separator;
@@ -689,6 +690,7 @@ impl WorkspaceView {
             .map(crate::ui::theme::hsla)
             .unwrap_or_else(|| tk.c(|t| t.text_secondary));
         let tab_radius = lt.tab.tab_radius;
+        let (hover_pill, pill_radius) = (lt.tab.hover_pill, lt.tab.pill_radius);
         let bottom_radius = lt.tab.bottom_radius;
         let active_bounds = self.tabs.active_bounds.clone();
         active_bounds.set(None);
@@ -767,6 +769,9 @@ impl WorkspaceView {
                                     d.border(crate::ui::layout::len(tk, b.width))
                                         .border_color(crate::ui::theme::hsla(b.color))
                                 })
+                                .when_some(active_top_width, |d, w| {
+                                    d.border_t(crate::ui::layout::len(tk, w))
+                                })
                                 .when(!active_shadows.is_empty(), |d| {
                                     d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
                                 })
@@ -783,18 +788,20 @@ impl WorkspaceView {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
                                 .hover(move |s| s.text_color(primary))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(tk.px(2.))
-                                        .left(inset(i == active + 1))
-                                        .right(inset(i + 1 == active))
-                                        .bottom(tk.px(3.))
-                                        .rounded(tk.px(tab_radius.min(8.)))
-                                        .bg(pill)
-                                        .invisible()
-                                        .group_hover("tab", |s| s.visible()),
-                                )
+                                .when(hover_pill, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .top(tk.px(2.))
+                                            .left(inset(i == active + 1))
+                                            .right(inset(i + 1 == active))
+                                            .bottom(tk.px(3.))
+                                            .rounded(tk.px(pill_radius))
+                                            .bg(pill)
+                                            .invisible()
+                                            .group_hover("tab", |s| s.visible()),
+                                    )
+                                })
                         }
                     })
                     // The dragged tab stands, dimmed and outlined, where it

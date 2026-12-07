@@ -182,9 +182,9 @@ ledger's monospace font, toolbar and row rules, row insets, sidebar
 markers) and Compact's row and chrome heights come from `LayoutTokens`
 too. Each split pane has its own navigation bar, and without the sidebar
 Floating Islands hoists the active pane's Miller columns into a left
-island. Limits: Soft Cards' 1px card edge composites over the card's fill
-where the WebView's composites over the backdrop (`LB:layout-themes` in
-`docs/gpui-parity-backlog.md`).
+island. A panel whose card a child paints inside its border
+(`Panel::edge_fill`, Soft Cards) gets its border composited over the
+container's own fill, since GPUI blends a border over its quad's fill.
 
 ## Layout invariants
 

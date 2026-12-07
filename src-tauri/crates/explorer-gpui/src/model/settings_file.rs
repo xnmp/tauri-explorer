@@ -94,14 +94,18 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
         }
     }
     let mut settings: Settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
-    // Legacy layout migration (`legacyLayoutThemeId`, #1306): before layout
-    // themes existed, `floatingIslands`, `macOsVibrancy` or a non-"off"
-    // `windowsBackdrop` all implied the Floating Islands arrangement.
-    let has_layout_theme = file
-        .get("layoutTheme")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    if !has_layout_theme {
+    let stored_version = file
+        .get("settingsVersion")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.floor() as u64)
+        .unwrap_or(0);
+    // Legacy layout migration (`settings-migration.ts` v2,
+    // `legacyLayoutThemeId`, #1306): before layout themes existed,
+    // `floatingIslands`, `macOsVibrancy` or a non-"off" `windowsBackdrop` all
+    // implied the Floating Islands arrangement. Only below v2, and only when
+    // the blob has no `layoutTheme` key at all (`Object.hasOwn`).
+    if stored_version < 2 && !file.contains_key("layoutTheme") {
         let legacy_islands = file.get("floatingIslands").and_then(Value::as_bool) == Some(true)
             || file.get("macOsVibrancy").and_then(Value::as_bool) == Some(true)
             || file
@@ -119,12 +123,6 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
     // when settingsVersion < 3 and windowsBackdrop is mica/acrylic with a
     // numeric windowsBackdropOpacity, map it to the slider value that keeps
     // the same dark-island alpha.
-    let stored_version = file
-        .get("settingsVersion")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .map(|v| v.floor() as u64)
-        .unwrap_or(0);
     if stored_version < 3 {
         let win_backdrop = file.get("windowsBackdrop").and_then(Value::as_str);
         if matches!(win_backdrop, Some("mica" | "acrylic")) {
@@ -647,6 +645,10 @@ mod tests {
         let off = from_json(json!({"windowsBackdrop": "off"}));
         assert_eq!(off.layout_theme, "default");
         assert!(!off.translucency);
+
+        // A v2+ blob was already migrated: its legacy keys no longer move it.
+        let v2 = from_json(json!({"settingsVersion": 2, "macOsVibrancy": true}));
+        assert_eq!(v2.layout_theme, "default");
 
         // Explicit layoutTheme and settingsVersion >= 3 win over legacy keys.
         let explicit = from_json(json!({

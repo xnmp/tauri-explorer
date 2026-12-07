@@ -11,9 +11,10 @@
 //! loaded base sheet (Hairline Ledger, Soft Cards: plain `:root` rules), then
 //! the user's file, then `compact-density.css` while Compact is on. The root
 //! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
-//! and `data-density`. This shell has no native window material, so
-//! `[data-material]`/`[data-native-backdrop]` never match (the opaque
-//! branch of every layout applies) and reduced transparency is off.
+//! and `data-density`, plus `data-material`/`data-native-backdrop` when the
+//! window has a native material (`Context::material`: macOS vibrancy,
+//! Windows acrylic or mica; never on Linux) and the reduced-transparency
+//! media query when the system asks for it (`Context::reduced_transparency`).
 //!
 //! The native rules (component CSS the layouts override, cited per field)
 //! are the only hand-written values: [`Component`].
@@ -387,11 +388,26 @@ pub struct Panel {
     /// A 1px top inset catch-light overlay painted above the panel's children
     /// (Soft Cards' `::after { box-shadow: inset 0 1px 0 var(--soft-cards-highlight) }`).
     pub top_highlight: Option<Rgba>,
+    /// The container's own fill, which its border composites over, when a
+    /// child paints `fill` inside the border (Soft Cards' cards: the
+    /// region has no background of its own and `sidebar-body` or the pane
+    /// paints the card, so the 1px edge lies over the window body, not over
+    /// the card). `None`: `fill` is the container's own.
+    pub edge_fill: Option<Rgba>,
     /// The whole panel's opacity (an inactive split pane fades, #1699).
     pub opacity: f32,
 }
 
 impl Panel {
+    /// A child paints `body` inside the border, over the container's own
+    /// fill: the card shows both, the border only the container's.
+    fn paint_body(&mut self, body: Rgba) {
+        if body.3 > 0 {
+            self.edge_fill = Some(self.fill);
+            self.fill = over_any(body, self.fill);
+        }
+    }
+
     /// Whether it reads as an island: rounded, outlined or lifted.
     pub fn is_island(&self) -> bool {
         self.radius > 0.0 || self.border.is_some() || self.shadows.iter().any(|s| !s.inset)
@@ -456,12 +472,23 @@ pub struct TabSeam {
     pub key: Option<Rgba>,
     /// The tab's top corners before narrowing to half its width.
     pub tab_radius: f32,
+    /// An inactive tab's hover pill (`.tab:hover:not(.active)::before`),
+    /// unless a layout hides `[data-region="tab"]::before` (Hairline Ledger).
+    pub hover_pill: bool,
+    /// The pill's corners: `var(--radius-sm)` whatever the tab's own.
+    pub pill_radius: f32,
     /// The tab's bottom corners (0 for attached tabs; 6px for Soft Cards' floating card tabs).
     pub bottom_radius: f32,
     /// The active tab's own background fill when it draws as a standalone card (Soft Cards).
     pub active_fill: Option<Rgba>,
     /// The active tab's border when it draws as a standalone card (Soft Cards).
     pub active_border: Option<Stroke>,
+    /// The active card tab's top border width, where `window-tab-bar.css`'s
+    /// `.tab-area .tab.active { border-top: 2px … }` (0,3,0) outranks a
+    /// layout's `[data-region="tab"] { border }` (0,2,0) and only an
+    /// `[aria-selected]` rule's colour wins (Soft Cards: a 2px top in the
+    /// card's edge colour). `None`: the top is `active_border`'s width.
+    pub active_top_width: Option<f32>,
     /// The active tab's shadows (Soft Cards' inset top highlight).
     pub active_shadows: Vec<Shadow>,
     /// Whether the active tab draws the 2px `--accent` top bar (Default / Floating Islands).
@@ -559,6 +586,8 @@ pub struct SidebarStyle {
     pub item_font_size: f32,
     pub section_pad_top: f32,
     pub section_pad_bottom: f32,
+    /// `.section-header`'s side padding (8px; Hairline Ledger 14px).
+    pub section_pad_x: f32,
     pub section_radius: f32,
     pub section_font_size: f32,
     pub section_bold: bool,
@@ -938,7 +967,7 @@ const COMPONENT: &[Component] = &[
     c(
         "[data-region=\"column-header\"]",
         "background",
-        "var(--layout-chrome-surface, var(--background-solid))",
+        "var(--layout-chrome-surface, var(--column-header-surface))",
     ),
     c(
         "[data-region=\"column-header\"]",
@@ -1148,6 +1177,7 @@ impl Resolver<'_> {
             border: self.border(chain),
             shadows: self.shadows(chain),
             top_highlight: None,
+            edge_fill: None,
             opacity: self
                 .value(chain, "opacity")
                 .and_then(|v| layout_css::number(&v))
@@ -1506,6 +1536,7 @@ impl LayoutTokens {
             env = env.with("data-density", "compact");
         }
         let mut inline_vars = HashMap::new();
+        let opaque_env = env.clone();
         if let Some(mat) = ctx.material {
             let mat_attr = match mat {
                 Material::Vibrancy => "vibrancy",
@@ -1534,9 +1565,20 @@ impl LayoutTokens {
         let base_color = r
             .var_color("background-solid")
             .unwrap_or(Rgba(255, 255, 255, 255));
+        // A layout rule written for the material (`:root[data-native-backdrop]
+        // [data-region="app"]`, Soft Cards) ties `+page.svelte`'s
+        // `[data-material] .explorer` and comes later, so it wins.
+        let material_app = r
+            .cascade
+            .get(&r.env, APP, "background")
+            .filter(|v| r.cascade.get(&opaque_env, APP, "background") != Some(*v))
+            .and_then(|v| r.expand(&[APP], v))
+            .and_then(|v| background(&v, r.theme.dark));
         let mut app = if ctx.material.is_some() {
             if ctx.reduced_transparency {
                 Background::solid(base_color)
+            } else if let Some(bg) = material_app {
+                bg
             } else if def.base == Base::Default && r.var("layout-app-surface").is_none() {
                 // `+page.svelte`: flat layout under material leaves the body
                 // transparent because every surface paints its own coverage.
@@ -1575,7 +1617,7 @@ impl LayoutTokens {
         // The sidebar: its container's box, painted by its body.
         let mut sidebar = {
             let mut p = r.panel(&["[data-region=\"sidebar\"]"]);
-            p.fill = over_any(r.fill(&["[data-region=\"sidebar-body\"]"]), p.fill);
+            p.paint_body(r.fill(&["[data-region=\"sidebar-body\"]"]));
             p.top_highlight = r.top_highlight(&["[data-region=\"sidebar\"]::after"]);
             p
         };
@@ -1588,7 +1630,7 @@ impl LayoutTokens {
         let mut panes = {
             let mut p = r.panel(&["[data-region=\"panes\"]"]);
             let lone = "[data-region=\"panes\"]:not([data-split]) [data-region=\"pane\"]";
-            p.fill = over_any(r.fill(&[PANE, lone]), p.fill);
+            p.paint_body(r.fill(&[PANE, lone]));
             p.top_highlight =
                 r.top_highlight(&["[data-region=\"panes\"]:not([data-split])::after"]);
             p
@@ -1609,7 +1651,7 @@ impl LayoutTokens {
                 "[data-region=\"preview-body\"]",
                 "[data-region=\"preview-body\"]:not([data-fullscreen])",
             ]);
-            p.fill = over_any(body, p.fill);
+            p.paint_body(body);
             p.top_highlight = r.top_highlight(&["[data-region=\"preview\"]::after"]);
             p
         };
@@ -1711,6 +1753,7 @@ impl LayoutTokens {
                     .unwrap_or(13.0),
                 section_pad_top: sec_pad[0],
                 section_pad_bottom: sec_pad[2],
+                section_pad_x: sec_pad[1],
                 section_radius: r.radius(section),
                 section_font_size: r
                     .value(section, "font-size")
@@ -1822,8 +1865,9 @@ impl LayoutTokens {
             let fill = r
                 .value(hdr, "background")
                 .and_then(|v| background(&v, r.theme.dark))
-                .map(|b| flatten(&b))
-                .filter(|c| c.3 > 0);
+                // Transparent is a value: under a material the header is
+                // the pane's surface (`--column-header-surface`).
+                .map(|b| flatten(&b));
             let rule = r
                 .value(hdr, "border-bottom-color")
                 .and_then(|v| r.color_of(&v));
@@ -1977,6 +2021,15 @@ impl LayoutTokens {
             };
             let active_border = r.border(active_box_chain).filter(|b| b.color.3 > 0);
             let active_shadows = r.shadows(active_sel);
+            // Only a layout rule as specific as `.tab.active` replaces its
+            // 2px top: one on `[aria-selected="true"]`, not on every tab.
+            // (The COMPONENT row stands for `.tab.active`'s own `border-top`.)
+            let active_top_width = match r.winner(active_sel, &["border", "border-top"]) {
+                Some((p, v)) if p == "border-top" && active_border.is_some() => {
+                    border(&v, r.theme.dark).map(|b| b.width)
+                }
+                _ => None,
+            };
             // The 2px accent top bar draws unless the layout replaces `[data-region="tab"]`'s
             // border (Soft Cards) or clears `[aria-selected="true"]`'s `border-top` (Hairline Ledger).
             let active_accent_bar = match r.winner(active_box_chain, &["border", "border-top"]) {
@@ -1989,6 +2042,8 @@ impl LayoutTokens {
                 .and_then(|v| border(&v, r.theme.dark))
                 .map(|b| b.color);
             let show_separator = !hidden("[data-region=\"tab\"]::after") && right_rule.is_none();
+            let hover_pill = !hidden("[data-region=\"tab\"]::before");
+            let pill_radius = r.var_px("radius-sm").unwrap_or(8.0);
             TabSeam {
                 titlebar_height: r
                     .value(&["[data-region=\"titlebar\"]"], "height")
@@ -2017,9 +2072,12 @@ impl LayoutTokens {
                 lift: shadow_colour("tab-lift"),
                 key: shadow_colour("tab-key"),
                 tab_radius,
+                hover_pill,
+                pill_radius,
                 bottom_radius,
                 active_fill,
                 active_border,
+                active_top_width,
                 active_shadows,
                 active_accent_bar,
                 right_rule,
@@ -2414,6 +2472,27 @@ mod tests {
     /// vibrancy and Windows acrylic, dark & light themes, 100% solid, reduced
     /// transparency, and acrylic dark compensation.
     #[test]
+    fn material_windows_follow_the_layouts_material_rules() {
+        let vib = Context {
+            material: Some(Material::Vibrancy),
+            ..CTX
+        };
+        // `soft-cards.css`: `:root[data-native-backdrop] [data-region="app"]
+        // { background: transparent }` outranks `+page.svelte`'s fill.
+        assert_eq!(tokens("soft-cards", "dark", vib).app.color.3, 0);
+        // Hairline Ledger's `:root [data-region="app"]` does not.
+        assert!(tokens("hairline-ledger", "dark", vib).app.color.3 > 0);
+        // `window-surfaces.css`: under a material the column header is the
+        // pane's surface (`--column-header-surface: transparent`).
+        for id in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+            let fill = tokens(id, "dark", vib).column_header.fill;
+            assert_eq!(fill.map(|c| c.3), Some(0), "{id} under vibrancy");
+            let opaque = tokens(id, "dark", CTX).column_header.fill;
+            assert_eq!(opaque.map(|c| c.3), Some(255), "{id} opaque");
+        }
+    }
+
+    #[test]
     fn translucency_opacity_drives_material_coverage_and_acrylic_compensation() {
         let total_alpha = |t: &LayoutTokens, p: Rgba| {
             let a_body = t.app.color.3 as f64 / 255.0;
@@ -2661,7 +2740,14 @@ mod tests {
             ),
             (26.0, 14.0, 0.0, 0.0)
         );
-        assert_eq!((side.section_pad_top, side.section_pad_bottom), (12.0, 4.0));
+        assert_eq!(
+            (
+                side.section_pad_top,
+                side.section_pad_bottom,
+                side.section_pad_x
+            ),
+            (12.0, 4.0, 14.0)
+        );
         // Toolbar and address bar: one ruled line.
         assert_eq!(
             (t.toolbar.height, t.toolbar.pad_x, t.toolbar.pad_y),
@@ -2709,8 +2795,23 @@ mod tests {
         let theme = themes.tokens("dark", false);
         let t = tokens("soft-cards", "dark", CTX);
         assert!(!t.chrome_mono);
+        // The cards are painted by children inside their borders.
+        assert!(t.sidebar.edge_fill.is_some() && t.panes.edge_fill.is_some());
+        let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
+        assert_eq!((fi.sidebar.edge_fill, fi.panes.edge_fill), (None, None));
         assert_eq!((t.tab.titlebar_height, t.tab.tab_height), (34.0, 28.0));
         assert_eq!((t.tab.tab_radius, t.tab.bottom_radius), (6.0, 6.0));
+        assert_eq!(t.tab.active_top_width, Some(2.0), ".tab.active's 2px top");
+        assert_eq!((t.tab.hover_pill, t.tab.pill_radius), (true, 8.0));
+        let ledger = tokens("hairline-ledger", "dark", CTX);
+        assert!(!ledger.tab.hover_pill, "the ledger hides ::before");
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "hairline-ledger"] {
+            assert_eq!(
+                tokens(other, "dark", CTX).tab.active_top_width,
+                None,
+                "{other}"
+            );
+        }
         assert!(!t.tab.active_accent_bar && !t.tab.fillets);
         assert!(t.tab.active_fill.is_some());
         let edge = theme.text_primary.mix_transparent(10.0);

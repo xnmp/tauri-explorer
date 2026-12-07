@@ -546,9 +546,8 @@ mod tests {
 
     #[test]
     fn refused_connection_is_a_definite_failure() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}/issues", listener.local_addr().unwrap());
-        drop(listener);
+        let (_held, refused) = crate::user_report::refusing_loopback_addr();
+        let endpoint = format!("http://{refused}/issues");
         assert_eq!(
             create_issue(&endpoint, TOKEN, &issue()).unwrap_err().kind,
             "network_unreachable"

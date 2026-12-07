@@ -667,6 +667,23 @@ pub async fn submit_user_report(
         .map_err(|error| SubmitReportError::new("server_rejected", error.to_string()))?
 }
 
+/// A loopback TCP address that refuses connections for as long as the returned
+/// socket lives (#2067). The socket is bound but never listens: nothing accepts
+/// on the port, and nothing else (another test's stub server, or a client's
+/// source port) can take it. Binding a listener and dropping it would free the
+/// port for reuse under parallel test load, so the "refused" target could
+/// start accepting.
+#[cfg(test)]
+pub(crate) fn refusing_loopback_addr() -> (socket2::Socket, std::net::SocketAddr) {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
+    socket
+        .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let addr = socket.local_addr().unwrap().as_socket().unwrap();
+    (socket, addr)
+}
+
 #[cfg(test)]
 mod tests {
     fn os_field(value: &str) -> [crate::environment::EnvironmentField; 1] {
@@ -1126,12 +1143,33 @@ mod tests {
 
     #[test]
     fn refused_connection_is_a_definite_failure() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
+        let (_held, refused) = super::refusing_loopback_addr();
+        let endpoint = format!("http://{refused}");
         assert_eq!(
             send_report(&endpoint, payload()).unwrap_err().kind,
             "network_unreachable"
+        );
+    }
+
+    #[test]
+    fn refusing_loopback_addr_stays_refused_and_unclaimable_while_held() {
+        // #2067: a dropped listener's port could be rebound by a parallel
+        // test's stub server. The held address must stay unclaimable and keep
+        // refusing.
+        let (_held, refused) = super::refusing_loopback_addr();
+        assert_eq!(
+            TcpListener::bind(refused).unwrap_err().kind(),
+            std::io::ErrorKind::AddrInUse
+        );
+        let others: Vec<_> = (0..64)
+            .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+            .collect();
+        assert!(others
+            .iter()
+            .all(|listener| listener.local_addr().unwrap() != refused));
+        assert_eq!(
+            std::net::TcpStream::connect(refused).unwrap_err().kind(),
+            std::io::ErrorKind::ConnectionRefused
         );
     }
 
@@ -1145,9 +1183,8 @@ mod tests {
 
     #[test]
     fn a_redirect_is_not_followed_after_the_report_was_delivered() {
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-        let refused = format!("http://{}/", closed.local_addr().unwrap());
-        drop(closed);
+        let (_held, closed) = super::refusing_loopback_addr();
+        let refused = format!("http://{closed}/");
         let endpoint = stub_response_with_headers(
             "303 See Other",
             &format!("Location: {refused}\r\n"),

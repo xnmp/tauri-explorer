@@ -148,25 +148,56 @@ where
 #[path = "../../test_support/directory_listing.rs"]
 mod listing_contracts;
 
-/// Sort entries: directories first, then by name case-insensitively.
+/// Sort entries: directories first, then by explorer-core's Name order (the
+/// WebView's `Intl.Collator` order, #2073), so the frontend's already-sorted
+/// check accepts the listing as is.
 // pub: exercised directly by the `sort_entries` criterion bench
 // (src-tauri/benches/sort_entries.rs).
 pub fn sort_entries(entries: &mut [FileEntry]) {
     use rayon::slice::ParallelSliceMut;
-    // Cache the (non-directory, lowercased-name) key so each name is lowercased
-    // once rather than twice per comparison. `false < true`, so directories
-    // (is_not_directory = false) sort ahead of files, then name case-insensitively.
-    let key = |e: &FileEntry| {
-        let is_not_directory = !matches!(e.kind, FileKind::Directory);
-        (is_not_directory, e.name.to_lowercase())
-    };
-    // Both sorts are stable with the same key, so they order identically. The
-    // parallel one cut a 500k-entry sort from ~150 ms to ~84 ms (#1417); below
-    // the threshold a thread-pool hop costs more than it saves.
-    if entries.len() >= PARALLEL_SORT_ENTRIES {
-        entries.par_sort_by_cached_key(key);
-    } else {
-        entries.sort_by_cached_key(key);
+    // Sort positions, so each name's collation key (built only for names the
+    // ASCII rank table cannot order) stays addressed by its position.
+    let names =
+        explorer_core::NameSortKeys::new(explorer_core::NameCollator::system(), entries.len());
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    {
+        let entries = &*entries;
+        // `false < true`, so directories (is_not_directory = false) sort first.
+        let cmp = |&a: &usize, &b: &usize| {
+            let (ea, eb) = (&entries[a], &entries[b]);
+            let a_file = !matches!(ea.kind, FileKind::Directory);
+            let b_file = !matches!(eb.kind, FileKind::Directory);
+            a_file
+                .cmp(&b_file)
+                .then_with(|| names.compare_wire(a, &ea.name, b, &eb.name))
+        };
+        // Both sorts are stable, so they order identically. The parallel one
+        // cut a 500k-entry sort from ~150 ms to ~84 ms (#1417); below the
+        // threshold a thread-pool hop costs more than it saves.
+        if order.len() >= PARALLEL_SORT_ENTRIES {
+            order.par_sort_by(cmp);
+        } else {
+            order.sort_by(cmp);
+        }
+    }
+    apply_order(entries, &order);
+}
+
+/// Rearranges `items` so `items[i]` is the old `items[order[i]]`, following
+/// each cycle of the permutation with swaps.
+fn apply_order<T>(items: &mut [T], order: &[usize]) {
+    let mut placed = vec![false; items.len()];
+    for start in 0..items.len() {
+        let mut current = start;
+        while !placed[current] {
+            placed[current] = true;
+            let next = order[current];
+            if next == start {
+                break;
+            }
+            items.swap(current, next);
+            current = next;
+        }
     }
 }
 
@@ -619,6 +650,80 @@ mod tests {
     use super::*;
     use std::fs::{self, File};
     use tempfile::tempdir;
+
+    fn entry(name: &str, kind: FileKind) -> FileEntry {
+        FileEntry {
+            name: name.into(),
+            path: format!("/sorted/{name}"),
+            kind,
+            size: 0,
+            modified: "2026-01-01T00:00:00".into(),
+            modified_nanos: 0,
+            is_symlink: false,
+            symlink_target: None,
+            is_empty: None,
+            is_git_repo: false,
+        }
+    }
+
+    /// #2073: listings arrive in the WebView's `Intl.Collator` Name order
+    /// (directories first), every entry kept, for small and parallel sorts.
+    #[test]
+    fn sort_entries_uses_core_name_order_and_keeps_every_entry() {
+        let names = [
+            "zed",
+            "Fig",
+            "Éclair",
+            "eagle",
+            "résumé_2.pdf",
+            "Résumé.pdf",
+            "日本",
+            "README",
+            "readme",
+        ];
+        let mut small: Vec<FileEntry> = names.iter().map(|n| entry(n, FileKind::File)).collect();
+        small.push(entry("Zdir", FileKind::Directory));
+        small.push(entry("adir", FileKind::Directory));
+        sort_entries(&mut small);
+        let collator = explorer_core::NameCollator::system();
+        let mut expected: Vec<&str> = names.to_vec();
+        expected.sort_by(|a, b| collator.compare_wire(a, b));
+        let got: Vec<&str> = small.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(got[..2], ["adir", "Zdir"]);
+        assert_eq!(got[2..], expected[..]);
+        assert!(got
+            .iter()
+            .all(|name| small.iter().any(|e| e.path == format!("/sorted/{name}"))));
+
+        let count = PARALLEL_SORT_ENTRIES + 17;
+        let mut large: Vec<FileEntry> = (0..count)
+            .map(|i| {
+                let stem = if i % 3 == 0 { "Élan" } else { "elan" };
+                let kind = if i % 11 == 0 {
+                    FileKind::Directory
+                } else {
+                    FileKind::File
+                };
+                entry(&format!("{stem}_{:05}", (i * 7919) % count), kind)
+            })
+            .collect();
+        sort_entries(&mut large);
+        assert_eq!(large.len(), count);
+        for pair in large.windows(2) {
+            let key = |e: &FileEntry| !matches!(e.kind, FileKind::Directory);
+            let ord = key(&pair[0])
+                .cmp(&key(&pair[1]))
+                .then_with(|| collator.compare_wire(&pair[0].name, &pair[1].name));
+            assert_eq!(
+                ord,
+                std::cmp::Ordering::Less,
+                "{} then {}",
+                pair[0].name,
+                pair[1].name
+            );
+            assert_eq!(pair[0].path, format!("/sorted/{}", pair[0].name));
+        }
+    }
 
     #[test]
     fn observed_scan_preserves_the_admitted_path_identity() {

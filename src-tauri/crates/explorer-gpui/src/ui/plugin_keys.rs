@@ -1,6 +1,6 @@
-//! Settings → AI: the image plugins' API keys (the WebView's plugin
-//! settings sections "AI / Nano Banana" and "AI / Upscale", `type:
-//! "password"` rows). A key goes from its masked field to the shared plugin
+//! The Plugins dialog's plugin sections: the image plugins' API keys (the
+//! WebView's `PluginSettings.svelte` sections "AI / Nano Banana" and "AI /
+//! Upscale", `type: "password"` rows). A key goes from its masked field to the shared plugin
 //! storage (`model::image_jobs::PluginKeys`) and the field is cleared; the
 //! row only says whether a key is stored, never what it is. The field is
 //! write-only, so Save with it empty changes nothing; Clear removes a

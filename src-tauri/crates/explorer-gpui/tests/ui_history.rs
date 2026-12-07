@@ -728,3 +728,20 @@ fn a_refused_undo_reports_even_while_a_prompt_has_focus(cx: &mut TestAppContext)
         toasts(cx, &fx.ws)
     );
 }
+
+/// A forward effect reserves its history slot when it is asked for (so a
+/// window closing right after asking cannot cancel it), and a future
+/// dropped before it runs releases that slot instead of stranding it.
+#[test]
+fn a_forward_effect_reserves_when_asked_and_a_dropped_one_releases_its_slot() {
+    let state = explorer_gpui::ui::app_state::AppState::new(None);
+    let m = state.mutations.clone();
+    m.register(7);
+    let asked = m.delete(7, vec!["/nonexistent-batch-h/x".into()], false);
+    assert!(m.summary(7).busy, "reserved at the request");
+    drop(asked);
+    assert!(
+        !m.summary(7).busy,
+        "the dropped request left no pending slot"
+    );
+}

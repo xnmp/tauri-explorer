@@ -41,6 +41,10 @@ pub struct PluginsView {
     pending_failure: Option<(String, String)>,
     /// The newest listing asked for; an older one landing late is dropped.
     listing: u64,
+    /// The plugins' own settings sections ("AI / Nano Banana", "AI /
+    /// Upscale": their API keys), after the plugin list as in
+    /// `PluginSettings.svelte`.
+    keys: Entity<crate::ui::plugin_keys::PluginKeysView>,
     _subs: Vec<Subscription>,
 }
 
@@ -68,6 +72,7 @@ impl PluginsView {
                 this.refresh(cx);
             }
         });
+        let keys = cx.new(|cx| crate::ui::plugin_keys::PluginKeysView::new(window, cx));
         let mut view = Self {
             focus: cx.focus_handle(),
             search,
@@ -78,6 +83,7 @@ impl PluginsView {
             listed_revision: 0,
             pending_failure: None,
             listing: 0,
+            keys,
             _subs: vec![typed, changed],
         };
         view.refresh(cx);
@@ -529,7 +535,9 @@ impl Render for PluginsView {
                         .children(builtins)
                         .child(div().h(tk.px(16.)))
                         .child(section_title("Installed packages", &tk))
-                        .children(packages),
+                        .children(packages)
+                        .child(div().h(tk.px(16.)))
+                        .child(self.keys.clone()),
                 ),
         )
     }

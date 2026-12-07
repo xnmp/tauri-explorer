@@ -143,6 +143,25 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementI
     fx.settle(cx);
 }
 
+/// Scrolls the Plugins dialog's body so element `id` is near its top.
+fn scroll_to(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let (body, row) = fx.with_window(cx, |w, _| {
+        (
+            w.find("plugins-body").bounds(),
+            w.find(id.to_string()).bounds(),
+        )
+    });
+    let by = row.origin.y - body.origin.y - gpui_kit::px(20.);
+    fx.with_window(cx, |w, cx| {
+        w.scroll(
+            "plugins-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), -by)),
+            cx,
+        )
+    });
+    fx.settle(cx);
+}
+
 fn open_dialog(cx: &mut TestAppContext, fx: &Fixture, file: &str, item: &str) {
     fx.right_click(cx, file);
     fx.menu_click(cx, "AI");
@@ -227,30 +246,14 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
     click(cx, fx, "image-job-open-settings");
     assert!(fx.ws.read_with(cx, |ws, _| matches!(
         ws.overlay(),
-        Some(Overlay::Settings(_))
+        Some(Overlay::Plugins(_))
     )));
-    // Settings → AI holds the key, masked, and never draws it back.
-    cx.simulate_input(fx.handle, "LLM");
-    fx.settle(cx);
-    // The key rows follow the language models editor: scroll to them.
-    let (body, row) = fx.with_window(cx, |w, _| {
-        (
-            w.find("settings-body").bounds(),
-            w.find("plugin-key-nano-banana").bounds(),
-        )
-    });
-    let by = row.origin.y - body.origin.y - gpui_kit::px(20.);
-    fx.with_window(cx, |w, cx| {
-        w.scroll(
-            "settings-body",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), -by)),
-            cx,
-        )
-    });
-    fx.settle(cx);
+    // The Plugins dialog's plugin sections hold the key, masked, and never
+    // draw it back (`PluginSettings.svelte`).
+    scroll_to(cx, fx, "plugin-key-nano-banana");
     let (body, field) = fx.with_window(cx, |w, _| {
         (
-            w.find("settings-body").bounds(),
+            w.find("plugins-body").bounds(),
             w.find("plugin-key-field-nano-banana").bounds(),
         )
     });
@@ -299,7 +302,7 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
     fx.settle(cx);
     let (body, row, field) = fx.with_window(cx, |w, _| {
         (
-            w.find("settings-body").bounds(),
+            w.find("plugins-body").bounds(),
             w.find("plugin-key-nano-banana").bounds(),
             w.find("plugin-key-field-nano-banana").bounds(),
         )
@@ -311,6 +314,7 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
     );
     vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
     fx.settle(cx);
+    scroll_to(cx, fx, "plugin-key-nano-banana");
     click(cx, fx, "plugin-key-clear-nano-banana");
     assert_eq!(
         f.keys

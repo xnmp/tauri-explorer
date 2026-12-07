@@ -3,7 +3,8 @@
 //! the job in this window (`ui::background_jobs::start`) and closes; a
 //! start that fails keeps the form with its reason. Without a stored key
 //! the form is replaced by the key warning and Open Settings, which opens
-//! Settings, where the key is entered (Settings → AI, `ui::plugin_keys`). The key itself never
+//! the Plugins dialog, where the key is entered (its plugin sections,
+//! `ui::plugin_keys`, as `PluginSettings.svelte`). The key itself never
 //! reaches this view: it only learns whether one is stored.
 
 use gpui_kit::base::TestTextExt as _;
@@ -352,7 +353,7 @@ impl Render for ImageJobView {
                 .child(
                     text_button("image-job-open-settings", "Open Settings", &tk)
                         .test_support()
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenSettings))),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins))),
                 )
                 .into_any_element()],
             KeyState::Present => {

@@ -99,6 +99,25 @@ pub struct Mutations {
     runtime: admission::Runtime,
 }
 
+/// A forward reservation taken when the effect is asked for
+/// ([`Mutations::forward`]). A future dropped before it settles (never
+/// polled, or cancelled) releases its slot as unchanged, so no pending
+/// entry is stranded.
+struct Reserved {
+    mutations: Arc<Mutations>,
+    reservation: Option<explorer_platform::file_history::model::ForwardReservation>,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        if let Some(reservation) = self.reservation.take() {
+            self.mutations
+                .histories()
+                .finish_forward(reservation, ForwardEffect::Unchanged);
+        }
+    }
+}
+
 impl Mutations {
     pub fn new(runtime: admission::Runtime) -> Arc<Self> {
         Arc::new(Self {
@@ -144,9 +163,20 @@ impl Mutations {
         F: Future<Output = MutationOutcome<T>> + Send + 'static,
     {
         let this = self.clone();
+        // Reserved now, when the effect is asked for (the app reserves when
+        // its command arrives), not when the future first runs: a window
+        // that closes right after asking retires its history client, and
+        // the work it already asked for must still run and settle.
+        let reserved = this
+            .histories()
+            .begin_forward(client, shared)
+            .map(|reservation| Reserved {
+                mutations: this.clone(),
+                reservation: Some(reservation),
+            });
         async move {
-            let reservation = match this.histories().begin_forward(client, shared) {
-                Ok(reservation) => reservation,
+            let mut reserved = match reserved {
+                Ok(reserved) => reserved,
                 Err(error) => {
                     return Forward {
                         result: Err(error),
@@ -180,7 +210,9 @@ impl Mutations {
                 }
                 effect => (effect, None),
             };
-            this.histories().finish_forward(reservation, effect);
+            if let Some(reservation) = reserved.reservation.take() {
+                this.histories().finish_forward(reservation, effect);
+            }
             let warnings: Vec<String> = [outcome.warning, history_warning]
                 .into_iter()
                 .flatten()

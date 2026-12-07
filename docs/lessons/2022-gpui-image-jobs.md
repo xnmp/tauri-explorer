@@ -32,3 +32,9 @@ sized its rows to their content: a long help text made a 1,078px row in a
 600px dialog, its Save button out of reach. Give embedded views and their
 rows `w_full()` and assert the row fits its container
 (`without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing`).
+
+**Review findings (fixed).** The key field is write-only, so Save with it
+untouched must not store an empty key (it erased the stored one); Clear is
+explicit. A finished job refreshes its folder at once, as `plugin-jobs.ts`
+does, rather than waiting for the watcher
+(`generate_starts_the_job_with_the_stored_key_and_shows_its_progress`).

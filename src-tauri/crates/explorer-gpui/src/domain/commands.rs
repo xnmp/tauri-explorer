@@ -79,6 +79,9 @@ pub enum CommandId {
     PreviewPanePositionAuto,
     ToggleTheme,
     SwitchTheme,
+    SwitchLayout,
+    ToggleFloatingIslands,
+    ToggleCompact,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -650,6 +653,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["colors", "appearance", "color scheme", "skin"]
     ),
     cmd!(
+        SwitchLayout,
+        "view.switchLayout",
+        "Switch Layout...",
+        View,
+        None,
+        ["layout theme", "islands", "appearance"]
+    ),
+    // Keeps the retired floatingIslands toggle's id, so its keybindings
+    // still work; it switches the layout theme (#1306).
+    cmd!(
+        ToggleFloatingIslands,
+        "setting.toggle.floatingIslands",
+        "Toggle Floating Islands Layout",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ToggleTheme,
         "view.toggleTheme",
         "Toggle Dark/Light Theme",
@@ -659,6 +680,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     // Generated settings toggles follow the hand-written view commands
     // (`generateToggleCommands`), so a tie in the palette goes to those.
+    cmd!(
+        ToggleCompact,
+        "view.toggleCompact",
+        "Toggle Compact Mode",
+        View,
+        None,
+        []
+    ),
     cmd!(
         ToggleMillerHideEmpty,
         "view.toggleMillerHideEmpty",

@@ -5,7 +5,9 @@
 //! (`--resize-hit`, `--resize-outward`), so a press 5px into the file list
 //! is still the list's (#756). At rest it draws a 1px divider on the edge's
 //! inner pixel; hovered for 250ms, keyboard-focused or dragged it grows to a
-//! 3px accent bar centred on that pixel (a drag at once). It paints and
+//! 3px accent bar centred on that pixel (a drag at once). The layout decides
+//! these (`LayoutTokens::resize`): Floating Islands reaches across the gap,
+//! draws nothing at rest and a capsule grip in the gap when hot. It paints and
 //! hit-tests above the pane beside it (`z-index: 10`). A drag follows the
 //! pointer in design pixels and is saved when it ends; Left/Right step 10px
 //! and Home/End jump to the bounds while it has focus.
@@ -21,10 +23,6 @@ use crate::ui::workspace::WorkspaceView;
 
 /// `--resize-hit`: the strip's width.
 pub const HIT: f32 = 10.0;
-/// `--resize-outward`: how far it reaches past the sidebar's edge.
-pub const OUTWARD: f32 = 3.0;
-/// `--resize-active-width`: the bar while hot.
-pub const ACTIVE_WIDTH: f32 = 3.0;
 /// `--resize-hover-delay`.
 const HOVER_DELAY: Duration = Duration::from_millis(250);
 
@@ -85,24 +83,53 @@ impl SidebarResize {
         cx: &mut Context<WorkspaceView>,
     ) -> AnyElement {
         let hot = self.hot(window);
+        let dragging = self.dragging();
         let scale = tk.scale;
-        let line = if hot {
-            // Centred on the rest line's pixel, the sidebar's last.
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(tk.px(ACTIVE_WIDTH))
-                .right(tk.px(OUTWARD) - (tk.px(ACTIVE_WIDTH) - px(1.)) / 2.)
-                .bg(tk.c(|t| t.accent))
+        // The layout's handle (`[data-region="resize-handle"]`): Default's
+        // line on the edge's inner pixel, or Floating Islands' capsule in
+        // the gutter (#1925).
+        let lt = crate::ui::layout::tokens(window, cx);
+        let r = &lt.resize;
+        let outward = tk.px(r.outward);
+        let colour = if dragging {
+            r.dragging
+        } else if hot {
+            r.hot
         } else {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(px(1.))
-                .right(tk.px(OUTWARD))
-                .bg(tk.c(|t| t.divider))
+            r.rest
+        };
+        let line = match &r.grip {
+            Some(grip) => {
+                let len = if dragging { grip.drag_len } else { grip.len };
+                // A column the capsule's girth wide, centring it vertically.
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(tk.px(grip.girth))
+                    .right(tk.px(grip.at))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .h(tk.px(len))
+                            .rounded(tk.px(grip.girth))
+                            .bg(crate::ui::theme::hsla(colour)),
+                    )
+            }
+            None => {
+                // Centred on the rest line's pixel, the sidebar's last.
+                let width = if hot { r.active_width } else { r.rest_width };
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(tk.px(width))
+                    .right(outward - (tk.px(width) - tk.px(r.rest_width)) / 2.)
+                    .bg(crate::ui::theme::hsla(colour))
+            }
         };
         let handle = div()
             .id("sidebar-resize")
@@ -110,9 +137,9 @@ impl SidebarResize {
             .key_context("SidebarResize")
             .track_focus(&self.focus)
             .absolute()
-            .top_0()
-            .bottom_0()
-            .right(-tk.px(OUTWARD))
+            .top(tk.px(r.end_inset))
+            .bottom(tk.px(r.end_inset))
+            .right(-outward)
             .w(tk.px(HIT))
             .occlude()
             .cursor(CursorStyle::ResizeColumn)

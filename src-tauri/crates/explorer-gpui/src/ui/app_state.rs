@@ -147,6 +147,14 @@ pub struct AppState {
     pub themes_revision: u64,
     /// The newest user-theme read; an older one landing late is dropped.
     themes_generation: u64,
+    /// The layout themes: the built-ins and the user's
+    /// (`<config>/layouts/*.css`, `domain::layout`).
+    pub layouts: crate::domain::layout::LayoutCatalog,
+    /// `layouts/` beside `settings.json` (`None` in tests unless set).
+    pub layouts_dir: Option<PathBuf>,
+    /// Bumped when the layout catalog changes.
+    pub layouts_revision: u64,
+    layouts_generation: u64,
     /// The host text service (`model::ai`): the platform's in the app
     /// (`ui::run`), one that refuses everything otherwise, so no test can
     /// reach a provider or the OS keyring unless it installs a fake.
@@ -306,6 +314,10 @@ impl AppState {
         let themes_dir = settings_file
             .as_ref()
             .and_then(|f: &SettingsFile| f.path().parent().map(|d| d.join("themes")));
+        let layouts_dir = themes_dir
+            .as_ref()
+            .and_then(|d| d.parent())
+            .map(|d| d.join("layouts"));
         let (changes_tx, changes_rx) = futures::channel::mpsc::unbounded();
         let changed: crate::model::mutations::ChangedDirs = Arc::new(move |dirs| {
             let _ = changes_tx.unbounded_send(dirs);
@@ -377,6 +389,10 @@ impl AppState {
             themes_dir,
             themes_revision: 0,
             themes_generation: 0,
+            layouts: Default::default(),
+            layouts_dir,
+            layouts_revision: 0,
+            layouts_generation: 0,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),
             packages: Arc::new(crate::model::plugins::Memory::default()),
@@ -440,6 +456,43 @@ impl AppState {
                 if state.themes != catalog {
                     state.themes = catalog;
                     state.themes_revision += 1;
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// Reads the user layouts before the first window draws, so a user
+    /// layout paints on the first frame.
+    pub fn load_user_layouts_now(&mut self) {
+        if let Some(dir) = &self.layouts_dir {
+            self.layouts = crate::domain::layout::LayoutCatalog::new(&read_user_layouts(dir));
+        }
+    }
+
+    /// A user layout file changed: re-reads the folder off the UI thread;
+    /// only the newest read is adopted (as [`Self::reload_user_themes`]).
+    pub fn reload_user_layouts(cx: &mut App) {
+        let Some(dir) = AppState::get(cx).layouts_dir.clone() else {
+            return;
+        };
+        let state = cx.global_mut::<AppState>();
+        state.layouts_generation += 1;
+        let generation = state.layouts_generation;
+        let read = AppState::spawn_blocking(cx, move || {
+            crate::domain::layout::LayoutCatalog::new(&read_user_layouts(&dir))
+        });
+        cx.spawn(async move |cx| {
+            let catalog = read.await;
+            cx.update(|cx| {
+                if AppState::get(cx).layouts_generation != generation {
+                    return;
+                }
+                let state = cx.global_mut::<AppState>();
+                if state.layouts != catalog {
+                    state.layouts = catalog;
+                    state.layouts_revision += 1;
+                    cx.refresh_windows();
                 }
             })
         })
@@ -684,6 +737,17 @@ impl AppState {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0)
     }
+}
+
+/// The user layouts in `dir`. The platform's theme listing applies the
+/// layouts folder's per-file rules too (512 KiB, regular UTF-8 files, a bad
+/// file skipped without hiding the others); a skipped layout then reads as
+/// missing, which falls back to Default as an invalid one does.
+fn read_user_layouts(dir: &Path) -> Vec<(String, String)> {
+    explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
+        eprintln!("explorer-gpui: user layouts not read: {e}");
+        Vec::new()
+    })
 }
 
 /// The user themes in `dir` (none when it cannot be listed).

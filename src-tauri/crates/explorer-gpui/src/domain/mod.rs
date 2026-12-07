@@ -3,6 +3,7 @@
 
 pub mod ai_filter;
 pub mod ai_suggest;
+pub mod backdrop;
 pub mod clipboard;
 pub mod coalesce;
 pub mod commands;
@@ -24,7 +25,10 @@ pub mod history;
 pub mod image_crop;
 pub mod image_resolution;
 pub mod image_zoom;
+pub mod island_seam;
 pub mod keybindings;
+pub mod layout;
+pub mod layout_css;
 pub mod lazy_cache;
 pub mod list_flow;
 pub mod manual_hidden;

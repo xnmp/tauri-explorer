@@ -1,0 +1,16 @@
+{
+  "islands-main": "Geometry PASS: island bounds, gaps, corners, fill, stroke and the shadow under each island within 1 device pixel / 3 levels.",
+  "islands-light": "Geometry PASS (forced light theme).",
+  "islands-light-flat": "Geometry PASS (premium off).",
+  "islands-dark": "Geometry PASS (forced dark theme).",
+  "islands-dark-flat": "Geometry PASS (premium off).",
+  "islands-zoom100": "Geometry PASS at 100% zoom.",
+  "islands-narrow": "Geometry PASS in the 900px window.",
+  "islands-narrow-dark": "Geometry PASS in the 900px window, dark.",
+  "islands-terminal": "Geometry PASS with the terminal island.",
+  "islands-preview": "Geometry PASS. Not checked by geometry: in the WebView the pane island's drop shadow shows faintly through the preview island's translucent fill at its leading edge; GPUI composites island fills opaque because its shadows are not clipped to the outside of their box.",
+  "islands-tabs-3": "Before the seam fix the selected tab's hole sat 12px (CSS) right of its outline: the bounds canvas was an unpinned absolute child, placed after the tab's padding. After it (geometry-after-seam-fix.json) the left edge matches; the tab's right edge is 3 device px short of the WebView's.",
+  "islands-split": "FAIL by structure: the WebView gives each split pane its own navigation bar inside its island; the shell draws one bar above both pane islands, so the islands start 6px lower and their tops differ.",
+  "islands-context-menu": "Islands PASS; the menu's own top-left corner patch differs (the menu is not a layout island).",
+  "default-main": "Geometry PASS: Default stays one flush surface."
+}

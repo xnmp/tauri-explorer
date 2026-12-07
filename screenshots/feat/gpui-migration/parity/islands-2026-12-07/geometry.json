@@ -1,0 +1,1872 @@
+{
+ "islands-main": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       4.3,
+       0.993
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-light": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      8,
+      8,
+      true
+     ],
+     "right": [
+      344,
+      344,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       13.9,
+       0.99
+      ],
+      13.9,
+      true
+     ],
+     "fill": [
+      [
+       247,
+       247,
+       249
+      ],
+      [
+       247,
+       247,
+       249
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       221,
+       231,
+       244
+      ],
+      [
+       222,
+       232,
+       245
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       232,
+       157,
+       163,
+       170,
+       176
+      ],
+      [
+       233,
+       156,
+       162,
+       170,
+       176
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      355,
+      354,
+      true
+     ],
+     "right": [
+      1592,
+      1592,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       13.9,
+       1.0
+      ],
+      13.9,
+      true
+     ],
+     "fill": [
+      [
+       252,
+       252,
+       253
+      ],
+      [
+       252,
+       252,
+       253
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       226,
+       236,
+       248
+      ],
+      [
+       226,
+       236,
+       248
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       237,
+       157,
+       163,
+       170,
+       176
+      ],
+      [
+       237,
+       156,
+       162,
+       170,
+       176
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      11,
+      10,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-light-flat": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      8,
+      7,
+      true
+     ],
+     "right": [
+      344,
+      344,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       13.9,
+       0.999
+      ],
+      13.9,
+      true
+     ],
+     "fill": [
+      [
+       247,
+       247,
+       249
+      ],
+      [
+       247,
+       247,
+       249
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       234,
+       234,
+       236
+      ],
+      [
+       234,
+       234,
+       236
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       235,
+       157,
+       163,
+       170,
+       176
+      ],
+      [
+       235,
+       156,
+       162,
+       170,
+       176
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      355,
+      354,
+      true
+     ],
+     "right": [
+      1592,
+      1592,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       13.9,
+       1.0
+      ],
+      13.9,
+      true
+     ],
+     "fill": [
+      [
+       252,
+       252,
+       253
+      ],
+      [
+       252,
+       252,
+       253
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       239,
+       239,
+       240
+      ],
+      [
+       239,
+       239,
+       240
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       239,
+       157,
+       163,
+       170,
+       176
+      ],
+      [
+       239,
+       156,
+       162,
+       170,
+       176
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      11,
+      10,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-dark": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      8,
+      8,
+      true
+     ],
+     "right": [
+      343,
+      343,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.984
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       33,
+       33,
+       35
+      ],
+      [
+       33,
+       33,
+       35
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       38,
+       53,
+       60
+      ],
+      [
+       38,
+       53,
+       61
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       50,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       51,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      20,
+      19,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       29.8,
+       1.0
+      ],
+      29.8,
+      true
+     ],
+     "fill": [
+      [
+       64,
+       64,
+       66
+      ],
+      [
+       64,
+       64,
+       66
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       98,
+       98,
+       100
+      ],
+      [
+       98,
+       98,
+       100
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       54,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       55,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      13,
+      12,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-dark-flat": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      8,
+      8,
+      true
+     ],
+     "right": [
+      343,
+      343,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.984
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       33,
+       33,
+       35
+      ],
+      [
+       33,
+       33,
+       35
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       50,
+       50,
+       52
+      ],
+      [
+       50,
+       50,
+       52
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       51,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       51,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      20,
+      19,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       29.8,
+       1.0
+      ],
+      29.8,
+      true
+     ],
+     "fill": [
+      [
+       64,
+       64,
+       66
+      ],
+      [
+       64,
+       64,
+       66
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       98,
+       98,
+       100
+      ],
+      [
+       98,
+       98,
+       100
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       55,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       56,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      13,
+      12,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-zoom100": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      254,
+      254,
+      true
+     ],
+     "right": [
+      1593,
+      1593,
+      true
+     ],
+     "top": [
+      8,
+      8,
+      true
+     ],
+     "bottom": [
+      976,
+      976,
+      true
+     ],
+     "corner": [
+      [
+       3.5,
+       0.995
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       19,
+       20,
+       21
+      ],
+      [
+       49,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-narrow": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      891,
+      891,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      660,
+      660,
+      true
+     ],
+     "corner": [
+      [
+       5.4,
+       0.979
+      ],
+      14.5,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       80,
+       80,
+       34,
+       34,
+       34
+      ],
+      [
+       80,
+       80,
+       33,
+       33,
+       33
+      ],
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-narrow-dark": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      8,
+      8,
+      true
+     ],
+     "right": [
+      343,
+      343,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      667,
+      667,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.984
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       33,
+       33,
+       35
+      ],
+      [
+       33,
+       33,
+       35
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       38,
+       53,
+       60
+      ],
+      [
+       38,
+       53,
+       61
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       50,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       51,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      891,
+      891,
+      true
+     ],
+     "top": [
+      20,
+      19,
+      true
+     ],
+     "bottom": [
+      660,
+      660,
+      true
+     ],
+     "corner": [
+      [
+       29.8,
+       0.997
+      ],
+      29.8,
+      true
+     ],
+     "fill": [
+      [
+       64,
+       64,
+       66
+      ],
+      [
+       64,
+       64,
+       66
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       98,
+       98,
+       100
+      ],
+      [
+       98,
+       98,
+       100
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       105,
+       105,
+       38,
+       38,
+       38
+      ],
+      [
+       105,
+       105,
+       39,
+       39,
+       39
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      13,
+      12,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-tabs-3": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      64,
+      64,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.993
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "active tab",
+    "checks": {
+     "left": [
+      661,
+      677,
+      false
+     ],
+     "right": [
+      974,
+      990,
+      false
+     ],
+     "fill": [
+      [
+       44,
+       39,
+       36
+      ],
+      [
+       45,
+       40,
+       37
+      ],
+      true
+     ],
+     "shade": [
+      [
+       25,
+       20,
+       17
+      ],
+      [
+       26,
+       22,
+       19
+      ],
+      true
+     ]
+    },
+    "pass": false
+   }
+  ],
+  "pass": false,
+  "layout": "floating-islands"
+ },
+ "islands-split": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      979,
+      979,
+      true
+     ],
+     "top": [
+      64,
+      70,
+      false
+     ],
+     "bottom": [
+      961,
+      961,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.997
+      ],
+      29.8,
+      true
+     ],
+     "fill": [
+      [
+       38,
+       34,
+       32
+      ],
+      [
+       59,
+       55,
+       53
+      ],
+      false
+     ],
+     "stroke": [
+      [
+       56,
+       44,
+       36
+      ],
+      [
+       87,
+       69,
+       56
+      ],
+      false
+     ],
+     "shadow": [
+      [
+       63,
+       63,
+       31,
+       31,
+       31
+      ],
+      [
+       63,
+       63,
+       29,
+       29,
+       29
+      ],
+      true
+     ]
+    },
+    "pass": false
+   },
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      979,
+      979,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      64,
+      70,
+      false
+     ],
+     "bottom": [
+      961,
+      961,
+      true
+     ],
+     "corner": [
+      [
+       15.4,
+       0.272
+      ],
+      0.0,
+      false
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       55,
+       53,
+       52
+      ],
+      false
+     ],
+     "stroke": [
+      [
+       227,
+       136,
+       74
+      ],
+      [
+       84,
+       67,
+       55
+      ],
+      false
+     ],
+     "shadow": [
+      [
+       80,
+       80,
+       34,
+       34,
+       34
+      ],
+      [
+       80,
+       80,
+       33,
+       33,
+       33
+      ],
+      true
+     ]
+    },
+    "pass": false
+   },
+   {
+    "region": "gap sidebar|pane",
+    "checks": {
+     "gap": [
+      0,
+      0,
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "active tab",
+    "checks": {
+     "left": [
+      42,
+      59,
+      false
+     ],
+     "right": [
+      355,
+      371,
+      false
+     ],
+     "fill": [
+      [
+       38,
+       36,
+       35
+      ],
+      [
+       40,
+       38,
+       36
+      ],
+      true
+     ],
+     "shade": [
+      [
+       25,
+       20,
+       17
+      ],
+      [
+       26,
+       22,
+       19
+      ],
+      true
+     ]
+    },
+    "pass": false
+   }
+  ],
+  "pass": false,
+  "layout": "floating-islands"
+ },
+ "islands-preview": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      1143,
+      1142,
+      true
+     ],
+     "top": [
+      12,
+      12,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       2.5,
+       0.993
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-terminal": {
+  "regions": [
+   {
+    "region": "pane",
+    "checks": {
+     "left": [
+      8,
+      8,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      965,
+      966,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.987
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       19,
+       20,
+       21,
+       21,
+       22
+      ],
+      [
+       18,
+       19,
+       20,
+       20,
+       21
+      ],
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "layout": "floating-islands"
+ },
+ "islands-context-menu": {
+  "regions": [
+   {
+    "region": "sidebar",
+    "checks": {
+     "left": [
+      356,
+      355,
+      true
+     ],
+     "right": [
+      391,
+      390,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       4.3,
+       0.993
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       19,
+       20,
+       21,
+       21
+      ],
+      [
+       49,
+       19,
+       20,
+       20,
+       21
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "pane 1",
+    "checks": {
+     "left": [
+      442,
+      441,
+      true
+     ],
+     "right": [
+      749,
+      748,
+      true
+     ],
+     "top": [
+      12,
+      12,
+      true
+     ],
+     "bottom": [
+      987,
+      987,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.99
+      ],
+      0.0,
+      true
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       20,
+       20,
+       21,
+       21,
+       22
+      ],
+      [
+       18,
+       18,
+       19,
+       19,
+       19
+      ],
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "right panel",
+    "checks": {
+     "left": [
+      749,
+      748,
+      true
+     ],
+     "right": [
+      1591,
+      1591,
+      true
+     ],
+     "top": [
+      11,
+      11,
+      true
+     ],
+     "bottom": [
+      967,
+      967,
+      true
+     ],
+     "corner": [
+      [
+       0.0,
+       0.923
+      ],
+      0.0,
+      false
+     ],
+     "fill": [
+      [
+       36,
+       33,
+       32
+      ],
+      [
+       36,
+       33,
+       31
+      ],
+      true
+     ],
+     "stroke": [
+      [
+       62,
+       47,
+       37
+      ],
+      [
+       63,
+       47,
+       37
+      ],
+      true
+     ],
+     "shadow": [
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      [
+       49,
+       18,
+       19,
+       20,
+       20
+      ],
+      true
+     ]
+    },
+    "pass": false
+   },
+   {
+    "region": "gap sidebar|pane 1",
+    "checks": {
+     "gap": [
+      51,
+      51,
+      true
+     ]
+    },
+    "pass": true
+   },
+   {
+    "region": "gap pane 1|right panel",
+    "checks": {
+     "gap": [
+      0,
+      0,
+      true
+     ]
+    },
+    "pass": true
+   }
+  ],
+  "pass": false,
+  "layout": "floating-islands"
+ },
+ "default-main": {
+  "regions": [],
+  "pass": true,
+  "layout": "default"
+ }
+}

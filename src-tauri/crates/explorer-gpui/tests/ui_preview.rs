@@ -232,33 +232,42 @@ fn the_right_dock_runs_full_height_beside_the_navigation_bar(cx: &mut TestAppCon
     let fx = fixture(cx);
     show_preview(cx, &fx);
     let dock = bounds(cx, &fx, "preview-dock");
+    // The pane's box (`.explorer-pane`), whose 1px transparent border
+    // frames the nav bar.
+    let pane = bounds(cx, &fx, "explorer-pane");
     let nav = bounds(cx, &fx, "nav-bar");
     let status = bounds(cx, &fx, "status-bar");
     assert_eq!(
         dock.top(),
-        nav.top(),
-        "the dock starts level with the nav bar"
+        pane.top(),
+        "the dock starts level with the pane and its nav bar"
     );
+    assert_eq!(nav.top(), pane.top() + px(1.));
     assert_eq!(dock.bottom(), status.top(), "and ends at the status bar");
-    assert_eq!(nav.right(), dock.left(), "the nav bar stops at the dock");
+    assert_eq!(pane.right(), dock.left(), "the pane stops at the dock");
+    assert_eq!(
+        nav.right(),
+        pane.right() - px(1.),
+        "and its nav bar with it"
+    );
     let column = bounds(cx, &fx, "pane-column");
     assert_eq!(column.right(), dock.left());
     assert_eq!(
         nav.left(),
-        column.left(),
-        "the nav bar spans its pane column"
+        column.left() + px(1.),
+        "the nav bar spans its pane column, inside the pane's border"
     );
 
     run(cx, &fx, CommandId::PreviewPanePositionTop);
     let dock = bounds(cx, &fx, "preview-dock");
-    let nav = bounds(cx, &fx, "nav-bar");
+    let pane = bounds(cx, &fx, "explorer-pane");
     assert_eq!(
         dock.bottom(),
-        nav.top(),
-        "a top dock sits above the nav bar"
+        pane.top(),
+        "a top dock sits above the pane and its nav bar"
     );
-    assert_eq!(dock.left(), nav.left(), "both span the centre column");
-    assert_eq!(dock.right(), nav.right());
+    assert_eq!(dock.left(), pane.left(), "both span the centre column");
+    assert_eq!(dock.right(), pane.right());
 
     run(cx, &fx, CommandId::PreviewPanePositionBottom);
     let dock = bounds(cx, &fx, "preview-dock");

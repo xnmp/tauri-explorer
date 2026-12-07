@@ -41,12 +41,13 @@ pub enum Reload {
     Settings,
     /// A user colour theme (`themes/*.css`): re-read the theme catalog.
     Themes,
+    /// A user layout (`layouts/*.css`): re-read the layout catalog, which
+    /// re-applies it live in every window (`docs/layout-themes.md`).
+    Layouts,
     /// A file this shell does not read. The WebView's `bookmarks.json`,
-    /// `folder-views.json`, `ai-connections.json` and user theme/layout CSS
-    /// have no reader here: bookmarks, recent folders and keybinding
+    /// `folder-views.json` and `ai-connections.json` have no reader here: bookmarks, recent folders and keybinding
     /// overrides live in this shell's own `gpui-state.json`, which only this
-    /// process writes (the platform does not report it). User layouts are
-    /// not drawn by this shell.
+    /// process writes (the platform does not report it).
     Ignored,
 }
 
@@ -56,6 +57,8 @@ pub fn reload_for(name: &str) -> Reload {
         name if name.starts_with("themes/") && name.ends_with(".css") => Reload::Themes,
         // The folder itself (created, removed, renamed).
         "themes" => Reload::Themes,
+        name if name.starts_with("layouts/") && name.ends_with(".css") => Reload::Layouts,
+        "layouts" => Reload::Layouts,
         _ => Reload::Ignored,
     }
 }
@@ -120,16 +123,18 @@ mod tests {
     use super::{reload_for, Reload};
 
     #[test]
-    fn settings_json_and_user_themes_reload_and_nothing_else() {
+    fn settings_json_user_themes_and_layouts_reload_and_nothing_else() {
         assert_eq!(reload_for("settings.json"), Reload::Settings);
         assert_eq!(reload_for("themes/mine.css"), Reload::Themes);
         assert_eq!(reload_for("themes"), Reload::Themes);
+        assert_eq!(reload_for("layouts/wide.css"), Reload::Layouts);
+        assert_eq!(reload_for("layouts"), Reload::Layouts);
         for other in [
             "bookmarks.json",
             "folder-views.json",
             "ai-connections.json",
             "themes/readme.txt",
-            "layouts/wide.css",
+            "layouts/notes.txt",
             "gpui-state.json",
         ] {
             assert_eq!(reload_for(other), Reload::Ignored, "{other}");

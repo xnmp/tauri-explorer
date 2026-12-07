@@ -202,12 +202,17 @@ fn click_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
 /// Turns the setting on or off through the Settings dialog, as a user does.
 fn set_row_thumbnails(cx: &mut TestAppContext, fx: &Fixture, on: bool) {
     keys(cx, fx, "ctrl-,");
+    // Search for the row: the Appearance section is taller than the window.
+    cx.simulate_input(fx.handle, "thumbnails in details");
+    settle(cx, fx);
     let now = fx
         .ws
         .read_with(cx, |_, cx| AppState::get(cx).settings.row_thumbnails);
     if now != on {
         click_id(cx, fx, "setting-toggle-row-thumbnails");
     }
+    // The first Escape clears the search, the second closes Settings.
+    keys(cx, fx, "escape");
     keys(cx, fx, "escape");
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()),

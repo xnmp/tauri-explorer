@@ -1303,35 +1303,40 @@ impl PreviewView {
             DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
         };
         let scale = tk.scale;
-        root.border_color(tk.c(|t| t.divider))
-            .map(|d| match position {
-                DockPosition::Right => d.border_l_1(),
-                DockPosition::Bottom => d.border_t_1(),
-                DockPosition::Top => d.border_b_1(),
-            })
-            .child(
-                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
-                    .inside(edge)
-                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-            )
-            .on_drag_move::<PreviewResize>(cx.listener(
-                move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
-                    let (anchor, pointer) = match position {
-                        DockPosition::Right => (e.bounds.right(), e.event.position.x),
-                        DockPosition::Bottom => (e.bounds.bottom(), e.event.position.y),
-                        DockPosition::Top => (e.bounds.top(), e.event.position.y),
-                    };
-                    this.draft = Some(preview::dock_size_at(
-                        position,
-                        f32::from(anchor) / scale,
-                        f32::from(pointer) / scale,
-                    ));
-                    cx.notify();
-                },
-            ))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_resize))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_resize))
-            .into_any_element()
+        // The body's divider on its docked edge; a layout may drop it
+        // (Floating Islands: the island's own border bounds it).
+        let rule = crate::ui::layout::tokens(window, cx).preview_rule;
+        root.when_some(rule, |d, rule| {
+            d.border_color(crate::ui::theme::hsla(rule))
+                .map(|d| match position {
+                    DockPosition::Right => d.border_l_1(),
+                    DockPosition::Bottom => d.border_t_1(),
+                    DockPosition::Top => d.border_b_1(),
+                })
+        })
+        .child(
+            resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+                .inside(edge)
+                .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
+        )
+        .on_drag_move::<PreviewResize>(cx.listener(
+            move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
+                let (anchor, pointer) = match position {
+                    DockPosition::Right => (e.bounds.right(), e.event.position.x),
+                    DockPosition::Bottom => (e.bounds.bottom(), e.event.position.y),
+                    DockPosition::Top => (e.bounds.top(), e.event.position.y),
+                };
+                this.draft = Some(preview::dock_size_at(
+                    position,
+                    f32::from(anchor) / scale,
+                    f32::from(pointer) / scale,
+                ));
+                cx.notify();
+            },
+        ))
+        .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_resize))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_resize))
+        .into_any_element()
     }
 }
 

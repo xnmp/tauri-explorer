@@ -1,7 +1,8 @@
-//! "Switch Theme..." (`ThemePicker.svelte`, #251, #164, #585): the colour
-//! themes in the catalog with a filter; moving the selection previews the
-//! theme live, Enter (or a click) commits it to `settings.json`, Escape (or
-//! a click outside) restores the saved one.
+//! "Switch Theme..." and "Switch Layout..." (`ThemePicker.svelte`, #251,
+//! #164, #585, layouts #1306): the colour themes or the layouts in their
+//! catalog with a filter; moving the selection previews the choice live,
+//! Enter (or a click) commits it to `settings.json`, Escape (or a click
+//! outside) restores the saved one.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -16,10 +17,18 @@ pub enum ThemePickerEvent {
     Closed,
 }
 
+/// What the picker chooses (`ThemePicker.svelte`'s `kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Color,
+    Layout,
+}
+
 impl EventEmitter<ThemePickerEvent> for ThemePicker {}
 
 pub struct ThemePicker {
     pub input: Entity<InputState>,
+    kind: Kind,
     list: ThemeList,
     scroll: ScrollHandle,
     closed: bool,
@@ -28,27 +37,52 @@ pub struct ThemePicker {
 
 impl ThemePicker {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_kind(Kind::Color, window, cx)
+    }
+
+    pub fn with_kind(kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
-        let choices: Vec<Choice> = state
-            .themes
-            .themes()
-            .iter()
-            .map(|t| Choice {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                description: t.description.clone(),
-            })
-            .collect();
-        let saved = state
-            .themes
-            .resolve(&state.settings.theme, theme::system_dark(window))
-            .id
-            .clone();
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                "Select Color Theme (\u{2191}\u{2193} preview, Enter to apply, Esc to revert)",
-            )
-        });
+        let (choices, saved, title): (Vec<Choice>, String, &str) = match kind {
+            Kind::Color => (
+                state
+                    .themes
+                    .themes()
+                    .iter()
+                    .map(|t| Choice {
+                        id: t.id.clone(),
+                        name: t.name.clone(),
+                        description: t.description.clone(),
+                    })
+                    .collect(),
+                state
+                    .themes
+                    .resolve(&state.settings.theme, theme::system_dark(window))
+                    .id
+                    .clone(),
+                "Select Color Theme",
+            ),
+            Kind::Layout => (
+                state
+                    .layouts
+                    .layouts()
+                    .iter()
+                    .map(|l| Choice {
+                        id: l.id.clone(),
+                        name: l.name.clone(),
+                        description: l.description.clone(),
+                    })
+                    .collect(),
+                state
+                    .layouts
+                    .resolve(&state.settings.layout_theme)
+                    .id
+                    .clone(),
+                "Select Layout",
+            ),
+        };
+        let placeholder =
+            format!("{title} (\u{2191}\u{2193} preview, Enter to apply, Esc to revert)");
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |st, cx| st.focus(window, cx));
         let sub = cx.subscribe_in(
             &input,
@@ -65,6 +99,7 @@ impl ThemePicker {
         );
         Self {
             input,
+            kind,
             list: ThemeList::new(choices, &saved),
             scroll: ScrollHandle::new(),
             closed: false,
@@ -83,7 +118,10 @@ impl ThemePicker {
 
     fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_id() {
-            theme::preview(&id, window, cx);
+            match self.kind {
+                Kind::Color => theme::preview(&id, window, cx),
+                Kind::Layout => crate::ui::layout::preview(Some(id), cx),
+            }
             window.refresh();
         }
         if let Some(i) = self.list.selected_index() {
@@ -95,7 +133,10 @@ impl ThemePicker {
     /// Enter or a click: saves the highlighted theme.
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_id() {
-            AppState::update_settings(cx, |s| s.theme = id.clone());
+            match self.kind {
+                Kind::Color => AppState::update_settings(cx, |s| s.theme = id.clone()),
+                Kind::Layout => AppState::update_settings(cx, |s| s.layout_theme = id.clone()),
+            }
             self.close(window, cx);
         }
     }
@@ -112,8 +153,13 @@ impl ThemePicker {
         self.closed = true;
         // Every close path re-applies the saved theme: after a commit that
         // is the new one, so a commit is never reverted (#251, #164).
-        let settings = AppState::get(cx).settings.clone();
-        theme::apply_settings(&settings, window, cx);
+        match self.kind {
+            Kind::Color => {
+                let settings = AppState::get(cx).settings.clone();
+                theme::apply_settings(&settings, window, cx);
+            }
+            Kind::Layout => crate::ui::layout::preview(None, cx),
+        }
         window.refresh();
         cx.emit(ThemePickerEvent::Closed);
     }
@@ -148,8 +194,10 @@ impl Render for ThemePicker {
             .enumerate()
             .map(|(i, choice)| {
                 let is_selected = Some(i) == selected;
-                let def = catalog.resolve(&choice.id, false);
-                let t = catalog.tokens(&def.id, false);
+                let swatch = (self.kind == Kind::Color).then(|| {
+                    let def = catalog.resolve(&choice.id, false);
+                    catalog.tokens(&def.id, false)
+                });
                 let id = choice.id.clone();
                 let name = choice.name.clone();
                 div()
@@ -169,16 +217,17 @@ impl Render for ThemePicker {
                         }
                         this.commit(window, cx);
                     }))
-                    // The swatch: the theme's accent ringed by its divider.
-                    .child(
+                    // The swatch: the theme's accent ringed by its divider
+                    // (layouts have none).
+                    .children(swatch.map(|t| {
                         div()
                             .flex_none()
                             .size(tk.px(20.))
                             .rounded_full()
                             .bg(hsla(t.accent))
                             .border_2()
-                            .border_color(hsla(t.divider.over(t.background))),
-                    )
+                            .border_color(hsla(t.divider.over(t.background)))
+                    }))
                     .child(
                         div()
                             .flex()

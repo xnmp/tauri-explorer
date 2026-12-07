@@ -1,0 +1,351 @@
+//! Applies the layout theme (`domain::layout`) to GPUI: the resolved
+//! [`LayoutTokens`] for the window's settings and theme, the conversions
+//! from CSS boxes to GPUI styles, and the two rasters GPUI cannot draw as
+//! quads (the window body's gradients and the island tab seam).
+//!
+//! Every view reads the same tokens through [`tokens`]; nothing branches on
+//! a layout's id. A layout changes what the tokens say, and a new layout is a
+//! stylesheet, not code (README § Layouts).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::*;
+
+use crate::domain::island_seam::{self, Seam};
+use crate::domain::layout::{
+    Background, Context as LayoutContext, LayoutTokens, Panel, Shadow, ThemeVars,
+};
+use crate::domain::theme::Rgba;
+use crate::ui::app_state::AppState;
+use crate::ui::theme::{hsla, ActiveTheme, Tokens};
+
+/// What the tokens were resolved for.
+#[derive(Debug, Clone, PartialEq)]
+struct Key {
+    layout: String,
+    theme: String,
+    premium: bool,
+    compact: bool,
+    status_bar: bool,
+    layouts: u64,
+    themes: u64,
+    dppx: u32,
+}
+
+/// The tokens last resolved, and the layout the picker previews.
+#[derive(Default)]
+pub struct ActiveLayout {
+    cached: RefCell<Option<(Key, Rc<LayoutTokens>)>>,
+    /// Switch Layout…'s live preview (Escape restores the setting).
+    pub preview: Option<String>,
+}
+
+impl Global for ActiveLayout {}
+
+/// The layout the window draws now: the picker's preview, else the setting.
+pub fn requested(cx: &App) -> String {
+    cx.try_global::<ActiveLayout>()
+        .and_then(|a| a.preview.clone())
+        .unwrap_or_else(|| AppState::get(cx).settings.layout_theme.clone())
+}
+
+/// Switch Layout...'s live preview: `Some(id)` draws that layout in
+/// every window until `None` restores the setting.
+pub fn preview(id: Option<String>, cx: &mut App) {
+    if cx.try_global::<ActiveLayout>().is_none() {
+        cx.set_global(ActiveLayout::default());
+    }
+    cx.global_mut::<ActiveLayout>().preview = id;
+    cx.refresh_windows();
+}
+
+/// The resolved tokens for `window`.
+pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
+    let state = AppState::get(cx);
+    let settings = &state.settings;
+    let theme_id = cx
+        .try_global::<ActiveTheme>()
+        .map(|t| t.id.clone())
+        .unwrap_or_else(|| settings.theme.clone());
+    let key = Key {
+        layout: requested(cx),
+        theme: theme_id.clone(),
+        premium: settings.premium_theme,
+        compact: settings.compact,
+        status_bar: settings.show_status_bar,
+        layouts: state.layouts_revision,
+        themes: state.themes_revision,
+        dppx: (window.scale_factor() * 100.0).round() as u32,
+    };
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        if let Some((k, t)) = active.cached.borrow().as_ref() {
+            if *k == key {
+                return t.clone();
+            }
+        }
+    }
+    let def = state
+        .themes
+        .resolve(&theme_id, crate::ui::theme::system_dark(window));
+    let lookup = |n: &str| state.themes.lookup_for(def, n, settings.premium_theme);
+    let vars = ThemeVars {
+        id: &def.id,
+        dark: def.dark,
+        premium: settings.premium_theme,
+        lookup: &lookup,
+    };
+    let resolved = Rc::new(LayoutTokens::resolve(
+        &state.layouts,
+        &key.layout,
+        &vars,
+        LayoutContext {
+            compact: settings.compact,
+            dppx: window.scale_factor(),
+            status_bar: settings.show_status_bar,
+        },
+    ));
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        *active.cached.borrow_mut() = Some((key, resolved.clone()));
+    }
+    resolved
+}
+
+/// A CSS length (design pixels) at the zoom, unrounded: the WebView scales
+/// borders and shadows with CSS `zoom` and antialiases fractions.
+pub fn len(tk: &Tokens, v: f32) -> Pixels {
+    px(v * tk.scale)
+}
+
+/// GPUI's box shadows from CSS ones. CSS blurs with a Gaussian of sigma
+/// `blur / 2`; GPUI's `blur_radius` is that sigma (its shader takes it as
+/// sigma and its bounds dilate by three of them).
+pub fn shadows(tk: &Tokens, list: &[Shadow]) -> Vec<BoxShadow> {
+    list.iter()
+        .map(|s| BoxShadow {
+            color: hsla(s.color),
+            offset: point(len(tk, s.x), len(tk, s.y)),
+            blur_radius: len(tk, s.blur / 2.0),
+            spread_radius: len(tk, s.spread),
+            inset: s.inset,
+        })
+        .collect()
+}
+
+/// Styles `el` as `panel`'s box: fill, corners, border and shadows. The
+/// fill is composited over `under` (the window body's colour), as the
+/// browser paints a translucent panel over it.
+///
+/// CSS draws inset shadows inside the padding box; GPUI draws an element's
+/// inside its border box, where a bordered panel's border then covers them
+/// (the islands' bottom contact line). So a bordered panel's inset shadows
+/// go on its first child, a layer filling the padding box, which paints
+/// before the panel's content as CSS paints them before its children.
+pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Tokens) -> E {
+    let radius = len(tk, p.radius);
+    let mut el = el
+        .bg(hsla(crate::domain::layout::over_any(p.fill, under)))
+        .rounded(radius);
+    let (inset, outer): (Vec<Shadow>, Vec<Shadow>) =
+        p.shadows.iter().cloned().partition(|s| s.inset);
+    let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
+    if let Some(b) = p.border {
+        el = el.border(border).border_color(hsla(b.color));
+    }
+    let own = if border > px(0.0) {
+        outer
+    } else {
+        p.shadows.clone()
+    };
+    if !own.is_empty() {
+        el = el.shadow(shadows(tk, &own));
+    }
+    if border > px(0.0) && !inset.is_empty() {
+        el = el.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded((radius - border).max(px(0.0)))
+                .shadow(shadows(tk, &inset)),
+        );
+    }
+    el
+}
+
+/// The window body's colour at `(x, y)` of a `w` x `h` window (CSS
+/// pixels): its gradients over its base colour, as the raster paints it.
+/// For marks that must match the body under them (the tab titles' fades).
+pub fn body_at(t: &LayoutTokens, x: f32, y: f32, w: f32, h: f32) -> Rgba {
+    crate::domain::backdrop::color_at(&t.app, x, y, w, h)
+}
+
+/// One window's current raster in one slot: (window id, slot, key, image).
+type Raster = (u64, &'static str, RasterKey, Arc<RenderImage>);
+
+thread_local! {
+    /// Each window's current rasters, so a replaced image leaves the atlas.
+    static RASTERS: RefCell<Vec<Raster>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum RasterKey {
+    Body(Background, u32, u32),
+    Seam(SeamKey),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SeamKey {
+    seam: Seam,
+    scale: u32,
+}
+
+fn render_image(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let mut bgra = rgba;
+    for p in bgra.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+    }
+    let buffer = image::ImageBuffer::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+/// The window's raster for `slot`, rebuilt (and the old one dropped from
+/// the atlas) only when `key` changes.
+fn raster(
+    window: &mut Window,
+    slot: &'static str,
+    key: RasterKey,
+    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<Arc<RenderImage>> {
+    let id = window.window_handle().window_id().as_u64();
+    let cached = RASTERS.with(|r| {
+        r.borrow()
+            .iter()
+            .find(|(w, s, k, _)| *w == id && *s == slot && *k == key)
+            .map(|(_, _, _, img)| img.clone())
+    });
+    if cached.is_some() {
+        return cached;
+    }
+    let (w, h, rgba) = build()?;
+    let image = render_image(w, h, rgba)?;
+    let old = RASTERS.with(|r| {
+        let mut r = r.borrow_mut();
+        let old = r
+            .iter()
+            .position(|(w, s, _, _)| *w == id && *s == slot)
+            .map(|i| r.remove(i).3);
+        r.push((id, slot, key, image.clone()));
+        old
+    });
+    if let Some(old) = old {
+        let _ = window.drop_image(old);
+    }
+    Some(image)
+}
+
+/// Forgets a closed window's rasters.
+pub fn forget_window(id: u64) {
+    RASTERS.with(|r| r.borrow_mut().retain(|(w, ..)| *w != id));
+}
+
+/// The window body (`[data-region="app"]`): a flat colour is the root's
+/// background; gradient layers paint from a raster at half the device
+/// resolution (they are smooth, and the sampler filters linearly).
+pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
+    if t.app.is_flat() {
+        return None;
+    }
+    let bg = t.app.clone();
+    Some(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let scale = window.scale_factor();
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
+                let image = raster(window, "body", key, || {
+                    Some(crate::domain::backdrop::rasterize(&bg, w, h, scale, 2))
+                });
+                if let Some(image) = image {
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element(),
+    )
+}
+
+/// The island tab seam: strip shade, pockets, the tab's shadows and the
+/// outline. `build` makes the [`Seam`] at paint time from the layer's
+/// bounds (the title row's width, from its top) and the window, in CSS
+/// pixels: the tabs' bounds it needs are recorded in this frame's prepaint,
+/// which runs before any paint. `height` is the layer's box (the bar plus
+/// the pockets below it).
+pub fn seam(
+    zoom: f32,
+    height: Pixels,
+    build: impl Fn(Bounds<Pixels>, &Window) -> Option<Seam> + 'static,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let Some(seam) = build(bounds, window) else {
+                return;
+            };
+            let device = window.scale_factor();
+            let scale = zoom * device;
+            // One device pixel, as the WebView's marks paint it.
+            let stroke = 1.0 / scale;
+            let key = RasterKey::Seam(SeamKey {
+                seam: seam.clone(),
+                scale: (scale * 1000.0).round() as u32,
+            });
+            let image = raster(window, "seam", key, || {
+                let p = seam.rasterize(scale, stroke);
+                (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
+            });
+            if let Some(image) = image {
+                let size = image.size(0);
+                let image_bounds = Bounds::new(
+                    bounds.origin,
+                    gpui_kit::size(
+                        px(size.width.0 as f32 / device),
+                        px(size.height.0 as f32 / device),
+                    ),
+                );
+                let _ = window.paint_image(
+                    image_bounds,
+                    image_bounds,
+                    Corners::default(),
+                    image,
+                    0,
+                    false,
+                );
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .right_0()
+    .h(height)
+    .into_any_element()
+}
+
+/// The tab strip's lead before the first tab (`tabStripPadding`), so the
+/// first tab's foot clears the surface's rounded corner.
+pub fn strip_lead(t: &LayoutTokens) -> f32 {
+    island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
+}
+
+/// Whether the seam needs the raster: rounded surface corners or tab
+/// shadows, which quads cannot draw. A flat seam keeps its quads.
+pub fn raster_seam(t: &LayoutTokens) -> bool {
+    t.tab.surface_radius > 0.0 || t.tab.lift.is_some() || t.tab.key.is_some()
+}

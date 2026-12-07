@@ -429,10 +429,15 @@ impl ThemeCatalog {
             .expect("the bundled themes are never empty")
     }
 
-    /// The tokens `requested` draws with.
+    /// The tokens `requested` draws with (Premium Theme Effects off).
     pub fn tokens(&self, requested: &str, system_dark: bool) -> ThemeTokens {
+        self.tokens_for(requested, system_dark, false)
+    }
+
+    /// The tokens `requested` draws with, Premium Theme Effects `premium`.
+    pub fn tokens_for(&self, requested: &str, system_dark: bool, premium: bool) -> ThemeTokens {
         let def = self.resolve(requested, system_dark);
-        ThemeTokens::from_def(def, &self.root)
+        ThemeTokens::from_vars(def, def.vars_for(premium), &self.root)
     }
 
     /// A theme's own `--<name>` colour, if it sets one (the terminal's
@@ -442,8 +447,18 @@ impl ThemeCatalog {
         theme_css::color(raw, &|n| self.lookup(def, n), def.dark)
     }
 
-    fn lookup(&self, def: &ThemeDef, name: &str) -> Option<String> {
-        def.vars.get(name).or_else(|| self.root.get(name)).cloned()
+    /// A theme variable's raw value: the theme's own, else the bundled
+    /// `:root` defaults (layouts resolve against it, `domain::layout`).
+    pub fn lookup(&self, def: &ThemeDef, name: &str) -> Option<String> {
+        self.lookup_for(def, name, false)
+    }
+
+    /// [`Self::lookup`] with Premium Theme Effects `premium`.
+    pub fn lookup_for(&self, def: &ThemeDef, name: &str, premium: bool) -> Option<String> {
+        def.vars_for(premium)
+            .get(name)
+            .or_else(|| self.root.get(name))
+            .cloned()
     }
 }
 
@@ -451,8 +466,18 @@ impl ThemeTokens {
     /// Resolves a theme's variables; any it leaves unset or unparseable
     /// (a gradient) come from [`LIGHT`] or [`DARK`] by its scheme.
     pub fn from_def(def: &ThemeDef, root: &HashMap<String, String>) -> ThemeTokens {
+        Self::from_vars(def, &def.vars, root)
+    }
+
+    /// [`Self::from_def`] over one of the theme's variable sets
+    /// ([`ThemeDef::vars_for`]).
+    pub fn from_vars(
+        def: &ThemeDef,
+        vars: &HashMap<String, String>,
+        root: &HashMap<String, String>,
+    ) -> ThemeTokens {
         let base = if def.dark { DARK } else { LIGHT };
-        let lookup = |n: &str| def.vars.get(n).or_else(|| root.get(n)).cloned();
+        let lookup = |n: &str| vars.get(n).or_else(|| root.get(n)).cloned();
         let c = |name: &str, fallback: Rgba| {
             lookup(name)
                 .and_then(|raw| theme_css::color(&raw, &lookup, def.dark))

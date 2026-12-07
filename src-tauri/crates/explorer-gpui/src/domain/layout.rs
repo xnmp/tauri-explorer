@@ -1,0 +1,1495 @@
+//! Layout themes as data (#2022): the WebView's layout stylesheets
+//! (`src/lib/layouts/*.css`, embedded at build time, plus user layouts in
+//! `<config>/layouts/*.css`) resolved through [`layout_css::Cascade`] into
+//! typed [`LayoutTokens`] the shell's chrome reads. Nothing here is
+//! transcribed from a layout: a value either comes from the CSS or from the
+//! component stylesheet it overrides, which the native rules below cite.
+//!
+//! How a layout applies (`docs/layout-themes.md`, `state/layout.svelte.ts`):
+//! the startup sheets (`window-surfaces.css`, `default.css`,
+//! `floating-islands.css`, all scoped by `data-layout-base`), then the lazily
+//! loaded base sheet (Hairline Ledger, Soft Cards: plain `:root` rules), then
+//! the user's file, then `compact-density.css` while Compact is on. The root
+//! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
+//! and `data-density`. This shell has no native window material, so
+//! `[data-material]`/`[data-native-backdrop]` never match (the opaque
+//! branch of every layout applies) and reduced transparency is off.
+//!
+//! The native rules (component CSS the layouts override, cited per field)
+//! are the only hand-written values: [`Component`].
+
+use std::collections::HashMap;
+
+use crate::domain::layout_css::{self, Cascade, Env, Invalid, Num};
+use crate::domain::theme::Rgba;
+use crate::domain::theme_css;
+
+/// The built-in layout every unknown or broken id falls back to.
+pub const DEFAULT_ID: &str = "default";
+pub const FLOATING_ISLANDS_ID: &str = "floating-islands";
+
+/// A built-in base: the stylesheet and arrangement a layout starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Base {
+    Default,
+    FloatingIslands,
+    HairlineLedger,
+    SoftCards,
+}
+
+impl Base {
+    pub const ALL: [Base; 4] = [
+        Base::Default,
+        Base::FloatingIslands,
+        Base::HairlineLedger,
+        Base::SoftCards,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Base::Default => DEFAULT_ID,
+            Base::FloatingIslands => FLOATING_ISLANDS_ID,
+            Base::HairlineLedger => "hairline-ledger",
+            Base::SoftCards => "soft-cards",
+        }
+    }
+
+    /// `@extends` value: an unknown one, and `compact` (the former Compact
+    /// layout, #1878), mean Default.
+    pub fn from_id(id: &str) -> Base {
+        Base::ALL
+            .into_iter()
+            .find(|b| b.id() == id.trim())
+            .unwrap_or(Base::Default)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Base::Default => "Default",
+            Base::FloatingIslands => "Floating Islands",
+            Base::HairlineLedger => "Hairline Ledger",
+            Base::SoftCards => "Soft Cards",
+        }
+    }
+
+    /// Its stylesheet. Default and Floating Islands ship in the startup
+    /// CSS (scoped by their base attribute, so always loaded); the others
+    /// load on demand and use plain `:root` rules.
+    fn css(self) -> &'static str {
+        match self {
+            Base::Default => DEFAULT_CSS,
+            Base::FloatingIslands => FLOATING_ISLANDS_CSS,
+            Base::HairlineLedger => HAIRLINE_LEDGER_CSS,
+            Base::SoftCards => SOFT_CARDS_CSS,
+        }
+    }
+
+    fn startup(self) -> bool {
+        matches!(self, Base::Default | Base::FloatingIslands)
+    }
+}
+
+const WINDOW_SURFACES_CSS: &str =
+    include_str!("../../../../../src/lib/layouts/window-surfaces.css");
+const DEFAULT_CSS: &str = include_str!("../../../../../src/lib/layouts/default.css");
+const FLOATING_ISLANDS_CSS: &str =
+    include_str!("../../../../../src/lib/layouts/floating-islands.css");
+const HAIRLINE_LEDGER_CSS: &str =
+    include_str!("../../../../../src/lib/layouts/hairline-ledger.css");
+const SOFT_CARDS_CSS: &str = include_str!("../../../../../src/lib/layouts/soft-cards.css");
+const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
+
+/// The WebView's user-layout limit (`config::list_layouts`).
+pub const MAX_LAYOUT_BYTES: usize = 512 * 1024;
+
+/// One selectable layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub base: Base,
+    /// The user's stylesheet (`None` for a built-in).
+    user: Option<Vec<layout_css::Rule>>,
+    /// Why the file cannot apply; the layout then draws as Default.
+    pub invalid: Option<Invalid>,
+}
+
+/// The built-ins, then valid-or-not user layouts in file-name order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutCatalog {
+    layouts: Vec<LayoutDef>,
+    window_surfaces: Vec<layout_css::Rule>,
+    startup: Vec<Vec<layout_css::Rule>>,
+    lazy: HashMap<Base, Vec<layout_css::Rule>>,
+    compact: Vec<layout_css::Rule>,
+}
+
+impl Default for LayoutCatalog {
+    fn default() -> Self {
+        Self::new(&[])
+    }
+}
+
+/// Title case of a file stem (`dense-grid` → "Dense Grid").
+fn title_case(stem: &str) -> String {
+    stem.split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A user file's id, or `None` for a name the WebView does not list (a
+/// plain `.css` file name, no folder, no leading dot).
+pub fn user_layout_id(file: &str) -> Option<&str> {
+    let stem = file.strip_suffix(".css")?;
+    let ok = !stem.is_empty()
+        && !stem.starts_with('.')
+        && !stem.contains(['/', '\\'])
+        && Base::ALL.iter().all(|b| b.id() != stem);
+    ok.then_some(stem)
+}
+
+impl LayoutCatalog {
+    /// `user`: `(file name, css)` pairs as the platform lists them.
+    pub fn new(user: &[(String, String)]) -> Self {
+        let mut layouts: Vec<LayoutDef> = Base::ALL
+            .iter()
+            .map(|&b| {
+                let meta = layout_css::meta(b.css()).unwrap_or_default();
+                LayoutDef {
+                    id: b.id().to_string(),
+                    name: b.name().to_string(),
+                    description: meta.description.unwrap_or_default(),
+                    base: b,
+                    user: None,
+                    invalid: None,
+                }
+            })
+            .collect();
+        let mut files: Vec<&(String, String)> = user.iter().collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (file, css) in files {
+            let Some(id) = user_layout_id(file) else {
+                continue;
+            };
+            let parsed = if css.len() > MAX_LAYOUT_BYTES {
+                Err(Invalid::Empty)
+            } else {
+                layout_css::meta(css)
+            };
+            let rules = layout_css::parse(css);
+            let (meta, invalid) = match parsed {
+                Ok(m) if rules.is_empty() => (m, Some(Invalid::NoRules)),
+                Ok(m) => (m, None),
+                Err(e) => (layout_css::Meta::default(), Some(e)),
+            };
+            let def = LayoutDef {
+                id: id.to_string(),
+                name: meta.name.unwrap_or_else(|| title_case(id)),
+                description: meta.description.unwrap_or_default(),
+                base: Base::from_id(meta.extends.as_deref().unwrap_or(DEFAULT_ID)),
+                user: invalid.is_none().then_some(rules),
+                invalid,
+            };
+            layouts.retain(|l| l.id != def.id);
+            layouts.push(def);
+        }
+        Self {
+            layouts,
+            window_surfaces: layout_css::parse(WINDOW_SURFACES_CSS),
+            startup: Base::ALL
+                .iter()
+                .filter(|b| b.startup())
+                .map(|b| layout_css::parse(b.css()))
+                .collect(),
+            lazy: Base::ALL
+                .iter()
+                .filter(|b| !b.startup())
+                .map(|&b| (b, layout_css::parse(b.css())))
+                .collect(),
+            compact: layout_css::parse(COMPACT_CSS),
+        }
+    }
+
+    pub fn layouts(&self) -> &[LayoutDef] {
+        &self.layouts
+    }
+
+    /// The layout `requested` draws: itself when it is listed and valid,
+    /// else Default (a missing or broken file keeps the selection, so
+    /// restoring the file restores it).
+    pub fn resolve(&self, requested: &str) -> &LayoutDef {
+        let requested = if requested == "compact" {
+            DEFAULT_ID
+        } else {
+            requested
+        };
+        self.layouts
+            .iter()
+            .find(|l| l.id == requested && l.invalid.is_none())
+            .unwrap_or(&self.layouts[0])
+    }
+
+    /// Why `requested` does not draw, for the fallback notice: missing, or
+    /// the file's own problem.
+    pub fn fallback_reason(&self, requested: &str) -> Option<String> {
+        if requested == DEFAULT_ID || requested == "compact" || requested.is_empty() {
+            return None;
+        }
+        match self.layouts.iter().find(|l| l.id == requested) {
+            None => Some(format!("Layout \"{requested}\" was not found")),
+            Some(l) => l.invalid.map(|e| {
+                let why = match e {
+                    Invalid::Empty => "is empty, unreadable or too large",
+                    Invalid::UnclosedComment => "has an unclosed leading comment",
+                    Invalid::NoRules => "has no CSS rules",
+                };
+                format!("Layout \"{}\" {why}", l.name)
+            }),
+        }
+    }
+
+    fn cascade(&self, def: &LayoutDef, compact: bool) -> Cascade {
+        let mut sheets = vec![self.window_surfaces.clone()];
+        sheets.extend(self.startup.iter().cloned());
+        if let Some(lazy) = self.lazy.get(&def.base) {
+            sheets.push(lazy.clone());
+        }
+        if let Some(user) = &def.user {
+            sheets.push(user.clone());
+        }
+        if compact {
+            sheets.push(self.compact.clone());
+        }
+        Cascade::new(sheets)
+    }
+}
+
+/// The colour theme a layout resolves against.
+pub struct ThemeVars<'a> {
+    pub id: &'a str,
+    pub dark: bool,
+    pub premium: bool,
+    /// A theme variable's raw value (`--accent` → `#205ea6`).
+    pub lookup: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// What a layout is resolved for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Context {
+    pub compact: bool,
+    /// Device pixels per CSS pixel of the window (its scale factor; the app
+    /// zoom is CSS `zoom` in the WebView, which leaves it alone).
+    pub dppx: f32,
+    pub status_bar: bool,
+}
+
+/// One box shadow (CSS pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub inset: bool,
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stroke {
+    pub width: f32,
+    pub color: Rgba,
+}
+
+/// A colour stop: the colour and its position as a fraction of the ray.
+pub type Stop = (Rgba, f32);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Gradient {
+    /// `angle` in degrees (180 = top to bottom).
+    Linear { angle: f32, stops: Vec<Stop> },
+    /// Ellipse radii and centre as fractions of the box.
+    Radial {
+        radii: (f32, f32),
+        at: (f32, f32),
+        stops: Vec<Stop>,
+    },
+}
+
+/// A painted background: gradient layers (topmost first) over a colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Background {
+    pub layers: Vec<Gradient>,
+    pub color: Rgba,
+}
+
+impl Background {
+    pub fn solid(color: Rgba) -> Self {
+        Self {
+            layers: Vec::new(),
+            color,
+        }
+    }
+
+    pub fn is_flat(&self) -> bool {
+        self.layers.is_empty()
+    }
+}
+
+/// A panel's box: its fill, corners, border and shadows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Panel {
+    /// May be translucent or transparent: it lies over the window body.
+    pub fill: Rgba,
+    pub radius: f32,
+    pub border: Option<Stroke>,
+    pub shadows: Vec<Shadow>,
+    /// The whole panel's opacity (an inactive split pane fades, #1699).
+    pub opacity: f32,
+}
+
+impl Panel {
+    /// Whether it reads as an island: rounded, outlined or lifted.
+    pub fn is_island(&self) -> bool {
+        self.radius > 0.0 || self.border.is_some() || self.shadows.iter().any(|s| !s.inset)
+    }
+}
+
+/// The title row's tab seam (the active tab owns the window, #1785).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabSeam {
+    /// The strip around the tabs.
+    pub shade: Rgba,
+    /// The title bar's own fill, under the shade (None: the window body).
+    pub titlebar: Option<Rgba>,
+    /// The outline round the tab and along the surface's top edge.
+    pub edge: Rgba,
+    /// The surface's top corners (`--islands-surface-radius`).
+    pub surface_radius: f32,
+    /// The active tab's even lift and right-falling key shadow.
+    pub lift: Option<Rgba>,
+    pub key: Option<Rgba>,
+    /// The tab's top corners before narrowing to half its width.
+    pub tab_radius: f32,
+    /// The concave feet flare the tab into its surface.
+    pub fillets: bool,
+    /// Inactive tab titles, when the layout dims them.
+    pub inactive_text: Option<Rgba>,
+    /// The title bar's row under the strip where the outline's base runs
+    /// (`default.css`: `padding-bottom: 1px`; 0 where the strip ends at the
+    /// bar's bottom).
+    pub base_row: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutTokens {
+    pub id: String,
+    pub base: Base,
+    /// `--layout-gap` between the sidebar, Miller island, panes, preview.
+    pub gap: f32,
+    /// `.main-content`'s padding: top, right, bottom, left.
+    pub inset: [f32; 4],
+    /// `--layout-radius`.
+    pub radius: f32,
+    /// The window body (`[data-region="app"]`).
+    pub app: Background,
+    pub sidebar: Panel,
+    /// The sidebar's rule beside the file pane (an inset or outer 1px line).
+    pub sidebar_rule: Option<Shadow>,
+    /// A lone pane's container (`[data-region="panes"]`).
+    pub panes: Panel,
+    /// Each pane of a split, and the focused one's border and glow.
+    pub split_pane: Panel,
+    pub split_active: Panel,
+    pub preview: Panel,
+    pub miller: Panel,
+    pub terminal: Panel,
+    /// The terminal island's margin: top, right, bottom, left.
+    pub terminal_margin: [f32; 4],
+    pub status_bar: StatusBar,
+    pub toolbar: Toolbar,
+    pub tab: TabSeam,
+    /// The preview body's divider on its docked edge, if drawn.
+    pub preview_rule: Option<Rgba>,
+    /// Panel resize handles (`[data-region="resize-handle"]`).
+    pub resize: ResizeHandle,
+    /// `--layout-row-height` (Details rows), clamped to 20–64.
+    pub row_height: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusBar {
+    pub height: f32,
+    pub fill: Rgba,
+    /// The hairline above it (`box-shadow: 0 -1px 0 …`), if any.
+    pub rule: Option<Rgba>,
+}
+
+/// A panel's resize handle (`ResizeHandle.svelte`): a strip reaching
+/// `outward` past the panel edge, stopping `end_inset` short of its ends.
+/// Without a `grip` it draws a full-length line on the edge's inner pixel
+/// (`rest_width` at rest, `active_width` hot); with one, a capsule centred
+/// `grip_at` from the strip's outer side, of `girth` × the grip's length.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResizeHandle {
+    pub outward: f32,
+    pub end_inset: f32,
+    pub rest: Rgba,
+    pub hot: Rgba,
+    pub dragging: Rgba,
+    pub rest_width: f32,
+    pub active_width: f32,
+    pub grip: Option<Grip>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grip {
+    pub girth: f32,
+    /// Its length while hot, and while dragging.
+    pub len: f32,
+    pub drag_len: f32,
+    /// The capsule's distance from the strip's outer side.
+    pub at: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toolbar {
+    pub fill: Rgba,
+    pub rule: Option<Rgba>,
+}
+
+/// The component stylesheets the layouts override (the native rules).
+/// Each is the declaration the component itself makes, with its file.
+struct Component {
+    target: &'static str,
+    prop: &'static str,
+    value: &'static str,
+}
+
+const COMPONENT: &[Component] = &[
+    // routes/+page.svelte: body and .main-content
+    c("body", "background", "var(--background-solid)"),
+    c(
+        "[data-region=\"main\"]",
+        "padding",
+        "var(--layout-inset, 0px)",
+    ),
+    c("[data-region=\"main\"]", "gap", "var(--layout-gap, 0px)"),
+    // Sidebar.svelte: .sidebar-container, .sidebar
+    c(
+        "[data-region=\"sidebar\"]",
+        "border-radius",
+        "var(--layout-radius, 0px)",
+    ),
+    c(
+        "[data-region=\"sidebar\"]",
+        "border",
+        "var(--layout-border, none)",
+    ),
+    c(
+        "[data-region=\"sidebar\"]",
+        "box-shadow",
+        "var(--layout-shadow, none)",
+    ),
+    c("[data-region=\"sidebar\"]", "background", "transparent"),
+    c(
+        "[data-region=\"sidebar-body\"]",
+        "background",
+        "var(--layout-chrome-surface, var(--sidebar-surface))",
+    ),
+    c(
+        "[data-region=\"sidebar-body\"]",
+        "box-shadow",
+        "1px 0 0 var(--layout-hairline, var(--divider))",
+    ),
+    // PaneContainer.svelte: .pane-container; ExplorerPane.svelte: .explorer-pane
+    c(
+        "[data-region=\"panes\"]",
+        "border-radius",
+        "var(--layout-radius, 0px)",
+    ),
+    c(
+        "[data-region=\"panes\"]",
+        "border",
+        "var(--layout-border, none)",
+    ),
+    c(
+        "[data-region=\"panes\"]",
+        "box-shadow",
+        "var(--layout-shadow, none)",
+    ),
+    c("[data-region=\"panes\"]", "background", "transparent"),
+    c(
+        "[data-region=\"pane\"]",
+        "background",
+        "var(--layout-surface, var(--pane-surface))",
+    ),
+    c("[data-region=\"pane\"]", "border-radius", "0"),
+    c("[data-region=\"pane\"]", "border", "1px solid transparent"),
+    c("[data-region=\"pane\"]", "box-shadow", "none"),
+    // ExplorerPane.svelte: `.explorer-pane.active` / `.inactive`, in a split
+    c(
+        "[data-region=\"pane\"][data-active]",
+        "border-color",
+        "var(--accent)",
+    ),
+    c(
+        "[data-region=\"pane\"][data-active]",
+        "box-shadow",
+        "var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 6px -2px var(--accent)",
+    ),
+    c(
+        "[data-region=\"pane\"]:not([data-active])",
+        "border-color",
+        "var(--divider)",
+    ),
+    c(
+        "[data-region=\"pane\"]:not([data-active])",
+        "opacity",
+        "0.7",
+    ),
+    // +page.svelte: .preview-island; PreviewPane.svelte's body
+    c(
+        "[data-region=\"preview\"]",
+        "border-radius",
+        "var(--layout-radius, 0px)",
+    ),
+    c(
+        "[data-region=\"preview\"]",
+        "border",
+        "var(--layout-border, none)",
+    ),
+    c(
+        "[data-region=\"preview\"]",
+        "box-shadow",
+        "var(--layout-shadow, none)",
+    ),
+    c("[data-region=\"preview\"]", "background", "transparent"),
+    c(
+        "[data-region=\"preview-body\"]",
+        "background",
+        "var(--layout-surface, var(--preview-surface))",
+    ),
+    c(
+        "[data-region=\"preview-body\"]",
+        "border-left",
+        "1px solid var(--layout-hairline, var(--divider))",
+    ),
+    // ResizeHandle.svelte: the strip and its line (`::before`)
+    c(RESIZE, "--resize-outward", "3px"),
+    c(RESIZE_SIDE, "top", "0"),
+    c(
+        RESIZE_LINE,
+        "background",
+        "var(--resize-line, var(--layout-hairline, var(--divider)))",
+    ),
+    c(
+        RESIZE_HOT,
+        "background",
+        "var(--resize-active, var(--accent))",
+    ),
+    c(
+        RESIZE_DRAG,
+        "background",
+        "var(--resize-active, var(--accent))",
+    ),
+    // MillerColumns.svelte
+    c("[data-region=\"miller-island\"]", "border-radius", "0"),
+    c(
+        "[data-region=\"miller-island\"]",
+        "background",
+        "transparent",
+    ),
+    c("[data-region=\"miller-island\"]", "box-shadow", "none"),
+    // TerminalPanel.svelte
+    c("[data-region=\"terminal\"]", "margin", "0"),
+    c("[data-region=\"terminal\"]", "border", "none"),
+    c("[data-region=\"terminal\"]", "border-radius", "0"),
+    c("[data-region=\"terminal\"]", "box-shadow", "none"),
+    // StatusBar.svelte
+    c("[data-region=\"status-bar\"]", "height", "28px"),
+    c(
+        "[data-region=\"status-bar\"]",
+        "background",
+        "var(--layout-chrome-surface, var(--statusbar-surface))",
+    ),
+    c(
+        "[data-region=\"status-bar\"]",
+        "box-shadow",
+        "0 -1px 0 var(--layout-hairline, var(--divider))",
+    ),
+    // NavigationBar.svelte
+    c(
+        "[data-region=\"toolbar\"]",
+        "background",
+        "var(--layout-chrome-surface, var(--navbar-surface))",
+    ),
+    c(
+        "[data-region=\"toolbar\"]",
+        "border-bottom-color",
+        "var(--layout-hairline, var(--divider))",
+    ),
+    // TitleBar.svelte: .titlebar, .tab; tab seam marks (no layout: no seam)
+    c(
+        "[data-region=\"titlebar\"]",
+        "background",
+        "var(--layout-chrome-surface, var(--titlebar-surface))",
+    ),
+    c("[data-region=\"tab\"]", "border-radius", "8px 8px 0 0"),
+];
+
+const RESIZE: &str = "[data-region=\"resize-handle\"]";
+const RESIZE_SIDE: &str =
+    "[data-region=\"resize-handle\"]:is([data-edge=\"left\"], [data-edge=\"right\"])";
+const RESIZE_LINE: &str = "[data-region=\"resize-handle\"]::before";
+const RESIZE_HOT: &str = "[data-region=\"resize-handle\"]:is(:hover, :focus-visible)::before";
+const RESIZE_DRAG: &str = "[data-region=\"resize-handle\"][data-dragging]::before";
+
+const fn c(target: &'static str, prop: &'static str, value: &'static str) -> Component {
+    Component {
+        target,
+        prop,
+        value,
+    }
+}
+
+/// Resolution state: the cascade, the window and the theme.
+struct Resolver<'a> {
+    cascade: Cascade,
+    env: Env,
+    theme: &'a ThemeVars<'a>,
+}
+
+impl Resolver<'_> {
+    /// A root custom property, the layout's over the theme's.
+    fn var(&self, name: &str) -> Option<String> {
+        self.cascade
+            .get(&self.env, "", &format!("--{name}"))
+            .map(str::to_string)
+            .or_else(|| (self.theme.lookup)(name))
+    }
+
+    /// The winning declaration of any of `props` on an element matched by
+    /// every selector of `chain` (least specific first). A layout's rule
+    /// beats a component's (layout selectors are `:root[...]`-prefixed, so
+    /// always more specific); among either, the later selector of the chain
+    /// wins, and within one selector the later property of `props` (a
+    /// longhand after its shorthand).
+    fn winner(&self, chain: &[&str], props: &[&str]) -> Option<(String, String)> {
+        for t in chain.iter().rev() {
+            for p in props.iter().rev() {
+                if let Some(v) = self.cascade.get(&self.env, t, p) {
+                    return Some((p.to_string(), v.to_string()));
+                }
+            }
+        }
+        for t in chain.iter().rev() {
+            for p in props.iter().rev() {
+                if let Some(d) = COMPONENT.iter().find(|d| d.target == *t && d.prop == *p) {
+                    return Some((p.to_string(), d.value.to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    fn raw(&self, chain: &[&str], prop: &str) -> Option<String> {
+        self.winner(chain, &[prop]).map(|(_, v)| v)
+    }
+
+    /// `value` with every `var()` substituted (custom properties the
+    /// element itself declares first, then the root's) and every `calc()`
+    /// folded.
+    fn expand(&self, chain: &[&str], value: &str) -> Option<String> {
+        let lookup = |name: &str| {
+            let local = format!("--{name}");
+            chain
+                .iter()
+                .rev()
+                .find_map(|t| self.cascade.get(&self.env, t, &local))
+                .map(str::to_string)
+                .or_else(|| self.var(name))
+        };
+        layout_css::expand(value, &lookup).map(|v| layout_css::eval_calcs(&v))
+    }
+
+    fn color_of(&self, value: &str) -> Option<Rgba> {
+        theme_css::color(value, &|_| None, self.theme.dark)
+    }
+
+    /// A root variable as a colour.
+    fn var_color(&self, name: &str) -> Option<Rgba> {
+        let v = self.expand(&[""], &format!("var(--{name})"))?;
+        self.color_of(&v)
+    }
+
+    fn var_px(&self, name: &str) -> Option<f32> {
+        let v = self.expand(&[""], &format!("var(--{name})"))?;
+        px(&v)
+    }
+
+    fn value(&self, chain: &[&str], prop: &str) -> Option<String> {
+        self.expand(chain, &self.raw(chain, prop)?)
+    }
+
+    fn background(&self, chain: &[&str]) -> Background {
+        self.value(chain, "background")
+            .and_then(|v| background(&v, self.theme.dark))
+            .unwrap_or(Background::solid(Rgba(0, 0, 0, 0)))
+    }
+
+    fn fill(&self, chain: &[&str]) -> Rgba {
+        flatten(&self.background(chain))
+    }
+
+    fn radius(&self, chain: &[&str]) -> f32 {
+        self.value(chain, "border-radius")
+            .and_then(|v| words(&v).first().and_then(|w| px(w)))
+            .unwrap_or(0.0)
+    }
+
+    fn border(&self, chain: &[&str]) -> Option<Stroke> {
+        let stroke = border(&self.value(chain, "border")?, self.theme.dark)?;
+        // The colour is the shorthand's unless a `border-color` wins it.
+        let color = match self.winner(chain, &["border", "border-color"]) {
+            Some((p, v)) if p == "border-color" => {
+                self.expand(chain, &v).and_then(|v| self.color_of(&v))
+            }
+            _ => None,
+        };
+        Some(Stroke {
+            color: color.unwrap_or(stroke.color),
+            ..stroke
+        })
+    }
+
+    fn shadows(&self, chain: &[&str]) -> Vec<Shadow> {
+        self.value(chain, "box-shadow")
+            .map(|v| shadows(&v, self.theme.dark))
+            .unwrap_or_default()
+    }
+
+    fn panel(&self, chain: &[&str]) -> Panel {
+        Panel {
+            fill: self.fill(chain),
+            radius: self.radius(chain),
+            border: self.border(chain),
+            shadows: self.shadows(chain),
+            opacity: self
+                .value(chain, "opacity")
+                .and_then(|v| layout_css::number(&v))
+                .map(|n| n.value())
+                .unwrap_or(1.0),
+        }
+    }
+}
+
+/// A `px` length (`0` included).
+pub fn px(value: &str) -> Option<f32> {
+    match layout_css::number(value)? {
+        Num::Px(v) => Some(v),
+        Num::Plain(0.0) => Some(0.0),
+        _ => None,
+    }
+}
+
+/// Splits at top-level whitespace (not inside parentheses).
+fn words(value: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = None;
+    for (i, c) in value.char_indices() {
+        match c {
+            '(' => {
+                depth += 1;
+                start.get_or_insert(i);
+            }
+            ')' => depth -= 1,
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(s) = start.take() {
+                    out.push(&value[s..i]);
+                }
+            }
+            _ => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(s) = start {
+        out.push(&value[s..]);
+    }
+    out
+}
+
+/// A `box-shadow` list (`none` is empty). A shadow whose colour does not
+/// resolve is dropped, as a browser drops the declaration's colour.
+pub fn shadows(value: &str, dark: bool) -> Vec<Shadow> {
+    if value.trim() == "none" {
+        return Vec::new();
+    }
+    theme_css::args(value)
+        .into_iter()
+        .filter_map(|one| {
+            let mut inset = false;
+            let mut lengths = Vec::new();
+            let mut color = None;
+            for w in words(one) {
+                if w == "inset" {
+                    inset = true;
+                } else if let Some(v) = px(w) {
+                    lengths.push(v);
+                } else {
+                    color = theme_css::color(w, &|_| None, dark);
+                }
+            }
+            let at = |i: usize| lengths.get(i).copied().unwrap_or(0.0);
+            (lengths.len() >= 2).then(|| Shadow {
+                inset,
+                x: at(0),
+                y: at(1),
+                blur: at(2),
+                spread: at(3),
+                color: color.unwrap_or(Rgba(0, 0, 0, 255)),
+            })
+        })
+        .collect()
+}
+
+/// A `border` shorthand (`none`, or width, style and colour in any order).
+pub fn border(value: &str, dark: bool) -> Option<Stroke> {
+    let mut width = None;
+    let mut color = None;
+    let mut style_none = false;
+    for w in words(value) {
+        match w {
+            "none" | "hidden" => style_none = true,
+            "solid" | "dashed" | "dotted" | "double" => {}
+            w => match px(w) {
+                Some(v) => width = Some(v),
+                None => color = theme_css::color(w, &|_| None, dark),
+            },
+        }
+    }
+    let width = width.unwrap_or(3.0); // CSS `medium`
+    (!style_none && width > 0.0).then(|| Stroke {
+        width,
+        color: color.unwrap_or(Rgba(0, 0, 0, 255)),
+    })
+}
+
+/// Four box edges from a 1–4 value shorthand (top, right, bottom, left).
+pub fn edges(value: &str) -> Option<[f32; 4]> {
+    let v: Option<Vec<f32>> = words(value).into_iter().map(px).collect();
+    match v?.as_slice() {
+        [a] => Some([*a; 4]),
+        [a, b] => Some([*a, *b, *a, *b]),
+        [a, b, c2] => Some([*a, *b, *c2, *b]),
+        [a, b, c2, d] => Some([*a, *b, *c2, *d]),
+        _ => None,
+    }
+}
+
+fn stop(s: &str, dark: bool) -> Option<(Rgba, Option<f32>)> {
+    let s = s.trim();
+    if let Some((c, p)) = s.rsplit_once(' ') {
+        if let Some(Num::Percent(v)) = layout_css::number(p) {
+            return Some((theme_css::color(c, &|_| None, dark)?, Some(v / 100.0)));
+        }
+    }
+    Some((theme_css::color(s, &|_| None, dark)?, None))
+}
+
+/// Fills unpositioned stops evenly between their positioned neighbours.
+fn positions(raw: Vec<(Rgba, Option<f32>)>) -> Vec<Stop> {
+    let n = raw.len();
+    let mut pos: Vec<Option<f32>> = raw.iter().map(|(_, p)| *p).collect();
+    if n == 0 {
+        return Vec::new();
+    }
+    pos[0].get_or_insert(0.0);
+    pos[n - 1].get_or_insert(1.0);
+    let mut i = 0;
+    while i < n {
+        if pos[i].is_none() {
+            let prev = i - 1;
+            let next = (i..n).find(|&j| pos[j].is_some()).unwrap_or(n - 1);
+            let (a, b) = (pos[prev].unwrap_or(0.0), pos[next].unwrap_or(1.0));
+            for (k, p) in pos.iter_mut().enumerate().take(next).skip(i) {
+                *p = Some(a + (b - a) * (k - prev) as f32 / (next - prev) as f32);
+            }
+            i = next;
+        }
+        i += 1;
+    }
+    // Positions never go backwards (CSS clamps each to the largest before).
+    let mut last = f32::MIN;
+    raw.into_iter()
+        .zip(pos)
+        .map(|((c, _), p)| {
+            let p = p.unwrap_or(0.0).max(last);
+            last = p;
+            (c, p)
+        })
+        .collect()
+}
+
+fn gradient(value: &str, dark: bool) -> Option<Gradient> {
+    let v = value.trim();
+    if let Some(inner) = theme_css::function(v, "linear-gradient") {
+        let parts = theme_css::args(inner);
+        let (angle, colours) = match parts.first()?.trim() {
+            a if a.ends_with("deg") => {
+                (a.trim_end_matches("deg").trim().parse().ok()?, &parts[1..])
+            }
+            "to bottom" => (180.0, &parts[1..]),
+            "to top" => (0.0, &parts[1..]),
+            "to right" => (90.0, &parts[1..]),
+            "to left" => (270.0, &parts[1..]),
+            _ => (180.0, &parts[..]),
+        };
+        let stops: Option<Vec<_>> = colours.iter().map(|s| stop(s, dark)).collect();
+        return Some(Gradient::Linear {
+            angle,
+            stops: positions(stops?),
+        });
+    }
+    if let Some(inner) = theme_css::function(v, "radial-gradient") {
+        let parts = theme_css::args(inner);
+        let shape = parts.first()?;
+        let (size, at) = shape.split_once(" at ")?;
+        let pct = |s: &str| match layout_css::number(s) {
+            Some(Num::Percent(v)) => Some(v / 100.0),
+            _ => None,
+        };
+        let size: Vec<&str> = size.split_whitespace().collect();
+        let at: Vec<&str> = at.split_whitespace().collect();
+        let (rx, ry) = match size.as_slice() {
+            [x, y] => (pct(x)?, pct(y)?),
+            _ => return None,
+        };
+        let (ax, ay) = match at.as_slice() {
+            [x, y] => (pct(x)?, pct(y)?),
+            _ => return None,
+        };
+        let stops: Option<Vec<_>> = parts[1..].iter().map(|s| stop(s, dark)).collect();
+        return Some(Gradient::Radial {
+            radii: (rx, ry),
+            at: (ax, ay),
+            stops: positions(stops?),
+        });
+    }
+    None
+}
+
+/// A `background` value: comma-separated layers, the last of which may be
+/// a colour. A gradient of one colour (`linear-gradient(c, c)`, the
+/// islands' "flat material" idiom) is that colour.
+pub fn background(value: &str, dark: bool) -> Option<Background> {
+    let layers = theme_css::args(value);
+    let mut out = Background::solid(Rgba(0, 0, 0, 0));
+    let mut flat: Vec<Rgba> = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let last = i + 1 == layers.len();
+        if let Some(c) = theme_css::color(layer, &|_| None, dark) {
+            if last {
+                out.color = c;
+            } else {
+                return None; // a colour before the last layer is invalid CSS
+            }
+            continue;
+        }
+        let g = gradient(layer, dark)?;
+        match &g {
+            Gradient::Linear { stops, .. }
+                if stops.windows(2).all(|w| w[0].0 == w[1].0) && out.layers.is_empty() =>
+            {
+                flat.push(stops.first()?.0)
+            }
+            _ => out.layers.push(g),
+        }
+    }
+    // Flat layers paint over the colour, topmost first.
+    for c in flat.into_iter().rev() {
+        out.color = over_any(c, out.color);
+    }
+    Some(out)
+}
+
+/// `top` over `bottom`, both possibly translucent (premultiplied over).
+pub fn over_any(top: Rgba, bottom: Rgba) -> Rgba {
+    let (at, ab) = (top.3 as f32 / 255.0, bottom.3 as f32 / 255.0);
+    let a = at + ab * (1.0 - at);
+    if a <= 0.0 {
+        return Rgba(0, 0, 0, 0);
+    }
+    let ch = |t: u8, b: u8| ((t as f32 * at + b as f32 * ab * (1.0 - at)) / a).round() as u8;
+    Rgba(
+        ch(top.0, bottom.0),
+        ch(top.1, bottom.1),
+        ch(top.2, bottom.2),
+        (a * 255.0).round() as u8,
+    )
+}
+
+/// A background reduced to one colour: its flat colour, or a gradient's
+/// average stop colour over it (only for surfaces drawn flat).
+fn flatten(bg: &Background) -> Rgba {
+    bg.layers.iter().rev().fold(bg.color, |acc, g| {
+        let stops = match g {
+            Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. } => stops,
+        };
+        stops.first().map(|s| over_any(s.0, acc)).unwrap_or(acc)
+    })
+}
+
+impl LayoutTokens {
+    /// Resolves layout `requested` (Default when it is missing or broken)
+    /// against `theme` for `ctx`.
+    pub fn resolve(
+        catalog: &LayoutCatalog,
+        requested: &str,
+        theme: &ThemeVars<'_>,
+        ctx: Context,
+    ) -> LayoutTokens {
+        let def = catalog.resolve(requested);
+        let mut env = Env::new(ctx.dppx)
+            .with("data-layout-base", def.base.id())
+            .with("data-layout", &def.id)
+            .with("data-theme", theme.id);
+        if theme.premium {
+            env = env.with("data-premium", "true");
+        }
+        if ctx.compact {
+            env = env.with("data-density", "compact");
+        }
+        let r = Resolver {
+            cascade: catalog.cascade(def, ctx.compact),
+            env,
+            theme,
+        };
+        const APP: &str = "[data-region=\"app\"]";
+        const MAIN: &str = "[data-region=\"main\"]";
+        const PANE: &str = "[data-region=\"pane\"]";
+        const SPLIT: &str = "[data-region=\"panes\"][data-split] [data-region=\"pane\"]";
+        let base_color = r
+            .var_color("background-solid")
+            .unwrap_or(Rgba(255, 255, 255, 255));
+        let app = {
+            let mut bg = r.background(&[APP]);
+            let body = flatten(&r.background(&["body"]));
+            bg.color = over_any(bg.color, body).over(base_color);
+            bg
+        };
+        let gap = r.value(&[MAIN], "gap").and_then(|v| px(&v)).unwrap_or(0.0);
+        let mut inset = r
+            .value(&[MAIN], "padding")
+            .and_then(|v| edges(&v))
+            .unwrap_or([0.0; 4]);
+        if ctx.status_bar {
+            // `[data-region="app"]:has(> [data-region="status-bar"]) [data-region="main"]`
+            let with_status =
+                "[data-region=\"app\"]:has(>[data-region=\"status-bar\"]) [data-region=\"main\"]";
+            if let Some(b) = r
+                .value(&[with_status], "padding-bottom")
+                .and_then(|v| px(&v))
+            {
+                inset[2] = b;
+            }
+        }
+        // The sidebar: its container's box, painted by its body.
+        let sidebar = {
+            let mut p = r.panel(&["[data-region=\"sidebar\"]"]);
+            p.fill = over_any(r.fill(&["[data-region=\"sidebar-body\"]"]), p.fill);
+            p
+        };
+        let sidebar_rule = r
+            .shadows(&["[data-region=\"sidebar-body\"]"])
+            .into_iter()
+            .find(|s| s.blur == 0.0 && s.spread == 0.0 && s.x.abs() > 0.0);
+        // A lone pane: the container's box, painted by the pane (whose own
+        // box a layout may clear, as Floating Islands does).
+        let panes = {
+            let mut p = r.panel(&["[data-region=\"panes\"]"]);
+            let lone = "[data-region=\"panes\"]:not([data-split]) [data-region=\"pane\"]";
+            p.fill = over_any(r.fill(&[PANE, lone]), p.fill);
+            p
+        };
+        let split_pane = r.panel(&[PANE, "[data-region=\"pane\"]:not([data-active])", SPLIT]);
+        let split_active = r.panel(&[
+            PANE,
+            "[data-region=\"pane\"][data-active]",
+            SPLIT,
+            "[data-region=\"panes\"][data-split] [data-region=\"pane\"][data-active]",
+        ]);
+        let preview = {
+            let mut p = r.panel(&["[data-region=\"preview\"]"]);
+            let body = r.fill(&[
+                "[data-region=\"preview-body\"]",
+                "[data-region=\"preview-body\"]:not([data-fullscreen])",
+            ]);
+            p.fill = over_any(body, p.fill);
+            p
+        };
+        let miller = r.panel(&["[data-region=\"miller-island\"]"]);
+        let terminal = r.panel(&["[data-region=\"terminal\"]"]);
+        let terminal_margin = r
+            .value(&["[data-region=\"terminal\"]"], "margin")
+            .and_then(|v| edges(&v))
+            .unwrap_or([0.0; 4]);
+        let status_bar = {
+            let t = &["[data-region=\"status-bar\"]"][..];
+            let rule = r
+                .shadows(t)
+                .into_iter()
+                .find(|s| !s.inset && s.y < 0.0 && s.blur == 0.0)
+                .map(|s| s.color);
+            StatusBar {
+                height: r.value(t, "height").and_then(|v| px(&v)).unwrap_or(28.0),
+                fill: r.fill(t),
+                rule,
+            }
+        };
+        let toolbar = {
+            let t = &["[data-region=\"toolbar\"]"][..];
+            Toolbar {
+                fill: r.fill(t),
+                rule: r
+                    .value(t, "border-bottom-color")
+                    .and_then(|v| r.color_of(&v)),
+            }
+        };
+        let tab = {
+            const SHADE: &str = "[data-region=\"tab-key-shadow\"]";
+            let shade = r
+                .value(
+                    &[
+                        "[data-region=\"tab-key-shadow\"] :is(.strip-shade, .surface-pockets)",
+                        "[data-region=\"tab-key-shadow\"] .strip-shade",
+                    ],
+                    "fill",
+                )
+                .and_then(|v| r.color_of(&v))
+                .unwrap_or(Rgba(0, 0, 0, 0));
+            let edge = r
+                .value(
+                    &["[data-region=\"tab-edge\"] :is(.tab-edge-stroke, .surface-edge-stroke)"],
+                    "stroke",
+                )
+                .and_then(|v| r.color_of(&v))
+                .unwrap_or(Rgba(0, 0, 0, 0));
+            let hidden = |t: &str| r.value(&[t], "display").as_deref() == Some("none");
+            let shadow_colour = |class: &str| {
+                if hidden("[data-region=\"tab-key-shadow\"] .tab-shadows") {
+                    return None;
+                }
+                r.value(&[&format!("{SHADE} .{class}")], "fill")
+                    .and_then(|v| r.color_of(&v))
+                    .filter(|c| c.3 > 0)
+            };
+            let titlebar = r.background(&["[data-region=\"titlebar\"]"]);
+            let titlebar =
+                (!(titlebar.is_flat() && titlebar.color.3 == 0)).then(|| flatten(&titlebar));
+            // A tab's radius never exceeds half its width; the seam narrows
+            // it, so read it at a tab wide enough not to.
+            let tab_radius = r
+                .value(&["[data-region=\"tab\"]"], "border-radius")
+                .and_then(|v| words(&v).first().and_then(|w| px(w)))
+                .unwrap_or(8.0);
+            let fillets = !hidden("[data-region=\"tab-fillet\"]");
+            let inactive = "[data-region=\"tab\"]:not([aria-selected=\"true\"])";
+            TabSeam {
+                shade,
+                titlebar,
+                edge,
+                surface_radius: r.var_px("islands-surface-radius").unwrap_or(0.0),
+                lift: shadow_colour("tab-lift"),
+                key: shadow_colour("tab-key"),
+                tab_radius,
+                fillets,
+                inactive_text: r.value(&[inactive], "color").and_then(|v| r.color_of(&v)),
+                base_row: r
+                    .value(&["[data-region=\"titlebar\"]"], "padding-bottom")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(0.0),
+            }
+        };
+        let preview_rule = r
+            .value(
+                &[
+                    "[data-region=\"preview-body\"]",
+                    "[data-region=\"preview-body\"]:not([data-fullscreen])",
+                ],
+                "border-left",
+            )
+            .and_then(|v| border(&v, r.theme.dark))
+            .map(|b| b.color);
+        let resize = {
+            let len = |chain: &[&str]| r.value(chain, "--len").and_then(|v| px(&v));
+            let colour = |t: &str| {
+                r.value(&[t], "background")
+                    .and_then(|v| r.color_of(&v))
+                    .unwrap_or(Rgba(0, 0, 0, 0))
+            };
+            let grip = len(&[RESIZE_LINE]).map(|hot| Grip {
+                girth: r
+                    .value(&[RESIZE], "--girth")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(3.0),
+                len: hot,
+                drag_len: len(&[RESIZE_LINE, RESIZE_DRAG]).unwrap_or(hot),
+                at: r
+                    .value(&[RESIZE], "--grip-at")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(0.0),
+            });
+            ResizeHandle {
+                outward: r
+                    .value(&[RESIZE], "--resize-outward")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(3.0),
+                end_inset: r
+                    .value(&[RESIZE_SIDE], "top")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(0.0),
+                rest: colour(RESIZE_LINE),
+                hot: colour(RESIZE_HOT),
+                dragging: colour(RESIZE_DRAG),
+                rest_width: r.var_px("resize-line-width").unwrap_or(1.0),
+                active_width: r.var_px("resize-active-width").unwrap_or(3.0),
+                grip,
+            }
+        };
+        let row_height = if ctx.compact {
+            r.var_px("layout-compact-row-height")
+                .or_else(|| r.var_px("layout-row-height"))
+        } else {
+            r.var_px("layout-row-height")
+        }
+        .unwrap_or(32.0)
+        .clamp(20.0, 64.0);
+        LayoutTokens {
+            id: def.id.clone(),
+            base: def.base,
+            gap,
+            inset,
+            radius: r.var_px("layout-radius").unwrap_or(0.0),
+            app,
+            sidebar,
+            sidebar_rule,
+            panes,
+            split_pane,
+            split_active,
+            preview,
+            miller,
+            terminal,
+            terminal_margin,
+            status_bar,
+            toolbar,
+            tab,
+            preview_rule,
+            resize,
+            row_height,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::theme::ThemeCatalog;
+
+    fn tokens(layout: &str, theme: &str, ctx: Context) -> LayoutTokens {
+        let themes = ThemeCatalog::default();
+        let def = themes.resolve(theme, false);
+        let lookup = |n: &str| themes.lookup(def, n);
+        let vars = ThemeVars {
+            id: &def.id,
+            dark: def.dark,
+            premium: false,
+            lookup: &lookup,
+        };
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx)
+    }
+
+    const CTX: Context = Context {
+        compact: false,
+        dppx: 1.0,
+        status_bar: true,
+    };
+
+    fn shadow(inset: bool, x: f32, y: f32, blur: f32, color: Rgba) -> Shadow {
+        Shadow {
+            inset,
+            x,
+            y,
+            blur,
+            spread: 0.0,
+            color,
+        }
+    }
+
+    /// The values `floating-islands.css` gives, read off the stylesheet
+    /// (line references are to `src/lib/layouts/floating-islands.css`).
+    #[test]
+    fn floating_islands_resolves_its_stylesheet_values() {
+        let t = tokens(FLOATING_ISLANDS_ID, "light", CTX);
+        assert_eq!(t.base, Base::FloatingIslands);
+        // --layout-gap 8px; --layout-inset: gap 6px 6px 6px, with the
+        // status bar the main area's bottom padding is 4px.
+        assert_eq!(t.gap, 8.0);
+        assert_eq!(t.inset, [8.0, 6.0, 4.0, 6.0]);
+        let without = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                status_bar: false,
+                ..CTX
+            },
+        );
+        assert_eq!(without.inset, [8.0, 6.0, 6.0, 6.0]);
+        assert_eq!(t.radius, 14.0);
+        // --layout-border: 1px solid var(--surface-stroke).
+        let border = t.panes.border.expect("islands have a border");
+        assert_eq!(border.width, 1.0);
+        assert_eq!(t.panes.radius, 14.0);
+        // --layout-shadow at 1dppx: the top highlight, the 1px contact line
+        // (the `max-resolution: 1.99dppx` override) and three drop shadows.
+        assert_eq!(
+            t.panes.shadows,
+            vec![
+                shadow(true, 0.0, 0.5, 0.0, Rgba(255, 255, 255, 23)),
+                shadow(true, 0.0, -1.0, 0.0, Rgba(0, 0, 0, 26)),
+                shadow(false, 0.5, 1.0, 3.0, Rgba(0, 0, 0, 38)),
+                shadow(false, 2.0, 4.0, 12.0, Rgba(0, 0, 0, 51)),
+                shadow(false, 5.0, 12.0, 32.0, Rgba(0, 0, 0, 38)),
+            ]
+        );
+        // On a 2x display the contact line is half a pixel at 20%.
+        let hidpi = tokens(FLOATING_ISLANDS_ID, "light", Context { dppx: 2.0, ..CTX });
+        assert_eq!(
+            hidpi.panes.shadows[1],
+            shadow(true, 0.0, -0.5, 0.0, Rgba(0, 0, 0, 51))
+        );
+        // The status bar: transparent, 18px, no rule.
+        assert_eq!(t.status_bar.height, 18.0);
+        assert_eq!(t.status_bar.fill.3, 0);
+        assert_eq!(t.status_bar.rule, None);
+        // The terminal island: 2px 6px 6px margins, the island's box.
+        assert_eq!(t.terminal_margin, [2.0, 6.0, 6.0, 6.0]);
+        assert_eq!(t.terminal.radius, 14.0);
+        assert_eq!(t.terminal.shadows, t.panes.shadows);
+        // The tab seam: the surface's corners, `--rt` = min(14px, 220px / 2),
+        // fillets, and the strip ending at the bar's bottom.
+        assert_eq!(t.tab.surface_radius, 14.0);
+        assert_eq!(t.tab.tab_radius, 14.0);
+        assert!(t.tab.fillets);
+        assert_eq!(t.tab.base_row, 0.0);
+        // --islands-tab-lift / -key: light-dark(0.2, 0.55) / (0.3, 0.65).
+        assert_eq!(t.tab.lift, Some(Rgba(0, 0, 0, 51)));
+        assert_eq!(t.tab.key, Some(Rgba(0, 0, 0, 77)));
+        let dark = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
+        assert_eq!(dark.tab.lift, Some(Rgba(0, 0, 0, 140)));
+        assert_eq!(dark.tab.key, Some(Rgba(0, 0, 0, 166)));
+        // The structural sidebar is a heavier, different material from the
+        // content islands.
+        assert_ne!(t.sidebar.fill, t.panes.fill);
+        assert_eq!(t.sidebar.radius, 14.0);
+        // The preview body draws no divider of its own (`border-left: none`).
+        assert_eq!(t.preview_rule, None);
+        // Resize handles are the gutters (#1925): the strip reaches across
+        // the 8px gap and stops the radius short of the ends; no rest line,
+        // a 3x24 capsule centred in the gap (48 while dragging), in
+        // --text-tertiary hot and the accent while dragging.
+        let theme = ThemeCatalog::default().tokens("light", false);
+        let r = &t.resize;
+        assert_eq!((r.outward, r.end_inset), (8.0, 14.0));
+        assert_eq!(r.rest.3, 0, "no line at rest");
+        assert_eq!(r.hot, theme.text_tertiary);
+        assert_eq!(r.dragging, theme.accent);
+        assert_eq!(
+            r.grip,
+            Some(Grip {
+                girth: 3.0,
+                len: 24.0,
+                drag_len: 48.0,
+                at: 2.5,
+            })
+        );
+    }
+
+    #[test]
+    fn default_layout_keeps_one_flush_surface() {
+        let themes = ThemeCatalog::default();
+        let theme = themes.tokens("light", false);
+        let t = tokens(DEFAULT_ID, "light", CTX);
+        assert_eq!(t.base, Base::Default);
+        assert_eq!((t.gap, t.radius), (0.0, 0.0));
+        assert_eq!(t.inset, [0.0; 4]);
+        assert!(t.panes.border.is_none() && t.panes.shadows.is_empty());
+        // The sidebar's rule: the theme's ink at 18%, inside its edge (#1879).
+        let rule = t.sidebar_rule.expect("default rules the sidebar");
+        assert!(rule.inset);
+        assert_eq!(rule.color, theme.text_primary.mix_transparent(18.0));
+        // The flat seam: no surface corners, a 1px base row.
+        assert_eq!(t.tab.surface_radius, 0.0);
+        assert_eq!(t.tab.base_row, 1.0);
+        assert_eq!(t.tab.lift, None);
+        assert_eq!(t.status_bar.height, 28.0);
+        // The preview's divider and the resize handle's rest line: the
+        // divider, a 1px line growing to a 3px accent bar, 3px outward.
+        assert_eq!(t.preview_rule, Some(theme.divider));
+        let r = &t.resize;
+        assert_eq!((r.outward, r.end_inset), (3.0, 0.0));
+        assert_eq!((r.rest, r.hot), (theme.divider, theme.accent));
+        assert_eq!((r.rest_width, r.active_width), (1.0, 3.0));
+        assert_eq!(r.grip, None);
+    }
+
+    #[test]
+    fn a_user_layout_builds_on_its_base() {
+        // Floating Islands scopes its variables to `:root[data-layout-base=
+        // "floating-islands"]`, so a plain `:root` rule loses to them on
+        // specificity, as in the browser; an equally specific one wins on
+        // order (`docs/layout-themes.md` § Precedence).
+        let css = "/*\n * @name Wide Gaps\n * @extends floating-islands\n */\n\
+                   :root { --layout-radius: 30px; }\n\
+                   :root[data-layout=\"wide-gaps\"] { --layout-gap: 20px; }\n";
+        let catalog = LayoutCatalog::new(&[("wide-gaps.css".into(), css.into())]);
+        let def = catalog.resolve("wide-gaps");
+        assert_eq!(
+            (def.id.as_str(), def.name.as_str()),
+            ("wide-gaps", "Wide Gaps")
+        );
+        assert_eq!(def.base, Base::FloatingIslands);
+        let themes = ThemeCatalog::default();
+        let theme = themes.resolve("light", false);
+        let lookup = |n: &str| themes.lookup(theme, n);
+        let vars = ThemeVars {
+            id: &theme.id,
+            dark: false,
+            premium: false,
+            lookup: &lookup,
+        };
+        let t = LayoutTokens::resolve(&catalog, "wide-gaps", &vars, CTX);
+        assert_eq!(t.gap, 20.0, "the user's gap");
+        assert_eq!(t.inset, [20.0, 6.0, 4.0, 6.0], "its base's insets use it");
+        assert_eq!(t.radius, 14.0, "a plain :root rule loses to the base's");
+    }
+
+    #[test]
+    fn unknown_and_legacy_layouts_fall_back_to_default() {
+        let catalog = LayoutCatalog::default();
+        assert_eq!(catalog.resolve("nope").id, DEFAULT_ID);
+        assert!(catalog.fallback_reason("nope").is_some());
+        assert_eq!(catalog.resolve("compact").id, DEFAULT_ID);
+        assert_eq!(catalog.fallback_reason("compact"), None);
+        assert_eq!(tokens("nope", "light", CTX).base, Base::Default);
+    }
+}

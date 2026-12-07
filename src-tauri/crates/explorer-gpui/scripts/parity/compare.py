@@ -220,6 +220,11 @@ def main() -> None:
     ap.add_argument("run", type=Path, help="run directory (holds raw/ and runs.json)")
     ap.add_argument("--findings", type=Path, help="optional JSON {scene: text} of hand-written findings")
     ap.add_argument("--compare-to", type=Path, help="an earlier run's scores.json: print the per-scene delta")
+    ap.add_argument("--geometry", action="store_true",
+                    help="measure layout geometry region by region in scenes that name a layout (geometry.py); "
+                         "writes <run>/geometry.json and prints a pass/fail table")
+    ap.add_argument("--zoom", type=float, default=None,
+                    help="the captures' zoom (%%) for scenes without their own; default: the run's settings.json")
     args = ap.parse_args()
     raw = args.run / "raw"
     img = args.run / "img"
@@ -270,6 +275,35 @@ def main() -> None:
     if args.compare_to:
         print()
         print(delta_table(json.loads(args.compare_to.read_text()), ranked, args.compare_to))
+    if args.geometry:
+        print()
+        run_geometry(args.run, meta, img, args.zoom)
+
+
+def run_geometry(run: Path, meta: dict, img: Path, zoom: float | None) -> None:
+    """geometry.py's checks for every scene naming a layout, into
+    `<run>/geometry.json`, with a table on stdout."""
+    import geometry
+
+    default_zoom = zoom if zoom is not None else float(meta.get("zoom") or 100)
+    out = {}
+    for s in meta["scenes"]:
+        if not s.get("geometry"):
+            continue
+        name = s["name"]
+        pa, pb = img / f"{name}--webview.png", img / f"{name}--gpui.png"
+        if not (pa.exists() and pb.exists()):
+            continue
+        a, b = load(pa), load(pb)
+        h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+        scale = float(s.get("zoom") or default_zoom) / 100.0
+        g = geometry.diff(a[:h, :w], b[:h, :w], scale)
+        g["layout"] = s["geometry"]
+        out[name] = g
+        print(geometry.table(name, g))
+    (run / "geometry.json").write_text(json.dumps(out, indent=1, default=str))
+    passed = sum(g["pass"] for g in out.values())
+    print(f"geometry: {passed}/{len(out)} scenes pass; {run / 'geometry.json'}")
 
 
 def delta_table(before: list[dict], after: list[dict], label: Path | str = "before") -> str:

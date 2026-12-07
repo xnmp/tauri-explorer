@@ -1,0 +1,996 @@
+[
+ {
+  "scene": "islands-narrow-dark",
+  "ssim": 0.8,
+  "changed_pct": 8.26,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8,
+  "raw_changed_pct": 8.26,
+  "mean_delta": 9.76,
+  "regions": [
+   {
+    "x": 448,
+    "y": 16,
+    "w": 160,
+    "h": 48,
+    "changed_px": 4730
+   },
+   {
+    "x": 432,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3259
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3073
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2245
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1864
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1785
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1572
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1272
+   }
+  ],
+  "title": "Floating Islands, narrow window, Dark"
+ },
+ {
+  "scene": "islands-narrow",
+  "ssim": 0.8085,
+  "changed_pct": 8.13,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.8012,
+  "raw_changed_pct": 8.2,
+  "mean_delta": 8.1,
+  "regions": [
+   {
+    "x": 320,
+    "y": 624,
+    "w": 560,
+    "h": 71,
+    "changed_px": 7965
+   },
+   {
+    "x": 448,
+    "y": 16,
+    "w": 160,
+    "h": 48,
+    "changed_px": 4515
+   },
+   {
+    "x": 528,
+    "y": 400,
+    "w": 256,
+    "h": 32,
+    "changed_px": 2059
+   },
+   {
+    "x": 544,
+    "y": 352,
+    "w": 240,
+    "h": 32,
+    "changed_px": 1639
+   },
+   {
+    "x": 624,
+    "y": 128,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1329
+   },
+   {
+    "x": 80,
+    "y": 368,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1066
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 16,
+    "changed_px": 981
+   },
+   {
+    "x": 192,
+    "y": 400,
+    "w": 112,
+    "h": 32,
+    "changed_px": 977
+   }
+  ],
+  "title": "Floating Islands, narrow window"
+ },
+ {
+  "scene": "islands-preview",
+  "ssim": 0.843,
+  "changed_pct": 4.57,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.84,
+  "raw_changed_pct": 4.73,
+  "mean_delta": 5.8,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4637
+   },
+   {
+    "x": 1184,
+    "y": 32,
+    "w": 128,
+    "h": 64,
+    "changed_px": 2403
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2159
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1982
+   },
+   {
+    "x": 512,
+    "y": 352,
+    "w": 272,
+    "h": 32,
+    "changed_px": 1974
+   },
+   {
+    "x": 528,
+    "y": 400,
+    "w": 256,
+    "h": 32,
+    "changed_px": 1961
+   },
+   {
+    "x": 1184,
+    "y": 352,
+    "w": 384,
+    "h": 16,
+    "changed_px": 1582
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1445
+   }
+  ],
+  "title": "Floating Islands, preview island"
+ },
+ {
+  "scene": "islands-split",
+  "ssim": 0.8595,
+  "changed_pct": 5.63,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.8401,
+  "raw_changed_pct": 5.93,
+  "mean_delta": 6.72,
+  "regions": [
+   {
+    "x": 992,
+    "y": 960,
+    "w": 592,
+    "h": 32,
+    "changed_px": 5551
+   },
+   {
+    "x": 1152,
+    "y": 64,
+    "w": 160,
+    "h": 48,
+    "changed_px": 4080
+   },
+   {
+    "x": 48,
+    "y": 0,
+    "w": 304,
+    "h": 48,
+    "changed_px": 3663
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 576,
+    "h": 32,
+    "changed_px": 2695
+   },
+   {
+    "x": 1056,
+    "y": 192,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2358
+   },
+   {
+    "x": 1120,
+    "y": 416,
+    "w": 288,
+    "h": 16,
+    "changed_px": 2017
+   },
+   {
+    "x": 80,
+    "y": 464,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1871
+   },
+   {
+    "x": 512,
+    "y": 192,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1857
+   }
+  ],
+  "title": "Floating Islands, split panes"
+ },
+ {
+  "scene": "islands-light-flat",
+  "ssim": 0.8869,
+  "changed_pct": 3.75,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8869,
+  "raw_changed_pct": 3.75,
+  "mean_delta": 4.73,
+  "regions": [
+   {
+    "x": 432,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3272
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3102
+   },
+   {
+    "x": 512,
+    "y": 128,
+    "w": 272,
+    "h": 32,
+    "changed_px": 2390
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1874
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1786
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1525
+   },
+   {
+    "x": 432,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1470
+   },
+   {
+    "x": 512,
+    "y": 32,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1440
+   }
+  ],
+  "title": "Floating Islands, Light, premium off"
+ },
+ {
+  "scene": "islands-light",
+  "ssim": 0.888,
+  "changed_pct": 4.0,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.888,
+  "raw_changed_pct": 4.0,
+  "mean_delta": 4.83,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4904
+   },
+   {
+    "x": 432,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3272
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3102
+   },
+   {
+    "x": 512,
+    "y": 128,
+    "w": 272,
+    "h": 32,
+    "changed_px": 2390
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1874
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1786
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1525
+   },
+   {
+    "x": 432,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1470
+   }
+  ],
+  "title": "Floating Islands, Light, premium on"
+ },
+ {
+  "scene": "islands-context-menu",
+  "ssim": 0.8899,
+  "changed_pct": 4.14,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8899,
+  "raw_changed_pct": 4.14,
+  "mean_delta": 5.37,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4839
+   },
+   {
+    "x": 448,
+    "y": 400,
+    "w": 336,
+    "h": 48,
+    "changed_px": 3767
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3066
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2250
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1865
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1778
+   },
+   {
+    "x": 80,
+    "y": 368,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1324
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1226
+   }
+  ],
+  "title": "Floating Islands, context menu"
+ },
+ {
+  "scene": "islands-tabs-3",
+  "ssim": 0.9002,
+  "changed_pct": 3.84,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9002,
+  "raw_changed_pct": 3.84,
+  "mean_delta": 4.93,
+  "regions": [
+   {
+    "x": 528,
+    "y": 80,
+    "w": 160,
+    "h": 32,
+    "changed_px": 3954
+   },
+   {
+    "x": 432,
+    "y": 192,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2904
+   },
+   {
+    "x": 432,
+    "y": 416,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2806
+   },
+   {
+    "x": 432,
+    "y": 464,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2774
+   },
+   {
+    "x": 432,
+    "y": 368,
+    "w": 224,
+    "h": 32,
+    "changed_px": 2040
+   },
+   {
+    "x": 80,
+    "y": 464,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1567
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1187
+   },
+   {
+    "x": 432,
+    "y": 544,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1104
+   }
+  ],
+  "title": "Floating Islands, three tabs"
+ },
+ {
+  "scene": "islands-dark-flat",
+  "ssim": 0.9017,
+  "changed_pct": 3.48,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9017,
+  "raw_changed_pct": 3.48,
+  "mean_delta": 4.87,
+  "regions": [
+   {
+    "x": 432,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3259
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3073
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2245
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1864
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1785
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1572
+   },
+   {
+    "x": 512,
+    "y": 32,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1404
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1272
+   }
+  ],
+  "title": "Floating Islands, Dark, premium off"
+ },
+ {
+  "scene": "islands-dark",
+  "ssim": 0.902,
+  "changed_pct": 3.73,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.902,
+  "raw_changed_pct": 3.73,
+  "mean_delta": 4.94,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4835
+   },
+   {
+    "x": 432,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3259
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3073
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2245
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1864
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1785
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1572
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1272
+   }
+  ],
+  "title": "Floating Islands, Dark, premium on"
+ },
+ {
+  "scene": "islands-main",
+  "ssim": 0.9042,
+  "changed_pct": 3.68,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.9036,
+  "raw_changed_pct": 3.7,
+  "mean_delta": 4.2,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4635
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2127
+   },
+   {
+    "x": 528,
+    "y": 400,
+    "w": 256,
+    "h": 32,
+    "changed_px": 2059
+   },
+   {
+    "x": 544,
+    "y": 352,
+    "w": 240,
+    "h": 32,
+    "changed_px": 1639
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1428
+   },
+   {
+    "x": 624,
+    "y": 128,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1329
+   },
+   {
+    "x": 80,
+    "y": 368,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1066
+   },
+   {
+    "x": 48,
+    "y": 528,
+    "w": 144,
+    "h": 16,
+    "changed_px": 981
+   }
+  ],
+  "title": "Floating Islands, the user's theme"
+ },
+ {
+  "scene": "default-main",
+  "ssim": 0.9137,
+  "changed_pct": 3.34,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.9079,
+  "raw_changed_pct": 3.63,
+  "mean_delta": 3.44,
+  "regions": [
+   {
+    "x": 512,
+    "y": 0,
+    "w": 160,
+    "h": 48,
+    "changed_px": 4509
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2636
+   },
+   {
+    "x": 416,
+    "y": 352,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2480
+   },
+   {
+    "x": 464,
+    "y": 384,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2357
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1910
+   },
+   {
+    "x": 16,
+    "y": 960,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1646
+   },
+   {
+    "x": 544,
+    "y": 128,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1606
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1443
+   }
+  ],
+  "title": "Default layout (geometry reference)"
+ },
+ {
+  "scene": "islands-terminal",
+  "ssim": 0.9245,
+  "changed_pct": 2.89,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9245,
+  "raw_changed_pct": 2.89,
+  "mean_delta": 2.98,
+  "regions": [
+   {
+    "x": 512,
+    "y": 16,
+    "w": 176,
+    "h": 48,
+    "changed_px": 4839
+   },
+   {
+    "x": 432,
+    "y": 352,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3074
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2239
+   },
+   {
+    "x": 432,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1865
+   },
+   {
+    "x": 32,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1520
+   },
+   {
+    "x": 432,
+    "y": 224,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1027
+   },
+   {
+    "x": 432,
+    "y": 176,
+    "w": 96,
+    "h": 32,
+    "changed_px": 841
+   },
+   {
+    "x": 80,
+    "y": 112,
+    "w": 96,
+    "h": 32,
+    "changed_px": 779
+   }
+  ],
+  "title": "Floating Islands, terminal island"
+ },
+ {
+  "scene": "islands-zoom100",
+  "ssim": 0.9486,
+  "changed_pct": 1.98,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9486,
+  "raw_changed_pct": 1.98,
+  "mean_delta": 2.7,
+  "regions": [
+   {
+    "x": 384,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 2354
+   },
+   {
+    "x": 304,
+    "y": 256,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1605
+   },
+   {
+    "x": 304,
+    "y": 96,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1599
+   },
+   {
+    "x": 304,
+    "y": 288,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1574
+   },
+   {
+    "x": 320,
+    "y": 224,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1050
+   },
+   {
+    "x": 304,
+    "y": 160,
+    "w": 128,
+    "h": 16,
+    "changed_px": 787
+   },
+   {
+    "x": 272,
+    "y": 352,
+    "w": 128,
+    "h": 16,
+    "changed_px": 755
+   },
+   {
+    "x": 272,
+    "y": 448,
+    "w": 112,
+    "h": 16,
+    "changed_px": 624
+   }
+  ],
+  "title": "Floating Islands at 100% zoom"
+ }
+]

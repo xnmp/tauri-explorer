@@ -401,7 +401,8 @@ def main() -> int:
                     r["seconds"] = round(time.time() - t0, 1)
                     print(json.dumps(r), flush=True)
                     results.append(r)
-            meta = {"scenes": scene_defs.describe(), "results": results}
+            meta = {"scenes": scene_defs.describe(), "results": results,
+                    "zoom": base.get("zoomLevel", 100)}
             prev = args.out / "runs.json"
             if prev.exists():
                 # Merge with the earlier run by (scene, app), so a partial

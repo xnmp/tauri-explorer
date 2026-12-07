@@ -85,22 +85,22 @@ Columns: **ID** (`LB:` browser ledger row, `LN:` native ledger row, `PS-` polish
 
 ### Batch L: Layouts, island mode and appearance
 
-Batch L, in progress: layout themes (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact, user layouts), island chrome, tab outlines per layout, theme controls, theme from image, translucency. Layouts are stylesheets over the WebView DOM, so each needs a native implementation. Items: 8 ledger, 4 polish/README/other, 7 scar. Default proof: **T+P**.
+Batch L, in progress: layout themes (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact, user layouts), island chrome, tab outlines per layout, theme controls, theme from image, translucency. Layouts are resolved from the WebView's own stylesheets (`domain::layout`, README § Layout themes); what is left is listed per row. Items: 8 ledger, 4 polish/README/other, 7 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:floating-islands` | `e2e/floating-islands.spec.ts` | Gap | No layout themes: layouts are stylesheets over the WebView's DOM, each needing a native implementation | Ported; T+P |
+| `LB:floating-islands` | `e2e/floating-islands.spec.ts` | Partial | Islands and the tab seam resolved from the stylesheet and drawn (T: `tests/ui_layouts.rs`, `domain::island_seam`; P: island scenes, `compare.py --geometry`). Left: tab slide frames, the narrow-window band before the first tab, overflow fades, the selected tab's right edge (3 device px short in `islands-tabs-3`), a neighbour's shadow through a translucent island fill (GPUI shadows are not clipped outside their box). Geometry: 11 of 14 island scenes within ±1px/±3 levels (`screenshots/feat/gpui-migration/parity/islands-2026-12-07/`) | Ported; T+P |
 | `LB:interaction-theme-controls` | `e2e/interaction-theme-controls.spec.ts` | Gap | No custom theme controls | Ported; T+P |
-| `LB:island-panel-layout` | `e2e/island-panel-layout.spec.ts` | Gap | No layout themes (island chrome) | Ported; T+P |
-| `LB:layout-themes` | `e2e/layout-themes.spec.ts` | Gap | No layout themes or Switch Layout...; Compact density also unported | Ported; T+P |
+| `LB:island-panel-layout` | `e2e/island-panel-layout.spec.ts` | Partial | Terminal and split-pane islands (T). Left: a navigation bar per split pane (the shell has one above the panes), Miller island hoisting | Ported; T+P |
+| `LB:layout-themes` | `e2e/layout-themes.spec.ts` | Partial | Switch Layout..., user layouts with reload, fallback reasons, the islands and Compact toggles (T). Left: Compact's row and chrome heights; Soft Cards' and Hairline Ledger's component restyles (34px bar and tab shape, ledger monospace, row insets, sidebar markers); the fallback notice's Reset; pixel scenes for Soft Cards and Hairline Ledger | Ported; T+P |
 | `LB:theme-accessibility` | `e2e/theme-accessibility.spec.ts` | Partial | Every WebView theme is drawn from its own CSS; the WCAG gate (domain::theme text_meets_wcag_aa_on_every_surface) covers light and dark only | Gaps in note Ported; T+P |
 | `LB:theme-from-image` | `e2e/theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in the Tauri crate (src-tauri/src/palette.rs), not explorer-platform; needs that extraction first | Ported; T+P |
 | `LB:theme-from-image-selection` | `e2e/theme-from-image-selection.spec.ts` | Gap | No theme-from-image (see theme-from-image.spec.ts) | Ported; T+P |
 | `LB:translucency-opacity` | `e2e/translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting | Ported; T+P |
 | `RM-18` | Layouts (README not-ported) | Open | Miller island hoisting. | T+P |
 | `RM-36` | Context menu (ledger context-menu section) | Open | Not offered: Create Theme from Image. | T+P |
-| `RN-1` | `e2e/context-menu-island-position.spec.ts` (ledger N/A audit) | Reopened (was N/A) | Marked N/A as "Island layout/material CSS stacking"; the menu's position and material inside the island layout is user-visible. | T+P |
-| `RN-2` | `e2e/tab-outline-matrix-islands.spec.ts` (ledger N/A audit) | Reopened (was N/A) | Marked N/A as "CSS tab outline rendering matrix"; the tab outline in island mode is user-visible. | T+P |
+| `RN-1` | `e2e/context-menu-island-position.spec.ts` (ledger N/A audit) | Partial | The menu is an overlay above every island, opened at the pointer (P: `islands-context-menu`); no headless assertion of its stacking over islands yet. | T+P |
+| `RN-2` | `e2e/tab-outline-matrix-islands.spec.ts` (ledger N/A audit) | Partial | The island seam raster at rest (T: `domain::island_seam`; P: `islands-tabs-3`, `islands-zoom100`). Left: hover and slide frames, 12-tab overflow. | T+P |
 
 Scar rows (7):
 

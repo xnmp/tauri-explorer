@@ -234,7 +234,9 @@ fn the_title_row_shows_only_when_the_strip_has_something_to_show(cx: &mut TestAp
         "one tab, no controls: no title row"
     );
     assert_eq!(get(cx, &fx, "sidebar-container").top(), px(0.));
-    assert_eq!(get(cx, &fx, "nav-bar").top(), px(0.));
+    assert_eq!(get(cx, &fx, "explorer-pane").top(), px(0.));
+    // inside the pane's 1px transparent border (`.explorer-pane`)
+    assert_eq!(get(cx, &fx, "nav-bar").top(), px(1.));
 
     run(cx, &fx, CommandId::NewTab);
     assert!(
@@ -330,22 +332,30 @@ fn the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview(cx: &mut T
         let win = window_size(cx, &fx);
         let sidebar = get(cx, &fx, "sidebar-container");
         let frame = find(cx, &fx, "pane-frame-1").expect("pane frame");
+        // `.explorer-pane`: its 1px transparent border frames the bar and
+        // the list, the pane's surface showing through it.
+        let pane_box = get(cx, &fx, "explorer-pane");
         let nav = get(cx, &fx, "nav-bar");
         let status = get(cx, &fx, "status-bar");
         let header = get(cx, &fx, "details-header");
 
         assert_eq!(
-            frame.left(),
+            pane_box.left(),
             sidebar.right(),
             "{ctx}: no gap after the sidebar"
         );
-        assert_eq!(frame.right(), win.width, "{ctx}: to the window's edge");
+        assert_eq!(pane_box.right(), win.width, "{ctx}: to the window's edge");
         assert_eq!(
-            frame.bottom(),
+            pane_box.bottom(),
             status.top(),
             "{ctx}: down to the status bar"
         );
-        assert_eq!(nav.left(), sidebar.right(), "{ctx}: the bar spans the pane");
+        assert_eq!(
+            nav.left(),
+            pane_box.left() + px(1.),
+            "{ctx}: the bar spans the pane"
+        );
+        assert_eq!(nav.right(), frame.right(), "{ctx}: as the list does");
         assert_eq!(frame.top(), nav.bottom(), "{ctx}: the pane follows the bar");
         assert_eq!(
             header.top(),
@@ -383,8 +393,9 @@ fn the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview(cx: &mut T
         // The navigation bar's rule, on the pane's surface.
         let x = f32::from(nav.center().x);
         let paints = top(cx, &fx, point(x, f32::from(nav.bottom()) - 0.5));
+        // (the layout's toolbar rule, drawn over the bar's card fill)
         assert!(
-            is(paints.first(), c(t.divider.over(t.card.over(t.background)))),
+            is(paints.first(), c(t.divider)) && is(paints.get(1), c(t.card.over(t.background))),
             "{ctx}: nav rule {}",
             describe(&paints)
         );
@@ -412,7 +423,9 @@ fn the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview(cx: &mut T
         );
         let below = top(cx, &fx, point(x, s + 0.5));
         assert!(
-            is(below.first(), c(t.card_secondary.over(t.background))),
+            // its translucent fill over the window body, as the browser
+            // paints it
+            is(below.first(), c(t.card_secondary)),
             "{ctx}: status bar has no border of its own {}",
             describe(&below)
         );
@@ -585,12 +598,17 @@ fn the_chrome_stays_flush_across_widths_zooms_and_docks(cx: &mut TestAppContext)
                     let win = window_size(cx, &fx);
                     let sidebar = get(cx, &fx, "sidebar-container");
                     let column = get(cx, &fx, "pane-column");
-                    let frame = find(cx, &fx, "pane-frame-1").expect("pane frame");
+                    let frame = get(cx, &fx, "explorer-pane");
                     let nav = get(cx, &fx, "nav-bar");
                     assert_eq!(column.left(), sidebar.right(), "{ctx}: no gap");
                     assert_eq!(frame.left(), sidebar.right(), "{ctx}: no inset");
                     assert_eq!(frame.right(), column.right(), "{ctx}: no inset");
-                    assert_eq!(frame.top(), nav.bottom(), "{ctx}");
+                    assert_eq!(frame.top(), column.top(), "{ctx}");
+                    assert_eq!(
+                        find(cx, &fx, "pane-frame-1").expect("pane frame").top(),
+                        nav.bottom(),
+                        "{ctx}"
+                    );
                     let right = if preview {
                         get(cx, &fx, "preview-dock").left()
                     } else {

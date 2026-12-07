@@ -19,6 +19,7 @@ pub mod image_jobs;
 pub mod jobs;
 pub mod jobs_panel;
 pub mod keybindings;
+pub mod layout;
 pub mod markdown;
 pub mod menus;
 pub mod mutations;
@@ -74,10 +75,14 @@ pub fn init(store: AppState, cx: &mut App) {
     // `system` resolves against a window once one opens.
     let mut store = store;
     store.load_user_themes_now();
+    store.load_user_layouts_now();
     let def = store.themes.resolve(&store.settings.theme, false).clone();
-    let tokens = store.themes.tokens(&def.id, false);
+    let tokens = store
+        .themes
+        .tokens_for(&def.id, false, store.settings.premium_theme);
     let zoom = store.settings.zoom_level;
     cx.set_global(store);
+    cx.set_global(layout::ActiveLayout::default());
     theme::apply(tokens, &def.id, zoom, cx);
     actions::bind(cx);
     open_with::bind(cx);
@@ -155,6 +160,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::Themes) {
                 cx.update(AppState::reload_user_themes);
+            }
+            if kinds.contains(&Reload::Layouts) {
+                cx.update(AppState::reload_user_layouts);
             }
         }
     })

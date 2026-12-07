@@ -559,6 +559,13 @@ enum Mode {
 const MODES: [Mode; 4] = [Mode::Details, Mode::List, Mode::Tiles, Mode::Miller];
 const WIDTHS: [f32; 7] = [280., 360., 480., 640., 900., 1280., 1920.];
 const ZOOMS: [u32; 3] = [100, 150, 50];
+/// Every built-in layout theme (`domain::layout::LayoutCatalog`).
+const LAYOUTS: &[&str] = &[
+    "default",
+    "floating-islands",
+    "hairline-ledger",
+    "soft-cards",
+];
 
 /// Switches every pane's view (no settle).
 fn set_mode(cx: &mut TestAppContext, fx: &Fixture, mode: Mode) {
@@ -595,6 +602,9 @@ fn set_peek(cx: &mut TestAppContext, fx: &Fixture, open: bool) {
 /// One configuration of the sweep.
 #[derive(Clone, Copy, Debug)]
 struct Case {
+    /// The layout theme (`settings.layoutTheme`, #2022): its gaps, insets
+    /// and island borders change every pane's box.
+    layout: &'static str,
     folder: usize,
     zoom: u32,
     mode: Mode,
@@ -605,7 +615,9 @@ struct Case {
 /// The configurations for one window: every one for the wallpaper folder
 /// in a single pane without the preview; elsewhere one width per (folder,
 /// zoom, mode, peek), rotating, so every width meets every mode, zoom and
-/// folder across the windows. `LAYOUT_SWEEP=full` takes them all.
+/// folder across the windows. The layout theme rotates the same way, so
+/// each meets every mode, zoom and window. `LAYOUT_SWEEP=full` takes them
+/// all.
 fn cases(window: usize, core: bool) -> Vec<Case> {
     let full = std::env::var("LAYOUT_SWEEP").as_deref() == Ok("full");
     let mut out = Vec::new();
@@ -615,9 +627,15 @@ fn cases(window: usize, core: bool) -> Vec<Case> {
             for mode in MODES {
                 for peek in [false, true] {
                     group += 1;
+                    let rotated = [LAYOUTS[group % LAYOUTS.len()]];
+                    let layouts: &[&'static str] = if full { LAYOUTS } else { &rotated };
                     for (w, &width) in WIDTHS.iter().enumerate() {
-                        if full || (core && folder == 0) || w == group % WIDTHS.len() {
+                        if !(full || (core && folder == 0) || w == group % WIDTHS.len()) {
+                            continue;
+                        }
+                        for &layout in layouts {
                             out.push(Case {
+                                layout,
                                 folder,
                                 zoom,
                                 mode,
@@ -643,6 +661,9 @@ fn run_case(
     label: &str,
 ) -> Vec<(String, String)> {
     let changed = |f: fn(&Case) -> String| prev.is_none_or(|p| f(&p) != f(&case));
+    if changed(|c| c.layout.to_string()) {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.layout_theme = case.layout.into()));
+    }
     if changed(|c| c.folder.to_string()) {
         let target = wire(&fx.root.join(FOLDERS[case.folder]));
         each_pane(cx, fx, |p, _, cx| p.navigate(&target, cx));
@@ -660,7 +681,8 @@ fn run_case(
     }
     let got = size_panes(cx, fx, case.width);
     let context = format!(
-        "{:?}{}, {}, zoom {}%, pane {got:.0}px{label}",
+        "{}, {:?}{}, {}, zoom {}%, pane {got:.0}px{label}",
+        case.layout,
         case.mode,
         if case.peek { " + peek" } else { "" },
         FOLDERS[case.folder],

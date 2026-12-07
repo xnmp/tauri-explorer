@@ -59,6 +59,21 @@ real layout bugs: rows sized to their content instead of spanning the list.
 For any list, table or form, include a bounds assertion that rows span their
 container and columns line up.
 
+## Layout themes
+
+Layouts are data (README § Layout themes). Never branch a view on a layout
+id or base: read the region's box from `ui::layout::tokens(window, cx)`
+and draw it, and put new values in `domain::layout::LayoutTokens`,
+resolved from the WebView's stylesheet in `LayoutTokens::resolve`. A
+declaration that a Svelte component makes and a layout overrides goes in
+`COMPONENT` with its source file; nothing else is native. Island panels go
+through `ui::layout::panel` (GPUI paints inset shadows from the border box
+and cannot clip children to rounded corners, so children must not paint
+opaque fills into an island's corners). To add a layout: its stylesheet in
+`src/lib/layouts/`, a `Base` variant, a golden test in `domain::layout`, a
+geometry scene in `scripts/parity/scenes.py`, and a `compare.py
+--geometry` run. Lesson: `docs/lessons/2022-gpui-layout-tokens.md`.
+
 ## Layout invariants
 
 Every new or changed surface (a list, grid, panel, form, dialog) gets a

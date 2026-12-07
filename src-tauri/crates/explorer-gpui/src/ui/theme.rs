@@ -108,9 +108,12 @@ pub fn preview(id: &str, window: &Window, cx: &mut App) {
 }
 
 fn apply_theme(requested: &str, zoom: u32, window: &Window, cx: &mut App) {
-    let catalog = &AppState::get(cx).themes;
+    let state = AppState::get(cx);
+    let catalog = &state.themes;
     let def = catalog.resolve(requested, system_dark(window));
-    let (id, t) = (def.id.clone(), catalog.tokens(&def.id, false));
+    // Premium Theme Effects pick the theme's variable set (#437).
+    let premium = state.settings.premium_theme;
+    let (id, t) = (def.id.clone(), catalog.tokens_for(&def.id, false, premium));
     let scale = zoom as f32 / 100.0;
     let same = cx
         .try_global::<Tokens>()

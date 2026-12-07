@@ -212,6 +212,7 @@ pub fn render(
     window: &Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
+    let lt = crate::ui::layout::tokens(window, cx);
     let state = AppState::get(cx);
     let width = ws.sidebar_resize.width(state.settings.sidebar_width);
     let sections = sections(state, AppState::now_ms());
@@ -221,8 +222,9 @@ pub fn render(
     let count = sections.len();
     let any_hidden = !state.store.hidden_system_folders.is_empty();
     let recent_count = state.settings.recent_items_count;
-    // `.sidebar`: the pane surface (the default layout shares it). Its
-    // edge is drawn by the container below, outside this scroller.
+    // `.sidebar`: painted by the container below (the layout's sidebar
+    // box: Default's pane surface, Floating Islands' structural island),
+    // so a rounded island's corners are not squared by this scroller.
     let body = div()
         .id("sidebar")
         .test_support()
@@ -230,7 +232,6 @@ pub fn render(
         .flex()
         .flex_col()
         .overflow_y_scroll()
-        .bg(tk.c(|t| t.card.over(t.background)))
         .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
             match a {
                 SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
@@ -347,28 +348,41 @@ pub fn render(
         }));
     // `.sidebar-container`: the sidebar at its width, its edge hairline and
     // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
-    div()
+    let container = div()
         .id("sidebar-container")
         .test_support()
         .relative()
         .flex_none()
         .w(tk.px(width))
-        .h_full()
+        .h_full();
+    crate::ui::layout::panel(container, &lt.sidebar, lt.app.color, tk)
         .child(body)
-        .child(
-            // `default.css`: the sidebar and the file pane are one surface,
-            // so a rule inside the sidebar's edge keeps them apart: the
-            // theme's ink at 18% (#1879).
+        // The rule beside the file pane (`.sidebar`'s box shadow): Default's
+        // lies inside the edge, as the sidebar and the pane are one surface
+        // (the theme's ink at 18%, #1879); an outer one lies past it.
+        .children(lt.sidebar_rule.map(|rule| {
             div()
                 .id("sidebar-edge")
                 .test_support()
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right_0()
+                .map(|d| {
+                    if rule.inset {
+                        d.right_0()
+                    } else {
+                        d.right(-px(1.))
+                    }
+                })
                 .w(px(1.))
-                .bg(tk.c(sidebar_edge)),
-        )
+                // Composited over what it lies on: the sidebar's fill
+                // inside the edge, the window body past it.
+                .bg(crate::ui::theme::hsla(rule.color.over(if rule.inset {
+                    crate::domain::layout::over_any(lt.sidebar.fill, lt.app.color)
+                } else {
+                    lt.app.color
+                })))
+        }))
         .child(ws.sidebar_resize.handle(tk, window, cx))
         .into_any_element()
 }

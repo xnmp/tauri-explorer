@@ -10,7 +10,10 @@
 //!   missing) are its metadata;
 //! - this shell draws with Premium Theme Effects off, so a
 //!   `[data-theme="id"]:not([data-premium="true"])` block overrides the base
-//!   block (it is more specific); premium-on blocks are ignored;
+//!   block (it is more specific); premium-on blocks are ignored. With
+//!   Premium Theme Effects on, [`ThemeDef::premium`] holds the base blocks
+//!   alone (#2022: the layouts and the shell read whichever the setting
+//!   picks);
 //! - several rules for one id merge as the cascade does (later wins), and the
 //!   id is listed once with the last definition's metadata (#585);
 //! - themes sort by order; an unknown requested id resolves to the first.
@@ -32,6 +35,20 @@ pub struct ThemeDef {
     /// the scheme an earlier rule for the id gave (the cascade).
     pub scheme_declared: bool,
     pub vars: HashMap<String, String>,
+    /// The custom properties with Premium Theme Effects on: the base
+    /// blocks without the `:not([data-premium="true"])` overrides.
+    pub premium: HashMap<String, String>,
+}
+
+impl ThemeDef {
+    /// The variables drawn with Premium Theme Effects `on` or off.
+    pub fn vars_for(&self, premium: bool) -> &HashMap<String, String> {
+        if premium {
+            &self.premium
+        } else {
+            &self.vars
+        }
+    }
 }
 
 /// A parsed stylesheet: its themes and its `:root` defaults.
@@ -42,7 +59,7 @@ pub struct Sheet {
 }
 
 /// Removes `/* … */` comments.
-fn strip_comments(css: &str) -> String {
+pub(crate) fn strip_comments(css: &str) -> String {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
     while let Some(start) = rest.find("/*") {
@@ -57,7 +74,7 @@ fn strip_comments(css: &str) -> String {
 }
 
 /// The index just past the `}` matching the `{` at `open`.
-fn block_end(s: &str, open: usize) -> usize {
+pub(crate) fn block_end(s: &str, open: usize) -> usize {
     let mut depth = 0usize;
     for (i, c) in s[open..].char_indices() {
         match c {
@@ -106,7 +123,7 @@ fn rules(css: &str) -> Vec<(String, String)> {
 }
 
 /// `name: value` declarations in source order.
-fn declarations(body: &str) -> Vec<(String, String)> {
+pub(crate) fn declarations(body: &str) -> Vec<(String, String)> {
     body.split(';')
         .filter_map(|decl| {
             let (name, value) = decl.split_once(':')?;
@@ -224,9 +241,11 @@ pub fn parse(css: &str) -> Sheet {
         if !a.named {
             continue;
         }
+        let premium = a.base.clone();
         let mut vars = a.base;
         vars.extend(a.off);
         let mut def = theme_def(id, vars, a.dark.unwrap_or(false));
+        def.premium = premium;
         def.scheme_declared = a.dark.is_some();
         sheet.themes.push(def);
     }
@@ -253,6 +272,7 @@ fn theme_def(id: String, vars: HashMap<String, String>, dark: bool) -> ThemeDef 
         order,
         dark,
         scheme_declared: false,
+        premium: vars.clone(),
         vars,
     }
 }
@@ -270,6 +290,8 @@ pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
                 Some(i) => {
                     let mut vars = std::mem::take(&mut themes[i].vars);
                     vars.extend(t.vars.clone());
+                    let mut premium = std::mem::take(&mut themes[i].premium);
+                    premium.extend(t.premium.clone());
                     // The id moves to where its last definition stands.
                     let earlier = themes.remove(i);
                     let (dark, declared) = if t.scheme_declared {
@@ -279,6 +301,7 @@ pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
                     };
                     let mut merged = theme_def(t.id.clone(), vars, dark);
                     merged.scheme_declared = declared;
+                    merged.premium = premium;
                     merged.name = t.name.clone();
                     themes.push(merged);
                 }
@@ -291,7 +314,7 @@ pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
 }
 
 /// Splits function arguments at top-level commas.
-fn args(inner: &str) -> Vec<&str> {
+pub(crate) fn args(inner: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -310,7 +333,7 @@ fn args(inner: &str) -> Vec<&str> {
     out
 }
 
-fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
     let rest = value.strip_prefix(name)?.trim_start().strip_prefix('(')?;
     rest.strip_suffix(')')
 }
@@ -578,6 +601,10 @@ mod tests {
         assert_eq!(
             t.vars["divider"], "#000000",
             "premium off wins; premium on ignored"
+        );
+        assert_eq!(
+            t.premium["divider"], "rgba(255, 255, 255, 0.1)",
+            "premium on: the base block alone"
         );
         assert_eq!(sheet.root["git-modified"], "light-dark(#985405, #e5b54a)");
     }

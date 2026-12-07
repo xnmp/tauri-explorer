@@ -139,7 +139,57 @@ scene("git-graph", "Git graph", path="explorer-demo-repo",
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
 
 
+# Layout themes (#2022). Each scene forces the layout through settings.json's
+# `layoutTheme` key in both apps' private profiles. Island mode comes in the
+# user's theme, built-in light and dark with Premium Theme Effects on and
+# off, at 100% zoom, in a narrow window, and with split panes, the preview,
+# the terminal, three tabs and a context menu. `geometry` names the layout
+# whose island geometry compare.py checks region by region (--geometry).
+ISLANDS = {"layoutTheme": "floating-islands"}
+
+
+def layout_scene(name: str, title: str, layout: dict, **kw) -> None:
+    settings = {**layout, **kw.pop("settings", {})}
+    scene(name, title, settings=settings, geometry=layout.get("layoutTheme", "default"), **kw)
+
+
+layout_scene("islands-main", "Floating Islands, the user's theme", ISLANDS,
+             notes="Sidebar and pane islands over the window body, the tab owning the window.")
+layout_scene("islands-light", "Floating Islands, Light, premium on", ISLANDS,
+             settings={"theme": "light", "premiumTheme": True})
+layout_scene("islands-light-flat", "Floating Islands, Light, premium off", ISLANDS,
+             settings={"theme": "light", "premiumTheme": False})
+layout_scene("islands-dark", "Floating Islands, Dark, premium on", ISLANDS,
+             settings={"theme": "dark", "premiumTheme": True})
+layout_scene("islands-dark-flat", "Floating Islands, Dark, premium off", ISLANDS,
+             settings={"theme": "dark", "premiumTheme": False})
+layout_scene("islands-zoom100", "Floating Islands at 100% zoom", ISLANDS, settings={"zoomLevel": 100})
+layout_scene("islands-narrow", "Floating Islands, narrow window", ISLANDS, size=NARROW)
+layout_scene("islands-narrow-dark", "Floating Islands, narrow window, Dark", ISLANDS, size=NARROW,
+             settings={"theme": "dark"})
+layout_scene("islands-tabs-3", "Floating Islands, three tabs", ISLANDS,
+             steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
+             notes="The active tab's hole, rounded top corners, shadows and outline.")
+layout_scene("islands-split", "Floating Islands, split panes", ISLANDS,
+             steps=palette("Split Pane Right"), notes="Each pane its own island, the active one in the accent.")
+layout_scene("islands-preview", "Floating Islands, preview island", ISLANDS,
+             settings=PREVIEW, steps=select("landscape"), final_wait=2.0)
+layout_scene("islands-terminal", "Floating Islands, terminal island", ISLANDS,
+             steps=palette("Toggle Terminal") + [("wait", 2.5)])
+layout_scene("islands-context-menu", "Floating Islands, context menu", ISLANDS,
+             steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
+             notes="The menu opens at the pointer, above the islands.")
+layout_scene("default-main", "Default layout (geometry reference)", {"layoutTheme": "default"})
+
+
 def describe() -> list[dict]:
-    keep = ("name", "title", "notes", "size", "path")
-    return [{k: v for k, v in s.items() if k in keep} for s in SCENES]
+    keep = ("name", "title", "notes", "size", "path", "geometry")
+    out = []
+    for s in SCENES:
+        d = {k: v for k, v in s.items() if k in keep}
+        # A scene's own zoom, for compare.py's geometry (else the user's).
+        if "zoomLevel" in (s.get("settings") or {}):
+            d["zoom"] = s["settings"]["zoomLevel"]
+        out.append(d)
+    return out
 

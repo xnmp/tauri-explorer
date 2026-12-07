@@ -114,14 +114,34 @@ impl WorkspaceView {
     }
 
     /// The panel under the panes, while shown.
-    pub(super) fn render_terminal(&self) -> Option<AnyElement> {
+    /// The docked terminal in the layout's terminal box: Floating Islands
+    /// floats it as an island under the panes, inset like them (#1651).
+    pub(super) fn render_terminal(
+        &self,
+        tk: &crate::ui::theme::Tokens,
+        lt: &crate::domain::layout::LayoutTokens,
+    ) -> Option<AnyElement> {
         if !self.terminal.visible {
             return None;
         }
-        self.terminal
-            .panel
-            .as_ref()
-            .map(|(p, _)| p.clone().into_any_element())
+        let (panel, _) = self.terminal.panel.as_ref()?;
+        let [top, right, bottom, left] = lt.terminal_margin;
+        let frame = div()
+            .id("terminal-island")
+            .test_support()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .mt(tk.px(top))
+            .mr(tk.px(right))
+            .mb(tk.px(bottom))
+            .ml(tk.px(left))
+            .overflow_hidden();
+        Some(
+            crate::ui::layout::panel(frame, &lt.terminal, lt.app.color, tk)
+                .child(panel.clone())
+                .into_any_element(),
+        )
     }
 
     /// The feature flag went off: the panel goes away and its shell ends.

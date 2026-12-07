@@ -13,7 +13,8 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::settings::{
-    visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, THEME_OPTIONS,
+    visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
+    THEME_OPTIONS,
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
@@ -422,6 +423,20 @@ impl SettingsView {
             if !THEME_OPTIONS.iter().any(|(v, _)| *v == theme) {
                 let name = AppState::get(cx).themes.resolve(&theme, false).name.clone();
                 description = format!("{description} (current: \u{201c}{name}\u{201d})");
+            }
+        }
+        // A user layout (from the layouts folder) is chosen by Switch
+        // Layout...; the row names it, and says why a broken one falls back.
+        if row.key == SettingKey::Layout {
+            let state = AppState::get(cx);
+            let layout = state.settings.layout_theme.clone();
+            if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == layout) {
+                if let Some(why) = state.layouts.fallback_reason(&layout) {
+                    description = format!("{description} ({why}; using Default)");
+                } else {
+                    let name = state.layouts.resolve(&layout).name.clone();
+                    description = format!("{description} (current: \u{201c}{name}\u{201d})");
+                }
             }
         }
         if row.key == SettingKey::PreviewFontSize {

@@ -17,6 +17,7 @@ use crate::domain::commands::{available, display_shortcut, Availability, Command
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
+use crate::domain::layout::LayoutTokens;
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary};
@@ -30,12 +31,14 @@ use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::keybindings::KeybindingsView;
+use crate::ui::layout;
 use crate::ui::pane::{PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
+use crate::ui::theme_picker::Kind as ThemePickerKind;
 
 mod ai_filter;
 mod notices;
@@ -184,7 +187,7 @@ pub struct WorkspaceView {
     content_search_open: Option<Subscription>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
-    _settings_subs: [Subscription; 3],
+    _settings_subs: [Subscription; 4],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The sidebar's resize handle: its drag, hover delay and focus.
@@ -201,6 +204,8 @@ pub struct WorkspaceView {
     theme_picker: Option<(Entity<crate::ui::theme_picker::ThemePicker>, Subscription)>,
     /// The theme catalog revision this window last drew with.
     applied_themes: u64,
+    /// The user layouts revision last drawn.
+    applied_layouts: u64,
     /// The SCM diff in the preview: the pane it came from and that pane's
     /// selected entry then. A new selection (or pane) closes it.
     diff_anchor: std::cell::RefCell<Option<(PaneId, Option<String>)>>,
@@ -252,6 +257,8 @@ impl WorkspaceView {
             cx.observe_global_in::<AppState>(window, |this, window, cx| {
                 this.settings_changed(window, cx)
             }),
+            // Switch Layout...'s preview redraws the window's regions.
+            cx.observe_global::<layout::ActiveLayout>(|_, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
                 let settings = AppState::get(cx).settings.clone();
                 theme::apply_settings(&settings, window, cx);
@@ -306,6 +313,7 @@ impl WorkspaceView {
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
             applied_themes: 0,
+            applied_layouts: 0,
             diff_anchor: Default::default(),
             ai,
             ai_available: false,
@@ -440,6 +448,12 @@ impl WorkspaceView {
                 window.refresh();
             }
         }
+        let layouts = AppState::get(cx).layouts_revision;
+        if layouts != self.applied_layouts {
+            // User layouts changed on disk: the regions draw as they read now.
+            self.applied_layouts = layouts;
+            cx.notify();
+        }
         if now == self.applied {
             return;
         }
@@ -465,7 +479,10 @@ impl WorkspaceView {
             }
             self.focus_active(window, cx);
         }
-        if before.theme != now.theme || before.zoom_level != now.zoom_level {
+        if before.theme != now.theme
+            || before.zoom_level != now.zoom_level
+            || before.premium_theme != now.premium_theme
+        {
             theme::apply_settings(&now, window, cx);
             window.refresh();
         }
@@ -907,7 +924,18 @@ impl WorkspaceView {
             ToggleTheme => AppState::update_settings(cx, |s| {
                 s.theme = if s.theme == "dark" { "light" } else { "dark" }.into()
             }),
-            SwitchTheme => self.open_theme_picker(window, cx),
+            SwitchTheme => self.open_theme_picker(ThemePickerKind::Color, window, cx),
+            SwitchLayout => self.open_theme_picker(ThemePickerKind::Layout, window, cx),
+            ToggleFloatingIslands => AppState::update_settings(cx, |s| {
+                use crate::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
+                s.layout_theme = if s.layout_theme == FLOATING_ISLANDS_ID {
+                    DEFAULT_ID
+                } else {
+                    FLOATING_ISLANDS_ID
+                }
+                .into()
+            }),
+            ToggleCompact => AppState::update_settings(cx, |s| s.compact = !s.compact),
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
@@ -970,9 +998,15 @@ impl WorkspaceView {
     }
 
     /// What palette rows and keys are offered now.
-    fn open_theme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Switch Theme... or Switch Layout... (one picker, `ThemePicker.svelte`).
+    fn open_theme_picker(
+        &mut self,
+        kind: ThemePickerKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::ui::theme_picker::{ThemePicker, ThemePickerEvent};
-        let picker = cx.new(|cx| ThemePicker::new(window, cx));
+        let picker = cx.new(|cx| ThemePicker::with_kind(kind, window, cx));
         let sub = cx.subscribe_in(
             &picker,
             window,
@@ -1584,39 +1618,40 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn render_node(&self, node: &Node, key: String, tk: &Tokens, split: bool) -> AnyElement {
+    fn render_node(
+        &self,
+        node: &Node,
+        key: String,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        split: bool,
+    ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
                 let pane = self.panes[id].clone();
-                // `.explorer-pane`: square, flush with the window, a 1px
-                // border that only a split colours (the active pane in the
-                // accent, the others in the divider). Its top edge lies
-                // above the navigation bar in the WebView, so a lone pane
-                // here, under the shared bar, has none: drawn, it showed as
-                // a stray line across the Details header.
-                div()
+                // `.explorer-pane`: a 1px border that only a split colours
+                // (the layout's split pane box: Default's accent or divider
+                // edge, Floating Islands' island). A lone pane's border is
+                // transparent and frames the navigation bar too, so the
+                // pane column draws it (see `render`) and the frame itself
+                // paints nothing.
+                let frame = div()
                     .id(SharedString::from(format!("pane-frame-{id}")))
                     .test_support()
-                    .size_full()
-                    .map(|d| {
-                        if split {
-                            d.border_1().border_color(if active {
-                                tk.c(|t| t.accent)
-                            } else {
-                                tk.c(|t| t.divider.over(t.card.over(t.background)))
-                            })
-                        } else {
-                            d.border_l_1()
-                                .border_r_1()
-                                .border_b_1()
-                                .border_color(transparent_black())
-                        }
-                    })
-                    .bg(tk.c(|t| t.card.over(t.background)))
-                    .overflow_hidden()
-                    .child(pane)
-                    .into_any_element()
+                    .size_full();
+                let frame = if split {
+                    let p = if active {
+                        &lt.split_active
+                    } else {
+                        &lt.split_pane
+                    };
+                    layout::panel(frame, p, lt.app.color, tk)
+                        .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
+                } else {
+                    frame
+                };
+                frame.overflow_hidden().child(pane).into_any_element()
             }
             Node::Split {
                 axis,
@@ -1624,8 +1659,21 @@ impl WorkspaceView {
                 first,
                 second,
             } => {
-                let first_el = self.render_node(first, format!("{key}a"), tk, true);
-                let second_el = self.render_node(second, format!("{key}b"), tk, true);
+                // `--layout-gap` between split panes (`PaneContainer.svelte`'s
+                // gap): half on each side of the divider, so nested splits
+                // keep the same gap.
+                let half = tk.px(lt.gap / 2.0);
+                let row = *axis == Axis::Row;
+                let first_el = div()
+                    .size_full()
+                    .when(row, |d| d.pr(half))
+                    .when(!row, |d| d.pb(half))
+                    .child(self.render_node(first, format!("{key}a"), tk, lt, true));
+                let second_el = div()
+                    .size_full()
+                    .when(row, |d| d.pl(half))
+                    .when(!row, |d| d.pt(half))
+                    .child(self.render_node(second, format!("{key}b"), tk, lt, true));
                 let total = 1000.0;
                 let group = match axis {
                     Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
@@ -1643,7 +1691,7 @@ impl WorkspaceView {
         }
     }
 
-    fn render_nav_bar(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_nav_bar(&self, tk: &Tokens, lt: &LayoutTokens, cx: &mut Context<Self>) -> AnyElement {
         let pane = self.active_pane();
         let (path, can_back, can_fwd, can_up) = {
             let s = &pane.read(cx).state;
@@ -1938,14 +1986,17 @@ impl WorkspaceView {
             .flex_none()
             .items_center()
             // `.navigation-bar`: 40px, 4px/10px padding, 6px gap, a divider
-            // under it; the default layout shares the pane surface.
+            // under it. Its fill and rule are the layout's toolbar, drawn
+            // over the pane island (Floating Islands: transparent, so the
+            // island's rounded corners show).
             .gap(tk.px(6.))
             .h(tk.px(40.))
             .px(tk.px(10.))
             .py(tk.px(4.))
-            .bg(tk.c(|t| t.card.over(t.background)))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider.over(t.card.over(t.background))))
+            .bg(theme::hsla(lt.toolbar.fill))
+            .when_some(lt.toolbar.rule, |d, rule| {
+                d.border_b_1().border_color(theme::hsla(rule))
+            })
             // `.nav-controls`: the buttons 2px apart, hidden while the bar's
             // content box is 400px or narrower (a container query).
             .when(paths::nav_controls_fit(self.nav_width.get()), |d| {
@@ -1996,7 +2047,7 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    fn render_status(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_status(&self, tk: &Tokens, lt: &LayoutTokens, cx: &mut Context<Self>) -> AnyElement {
         let pane = self.active_pane();
         let view = pane.read(cx);
         let s = &view.state;
@@ -2017,18 +2068,21 @@ impl WorkspaceView {
             .flex_none()
             .items_center()
             .justify_between()
-            // `.status-bar`: 28px, 16px insets, 11px secondary text.
-            .h(tk.px(28.))
+            // `.status-bar`: 28px (the layout's height: Floating Islands'
+            // 18px), 16px insets, 11px secondary text.
+            .h(tk.px(lt.status_bar.height))
             .px(tk.px(16.))
             .gap(tk.px(16.))
             .text_size(tk.px(11.))
             .text_color(tk.c(|t| t.text_secondary))
             .relative()
-            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+            // Over the window body as the browser paints it: Floating
+            // Islands' transparent bar lets the islands' shadows show.
+            .bg(theme::hsla(lt.status_bar.fill))
             // `box-shadow: 0 -1px 0 var(--divider)`: a hairline above the
             // bar, over whatever ends there (the file list or the
-            // terminal), outside the bar's own height.
-            .child(
+            // terminal), outside the bar's own height. A layout may drop it.
+            .children(lt.status_bar.rule.map(|rule| {
                 div()
                     .id("status-bar-rule")
                     .test_support()
@@ -2037,8 +2091,8 @@ impl WorkspaceView {
                     .right_0()
                     .top(-tk.px(1.))
                     .h(tk.px(1.))
-                    .bg(tk.c(|t| t.divider)),
-            )
+                    .bg(theme::hsla(rule))
+            }))
             .child(
                 div()
                     .flex()
@@ -2111,6 +2165,7 @@ impl WorkspaceView {
         files: AnyElement,
         settings: &Settings,
         tk: &Tokens,
+        lt: &LayoutTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<Entity<PreviewView>>) {
@@ -2133,6 +2188,9 @@ impl WorkspaceView {
                 p.is_fullscreen(),
             )
         };
+        // `.preview-island` is sized by the dock inside it, so the layout's
+        // border adds to the dock's size (Floating Islands: 2px).
+        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
         // A top or bottom dock keeps its preferred height but yields to the
         // file list's 120px floor in a short window (`min(preferred,
         // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
@@ -2148,6 +2206,8 @@ impl WorkspaceView {
                 }
             })
             .when(!fullscreen, |d| d.child(self.preview.clone()));
+        // `.preview-island`: the layout's preview box.
+        let slot = layout::panel(slot, &lt.preview, lt.app.color, tk);
         let files = if position.is_vertical() {
             div()
                 .flex()
@@ -2159,7 +2219,7 @@ impl WorkspaceView {
         } else {
             files
         };
-        let row = div().flex().flex_1().min_h_0().min_w_0();
+        let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(lt.gap));
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),
             DockPosition::Bottom => row.flex_col().child(files).child(slot),
@@ -2191,20 +2251,22 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         window.set_rem_size(tk.px(16.));
+        let lt = layout::tokens(window, cx);
         let settings = AppState::get(cx).settings.clone();
         let tab = self.model.active_tab().clone();
         let split = tab.panes().len() > 1;
-        let tree = self.render_node(&tab.root, "r".into(), &tk, split);
+        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
         // `ExplorerPane.svelte` shows the commit graph in place of the
         // navigation bar, not under it.
         let graph_shown = self.active_pane().read(cx).graph().is_some();
-        let nav = (settings.show_address_bar && !graph_shown).then(|| self.render_nav_bar(&tk, cx));
+        let nav =
+            (settings.show_address_bar && !graph_shown).then(|| self.render_nav_bar(&tk, &lt, cx));
         let status = settings
             .show_status_bar
-            .then(|| self.render_status(&tk, cx));
+            .then(|| self.render_status(&tk, &lt, cx));
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
@@ -2221,6 +2283,9 @@ impl Render for WorkspaceView {
         // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
         // runs the window's full height beside it, and a top dock sits
         // above it.
+        // A lone pane's container is the layout's pane box (`[data-region=
+        // "panes"]`: Floating Islands' island); a split's panes are each
+        // their own box (`render_node`) and the column steps aside.
         let files = div()
             .id("pane-column")
             .test_support()
@@ -2228,12 +2293,30 @@ impl Render for WorkspaceView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .min_w_0();
+        // Inside it, a lone `.explorer-pane`'s 1px transparent border
+        // frames the bar and the list together, as in the WebView.
+        let pane = div()
+            .id("explorer-pane")
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
             .min_w_0()
+            .when(!split, |d| d.border_1().border_color(transparent_black()))
             .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().child(tree))
-            .into_any_element();
-        let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, window, cx);
-        let terminal = self.render_terminal();
+            .child(div().flex_1().min_h_0().min_w_0().child(tree));
+        let files = if split {
+            files
+        } else {
+            layout::panel(files, &lt.panes, lt.app.color, &tk)
+        }
+        .child(pane)
+        .into_any_element();
+        let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
+        let terminal = self.render_terminal(&tk, &lt);
+        let backdrop = layout::body(&lt);
         // GPUI clips to rectangles, so the root rounds itself to the
         // client-side frame's corners (zero when tiled or server-decorated).
         let radii = gpui_kit::component::window_corner_radii(window, cx);
@@ -2248,7 +2331,11 @@ impl Render for WorkspaceView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(tk.c(|t| t.background))
+            .relative()
+            // The window body (`[data-region="app"]`): the layout's colour,
+            // and its gradients drawn first under everything.
+            .bg(theme::hsla(lt.app.color))
+            .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
             .font_family(theme::UI_FONT)
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
@@ -2299,6 +2386,8 @@ impl Render for WorkspaceView {
             // `.main-content`: the sidebar beside the panes; the terminal
             // runs the window's full width under both, as in the WebView
             // (`TerminalPanel` is a sibling of `.main-content`).
+            // `.main-content`: the layout's inset round the panels and its
+            // gap between them (Floating Islands: 8px, 6px at the sides).
             .child(
                 div()
                     .id("main-content")
@@ -2306,6 +2395,11 @@ impl Render for WorkspaceView {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .pt(tk.px(lt.inset[0]))
+                    .pr(tk.px(lt.inset[1]))
+                    .pb(tk.px(lt.inset[2]))
+                    .pl(tk.px(lt.inset[3]))
+                    .gap(tk.px(lt.gap))
                     .children(sidebar_el)
                     .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
             )

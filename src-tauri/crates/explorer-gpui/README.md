@@ -76,7 +76,7 @@ Not ported yet:
 - **SCM:** discard and remove (the safety logic is shared in `explorer_platform::git_discard`; the shell has no UI for it yet), hunk staging and the diff view's actions, commit diffs from the graph, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
 - **Content views:** video frames as thumbnails, the folder previews' tilted photos and emblems, the per-folder thumbnail size, the context menu and keyboard focus on Miller column entries, and Miller island hoisting. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip's keyboard separator, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), and no math rendering.
 - **Selection and history:** undo for archive operations (the shell has none). Every sort is session-only, and `osRecentSources` has a Settings row but no palette toggle. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
-- **Extensions and integrations:** package web UI (file views, tiles, dialogs, Preview targets, drop targets: N/A by ADR 0033), plugin file icons and Details columns, AI-generated Details columns (the folder-agent service is not wired), Nano Banana, Upscale and Theme from Image (their providers are still in the Tauri crate), image-job progress and the AI operations panel, package jobs in the jobs panel, layout themes (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact and user layouts are stylesheets over the WebView's DOM, so each would need a native implementation), theme from image (the palette extraction lives in the Tauri crate, not the platform), icon packs.
+- **Extensions and integrations:** package web UI (file views, tiles, dialogs, Preview targets, drop targets: N/A by ADR 0033), plugin file icons and Details columns, AI-generated Details columns (the folder-agent service is not wired), Nano Banana, Upscale and Theme from Image (their providers are still in the Tauri crate), image-job progress and the AI operations panel, package jobs in the jobs panel, Soft Cards' and Hairline Ledger's component restyles and Compact's heights (§ Layout themes), theme from image (the palette extraction lives in the Tauri crate, not the platform), icon packs.
 - **Settings and shortcuts:** Settings rows for unported features (columns, translucency and so on); the Theme row offers light, dark and system (the picker offers every theme); keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
 - **Windowing:** tab tear-off and tab transfer between windows (#2007), reopening a closed window, warm windows, and restoring a session's windows.
 - **Reports:** Attach from clipboard and copied videos (the routing is the Tauri crate's `clipboard/report.rs`), the recent-actions section (its trail is the Tauri crate's `recent_actions.rs`), slow-load diagnostics (no watchdog or formatter), the GitHub-token route, Open Logs Folder, image thumbnails in the attachment list, and a clickable issue link in the success toast.
@@ -112,6 +112,65 @@ Paths are wire strings end to end (ADR 0031). Filesystem calls go through
 `domain::wire::native`, text goes through `wire::display`, and native paths
 come back only through `wire::to_wire`. The repo's `clippy.toml` bans lossy
 conversions, so this stays enforced.
+
+## Layout themes
+
+Layouts are data: the shell reads the WebView's own stylesheets
+(`src/lib/layouts/*.css`, compiled in with `include_str!`) and the user's
+`layouts/*.css` beside `settings.json`, and resolves them to
+`domain::layout::LayoutTokens` for the window's settings and theme. No view
+branches on a layout's id.
+
+- `domain::layout_css` parses the stylesheets into rules and runs the
+  cascade the browser would: root attributes (`data-layout-base`,
+  `data-layout`, `data-theme`, `data-premium`, `data-density`), the
+  `[data-region="..."]` a rule targets, specificity then order,
+  `@media (max-resolution: 1.99dppx)` against the display scale, `@property`
+  initial values, `var()` with fallbacks and cycle detection, and
+  `calc`/`min`/`max` over lengths. Sheet order is the WebView's:
+  `window-surfaces.css`, `default.css`, `floating-islands.css`, the lazily
+  loaded base (Hairline Ledger, Soft Cards), the user's file, then
+  `compact-density.css` while Compact is on (`docs/layout-themes.md`
+  § Precedence). Hostile input (unclosed comments, deep nesting, huge
+  files) falls back to Default with a reason; it never panics.
+- `domain::layout` resolves the tokens: each region's `Panel` (fill, radius,
+  border, shadows, opacity), the gap and insets, the window body's
+  gradients, the status bar, the navigation bar's toolbar fill and rule,
+  the preview body's divider, the panel resize handles (Default's line or
+  Floating Islands' gutter grip), the terminal island's margins and the tab
+  seam. Declarations the layouts override but the component stylesheets
+  make (`Sidebar.svelte`, `PaneContainer.svelte`, `ExplorerPane.svelte`, the
+  status and title bars) are a native table (`COMPONENT`), each row naming
+  its file: there is no CSS for them to parse here.
+- `ui::layout` turns tokens into GPUI: `tokens(window, cx)` (cached per
+  layout, theme, premium, compact, status bar, revisions and scale),
+  `panel` (a bordered panel's inset shadows go on a padding-box layer,
+  since GPUI insets from the border box), `body` (the gradient body as a
+  half-resolution raster) and `seam` (the island tab seam as a 4x4
+  supersampled raster, `domain::island_seam`). CSS blur is GPUI sigma x 2.
+- Switch Layout... (`view.switchLayout`) shares the theme picker
+  (`ui::theme_picker::Kind::Layout`): arrows preview live through
+  `ActiveLayout::preview`, Escape restores, Enter saves `layoutTheme`.
+  `setting.toggle.floatingIslands` and `view.toggleCompact` keep the
+  WebView's ids. The config watcher's `Reload::Layouts` re-reads user
+  layouts off the UI thread (`AppState::reload_user_layouts`).
+
+To add a layout, add its stylesheet to `src/lib/layouts/` (the WebView's
+built-in list) and a `Base` variant with its `include_str!` in
+`domain::layout`. If it styles a region the tokens do not cover yet, add
+the token, resolve it in `LayoutTokens::resolve` from the region's
+properties, and draw it where the region renders; if a component
+declaration it overrides is missing, add its row to `COMPONENT` with the
+file it comes from. Add a golden test of its values, a scene in
+`scripts/parity/scenes.py` (`layout_scene`, which sets `geometry`), and
+run the harness with `compare.py --geometry`. A user layout needs no code:
+drop `name.css` in the layouts folder with an `@extends` base.
+
+Limits: Soft Cards' and Hairline Ledger's component restyles (their tab
+shapes, the ledger's monospace font, toolbar and row rules) and Compact's
+row and chrome heights are not drawn yet (`docs/gpui-parity-backlog.md`);
+their panels, gaps, insets, rules and seam colours are. A split shows one
+navigation bar above the panes, where the WebView gives each pane its own.
 
 ## Layout invariants
 
@@ -157,9 +216,11 @@ file-list pane in any view is `layout::pane_surface(window, pane, cx)`.
 `tests/ui_layout_invariants.rs` sweeps the panes: Details, List, Tiles and
 Miller, each with and without a Folder Peek, at pane widths 280-1920, zoom
 100/150/50%, preview on and off, one and two panes, over long names, 70
-images, an empty folder and a deep nest. It runs every width for one
-window and a rotating sample elsewhere (528 configurations, about 20 s);
-`LAYOUT_SWEEP=full` runs all 2688 (about 70 s).
+images, an empty folder and a deep nest, in every built-in layout
+(Default, Floating Islands, Hairline Ledger, Soft Cards). It runs every
+width for one window and a rotating sample elsewhere, the layout rotating
+per group (528 configurations, about 25 s); `LAYOUT_SWEEP=full` runs every
+configuration in every layout.
 
 ## Test it
 

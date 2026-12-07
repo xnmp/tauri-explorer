@@ -79,6 +79,22 @@ pub struct Settings {
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
+    /// The layout theme (#1306, `domain::layout`): a built-in id
+    /// (`default`, `floating-islands`, `hairline-ledger`, `soft-cards`) or a
+    /// `<config>/layouts/*.css` file's stem. A file written before layout
+    /// themes has none: the field then reads empty (the field-level
+    /// default, not [`Settings::default`]'s), so [`Settings::sanitize`]
+    /// can migrate it from `floatingIslands`.
+    #[serde(default)]
+    pub layout_theme: String,
+    /// The retired Floating Islands toggle, read only to migrate a file
+    /// that has no `layoutTheme` (`legacyLayoutThemeId`).
+    pub floating_islands: bool,
+    /// Compact density on any layout (#1878).
+    pub compact: bool,
+    /// Premium Theme Effects (#437): the themes' premium variables; off,
+    /// their `:not([data-premium="true"])` overrides apply.
+    pub premium_theme: bool,
     /// This shell only (the WebView keeps its sidebar width elsewhere).
     pub sidebar_width: f32,
     pub recent_items_count: usize,
@@ -154,6 +170,10 @@ impl Default for Settings {
             row_thumbnails: false,
             zoom_level: 100,
             theme: "light".into(),
+            layout_theme: crate::domain::layout::DEFAULT_ID.into(),
+            floating_islands: false,
+            compact: false,
+            premium_theme: false,
             sidebar_width: 240.0,
             recent_items_count: 6,
             show_recycle_bin: true,
@@ -263,6 +283,20 @@ impl Settings {
         if self.theme.trim().is_empty() {
             self.theme = "light".into();
         }
+        // A file from before layout themes (`legacyLayoutThemeId`), and the
+        // retired Compact layout folded into the density (#1878).
+        if self.layout_theme.trim().is_empty() {
+            self.layout_theme = if self.floating_islands {
+                crate::domain::layout::FLOATING_ISLANDS_ID
+            } else {
+                crate::domain::layout::DEFAULT_ID
+            }
+            .into();
+        }
+        if self.layout_theme == "compact" {
+            self.layout_theme = crate::domain::layout::DEFAULT_ID.into();
+            self.compact = true;
+        }
     }
 
     /// `setMillerLayers` on Settings: a count above 0 also becomes the one
@@ -298,6 +332,9 @@ impl Settings {
         use SettingValue::*;
         match key {
             Theme => Choice(self.theme.clone()),
+            Layout => Choice(self.layout_theme.clone()),
+            Compact => Bool(self.compact),
+            PremiumTheme => Bool(self.premium_theme),
             Zoom => Number(self.zoom_level as i64),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
             RowThumbnails => Bool(self.row_thumbnails),
@@ -341,6 +378,8 @@ impl Settings {
             (Control::Toggle, SettingValue::Bool(b)) => {
                 let slot = match key {
                     RowThumbnails => &mut next.row_thumbnails,
+                    Compact => &mut next.compact,
+                    PremiumTheme => &mut next.premium_theme,
                     ShowSidebar => &mut next.show_sidebar,
                     ShowAddressBar => &mut next.show_address_bar,
                     ShowStatusBar => &mut next.show_status_bar,
@@ -374,6 +413,7 @@ impl Settings {
                 }
                 match key {
                     Theme => next.theme = c,
+                    Layout => next.layout_theme = c,
                     DefaultView => next.view_mode = c,
                     ThumbnailSize => next.thumbnail_size = c,
                     PreviewPosition => next.preview_pane_position = c,
@@ -399,6 +439,9 @@ impl Settings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingKey {
     Theme,
+    Layout,
+    Compact,
+    PremiumTheme,
     Zoom,
     ThumbnailSize,
     RowThumbnails,
@@ -518,6 +561,9 @@ impl SettingRow {
         use SettingKey::*;
         match self.key {
             Theme => "theme",
+            Layout => "layout",
+            Compact => "compact",
+            PremiumTheme => "premium-theme",
             Zoom => "zoom",
             ThumbnailSize => "thumbnail-size",
             RowThumbnails => "row-thumbnails",
@@ -554,6 +600,14 @@ impl SettingRow {
 
 pub const THEME_OPTIONS: &[(&str, &str)] =
     &[("light", "Light"), ("dark", "Dark"), ("system", "System")];
+/// The built-in layouts (`BUILTIN_LAYOUTS`); a user layout is picked with
+/// Switch Layout… and shown by name in the row's description.
+pub const LAYOUT_OPTIONS: &[(&str, &str)] = &[
+    ("default", "Default"),
+    ("floating-islands", "Floating Islands"),
+    ("hairline-ledger", "Hairline Ledger"),
+    ("soft-cards", "Soft Cards"),
+];
 pub const VIEW_OPTIONS: &[(&str, &str)] =
     &[("details", "Details"), ("list", "List"), ("tiles", "Tiles")];
 pub const THUMBNAIL_SIZE_OPTIONS: &[(&str, &str)] = &[
@@ -582,11 +636,14 @@ const TOGGLE: Control = Control::Toggle;
 /// shell's own rows for preferences the WebView sets only by command.
 pub const ROWS: &[SettingRow] = &[
     row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
+    row!(Layout, Appearance, "Layout", "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder", ["floating islands", "hairline ledger", "island", "css", "custom"], Control::Select(LAYOUT_OPTIONS)),
+    row!(Compact, Appearance, "Compact", "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout", ["density", "dense", "small", "row height", "spacing"], TOGGLE),
     row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
     row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
     row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
     row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
     row!(ShowWindowControls, Appearance, "Show Window Controls", "Display minimize, maximize and close buttons", [], TOGGLE),
+    row!(PremiumTheme, Appearance, "Premium Theme Effects", "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look", ["aurora", "glow", "gradient", "glass"], TOGGLE),
     row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
     row!(ShowStatusBar, Appearance, "Show Status Bar", "Display file info bar at the bottom (Alt+M U)", [], TOGGLE),
     row!(NavBack, NavBar, "Back", "Show the back navigation button", [], TOGGLE),
@@ -745,7 +802,9 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        assert_eq!(exact, [SettingKey::ConfirmDelete]);
+        // As in the WebView (settings-search.ts), whose Layout row's long
+        // description also holds each word as a subsequence.
+        assert_eq!(exact, [SettingKey::Layout, SettingKey::ConfirmDelete]);
         // Subsequence ("shwhdn") and multi-token queries.
         assert!(row_matches(row(SettingKey::ShowHidden), "shwhdn"));
         assert!(row_matches(row(SettingKey::GitStatus), "git indicators"));
@@ -810,6 +869,32 @@ mod tests {
         assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1)), s);
         let nav = s.with(SettingKey::NavRefresh, SettingValue::Bool(true));
         assert!(nav.nav_bar_buttons.refresh && nav.nav_bar_buttons.back);
+    }
+
+    #[test]
+    fn a_file_without_a_layout_theme_migrates_from_the_islands_toggle() {
+        let load = |json: &str| {
+            let mut s: Settings = serde_json::from_str(json).unwrap();
+            s.sanitize();
+            s
+        };
+        assert_eq!(load("{}"), Settings::default());
+        assert_eq!(load("{}").layout_theme, "default");
+        assert_eq!(
+            load(r#"{"floatingIslands":true}"#).layout_theme,
+            "floating-islands"
+        );
+        // An explicit layout wins over the retired toggle.
+        assert_eq!(
+            load(r#"{"floatingIslands":true,"layoutTheme":"soft-cards"}"#).layout_theme,
+            "soft-cards"
+        );
+        // The retired Compact layout becomes Default with compact density.
+        let compact = load(r#"{"layoutTheme":"compact"}"#);
+        assert_eq!(
+            (compact.layout_theme.as_str(), compact.compact),
+            ("default", true)
+        );
     }
 
     #[test]

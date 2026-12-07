@@ -227,11 +227,16 @@ fn texts_in(cx: &mut TestAppContext, fx: &Fixture, container: &str) -> Vec<(Stri
 /// Picks a size in the Settings dialog, as a user does.
 fn set_size(cx: &mut TestAppContext, fx: &Fixture, size: ThumbnailSize) {
     keys(cx, fx, "ctrl-,");
+    // Search for the row: the Appearance section is taller than the window.
+    cx.simulate_input(fx.handle, "thumbnail size");
+    settle(cx, fx);
     click_id(
         cx,
         fx,
         &format!("setting-opt-thumbnail-size-{}", size.as_str()),
     );
+    // The first Escape clears the search, the second closes Settings.
+    keys(cx, fx, "escape");
     keys(cx, fx, "escape");
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()),

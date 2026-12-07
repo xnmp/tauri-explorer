@@ -639,17 +639,34 @@ mod tests {
     struct RecordedJobEvents {
         completes: Mutex<Vec<(String, PluginJobCompleteEvent)>>,
         errors: Mutex<Vec<(String, PluginJobErrorEvent)>>,
+        /// When set, each terminal event records whether its job was still
+        /// registered: a cancel after the event must not report success.
+        watched: Mutex<Option<ImageJobRegistry>>,
+        registered_at_emit: Mutex<Vec<bool>>,
+    }
+
+    impl RecordedJobEvents {
+        fn note_registration(&self, job_id: u64) {
+            if let Some(registry) = self.watched.lock().unwrap().as_ref() {
+                self.registered_at_emit
+                    .lock()
+                    .unwrap()
+                    .push(registry.contains(job_id));
+            }
+        }
     }
 
     impl PluginJobEvents for Arc<RecordedJobEvents> {
         fn trace_changed(&self) {}
         fn complete(&self, event: &str, payload: PluginJobCompleteEvent) {
+            self.note_registration(payload.job_id);
             self.completes
                 .lock()
                 .unwrap()
                 .push((event.to_string(), payload));
         }
         fn error(&self, event: &str, payload: PluginJobErrorEvent) {
+            self.note_registration(payload.job_id);
             self.errors
                 .lock()
                 .unwrap()
@@ -761,6 +778,7 @@ mod tests {
         runtime.block_on(async {
             let registry = ImageJobRegistry::new();
             let events = Arc::new(RecordedJobEvents::default());
+            *events.watched.lock().unwrap() = Some(registry.clone());
 
             // 1. Success
             let id = next_job_id();
@@ -844,6 +862,17 @@ mod tests {
             );
             drop(fut);
             assert!(registry.is_empty(), "not empty after dropped future");
+
+            // Every terminal event was emitted after its job left the registry.
+            let seen = events.registered_at_emit.lock().unwrap();
+            assert!(
+                seen.len() >= 3,
+                "expected success, error and timeout events"
+            );
+            assert!(
+                seen.iter().all(|registered| !registered),
+                "a job was still registered when its terminal event fired: {seen:?}"
+            );
         });
     }
 

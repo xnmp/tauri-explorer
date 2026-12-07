@@ -29,6 +29,7 @@ struct CliRedactionPatterns {
     bearer: Regex,
     named_secret: Regex,
     generic_assign: Regex,
+    cli_flag: Regex,
     json_secret: Regex,
     google_api_key: Regex,
     google_oauth: Regex,
@@ -53,7 +54,11 @@ static CLI_REDACTION: LazyLock<CliRedactionPatterns> = LazyLock::new(|| {
     )
     .unwrap(),
     generic_assign: Regex::new(
-        r#"(?i)\b(key|token|secret|password|passwd|auth)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s&"'`,;)}\]]+)"#,
+        r#"(?i)\b(key|token|secret|password|passwd|auth)\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\[\s&"'`,;)}\]][^\s&"'`,;)}\]]*)"#,
+    )
+    .unwrap(),
+    cli_flag: Regex::new(
+        r#"(?i)(--?(?:api[_-]?key|key|token|secret|password|passwd))(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\[\s"'`,;)}\]][^\s"'`,;)}\]]*)"#,
     )
     .unwrap(),
     json_secret: Regex::new(
@@ -81,14 +86,16 @@ pub fn redact_cli_stderr(stderr: &[u8]) -> String {
 }
 
 fn redact_cli_output(raw: &[u8], home_redactor: &Redactor, api_key: Option<&str>) -> String {
+    // CLIs print the real failure last, after logs or a stack: keep the tail.
     let input_truncated = raw.len() > MAX_CLI_OUTPUT_SCAN_BYTES;
-    let slice = &raw[..raw.len().min(MAX_CLI_OUTPUT_SCAN_BYTES)];
+    let slice = &raw[raw.len().saturating_sub(MAX_CLI_OUTPUT_SCAN_BYTES)..];
     let mut text = String::from_utf8_lossy(slice).into_owned();
     if input_truncated {
-        // Drop a possibly split trailing token at the hard scan boundary so a
+        // Drop a possibly split leading token at the hard scan boundary so a
         // secret straddling MAX_CLI_OUTPUT_SCAN_BYTES cannot survive partially.
-        if let Some(last_ws) = text.rfind(char::is_whitespace) {
-            text.truncate(last_ws);
+        match text.find(char::is_whitespace) {
+            Some(first_ws) => text.replace_range(..first_ws, ""),
+            None => text.clear(),
         }
     }
 
@@ -111,8 +118,12 @@ fn redact_cli_output(raw: &[u8], home_redactor: &Redactor, api_key: Option<&str>
         .replace_all(&text, "$1$2[REDACTED]")
         .into_owned();
     text = patterns
+        .cli_flag
+        .replace_all(&text, "$1 [REDACTED]")
+        .into_owned();
+    text = patterns
         .generic_assign
-        .replace_all(&text, "$1=[REDACTED]")
+        .replace_all(&text, "$1$2[REDACTED]")
         .into_owned();
     text = patterns
         .json_secret
@@ -159,29 +170,36 @@ fn redact_cli_output(raw: &[u8], home_redactor: &Redactor, api_key: Option<&str>
             prev_space = false;
         }
     }
-    let trimmed = normalized.trim_end();
+    let trimmed = normalized.trim();
 
-    let mut char_indices = trimmed.char_indices();
-    if let Some((cut, _)) = char_indices.nth(MAX_CLI_ERROR_CHARS) {
-        let mut out = trimmed[..cut].trim_end().to_owned();
-        out.push_str("...");
-        out
+    let total = trimmed.chars().count();
+    if total > MAX_CLI_ERROR_CHARS {
+        let (cut, _) = trimmed
+            .char_indices()
+            .nth(total - MAX_CLI_ERROR_CHARS)
+            .expect("index within char count");
+        format!("...{}", trimmed[cut..].trim_start())
     } else if input_truncated && !trimmed.is_empty() {
-        let mut out = trimmed.to_owned();
-        out.push_str("...");
-        out
+        format!("...{trimmed}")
     } else {
         trimmed.to_owned()
     }
 }
 
-fn read_bounded_bytes(path: &Path, limit: usize) -> Vec<u8> {
-    use std::io::Read;
-    let Ok(file) = std::fs::File::open(path) else {
+/// Reads at most the last `limit + 1` bytes of `path`, so callers can tell a
+/// longer file (more than `limit` bytes) from one that fit.
+fn read_tail_bytes(path: &Path, limit: usize) -> Vec<u8> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
         return Vec::new();
     };
+    let window = limit as u64 + 1;
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len > window && file.seek(SeekFrom::Start(len - window)).is_err() {
+        return Vec::new();
+    }
     let mut buf = Vec::new();
-    let _ = file.take(limit as u64 + 1).read_to_end(&mut buf);
+    let _ = file.take(window).read_to_end(&mut buf);
     buf
 }
 
@@ -210,7 +228,7 @@ async fn wait_for_child(
         match tokio::time::timeout(std::time::Duration::from_millis(50), child.wait()).await {
             Ok(result) => {
                 return result
-                    .map_err(|e| AppError::Other(format!("Failed to wait for gemini CLI: {e}")))
+                    .map_err(|e| AppError::Other(format!("Failed to wait for gemini CLI: {e}")));
             }
             Err(_) => {
                 if control.check().is_err() {
@@ -433,8 +451,8 @@ async fn run_gemini_edit(
         ))
     })?;
     let status = wait_for_child(&mut child, control).await?;
-    let stdout = read_bounded_bytes(&stdout_path, MAX_CLI_OUTPUT_SCAN_BYTES);
-    let stderr = read_bounded_bytes(&stderr_path, MAX_CLI_OUTPUT_SCAN_BYTES);
+    let stdout = read_tail_bytes(&stdout_path, MAX_CLI_OUTPUT_SCAN_BYTES);
+    let stderr = read_tail_bytes(&stderr_path, MAX_CLI_OUTPUT_SCAN_BYTES);
 
     if !status.success() {
         return Err(AppError::Other(format_gemini_exit_error(
@@ -769,29 +787,85 @@ mod tests {
     }
 
     #[test]
-    fn redact_cli_stderr_bounds_very_long_output_without_leaking_secrets() {
-        // Place a secret near the 400-char truncation boundary and another far
-        // past MAX_CLI_OUTPUT_SCAN_BYTES.
+    fn redact_cli_stderr_keeps_the_tail_of_very_long_output_without_leaking_secrets() {
+        // The CLI prints its real failure last: a long log precedes it, a
+        // secret straddles the scan window's start and another sits near the end.
         let mut raw = Vec::new();
-        raw.extend_from_slice(b"Error: ");
-        raw.extend(std::iter::repeat_n(b'a', 380));
-        raw.extend_from_slice(b" Bearer boundary_secret_token_999999 ");
-        raw.extend(std::iter::repeat_n(b'b', MAX_CLI_OUTPUT_SCAN_BYTES + 4096));
-        raw.extend_from_slice(b" AIzaSyTailSecretThatMustNeverAppear ");
+        raw.extend_from_slice(b"Starting gemini ");
+        raw.extend(std::iter::repeat_n(b'a', MAX_CLI_OUTPUT_SCAN_BYTES + 4096));
+        raw.extend_from_slice(b" log line ");
+        raw.extend(std::iter::repeat_n(b'b', 360));
+        raw.extend_from_slice(b" Bearer tail_secret_token_999999 ");
+        raw.extend_from_slice(b"Error: quota exceeded for model gemini-3-pro-image");
 
         let redacted = redact_cli_stderr(&raw);
         assert!(
-            redacted.ends_with("..."),
-            "long stderr should end with ellipsis: {redacted:?}"
+            redacted.starts_with("..."),
+            "long stderr should start with ellipsis: {redacted:?}"
         );
         assert!(
             redacted.chars().count() <= MAX_CLI_ERROR_CHARS + 3,
             "redacted length {} exceeded cap",
             redacted.chars().count()
         );
-        assert!(redacted.starts_with("Error: "));
-        assert!(!redacted.contains("boundary_secret_token"));
-        assert!(!redacted.contains("AIzaSyTailSecretThatMustNeverAppear"));
+        assert!(
+            redacted.ends_with("Error: quota exceeded for model gemini-3-pro-image"),
+            "the final error line must survive: {redacted:?}"
+        );
+        assert!(!redacted.contains("tail_secret_token"));
+        assert!(!redacted.contains("Starting gemini"));
+    }
+
+    #[test]
+    fn redact_cli_stderr_drops_a_secret_split_at_the_scan_window_start() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"x ");
+        raw.extend(std::iter::repeat_n(b'a', 64));
+        // The window starts inside this token, so its visible part is a
+        // fragment no pattern recognises.
+        raw.extend_from_slice(b"SPLITSECRET0123456789 ");
+        raw.extend(std::iter::repeat_n(b'c', MAX_CLI_OUTPUT_SCAN_BYTES - 32));
+        raw.extend_from_slice(b" done");
+        let redacted = redact_cli_stderr(&raw);
+        assert!(!redacted.contains("0123456789"), "{redacted:?}");
+        assert!(redacted.ends_with("done"));
+    }
+
+    #[test]
+    fn redact_cli_stderr_handles_colon_assignments_and_spaced_cli_flags() {
+        let raw = b"password: hunter2hunter2 secret:abc123def token : zzz999 run --api-key sk_plain_value_42 --token=opaque77";
+        let redacted = redact_cli_stderr(raw);
+        for leaked in [
+            "hunter2hunter2",
+            "abc123def",
+            "zzz999",
+            "sk_plain_value_42",
+            "opaque77",
+        ] {
+            assert!(
+                !redacted.contains(leaked),
+                "{leaked} leaked in {redacted:?}"
+            );
+        }
+        assert!(redacted.contains("--api-key [REDACTED]"), "{redacted:?}");
+    }
+
+    #[test]
+    fn reading_cli_output_keeps_the_last_bytes_of_a_long_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stderr.txt");
+        let mut body = vec![b'a'; 100];
+        body.extend_from_slice(b"END");
+        std::fs::write(&path, &body).unwrap();
+        let tail = read_tail_bytes(&path, 10);
+        assert_eq!(tail.len(), 11, "limit + 1 bytes flag the truncation");
+        assert!(tail.ends_with(b"END"));
+        assert_eq!(
+            read_tail_bytes(&path, 1000),
+            body,
+            "a short file is read whole"
+        );
+        assert!(read_tail_bytes(&dir.path().join("missing"), 10).is_empty());
     }
 
     #[test]

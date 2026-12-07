@@ -96,6 +96,9 @@ impl PaneView {
 
     /// Lists the bin again when something changed the trash.
     pub(super) fn on_app_state(&mut self, cx: &mut Context<Self>) {
+        if !self.loaded {
+            return;
+        }
         // Row thumbnails change every row's height (#1465): keep the
         // cursor on screen at the new pitch.
         let metrics = AppState::get(cx).settings.row_metrics();

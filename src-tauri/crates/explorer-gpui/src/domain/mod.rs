@@ -70,4 +70,5 @@ pub mod titlebar;
 pub mod toast;
 pub mod trash_label;
 pub mod user_report;
+pub mod window_session;
 pub mod wire;

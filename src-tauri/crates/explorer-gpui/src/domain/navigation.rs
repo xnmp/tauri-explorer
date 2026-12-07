@@ -7,7 +7,8 @@ use super::selection::SelectionChange;
 /// PageUp/PageDown distance in visual lines, shared by every grid view.
 pub const PAGE_LINES: usize = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ViewMode {
     #[default]
     Details,

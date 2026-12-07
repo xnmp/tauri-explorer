@@ -83,6 +83,22 @@ pub struct AppState {
     /// has focus (`ui::mutations::toast`).
     pub(crate) workspaces:
         std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// Live explorer window ids in creation order, for deterministic session
+    /// persistence (`RM-30`).
+    pub(crate) window_order: Vec<u64>,
+    /// Latest persisted-shape snapshot of each live explorer window, updated
+    /// on tab/pane/navigation changes without re-entering entity borrows.
+    pub(crate) live_sessions:
+        std::collections::HashMap<u64, crate::domain::window_session::SavedWindow>,
+    /// Windows whose close snapshot was already pushed to `closed_tabs` (e.g.
+    /// via Ctrl+W on the last tab), so `on_window_closed` does not duplicate it.
+    pub(crate) close_recorded: std::collections::HashSet<u64>,
+    /// Windows closing because their last tab transferred elsewhere; their
+    /// tab still lives, so it must not enter `closed_tabs`.
+    pub(crate) close_by_transfer: std::collections::HashSet<u64>,
+    /// App-wide shared LIFO stack of recently closed tabs and windows
+    /// (`closed-tabs.ts`, A:122, `d9c8e661a`, RM-29).
+    pub closed_tabs: crate::domain::window_session::ClosedTabStack,
     /// The Report Issue draft (`ui::report`), app-wide like the WebView's.
     pub report: crate::model::user_report::Drafts,
     /// Where the draft's text persists; `None` keeps it in memory.
@@ -333,6 +349,9 @@ impl AppState {
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
+        let closed_tabs = crate::domain::window_session::ClosedTabStack::from_persisted(
+            store.closed_tabs.clone(),
+        );
         Self {
             settings,
             settings_file,
@@ -373,6 +392,11 @@ impl AppState {
             report_clipboard: crate::ui::report::no_clipboard(),
             attached_crash: None,
             workspaces: Default::default(),
+            window_order: Vec::new(),
+            live_sessions: Default::default(),
+            close_recorded: Default::default(),
+            close_by_transfer: Default::default(),
+            closed_tabs,
             platform_work: Default::default(),
             platform_prompts: Default::default(),
             runtime_changes: Some(changes_rx),
@@ -603,6 +627,119 @@ impl AppState {
             if let Err(e) = state.store.save(path) {
                 eprintln!("explorer-gpui: failed to save state: {e}");
             }
+        }
+    }
+
+    /// Allocates the next monotonic close sequence across panes, tabs and
+    /// windows in this process.
+    pub fn next_close_seq(cx: &mut App) -> u64 {
+        cx.global_mut::<AppState>().closed_tabs.next_seq()
+    }
+
+    /// Pushes a closed tab or closed window onto the app-wide stack and
+    /// persists `store.closed_tabs`.
+    pub fn push_closed_tab(
+        record: crate::domain::window_session::ClosedTabRecord,
+        peeks: Vec<crate::domain::folder_peek::ExpandedPaths>,
+        cx: &mut App,
+    ) {
+        let pushed = cx.global_mut::<AppState>().closed_tabs.push(record, peeks);
+        if pushed {
+            let records = AppState::get(cx).closed_tabs.records().to_vec();
+            AppState::update_store(cx, |s| s.closed_tabs = records);
+        }
+    }
+
+    /// Pops the most recently closed tab or closed window from the app-wide
+    /// stack and persists `store.closed_tabs`.
+    pub fn pop_closed_tab(
+        cx: &mut App,
+    ) -> Option<(
+        crate::domain::window_session::ClosedTabRecord,
+        Vec<crate::domain::folder_peek::ExpandedPaths>,
+    )> {
+        let popped = cx.global_mut::<AppState>().closed_tabs.pop()?;
+        let records = AppState::get(cx).closed_tabs.records().to_vec();
+        AppState::update_store(cx, |s| s.closed_tabs = records);
+        Some(popped)
+    }
+
+    /// Updates window `client`'s session snapshot and persists all live
+    /// windows to `store.session`.
+    pub fn record_window_session(
+        client: u64,
+        snapshot: crate::domain::window_session::SavedWindow,
+        cx: &mut App,
+    ) {
+        let state = cx.global_mut::<AppState>();
+        if !state.window_order.contains(&client) {
+            state.window_order.push(client);
+        }
+        state.live_sessions.insert(client, snapshot);
+        let session: Vec<_> = state
+            .window_order
+            .iter()
+            .filter_map(|id| state.live_sessions.get(id).cloned())
+            .collect();
+        if !session.is_empty() && state.store.session != session {
+            state.store.session = session;
+            if let Some(path) = &state.store_path {
+                if let Err(e) = state.store.save(path) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            }
+        }
+    }
+
+    /// Retires window `client` from the live session registry when it closes.
+    /// Pushes a closed-window snapshot unless already recorded or closed due
+    /// to a last-tab transfer. Preserves `store.session` when the last window
+    /// closes so reopening the app restores it.
+    pub fn window_closed(client: u64, cx: &mut App) {
+        if !cx.has_global::<AppState>() {
+            return;
+        }
+        let (snapshot, should_record, remaining_session) = {
+            let state = cx.global_mut::<AppState>();
+            let recorded = state.close_recorded.remove(&client);
+            let transferred = state.close_by_transfer.remove(&client);
+            state.window_order.retain(|&id| id != client);
+            let snapshot = state.live_sessions.remove(&client);
+            let remaining: Vec<_> = state
+                .window_order
+                .iter()
+                .filter_map(|id| state.live_sessions.get(id).cloned())
+                .collect();
+            (snapshot, !recorded && !transferred, remaining)
+        };
+        if should_record {
+            if let Some(win) = snapshot {
+                if let Some(active_tab) = win
+                    .tabs
+                    .get(win.active_tab)
+                    .or_else(|| win.tabs.first())
+                    .cloned()
+                {
+                    let window_tabs = (win.tabs.len() > 1).then_some(win.clone());
+                    let seq = AppState::next_close_seq(cx);
+                    AppState::push_closed_tab(
+                        crate::domain::window_session::ClosedTabRecord {
+                            tab: active_tab,
+                            closed_at: win.active_tab,
+                            from_closed_window: true,
+                            window_tabs,
+                            closed_seq: seq,
+                        },
+                        Vec::new(),
+                        cx,
+                    );
+                }
+            }
+        }
+        // Only overwrite persisted session while other windows remain open:
+        // closing the last window keeps its snapshot for next launch.
+        if !remaining_session.is_empty() {
+            AppState::update_store(cx, |s| s.session = remaining_session);
         }
     }
 

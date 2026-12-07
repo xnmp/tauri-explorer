@@ -21,6 +21,11 @@ use crate::domain::layout::LayoutTokens;
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary};
+use crate::domain::toast::Toasts;
+use crate::domain::window_session::{
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedAxis,
+    SavedNode, SavedSide, SavedTab, SavedWindow,
+};
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::peek::PeekSession;
@@ -154,8 +159,10 @@ pub struct WorkspaceView {
     panes: HashMap<PaneId, Entity<PaneView>>,
     _pane_subs: HashMap<PaneId, Subscription>,
     next_pane: PaneId,
-    /// Closed tabs: each pane's path and its open peeks (#1308; session only).
-    closed: Vec<Vec<(String, ExpandedPaths)>>,
+    /// Closed split panes of this window, restorable back into their tab (#229).
+    closed_panes: Vec<ClosedPaneRecord>,
+    /// This window's session client id (`window_id().as_u64()`).
+    client: u64,
     focus: FocusHandle,
     address: Option<(Entity<InputState>, Subscription)>,
     suggestions: Vec<String>,
@@ -195,7 +202,7 @@ pub struct WorkspaceView {
     /// Tab strip measurements, scroll, search and the tab drag.
     tabs: tabs::TabStrip,
     /// The toasts on screen (`ToastOverlay.svelte`).
-    toasts: crate::domain::toast::Toasts,
+    toasts: Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
     /// The integrated terminal (one per window).
@@ -222,12 +229,14 @@ pub struct WorkspaceView {
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(start, None, window, cx)
+        Self::build(start, None, None, None, window, cx)
     }
 
     fn build(
         start: String,
         view_mode: Option<crate::domain::navigation::ViewMode>,
+        restore_window: Option<SavedWindow>,
+        tab_seed: Option<(SavedTab, Vec<ExpandedPaths>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -238,11 +247,15 @@ impl WorkspaceView {
         // Whichever comes first: the window closing, or the view's release
         // (a strong handle elsewhere keeps a closed window's view alive;
         // docs/lessons/2022-gpui-window-close-vs-release.md).
-        cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
-            .detach();
+        cx.on_release(move |_, cx| {
+            AppState::window_closed(client, cx);
+            crate::ui::mutations::retire(client, cx);
+        })
+        .detach();
         let window_id = window.window_handle().window_id();
         let retire_on_close = cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
+                AppState::window_closed(client, cx);
                 crate::ui::mutations::retire(client, cx);
                 crate::ui::pane::FocusRing::forget(client, cx);
             }
@@ -285,7 +298,8 @@ impl WorkspaceView {
             panes: HashMap::new(),
             _pane_subs: HashMap::new(),
             next_pane: 2,
-            closed: Vec::new(),
+            closed_panes: Vec::new(),
+            client,
             focus: cx.focus_handle(),
             address: None,
             suggestions: Vec::new(),
@@ -321,12 +335,29 @@ impl WorkspaceView {
             _retire_on_close: retire_on_close,
         };
         view.load_crash_notice(cx);
-        let mut state = view.initial_pane_state(&start, cx);
-        if let Some(mode) = view_mode {
-            state.view = mode;
+        if let Some(saved) = restore_window {
+            view.next_pane = 1;
+            let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
+            let mut built_tabs = Vec::with_capacity(saved.tabs.len());
+            for (idx, tab) in saved.tabs.into_iter().enumerate() {
+                let eager = idx == active_tab;
+                let (root, active) = view.materialize_saved_tab(tab, &[], eager, window, cx);
+                built_tabs.push((root, active));
+            }
+            view.model = Workspace::from_tabs(built_tabs, active_tab);
+        } else if let Some((seed, peeks)) = tab_seed {
+            view.next_pane = 1;
+            let (root, active) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
+            view.model = Workspace::from_tabs(vec![(root, active)], 0);
+        } else {
+            let mut state = view.initial_pane_state(&start, cx);
+            if let Some(mode) = view_mode {
+                state.view = mode;
+            }
+            view.insert_pane(1, state, true, window, cx);
         }
-        view.insert_pane(1, state, window, cx);
         view.focus_active(window, cx);
+        view.persist_session(cx);
         view
     }
 
@@ -336,7 +367,14 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(request.path, request.view, window, cx);
+        let mut view = Self::build(
+            request.path,
+            request.view,
+            request.restore_window,
+            request.tab_seed,
+            window,
+            cx,
+        );
         // R:state-12: the path is known before the first listing, so the
         // field opens with it selected now; the listing landing later
         // never moves focus out of a field the user is typing in.
@@ -374,12 +412,17 @@ impl WorkspaceView {
         &mut self,
         id: PaneId,
         state: PaneState,
+        eager: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<PaneView> {
         let client = crate::ui::mutations::session(window, cx).client;
         let pane = cx.new(|cx| {
-            let mut pane = PaneView::new(id, state, cx);
+            let mut pane = if eager {
+                PaneView::new(id, state, cx)
+            } else {
+                PaneView::new_deferred(id, state, cx)
+            };
             pane.client = client;
             pane
         });
@@ -396,6 +439,160 @@ impl WorkspaceView {
         self.panes.insert(id, pane.clone());
         self._pane_subs.insert(id, sub);
         pane
+    }
+
+    /// Materializes a persisted/transferred `SavedTab` into fresh pane entities
+    /// and a live `Node` tree, returning `(root, active_pane_id)`.
+    fn materialize_saved_tab(
+        &mut self,
+        saved: SavedTab,
+        peeks: &[ExpandedPaths],
+        eager: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Node, PaneId) {
+        let mut leaf_ids = Vec::new();
+        let root = self.materialize_node(saved.layout, peeks, eager, &mut leaf_ids, window, cx);
+        let active = leaf_ids
+            .get(saved.active_leaf)
+            .copied()
+            .unwrap_or_else(|| leaf_ids[0]);
+        (root, active)
+    }
+
+    fn materialize_node(
+        &mut self,
+        node: SavedNode,
+        peeks: &[ExpandedPaths],
+        eager: bool,
+        leaf_ids: &mut Vec<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Node {
+        match node {
+            SavedNode::Leaf {
+                path,
+                view,
+                git_graph: _,
+            } => {
+                let leaf_idx = leaf_ids.len();
+                let id = self.alloc_pane();
+                let mut state = self.initial_pane_state(&path, cx);
+                if let Some(mode) = view {
+                    state.view = mode;
+                }
+                if let Some(expanded) = peeks.get(leaf_idx).filter(|p| !p.is_empty()) {
+                    state.peek = PeekSession::seeded(expanded.clone());
+                }
+                self.insert_pane(id, state, eager, window, cx);
+                leaf_ids.push(id);
+                Node::Leaf(id)
+            }
+            SavedNode::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let axis = match axis {
+                    SavedAxis::Row => Axis::Row,
+                    SavedAxis::Column => Axis::Column,
+                };
+                let first = self.materialize_node(*first, peeks, eager, leaf_ids, window, cx);
+                let second = self.materialize_node(*second, peeks, eager, leaf_ids, window, cx);
+                Node::Split {
+                    axis,
+                    ratio: ratio.clamp(
+                        crate::model::workspace::MIN_RATIO,
+                        crate::model::workspace::MAX_RATIO,
+                    ),
+                    first: Box::new(first),
+                    second: Box::new(second),
+                }
+            }
+        }
+    }
+
+    fn capture_node(&self, node: &Node, cx: &App) -> (SavedNode, Vec<ExpandedPaths>) {
+        match node {
+            Node::Leaf(id) => {
+                let (path, view, peeks) = self.panes.get(id).map_or_else(
+                    || (AppState::get(cx).home.clone(), None, ExpandedPaths::default()),
+                    |p| {
+                        let st = &p.read(cx).state;
+                        (st.path().to_string(), Some(st.view), st.peek.expanded.clone())
+                    },
+                );
+                (
+                    SavedNode::Leaf {
+                        path,
+                        view,
+                        git_graph: None,
+                    },
+                    vec![peeks],
+                )
+            }
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let (f_node, mut peeks) = self.capture_node(first, cx);
+                let (s_node, s_peeks) = self.capture_node(second, cx);
+                peeks.extend(s_peeks);
+                (
+                    SavedNode::Split {
+                        axis: match axis {
+                            Axis::Row => SavedAxis::Row,
+                            Axis::Column => SavedAxis::Column,
+                        },
+                        ratio: *ratio,
+                        first: Box::new(f_node),
+                        second: Box::new(s_node),
+                    },
+                    peeks,
+                )
+            }
+        }
+    }
+
+    /// Captures the tab at `index` as a serializable `SavedTab` plus its
+    /// transient Folder Peek expansions per leaf.
+    pub fn capture_tab(&self, index: usize, cx: &App) -> Option<(SavedTab, Vec<ExpandedPaths>)> {
+        let tab = self.model.tabs().get(index)?;
+        let (layout, peeks) = self.capture_node(&tab.root, cx);
+        let active_leaf = tab
+            .panes()
+            .iter()
+            .position(|&p| p == tab.active)
+            .unwrap_or(0);
+        Some((SavedTab { layout, active_leaf }, peeks))
+    }
+
+    /// Captures this whole window's tabs and split layouts for persistence.
+    pub fn capture_window(&self, cx: &App) -> SavedWindow {
+        let tabs = (0..self.model.tabs().len())
+            .filter_map(|i| self.capture_tab(i, cx).map(|(t, _)| t))
+            .collect();
+        SavedWindow {
+            tabs,
+            active_tab: self.model.active_index(),
+        }
+    }
+
+    fn persist_session(&self, cx: &mut App) {
+        let snapshot = self.capture_window(cx);
+        AppState::record_window_session(self.client, snapshot, cx);
+    }
+
+    fn activate_current_tab_panes(&self, cx: &mut Context<Self>) {
+        let ids = self.model.active_tab().panes();
+        for id in ids {
+            if let Some(pane) = self.panes.get(&id).cloned() {
+                pane.update(cx, |p, cx| p.ensure_loaded(cx));
+            }
+        }
     }
 
     fn alloc_pane(&mut self) -> PaneId {
@@ -581,6 +778,8 @@ impl WorkspaceView {
     /// every pane (an overlay, the address bar) is ordinary script focus
     /// for the row's ring unless it is a restore (`domain::focus_ring`).
     fn focus_active_as(&mut self, how: FocusReturn, window: &mut Window, cx: &mut Context<Self>) {
+        // Restored inactive tabs load lazily on first activation.
+        self.activate_current_tab_panes(cx);
         // Every pane or tab switch lands here: the filter bar, and an AI
         // filter or its request, end with the pane they belong to.
         if self
@@ -642,6 +841,7 @@ impl WorkspaceView {
                     window.set_window_title(&title);
                     self.close_filter(cx);
                 }
+                self.persist_session(cx);
             }
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
             PaneEvent::OpenDiff(target) => {
@@ -680,33 +880,224 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn drop_panes(&mut self, ids: &[PaneId], cx: &App) {
-        let paths: Vec<(String, ExpandedPaths)> = ids
-            .iter()
-            .filter_map(|id| self.panes.get(id))
-            .map(|p| {
-                let state = &p.read(cx).state;
-                (state.path().to_string(), state.peek.expanded.clone())
-            })
-            .collect();
-        if !paths.is_empty() {
-            self.closed.push(paths);
-        }
+    fn remove_pane_entities(&mut self, ids: &[PaneId]) {
         for id in ids {
             self.panes.remove(id);
             self._pane_subs.remove(id);
         }
     }
 
-    fn apply_closed(&mut self, closed: Closed, window: &mut Window, cx: &mut Context<Self>) {
-        match closed {
-            Closed::Panes(ids) => {
-                self.drop_panes(&ids, cx);
-                self.focus_active(window, cx);
-            }
-            Closed::Window(_) => window.remove_window(),
-            Closed::Nothing => {}
+    fn prune_closed_panes(&mut self) {
+        self.closed_panes
+            .retain(|p| self.model.tab_by_id(p.tab_id).is_some());
+    }
+
+    fn has_live_closed_pane(&self) -> bool {
+        self.closed_panes
+            .iter()
+            .any(|p| self.model.tab_by_id(p.tab_id).is_some())
+    }
+
+    /// Snapshots and closes tab `index`; closes the window when it was the
+    /// last tab, marking the record `from_closed_window = true` (`d9c8e661a`).
+    fn close_tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((saved, peeks)) = self.capture_tab(index, cx) else {
+            return;
+        };
+        let is_last = self.model.tabs().len() <= 1;
+        let seq = AppState::next_close_seq(cx);
+        AppState::push_closed_tab(
+            ClosedTabRecord {
+                tab: saved,
+                closed_at: index,
+                from_closed_window: is_last,
+                window_tabs: None,
+                closed_seq: seq,
+            },
+            peeks,
+            cx,
+        );
+        if is_last {
+            cx.global_mut::<AppState>()
+                .close_recorded
+                .insert(self.client);
+            window.remove_window();
+            return;
         }
+        let closed = self.model.close_tab(index);
+        if let Closed::Panes(ids) = closed {
+            self.remove_pane_entities(&ids);
+        }
+        self.prune_closed_panes();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+
+    fn close_other_tabs_at(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if keep >= self.model.tabs().len() {
+            return;
+        }
+        let count = self.model.tabs().len();
+        for i in (0..count).rev() {
+            if i == keep {
+                continue;
+            }
+            if let Some((saved, peeks)) = self.capture_tab(i, cx) {
+                let seq = AppState::next_close_seq(cx);
+                AppState::push_closed_tab(
+                    ClosedTabRecord {
+                        tab: saved,
+                        closed_at: i,
+                        from_closed_window: false,
+                        window_tabs: None,
+                        closed_seq: seq,
+                    },
+                    peeks,
+                    cx,
+                );
+            }
+        }
+        if let Closed::Panes(ids) = self.model.close_other_tabs(keep) {
+            self.remove_pane_entities(&ids);
+        }
+        self.prune_closed_panes();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+
+    fn close_tabs_to_right_at(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.model.tabs().len();
+        if index + 1 >= count {
+            return;
+        }
+        for i in (index + 1..count).rev() {
+            if let Some((saved, peeks)) = self.capture_tab(i, cx) {
+                let seq = AppState::next_close_seq(cx);
+                AppState::push_closed_tab(
+                    ClosedTabRecord {
+                        tab: saved,
+                        closed_at: i,
+                        from_closed_window: false,
+                        window_tabs: None,
+                        closed_seq: seq,
+                    },
+                    peeks,
+                    cx,
+                );
+            }
+        }
+        if let Closed::Panes(ids) = self.model.close_tabs_to_right(index) {
+            self.remove_pane_entities(&ids);
+        }
+        self.prune_closed_panes();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+
+    /// Closes a pane: if it was the only pane in its tab, closes that tab;
+    /// otherwise snapshots its split sibling context for Ctrl+Shift+T (#229).
+    fn close_pane_id(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab_index) = self.model.tab_of(pane) else {
+            return;
+        };
+        if self.model.tabs()[tab_index].panes().len() <= 1 {
+            self.close_tab_at(tab_index, window, cx);
+            return;
+        }
+        let tab = &self.model.tabs()[tab_index];
+        let tab_id = tab.id;
+        if let (Some((sibling_leaves, side, ratio)), Some(entity)) =
+            (tab.root.sibling_context(pane), self.panes.get(&pane))
+        {
+            let st = &entity.read(cx).state;
+            let record = ClosedPaneRecord {
+                tab_id,
+                sibling_leaves,
+                side: match side {
+                    Side::Left => SavedSide::Left,
+                    Side::Right => SavedSide::Right,
+                    Side::Up => SavedSide::Up,
+                    Side::Down => SavedSide::Down,
+                },
+                ratio,
+                path: st.path().to_string(),
+                view: st.view,
+                peeks: st.peek.expanded.clone(),
+                closed_seq: AppState::next_close_seq(cx),
+            };
+            push_closed_pane(&mut self.closed_panes, record);
+        }
+        if let Closed::Panes(ids) = self.model.close_pane(pane) {
+            self.remove_pane_entities(&ids);
+        }
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+
+    /// Restores the most recently closed surface (#229, A:122, `d9c8e661a`):
+    /// a closed split pane back into its tab if newer than the newest closed
+    /// tab, else a closed tab (in this window) or closed window (a new window
+    /// with address bar selected).
+    fn restore_closed_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prune_closed_panes();
+        let pane_seq = self.closed_panes.last().map(|p| p.closed_seq);
+        let tab_seq = AppState::get(cx).closed_tabs.peek().map(|t| t.closed_seq);
+        if prefers_pane_restore(pane_seq, tab_seq) {
+            if let Some(record) = self.closed_panes.pop() {
+                let id = self.alloc_pane();
+                let mut state = self.initial_pane_state(&record.path, cx);
+                state.view = record.view;
+                if !record.peeks.is_empty() {
+                    state.peek = PeekSession::seeded(record.peeks);
+                }
+                self.insert_pane(id, state, true, window, cx);
+                let side = match record.side {
+                    SavedSide::Left => Side::Left,
+                    SavedSide::Right => Side::Right,
+                    SavedSide::Up => Side::Up,
+                    SavedSide::Down => Side::Down,
+                };
+                if self
+                    .model
+                    .reinsert_pane(record.tab_id, &record.sibling_leaves, id, side, record.ratio)
+                {
+                    self.focus_active(window, cx);
+                    self.persist_session(cx);
+                } else {
+                    self.remove_pane_entities(&[id]);
+                }
+            }
+            return;
+        }
+        let Some((record, peeks)) = AppState::pop_closed_tab(cx) else {
+            return;
+        };
+        if record.from_closed_window {
+            let restore = record
+                .window_tabs
+                .unwrap_or_else(|| SavedWindow::single(record.tab.clone()));
+            let path = restore.active_path().to_string();
+            let view = restore.active_view();
+            let request = crate::ui::WindowRequest {
+                path,
+                view,
+                parent: Some(window.bounds()),
+                focus_address: true,
+                restore_window: Some(restore),
+                ..Default::default()
+            };
+            crate::ui::open_workspace_window(request, cx);
+            return;
+        }
+        let (root, active) = self.materialize_saved_tab(record.tab, &peeks, true, window, cx);
+        self.model.insert_tab_at(record.closed_at, root, active);
+        self.focus_active(window, cx);
+        self.persist_session(cx);
     }
 
     fn new_tab_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -721,6 +1112,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.end_address_edit(window, cx);
         // A new tab takes the Miller choice of the pane it opened from; a
         // pane following Settings passes that on by having none (#1964).
         let miller = self
@@ -733,9 +1125,10 @@ impl WorkspaceView {
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
-        self.insert_pane(id, state, window, cx);
+        self.insert_pane(id, state, true, window, cx);
         self.model.new_tab(id);
         self.focus_active(window, cx);
+        self.persist_session(cx);
     }
 
     fn split(&mut self, side: Option<Side>, window: &mut Window, cx: &mut Context<Self>) {
@@ -747,9 +1140,10 @@ impl WorkspaceView {
         });
         let state = PaneState::split_from(&source.read(cx).state);
         let id = self.alloc_pane();
-        self.insert_pane(id, state, window, cx);
+        self.insert_pane(id, state, true, window, cx);
         self.model.split(source_id, id, side);
         self.focus_active(window, cx);
+        self.persist_session(cx);
     }
 
     // ── Command routing ───────────────────────────────────────────────────
@@ -773,41 +1167,27 @@ impl WorkspaceView {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
             }
-            CloseTab => {
-                let closed = self.model.close_tab(self.model.active_index());
-                self.apply_closed(closed, window, cx);
-            }
+            CloseTab => self.close_tab_at(self.model.active_index(), window, cx),
             CloseSurface | ClosePane => {
-                let closed = if id == ClosePane {
-                    self.model.close_pane(self.model.active_pane())
+                let pane = self.model.active_pane();
+                if id == ClosePane || self.model.active_tab().panes().len() > 1 {
+                    self.close_pane_id(pane, window, cx);
                 } else {
-                    self.model.close_surface()
-                };
-                self.apply_closed(closed, window, cx);
-            }
-            RestoreClosedTab => {
-                if let Some(paths) = self.closed.pop() {
-                    let mut iter = paths.into_iter();
-                    if let Some((first, peeks)) = iter.next() {
-                        self.new_tab_seeded(&first, Some(peeks), window, cx);
-                        for (p, peeks) in iter {
-                            let id = self.alloc_pane();
-                            let mut state = self.initial_pane_state(&p, cx);
-                            state.peek = PeekSession::seeded(peeks);
-                            self.insert_pane(id, state, window, cx);
-                            self.model.split(self.model.active_pane(), id, Side::Right);
-                        }
-                        self.focus_active(window, cx);
-                    }
+                    self.close_tab_at(self.model.active_index(), window, cx);
                 }
             }
+            RestoreClosedTab => self.restore_closed_surface(window, cx),
             NextTab => {
+                self.end_address_edit(window, cx);
                 self.model.next_tab();
                 self.focus_active(window, cx);
+                self.persist_session(cx);
             }
             PrevTab => {
+                self.end_address_edit(window, cx);
                 self.model.prev_tab();
                 self.focus_active(window, cx);
+                self.persist_session(cx);
             }
             NewPane => self.split(None, window, cx),
             SplitLeft => self.split(Some(Side::Left), window, cx),
@@ -823,6 +1203,7 @@ impl WorkspaceView {
                 };
                 if self.model.focus_direction(side) {
                     self.focus_active(window, cx);
+                    self.persist_session(cx);
                 }
             }
             ToggleDualPane => {
@@ -830,13 +1211,15 @@ impl WorkspaceView {
                 if removed.is_empty() {
                     self.split(Some(Side::Right), window, cx);
                 } else {
-                    self.drop_panes(&removed, cx);
+                    self.remove_pane_entities(&removed);
                     self.focus_active(window, cx);
+                    self.persist_session(cx);
                 }
             }
             FocusNextPane => {
                 if self.model.focus_next_pane() {
                     self.focus_active(window, cx);
+                    self.persist_session(cx);
                 }
             }
             NewWindow => {
@@ -849,6 +1232,7 @@ impl WorkspaceView {
                     view: Some(state.view),
                     parent: Some(window.bounds()),
                     focus_address: true,
+                    ..Default::default()
                 };
                 crate::ui::open_workspace_window(request, cx);
             }
@@ -1050,7 +1434,8 @@ impl WorkspaceView {
                 !pane.state.selection.is_empty()
             },
             several_tabs: self.model.tabs().len() > 1,
-            can_restore_tab: !self.closed.is_empty(),
+            can_restore_tab: self.has_live_closed_pane()
+                || !AppState::get(cx).closed_tabs.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
             crop_target: self.crop_target(cx).is_some(),
         }
@@ -1601,10 +1986,10 @@ impl WorkspaceView {
     // ── Rendering ─────────────────────────────────────────────────────────
 
     fn run_tab(&mut self, action: TabAction, window: &mut Window, cx: &mut Context<Self>) {
-        let closed = match action {
-            TabAction::Close(i) => self.model.close_tab(i),
-            TabAction::CloseOthers(i) => self.model.close_other_tabs(i),
-            TabAction::CloseRight(i) => self.model.close_tabs_to_right(i),
+        match action {
+            TabAction::Close(i) => self.close_tab_at(i, window, cx),
+            TabAction::CloseOthers(i) => self.close_other_tabs_at(i, window, cx),
+            TabAction::CloseRight(i) => self.close_tabs_to_right_at(i, window, cx),
             TabAction::Duplicate(i) => {
                 let pane = self.model.tabs().get(i).map(|t| t.active);
                 if let Some(path) = pane
@@ -1614,10 +1999,8 @@ impl WorkspaceView {
                     self.model.activate_tab(i);
                     self.new_tab_at(&path, window, cx);
                 }
-                Closed::Nothing
             }
-        };
-        self.apply_closed(closed, window, cx);
+        }
         cx.notify();
     }
 

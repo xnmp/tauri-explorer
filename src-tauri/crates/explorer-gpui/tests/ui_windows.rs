@@ -733,3 +733,60 @@ fn a_key_press_shows_the_focus_ring_only_in_its_own_window(cx: &mut TestAppConte
         "the other window keeps its own modality"
     );
 }
+
+/// `pane-session-lifecycle.spec.ts` "pane close and restore retains working
+/// navigation": closing a split pane with Ctrl+W and pressing Ctrl+Shift+T
+/// restores the pane back into the same tab (not a new tab) at its saved
+/// folder with working navigation.
+#[gpui_kit::test]
+fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestAppContext) {
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let fx = fixture(cx);
+        let alpha = fx.root.join("alpha");
+        fs::write(alpha.join("inside.txt"), "x").unwrap();
+        let mode_cmd = match mode {
+            ViewMode::Details => CommandId::ViewDetails,
+            ViewMode::List => CommandId::ViewList,
+            ViewMode::Tiles => CommandId::ViewTiles,
+        };
+        run(cx, fx.handle, mode_cmd);
+        run(cx, fx.handle, CommandId::NewPane);
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{mode:?}: split created two panes"
+        );
+        navigate(cx, fx.handle, &fx.ws, &alpha);
+        assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+
+        keys(cx, fx.handle, "ctrl-w");
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{mode:?}: tab stays open"
+        );
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            1,
+            "{mode:?}: split pane closed"
+        );
+
+        keys(cx, fx.handle, "ctrl-shift-t");
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{mode:?}: pane restored into the same tab, not a new tab"
+        );
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{mode:?}: split restored to two panes"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&alpha));
+        assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+        assert_eq!(view_of(cx, &fx.ws), mode);
+
+        run(cx, fx.handle, CommandId::GoUp);
+        assert_eq!(path_of(cx, &fx.ws), s(&fx.root));
+    }
+}

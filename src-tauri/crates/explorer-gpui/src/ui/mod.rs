@@ -223,9 +223,21 @@ pub struct WindowRequest {
     /// The opener's bounds; the window opens at its size, 30 px down and
     /// right (`b4eaa1212`).
     pub parent: Option<Bounds<Pixels>>,
+    /// Explicit origin (e.g. tab tear-off at cursor); overrides `parent` cascade.
+    pub origin: Option<Point<Pixels>>,
     /// Focus the address bar with the whole path selected, ready to type
     /// over (`f39b21d6f`, #820). Only windows the user opens ask for it.
     pub focus_address: bool,
+    /// Restored multi-tab / multi-pane window layout (cold-start session
+    /// restore or closed-window reopen). Child windows leave this `None`
+    /// (`A:164`, `0e3484c02`).
+    pub restore_window: Option<crate::domain::window_session::SavedWindow>,
+    /// Transferred tab seed (tab tear-off into a new window), with transient
+    /// Folder Peek expansions per leaf.
+    pub tab_seed: Option<(
+        crate::domain::window_session::SavedTab,
+        Vec<crate::domain::folder_peek::ExpandedPaths>,
+    )>,
 }
 
 /// The workspace of the window `handle`, while it is open.
@@ -255,6 +267,49 @@ pub fn open_main_window(start: String, cx: &mut App) {
     );
 }
 
+/// Opens the persisted session's windows on cold start (`RM-30`), or a single
+/// fresh window when no session is saved. If `cli_path` is provided, the
+/// primary window's active pane navigates there instead of its saved path.
+pub fn open_session_windows(
+    cli_path: Option<String>,
+    cx: &mut App,
+) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let saved = AppState::get(cx).store.session.clone();
+    if saved.is_empty() {
+        let start = cli_path.unwrap_or_else(|| AppState::get(cx).home.clone());
+        return open_workspace_window(
+            WindowRequest {
+                path: start,
+                ..Default::default()
+            },
+            cx,
+        )
+        .into_iter()
+        .collect();
+    }
+    let mut opened = Vec::with_capacity(saved.len());
+    let mut last_bounds: Option<Bounds<Pixels>> = None;
+    for (i, mut win) in saved.into_iter().enumerate() {
+        if i == 0 {
+            if let Some(ref path) = cli_path {
+                win = win.with_override_path(path);
+            }
+        }
+        let path = win.active_path().to_string();
+        let req = WindowRequest {
+            path,
+            parent: last_bounds,
+            restore_window: Some(win),
+            ..Default::default()
+        };
+        if let Some((handle, ws)) = open_workspace_window(req, cx) {
+            last_bounds = handle.update(cx, |_, w, _| w.bounds()).ok();
+            opened.push((handle, ws));
+        }
+    }
+    opened
+}
+
 /// Opens a workspace window for `request`.
 pub fn open_workspace_window(
     request: WindowRequest,
@@ -262,7 +317,16 @@ pub fn open_workspace_window(
 ) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
     let mut opts = window_options(cx);
     if let Some(parent) = request.parent {
-        opts.window_bounds = Some(WindowBounds::Windowed(cascaded(parent)));
+        let mut bounds = cascaded(parent);
+        if let Some(origin) = request.origin {
+            bounds.origin = origin;
+        }
+        opts.window_bounds = Some(WindowBounds::Windowed(bounds));
+    } else if let Some(origin) = request.origin {
+        opts.window_bounds = Some(WindowBounds::Windowed(Bounds {
+            origin,
+            size: size(px(1200.), px(800.)),
+        }));
     }
     match gpui_kit::open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::opened(request, window, cx))
@@ -327,7 +391,6 @@ pub fn run(start: Option<String>) {
             if let Some(dir) = state.crash_dir.clone() {
                 crate::model::crash::install_panic_hook(dir);
             }
-            let start = start.unwrap_or_else(|| state.home.clone());
             crate::model::platform::install();
             if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
                 crate::model::plugins::HostSink(events_tx),
@@ -340,7 +403,7 @@ pub fn run(start: Option<String>) {
             .detach();
             init(state, cx);
             drives::start(cx);
-            open_main_window(start, cx);
+            open_session_windows(start, cx);
             cx.activate(true);
         });
 }

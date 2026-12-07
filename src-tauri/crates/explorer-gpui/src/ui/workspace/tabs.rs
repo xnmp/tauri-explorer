@@ -292,9 +292,11 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.end_address_edit(window, cx);
         self.model.activate_tab(index);
         self.tabs.revealed.set(None);
         self.focus_active(window, cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -793,8 +795,10 @@ impl WorkspaceView {
                     )
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
+                        this.end_address_edit(w, cx);
                         this.model.activate_tab(i);
                         this.focus_active(w, cx);
+                        this.persist_session(cx);
                         cx.notify();
                     }))
                     .on_mouse_up(

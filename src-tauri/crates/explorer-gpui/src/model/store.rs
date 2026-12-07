@@ -78,6 +78,14 @@ pub struct Store {
     /// #402, #458, #527).
     #[serde(default)]
     pub git_graph: GitGraphPrefs,
+    /// Persisted open windows and their tabs/split trees for cold-start
+    /// session restore (`window-tabs.svelte.ts`, RM-30).
+    #[serde(default, deserialize_with = "lenient_session")]
+    pub session: Vec<crate::domain::window_session::SavedWindow>,
+    /// Recently closed tabs and closed windows shared across windows and
+    /// restarts (`closed-tabs.ts`, A:122, `d9c8e661a`).
+    #[serde(default, deserialize_with = "lenient_closed_tabs")]
+    pub closed_tabs: Vec<crate::domain::window_session::ClosedTabRecord>,
 }
 
 /// Persisted git-graph layout preferences and column widths.
@@ -169,6 +177,24 @@ fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Er
             _ => None,
         })
         .collect())
+}
+
+fn lenient_session<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::window_session::SavedWindow>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let raw: Vec<crate::domain::window_session::SavedWindow> =
+        serde_json::from_value(value).unwrap_or_default();
+    Ok(crate::domain::window_session::normalize_session(raw))
+}
+
+fn lenient_closed_tabs<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::window_session::ClosedTabRecord>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let raw: Vec<crate::domain::window_session::ClosedTabRecord> =
+        serde_json::from_value(value).unwrap_or_default();
+    Ok(crate::domain::window_session::normalize_closed_tabs(raw))
 }
 
 /// Default system bookmark rows, in order, with their accent colours

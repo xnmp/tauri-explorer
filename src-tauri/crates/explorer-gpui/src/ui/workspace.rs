@@ -628,9 +628,7 @@ impl WorkspaceView {
             }
             preview::DiffRequest::Op(op, patch) => {
                 if let Some(pane) = owner {
-                    pane.update(cx, |p, cx| {
-                        p.scm_diff_action(target.path, op, patch, window, cx)
-                    });
+                    pane.update(cx, |p, cx| p.scm_diff_action(target, op, patch, window, cx));
                 }
             }
         }

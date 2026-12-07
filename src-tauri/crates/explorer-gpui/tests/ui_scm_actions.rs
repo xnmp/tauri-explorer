@@ -770,6 +770,190 @@ fn the_diff_belongs_to_the_pane_that_opened_it(cx: &mut TestAppContext) {
     );
 }
 
+// ── A diff never acts outside its own repository (review D1, D2) ─────────
+
+/// A repository whose committed `cfg/.env` (hidden, so a pane in `cfg/`
+/// lists nothing and selects nothing) has an unstaged edit.
+fn env_repo() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::create_dir(root.join("cfg")).unwrap();
+    fs::write(root.join("cfg/.env"), "KEY=committed\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "env"]);
+    fs::write(root.join("cfg/.env"), "KEY=edited, keep me\n").unwrap();
+    (dir, root)
+}
+
+/// The diff's request as the preview sends it.
+fn send_diff_request(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    target: explorer_gpui::model::git::DiffTarget,
+    request: explorer_gpui::ui::preview::DiffRequest,
+) {
+    let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+    preview.update(cx, |_, cx| {
+        cx.emit(explorer_gpui::ui::preview::PreviewEvent::Diff(
+            target, request,
+        ))
+    });
+    settle(cx, fx);
+}
+
+/// The same request handed straight to the pane's panel, as the
+/// workspace does for the pane that owns the diff.
+fn panel_diff_action(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    target: explorer_gpui::model::git::DiffTarget,
+    op: explorer_gpui::domain::git::DiffOp,
+    patch: Option<String>,
+) {
+    let p = panel(cx, fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        p.update(cx, |p, cx| p.diff_action(target, op, patch, w, cx))
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn shown_target(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> Option<explorer_gpui::model::git::DiffTarget> {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.preview().read(cx).diff_target().cloned())
+}
+
+/// Review D1 (data loss): repository A's diff opened from `A/cfg`, then the
+/// same pane moves to `B/cfg` (nothing selected either side, so the
+/// selection does not close it). The diff closes with the panel's row
+/// (A:006, same pane), and a Discard still sent for A's diff never
+/// reverts B's file: actions run only for the diff the panel shows.
+#[gpui_kit::test]
+fn a_diff_left_behind_never_discards_in_the_next_repository(cx: &mut TestAppContext) {
+    let (dir_a, a) = env_repo();
+    let (_dir_b, b) = env_repo();
+    let fx = open(cx, dir_a, a.clone(), |_| {});
+    navigate(cx, &fx, &a.join("cfg"));
+    click(cx, &fx, "scm-row-changes-cfg/.env");
+    let target = shown_target(cx, &fx).expect("A's diff shows");
+    assert_eq!(target.root, s(&a));
+    navigate(cx, &fx, &b.join("cfg"));
+    assert!(has_row(cx, &fx, "changes", "cfg/.env"), "B's panel");
+    assert_eq!(shown_target(cx, &fx), None, "the diff left with its folder");
+    send_diff_request(
+        cx,
+        &fx,
+        target.clone(),
+        explorer_gpui::ui::preview::DiffRequest::Op(
+            explorer_gpui::domain::git::DiffOp::Discard,
+            None,
+        ),
+    );
+    // Even when it reaches the panel, a request for a diff the panel no
+    // longer shows does nothing.
+    panel_diff_action(
+        cx,
+        &fx,
+        target,
+        explorer_gpui::domain::git::DiffOp::Discard,
+        None,
+    );
+    assert!(!has_dialog(cx, &fx));
+    assert_eq!(read(&b, "cfg/.env"), "KEY=edited, keep me\n", "B untouched");
+    assert_eq!(read(&a, "cfg/.env"), "KEY=edited, keep me\n", "A untouched");
+}
+
+/// D1 with two clones of one repository, so a hunk from A's diff applies
+/// cleanly in B: Stage hunk and Discard hunk for A's stale diff touch
+/// neither B's index nor B's file.
+#[gpui_kit::test]
+fn a_stale_hunk_never_applies_in_a_clone(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::git::DiffOp;
+    use explorer_gpui::ui::preview::DiffRequest;
+    let (dir_a, a) = env_repo();
+    let parent = tempfile::tempdir().unwrap();
+    let b = fs::canonicalize(parent.path()).unwrap().join("clone");
+    git(parent.path(), &["clone", "-q", &s(&a), "clone"]);
+    fs::write(b.join("cfg/.env"), "KEY=edited, keep me\n").unwrap();
+    let fx = open(cx, dir_a, a.clone(), |_| {});
+    navigate(cx, &fx, &a.join("cfg"));
+    click(cx, &fx, "scm-row-changes-cfg/.env");
+    let target = shown_target(cx, &fx).expect("A's diff shows");
+    let patch =
+        explorer_gpui::domain::diff::parse_unified_diff(&git(&a, &["diff", "--", "cfg/.env"]))
+            .hunks[0]
+            .patch
+            .clone();
+    navigate(cx, &fx, &b.join("cfg"));
+    assert_eq!(shown_target(cx, &fx), None, "the diff left with its folder");
+    // Through the workspace, and straight to the panel.
+    for request in [DiffOp::StageHunk, DiffOp::DiscardHunk] {
+        send_diff_request(
+            cx,
+            &fx,
+            target.clone(),
+            DiffRequest::Op(request, Some(patch.clone())),
+        );
+        panel_diff_action(cx, &fx, target.clone(), request, Some(patch.clone()));
+        if has_dialog(cx, &fx) {
+            click(cx, &fx, "confirm-ok");
+        }
+    }
+    assert_eq!(
+        git(&b, &["diff", "--cached", "--name-only"]),
+        "",
+        "B's index untouched"
+    );
+    assert_eq!(
+        read(&b, "cfg/.env"),
+        "KEY=edited, keep me\n",
+        "B's file untouched"
+    );
+    assert_eq!(git(&a, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(read(&a, "cfg/.env"), "KEY=edited, keep me\n");
+}
+
+/// Review D2: a confirmation answers for the repository it was asked in.
+/// The pane moves to another repository while Discard (a row) or Remove
+/// (the diff's, untracked) waits; confirming then acts in neither.
+#[gpui_kit::test]
+fn a_confirmation_never_lands_in_another_repository(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (_other_dir, other) = repo();
+    click(cx, &fx, "scm-discard-changes-README.md");
+    assert!(has_dialog(cx, &fx));
+    navigate(cx, &fx, &other);
+    click(cx, &fx, "confirm-ok");
+    assert_eq!(
+        read(&other, "README.md"),
+        "readme, edited\n",
+        "the new repository is untouched"
+    );
+    assert_eq!(
+        read(&fx.root, "README.md"),
+        "readme, edited\n",
+        "refused, not redirected"
+    );
+    let (kind, _) = last_toast(cx, &fx);
+    assert_eq!(kind, ToastKind::Error, "the refusal says so");
+
+    navigate(cx, &fx, &fx.root);
+    click(cx, &fx, "scm-row-untracked-notes.txt");
+    click(cx, &fx, "diff-discard");
+    assert!(has_dialog(cx, &fx));
+    navigate(cx, &fx, &other);
+    click(cx, &fx, "confirm-ok");
+    assert!(
+        other.join("notes.txt").exists(),
+        "the new repository is untouched"
+    );
+    assert!(fx.root.join("notes.txt").exists());
+}
+
 /// Open File launches the file; Close closes the diff and clears its row.
 #[gpui_kit::test]
 fn open_file_and_close_from_the_diff(cx: &mut TestAppContext) {

@@ -316,16 +316,18 @@ impl PaneView {
 
     /// An action from the preview's diff of this pane's panel: the panel
     /// runs it (its mutations are serialized there).
+    /// A diff button for `target`; the panel runs it only while it still
+    /// shows that diff.
     pub fn scm_diff_action(
         &mut self,
-        path: String,
+        target: crate::model::git::DiffTarget,
         op: crate::domain::git::DiffOp,
         patch: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = self.scm_panel(cx) {
-            panel.update(cx, |p, cx| p.diff_action(path, op, patch, window, cx));
+            panel.update(cx, |p, cx| p.diff_action(target, op, patch, window, cx));
         }
     }
 

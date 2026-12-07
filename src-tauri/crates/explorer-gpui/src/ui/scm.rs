@@ -26,7 +26,7 @@ use crate::domain::git::{
 };
 use crate::domain::theme::Rgba;
 use crate::domain::wire;
-use crate::model::git::{self as model, ScmState};
+use crate::model::git::{self as model, DiffTarget, ScmState};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
@@ -205,7 +205,9 @@ impl ScmPanel {
     /// Loads (or reloads) the summary for the pane's folder `dir`; the
     /// load's ticket.
     pub fn load(&mut self, dir: &str, cx: &mut Context<Self>) -> u64 {
+        let had_diff = self.state.active_diff().is_some();
         let ticket = self.state.request(dir);
+        self.diff_dropped(had_diff, cx);
         let dir = dir.to_string();
         let job = cx
             .background_executor()
@@ -213,7 +215,9 @@ impl ScmPanel {
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             this.update(cx, |this, cx| {
+                let had_diff = this.state.active_diff().is_some();
                 if this.state.apply(ticket, result) {
+                    this.diff_dropped(had_diff, cx);
                     this.run_follow(ticket, cx);
                     if let Some(root) = this.state.repo_root() {
                         cx.emit(ScmEvent::Loaded {
@@ -227,6 +231,28 @@ impl ScmPanel {
         }));
         cx.notify();
         ticket
+    }
+
+    /// The state let go of the open diff (another folder or repository):
+    /// the preview's diff closes with it, so no button outlives the panel
+    /// it belongs to (review D1; `activatePath` clears `activeDiff`).
+    fn diff_dropped(&mut self, had_diff: bool, cx: &mut Context<Self>) {
+        if had_diff && self.state.active_diff().is_none() {
+            self.follow = None;
+            cx.emit(ScmEvent::CloseDiff);
+        }
+    }
+
+    /// Whether the panel still shows `target`'s diff: the same repository
+    /// and the same file and side (`preview-diff-actions.ts` acts only on
+    /// `scm.activeDiff`).
+    fn shows(&self, target: &DiffTarget) -> bool {
+        target.commit.is_none()
+            && self.state.repo_root() == Some(target.root.as_str())
+            && self
+                .state
+                .active_diff()
+                .is_some_and(|(path, staged)| *path == target.path && *staged == target.staged)
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> u64 {
@@ -300,6 +326,9 @@ impl ScmPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(root) = self.state.repo_root().map(str::to_string) else {
+            return;
+        };
         if paths.is_empty() {
             return;
         }
@@ -312,21 +341,24 @@ impl ScmPanel {
         };
         match action {
             RowAction::Stage => self.mutate(
+                root,
                 move |root| model_blocking(move || model::stage(&root, &paths)),
                 fail("Stage"),
                 cx,
             ),
             RowAction::Unstage => self.mutate(
+                root,
                 move |root| model_blocking(move || model::unstage(&root, &paths)),
                 fail("Unstage"),
                 cx,
             ),
             RowAction::Discard => {
-                self.request_discard(paths, section == Section::Untracked, window, cx)
+                self.request_discard(root, paths, section == Section::Untracked, window, cx)
             }
             RowAction::Archive => {
                 let n = paths.len();
                 self.mutate(
+                    root,
                     move |root| model::archive(root, paths),
                     move |this, r, _, cx| match r {
                         Ok(()) => this.toast(
@@ -342,6 +374,7 @@ impl ScmPanel {
             RowAction::Trash => {
                 let n = paths.len();
                 self.mutate(
+                    root,
                     move |root| model::trash(root, paths),
                     move |this, r, _, cx| match r {
                         Ok(()) => this.toast(
@@ -361,6 +394,7 @@ impl ScmPanel {
             RowAction::Ignore => {
                 let entry = paths[0].clone();
                 self.mutate(
+                    root,
                     move |root| model::ignore(root, entry),
                     move |this, r, _, cx| match r {
                         Ok(shown) => this.toast(
@@ -382,9 +416,10 @@ impl ScmPanel {
 
     /// Discard (tracked changes) or Remove (untracked files) asks first, in
     /// the WebView's words (A:041); Cancel is the default, so Enter keeps
-    /// the files.
+    /// the files. The answer is for `root`, the repository asked about.
     fn request_discard(
         &mut self,
+        root: String,
         paths: Vec<String>,
         untracked: bool,
         window: &mut Window,
@@ -399,17 +434,35 @@ impl ScmPanel {
             window,
             cx,
             move |_, cx| {
-                let paths = paths.clone();
-                this.update(cx, |p, cx| p.discard(paths, untracked, cx))
+                let (root, paths) = (root.clone(), paths.clone());
+                this.update(cx, |p, cx| p.discard(root, paths, untracked, cx))
                     .ok();
             },
         );
     }
 
-    /// Discards or removes `paths` through the shared `git_discard`.
-    pub fn discard(&mut self, paths: Vec<String>, untracked: bool, cx: &mut Context<Self>) {
+    /// Discards or removes `paths` in `root` through the shared
+    /// `git_discard`, unless the panel has moved to another repository
+    /// since the user was asked (review D2): then nothing is touched.
+    pub fn discard(
+        &mut self,
+        root: String,
+        paths: Vec<String>,
+        untracked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.repo_root() != Some(root.as_str()) {
+            let verb = if untracked { "Remove" } else { "Discard" };
+            self.toast(
+                ToastKind::Error,
+                format!("{verb} cancelled: the panel now shows another repository"),
+                cx,
+            );
+            return;
+        }
         let sent = paths.clone();
         self.mutate(
+            root,
             move |root| model::discard(root, sent),
             move |this, r, _, cx| {
                 let (ok, message) = discard_outcome(&paths, untracked, &r);
@@ -429,29 +482,20 @@ impl ScmPanel {
 
     /// An action from the diff the preview shows from this panel
     /// (`preview-diff-actions.ts`): a file or one hunk (`patch`) staged,
-    /// unstaged or discarded; the diff then follows the file.
+    /// unstaged or discarded; the diff then follows the file. It runs only
+    /// while the panel still shows `target` (same repository, file and
+    /// side), in `target.root`; a request for a diff the panel has let go
+    /// of closes that diff instead (review D1).
     pub fn diff_action(
         &mut self,
-        path: String,
+        target: DiffTarget,
         op: DiffOp,
         patch: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if op == DiffOp::DiscardHunk {
-            let this = cx.entity().downgrade();
-            crate::ui::dialogs::confirm_cancel_first(
-                "Discard hunk?".into(),
-                vec!["Discard this hunk? This cannot be undone.".into()],
-                "Discard".into(),
-                window,
-                cx,
-                move |_, cx| {
-                    let (path, patch) = (path.clone(), patch.clone());
-                    this.update(cx, |p, cx| p.run_diff_op(path, op, patch, cx))
-                        .ok();
-                },
-            );
+        if !self.shows(&target) {
+            cx.emit(ScmEvent::CloseDiff);
             return;
         }
         // An untracked file's diff is empty, so the WebView still offers
@@ -462,34 +506,57 @@ impl ScmPanel {
         let untracked = self
             .state
             .summary()
-            .is_some_and(|s| s.untracked.iter().any(|e| e.path == path));
-        if op == DiffOp::Discard && untracked {
-            let prompt = discard_prompt(std::slice::from_ref(&path), true);
-            let this = cx.entity().downgrade();
-            crate::ui::dialogs::confirm_cancel_first(
-                prompt.title,
-                vec![prompt.body],
-                prompt.ok.to_string(),
-                window,
-                cx,
-                move |_, cx| {
-                    let path = path.clone();
-                    this.update(cx, |p, cx| p.run_diff_op(path, op, None, cx))
-                        .ok();
-                },
-            );
+            .is_some_and(|s| s.untracked.iter().any(|e| e.path == target.path));
+        let ask = match op {
+            DiffOp::DiscardHunk => Some((
+                "Discard hunk?".to_string(),
+                "Discard this hunk? This cannot be undone.".to_string(),
+                "Discard".to_string(),
+            )),
+            DiffOp::Discard if untracked => {
+                let prompt = discard_prompt(std::slice::from_ref(&target.path), true);
+                Some((prompt.title, prompt.body, prompt.ok.to_string()))
+            }
+            _ => None,
+        };
+        let Some((title, body, ok)) = ask else {
+            self.run_diff_op(target, op, patch, cx);
             return;
-        }
-        self.run_diff_op(path, op, patch, cx);
+        };
+        let this = cx.entity().downgrade();
+        crate::ui::dialogs::confirm_cancel_first(
+            title,
+            vec![body],
+            ok,
+            window,
+            cx,
+            move |_, cx| {
+                let (target, patch) = (target.clone(), patch.clone());
+                this.update(cx, |p, cx| {
+                    // The answer is for the diff that asked (review D2).
+                    if p.shows(&target) {
+                        p.run_diff_op(target, op, patch, cx);
+                    } else {
+                        p.toast(
+                            ToastKind::Error,
+                            format!("{} cancelled: the diff is no longer shown", op.label()),
+                            cx,
+                        );
+                    }
+                })
+                .ok();
+            },
+        );
     }
 
     fn run_diff_op(
         &mut self,
-        path: String,
+        target: DiffTarget,
         op: DiffOp,
         patch: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let DiffTarget { root, path, .. } = target;
         let done = {
             let path = path.clone();
             move |this: &mut Self, r: Result<(), String>, ticket: u64, cx: &mut Context<Self>| {
@@ -504,36 +571,43 @@ impl ScmPanel {
         let paths = vec![path];
         match (op, patch) {
             (DiffOp::Stage, _) => self.mutate(
+                root,
                 move |root| model_blocking(move || model::stage(&root, &paths)),
                 done,
                 cx,
             ),
             (DiffOp::Unstage, _) => self.mutate(
+                root,
                 move |root| model_blocking(move || model::unstage(&root, &paths)),
                 done,
                 cx,
             ),
-            (DiffOp::Discard, _) => self.mutate(move |root| model::discard(root, paths), done, cx),
-            (_, Some(patch)) => {
-                self.mutate(move |root| model::apply_patch(root, patch, op), done, cx)
+            (DiffOp::Discard, _) => {
+                self.mutate(root, move |root| model::discard(root, paths), done, cx)
             }
+            (_, Some(patch)) => self.mutate(
+                root,
+                move |root| model::apply_patch(root, patch, op),
+                done,
+                cx,
+            ),
             (_, None) => {}
         }
     }
 
-    /// Runs a repository operation on the platform runtime after any earlier
-    /// one, then reloads; `done` gets its result and the reload's ticket.
+    /// Runs a repository operation in `root` (the repository the user acted
+    /// in, captured when they did) on the platform runtime after any
+    /// earlier one, then reloads; `done` gets its result and the reload's
+    /// ticket.
     fn mutate<T: 'static, F>(
         &mut self,
+        root: String,
         op: impl FnOnce(String) -> F + 'static,
         done: impl FnOnce(&mut Self, Result<T, String>, u64, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) where
         F: Future<Output = Result<T, String>> + 'static,
     {
-        let Some(root) = self.state.repo_root().map(str::to_string) else {
-            return;
-        };
         let ops = self.ops.clone();
         let op_root = root.clone();
         let work = crate::ui::mutations::tracked(
@@ -597,7 +671,11 @@ impl ScmPanel {
             return;
         };
         let label = op_label(&summary.op_state);
+        let Some(root) = self.state.repo_root().map(str::to_string) else {
+            return;
+        };
         self.mutate(
+            root,
             move |root| model::abort(root, which),
             move |this, r, _, cx| match r {
                 Ok(()) => this.toast(ToastKind::Success, format!("{label} aborted"), cx),
@@ -609,7 +687,11 @@ impl ScmPanel {
 
     /// The banner's Continue (rebase only, conflicts resolved).
     pub fn continue_rebase(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.state.repo_root().map(str::to_string) else {
+            return;
+        };
         self.mutate(
+            root,
             model::rebase_continue,
             |this, r, _, cx| match r {
                 Ok(()) => this.toast(ToastKind::Success, "Rebase continued".into(), cx),

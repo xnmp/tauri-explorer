@@ -125,11 +125,19 @@ impl TileLayout {
 
 /// `tileLayout(size)` at the default density.
 pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
+    tile_layout_with_density(size, false)
+}
+
+/// `tileLayout(size, compact)` (`domain/tile-layout.ts`): Compact density
+/// (#1878) keeps three quarters of a tile's spacing (gap and padding), in
+/// whole px; the icon, name and column widths keep their size.
+pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayout {
     let tile = size.tile();
     let small = size == ThumbnailSize::Small;
-    let pad_top = if small { 6.0 } else { 12.0 };
-    let pad_bottom = if small { 6.0 } else { 10.0 };
-    let pad_x = if small { 4.0 } else { 8.0 };
+    let space = |px: f32| if compact { (px * 0.75).round() } else { px };
+    let pad_top = space(if small { 6.0 } else { 12.0 });
+    let pad_bottom = space(if small { 6.0 } else { 10.0 });
+    let pad_x = space(if small { 4.0 } else { 8.0 });
     TileLayout {
         size,
         tile,
@@ -139,7 +147,7 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
             ThumbnailSize::Large => 140.0,
             ThumbnailSize::XLarge => 172.0,
         },
-        gap: if small { 2.0 } else { 6.0 },
+        gap: space(if small { 2.0 } else { 6.0 }),
         pad_top,
         pad_bottom,
         inset_x: pad_x + 1.0,

@@ -31,10 +31,6 @@ use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::window_chrome;
 
-/// The strip's padding before the first tab when the layout gives none
-/// (`TAB_STRIP_PADDING`); a layout's surface radius may push it further
-/// (`tabStripPadding`, `TabStrip::lead`).
-const LEAD: f32 = 12.;
 /// New tab: 30px and its 4px gap.
 const NEW_TAB_WIDTH: f32 = 34.;
 /// The tab search button: 30px and its 4px gap.
@@ -54,8 +50,6 @@ const TITLE_FADE: f32 = 16.;
 const TITLE_FADE_HOVER: f32 = 34.;
 /// `--fillet`: the active tab's concave foot.
 const FILLET: f32 = 14.;
-/// The title bar's height (`--titlebar-height`).
-const BAR_HEIGHT: f32 = 38.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
 
@@ -172,10 +166,11 @@ impl WorkspaceView {
         use crate::domain::island_seam::{Contour, Seam, TAB_FILLET};
         let zoom = tk.scale;
         let t = lt.tab.clone();
-        let base = BAR_HEIGHT - t.base_row;
+        let bar_h = t.titlebar_height;
+        let base = bar_h - t.base_row;
         let active = self.tabs.active_bounds.clone();
         let view = self.tabs.view_bounds.clone();
-        let height = tk.px(BAR_HEIGHT + t.surface_radius.max(1.0) + 1.0);
+        let height = tk.px(bar_h + t.surface_radius.max(1.0) + 1.0);
         crate::ui::layout::seam(zoom, height, move |bounds, _| {
             let css = |v: Pixels, from: Pixels| f32::from(v - from) / zoom;
             let width = f32::from(bounds.size.width) / zoom;
@@ -218,7 +213,7 @@ impl WorkspaceView {
         let count = self.model.tabs().len();
         let room =
             f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
-        let lead = self.tabs.lead.get().max(LEAD);
+        let lead = self.tabs.lead.get();
         let without_button = room - lead - TAB_BLEED;
         // Judged on the room without the button, so showing it cannot
         // un-crowd the tabs and hide it again; it stays while it is open.
@@ -637,6 +632,15 @@ impl WorkspaceView {
         let lt = crate::ui::layout::tokens(window, cx);
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
+        let bar_h = lt.tab.titlebar_height;
+        let tab_h = lt.tab.tab_height;
+        let fillets_on = lt.tab.fillets;
+        let active_accent_bar = lt.tab.active_accent_bar;
+        let active_border = lt.tab.active_border;
+        let active_shadows = lt.tab.active_shadows.clone();
+        let right_rule = lt.tab.right_rule;
+        let show_separator = lt.tab.show_separator;
+        let mono_font = lt.chrome_mono.then(|| crate::ui::theme::mono_font(cx));
         self.tabs.lead.set(crate::ui::layout::strip_lead(&lt));
         let g = self.strip_geometry(scale);
         self.reveal_active_tab(&g, scale);
@@ -654,25 +658,30 @@ impl WorkspaceView {
             .as_ref()
             .filter(|s| s.drag.dragging())
             .map(|s| s.drag.from());
-        // The surface the active tab shows: the pane's (a flat seam paints
-        // it), or the window body through the raster's hole.
-        // Under the raster the titles fade into the window body as it is
-        // in the strip (its gradients included), sampled mid-window.
+        // The surface the active tab shows: the pane's (a flat seam or
+        // standalone card paints it), or the window body / titlebar surface
+        // through the raster's hole.
         let viewport = window.viewport_size();
         let (vw, vh) = (
             f32::from(viewport.width) / scale,
             f32::from(viewport.height) / scale,
         );
-        let body = crate::ui::layout::body_at(&lt, vw / 2.0, BAR_HEIGHT / 2.0, vw, vh);
+        let body = crate::ui::layout::body_at(&lt, vw / 2.0, bar_h / 2.0, vw, vh);
+        let under_tab = lt.tab.titlebar.unwrap_or(body);
         let pane_fill = if raster {
-            crate::ui::theme::hsla(body)
+            crate::ui::theme::hsla(under_tab)
+        } else if let Some(fill) = lt.tab.active_fill {
+            crate::ui::theme::hsla(fill.over(body))
         } else {
             tk.c(|t| t.card.over(t.background))
         };
         let strip = if raster {
-            crate::ui::theme::hsla(lt.tab.shade.over(body))
-        } else {
+            crate::ui::theme::hsla(lt.tab.shade.over(under_tab))
+        } else if lt.tab.shade.3 > 0 {
             tk.c(|t| t.tab_strip_shade())
+        } else {
+            // No strip shade (Soft Cards): the tabs float on the window body.
+            crate::ui::theme::hsla(body)
         };
         let inactive_text = lt
             .tab
@@ -680,6 +689,7 @@ impl WorkspaceView {
             .map(crate::ui::theme::hsla)
             .unwrap_or_else(|| tk.c(|t| t.text_secondary));
         let tab_radius = lt.tab.tab_radius;
+        let bottom_radius = lt.tab.bottom_radius;
         let active_bounds = self.tabs.active_bounds.clone();
         active_bounds.set(None);
         let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
@@ -696,7 +706,13 @@ impl WorkspaceView {
                 let width = g.layout.width_of(i, active);
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).
-                let separator = !selected && i + 1 != active && i + 1 < count && dragged.is_none();
+                let separator = show_separator
+                    && !selected
+                    && i + 1 != active
+                    && i + 1 < count
+                    && dragged.is_none();
+                let ledger_rule =
+                    right_rule.filter(|_| !selected && i + 1 != active && dragged.is_none());
                 let tip: SharedString = wire::display(&path).into();
                 if is_dragged {
                     ghost = Some((tab_icon(&label, tk), label.text()));
@@ -712,7 +728,8 @@ impl WorkspaceView {
                     .items_center()
                     .gap(tk.px(8.))
                     .w(tk.px(width))
-                    .h(tk.px(30.))
+                    .h(tk.px(tab_h))
+                    .when_some(mono_font.clone(), |d, f| d.font_family(f))
                     // An icon-only tab keeps its icon where it was, and
                     // centres it only once too narrow for the padding.
                     .map(|d| {
@@ -725,7 +742,10 @@ impl WorkspaceView {
                     // `--rt`: the layout's radius, never more than half
                     // the tab's width.
                     .rounded_t(tk.px(tab_radius.min(width / 2.)))
-                    .border_t(px(2.))
+                    .when(bottom_radius > 0.0, |d| {
+                        d.rounded_b(tk.px(bottom_radius.min(width / 2.)))
+                    })
+                    .when(active_accent_bar, |d| d.border_t(px(2.)))
                     .text_size(tk.px(12.))
                     .map(|d| {
                         if selected {
@@ -742,7 +762,14 @@ impl WorkspaceView {
                                         .left_0()
                                         .size_full(),
                                 )
-                                .border_color(tk.c(|t| t.accent))
+                                .when(active_accent_bar, |d| d.border_color(tk.c(|t| t.accent)))
+                                .when_some(active_border, |d, b| {
+                                    d.border(crate::ui::layout::len(tk, b.width))
+                                        .border_color(crate::ui::theme::hsla(b.color))
+                                })
+                                .when(!active_shadows.is_empty(), |d| {
+                                    d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
+                                })
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(primary)
                         } else {
@@ -750,8 +777,9 @@ impl WorkspaceView {
                             // (the 2px top border included). Beside the
                             // active tab it keeps 10px clear of that tab's
                             // foot (`.tab.before-active`, `.after-active`).
-                            let inset = |beside: bool| tk.px(if beside { 10. } else { 2. });
-                            d.border_color(transparent_black())
+                            let inset =
+                                |beside: bool| tk.px(if beside && fillets_on { 10. } else { 2. });
+                            d.when(active_accent_bar, |d| d.border_color(transparent_black()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
                                 .hover(move |s| s.text_color(primary))
@@ -762,7 +790,7 @@ impl WorkspaceView {
                                         .left(inset(i == active + 1))
                                         .right(inset(i + 1 == active))
                                         .bottom(tk.px(3.))
-                                        .rounded(tk.px(8.))
+                                        .rounded(tk.px(tab_radius.min(8.)))
                                         .bg(pill)
                                         .invisible()
                                         .group_hover("tab", |s| s.visible()),
@@ -854,20 +882,26 @@ impl WorkspaceView {
                     // begin (`.tab-fillet`, `.tab.active` backgrounds).
                     // Feet are hidden while any tab is dragged: the tabs
                     // shift apart then, and the right foot lives in the next.
-                    .when(selected && dragged.is_none() && !raster, |d| {
-                        d.children(fillets(i, i + 1 == count, pane_fill, tk))
-                            .child(base_gap(i, pane_fill, tk, base_row))
-                    })
+                    .when(
+                        selected && dragged.is_none() && !raster && fillets_on,
+                        |d| {
+                            d.children(fillets(i, i + 1 == count, pane_fill, tk))
+                                .child(base_gap(i, pane_fill, tk, base_row))
+                        },
+                    )
                     // The active tab's right foot lies over this tab: drawn
                     // here, after this tab's hover pill, it stays on top
                     // (`.tab-fillet { z-index: 3 }`).
-                    .when(i == active + 1 && dragged.is_none() && !raster, |d| {
-                        d.child(
-                            fillet_foot(active, false, pane_fill, tk)
-                                .left(-px(1.))
-                                .test_support(),
-                        )
-                    })
+                    .when(
+                        i == active + 1 && dragged.is_none() && !raster && fillets_on,
+                        |d| {
+                            d.child(
+                                fillet_foot(active, false, pane_fill, tk)
+                                    .left(-px(1.))
+                                    .test_support(),
+                            )
+                        },
+                    )
                     .when(separator, |d| {
                         d.child(
                             div()
@@ -878,6 +912,17 @@ impl WorkspaceView {
                                 .w(px(1.))
                                 .bg(divider)
                                 .opacity(0.5),
+                        )
+                    })
+                    .when_some(ledger_rule, |d, rule| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(1.))
+                                .bg(crate::ui::theme::hsla(rule)),
                         )
                     })
                     .context_menu(move |menu: PopupMenu, _, _| {
@@ -904,6 +949,7 @@ impl WorkspaceView {
             .collect();
 
         let scroll = self.strip_scroll(scale);
+        let btn_h = tab_h.min(30.);
         let arrow = |id: &'static str, glyph: &'static str, direction: f32| {
             let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
             div()
@@ -914,7 +960,7 @@ impl WorkspaceView {
                 .when(direction < 0., |d| d.left_0())
                 .when(direction > 0., |d| d.right_0())
                 .w(tk.px(SCROLL_BUTTON_WIDTH))
-                .h(tk.px(30.))
+                .h(tk.px(btn_h))
                 .mb(tk.px(2.))
                 .flex()
                 .items_center()
@@ -979,7 +1025,7 @@ impl WorkspaceView {
                 .id(id)
                 .test_support()
                 .flex_none()
-                .size(tk.px(30.))
+                .size(tk.px(btn_h))
                 .ml(tk.px(4.))
                 .mb(tk.px(2. + base_row))
                 .flex()
@@ -1141,18 +1187,24 @@ impl WorkspaceView {
             .bg(tk.c(|t| t.default_tab_edge().over(t.card.over(t.background))));
         let seam = raster.then(|| self.seam_layer(&lt, tk));
         let bar_fill = if raster {
-            // The raster paints the strip; the tab's hole shows the body.
+            // The raster paints the strip; the tab's hole shows the body or
+            // titlebar surface.
             lt.tab
                 .titlebar
                 .map(crate::ui::theme::hsla)
                 .unwrap_or(transparent_black())
-        } else {
+        } else if lt.tab.shade.3 > 0 {
             strip
+        } else {
+            lt.tab
+                .titlebar
+                .map(crate::ui::theme::hsla)
+                .unwrap_or(transparent_black())
         };
-        let bar = window_chrome::title_row(tk.px(38.), bar_fill, window, cx)
+        let bar = window_chrome::title_row(tk.px(bar_h), bar_fill, window, cx)
             .text_color(tk.c(|t| t.text_secondary))
             .children(seam)
-            .when(!raster, |d| d.child(base))
+            .when(!raster && base_row > 0.0, |d| d.child(base))
             .child(tab_area)
             .children(window_chrome::controls(tk, window, cx))
             .test_support();

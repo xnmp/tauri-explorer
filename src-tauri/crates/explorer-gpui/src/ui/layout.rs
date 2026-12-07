@@ -205,8 +205,18 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
         crate::domain::layout::over_any(p.fill, under)
     };
     let mut el = el.bg(hsla(fill)).rounded(radius);
-    let (inset, outer): (Vec<Shadow>, Vec<Shadow>) =
+    let (mut inset, outer): (Vec<Shadow>, Vec<Shadow>) =
         p.shadows.iter().cloned().partition(|s| s.inset);
+    if let Some(hi) = p.top_highlight {
+        inset.push(Shadow {
+            inset: true,
+            x: 0.0,
+            y: 1.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: hi,
+        });
+    }
     let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
     if let Some(b) = p.border {
         el = el.border(border).border_color(hsla(b.color));
@@ -214,7 +224,9 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
     let own = if border > px(0.0) {
         outer
     } else {
-        p.shadows.clone()
+        let mut all = outer;
+        all.extend(inset.iter().cloned());
+        all
     };
     if !own.is_empty() {
         el = el.shadow(shadows(tk, &own));
@@ -524,13 +536,28 @@ pub fn seam(
 }
 
 /// The tab strip's lead before the first tab (`tabStripPadding`), so the
-/// first tab's foot clears the surface's rounded corner.
+/// first tab's foot clears the surface's rounded corner, or the layout's
+/// explicit `[data-region="tab-strip"]` `padding-left` (Soft Cards: 6px,
+/// Hairline Ledger: 0px).
 pub fn strip_lead(t: &LayoutTokens) -> f32 {
-    island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
+    // A layout's own `padding-left` is injected after `.tab-area.aligned`
+    // at equal specificity, so it wins over the aligned start.
+    t.tab.strip_padding_left.unwrap_or_else(|| {
+        if t.tab.owns_window {
+            island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
+        } else {
+            island_seam::TAB_STRIP_PADDING
+        }
+    })
 }
 
-/// Whether the seam needs the raster: rounded surface corners or tab
-/// shadows, which quads cannot draw. A flat seam keeps its quads.
+/// Whether the seam needs the raster: rounded surface corners, tab shadows,
+/// or a fillet-less cutout strip (Hairline Ledger). A flat filleted seam
+/// keeps its quads, and standalone card tabs (Soft Cards) draw none.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
-    t.tab.surface_radius > 0.0 || t.tab.lift.is_some() || t.tab.key.is_some()
+    t.tab.owns_window
+        && (t.tab.surface_radius > 0.0
+            || t.tab.lift.is_some()
+            || t.tab.key.is_some()
+            || (t.tab.shade.3 > 0 && !t.tab.fillets))
 }

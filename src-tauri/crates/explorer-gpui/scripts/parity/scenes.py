@@ -181,6 +181,13 @@ layout_scene("islands-tabs-3", "Floating Islands, three tabs", ISLANDS,
 layout_scene("islands-split", "Floating Islands, split panes", ISLANDS,
              expect={"regions": ["sidebar", "pane 1", "pane 2"]},
              steps=palette("Split Pane Right"), notes="Each pane its own island, the active one in the accent.")
+layout_scene("islands-miller", "Floating Islands, Miller columns hoisted", ISLANDS,
+             path="explorer-demo-repo/src",
+             settings={"showSidebar": False, "millerLayers": 2, "millerLayersPreferred": 2},
+             # The Miller island has a fill and shadow but no border, so the
+             # outline detector finds only the pane in either capture.
+             expect={"regions": ["pane"]},
+             notes="Without the sidebar, the Miller columns are an island of their own left of the pane.")
 layout_scene("islands-preview", "Floating Islands, preview island", ISLANDS,
              settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
              expect={"regions": ["sidebar", "pane", "preview"]})
@@ -191,6 +198,22 @@ layout_scene("islands-terminal", "Floating Islands, terminal island", ISLANDS,
 layout_scene("islands-context-menu", "Floating Islands, context menu", ISLANDS,
              steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
              notes="The menu opens at the pointer, above the islands (geometry.py ignores it: it overlaps the pane).")
+# Soft Cards (batch L2): bordered 8px cards on a darker backdrop, the tabs
+# small cards floating on it; its geometry is the cards' outlines.
+layout_scene("softcards-main", "Soft Cards, the user's theme", {"layoutTheme": "soft-cards"},
+             notes="Sidebar and pane cards 6px apart, the tab a card 6px in from the left.")
+layout_scene("softcards-split", "Soft Cards, split panes", {"layoutTheme": "soft-cards"},
+             expect={"regions": ["sidebar", "pane 1", "pane 2"]},
+             steps=palette("Split Pane Right"),
+             notes="Each pane its own card with its own navigation bar.")
+# Hairline Ledger and Compact are flush: the checks are the rules.
+FLUSH_RULES = {"rules": ["sidebar|pane", "status bar top"]}
+layout_scene("ledger-main", "Hairline Ledger, the user's theme", {"layoutTheme": "hairline-ledger"},
+             expect=FLUSH_RULES,
+             notes="Square ruled chrome, monospaced metadata, 28px rows, a 24px status bar.")
+layout_scene("compact-main", "Default layout, Compact density", {"layoutTheme": "default"},
+             settings={"compact": True}, expect=FLUSH_RULES,
+             notes="30px title bar, 32px toolbar, 22px rows, a 20px status bar.")
 # The Default layout is one flush surface: no islands, so the checks are the
 # rule between sidebar and pane and the status bar's top edge.
 layout_scene("default-main", "Default layout (geometry reference)", {"layoutTheme": "default"},

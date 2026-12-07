@@ -74,7 +74,7 @@ Not ported yet:
 
 - **Developer tools:** the terminal's text selection and copy, its line-editing shortcut settings, the external terminal app (Terminal Here with the panel turned off) and dropping files onto it. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), F5's local-branch sync setting, merge-base jump, lineage tracing, inline per-file diffs, author filter and branch search, column resize, a graph cache (re-showing reloads), and chip-scoped menus.
 - **SCM:** discard and remove (the safety logic is shared in `explorer_platform::git_discard`; the shell has no UI for it yet), hunk staging and the diff view's actions, commit diffs from the graph, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
-- **Content views:** video frames as thumbnails, the folder previews' tilted photos and emblems, the per-folder thumbnail size, the context menu and keyboard focus on Miller column entries, and Miller island hoisting. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip's keyboard separator, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), and no math rendering.
+- **Content views:** video frames as thumbnails, the folder previews' tilted photos and emblems, the per-folder thumbnail size, the context menu and keyboard focus on Miller column entries. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip's keyboard separator, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), and no math rendering.
 - **Selection and history:** undo for archive operations (the shell has none). Every sort is session-only, and `osRecentSources` has a Settings row but no palette toggle. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
 - **Extensions and integrations:** package web UI (file views, tiles, dialogs, Preview targets, drop targets: N/A by ADR 0033), plugin file icons and Details columns, AI-generated Details columns (the folder-agent service is not wired), Nano Banana and Upscale providers, image-job progress and the AI operations panel, package jobs in the jobs panel, icon packs.
 - **Settings and shortcuts:** Settings rows for unported features (columns, translucency and so on); the Theme row offers light, dark and system (the picker offers every theme); keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
@@ -177,11 +177,14 @@ run the harness with `compare.py --geometry`. A user layout needs no code:
 drop `name.css` in the layouts folder with an `@extends` base; its id
 and `data-layout` value is `name.css`.
 
-Limits: Soft Cards' and Hairline Ledger's component restyles (their tab
-shapes, the ledger's monospace font, toolbar and row rules) and Compact's
-row and chrome heights are not drawn yet (`docs/gpui-parity-backlog.md`);
-their panels, gaps, insets, rules and seam colours are. A split shows one
-navigation bar above the panes, where the WebView gives each pane its own.
+Soft Cards' and Hairline Ledger's component restyles (tab shapes, the
+ledger's monospace font, toolbar and row rules, row insets, sidebar
+markers) and Compact's row and chrome heights come from `LayoutTokens`
+too. Each split pane has its own navigation bar, and without the sidebar
+Floating Islands hoists the active pane's Miller columns into a left
+island. Limits: Soft Cards' 1px card edge composites over the card's fill
+where the WebView's composites over the backdrop (`LB:layout-themes` in
+`docs/gpui-parity-backlog.md`).
 
 ## Layout invariants
 

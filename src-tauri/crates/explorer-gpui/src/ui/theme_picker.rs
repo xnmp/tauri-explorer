@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use crate::domain::theme_picker::{Choice, ThemeList};
 use crate::ui::app_state::AppState;
-use crate::ui::theme::{self, Tokens, hsla};
+use crate::ui::theme::{self, hsla, Tokens};
 
 pub enum ThemePickerEvent {
     Closed,

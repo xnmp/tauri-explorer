@@ -49,7 +49,7 @@ pub fn compensate(
     let colors = layers
         .iter()
         .map(|layer| {
-            if !(layer.alpha > 0.0) {
+            if layer.alpha.is_nan() || layer.alpha <= 0.0 {
                 return layer.target;
             }
             let a = layer.alpha.min(1.0);

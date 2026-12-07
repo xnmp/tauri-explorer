@@ -480,12 +480,12 @@ fn eval_alpha_expr(expr: &str, origin_alpha: f32) -> Option<f32> {
         }
         None
     };
-    if let Some((i, op)) = find_op(&[b'+', b'-']) {
+    if let Some((i, op)) = find_op(b"+-") {
         let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
         let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
         return Some(if op == b'+' { lhs + rhs } else { lhs - rhs });
     }
-    if let Some((i, op)) = find_op(&[b'*', b'/']) {
+    if let Some((i, op)) = find_op(b"*/") {
         let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
         let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
         return if op == b'*' {

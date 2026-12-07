@@ -455,10 +455,14 @@ impl ThemeCatalog {
 
     /// [`Self::lookup`] with Premium Theme Effects `premium`.
     pub fn lookup_for(&self, def: &ThemeDef, name: &str, premium: bool) -> Option<String> {
-        def.vars_for(premium)
+        let value = def
+            .vars_for(premium)
             .get(name)
-            .or_else(|| self.root.get(name))
-            .cloned()
+            .or_else(|| self.root.get(name))?;
+        if value.trim().eq_ignore_ascii_case("initial") {
+            return None;
+        }
+        Some(value.clone())
     }
 }
 
@@ -540,7 +544,11 @@ pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
 
 /// The bundled light or dark token set.
 pub fn tokens(dark: bool) -> ThemeTokens {
-    if dark { DARK } else { LIGHT }
+    if dark {
+        DARK
+    } else {
+        LIGHT
+    }
 }
 
 #[cfg(test)]

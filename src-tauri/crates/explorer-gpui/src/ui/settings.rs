@@ -442,13 +442,17 @@ impl SettingsView {
             }
         }
         // A user layout (from the layouts folder) is chosen by Switch
-        // Layout...; the row names it, and says why a broken one falls back.
+        // Layout...; the row names it, and says why a broken one falls back,
+        // offering "Reset to Default" (`LayoutThemeSetting.svelte`; the
+        // segmented control already resets a working layout).
+        let mut layout_fallback = false;
         if row.key == SettingKey::Layout {
             let state = AppState::get(cx);
             let layout = state.settings.layout_theme.clone();
             if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == layout) {
                 if let Some(why) = state.layouts.fallback_reason(&layout) {
-                    description = format!("{description} ({why}; using Default)");
+                    description = format!("{description} (Using Default: {why}.)");
+                    layout_fallback = true;
                 } else {
                     let name = state.layouts.resolve(&layout).name.clone();
                     description = format!("{description} (current: \u{201c}{name}\u{201d})");
@@ -481,8 +485,27 @@ impl SettingsView {
                 .w(tk.px(CONTROL_WIDTH))
                 .flex_none()
                 .flex()
-                .justify_end()
-                .child(self.render_control(row, tk, cx)),
+                // `.layout-theme-setting`: the control, then its actions
+                // under it, right-aligned.
+                .when(layout_fallback, |d| d.flex_col().items_end().gap(tk.px(6.)))
+                .when(!layout_fallback, |d| d.items_center().justify_end())
+                .child(self.render_control(row, tk, cx))
+                .when(layout_fallback, |d| {
+                    d.child(
+                        text_button("setting-layout-reset", "Reset to Default", tk)
+                            .test_support()
+                            .px(tk.px(8.))
+                            .py(tk.px(4.))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set(
+                                    SettingKey::Layout,
+                                    SettingValue::Choice(crate::domain::layout::DEFAULT_ID.into()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                }),
         )
         .into_any_element()
     }
@@ -613,7 +636,10 @@ pub(crate) fn setting_row(
                     div()
                         .text_size(tk.px(12.))
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .child(description),
+                        .child({
+                            let description = SharedString::from(description);
+                            description.clone().test_text(description)
+                        }),
                 ),
         )
 }

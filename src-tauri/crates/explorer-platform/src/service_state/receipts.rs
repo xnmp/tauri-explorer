@@ -823,7 +823,7 @@ impl Store {
                 params![consumer, op, revision as i64],
             )
             .map_err(sql)?;
-            self.settle_dismissed_job_in(tx, consumer, op, None)
+            self.settle_dismissed_job_in(tx, consumer, op, None, false)
         })
     }
     /// Host-only settlement after both workers are proven idle. The receipt
@@ -861,7 +861,7 @@ impl Store {
                 tx.execute("UPDATE artifacts SET bytes=?4 WHERE handle=?1 AND consumer=?2 AND operation=?3", params![handle, consumer, op, *bytes as i64]).map_err(sql)?;
             }
             tx.execute("INSERT INTO dismissed_operations(consumer,operation,revision,dismissed_at_ms)VALUES(?1,?2,?3,CAST(strftime('%s','now') AS INTEGER)*1000)ON CONFLICT(consumer,operation)DO UPDATE SET revision=excluded.revision,dismissed_at_ms=excluded.dismissed_at_ms", params![consumer, op, receipt.as_ref().map_or(0, |r| r.revision) as i64]).map_err(sql)?;
-            self.settle_dismissed_job_in(tx, consumer, op, status.and_then(|r| r["execution"]["error"]["message"].as_str()))
+            self.settle_dismissed_job_in(tx, consumer, op, status.and_then(|r| r["execution"]["error"]["message"].as_str()), execution == "cancelled")
         })?;
         drop(reservation);
         if let Err(error) = self.sweep_host_spools(|_| true) {

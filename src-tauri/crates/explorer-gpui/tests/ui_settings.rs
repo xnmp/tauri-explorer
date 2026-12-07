@@ -204,6 +204,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::OpenWith(_) => "open-with",
             Overlay::About(_) => "about",
             Overlay::Report(_) => "report",
+            Overlay::AiSuggest(_) => "ai-suggest",
         })
     })
 }

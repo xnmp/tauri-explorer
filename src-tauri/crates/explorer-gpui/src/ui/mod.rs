@@ -3,6 +3,7 @@
 
 pub mod about;
 pub mod actions;
+pub mod ai;
 pub mod app_state;
 pub mod cheatsheet;
 pub mod clipboard;
@@ -21,6 +22,7 @@ pub mod open_with;
 pub mod opened;
 pub mod pane;
 pub mod picker;
+pub mod plugins;
 pub mod preview;
 pub mod recovery;
 pub mod report;
@@ -71,6 +73,7 @@ pub fn init(store: AppState, cx: &mut App) {
     watch_settings(cx);
     drain_runtime_changes(cx);
     recovery::start(cx);
+    plugins::start(cx);
 }
 
 /// The recovery runtime's directory-change port (`model::mutations::runtime`)

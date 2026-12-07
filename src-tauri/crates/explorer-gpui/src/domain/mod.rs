@@ -2,6 +2,7 @@
 //! tested through its public API; views only translate input into these calls.
 
 pub mod ai_filter;
+pub mod ai_suggest;
 pub mod clipboard;
 pub mod coalesce;
 pub mod commands;

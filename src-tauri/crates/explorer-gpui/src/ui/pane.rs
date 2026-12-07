@@ -1456,6 +1456,57 @@ impl PaneView {
     /// seconds on a stalled network mount (A:098). The editor stays open
     /// until the result lands; a second Enter in the same editor meanwhile
     /// is ignored. A new editor opened meanwhile commits independently.
+    /// Renames `path` (a wire path in any folder) to `name` through the
+    /// platform's entry plan, as an inline rename commits: one history
+    /// entry, the clipboard and opened files follow the new name, and every
+    /// view of the folder re-reads it. Resolves to the new wire path or the
+    /// reason it failed (AI Rename's choice).
+    pub fn rename_path(
+        &mut self,
+        path: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<String, String>> {
+        let original = wire::display(crate::domain::paths::basename(&path));
+        let name = match naming::check_rename(&original, &name) {
+            RenameCheck::Commit(name) => name,
+            RenameCheck::Unchanged => return Task::ready(Ok(path)),
+            RenameCheck::Invalid(message) => return Task::ready(Err(message)),
+        };
+        let plan = match EditCommit::Rename(path.clone(), name).plan() {
+            Ok(plan) => plan,
+            Err(message) => return Task::ready(Err(message)),
+        };
+        let session = crate::ui::mutations::session(window, cx);
+        let work = AppState::get(cx).mutations.entry(session.client, plan);
+        let task = crate::ui::mutations::tracked(work, cx);
+        let app = cx.to_async();
+        cx.spawn_in(window, async move |this, cx| {
+            let forward = task.await;
+            let affected = forward.affected;
+            let outcome = forward
+                .result
+                .map(|receipt| wire::to_wire(&native(&receipt.path)));
+            app.update(|cx| {
+                crate::ui::mutations::publish(affected, cx);
+                if let Ok(new) = &outcome {
+                    AppState::request_prune(cx);
+                    crate::ui::clipboard::rekey(path.clone(), new.clone(), cx);
+                    crate::ui::opened::moved(&path, new, cx);
+                }
+            });
+            this.update(cx, |this, cx| {
+                if let Some(warning) = forward.warning {
+                    cx.emit(PaneEvent::Toast(ToastKind::Info, warning));
+                }
+                this.refresh(cx);
+            })
+            .ok();
+            outcome
+        })
+    }
+
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor_id() else {
             return;

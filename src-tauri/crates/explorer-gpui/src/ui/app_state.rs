@@ -146,6 +146,8 @@ pub struct AppState {
     /// (`ui::run`), one that refuses everything otherwise, so no test can
     /// reach a provider or the OS keyring unless it installs a fake.
     pub ai: Arc<dyn crate::model::ai::TextService>,
+    /// The plugin host: built-in plugins' contributions (`ui::plugins`).
+    pub plugins: crate::ui::plugins::Host,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -340,6 +342,7 @@ impl AppState {
             themes_revision: 0,
             themes_generation: 0,
             ai: Arc::new(crate::model::ai::Refusing),
+            plugins: Default::default(),
         }
     }
 

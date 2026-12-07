@@ -51,6 +51,8 @@ pub enum PickerEvent {
     RunCommand(CommandId),
     /// A live Git target of the active pane's commit graph (#520).
     RunGitTarget(PaletteAction),
+    /// A plugin's command (`ui::plugins`), by contribution key.
+    RunPlugin(String),
     OpenPath {
         path: String,
         is_dir: bool,
@@ -62,6 +64,8 @@ pub enum Item {
     Command(CommandId),
     /// Index into the picker's Git targets.
     Git(usize),
+    /// A plugin command, by contribution key.
+    Plugin(String),
     Path(ranking::Hit),
 }
 
@@ -86,6 +90,12 @@ pub struct Picker {
     /// Whether the active pane shows the commit graph (command availability).
     available: Availability,
     git_targets: Vec<PaletteTarget>,
+    /// Plugin commands as last listed: `(key, label)`, and the registry
+    /// revision they came from. A registration while the palette is open
+    /// re-lists them (#1270).
+    plugin_commands: Vec<(String, String)>,
+    plugin_revision: u64,
+    _plugins: Option<Subscription>,
     _sub: Subscription,
     /// Ctrl+Delete: the query field binds it (delete word), and bindings
     /// run before key listeners, so Quick Open takes it first here.
@@ -151,6 +161,9 @@ impl Picker {
             scroll: UniformListScrollHandle::new(),
             available,
             git_targets,
+            plugin_commands: Vec::new(),
+            plugin_revision: 0,
+            _plugins: None,
             _sub: sub,
             _downvote_key: None,
         };
@@ -174,8 +187,41 @@ impl Picker {
                 this.update(cx, |p, cx| p.downvote(p.selected, cx));
             }));
         }
+        if kind == PickerKind::Commands {
+            picker._plugins = Some(cx.observe_global::<AppState>(|this: &mut Self, cx| {
+                if AppState::get(cx).plugins.revision() != this.plugin_revision {
+                    this.requery_keeping_highlight(cx);
+                }
+            }));
+        }
         picker.query("", cx);
         picker
+    }
+
+    /// The highlighted row's identity, to find it again after a re-list.
+    fn row_key(&self, item: Option<&Item>) -> Option<String> {
+        match item {
+            Some(Item::Command(id)) => Some(format!("cmd:{id:?}")),
+            Some(Item::Git(i)) => self.git_targets.get(*i).map(|t| format!("git:{}", t.id)),
+            Some(Item::Plugin(key)) => Some(format!("plugin:{key}")),
+            _ => None,
+        }
+    }
+
+    /// Re-runs the current query, keeping the highlight on the same row
+    /// when it is still listed.
+    fn requery_keeping_highlight(&mut self, cx: &mut Context<Self>) {
+        let highlighted = self.row_key(self.items.get(self.selected));
+        let q = self.input.read(cx).value().to_string();
+        self.query(&q, cx);
+        if let Some(h) = highlighted {
+            if let Some(pos) = (0..self.items.len())
+                .find(|&i| self.row_key(self.items.get(i)).as_ref() == Some(&h))
+            {
+                self.selected = pos;
+            }
+        }
+        cx.notify();
     }
 
     /// Recomputes results. Commands filter synchronously; files walk on the
@@ -185,8 +231,16 @@ impl Picker {
         match self.kind {
             PickerKind::Commands => {
                 let available = self.available;
-                let labels: Vec<String> =
-                    self.git_targets.iter().map(|t| t.label.clone()).collect();
+                let plugins = &AppState::get(cx).plugins;
+                self.plugin_revision = plugins.revision();
+                self.plugin_commands = plugins.commands();
+                let git = self.git_targets.len();
+                let labels: Vec<String> = self
+                    .git_targets
+                    .iter()
+                    .map(|t| t.label.clone())
+                    .chain(self.plugin_commands.iter().map(|(_, l)| l.clone()))
+                    .collect();
                 let overrides = &AppState::get(cx).store.keybindings;
                 self.items = commands::search_all(
                     q,
@@ -197,7 +251,8 @@ impl Picker {
                 .into_iter()
                 .map(|hit| match hit {
                     Hit::Command(id) => Item::Command(id),
-                    Hit::Extra(i) => Item::Git(i),
+                    Hit::Extra(i) if i < git => Item::Git(i),
+                    Hit::Extra(i) => Item::Plugin(self.plugin_commands[i - git].0.clone()),
                 })
                 .collect();
             }
@@ -372,24 +427,29 @@ impl Picker {
         if self.kind != PickerKind::Commands {
             return;
         }
-        let key = |item: Option<&Item>, targets: &[PaletteTarget]| match item {
-            Some(Item::Command(id)) => Some(format!("cmd:{id:?}")),
-            Some(Item::Git(i)) => targets.get(*i).map(|t| format!("git:{}", t.id)),
-            _ => None,
-        };
-        let highlighted = key(self.items.get(self.selected), &self.git_targets);
+        // Git targets keep their ids across a reload, so the highlight
+        // follows its row.
+        let highlighted = self.row_key(self.items.get(self.selected));
         self.available = available;
         self.git_targets = targets;
         let q = self.input.read(cx).value().to_string();
         self.query(&q, cx);
         if let Some(h) = highlighted {
             if let Some(pos) = (0..self.items.len())
-                .find(|&i| key(self.items.get(i), &self.git_targets).as_ref() == Some(&h))
+                .find(|&i| self.row_key(self.items.get(i)).as_ref() == Some(&h))
             {
                 self.selected = pos;
             }
         }
         cx.notify();
+    }
+
+    fn plugin_label(&self, key: &str) -> String {
+        self.plugin_commands
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_default()
     }
 
     /// Each row's primary text (command label, Git target label, path name).
@@ -399,6 +459,7 @@ impl Picker {
             .map(|item| match item {
                 Item::Command(id) => spec(*id).label.to_string(),
                 Item::Git(i) => self.git_targets[*i].label.clone(),
+                Item::Plugin(key) => self.plugin_label(key),
                 Item::Path(hit) => hit.name.clone(),
             })
             .collect()
@@ -447,6 +508,7 @@ impl Picker {
                     cx.emit(PickerEvent::RunGitTarget(t.action.clone()));
                 }
             }
+            Some(Item::Plugin(key)) => cx.emit(PickerEvent::RunPlugin(key)),
             Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath {
                 path: hit.path,
                 is_dir: hit.is_dir,
@@ -588,6 +650,10 @@ impl Picker {
             Item::Git(i) => base
                 .child(category("General"))
                 .child(label(self.git_targets[*i].label.clone()))
+                .into_any_element(),
+            Item::Plugin(key) => base
+                .child(category("Plugins"))
+                .child(label(self.plugin_label(key)))
                 .into_any_element(),
             Item::Path(hit) => {
                 let path = wire::display(&ranking::display_path(&hit.path, &self.cwd));

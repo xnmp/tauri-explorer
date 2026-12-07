@@ -6,7 +6,7 @@
 //! `PopupMenu` fixes its row height and container radius and opens from the
 //! keyboard at its trigger's corner, so the file list draws its own.
 
-use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
+use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,6 +22,8 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::pane::PaneView;
 use crate::ui::theme::Tokens;
+use gpui_kit::base::ElementExt as _;
+use std::rc::Rc;
 
 /// Copies the selected entries' paths as text.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -85,6 +87,32 @@ pub enum MenuCommand {
     Hide(bool),
     /// A disabled item whose feature is not ported; never runs.
     Unported,
+    /// A plugin's file-menu action (`ui::plugins`), by contribution key.
+    Plugin(String),
+    /// Opens a submenu of these entries beside the row (the `AI ›`
+    /// submenu, R:comp-18).
+    Submenu(Vec<MenuEntry<MenuCommand>>),
+}
+
+/// Runs a plugin's file-menu action on the list's selection.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct RunPlugin(pub String);
+
+/// Which list of an open menu a row belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    Main,
+    Sub,
+}
+
+impl Which {
+    fn selected(self, menu: &FileMenu) -> Option<usize> {
+        match self {
+            Which::Main => menu.selected,
+            Which::Sub => menu.sub_selected,
+        }
+    }
 }
 
 impl MenuCommand {
@@ -100,7 +128,8 @@ impl MenuCommand {
             MenuCommand::CreateSymlink => Box::new(CreateSymlink),
             MenuCommand::SetWallpaper(p) => Box::new(SetWallpaper(p.clone())),
             MenuCommand::Hide(hide) => Box::new(HideSelection(*hide)),
-            MenuCommand::Unported => Box::new(NoAction),
+            MenuCommand::Plugin(key) => Box::new(RunPlugin(key.clone())),
+            MenuCommand::Unported | MenuCommand::Submenu(_) => Box::new(NoAction),
         }
     }
 }
@@ -115,6 +144,10 @@ pub struct MenuModel {
     pub can_paste: bool,
     /// Hide, Unhide or neither, for the selection.
     pub hide: crate::domain::manual_hidden::HideChoice,
+    /// Plugin actions for the selection, `(key, label)`: the `AI ›`
+    /// submenu's and the ungrouped ones after it.
+    pub ai_actions: Vec<(String, String)>,
+    pub plugin_actions: Vec<(String, String)>,
 }
 
 impl MenuModel {
@@ -138,6 +171,17 @@ impl MenuModel {
             &state.manual_hidden,
             entries.iter().map(|(f, n)| (f.as_str(), n.as_str())),
         );
+        // Plugin actions never apply to the Recycle Bin's virtual rows.
+        let in_bin = crate::model::trash::is_location(pane.state.path());
+        let (ai_actions, plugin_actions) = if in_bin {
+            (Vec::new(), Vec::new())
+        } else {
+            use crate::domain::contributions::MenuGroup;
+            (
+                state.plugins.menu_actions(MenuGroup::Ai, &selected),
+                state.plugins.menu_actions(MenuGroup::Plugin, &selected),
+            )
+        };
         Self {
             selected,
             view: pane.state.view,
@@ -148,6 +192,8 @@ impl MenuModel {
             // WebView, and reports when there is nothing to paste.
             can_paste: true,
             hide,
+            ai_actions,
+            plugin_actions,
         }
     }
 }
@@ -303,13 +349,26 @@ pub fn file_menu_entries(
             MenuItem::new("Create Symlink", MenuCommand::CreateSymlink).icon("menu-symlink"),
         ));
     }
-    // `ContextMenu.svelte`'s "AI ›" submenu of plugin language actions.
-    // Plugins and language models are not ported: the row is in place,
-    // disabled, with its submenu arrow.
-    out.extend([
-        Separator,
-        Item(unported("AI", "menu-ai").hint(Some("\u{203a}".into()))),
-    ]);
+    // `ContextMenu.svelte`: plugin actions with `group: "ai"` share one
+    // "AI ›" submenu (R:comp-18, #625); the others follow ungrouped.
+    let plugin = |(key, label): &(String, String)| {
+        Item(MenuItem::new(label.clone(), MenuCommand::Plugin(key.clone())).icon("menu-ai"))
+    };
+    if !model.ai_actions.is_empty() {
+        let items = model.ai_actions.iter().map(plugin).collect();
+        out.extend([
+            Separator,
+            Item(
+                MenuItem::new("AI", MenuCommand::Submenu(items))
+                    .icon("menu-ai")
+                    .hint(Some("\u{203a}".into())),
+            ),
+        ]);
+    }
+    if !model.plugin_actions.is_empty() {
+        out.push(Separator);
+        out.extend(model.plugin_actions.iter().map(plugin));
+    }
     menu::tidy(out)
 }
 
@@ -348,6 +407,13 @@ pub struct FileMenu {
     ring: bool,
     focus: FocusHandle,
     target: FocusHandle,
+    /// The open submenu (its row's index) and its keyboard focus.
+    sub_open: bool,
+    sub_selected: Option<usize>,
+    /// Where the submenu's row was drawn; the submenu opens beside it.
+    submenu_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Where the open submenu was drawn.
+    submenu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<DismissEvent> for FileMenu {}
@@ -403,7 +469,131 @@ impl FileMenu {
             ring: from_keyboard,
             focus: cx.focus_handle(),
             target,
+            sub_open: false,
+            sub_selected: None,
+            submenu_anchor: Default::default(),
+            submenu_bounds: Default::default(),
         }
+    }
+
+    fn is_submenu_row(&self, ix: usize) -> bool {
+        matches!(
+            self.entries.get(ix),
+            Some(MenuEntry::Item(MenuItem {
+                command: MenuCommand::Submenu(_),
+                disabled: false,
+                ..
+            }))
+        )
+    }
+
+    fn submenu_entries(&self) -> &[MenuEntry<MenuCommand>] {
+        self.entries
+            .iter()
+            .find_map(|e| match e {
+                MenuEntry::Item(MenuItem {
+                    command: MenuCommand::Submenu(entries),
+                    ..
+                }) => Some(entries.as_slice()),
+                _ => None,
+            })
+            .unwrap_or(&[])
+    }
+
+    /// The submenu's entries, if one is open.
+    pub fn open_submenu_entries(&self) -> Option<&[MenuEntry<MenuCommand>]> {
+        self.sub_open.then(|| self.submenu_entries())
+    }
+
+    /// Opens the submenu; from the keyboard its first item takes focus.
+    fn open_submenu(&mut self, from_keyboard: bool, cx: &mut Context<Self>) {
+        self.sub_open = true;
+        self.sub_selected = from_keyboard
+            .then(|| menu::step(self.submenu_entries(), None, 1))
+            .flatten();
+        if let Some(row) = (0..self.entries.len()).find(|&i| self.is_submenu_row(i)) {
+            self.selected = Some(row);
+        }
+        cx.notify();
+    }
+
+    fn close_submenu(&mut self, cx: &mut Context<Self>) {
+        self.sub_open = false;
+        self.sub_selected = None;
+        cx.notify();
+    }
+
+    fn run_in(&mut self, which: Which, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match which {
+            Which::Main => self.run(ix, window, cx),
+            Which::Sub => {
+                let Some(MenuEntry::Item(item)) = self.submenu_entries().get(ix) else {
+                    return;
+                };
+                if item.disabled {
+                    return;
+                }
+                let action = item.command.action();
+                self.close(window, cx);
+                self.target.dispatch_action(action.as_ref(), window, cx);
+            }
+        }
+    }
+
+    /// The open submenu, beside its row.
+    fn submenu_element(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.sub_open {
+            return None;
+        }
+        let anchor = self.submenu_anchor.get()?;
+        let m = self.style.metrics();
+        let flyout = BoxShadow {
+            color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
+            offset: point(px(0.), tk.px(8.)),
+            blur_radius: tk.px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        };
+        let rows: Vec<AnyElement> = self
+            .submenu_entries()
+            .iter()
+            .enumerate()
+            .map(|(ix, e)| self.entry_element(Which::Sub, ix, e, tk, cx))
+            .collect();
+        Some(
+            deferred(
+                anchored()
+                    .position(point(anchor.right(), anchor.top() - tk.px(m.padding)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .id("ai-submenu")
+                            .test_support()
+                            .on_prepaint({
+                                let bounds = self.submenu_bounds.clone();
+                                move |b, _, _| bounds.set(Some(b))
+                            })
+                            .occlude()
+                            .flex()
+                            .flex_col()
+                            .min_w(tk.px(200.))
+                            .max_w(tk.px(360.))
+                            .p(tk.px(m.padding))
+                            .rounded(tk.px(m.radius))
+                            .bg(tk.c(|t| t.acrylic.over(t.background)))
+                            .border_1()
+                            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                            .shadow(vec![flyout])
+                            .font_family(crate::ui::theme::UI_FONT)
+                            .text_size(tk.px(m.text))
+                            .line_height(relative(m.line_height))
+                            .text_color(tk.c(|t| t.text_primary))
+                            .children(rows),
+                    ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     fn run(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,6 +602,9 @@ impl FileMenu {
         };
         if item.disabled {
             return;
+        }
+        if let MenuCommand::Submenu(_) = item.command {
+            return self.open_submenu(true, cx);
         }
         let action = item.command.action();
         self.close(window, cx);
@@ -424,6 +617,13 @@ impl FileMenu {
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.sub_open && self.sub_selected.is_some() {
+            self.sub_selected = menu::step(self.submenu_entries(), self.sub_selected, by);
+            self.ring = true;
+            cx.notify();
+            return;
+        }
+        self.sub_open = false;
         self.selected = menu::step(&self.entries, self.selected, by);
         self.ring = true;
         cx.notify();
@@ -482,8 +682,6 @@ impl Render for FileMenu {
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
         let surface = tk.c(|t| t.acrylic.over(t.background));
-        let hover = tk.c(|t| t.hover.over(t.acrylic.over(t.background)));
-        let lit = tk.c(|t| t.pressed.over(t.acrylic.over(t.background)));
         let flyout = BoxShadow {
             color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
             offset: point(px(0.), tk.px(8.)),
@@ -491,7 +689,6 @@ impl Render for FileMenu {
             spread_radius: px(0.),
             inset: false,
         };
-        let icon_px = f32::from(tk.px(16.));
         div()
             .id(if columns { "column-menu" } else { "popup-menu" })
             .test_support()
@@ -500,12 +697,41 @@ impl Render for FileMenu {
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Confirm, w, cx| {
-                if let Some(ix) = this.selected {
+                if let (true, Some(ix)) = (this.sub_open, this.sub_selected) {
+                    this.run_in(Which::Sub, ix, w, cx);
+                } else if let Some(ix) = this.selected {
                     this.run(ix, w, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Cancel, w, cx| this.close(w, cx)))
-            .on_mouse_down_out(cx.listener(|this, _, w, cx| this.close(w, cx)))
+            .on_action(cx.listener(|this, _: &Cancel, w, cx| {
+                if this.sub_open && this.sub_selected.is_some() {
+                    this.close_submenu(cx);
+                } else {
+                    this.close(w, cx);
+                }
+            }))
+            // gpui-component binds Left/Right in the `PopupMenu` context.
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
+                if this.selected.is_some_and(|ix| this.is_submenu_row(ix)) {
+                    this.open_submenu(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
+                if this.sub_open {
+                    this.close_submenu(cx);
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                // A press in the open submenu is inside the menu.
+                let in_submenu = this.sub_open
+                    && this
+                        .submenu_bounds
+                        .get()
+                        .is_some_and(|b| b.contains(&e.position));
+                if !in_submenu {
+                    this.close(w, cx)
+                }
+            }))
             .occlude()
             .flex()
             .flex_col()
@@ -521,144 +747,186 @@ impl Render for FileMenu {
             .text_size(tk.px(m.text))
             .line_height(relative(m.line_height))
             .text_color(tk.c(|t| t.text_primary))
-            .children(self.entries.iter().enumerate().map(|(ix, entry)| {
-                match entry {
-                    MenuEntry::Separator => div()
-                        .id(ix)
-                        .h(px(1.))
-                        .my(tk.px(4.))
-                        .mx(tk.px(m.separator_mx))
-                        .bg(tk.c(|t| t.divider))
-                        .into_any_element(),
-                    MenuEntry::Label(label) => {
-                        let upper = label.to_uppercase();
-                        div()
-                            .id(ix)
-                            .pt(tk.px(6.))
-                            .pb(tk.px(4.))
-                            .px(tk.px(14.))
-                            .text_size(tk.px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child(upper.clone().test_text(upper))
-                            .into_any_element()
-                    }
-                    MenuEntry::Item(item) => {
-                        let selected = self.selected == Some(ix);
-                        // The context menu shows focus as a ring and only
-                        // when visible; the column chooser lights its row.
-                        let ring = selected && self.ring && !columns;
-                        let checked = item.checked == Some(true);
-                        let (text, glyph_color) = item_colors(item, &tk.t);
-                        let label = item.label.clone();
-                        div()
-                            .id(ix)
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(m.gap))
-                            .px(tk.px(m.item_px))
-                            .py(tk.px(m.item_py))
-                            .rounded(tk.px(8.))
-                            .text_color(tk.c(|_| text))
-                            // `.menu-item.selected`: a checked View choice
-                            // rests on the pressed fill.
-                            .relative()
-                            .when((selected && columns) || (checked && !columns), |d| {
-                                d.bg(lit)
-                            })
-                            // `.menu-item:focus-visible`: a 2px
-                            // `--focus-stroke-outer` outline at `-2px`.
-                            .when(ring, |d| {
-                                d.child(
-                                    div()
-                                        .id("menu-focus-ring")
-                                        .test_support()
-                                        .absolute()
-                                        .inset_0()
-                                        .rounded(tk.px(8.))
-                                        .border(tk.px(2.))
-                                        .border_color(tk.c(|t| t.focus_stroke)),
-                                )
-                            })
-                            .when_some(item.reason.clone(), |d, reason| {
-                                d.tooltip(move |w, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(reason.clone())
-                                        .build(w, cx)
-                                })
-                            })
-                            .when(!item.disabled, |d| {
-                                d.cursor_pointer()
-                                    .hover(move |s| s.bg(hover))
-                                    // The column chooser lights the row under
-                                    // the pointer; a context-menu hover moves
-                                    // no focus (a `<button>`'s `:hover`).
-                                    .when(columns, |d| {
-                                        d.on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                            if this.selected != Some(ix) {
-                                                this.selected = Some(ix);
-                                                cx.notify();
-                                            }
-                                        }))
-                                    })
-                                    .on_click(
-                                        cx.listener(move |this, _, w, cx| this.run(ix, w, cx)),
-                                    )
-                            })
-                            // `.column-menu-check`: a 16px accent column
-                            // before the label.
-                            .when(columns, |d| {
-                                d.child(
-                                    div()
-                                        .id(("menu-check", ix))
-                                        .test_support()
-                                        .w(tk.px(16.))
-                                        .flex_none()
-                                        .flex()
-                                        .justify_center()
-                                        .text_size(tk.px(12.))
-                                        .text_color(tk.c(|t| t.accent))
-                                        .when(checked, |d| {
-                                            d.child("\u{2713}".test_text("\u{2713}"))
-                                        }),
-                                )
-                            })
-                            .when_some(item.icon.filter(|_| !columns), |d, name| {
-                                d.child(
-                                    div()
-                                        .id(("menu-icon", ix))
-                                        .test_support()
-                                        .flex_none()
-                                        .child(artwork_image(glyph(name, glyph_color), icon_px)),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .child(label.clone().test_text(label)),
-                            )
-                            .when_some(item.hint.clone(), |d, hint| {
-                                d.child(
-                                    div()
-                                        .text_size(tk.px(12.))
-                                        .text_color(tk.c(|t| t.text_tertiary))
-                                        .child(hint.clone().test_text(hint)),
-                                )
-                            })
-                            .when(checked && !columns, |d| {
-                                d.child(div().id(("menu-check", ix)).test_support().child(
-                                    artwork_image(
-                                        glyph("check", tk.t.accent),
-                                        f32::from(tk.px(12.)),
-                                    ),
-                                ))
-                            })
-                            .into_any_element()
-                    }
+            .children(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, entry)| self.entry_element(Which::Main, ix, entry, &tk, cx)),
+            )
+            .when_some(self.submenu_element(&tk, cx), |d, sub| d.child(sub))
+    }
+}
+
+impl FileMenu {
+    /// One row of the main list or of the open submenu.
+    fn entry_element(
+        &self,
+        which: Which,
+        ix: usize,
+        entry: &MenuEntry<MenuCommand>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let m = self.style.metrics();
+        let columns = self.style == MenuStyle::Columns;
+        let hover = tk.c(|t| t.hover.over(t.acrylic.over(t.background)));
+        let lit = tk.c(|t| t.pressed.over(t.acrylic.over(t.background)));
+        let icon_px = f32::from(tk.px(16.));
+        let prefix: SharedString = match which {
+            Which::Main => "menu-row".into(),
+            Which::Sub => "submenu-row".into(),
+        };
+        let rid: ElementId = match which {
+            Which::Main => ix.into(),
+            Which::Sub => ("submenu-item", ix).into(),
+        };
+        let row =
+            match entry {
+                MenuEntry::Separator => div()
+                    .id(rid.clone())
+                    .h(px(1.))
+                    .my(tk.px(4.))
+                    .mx(tk.px(m.separator_mx))
+                    .bg(tk.c(|t| t.divider))
+                    .into_any_element(),
+                MenuEntry::Label(label) => {
+                    let upper = label.to_uppercase();
+                    div()
+                        .id(rid.clone())
+                        .pt(tk.px(6.))
+                        .pb(tk.px(4.))
+                        .px(tk.px(14.))
+                        .text_size(tk.px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(upper.clone().test_text(upper))
+                        .into_any_element()
                 }
-            }))
+                MenuEntry::Item(item) => {
+                    let selected = which.selected(self) == Some(ix);
+                    // The context menu shows focus as a ring and only
+                    // when visible; the column chooser lights its row.
+                    let ring = selected && self.ring && !columns;
+                    let checked = item.checked == Some(true);
+                    let (text, glyph_color) = item_colors(item, &tk.t);
+                    let label = item.label.clone();
+                    div()
+                        .id(rid.clone())
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(m.gap))
+                        .px(tk.px(m.item_px))
+                        .py(tk.px(m.item_py))
+                        .rounded(tk.px(8.))
+                        .text_color(tk.c(|_| text))
+                        // `.menu-item.selected`: a checked View choice
+                        // rests on the pressed fill.
+                        .relative()
+                        .when((selected && columns) || (checked && !columns), |d| {
+                            d.bg(lit)
+                        })
+                        // `.menu-item:focus-visible`: a 2px
+                        // `--focus-stroke-outer` outline at `-2px`.
+                        .when(ring, |d| {
+                            d.child(
+                                div()
+                                    .id("menu-focus-ring")
+                                    .test_support()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(tk.px(8.))
+                                    .border(tk.px(2.))
+                                    .border_color(tk.c(|t| t.focus_stroke)),
+                            )
+                        })
+                        .when_some(item.reason.clone(), |d, reason| {
+                            d.tooltip(move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(reason.clone())
+                                    .build(w, cx)
+                            })
+                        })
+                        .when(!item.disabled, |d| {
+                            d.cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                // The column chooser lights the row under
+                                // the pointer; a context-menu hover moves
+                                // no focus (a `<button>`'s `:hover`).
+                                .when(columns, |d| {
+                                    d.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                        if this.selected != Some(ix) {
+                                            this.selected = Some(ix);
+                                            cx.notify();
+                                        }
+                                    }))
+                                })
+                                .on_click(
+                                    cx.listener(move |this, _, w, cx| {
+                                        this.run_in(which, ix, w, cx)
+                                    }),
+                                )
+                        })
+                        // `.column-menu-check`: a 16px accent column
+                        // before the label.
+                        .when(columns, |d| {
+                            d.child(
+                                div()
+                                    .id(("menu-check", ix))
+                                    .test_support()
+                                    .w(tk.px(16.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(tk.px(12.))
+                                    .text_color(tk.c(|t| t.accent))
+                                    .when(checked, |d| d.child("\u{2713}".test_text("\u{2713}"))),
+                            )
+                        })
+                        .when_some(item.icon.filter(|_| !columns), |d, name| {
+                            d.child(
+                                div()
+                                    .id(("menu-icon", ix))
+                                    .test_support()
+                                    .flex_none()
+                                    .child(artwork_image(glyph(name, glyph_color), icon_px)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .child(label.clone().test_text(label)),
+                        )
+                        .when_some(item.hint.clone(), |d, hint| {
+                            d.child(
+                                div()
+                                    .text_size(tk.px(12.))
+                                    .text_color(tk.c(|t| t.text_tertiary))
+                                    .child(hint.clone().test_text(hint)),
+                            )
+                        })
+                        .when(checked && !columns, |d| {
+                            d.child(div().id(("menu-check", ix)).test_support().child(
+                                artwork_image(glyph("check", tk.t.accent), f32::from(tk.px(12.))),
+                            ))
+                        })
+                        .into_any_element()
+                }
+            };
+        div()
+            .id((prefix, ix))
+            .when(which == Which::Main && self.is_submenu_row(ix), |d| {
+                let bounds = self.submenu_anchor.clone();
+                d.on_prepaint(move |b, _, _| bounds.set(Some(b)))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && !this.sub_open {
+                            this.open_submenu(false, cx);
+                        }
+                    }))
+            })
+            .child(row)
+            .into_any_element()
     }
 }
 
@@ -697,6 +965,8 @@ mod tests {
             bookmarked: false,
             can_paste: false,
             hide: HideChoice::Hide,
+            ai_actions: vec![("ai-rename.suggest".into(), "Suggest rename\u{2026}".into())],
+            plugin_actions: Vec::new(),
         }
     }
 
@@ -723,7 +993,21 @@ mod tests {
 
     /// `ContextMenu.svelte`'s order for one file: Open, Open with…, then
     /// the clipboard, Rename / Delete / Hide, and Compress / Create
-    /// Symlink. Only the AI submenu is not ported: present, disabled.
+    /// Symlink, then the `AI ›` submenu of plugin actions.
+    #[test]
+    fn without_ai_actions_there_is_no_ai_row_and_plugin_actions_follow_ungrouped() {
+        let mut m = model(&[("/a/x.txt", false)]);
+        m.ai_actions.clear();
+        m.plugin_actions = vec![(
+            "plugin.demo.greet-menu".into(),
+            "Demo: Greet Selection".into(),
+        )];
+        let entries = file_menu_entries(&m, |_| None);
+        let l = labels(&entries);
+        assert!(!l.contains(&"AI".to_string()));
+        assert_eq!(&l[l.len() - 2..], ["-", "Demo: Greet Selection"]);
+    }
+
     #[test]
     fn a_file_offers_the_webview_items_in_order_with_unported_ones_disabled() {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), |id| {
@@ -749,7 +1033,7 @@ mod tests {
                 "AI"
             ]
         );
-        assert!(item(&entries, "AI").disabled, "present, not ported");
+        assert!(!item(&entries, "AI").disabled);
         assert_eq!(item(&entries, "AI").hint.as_deref(), Some("\u{203a}"));
         assert!(item(&entries, "Delete").danger);
         assert!(!item(&entries, "Rename").danger);
@@ -764,7 +1048,14 @@ mod tests {
             !cfg!(target_os = "linux"),
             "offered for one regular file"
         );
-        assert_eq!(item(&entries, "AI").command, MenuCommand::Unported);
+        let MenuCommand::Submenu(ai) = item(&entries, "AI").command else {
+            panic!("AI opens a submenu");
+        };
+        assert_eq!(labels(&ai), ["Suggest rename\u{2026}"]);
+        assert_eq!(
+            item(&ai, "Suggest rename\u{2026}").command,
+            MenuCommand::Plugin("ai-rename.suggest".into())
+        );
         assert_eq!(item(&entries, "Hide").command, MenuCommand::Hide(true));
         assert_eq!(
             item(&entries, "Compress to ZIP").command,

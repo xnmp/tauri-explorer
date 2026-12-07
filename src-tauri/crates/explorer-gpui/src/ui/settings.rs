@@ -25,6 +25,8 @@ pub enum DialogEvent {
     Close,
     /// Open the Keyboard Shortcuts editor in its place.
     OpenKeybindings,
+    /// Open Settings in its place (a feature that needs a language model).
+    OpenSettings,
 }
 
 /// `--radius-sm` / `--radius-lg` (`+page.svelte`).

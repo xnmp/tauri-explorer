@@ -88,6 +88,7 @@ pub enum Overlay {
     OpenWith(Entity<crate::ui::open_with::OpenWithView>),
     About(Entity<crate::ui::about::AboutView>),
     Report(Entity<crate::ui::report::ReportView>),
+    AiSuggest(Entity<crate::ui::ai::suggest::SuggestView>),
 }
 
 impl Overlay {
@@ -101,6 +102,7 @@ impl Overlay {
             Overlay::OpenWith(v) => v.clone().into(),
             Overlay::About(v) => v.clone().into(),
             Overlay::Report(v) => v.clone().into(),
+            Overlay::AiSuggest(v) => v.clone().into(),
         }
     }
 }
@@ -983,17 +985,26 @@ impl WorkspaceView {
                 Overlay::Report(cx.new(|cx| crate::ui::report::ReportView::new(window, cx)))
             }
         };
-        let on_event =
-            |this: &mut Self, ev: &DialogEvent, window: &mut Window, cx: &mut Context<Self>| {
-                this.overlay = None;
-                match ev {
-                    DialogEvent::Close => this.focus_active(window, cx),
-                    DialogEvent::OpenKeybindings => {
-                        this.open_overlay(OverlayKind::Keybindings, window, cx)
-                    }
+        self.set_overlay(overlay, window, cx);
+    }
+
+    /// Shows `overlay`, closing the palette; its `DialogEvent`s close it or
+    /// open the overlay they name.
+    fn set_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        let on_event = |this: &mut Self,
+                        ev: &DialogEvent,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| {
+            this.overlay = None;
+            match ev {
+                DialogEvent::Close => this.focus_active(window, cx),
+                DialogEvent::OpenKeybindings => {
+                    this.open_overlay(OverlayKind::Keybindings, window, cx)
                 }
-                cx.notify();
-            };
+                DialogEvent::OpenSettings => this.open_overlay(OverlayKind::Settings, window, cx),
+            }
+            cx.notify();
+        };
         let sub = match &overlay {
             Overlay::Settings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
                 on_event(this, ev, w, cx)
@@ -1019,6 +1030,11 @@ impl WorkspaceView {
                 on_event(this, ev, w, cx)
             }),
             Overlay::OpenWith(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::AiSuggest(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
                     on_event(this, ev, w, cx)
                 })
@@ -1070,6 +1086,67 @@ impl WorkspaceView {
         self.overlay = Some((Overlay::ContentSearch(view), close));
         self.content_search_open = Some(open);
         cx.notify();
+    }
+
+    /// Runs plugin contribution `key` on the active pane's folder and
+    /// selection; a failure is reported under its plugin's name.
+    pub fn run_plugin(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        let state = &pane.read(cx).state;
+        let invocation = crate::ui::plugins::Invocation {
+            folder: state.path().to_string(),
+            selection: state.selected_entries(),
+            workspace: cx.entity().downgrade(),
+        };
+        let key = key.to_string();
+        // Handlers open dialogs on this view: run them once this update
+        // has released it.
+        window.defer(cx, move |window, cx| {
+            crate::ui::plugins::run(&key, &invocation, window, cx);
+        });
+    }
+
+    /// AI Rename's or AI Organize's suggestion dialog for one file. The
+    /// destination candidates are the active pane's folders, then the
+    /// bookmarks (`gatherCandidates`).
+    pub fn open_ai_suggest(
+        &mut self,
+        purpose: crate::ui::ai::suggest::Purpose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.active_pane();
+        let file = match &purpose {
+            crate::ui::ai::suggest::Purpose::Rename(p)
+            | crate::ui::ai::suggest::Purpose::Organize(p) => p.clone(),
+        };
+        let parent = paths::parent(&file).unwrap_or_default();
+        let folders: Vec<String> = pane
+            .read(cx)
+            .state
+            .own_entries()
+            .into_iter()
+            .filter(|e| e.is_dir)
+            .map(|e| e.path)
+            .collect();
+        let state = AppState::get(cx);
+        let candidates = crate::domain::ai_suggest::candidates(
+            &parent,
+            folders,
+            state.store.bookmarks.iter().cloned(),
+        );
+        let ctx = crate::ui::ai::suggest::Context {
+            pane: pane.downgrade(),
+            caller: self.ai.caller(),
+            owner: self.ai.owner.check(),
+            candidates,
+            count: state
+                .store
+                .ai_rename_count
+                .unwrap_or(crate::domain::ai_suggest::DEFAULT_RENAME_COUNT),
+        };
+        let view = cx.new(|cx| crate::ui::ai::suggest::SuggestView::new(purpose, ctx, window, cx));
+        self.set_overlay(Overlay::AiSuggest(view), window, cx);
     }
 
     /// Open with… for one file (`OpenWithDialog.svelte`, #822).
@@ -1358,6 +1435,10 @@ impl WorkspaceView {
                     };
                     this.focus_active_as(how, window, cx);
                     window.dispatch_action(Box::new(Run(*id)), cx);
+                }
+                PickerEvent::RunPlugin(key) => {
+                    this.focus_active(window, cx);
+                    this.run_plugin(key, window, cx);
                 }
                 PickerEvent::RunGitTarget(action) => {
                     this.focus_active(window, cx);
@@ -2102,6 +2183,9 @@ impl Render for WorkspaceView {
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
             )
+            .on_action(cx.listener(|this, a: &crate::ui::menus::RunPlugin, w, cx| {
+                this.run_plugin(&a.0, w, cx)
+            }))
             .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
                 this.open_with(a.0.clone(), w, cx)
             }))

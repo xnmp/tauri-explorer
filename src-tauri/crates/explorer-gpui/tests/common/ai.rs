@@ -229,3 +229,174 @@ impl TextService for Scripted {
         )
     }
 }
+
+/// A window over a temp folder with `files` (and `dirs`), the scripted
+/// text service installed and `configure` applied to the state.
+pub struct Fixture {
+    pub _dir: tempfile::TempDir,
+    pub root: std::path::PathBuf,
+    pub handle: gpui_kit::AnyWindowHandle,
+    pub ws: gpui_kit::Entity<explorer_gpui::ui::workspace::WorkspaceView>,
+    pub ai: Scripted,
+}
+
+pub fn fixture(
+    cx: &mut gpui_kit::TestAppContext,
+    ai: Scripted,
+    files: &[&str],
+    dirs: &[&str],
+    configure: impl FnOnce(&mut explorer_gpui::ui::app_state::AppState),
+) -> Fixture {
+    use gpui_kit::{px, size, AppContext as _, Bounds, Point, WindowBounds, WindowOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    for f in files {
+        std::fs::write(root.join(f), format!("contents of {f}")).unwrap();
+    }
+    for d in dirs {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    cx.executor().allow_parking();
+    let service = ai.clone();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = explorer_gpui::ui::app_state::AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = std::rc::Rc::new(explorer_gpui::model::watch::ManualWatcher::default());
+        state.ai = Arc::new(service);
+        configure(&mut state);
+        explorer_gpui::ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| explorer_gpui::ui::workspace::WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        ai,
+    };
+    super::settle(cx, fx.handle, 3);
+    fx
+}
+
+impl Fixture {
+    pub fn path(&self, name: &str) -> String {
+        explorer_gpui::domain::wire::to_wire(&self.root.join(name))
+    }
+
+    pub fn settle(&self, cx: &mut gpui_kit::TestAppContext) {
+        super::settle(cx, self.handle, 3);
+    }
+
+    pub fn keys(&self, cx: &mut gpui_kit::TestAppContext, keystrokes: &str) {
+        cx.simulate_keystrokes(self.handle, keystrokes);
+        self.settle(cx);
+    }
+
+    pub fn with_window<R>(
+        &self,
+        cx: &mut gpui_kit::TestAppContext,
+        f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+    ) -> R {
+        use gpui_kit::AppContext as _;
+        cx.update_window(self.handle, |_, w, cx| f(w, cx)).unwrap()
+    }
+
+    pub fn toasts(
+        &self,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Vec<(explorer_gpui::domain::toast::ToastKind, String)> {
+        self.ws.read_with(cx, |ws, _| ws.toasts())
+    }
+
+    /// The texts drawn under element `scope`.
+    pub fn texts_in(&self, cx: &mut gpui_kit::TestAppContext, scope: &str) -> Vec<String> {
+        let want = gpui_kit::ElementId::from(gpui_kit::SharedString::from(scope.to_string()));
+        self.with_window(cx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&want))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+    }
+
+    /// The index of the menu row labelled `label` under `scope` (the file
+    /// menu's `popup-menu` or the `ai-submenu`).
+    pub fn menu_row(&self, cx: &mut gpui_kit::TestAppContext, scope: &str, label: &str) -> usize {
+        let want = gpui_kit::ElementId::from(gpui_kit::SharedString::from(scope.to_string()));
+        self.with_window(cx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&want) && t.text() == label)
+                .find_map(|t| {
+                    t.path().iter().rev().find_map(|id| match id {
+                        gpui_kit::ElementId::NamedInteger(name, ix)
+                            if name.as_ref() == "menu-row" || name.as_ref() == "submenu-row" =>
+                        {
+                            Some(*ix as usize)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_else(|| panic!("no {label:?} row under {scope}"))
+        })
+    }
+
+    /// Right-clicks entry `name`.
+    pub fn right_click(&self, cx: &mut gpui_kit::TestAppContext, name: &str) {
+        use gpui_kit::test::TestWindowExt as _;
+        let id = format!("entry-{}", self.path(name));
+        self.with_window(cx, |w, cx| w.right_click(id, cx));
+        self.settle(cx);
+    }
+
+    /// Clicks the file menu's row `label`.
+    pub fn menu_click(&self, cx: &mut gpui_kit::TestAppContext, label: &str) {
+        use gpui_kit::test::TestWindowExt as _;
+        let ix = self.menu_row(cx, "popup-menu", label);
+        self.with_window(cx, |w, cx| w.within("popup-menu").click(ix, cx));
+        self.settle(cx);
+    }
+
+    /// Clicks the open AI submenu's row `label`.
+    pub fn submenu_click(&self, cx: &mut gpui_kit::TestAppContext, label: &str) {
+        use gpui_kit::test::TestWindowExt as _;
+        let ix = self.menu_row(cx, "ai-submenu", label);
+        self.with_window(cx, |w, cx| {
+            w.within("ai-submenu").click(("submenu-item", ix), cx)
+        });
+        self.settle(cx);
+    }
+
+    /// The palette's rows after typing `query` into it.
+    pub fn palette(&self, cx: &mut gpui_kit::TestAppContext, query: &str) -> Vec<String> {
+        if self.ws.read_with(cx, |ws, _| ws.picker().is_none()) {
+            self.keys(cx, "ctrl-shift-p");
+        }
+        cx.simulate_input(self.handle, query);
+        self.settle(cx);
+        self.palette_rows(cx)
+    }
+
+    pub fn palette_rows(&self, cx: &mut gpui_kit::TestAppContext) -> Vec<String> {
+        self.ws.read_with(cx, |ws, cx| {
+            ws.picker()
+                .map(|p| p.read(cx).item_labels())
+                .unwrap_or_default()
+        })
+    }
+}

@@ -63,6 +63,40 @@ pub struct Store {
     /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
     #[serde(deserialize_with = "lenient_overrides")]
     pub keybindings: Overrides,
+    /// Built-in plugins the user switched on or off (`ui::plugins`), by
+    /// id; a plugin absent here takes its default.
+    #[serde(deserialize_with = "lenient_flags")]
+    pub plugins: std::collections::BTreeMap<String, bool>,
+    /// AI Rename's settings: suggestions per request (1-5) and the rename
+    /// box's suggestion (`plugin.ai-rename`'s `count`, `inlineAutocomplete`).
+    #[serde(deserialize_with = "lenient_option")]
+    pub ai_rename_count: Option<u8>,
+    #[serde(deserialize_with = "lenient_option")]
+    pub ai_rename_inline: Option<bool>,
+}
+
+/// A value of the wrong type reads as unset instead of failing the store.
+fn lenient_option<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// Keeps the boolean entries of a flag map; anything else is dropped, so a
+/// hand edit cannot reset the whole store.
+fn lenient_flags<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Keeps every well-typed entry of a keybinding map: a hand-edited entry

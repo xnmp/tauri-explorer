@@ -618,81 +618,74 @@ impl DirArena {
             return;
         }
         let collator = NameCollator::system();
-        let names = NameSortKeys::new(collator, self.len());
+        // Collation keys are addressed by position in `indices`, so a filtered
+        // view's table is sized by its rows, not the whole directory.
+        let names = NameSortKeys::new(collator, indices.len());
+        let name_order = |a: &Row, b: &Row| {
+            let (ia, ib) = (a.idx as usize, b.idx as usize);
+            names.compare_native(
+                a.pos as usize,
+                self.name_bytes(ia),
+                b.pos as usize,
+                self.name_bytes(ib),
+            )
+        };
+        let directed = |ord: Ordering| match spec.direction {
+            SortDirection::Asc => ord,
+            SortDirection::Desc => ord.reverse(),
+        };
         match spec.field {
             SortField::Name => self.sort_indices_by_name(collator, &names, indices, spec.direction),
-            SortField::Size => {
-                let cmp = |&a: &u32, &b: &u32| {
-                    let ia = a as usize;
-                    let ib = b as usize;
-                    let dir_ord = self.is_not_dir(ia).cmp(&self.is_not_dir(ib));
-                    if dir_ord != Ordering::Equal {
-                        return dir_ord;
-                    }
-                    let primary = self.sizes[ia].cmp(&self.sizes[ib]);
-                    let primary = match spec.direction {
-                        SortDirection::Asc => primary,
-                        SortDirection::Desc => primary.reverse(),
-                    };
-                    primary.then_with(|| {
-                        names.compare_native(ia, self.name_bytes(ia), ib, self.name_bytes(ib))
-                    })
-                };
-                if indices.len() >= PARALLEL_SORT_THRESHOLD {
-                    indices.par_sort_by(cmp);
-                } else {
-                    indices.sort_by(cmp);
-                }
-            }
-            SortField::Modified => {
-                let cmp = |&a: &u32, &b: &u32| {
-                    let ia = a as usize;
-                    let ib = b as usize;
-                    let dir_ord = self.is_not_dir(ia).cmp(&self.is_not_dir(ib));
-                    if dir_ord != Ordering::Equal {
-                        return dir_ord;
-                    }
-                    let primary = self.mtimes[ia].cmp(&self.mtimes[ib]);
-                    let primary = match spec.direction {
-                        SortDirection::Asc => primary,
-                        SortDirection::Desc => primary.reverse(),
-                    };
-                    primary.then_with(|| {
-                        names.compare_native(ia, self.name_bytes(ia), ib, self.name_bytes(ib))
-                    })
-                };
-                if indices.len() >= PARALLEL_SORT_THRESHOLD {
-                    indices.par_sort_by(cmp);
-                } else {
-                    indices.sort_by(cmp);
-                }
-            }
-            SortField::Type => {
-                let cmp = |&a: &u32, &b: &u32| {
-                    let ia = a as usize;
-                    let ib = b as usize;
-                    let dir_ord = self.is_not_dir(ia).cmp(&self.is_not_dir(ib));
-                    if dir_ord != Ordering::Equal {
-                        return dir_ord;
-                    }
-                    let ea = extension_bytes(self.name_bytes(ia));
-                    let eb = extension_bytes(self.name_bytes(ib));
+            SortField::Size => self.sort_rows(indices, |a, b| {
+                self.dirs_first(a, b).then_with(|| {
+                    directed(self.sizes[a.idx as usize].cmp(&self.sizes[b.idx as usize]))
+                        .then_with(|| name_order(a, b))
+                })
+            }),
+            SortField::Modified => self.sort_rows(indices, |a, b| {
+                self.dirs_first(a, b).then_with(|| {
+                    directed(self.mtimes[a.idx as usize].cmp(&self.mtimes[b.idx as usize]))
+                        .then_with(|| name_order(a, b))
+                })
+            }),
+            SortField::Type => self.sort_rows(indices, |a, b| {
+                self.dirs_first(a, b).then_with(|| {
+                    let ea = extension_bytes(self.name_bytes(a.idx as usize));
+                    let eb = extension_bytes(self.name_bytes(b.idx as usize));
                     // `sortEntries` compares lowercased extensions with `<`
                     // (UTF-16 code units), then names with the collator.
-                    let ord = cmp_extension(ea, eb).then_with(|| {
-                        names.compare_native(ia, self.name_bytes(ia), ib, self.name_bytes(ib))
-                    });
-                    match spec.direction {
-                        SortDirection::Asc => ord,
-                        SortDirection::Desc => ord.reverse(),
-                    }
-                };
-                if indices.len() >= PARALLEL_SORT_THRESHOLD {
-                    indices.par_sort_by(cmp);
-                } else {
-                    indices.sort_by(cmp);
-                }
-            }
+                    directed(cmp_extension(ea, eb).then_with(|| name_order(a, b)))
+                })
+            }),
+        }
+    }
+
+    #[inline]
+    fn dirs_first(&self, a: &Row, b: &Row) -> Ordering {
+        self.is_not_dir(a.idx as usize)
+            .cmp(&self.is_not_dir(b.idx as usize))
+    }
+
+    /// Stable sort of `indices` by `cmp` over (index, original position) rows.
+    fn sort_rows<F>(&self, indices: &mut [u32], cmp: F)
+    where
+        F: Fn(&Row, &Row) -> Ordering + Sync,
+    {
+        let mut rows: Vec<Row> = indices
+            .iter()
+            .enumerate()
+            .map(|(pos, &idx)| Row {
+                idx,
+                pos: pos as u32,
+            })
+            .collect();
+        if rows.len() >= PARALLEL_SORT_THRESHOLD {
+            rows.par_sort_by(&cmp);
+        } else {
+            rows.sort_by(&cmp);
+        }
+        for (dst, row) in indices.iter_mut().zip(rows) {
+            *dst = row.idx;
         }
     }
 
@@ -708,33 +701,31 @@ impl DirArena {
             return;
         }
         let collator = NameCollator::system();
-        let names = NameSortKeys::new(collator, self.len());
-        let mut needs_keys = false;
-        let mut slots: Vec<(NameSlot, usize)> = indices
+        let names = NameSortKeys::new(collator, n);
+        let mut slots: Vec<NameSlot> = indices
             .iter()
             .enumerate()
-            .map(|(pos, &idx)| {
-                needs_keys = needs_keys || !collator.is_ranked(self.name_bytes(idx as usize));
-                (self.name_slot(collator, idx), pos)
-            })
+            .map(|(pos, &idx)| self.name_slot(collator, idx, pos))
             .collect();
-        // Selection runs on one thread; when any name needs a collation key,
-        // build them all in parallel first rather than one per comparison.
-        if needs_keys && n >= PARALLEL_KEY_THRESHOLD {
-            indices.par_iter().for_each(|&i| {
-                names.prepare_native(i as usize, self.name_bytes(i as usize));
+        // Selection runs on one thread; when the packed prefixes cannot order
+        // some names, build every key in parallel first rather than one per
+        // comparison. (A name unranked only past its 8th byte still gets its
+        // key on demand.)
+        if n >= PARALLEL_KEY_THRESHOLD && slots.iter().any(|s| s.prefix & PREFIX_SLOW_BIT != 0) {
+            slots.par_iter().for_each(|s| {
+                names.prepare_native(s.pos as usize, self.name_bytes(s.idx as usize));
             });
         }
         // The name order is total over distinct names; the position tie-break
         // keeps `top_k_indices` equal to stable `sort_indices[..k]` even for a
         // repeated index.
-        let cmp = |a: &(NameSlot, usize), b: &(NameSlot, usize)| {
-            self.cmp_name_slot(&names, a.0, b.0, spec.direction)
-                .then_with(|| a.1.cmp(&b.1))
+        let cmp = |a: &NameSlot, b: &NameSlot| {
+            self.cmp_name_slot(&names, *a, *b, spec.direction)
+                .then_with(|| a.pos.cmp(&b.pos))
         };
         slots.select_nth_unstable_by(k, cmp);
         slots[..k].sort_unstable_by(cmp);
-        for (dst, (slot, _)) in indices.iter_mut().zip(slots) {
+        for (dst, slot) in indices.iter_mut().zip(slots) {
             *dst = slot.idx;
         }
     }
@@ -749,7 +740,8 @@ impl DirArena {
         // Pack 8-byte inline prefix key so >98% of comparisons avoid chasing `self.names`.
         let mut slots: Vec<NameSlot> = indices
             .iter()
-            .map(|&idx| self.name_slot(collator, idx))
+            .enumerate()
+            .map(|(pos, &idx)| self.name_slot(collator, idx, pos))
             .collect();
         let cmp = |a: &NameSlot, b: &NameSlot| self.cmp_name_slot(names, *a, *b, direction);
         if slots.len() >= PARALLEL_SORT_THRESHOLD {
@@ -768,7 +760,7 @@ impl DirArena {
     }
 
     #[inline]
-    fn name_slot(&self, names: &NameCollator, idx: u32) -> NameSlot {
+    fn name_slot(&self, names: &NameCollator, idx: u32, pos: usize) -> NameSlot {
         let i = idx as usize;
         let (ranks, decisive) = names.prefix_key(self.name_bytes(i));
         let mut prefix = ranks;
@@ -778,7 +770,11 @@ impl DirArena {
         if !decisive {
             prefix |= PREFIX_SLOW_BIT;
         }
-        NameSlot { prefix, idx }
+        NameSlot {
+            prefix,
+            idx,
+            pos: pos as u32,
+        }
     }
 
     #[inline]
@@ -807,8 +803,12 @@ impl DirArena {
                 };
             }
         }
-        let (ia, ib) = (a.idx as usize, b.idx as usize);
-        let ord = names.compare_native(ia, self.name_bytes(ia), ib, self.name_bytes(ib));
+        let ord = names.compare_native(
+            a.pos as usize,
+            self.name_bytes(a.idx as usize),
+            b.pos as usize,
+            self.name_bytes(b.idx as usize),
+        );
         match direction {
             SortDirection::Asc => ord,
             SortDirection::Desc => ord.reverse(),
@@ -820,6 +820,16 @@ impl DirArena {
 struct NameSlot {
     prefix: u64,
     idx: u32,
+    /// Position in the `indices` being sorted: the slot of this name's
+    /// collation key in the sort's `NameSortKeys`.
+    pos: u32,
+}
+
+/// An arena index and its position in the `indices` being sorted.
+#[derive(Clone, Copy)]
+struct Row {
+    idx: u32,
+    pos: u32,
 }
 
 /// Bit 63: `is_not_dir` (0 = dir, 1 = file)

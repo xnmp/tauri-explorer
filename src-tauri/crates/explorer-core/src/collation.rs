@@ -11,10 +11,9 @@
 //! * the collator uses ICU's defaults, which are `Intl.Collator`'s: tertiary
 //!   strength, no numeric ordering ("file10" < "file2"), non-ignorable
 //!   punctuation unless the locale's data says otherwise;
-//! * the locale is the user's preferred UI language (`sys-locale`: `LANGUAGE`,
-//!   `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the preferred UI languages on
-//!   Windows and macOS), which is what WebKitGTK, WebView2 and WKWebView
-//!   resolve `Intl.Collator()` against;
+//! * the locale is the one the platform WebView resolves `Intl.Collator()`
+//!   against: `LC_ALL`/`LC_CTYPE`/`LANG` on Linux (WebKitGTK), the preferred
+//!   UI languages on Windows (WebView2) and macOS (WKWebView);
 //! * names the collator calls equal ("README" and "readme", "é" and
 //!   "e\u{301}") fall back to code point order of their wire names, so the
 //!   order is total and the same in every shell.
@@ -306,12 +305,51 @@ fn derive_ascii_ranks(collator: &CollatorBorrowed<'_>) -> [u8; 256] {
     ranks
 }
 
-/// The user's preferred locale, or root when it names none.
+/// The locale the platform WebView resolves `Intl.Collator()` against, or
+/// root when it names none.
 #[cfg(not(test))]
 fn system_locale() -> Locale {
-    sys_locale::get_locale()
+    webview_locale_tag()
         .and_then(|tag| parse_locale_tag(&tag))
         .unwrap_or(Locale::UNKNOWN)
+}
+
+/// WebKitGTK's `platformLanguage` (WTF `LanguageUnix.cpp`) reads
+/// `setlocale(LC_CTYPE, nullptr)` after GTK's `setlocale(LC_ALL, "")`, which
+/// resolves `LC_ALL`, then `LC_CTYPE`, then `LANG`; `LANGUAGE` and
+/// `LC_MESSAGES` (which `sys-locale` prefers) do not affect it. `C`/`POSIX`
+/// becomes `en-US` there, whose collation is root, as it is here.
+#[cfg(all(
+    not(test),
+    unix,
+    not(any(target_vendor = "apple", target_os = "android"))
+))]
+fn webview_locale_tag() -> Option<String> {
+    ctype_locale(|name| std::env::var(name).ok())
+}
+
+/// POSIX `LC_CTYPE` resolution: the first non-empty of `LC_ALL`, `LC_CTYPE`,
+/// `LANG`.
+#[cfg_attr(
+    any(test, not(unix), target_vendor = "apple", target_os = "android"),
+    allow(dead_code)
+)]
+fn ctype_locale(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(var)
+        .find(|value| !value.is_empty())
+}
+
+/// WebView2 and WKWebView follow the user's preferred UI languages, which
+/// `sys-locale` reads (`GetUserPreferredUILanguages`,
+/// `CFLocaleCopyPreferredLanguages`).
+#[cfg(all(
+    not(test),
+    not(all(unix, not(any(target_vendor = "apple", target_os = "android"))))
+))]
+fn webview_locale_tag() -> Option<String> {
+    sys_locale::get_locale()
 }
 
 /// Unit tests sort under the root order whatever the host's locale, so their

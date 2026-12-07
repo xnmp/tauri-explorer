@@ -15,12 +15,16 @@ WebView only paid for it with a full re-sort whenever a listing held non-ASCII
 names or punctuation, because core's order failed its already-sorted check.
 
 **Fix.** `explorer-core/src/collation.rs` reproduces `sortEntries` with ICU4X
-`icu_collator` (compiled data): lowercased wire names, ICU's default options
-(which are `Intl.Collator`'s: tertiary, not numeric, so "file10" < "file2"),
-the user's locale from `sys-locale` (the same preferred-UI-language sources
-WebKitGTK, WebView2 and WKWebView resolve `Intl.Collator()` against; root for
-`C`/`POSIX`), and code point order of the wire names for collator ties, so the
-order is total and both shells agree on ties. `cmp_name_ci`, every arena sort
+`icu_collator` 2.4 (compiled data): lowercased wire names, ICU's default
+options (which are `Intl.Collator`'s: tertiary, not numeric, so "file10" <
+"file2"), the locale the platform WebView resolves `Intl.Collator()` against,
+and code point order of the wire names for collator ties, so the order is total
+and both shells agree on ties. On Linux that locale is POSIX `LC_CTYPE`
+(`LC_ALL`, `LC_CTYPE`, `LANG`): WebKitGTK's `platformLanguage` reads
+`setlocale(LC_CTYPE)`, so `LANGUAGE` and `LC_MESSAGES`, which `sys-locale`
+prefers, would pick a different collation than the WebView's. Windows and
+macOS use `sys-locale` (the preferred UI languages, as WebView2 and WKWebView
+do). `C`/`POSIX` give root (WebKit's `en-US`). `cmp_name_ci`, every arena sort
 tie-break, `dir_listing::sort_entries` and the archive listing use it.
 
 **Keeping the hot path.** A collator call per comparison would have cost the
@@ -36,6 +40,13 @@ cannot decide compare ICU sort keys, which `NameSortKeys` builds at most once
 per name and only on first need, so an ASCII directory allocates none; calling
 the collator per comparison (lowercasing both names each time) made a 100k
 mixed-name sort 7x slower in the first cut.
+
+**Review findings.** `icu_collator` 2.1 panicked building a sort key under
+fr-CA (backwards secondary level) for a name of only ignorable characters
+(U+200B, a soft hyphen, a control character): any such file in a directory
+crashed the sort. 2.4 fixes it; fr-CA and those names are in the fixture.
+ICU4X has no collation data for kl, se, smn, haw, lkt or yi and sorts them by
+root where browsers tailor them.
 
 **Rule.** When two shells must show the same order, one function owns it, and
 the shell that re-sorts (here the WebView) is the oracle: generate the expected
@@ -53,33 +64,48 @@ ICU4X, the arena sort, top-k and the Size tie-break. The pairwise test there
 checks the rank fast path and packed prefixes against the bare collator in six
 locales, tailored ones included.
 
-Limits: the WebView's locale and `sys-locale`'s can disagree when a user sets
-the browser language apart from the system's; the WebView then re-sorts with
-its own collator, as before. The rank probe assumes no locale contracts three
+Limits: if the WebView's locale differs from core's (an app that overrides
+WebKit's preferred languages, or a locale ICU4X lacks), the WebView re-sorts
+with its own collator, as before; only the GPUI shell shows core's order. The rank probe assumes no locale contracts three
 ASCII characters without contracting their first two (true of CLDR).
 `explorer-core` unit tests sort under root (`system_locale` is root under
 `cfg(test)`), so they do not depend on the host locale.
 
 Performance (criterion medians, `cargo bench --bench arena_sort --bench
-sort_entries`, 24-thread Linux; `mixed` makes one name in five non-ASCII):
+sort_entries`, 24-thread Linux under load; `mixed` makes one name in five
+non-ASCII; the locale is chosen with `LANG`):
 
-| bench | before (dev) | after |
-| --- | ---: | ---: |
-| `arena_sort/name/ascii_10000` | 1.0457 ms | 952.61 µs |
-| `arena_sort/top_k_100/ascii_10000` | 313.22 µs | 317.40 µs |
-| `arena_sort/type/ascii_10000` | 1.2436 ms | 1.2017 ms |
-| `arena_sort/name/ascii_100000` | 5.7194 ms | 4.6175 ms |
-| `arena_sort/top_k_100/ascii_100000` | 3.0668 ms | 3.1952 ms |
-| `arena_sort/type/ascii_100000` | 4.7262 ms | 4.8013 ms |
-| `arena_sort/name/mixed_10000` | 2.9479 ms | 2.7625 ms |
-| `arena_sort/top_k_100/mixed_10000` | 506.51 µs | 1.2122 ms |
-| `arena_sort/type/mixed_10000` | 2.5863 ms | 3.0212 ms |
-| `arena_sort/name/mixed_100000` | 11.481 ms | 12.481 ms |
-| `arena_sort/top_k_100/mixed_100000` | 5.2933 ms | 8.7807 ms |
-| `arena_sort/type/mixed_100000` | 11.912 ms | 12.996 ms |
-| `sort_entries/10k_entries` | 2.3568 ms | 1.7225 ms |
+| bench | before (dev) | after, `en` | after, `da` (no ASCII fast path) |
+| --- | ---: | ---: | ---: |
+| `arena_sort/name/ascii_10000` | 1.0457 ms | 1.0564 ms | 3.0589 ms |
+| `arena_sort/top_k_100/ascii_10000` | 313.22 µs | 287.13 µs | 1.6347 ms |
+| `arena_sort/type/ascii_10000` | 1.2436 ms | 1.2593 ms | 3.4975 ms |
+| `arena_sort/name/ascii_100000` | 5.7194 ms | 4.8447 ms | 15.966 ms |
+| `arena_sort/top_k_100/ascii_100000` | 3.0668 ms | 2.8869 ms | 11.873 ms |
+| `arena_sort/type/ascii_100000` | 4.7262 ms | 4.9892 ms | 15.817 ms |
+| `arena_sort/name/mixed_10000` | 2.9479 ms | 2.6348 ms | 3.1514 ms |
+| `arena_sort/top_k_100/mixed_10000` | 506.51 µs | 1.3966 ms | 1.6626 ms |
+| `arena_sort/type/mixed_10000` | 2.5863 ms | 2.8050 ms | 3.5798 ms |
+| `arena_sort/name/mixed_100000` | 11.481 ms | 13.428 ms | 16.683 ms |
+| `arena_sort/top_k_100/mixed_100000` | 5.2933 ms | 10.407 ms | 12.625 ms |
+| `arena_sort/type/mixed_100000` | 11.912 ms | 12.877 ms | 17.998 ms |
+| `sort_entries/10k_entries` | 2.3568 ms | 1.7370 ms | 3.4169 ms |
 
-Full sorts and ASCII top-k hold; top-k over many non-ASCII names pays for
-collation keys (built in parallel before the one-thread selection), which the
-old lowercased-code-point compare never needed. `sort_entries` got faster: it no
-longer lowercases every name up front.
+Under `en`, full sorts and ASCII top-k hold and `sort_entries` got faster (it
+no longer lowercases every name up front). Top-k over many non-ASCII names pays
+for collation keys (built in parallel before the one-thread selection), which
+the old lowercased-code-point compare never needed. Locales whose ASCII order is
+not per-character (da, nb, nn, cs, sk, hu, lt, hr, th, ...) have no rank table,
+so ASCII directories sort about 3x slower there; directories of only CJK or
+accented names sort 2-3x faster than before in every locale (the old path
+lowercased both names on every comparison). Keys are built per sort call and
+sized by the rows being sorted; caching them across `PaneModel` rebuilds and a
+partial rank table for tailored locales are #2074.
+
+Binary size (Linux release, `cargo build --release --features
+tauri/custom-protocol`, same frontend): 65,114,256 → 66,555,016 bytes
+(+1,440,760, +2.2%, with the ICU crates at 2.4). In a minimal binary that already links the NFD data (the
+app does, through `idna`), ICU4X collation adds about 0.25 MB for the root
+order alone and about 1.29 MB with every locale's tailorings; the system
+locale needs the latter, root-only would leave sv/da/es/cs/tr/pl/ja/zh/ko/th
+users with a GPUI order unlike their WebView's.

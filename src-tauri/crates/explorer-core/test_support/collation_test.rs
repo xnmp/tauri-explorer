@@ -152,7 +152,7 @@ fn fast_path_agrees_with_the_collator_on_ascii_names() {
     }
     let fixture = fixture();
     names.extend(fixture.corpus.iter().cloned());
-    for tag in ["en", "da", "cs", "sv", "th", "es-u-co-trad"] {
+    for tag in ["en", "da", "cs", "sv", "th", "es-u-co-trad", "fr-CA"] {
         let collator = NameCollator::new(&locale(tag));
         for a in &names {
             for b in &names {
@@ -242,4 +242,46 @@ fn locale_tags_parse_from_posix_and_bcp47() {
     assert_eq!(parse_locale_tag("C.UTF-8"), None);
     assert_eq!(parse_locale_tag(""), None);
     assert_eq!(parse_locale_tag("not a locale!"), None);
+}
+
+#[test]
+fn linux_locale_follows_lc_ctype_resolution_like_webkitgtk() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    };
+    // LANGUAGE and LC_MESSAGES never count: WebKitGTK reads LC_CTYPE.
+    let only_messages = env(&[
+        ("LANGUAGE", "da"),
+        ("LC_MESSAGES", "da_DK.UTF-8"),
+        ("LANG", "en_US.UTF-8"),
+    ]);
+    assert_eq!(ctype_locale(only_messages).as_deref(), Some("en_US.UTF-8"));
+    let ctype = env(&[("LC_CTYPE", "sv_SE.UTF-8"), ("LANG", "en_US.UTF-8")]);
+    assert_eq!(ctype_locale(ctype).as_deref(), Some("sv_SE.UTF-8"));
+    let all = env(&[("LC_ALL", "cs_CZ.UTF-8"), ("LC_CTYPE", "sv_SE.UTF-8")]);
+    assert_eq!(ctype_locale(all).as_deref(), Some("cs_CZ.UTF-8"));
+    let empty_all = env(&[("LC_ALL", ""), ("LANG", "fr_CA.UTF-8")]);
+    assert_eq!(ctype_locale(empty_all).as_deref(), Some("fr_CA.UTF-8"));
+    assert_eq!(ctype_locale(env(&[])), None);
+}
+
+#[test]
+fn ignorable_only_names_sort_in_every_locale() {
+    // icu_collator 2.1 panicked building a sort key for these under fr-CA's
+    // backwards secondary level (#2073 review); keys must come back empty-safe.
+    let names = ["\u{200B}", "\u{AD}", "\u{1}", "\u{7F}", "", "été", "b"];
+    for tag in ["fr-CA", "en", "da", "th"] {
+        let collator = NameCollator::new(&locale(tag));
+        let keys = NameSortKeys::new(&collator, names.len());
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        order.sort_by(|&a, &b| keys.compare_wire(a, names[a], b, names[b]));
+        let mut expected: Vec<usize> = (0..names.len()).collect();
+        expected.sort_by(|&a, &b| slow_compare(&collator, names[a], names[b]));
+        assert_eq!(order, expected, "{tag}");
+    }
 }

@@ -44,7 +44,7 @@ const base = [
   // Emoji and symbols
   "🦀", "🦀crab", "crab🦀", "🎉party", "😀", "😀😀", "❤", "☃snow", "€uro", "£", "©copy", "±", "→arrow",
   // Ignorables and controls
-  "a\u00ADb", "a\u200Bb", "a\u200Db", "\u200B", "tab\there", "bell\u0007", "nul\u0001x", "zero\u200Bwidth",
+  "a\u00ADb", "a\u200Bb", "a\u200Db", "\u200B", "\u00AD", "\u0001", "\u007F", "tab\there", "bell\u0007", "nul\u0001x", "zero\u200Bwidth",
   // Empty and whitespace-only
   "", " ", "  ", " leading", "trailing ",
   // Private use / wire escapes of invalid UTF-8 bytes (0x80..=0xFF -> U+EF80..=U+EFFF)
@@ -64,8 +64,8 @@ const long = [
 ];
 const corpus = [...base, ...long];
 
-/** `en` is CLDR root (also de, fr); the rest tailor root in ways the corpus exercises. */
-const LOCALES = ["en", "sv", "da", "de", "es", "cs", "tr", "pl", "fr", "ja", "zh", "zh-TW", "ko", "th"];
+/** `en` is CLDR root (also de, fr); the rest tailor root in ways the corpus exercises (fr-CA: backwards accents). */
+const LOCALES = ["en", "sv", "da", "de", "es", "cs", "tr", "pl", "fr", "fr-CA", "ja", "zh", "zh-TW", "ko", "th"];
 
 /**
  * Code point order (not UTF-16 code units): the Rust side compares `str`s.

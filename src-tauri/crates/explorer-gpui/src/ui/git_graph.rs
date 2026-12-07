@@ -33,11 +33,11 @@ use gpui_kit::*;
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
     auto_graph_width, detached_head_indicator, format_graph_date_locale, group_ref_chips,
-    minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state, stretched_edge,
-    BranchStatus, GraphColumnWidths, GraphCommit, LineDirection, LineageTrace, OpenPrBase,
-    PaletteAction, RefChips, RowGeometry, RowTraceState, Segment, StretchedEdge, Vertex,
-    AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH,
-    UNCOMMITTED_OID,
+    minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state, segment_style,
+    stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit, LineDirection,
+    LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry, RowTraceState,
+    Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE,
+    GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
@@ -2507,18 +2507,27 @@ fn render_status_badge(
         .into_any_element()
 }
 
-fn stroke_color(
+/// A segment's stroke ([`segment_style`]) as a colour and whether it dashes.
+fn segment_stroke(
     top_row: usize,
     seg: &Segment,
     lit_edges: Option<&std::collections::HashSet<(usize, usize, usize, usize)>>,
-) -> Hsla {
-    let mut c: Hsla = rgb(palette_color(seg.color)).into();
-    if let Some(lit) = lit_edges {
-        if !lit.contains(&(top_row, seg.from_lane, seg.to_lane, seg.color)) {
-            c.a = 0.16;
-        }
+) -> (Hsla, bool) {
+    let lit = lit_edges.map(|lit| lit.contains(&(top_row, seg.from_lane, seg.to_lane, seg.color)));
+    let style = segment_style(seg, lit);
+    let mut c: Hsla = rgb(style.rgb).into();
+    c.a = style.alpha;
+    (c, style.dashed)
+}
+
+/// A lane stroke 2px wide, dashed `4 3` for the uncommitted connector.
+fn lane_path(tk: &Tokens, dashed: bool) -> PathBuilder {
+    let path = PathBuilder::stroke(tk.px(2.));
+    if dashed {
+        path.dash_array(&UNCOMMITTED_DASH.map(|d| tk.px(d)))
+    } else {
+        path
     }
-    c
 }
 
 /// Paints one row's line halves and its commit dot, clipped to the row so
@@ -2549,9 +2558,10 @@ fn lanes_canvas(
                 let x =
                     |lane: usize| bounds.origin.x + tk.px(4.) + lane_w * lane as f32 + lane_w / 2.;
                 let mid = bounds.origin.y + h / 2.;
-                let stroke = tk.px(2.);
-                let mut draw = |from: Point<Pixels>, to: Point<Pixels>, color: Hsla| {
-                    let mut path = PathBuilder::stroke(stroke);
+                let mut draw = |from: Point<Pixels>,
+                                to: Point<Pixels>,
+                                (color, dashed): (Hsla, bool)| {
+                    let mut path = lane_path(&tk, dashed);
                     path.move_to(from);
                     if from.x == to.x {
                         path.line_to(to);
@@ -2565,7 +2575,7 @@ fn lanes_canvas(
                 };
                 if row_ix > 0 {
                     for s in &geometry.from_above {
-                        let color = stroke_color(row_ix - 1, s, lit_edges);
+                        let color = segment_stroke(row_ix - 1, s, lit_edges);
                         if prev_expanded && s.merge_edge_first && s.from_lane != s.to_lane {
                             // #390: a stretched merge edge already crossed at the
                             // child dot above the expansion, so it enters vertically
@@ -2585,7 +2595,7 @@ fn lanes_canvas(
                     }
                 }
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges);
+                    let color = segment_stroke(row_ix, s, lit_edges);
                     if expanded && !s.merge_edge_first && s.from_lane != s.to_lane {
                         // #221: non-merge stretched edge stays vertical in its
                         // source lane through the expansion, crossing only at
@@ -2606,24 +2616,32 @@ fn lanes_canvas(
                         );
                     }
                 }
-                let r = tk.px(4.);
-                let dot = Bounds::new(point(x(vertex.lane) - r, mid - r), size(r * 2., r * 2.));
                 let mut color: Hsla = rgb(palette_color(vertex.color)).into();
                 if dot_dimmed {
                     color.a = 0.2;
                 }
-                let hollow = synthetic || stash;
-                let fill_color = if hollow {
-                    tk.c(|t| t.background)
-                } else {
-                    color
-                };
-                window.paint_quad(
-                    fill(dot, fill_color)
-                        .corner_radii(if stash { px(1.) } else { r })
-                        .border_widths(px(if hollow { 2. } else { 0. }))
-                        .border_color(color),
-                );
+                for mark in vertex_marks(synthetic, stash) {
+                    // Unrounded: a 4.5 + 1 ring keeps its half pixel.
+                    let r = px(mark.radius * tk.scale);
+                    let ring = px(mark.ring * tk.scale);
+                    let ink = |c: Option<u32>| -> Hsla {
+                        let mut ink: Hsla = c.map_or(color, |c| rgb(c).into());
+                        ink.a = color.a;
+                        ink
+                    };
+                    let fill_color = match mark.fill {
+                        MarkFill::Line => color,
+                        MarkFill::Card => tk.c(|t| t.card),
+                        MarkFill::None => transparent_black(),
+                    };
+                    let dot = Bounds::new(point(x(vertex.lane) - r, mid - r), size(r * 2., r * 2.));
+                    window.paint_quad(
+                        fill(dot, fill_color)
+                            .corner_radii(r)
+                            .border_widths(ring)
+                            .border_color(ink(mark.stroke)),
+                    );
+                }
             });
         },
     )
@@ -2652,11 +2670,10 @@ fn expanded_lanes_canvas(
                 // top = row_h, expansion bottom = row_h + extra) into canvas
                 // coordinates (where expansion top = bounds.origin.y).
                 let y = |local_y: f32| bounds.origin.y + px(local_y - row_h);
-                let stroke = tk.px(2.);
                 let d = px(row_h * 0.8);
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges);
-                    let mut path = PathBuilder::stroke(stroke);
+                    let (color, dashed) = segment_stroke(row_ix, s, lit_edges);
+                    let mut path = lane_path(&tk, dashed);
                     match stretched_edge(*s, row_h, extra) {
                         StretchedEdge::Vertical { lane } => {
                             path.move_to(point(x(lane), y(row_h)));

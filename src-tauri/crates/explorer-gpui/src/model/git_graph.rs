@@ -23,9 +23,10 @@ use crate::domain::diff::{parse_unified_diff, ParsedDiff};
 use crate::domain::git::letter;
 use crate::domain::git_graph::{
     assign_layout, base_update_merge_oids, branch_status_badge, branch_walk_query, palette_targets,
-    row_geometry, step_on_branch_line, trace_branch_lineage, with_uncommitted_row, BranchEntry,
-    BranchStatus, BranchStatusBadge, DateLocale, GraphCommit, GraphLayout, LineDirection,
-    LineageTrace, OpenPrBase, PaletteTarget, RefDecoration, RefKind, RowGeometry, UNCOMMITTED_OID,
+    row_geometry, step_on_branch_line, trace_branch_lineage, uncommitted_connector,
+    with_uncommitted_row, BranchEntry, BranchStatus, BranchStatusBadge, DateLocale, GraphCommit,
+    GraphLayout, LineDirection, LineageTrace, OpenPrBase, PaletteTarget, RefDecoration, RefKind,
+    RowGeometry, UNCOMMITTED_OID,
 };
 use crate::model::git::Tickets;
 
@@ -823,7 +824,8 @@ impl GraphState {
             self.now_ms,
         );
         self.layout = assign_layout(&self.rows, s.refs.head.as_deref());
-        self.geometry = row_geometry(&self.layout, self.rows.len());
+        let connector = uncommitted_connector(&self.layout, &self.rows, s.refs.head.as_deref());
+        self.geometry = row_geometry(&self.layout, self.rows.len(), connector);
         self.base_update_merges =
             base_update_merge_oids(&s.page.commits, &s.page.decorations, &self.open_prs);
     }

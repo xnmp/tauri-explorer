@@ -2934,3 +2934,102 @@ fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppC
         "End keyboard scrolling must dismiss scroll-anchored references menu on frame 1"
     );
 }
+
+// ── Batch GG3: pixel residuals ──────────────────────────────────────────────
+
+/// A quad painted inside element `id`, in window pixels.
+#[derive(Debug, Clone, Copy)]
+struct PaintedMark {
+    bounds: Bounds<f32>,
+    fill: Option<gpui_kit::Hsla>,
+    border: gpui_kit::Hsla,
+    ring: f32,
+}
+
+fn quads_inside(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<PaintedMark> {
+    let area = common::paint::f32_bounds(bounds_of(cx, fx, id));
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    quads
+        .iter()
+        .map(|q| PaintedMark {
+            bounds: Bounds::new(
+                gpui_kit::point(q.bounds.origin.x.0 / scale, q.bounds.origin.y.0 / scale),
+                size(
+                    q.bounds.size.width.0 / scale,
+                    q.bounds.size.height.0 / scale,
+                ),
+            ),
+            fill: q.background.as_solid().filter(|c| !c.is_transparent()),
+            border: q.border_color,
+            ring: q.border_widths.left.0 / scale,
+        })
+        .filter(|m| {
+            m.bounds.origin.x >= area.origin.x - 0.5
+                && m.bounds.origin.y >= area.origin.y - 0.5
+                && m.bounds.right() <= area.right() + 0.5
+                && m.bounds.bottom() <= area.bottom() + 0.5
+        })
+        .collect()
+}
+
+fn hex(rgb: u32) -> gpui_kit::Hsla {
+    gpui_kit::rgb(rgb).into()
+}
+
+/// GG3-7 / GG3-9 (`GitGraphLanes.svelte`): the Uncommitted Changes dot is
+/// an open circle in the card colour with a 2px `#808080` ring (r=4 plus
+/// half the stroke: 10px across), not a lane-coloured ring; a stash is a
+/// 2px lane-coloured ring (r=4.5, unfilled) around an r=2 dot, not a
+/// rounded square.
+#[gpui_kit::test]
+fn uncommitted_and_stash_marks_follow_the_lane_svg(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    fs::write(root.join("a.txt"), "stashed\n").unwrap();
+    git(&root, &["stash", "-q"]);
+    let stash = rev(&root, "stash@{0}");
+    fs::write(root.join("a.txt"), "dirty\n").unwrap();
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(row_oids(cx, &fx)[0], "*");
+    let card = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.card));
+
+    let marks = quads_inside(cx, &fx, "graph-lanes-*");
+    let open_circle = marks
+        .iter()
+        .find(|m| common::paint::same(m.border, hex(0x808080)))
+        .unwrap_or_else(|| panic!("a grey ring on the uncommitted row: {marks:?}"));
+    assert!(
+        open_circle
+            .fill
+            .is_some_and(|f| common::paint::same(f, card)),
+        "filled with --background-card: {open_circle:?}"
+    );
+    assert!((open_circle.ring - 2.).abs() < 0.01, "{open_circle:?}");
+    assert!(
+        (open_circle.bounds.size.width - 10.).abs() < 0.6,
+        "r=4 plus half its 2px stroke: {open_circle:?}"
+    );
+
+    let marks = quads_inside(cx, &fx, &format!("graph-lanes-{stash}"));
+    let ring = marks
+        .iter()
+        .find(|m| m.fill.is_none() && m.ring > 1.)
+        .unwrap_or_else(|| panic!("an unfilled ring on the stash row: {marks:?}"));
+    assert!(
+        (ring.bounds.size.width - 11.).abs() < 0.6,
+        "r=4.5 plus half its stroke: {ring:?}"
+    );
+    let centre = marks
+        .iter()
+        .find(|m| m.fill.is_some_and(|f| common::paint::same(f, ring.border)))
+        .unwrap_or_else(|| panic!("a dot in the ring's colour: {marks:?}"));
+    assert!(
+        (centre.bounds.size.width - 4.).abs() < 0.6,
+        "r=2: {centre:?}"
+    );
+    assert!(
+        (centre.bounds.center().x - ring.bounds.center().x).abs() < 0.5
+            && (centre.bounds.center().y - ring.bounds.center().y).abs() < 0.5,
+        "concentric"
+    );
+}

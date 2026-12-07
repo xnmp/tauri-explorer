@@ -48,7 +48,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 5 | **PV** | PDF, video, audio and math viewers | 13 | 1 | 19 | 33 | T+P |
 | 6 | **GG** | Git graph: layout, commit panel and reference UX | 15 | 6 | 7 | 28 | T+P |
 | 7 | **GG2** | Git graph: network, avatars and PR features | 9 | 2 | 11 | 22 | T+P |
-| 7b | **GG3** | Git graph: pixel residuals (harness, 2026-12-08) | 0 | 8 | 0 | 8 | T+P |
+| 7b | **GG3** | Git graph: pixel residuals (harness, 2026-12-08) | 0 | 9 | 0 | 9 | T+P |
 | 8 | **SC** | Source control panel | 6 | 8 | 17 | 31 | T+P |
 | 9 | **SC2** | Git status badges, chips and repository icons | 4 | 0 | 2 | 6 | T+P |
 | 10 | **PR1** | Preview pane and dock | 12 | 0 | 3 | 15 | T+P |
@@ -329,7 +329,7 @@ Scar rows (11):
 
 ### Batch GG3: Git graph pixel residuals (harness, 2026-12-08)
 
-Found by the pixel harness on the merged tree (`1c800b9de` + the uncommitted-row fix), scenes `git-graph`, `git-graph-uncommitted`, `git-graph-detail`, `git-graph-narrow`, after those scenes were changed to click rows (the WebView graph has no arrow-key row navigation, so the earlier Down-key captures compared different states). Reference: `GitGraphCommitPanel*.svelte` / `GitGraphCommitRow.svelte` / `GitGraphLanes.svelte` CSS under `src/lib/components/git-graph/`. Items: 8 other. Default proof: **T+P**.
+Found by the pixel harness on the merged tree (`1c800b9de` + the uncommitted-row fix), scenes `git-graph`, `git-graph-uncommitted`, `git-graph-detail`, `git-graph-narrow`, after those scenes were changed to click rows (the WebView graph has no arrow-key row navigation, so the earlier Down-key captures compared different states). Reference: `GitGraphCommitPanel*.svelte` / `GitGraphCommitRow.svelte` / `GitGraphLanes.svelte` CSS under `src/lib/components/git-graph/`. Items: 9 other (GG3-9 found while porting GG3-7). Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
@@ -339,8 +339,9 @@ Found by the pixel harness on the merged tree (`1c800b9de` + the uncommitted-row
 | `GG3-4` | inline commit panel close button | Open | WebView panel has a close (x) at its top right; GPUI has none | Ported with click-closes test; T+P |
 | `GG3-5` | inline commit panel row buttons | Open | GPUI shows per-row stage/unstage (+/-) at rest; the WebView shows them only on hover/focus | Matches; T+P |
 | `GG3-6` | inline commit panel fill, border and Commit disabled state | Open | WebView panel fill is the darker card colour with a lighter border, and an empty message dims Commit; GPUI's panel is lighter and Commit looks enabled | Colours from the CSS tokens; disabled-state test; T+P |
-| `GG3-7` | uncommitted row connector | Open | WebView joins the hollow uncommitted dot to HEAD with a dashed grey connector (`GitGraphLanes.svelte`); GPUI draws a solid lane-coloured curve | Matches; T+P |
+| `GG3-7` | uncommitted row connector | Partial (pixel check pending: coordinator, scenes `git-graph`, `git-graph-uncommitted`, `git-graph-detail`) | Ported: the line leaving Uncommitted Changes is split at HEAD (`splitUncommittedLine`): its pieces down to HEAD stroke `#808080` with `4 3` dashes, the rest in its lane colour, dimmed with the trace like any line; the open circle is card-filled with a 2px `#808080` ring at the SVG size (r=4 + half the stroke) (`domain::git_graph::uncommitted_connector`, `segment_style`, `vertex_marks`; tests `domain::git_graph::tests::the_uncommitted_connector_is_dirty_down_to_head_only`, `ui_git_graph::uncommitted_and_stash_marks_follow_the_lane_svg`). The dash pattern restarts at each row edge (each row paints its own halves); a dashed path cannot be read back headlessly, so the dashes themselves are for the pixel check | Matches; T+P |
 | `GG3-8` | initials avatar fallback | Open | WebView draws the deterministic local initials avatar ("P" circle) left of Author when avatars are shown, with no network; GPUI draws none. The network lookup stays in GG2 (`LB:git-graph-author-avatars`) | Local fallback ported, narrow-layout rule (avatar borrows from the message cell); T+P |
+| `GG3-9` | stash commit mark (found in GG3-7, `GitGraphLanes.svelte`) | Partial (pixel check pending: coordinator, no scene yet: the parity fixture has no stash) | Ported: a stash is a 2px lane-coloured ring (r=4.5, unfilled) around an r=2 dot, where GPUI drew a rounded square filled with the window background (`domain::git_graph::vertex_marks`, `ui_git_graph::uncommitted_and_stash_marks_follow_the_lane_svg`) | Matches the SVG; T+P |
 
 Note: the WebView's Date column wraps "17 Nov 2026" onto two lines at 1600x1000 with Commit shown; GPUI keeps it on one line. That is a WebView defect, not a GPUI gap: do not copy it.
 

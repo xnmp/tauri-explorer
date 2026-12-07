@@ -59,7 +59,6 @@ pub mod pdf_preview;
 #[cfg(test)]
 #[cfg_attr(windows, allow(unused_imports))]
 use explorer_platform::files::permanent_delete;
-pub(crate) use explorer_platform::files::publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub(crate) mod recovery;
 pub mod shortcuts;
@@ -72,9 +71,6 @@ use explorer_platform::files::trash_origins;
 #[cfg(all(windows, test))]
 use explorer_platform::files::windows_restore;
 pub(crate) use explorer_platform::files::worker;
-pub(crate) use explorer_platform::files::worker::{
-    run_blocking_context, Completion as WorkerCompletion,
-};
 
 pub(crate) use explorer_platform::files::run_blocking;
 pub use explorer_platform::files::{FileEntry, FileKind};

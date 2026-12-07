@@ -24,13 +24,13 @@ import sys
 import tempfile
 import time
 import uuid
-from datetime import date
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import fixtures  # noqa: E402
+import locate  # noqa: E402
 import scenes as scene_defs  # noqa: E402
 from sandbox import (  # noqa: E402
     Compositor, LeakMonitor, Sandbox, SafetyAbort, become_subreaper, capture_digest, kill_launch, kill_pids, kill_tree,
@@ -104,23 +104,43 @@ def is_blank(png: Path) -> bool:
     return max(h - l for l, h in zip(lo, hi)) < 8
 
 
+def caret_only(a: Path, b: Path) -> bool:
+    """Two captures that differ only in a text caret's blink: every changed
+    pixel inside one box at most 6 px wide and 60 px tall. A focused text
+    field (the WebView's Settings search) never gives two identical
+    captures otherwise."""
+    import numpy as np
+    from PIL import Image
+
+    x = np.asarray(Image.open(a).convert("RGB"), dtype=np.int16)
+    y = np.asarray(Image.open(b).convert("RGB"), dtype=np.int16)
+    if x.shape != y.shape:
+        return False
+    ys, xs = np.nonzero(np.abs(x - y).max(-1) > 0)
+    if len(xs) == 0:
+        return True
+    return int(xs.max() - xs.min()) < 6 and int(ys.max() - ys.min()) < 60
+
+
 def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float,
                 interval: float = 0.6) -> tuple[Path, bool]:
-    """Capture until two captures in a row match and are not blank.
+    """Capture until two captures in a row match (or differ only by a
+    blinking caret) and are not blank.
 
     Returns the last capture and whether it settled before the timeout."""
     start = time.time()
     time.sleep(min_wait)
-    prev = None
+    prev: Path | None = None
+    prev_digest = None
     i = 0
     while True:
         shot = scratch / f"probe-{i % 2}.png"
         i += 1
         comp.capture(shot)
         digest = capture_digest(shot)
-        if digest == prev and not is_blank(shot):
+        if prev is not None and not is_blank(shot) and (digest == prev_digest or caret_only(prev, shot)):
             return shot, True
-        prev = digest
+        prev, prev_digest = shot, digest
         if time.time() - start > timeout:
             return shot, False
         time.sleep(interval)
@@ -148,8 +168,72 @@ def key_args(chord: str) -> list[str]:
     return args
 
 
-def run_step(comp: Compositor, step: tuple, scratch: Path) -> None:
+def load(png: Path):
+    import numpy as np
+    from PIL import Image
+
+    return np.asarray(Image.open(png).convert("RGB"))
+
+
+class Targets:
+    """Click targets found in the app's own captures (`locate`), and the
+    checks that the click landed where both apps were sent."""
+
+    def __init__(self, colours: list[tuple[int, int, int]]):
+        self.colours = colours
+        self.found: list[dict] = []
+        self.problems: list[str] = []
+
+    def selected_row(self, comp: Compositor, scratch: Path) -> tuple[int, int] | None:
+        shot = scratch / "target.png"
+        comp.capture(shot)
+        img = load(shot)
+        bar = locate.selection_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
+        if bar is None:
+            self.problems.append("no selected row to click (no selection bar in the probe capture)")
+            return None
+        x, y, h = bar
+        # Inside the row, on its name: past the bar, the icon and the gap.
+        at = (x + 80, y)
+        self.found.append({"target": "selected-row", "bar": [x, y, h], "click": list(at)})
+        return at
+
+    def preview_image(self, comp: Compositor, scratch: Path) -> tuple[int, int] | None:
+        shot = scratch / "target.png"
+        comp.capture(shot)
+        img = load(shot)
+        box = locate.largest_colourful(img, int(img.shape[1] * 0.55))
+        if box is None:
+            self.problems.append("no preview image to click (no saturated region in the preview pane)")
+            return None
+        x, y, w, h = box
+        at = (x + w // 2, y + h // 2)
+        self.found.append({"target": "preview-image", "box": [x, y, w, h], "click": list(at)})
+        return at
+
+    def verify_selected_row(self, shot: Path) -> None:
+        """The pointer went to the row the type-ahead selected: after the
+        right-click the selection bar has not moved (a click on any other
+        row would have selected it)."""
+        before = next((t for t in self.found if t["target"] == "selected-row"), None)
+        if before is None:
+            return
+        img = load(shot)
+        bar = locate.selection_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
+        if bar is None or abs(bar[1] - before["bar"][1]) > 3:
+            self.problems.append(f"the click moved the selection: bar {before['bar']} -> {bar}")
+        else:
+            before["verified"] = True
+
+
+def run_step(comp: Compositor, step: tuple, scratch: Path, targets: Targets | None = None) -> None:
     kind, *rest = step
+    if kind in ("click_selected", "click_preview"):
+        assert targets is not None
+        at = (targets.selected_row if kind == "click_selected" else targets.preview_image)(comp, scratch)
+        if at is not None:
+            comp.ctl("pointer", "move", str(at[0]), str(at[1]), "click", rest[0] if rest else "left")
+        return
     if kind == "key":
         for chord in rest:
             comp.wtype(*key_args(chord))
@@ -166,6 +250,17 @@ def run_step(comp: Compositor, step: tuple, scratch: Path) -> None:
         raise ValueError(f"unknown step {step}")
 
 
+THEME_DIRS_BUILTIN = REPO / "src" / "lib" / "themes"
+
+
+def theme_of(settings: dict, sb: Sandbox) -> tuple[str, dict[str, str] | None]:
+    """The theme the settings name and its CSS variables, from the private
+    config's copy of the user's themes or the app's built-in ones."""
+    name = str(settings.get("theme") or "dark")
+    css = locate.theme_css(name, [sb.config_dir / "themes", THEME_DIRS_BUILTIN])
+    return name, (locate.theme_vars(css, name) if css else None)
+
+
 def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path, fixture_root: Path,
               out_dir: Path, base: dict, monitor: LeakMonitor) -> dict:
     w, h = scene.get("size", (1600, 1000))
@@ -180,22 +275,37 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
         return result
     scratch = sb.root / "scratch"
     scratch.mkdir(exist_ok=True)
+    theme, theme_vars = theme_of(settings, sb)
+    colours = [c for c in (locate.hex_rgb((theme_vars or {}).get(k, "")) for k in ("--accent", "--focus-stroke-outer")) if c]
+    targets = Targets(colours)
     with Compositor(sb, parityctl, w, h) as comp:
         argv, extra = app_command(app, binary, sb, start)
         launch = uuid.uuid4().hex
         proc = sb.spawn(argv, comp.env(extra, launch), f"{app}-{scene['name']}.log")
         try:
-            _, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
+            boot, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
             monitor.check()
+            # The theme check reads the window before any overlay dims it.
+            if theme_vars is None:
+                theme_ok, theme_detail = False, f"theme {theme!r} not found in the user's themes or the app's"
+            else:
+                theme_ok, theme_detail = locate.check_theme(load(boot), theme, theme_vars)
+            result["theme"] = theme_detail
             for step in steps:
-                run_step(comp, step, scratch)
+                run_step(comp, step, scratch, targets)
             shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12)
             monitor.check()
+            if scene.get("verify") == "selected-row":
+                targets.verify_selected_row(shot)
+            if targets.found:
+                result["targets"] = targets.found
             # dbus-run-session outlives a crashed app (its shell waits on a
             # sleep), so ask whether any process of this launch is the app.
             alive = any(_comm(pid) in APP_COMMS for pid in tagged("PARITY_LAUNCH", launch))
             problems = [m for m, ok in (("never settled after launch", booted), ("capture unstable", settled),
-                                        ("blank capture", not is_blank(shot)), ("app not running", alive)) if not ok]
+                                        ("blank capture", not is_blank(shot)), ("app not running", alive),
+                                        (f"theme mismatch: {theme_detail}", theme_ok)) if not ok]
+            problems += targets.problems
             if problems:
                 raise RuntimeError("; ".join(problems))
             out = out_dir / f"{scene['name']}--{app}.png"
@@ -229,7 +339,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--webview", type=Path, required=True, help="release Tauri binary (custom-protocol)")
     ap.add_argument("--gpui", type=Path, required=True, help="release explorer-gpui binary")
-    ap.add_argument("--out", type=Path, default=REPO / "screenshots/feat/gpui-migration/parity" / date.today().isoformat())
+    ap.add_argument("--out", type=Path,
+                    default=REPO / "target-parity" / "reports" / time.strftime("%Y-%m-%d-%H%M%S"))
     ap.add_argument("--only", default="", help="comma-separated scene names")
     ap.add_argument("--apps", default="webview,gpui")
     ap.add_argument("--dry-run", action="store_true", help="safety dry run only")

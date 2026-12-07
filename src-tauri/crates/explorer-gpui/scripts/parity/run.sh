@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # One command for the GPUI vs WebView visual-parity harness (#2022).
 #
-#   scripts/parity/run.sh                 build both release binaries, capture every scene, write the report
-#   scripts/parity/run.sh --no-build      reuse the binaries already in $PARITY_TARGET
-#   scripts/parity/run.sh --only a,b      capture only these scenes (merged into the run's runs.json)
-#   scripts/parity/run.sh --dry-run       the safety dry run alone (GPUI for 5 s, one capture)
-#   PARITY_CLEAN=1 scripts/parity/run.sh  delete $PARITY_TARGET afterwards
+#   scripts/parity/run.sh                         build both release binaries, capture every scene, write the report
+#   scripts/parity/run.sh --no-build              reuse the binaries already in $PARITY_TARGET
+#   scripts/parity/run.sh --only a,b              capture only these scenes
+#   scripts/parity/run.sh --dry-run               the safety dry run alone (GPUI for 5 s, one capture)
+#   scripts/parity/run.sh --compare-to F.json     also print each scene's delta against an earlier scores.json
+#   scripts/parity/run.sh --summary-to DIR        also copy the run's scores.json (and findings.json) into DIR
+#   scripts/parity/run.sh --copy-to DIR           also copy the whole run (report and images) into DIR
+#   PARITY_CLEAN=1 scripts/parity/run.sh          delete the build output in $PARITY_TARGET afterwards (reports stay)
 #
-# Outputs screenshots/feat/gpui-migration/parity/<date>/ (report.html, img/, scores.json).
+# Runs go to $PARITY_TARGET/reports/<timestamp>/ (target-parity/ is
+# gitignored), or $PARITY_OUT. Commit only a summary (--summary-to): the
+# repository's screenshot hook wants every committed PNG read, so full image
+# sets stay out of git unless a copy is asked for (--copy-to).
 # See README.md for the safety rules this enforces.
 set -euo pipefail
 
@@ -15,19 +21,26 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 repo="$(cd "$crate/../../.." && pwd)"
 target="${PARITY_TARGET:-$repo/target-parity}"
-out="${PARITY_OUT:-$repo/screenshots/feat/gpui-migration/parity/$(date +%F)}"
+out="${PARITY_OUT:-$target/reports/$(date +%F-%H%M%S)}"
 
 for tool in cage grim wtype dbus-run-session gcc wayland-scanner pkg-config uv; do
   command -v "$tool" >/dev/null || { echo "parity: missing $tool" >&2; exit 2; }
 done
 
 build=1
+compare_to=""
+summary_to=""
+copy_to=""
 args=()
-for a in "$@"; do
-  case "$a" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --no-build) build=0 ;;
-    *) args+=("$a") ;;
+    --compare-to) compare_to="$(realpath "$2")"; shift ;;
+    --summary-to) summary_to="$2"; shift ;;
+    --copy-to) copy_to="$2"; shift ;;
+    *) args+=("$1") ;;
   esac
+  shift
 done
 
 if [[ $build == 1 ]]; then
@@ -54,14 +67,26 @@ if [[ $status -ne 0 && $status -ne 1 ]]; then
 fi
 
 if [[ " ${args[*]} " != *" --dry-run "* ]]; then
-  findings=()
-  [[ -f "$out/findings.json" ]] && findings=(--findings "$out/findings.json")
-  uv run --no-project --with pillow --with numpy python3 "$here/compare.py" "$out" "${findings[@]}"
+  extra=()
+  [[ -f "$out/findings.json" ]] && extra+=(--findings "$out/findings.json")
+  [[ -n "$compare_to" ]] && extra+=(--compare-to "$compare_to")
+  uv run --no-project --with pillow --with numpy python3 "$here/compare.py" "$out" "${extra[@]}"
   rm -rf "$out/raw"
+  if [[ -n "$summary_to" ]]; then
+    mkdir -p "$summary_to"
+    cp "$out/scores.json" "$summary_to/"
+    [[ -f "$out/findings.json" ]] && cp "$out/findings.json" "$summary_to/"
+  fi
+  if [[ -n "$copy_to" ]]; then
+    mkdir -p "$copy_to"
+    cp -r "$out/." "$copy_to/"
+  fi
 fi
+echo "run: $out"
 
 if [[ "${PARITY_CLEAN:-0}" == 1 ]]; then
-  rm -rf "$target"
+  # The build output only: the reports are the run's record.
+  rm -rf "$target/gpui" "$target/tauri"
 fi
 
 exit "$status"

@@ -8,14 +8,22 @@ src-tauri/crates/explorer-gpui/scripts/parity/run.sh              # build, captu
 src-tauri/crates/explorer-gpui/scripts/parity/run.sh --no-build   # reuse target-parity/ binaries
 src-tauri/crates/explorer-gpui/scripts/parity/run.sh --no-build --only settings,palette
 src-tauri/crates/explorer-gpui/scripts/parity/run.sh --dry-run    # safety dry run only
-PARITY_CLEAN=1 ...run.sh                                          # delete target-parity/ afterwards
+...run.sh --no-build --compare-to path/to/old/scores.json          # also print each scene's delta
+...run.sh --summary-to screenshots/feat/gpui-migration/parity/<d>  # also copy scores.json (+ findings.json)
+...run.sh --copy-to DIR                                           # also copy the whole run, images included
+PARITY_CLEAN=1 ...run.sh                                          # delete the build output afterwards
 ```
 
-Output goes to `screenshots/feat/gpui-migration/parity/<date>/`: `report.html`
-(side by side, delta heatmap, SSIM, the largest changed regions), `img/`,
-`scores.json`, `runs.json` (what ran, what was skipped and why) and the leak
+Output goes to `target-parity/reports/<timestamp>/` (gitignored; `PARITY_OUT`
+overrides): `report.html` (side by side, delta heatmap, SSIM, the largest
+changed regions), `img/`, `scores.json`, `runs.json` (what ran, what was
+skipped and why, each capture's theme check and click targets) and the leak
 monitor's `clients-before.json` / `clients-after.json`. A hand-written
 `findings.json` (`{scene: text}`) in that folder is folded into the report.
+Commit only the summary (`--summary-to`): the repository's screenshot hook
+wants every committed PNG read, so full image sets stay out of git unless a
+copy is asked for (`--copy-to`). `PARITY_CLEAN=1` removes
+`target-parity/gpui` and `target-parity/tauri` and keeps `reports/`.
 
 Needs: `cage` (wlroots 0.18+ with output management, virtual pointer and
 screencopy), `grim`, `wtype`, `dbus-run-session`, `gcc`, `wayland-scanner`,
@@ -32,7 +40,8 @@ used to shrink the report images when present. Linux only.
 | `sandbox.py` | the private display, environment allow-list, process tokens and kills, the leak monitor |
 | `scenes.py` | the compared surfaces and the input that reaches each one |
 | `fixtures.py` | the deterministic fixture tree (images, Markdown, code, CSV, PDF, long names, a git repo with staged, modified and untracked files) |
-| `compare.py` | SSIM, delta heatmaps, changed regions, the HTML report |
+| `compare.py` | SSIM, delta heatmaps, changed regions, the HTML report, `--compare-to` deltas |
+| `locate.py` | reads captures: click targets (the selected row's bar, the preview image), the theme check; `python3 locate.py` runs its self-test |
 | `parityctl.c` + `protocols/` | tiny Wayland client built at run time: sets the headless output's size (`zwlr_output_manager_v1`) and drives a virtual pointer (`zwlr_virtual_pointer_v1`) |
 
 ## How a scene runs
@@ -50,11 +59,24 @@ used to shrink the report images when present. Linux only.
    lavapipe; WebKitGTK runs with the DMA-BUF renderer off.
 4. Input: keys with `wtype` (each run pauses 200 ms first, or clients drop
    the first key while switching to wtype's keymap), clicks with `parityctl`.
-   Palette commands are typed by label, which both shells share. Clicks use
-   coordinates measured from captures (`context-menu`, `image-fullscreen`);
-   re-measure them when the layout moves.
-5. A capture is taken once two consecutive grabs are identical, then every
-   process of that launch is killed by PID.
+   Palette commands are typed by label, which both shells share. Clicks are
+   never measured by hand: a pointer step takes a probe capture of the app
+   at hand and finds its target there (`locate.py`): the row the type-ahead
+   selected, by its selection bar in the theme's `--accent` (or
+   `--focus-stroke-outer` under the keyboard ring), or the preview image, as
+   the largest saturated region of the preview pane. `context-menu` then
+   checks the selection bar did not move, so both apps right-clicked the file
+   the type-ahead chose; a miss fails the scene. `runs.json` records each
+   target.
+5. The theme check: the first stable capture after launch (before any
+   overlay dims the window) must show the theme `settings.json` names, by
+   its `color-scheme` and its `--background*` colours (`locate.check_theme`),
+   or the scene fails with "theme mismatch". It reads the theme's CSS from
+   the private copy of the user's `themes/`, then `src/lib/themes/`.
+6. A capture is taken once two consecutive grabs are identical, or differ
+   only by a blinking caret (one changed box at most 6x60 px: the WebView's
+   Settings search field has focus), then every process of that launch is
+   killed by PID.
 
 The WebView's release binary forks and `setsid`s at start, so its window
 lives outside the launcher's tree. Every child carries a run token and a

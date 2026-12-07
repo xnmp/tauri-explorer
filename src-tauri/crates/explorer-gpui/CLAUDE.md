@@ -61,9 +61,12 @@ API.
 states (views, Miller, Folder Peek, previews, fullscreen, palette, Quick Open,
 context menu, settings, cheatsheet, SCM, git graph, terminal, narrow
 windows) on a private headless cage, and writes a pixel-diff report to
-`screenshots/feat/gpui-migration/parity/<date>/report.html`. Rerun it
-(`--no-build` reuses `target-parity/`, `--only a,b` reruns scenes) to check a
-visual fix against the WebView. `scripts/parity/README.md` explains the
+`target-parity/reports/<timestamp>/report.html` (gitignored). Rerun it
+(`--no-build` reuses `target-parity/`, `--only a,b` reruns scenes,
+`--compare-to <scores.json>` prints the per-scene delta) to check a visual
+fix against the WebView; commit only `--summary-to`'s `scores.json` and
+`findings.json`, never the images. A capture whose theme differs from the
+user's `settings.json` fails its scene. `scripts/parity/README.md` explains the
 scenes, inputs and outputs. Never weaken these safety rules; earlier capture
 runs leaked windows onto the user's screen three times:
 

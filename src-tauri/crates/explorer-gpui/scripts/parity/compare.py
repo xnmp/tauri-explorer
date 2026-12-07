@@ -219,6 +219,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("run", type=Path, help="run directory (holds raw/ and runs.json)")
     ap.add_argument("--findings", type=Path, help="optional JSON {scene: text} of hand-written findings")
+    ap.add_argument("--compare-to", type=Path, help="an earlier run's scores.json: print the per-scene delta")
     args = ap.parse_args()
     raw = args.run / "raw"
     img = args.run / "img"
@@ -266,6 +267,30 @@ def main() -> None:
     print(f"report: {args.run / 'report.html'}")
     for r in ranked:
         print(f'{r["ssim"]:.3f}  {r["changed_pct"]:6.2f}%  shift {r["shift"]}  raw {r["raw_ssim"]:.3f}  {r["scene"]}')
+    if args.compare_to:
+        print()
+        print(delta_table(json.loads(args.compare_to.read_text()), ranked, args.compare_to))
+
+
+def delta_table(before: list[dict], after: list[dict], label: Path | str = "before") -> str:
+    """Per-scene SSIM and changed-% against an earlier run, worst change
+    first; scenes in only one run are listed as such."""
+    old = {r["scene"]: r for r in before}
+    new = {r["scene"]: r for r in after}
+    lines = [f"vs {label}:", f'{"scene":<22} {"ssim":>17} {"delta":>7}   {"changed %":>15} {"delta":>7}']
+    rows = []
+    for name in sorted(set(old) | set(new)):
+        a, b = old.get(name), new.get(name)
+        if a is None or b is None:
+            rows.append((0.0, f'{name:<22} {"(only in " + ("this run" if a is None else "the earlier run") + ")":>17}'))
+            continue
+        ds = b["ssim"] - a["ssim"]
+        dc = b["changed_pct"] - a["changed_pct"]
+        mark = "  WORSE" if ds < -0.005 else ""
+        rows.append((ds, f'{name:<22} {a["ssim"]:.3f} -> {b["ssim"]:.3f} {ds:+7.3f}   '
+                         f'{a["changed_pct"]:6.2f} -> {b["changed_pct"]:6.2f} {dc:+7.2f}{mark}'))
+    rows.sort(key=lambda r: r[0])
+    return "\n".join(lines + [r[1] for r in rows])
 
 
 if __name__ == "__main__":

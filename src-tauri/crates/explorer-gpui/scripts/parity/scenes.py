@@ -14,7 +14,10 @@ A scene is a dict:
 Steps: ("key", chord...) through wtype ("ctrl+shift+p", "Return");
 ("type", text); ("wait", s); ("settle", timeout) waits for two identical
 captures; ("pointer", op...) through parityctl (move X Y, click left|right,
-dblclick, scroll DY, sleep MS), in output pixels.
+dblclick, scroll DY, sleep MS), in output pixels; ("click_selected", button)
+and ("click_preview", button) click a target found in a probe capture of the
+app itself (`locate.py`). `verify="selected-row"` fails the scene if the
+click moved the selection.
 
 Both apps read the same settings.json; keys only exist in one app are
 harmless in the other. Palette commands are reached by typing their label,
@@ -100,17 +103,18 @@ scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=sele
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
 
-# Pointer scenes. Neither app opens these by keyboard, so the click lands on
-# coordinates measured from the scene's own captures (output pixels at
-# 1600x1000, user zoom 140%). Re-measure them if the layout moves.
+# Pointer scenes. Neither app opens these by keyboard. The click target is
+# found in each app's own probe capture (`locate`): the row the type-ahead
+# selected, by its selection bar, and the preview image, as the largest
+# saturated region of the preview pane. No coordinates are measured by hand.
+# `verify` checks after the click that the selection bar did not move, so
+# both apps right-clicked the file the type-ahead chose.
 scene("image-fullscreen", "Image preview, fullscreen", settings=PREVIEW,
-      webview=select("landscape") + [("wait", 1.5), ("pointer", "move", 1380, 460, "click", "left"), ("wait", 1.5)],
-      gpui=select("landscape") + [("wait", 1.5), ("pointer", "move", 1364, 487, "click", "left"), ("wait", 1.5)],
+      steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Clicking the preview image opens it fullscreen.")
 scene("context-menu", "File context menu",
-      webview=select("notes") + [("pointer", "move", 440, 576, "click", "right"), ("wait", 1.0)],
-      gpui=select("notes") + [("pointer", "move", 440, 638, "click", "right"), ("wait", 1.0)],
-      notes="Right-click on notes.md in Details.")
+      steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
+      notes="Right-click on notes.md (selected by type-ahead) in Details.")
 
 scene("palette", "Command palette", steps=[("key", "ctrl+shift+p"), ("wait", 1.0)])
 scene("quick-open", "Quick Open", steps=[("key", "ctrl+p"), ("wait", 0.8), ("type", "notes"), ("wait", 2.0)])

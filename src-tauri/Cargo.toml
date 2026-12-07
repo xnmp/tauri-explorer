@@ -62,12 +62,12 @@ tauri-plugin-opener = "2"
 drag = { version = "2.1.1", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
-rusqlite = { version = "0.40.2", features = ["bundled", "limits"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "limits"] }
 trash = "5"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 dunce = "1"
-opener = "0.8"
+opener = "0.9"
 rayon = "1"
 thiserror = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
@@ -84,7 +84,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # net: AsyncFd, which the Linux mount-table watch polls for POLLPRI (#888).
 tokio = { version = "1", features = ["rt", "time", "sync", "process", "macros", "net", "signal"] }
-notify = "8"
+notify = "9"
 tempfile = "3"
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 libc = "0.2.183"
@@ -145,14 +145,14 @@ wayland-client = { version = "0.31", features = ["system"] }
 wayland-server = "0.31"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = {version="0.61",features= ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation"] }
+windows-sys = {version="0.101",features= ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_Console", "Win32_System_SystemInformation"] }
 webview2-com = "0.39"
-windows-core = "0.62.2"
+windows-core = "0.101.0"
 # Win32_System_DataExchange/Memory: the clipboard sequence number and the
 # Cut token read-back (clipboard/windows.rs, #877).
 # EnhancedStorage: PKEY_FileName for exact Recycle Bin names (#1208).
 # UI_Shell + UI_WindowsAndMessaging: the inactive-backdrop subclass (#1903).
-windows = { version = "0.62.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.101.0", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security_Authorization", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
 
 # Thin LTO + single codegen unit: measurable wins for the CPU-bound stacks
 # (image decode, ripgrep, fuzzy matching, zip) at an acceptable release build

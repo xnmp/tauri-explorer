@@ -68,7 +68,7 @@ impl Rgba {
     pub fn luminance(self) -> f64 {
         let lin = |c: u8| {
             let c = c as f64 / 255.0;
-            if c <= 0.03928 {
+            if c <= 0.04045 {
                 c / 12.92
             } else {
                 ((c + 0.055) / 1.055).powf(2.4)
@@ -540,11 +540,7 @@ pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
 
 /// The bundled light or dark token set.
 pub fn tokens(dark: bool) -> ThemeTokens {
-    if dark {
-        DARK
-    } else {
-        LIGHT
-    }
+    if dark { DARK } else { LIGHT }
 }
 
 #[cfg(test)]
@@ -729,28 +725,193 @@ mod tests {
         assert_eq!(Rgba::hex(0x0066cc).mix_transparent(8.0).3, 20);
     }
 
-    /// WCAG 2.1 AA (4.5:1) for body text on every surface it is drawn on,
-    /// composited over the window background (plan D1 contrast gate).
+    /// WCAG 2.1 AA (4.5:1) for body text, status text, Git status tints, and
+    /// focus strokes across every built-in theme with Premium Theme Effects
+    /// both off and on (`e2e/theme-accessibility.spec.ts`,
+    /// `tests/themes/theme-token-contrast.test.ts`).
     #[test]
     fn text_meets_wcag_aa_on_every_surface() {
-        for t in [LIGHT, DARK] {
-            for surface in [t.card, t.card_secondary, t.acrylic, t.hover, t.selection()] {
-                let bg = surface.over(t.background);
-                for (label, fg) in [("primary", t.text_primary), ("secondary", t.text_secondary)] {
-                    let ratio = fg.contrast(bg);
+        use crate::domain::git::Tone;
+        let tones = [
+            Tone::Modified,
+            Tone::Added,
+            Tone::Untracked,
+            Tone::Deleted,
+            Tone::Conflicted,
+            Tone::Renamed,
+            Tone::TypeChange,
+        ];
+        let catalog = ThemeCatalog::default();
+        assert_eq!(catalog.themes().len(), 12);
+        for def in catalog.themes() {
+            for premium in [false, true] {
+                let t = catalog.tokens_for(&def.id, def.dark, premium);
+                let card = t.card.over(t.background);
+                let card_secondary = t.card_secondary.over(t.background);
+                let acrylic = t.acrylic.over(t.background);
+                let surfaces = [
+                    ("background", t.background),
+                    ("card", card),
+                    ("card_secondary", card_secondary),
+                    ("acrylic", acrylic),
+                    ("hover on card", t.hover.over(card)),
+                    ("selection on card", t.selection().over(card)),
+                    ("tile outline on card", t.pressed.over(card)),
+                ];
+                for (surface_name, bg) in surfaces {
+                    for (label, fg) in
+                        [("primary", t.text_primary), ("secondary", t.text_secondary)]
+                    {
+                        let ratio = fg.contrast(bg);
+                        assert!(
+                            ratio >= 4.5,
+                            "{} (premium={premium}) {label} text on {surface_name}: {ratio:.2}",
+                            def.id,
+                        );
+                    }
+                }
+                for (surface_name, bg) in [
+                    ("background", t.background),
+                    ("card", card),
+                    ("card_secondary", card_secondary),
+                ] {
+                    let ratio = t.text_tertiary.contrast(bg);
                     assert!(
                         ratio >= 4.5,
-                        "dark {} {label} text on {surface:?}: {ratio:.2}",
-                        t.dark
+                        "{} (premium={premium}) tertiary text on {surface_name}: {ratio:.2}",
+                        def.id,
+                    );
+                }
+                assert!(
+                    t.text_primary.contrast(t.background) > t.text_secondary.contrast(t.background)
+                        && t.text_secondary.contrast(t.background)
+                            > t.text_tertiary.contrast(t.background),
+                    "{} (premium={premium}) text tier hierarchy",
+                    def.id,
+                );
+                let on_accent_min = if matches!(def.id.as_str(), "light" | "dark") {
+                    4.5
+                } else {
+                    3.0
+                };
+                assert!(
+                    t.text_on_accent.contrast(t.accent) >= on_accent_min,
+                    "{} (premium={premium}) on-accent: {:.2}",
+                    def.id,
+                    t.text_on_accent.contrast(t.accent),
+                );
+                for (label, fg) in [
+                    ("accent-text", t.status_text.accent),
+                    ("success-text", t.status_text.success),
+                    ("caution-text", t.status_text.caution),
+                    ("critical-text", t.status_text.critical),
+                ] {
+                    assert!(
+                        fg.contrast(t.background) >= 4.5,
+                        "{} (premium={premium}) {label} on background: {:.2}",
+                        def.id,
+                        fg.contrast(t.background),
+                    );
+                }
+                // Recovery error notice draws status_text.critical on the status bar.
+                assert!(
+                    t.status_text.critical.contrast(card_secondary) >= 4.5,
+                    "{} (premium={premium}) recovery critical on status bar: {:.2}",
+                    def.id,
+                    t.status_text.critical.contrast(card_secondary),
+                );
+                assert!(
+                    t.focus_stroke.contrast(t.background) >= 3.0,
+                    "{} (premium={premium}) focus-stroke-outer on background: {:.2}",
+                    def.id,
+                    t.focus_stroke.contrast(t.background),
+                );
+                for tone in tones {
+                    assert!(
+                        t.git_color(tone).contrast(t.background) >= 4.5,
+                        "{} (premium={premium}) git {tone:?} on background: {:.2}",
+                        def.id,
+                        t.git_color(tone).contrast(t.background),
                     );
                 }
             }
-            assert!(
-                t.text_on_accent.contrast(t.accent) >= 4.5,
-                "dark {} on-accent",
-                t.dark
-            );
         }
+    }
+
+    /// `#1552` (`tests/themes/git-repository-tint.test.ts`): every built-in
+    /// theme's `--icon-git-badge` sits at least 20° of hue from
+    /// `--system-critical`, differs from `--icon-folder`, and meets 3:1
+    /// non-text contrast against `--background-solid`.
+    #[test]
+    fn repository_folder_git_tint_stays_distinct_from_critical_and_folder_in_every_builtin_theme() {
+        fn hue(c: Rgba) -> f64 {
+            let (r, g, b) = (c.0 as f64 / 255.0, c.1 as f64 / 255.0, c.2 as f64 / 255.0);
+            let max = r.max(g).max(b);
+            let d = max - r.min(g).min(b);
+            if d == 0.0 {
+                return 0.0;
+            }
+            let h = if (max - r).abs() < f64::EPSILON {
+                ((g - b) / d) % 6.0
+            } else if (max - g).abs() < f64::EPSILON {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
+            (h * 60.0 + 360.0) % 360.0
+        }
+        fn hue_distance(a: Rgba, b: Rgba) -> f64 {
+            let d = (hue(a) - hue(b)).abs();
+            d.min(360.0 - d)
+        }
+        let catalog = ThemeCatalog::default();
+        assert!(catalog.themes().iter().any(|t| t.id == "horizon"));
+        for def in catalog.themes() {
+            for premium in [false, true] {
+                let t = catalog.tokens_for(&def.id, def.dark, premium);
+                assert_ne!(
+                    t.git_badge, t.critical,
+                    "{} (premium={premium}): git_badge equals critical",
+                    def.id
+                );
+                assert!(
+                    hue_distance(t.git_badge, t.critical) >= 20.0,
+                    "{} (premium={premium}): git_badge hue too close to critical ({:.1}°)",
+                    def.id,
+                    hue_distance(t.git_badge, t.critical)
+                );
+                assert_ne!(
+                    t.git_badge, t.folder,
+                    "{} (premium={premium}): git_badge equals ordinary folder",
+                    def.id
+                );
+                assert!(
+                    t.git_badge.contrast(t.background) >= 3.0,
+                    "{} (premium={premium}): git_badge contrast {:.2} < 3.0",
+                    def.id,
+                    t.git_badge.contrast(t.background)
+                );
+            }
+        }
+    }
+
+    /// `#1996` (`C:d52cb1cd5`): each user theme file is parsed independently,
+    /// so an unclosed comment or block in one file never swallows a later file.
+    #[test]
+    fn a_broken_user_theme_file_does_not_swallow_the_next() {
+        let user = vec![
+            (
+                "01-broken.css".to_string(),
+                r#"/* unclosed comment [data-theme="broken"] { --theme-name: "Broken";"#.to_string(),
+            ),
+            (
+                "02-good.css".to_string(),
+                r#"[data-theme="good"] { color-scheme: dark; --theme-name: "Good"; --accent: #12ab34; }"#.to_string(),
+            ),
+        ];
+        let catalog = ThemeCatalog::new(&user);
+        assert_eq!(catalog.resolve("good", false).name, "Good");
+        assert_eq!(catalog.tokens("good", false).accent, Rgba::hex(0x12ab34));
     }
 
     /// Tinted names stay readable (themes/CLAUDE.md: >= 4.5:1 against the

@@ -190,7 +190,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `inline-new-file.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `integrated-titlebar.spec.ts` | Gap | No integrated title bar |
-| `interaction-theme-controls.spec.ts` | Gap | No custom theme controls |
+| `interaction-theme-controls.spec.ts` | Ported | Batch L2: ThemePicker fits narrow windows, keyboard-navigates custom user themes, and draws the selected row in `--accent` with `--text-on-accent` foreground (`tests/ui_themes.rs::custom_theme_controls_stay_keyboard_operable_in_a_narrow_window`) |
 | `island-panel-layout.spec.ts` | Partial | Terminal island (`tests/ui_layouts.rs::the_terminal_is_an_island_in_floating_islands`); split panes as separate islands with the layout gap (`split_panes_are_separate_islands`); Miller columns stay inline per pane (`ui_miller`). The SCM panel docks flat as before; Miller island hoisting is not ported |
 | `jobs-panel.spec.ts` | Partial | "File Operations" after the 1.5 s gate with progress, Complete and Cancel (ui_history::a_long_copy_shows_in_the_jobs_panel_and_completes, cancelling_a_job_stops_the_copy); image jobs join it as "Background Operations" and package job costs show on completed rows (ui_image_jobs); Show image (reveal) not ported; layout invariants for the image rows (ui_image_jobs::the_job_surfaces_keep_their_rows_inside_them_at_any_width) |
 | `keybindings-settings.spec.ts` | Ported | Dedicated editor from the palette, grouped commands, search and no-results, click to record, Escape and Cancel end recording, conflicts block until Override, per-row Reset and Reset All, customized rows offer Reset, persistence across restart (`ui_settings.rs`: a_rebound_key_runs_the_command_and_the_old_key_no_longer_does, a_conflict_is_reported_and_override_displaces_the_other_command, escape_cancels_recording_and_reset_restores_defaults, the_editor_search_filters_and_reports_no_results) |
@@ -345,7 +345,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `test-ctrlp.spec.ts` | Ported | quick_open_navigates_to_a_nested_folder |
 | `test-paste-select.spec.ts` | Ported | Pasted items get selected; copy_paste_duplicates_in_place_and_into_folders |
 | `text-preview-fullscreen.spec.ts` | Partial | double_clicking_text_goes_fullscreen_and_the_close_button_exits; Up/Down scroll in fullscreen; no wheel zoom |
-| `theme-accessibility.spec.ts` | Partial | Every WebView theme is drawn from its own CSS; the WCAG gate (domain::theme text_meets_wcag_aa_on_every_surface) covers light and dark only |
+| `theme-accessibility.spec.ts` | Ported | Batch L2: WCAG 2.1 AA contrast gate covers all 12 built-in themes with Premium Theme Effects both off and on across all composited surfaces, status `-text`, recovery notice, focus strokes, and Git status tints (`domain::theme::tests::text_meets_wcag_aa_on_every_surface`) |
 | `theme-duplicate-id.spec.ts` | Ported | Two user files defining one id list once with the last definition winning and painting; no soft-lock (ui_themes::a_duplicated_theme_id_lists_once_with_the_last_definition_winning) |
 | `theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in the Tauri crate (src-tauri/src/palette.rs), not explorer-platform; needs that extraction first |
 | `theme-from-image-selection.spec.ts` | Gap | No theme-from-image (see theme-from-image.spec.ts) |

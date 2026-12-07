@@ -126,7 +126,7 @@ L:1529-plugin-menu-native-controls	lesson	#1529 — Plugins menu controls looked
 L:1530-plugin-icon-filter-scroll	lesson	#1530 — CSS `filter` on `<img>` icons wrecks Tiles scrolling in WebKitGTK	per-frame filter rasterization	scroll lag,tiles,filter,webkitgtk	N/A-WEBVIEW	-	-	file-list-views
 L:1532-icon-shadow-filter	lesson	#1532 — Icon drop-shadow filter cost Tiles scroll frames	CSS drop-shadow re-rasterized per frame	scroll lag,tiles,drop-shadow	N/A-WEBVIEW	-	-	file-list-views
 L:1550-no-usable-trash-permanent-delete-fallback	lesson	Volumes without a usable trash offer a confirmed permanent delete	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	HONOURED-TESTED	-	trash
-L:1552-horizon-git-folder-red	lesson	#1552 — Horizon repository folders read as errors	git tint aliased to red accent	git folder,red,theme,horizon	RULE	UNCLEAR	-	themes-zoom
+L:1552-horizon-git-folder-red	lesson	#1552 — Horizon repository folders read as errors	git tint aliased to red accent	git folder,red,theme,horizon	RULE	HONOURED-TESTED	-	themes-zoom
 L:1553-filled-tau-app-icon	lesson	#1553 — Windows app icon read oversized; tau was see-through	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
 L:1554-drag-out-of-trash	lesson	Dragging out of the Trash (#1554)	trash:// entries fed into native drop pipeline	drag,trash,restore,nothing happens	RULE	HONOURED-TESTED	-	trash
 L:1579-content-search-late-cancel	lesson	#1579 — a superseded content search's late cancel removed its replacement's listener	shared listener slot torn down by late await	search stuck loading,typing fast	N/A-WEBVIEW	-	-	content-search
@@ -640,7 +640,7 @@ C:547c951a4	commit	fix: double-clicking a fullscreen video leaves fullscreen (#2
 C:4bacb5aa2	commit	fix: preview containment checks the file-list floor #2005 defines (#2011) (#2012)	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 C:4c7370e92	commit	fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006)	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:03c98b5ed	commit	fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997)	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-C:d52cb1cd5	commit	fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998)	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+C:d52cb1cd5	commit	fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998)	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	HONOURED-TESTED	-	themes-zoom
 C:f60830685	commit	fix: user-theme-lost-on-reinstall — settings writes before settings.json loads no longer overwrite it (#1986) 	early write overwrote file with defaults	settings,reset,defaults,theme lost	RULE	HONOURED-TESTED	-	settings
 C:e3b736a5e	commit	fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984)	activation reveal scrolled workspace on click	click,pane,scroll,jump,reveal	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:b42448e66	commit	fix: every release is GitHub Latest and carries the bridge manifest (#1972) (#1973)	release channel manifest bridging	latest release,updater,bridge,manifest	N/A-INFRA	-	-	updater
@@ -890,8 +890,8 @@ C:7e57cbe9a	commit	fix: close the config-autoreload revert race and harden theme
 C:e33d92462	commit	fix: announce an in-flight issue report with a toast (#596)	modal closed before async result no feedback	submit,toast,feedback,slow relay	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:2442dadd9	commit	fix: drop the "Recent logs" section from in-app issue reports (#595)	submit-time log tail unrelated to bug	report,logs,noise	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:3823962ef	commit	fix: upload report images through gh-image (#587)	bug report image upload	report,image,gh,upload	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
-C:7324c5b0e	commit	fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585)	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	FEATURE-NOT-PORTED	-	themes-zoom
-C:ee9a12f75	commit	fix: theme-dedupe-dialog-crash-guard (#585)	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+C:7324c5b0e	commit	fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585)	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	HONOURED-TESTED	-	themes-zoom
+C:ee9a12f75	commit	fix: theme-dedupe-dialog-crash-guard (#585)	duplicate user theme id keyed each crash	theme picker,crash,hotkeys dead,duplicate	RULE	HONOURED-TESTED	-	themes-zoom
 C:46b5ec8e0	commit	fix: lazy dialog chunk-load failure no longer soft-locks hotkeys (#584)	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 C:76f25366c	commit	fix: lazy-dialog-load-failure soft-locks all hotkeys (#584)	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 C:2789f1529	commit	fix: make report fallback toast opaque (#582)	toast transparency CSS	toast,opaque,report	N/A-WEBVIEW	-	-	reports-diagnostics
@@ -1137,7 +1137,7 @@ C:b14e80525	commit	fix: Enter opens selected file in content search when results
 C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	HONOURED-UNTESTED	-	content-search
 C:62370dd2b	commit	fix: enable undo for cross-window drag-and-drop operations	record undo receipt for drag transfers	undo, cross-window drag, drop	RULE	FEATURE-NOT-PORTED	-	undo-redo
 C:617d7e062	commit	fix: use FileIcon component for new folder inline input	Svelte component reuse for icon	new folder, inline input, icon	N/A-WEBVIEW	-	-	file-list-views
-C:cbd66be53	commit	fix: theme picker scroll follows keyboard selection	scrollIntoView on arrow keys in picker	theme picker, scroll, keyboard selection	RULE	FEATURE-NOT-PORTED	-	themes-zoom
+C:cbd66be53	commit	fix: theme picker scroll follows keyboard selection	scrollIntoView on arrow keys in picker	theme picker, scroll, keyboard selection	RULE	HONOURED-TESTED	-	themes-zoom
 C:c867e7b52	commit	fix: match drag ghost font size to tiles view (13px)	DOM drag ghost styling	drag ghost, font size	N/A-WEBVIEW	-	-	dnd
 C:c66d8fb00	commit	fix: change drag ghost layout to icon on top, text below	DOM drag ghost styling	drag ghost, layout	N/A-WEBVIEW	-	-	dnd
 C:820757a29	commit	fix: rate-limit watcher-triggered refreshes to prevent storms on active directories	2s min interval between refreshes per directory	refresh storm, /tmp, CPU, watcher, flicker	RULE	HONOURED-TESTED	-	watcher-refresh

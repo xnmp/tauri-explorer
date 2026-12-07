@@ -23,8 +23,8 @@ use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString,
-    TestAppContext, WindowBounds, WindowOptions,
+    AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString, TestAppContext,
+    WindowBounds, WindowOptions, px, size,
 };
 use tempfile::TempDir;
 
@@ -399,4 +399,162 @@ fn a_theme_reload_during_a_preview_keeps_the_preview_and_the_saved_theme(cx: &mu
     assert_eq!(cx.read(|cx| Tokens::get(cx).t), tahoe, "the preview stays");
     keys(cx, &fx, "escape");
     assert_eq!(cx.read(|cx| Tokens::get(cx).t), saved, "and reverts");
+}
+
+/// `e2e/interaction-theme-controls.spec.ts`: custom theme controls remain
+/// keyboard-operable in a narrow 480x640 window, and the selected picker row
+/// draws in the previewed theme's `--accent` background and `--text-on-accent`
+/// foreground.
+#[gpui_kit::test]
+fn custom_theme_controls_stay_keyboard_operable_in_a_narrow_window(cx: &mut TestAppContext) {
+    const CUSTOM: &str = r#"
+[data-theme="keyboard-custom"] {
+  color-scheme: dark;
+  --theme-name: "Keyboard Custom";
+  --theme-description: "Interaction test";
+  --background-solid: #17141f;
+  --divider: #312943;
+  --text-primary: #f7efff;
+  --text-secondary: #d7c8e8;
+  --text-tertiary: #aa96bf;
+  --text-on-accent: #160f1d;
+  --accent: #e4a8ff;
+  --surface-stroke: #57466b;
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("files");
+    let config = base.join("config");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(config.join("themes")).unwrap();
+    fs::write(config.join("themes/keyboard-custom.css"), CUSTOM).unwrap();
+    let start = s(&root);
+    let config_watch = ManualConfigWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.config_watcher = Rc::new(config_watch.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(480.), px(640.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        config,
+        handle,
+        ws,
+        config_watch,
+    };
+    settle(cx, &fx);
+
+    open_picker(cx, &fx);
+    let dialog_bounds = cx
+        .update_window(fx.handle, |_, w, _| w.find("theme-picker").bounds())
+        .unwrap();
+    assert!(f32::from(dialog_bounds.left()) >= 0.0);
+    assert!(f32::from(dialog_bounds.right()) <= 480.0);
+
+    type_text(cx, &fx, "Keyboard Custom");
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("keyboard-custom"));
+
+    // Tokens reflect the live previewed custom theme.
+    let tk = cx.read(|cx| Tokens::get(cx).t);
+    assert_eq!(tk.accent, Rgba(0xe4, 0xa8, 0xff, 255));
+    assert_eq!(tk.text_on_accent, Rgba(0x16, 0x0f, 0x1d, 255));
+
+    // The selected option row paints in --accent (not the 8% selection wash).
+    let row_bounds = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.find("theme-option-selected").bounds()
+        })
+        .unwrap();
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let painted_bg = quads
+        .into_iter()
+        .rev()
+        .find(|q| {
+            let qb = q.bounds;
+            (qb.origin.x.0 / scale - f32::from(row_bounds.left())).abs() < 1.0
+                && (qb.origin.y.0 / scale - f32::from(row_bounds.top())).abs() < 1.0
+                && (qb.size.width.0 / scale - f32::from(row_bounds.size.width)).abs() < 1.0
+                && q.background.as_solid().is_some_and(|c| c.a > 0.01)
+        })
+        .and_then(|q| q.background.as_solid())
+        .map(|c| {
+            let rgba = c.to_rgb();
+            Rgba(
+                (rgba.r * 255.0).round() as u8,
+                (rgba.g * 255.0).round() as u8,
+                (rgba.b * 255.0).round() as u8,
+                (rgba.a * 255.0).round() as u8,
+            )
+        });
+    assert!(f32::from(row_bounds.right()) <= 480.0);
+    assert_eq!(
+        painted_bg,
+        Some(Rgba(0xe4, 0xa8, 0xff, 255)),
+        "selected row paints --accent"
+    );
+
+    keys(cx, &fx, "enter");
+    assert!(!picker_open(cx, &fx));
+    assert_eq!(saved_theme(&fx).as_deref(), Some("keyboard-custom"));
+}
+
+/// `C:cbd66be53`: ThemePicker scroll follows keyboard selection so the
+/// highlighted row stays within the list's visible viewport.
+#[gpui_kit::test]
+fn theme_picker_scroll_follows_keyboard_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker(cx, &fx);
+    // Navigate down to the bottom of the 12 built-in themes (past the 400px max_h).
+    for _ in 0..11 {
+        keys(cx, &fx, "down");
+    }
+    assert_eq!(selected(cx, &fx).as_deref(), Some("gruvbox"));
+    let (list_bounds, row_bounds) = cx
+        .update_window(fx.handle, |_, w, _| {
+            (
+                w.find("theme-picker-list").bounds(),
+                w.find("theme-option-selected").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        f32::from(row_bounds.top()) >= f32::from(list_bounds.top()) - 1.0
+            && f32::from(row_bounds.bottom()) <= f32::from(list_bounds.bottom()) + 1.0,
+        "selected row {row_bounds:?} must be inside visible list {list_bounds:?}"
+    );
+    // And opening on a bottom theme scrolls to it right away.
+    keys(cx, &fx, "enter");
+    open_picker(cx, &fx);
+    assert_eq!(selected(cx, &fx).as_deref(), Some("gruvbox"));
+    let (list_bounds, row_bounds) = cx
+        .update_window(fx.handle, |_, w, _| {
+            (
+                w.find("theme-picker-list").bounds(),
+                w.find("theme-option-selected").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        f32::from(row_bounds.top()) >= f32::from(list_bounds.top()) - 1.0
+            && f32::from(row_bounds.bottom()) <= f32::from(list_bounds.bottom()) + 1.0,
+        "initial selection {row_bounds:?} must scroll into visible list {list_bounds:?}"
+    );
 }

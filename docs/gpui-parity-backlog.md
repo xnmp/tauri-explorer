@@ -90,29 +90,31 @@ Batch L, in progress: layout themes (Default, Soft Cards, Floating Islands, Hair
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
 | `LB:floating-islands` | `e2e/floating-islands.spec.ts` | Partial | Islands and the tab seam resolved from the stylesheet and drawn (T: `tests/ui_layouts.rs`, `domain::island_seam`; P: island scenes, `compare.py --geometry`). Left: tab slide frames, the narrow-window band before the first tab, overflow fades, the selected tab's right edge (2 device px short in `islands-tabs-3`), a split pane's own navigation bar (the shell draws one above both), a neighbour's shadow through a translucent island fill (GPUI shadows are not clipped outside their box), top corner radii reading 1.0 device px tighter, the body 3-4 levels darker outside some corners in light themes, the preview's and terminal's grips reaching the gutter. Geometry (hardened checker, every corner of every island): zoom100 and default-main pass every check, the rest fail only on those items (`screenshots/feat/gpui-migration/parity/islands-2026-12-07/`) | Ported; T+P |
-| `LB:interaction-theme-controls` | `e2e/interaction-theme-controls.spec.ts` | Gap | No custom theme controls | Ported; T+P |
+| `LB:interaction-theme-controls` | `e2e/interaction-theme-controls.spec.ts` | Ported (`ui_themes::custom_theme_controls_stay_keyboard_operable_in_a_narrow_window`) | ThemePicker stays within narrow (480×640) windows, keyboard-navigates custom user themes, and paints the selected row in `--accent` with `--text-on-accent` foreground; Enter commits and closes | Ported; T+P |
 | `LB:island-panel-layout` | `e2e/island-panel-layout.spec.ts` | Partial | Terminal and split-pane islands (T). Left: a navigation bar per split pane (the shell has one above the panes), Miller island hoisting | Ported; T+P |
 | `LB:layout-themes` | `e2e/layout-themes.spec.ts` | Partial | Switch Layout..., user layouts with reload, fallback reasons, the islands and Compact toggles (T). Left: Compact's row and chrome heights; Soft Cards' and Hairline Ledger's component restyles (34px bar and tab shape, ledger monospace, row insets, sidebar markers); the fallback notice's Reset; pixel scenes for Soft Cards and Hairline Ledger | Ported; T+P |
-| `LB:theme-accessibility` | `e2e/theme-accessibility.spec.ts` | Partial | Every WebView theme is drawn from its own CSS; the WCAG gate (domain::theme text_meets_wcag_aa_on_every_surface) covers light and dark only | Gaps in note Ported; T+P |
-| `LB:theme-from-image` | `e2e/theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in the Tauri crate (src-tauri/src/palette.rs), not explorer-platform; needs that extraction first | Ported; T+P |
+| `LB:theme-accessibility` | `e2e/theme-accessibility.spec.ts` | Ported (`domain::theme::tests::text_meets_wcag_aa_on_every_surface`) | Every bundled WebView theme (12 themes, premium off and on) passes WCAG 2.1 AA across background, card, card_secondary, acrylic, hover, selection, tile outline, status `-text`, recovery notice, focus stroke, and Git status tints | Gaps in note Ported; T+P |
+| `LB:theme-from-image` | `e2e/theme-from-image.spec.ts` | Gap | Palette extraction (median cut) lives in `explorer_platform::palette::extract_palette`; port `theme-from-palette.ts` and built-in plugin | Ported; T+P |
 | `LB:theme-from-image-selection` | `e2e/theme-from-image-selection.spec.ts` | Gap | No theme-from-image (see theme-from-image.spec.ts) | Ported; T+P |
 | `LB:translucency-opacity` | `e2e/translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting | Ported; T+P |
 | `RM-18` | Layouts (README not-ported) | Open | Miller island hoisting. | T+P |
 | `RM-36` | Context menu (ledger context-menu section) | Open | Not offered: Create Theme from Image. | T+P |
 | `RN-1` | `e2e/context-menu-island-position.spec.ts` (ledger N/A audit) | Partial | The menu is an overlay above every island, opened at the pointer (P: `islands-context-menu`); no headless assertion of its stacking over islands yet. | T+P |
 | `RN-2` | `e2e/tab-outline-matrix-islands.spec.ts` (ledger N/A audit) | Partial | The island seam raster at rest (T: `domain::island_seam`; P: `islands-tabs-3`, `islands-zoom100`). Left: hover and slide frames, 12-tab overflow. | T+P |
+| `L2-1` | Premium breadcrumb pills (batch L report) | Open | Breadcrumb segments use `--breadcrumb-bg`, `--breadcrumb-hover-bg`, `--breadcrumb-active-bg`, `--breadcrumb-radius`, `--breadcrumb-gap` when Premium Theme Effects is on. | T+P |
+| `L2-2` | Settings migration from `macOsVibrancy`/`windowsBackdrop` (batch L report) | Open | Migrate legacy `macOsVibrancy`, `windowsBackdrop`, and `windowsBackdropOpacity` keys into `layoutTheme`, `translucency`, and `translucencyOpacity` (`settings-migration.ts`). | T |
 
 Scar rows (7):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1552-horizon-git-folder-red` | UNCLEAR | themes-zoom | #1552 — Horizon repository folders read as errors |
+| `L:1552-horizon-git-folder-red` | HONOURED-TESTED (batch L2: `domain::theme::tests::repository_folder_git_tint_stays_distinct_from_critical_and_folder_in_every_builtin_theme`) | themes-zoom | #1552 — Horizon repository folders read as errors |
 | `L:791-generated-theme-contrast` | FEATURE-NOT-PORTED | themes-zoom | 791 — Generated-theme text contrast |
-| `C:d52cb1cd5` | FEATURE-NOT-PORTED | themes-zoom | fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998) |
+| `C:d52cb1cd5` | HONOURED-TESTED (batch L2: `domain::theme::tests::a_broken_user_theme_file_does_not_swallow_the_next`, `tests/ui_themes.rs::a_user_theme_paints_is_listed_and_persists_across_a_restart`) | themes-zoom | fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998) |
 | `C:39435d5dc` | FEATURE-NOT-PORTED | themes-zoom | fix: generated-theme-contrast — solve Theme from Image text tokens for WCAG AA (#791) (#1042) |
-| `C:7324c5b0e` | FEATURE-NOT-PORTED | themes-zoom | fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585) |
-| `C:ee9a12f75` | FEATURE-NOT-PORTED | themes-zoom | fix: theme-dedupe-dialog-crash-guard (#585) |
-| `C:cbd66be53` | FEATURE-NOT-PORTED | themes-zoom | fix: theme picker scroll follows keyboard selection |
+| `C:7324c5b0e` | HONOURED-TESTED (batch L2: `tests/ui_themes.rs::a_duplicated_theme_id_lists_once_with_the_last_definition_winning`) | themes-zoom | fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585) |
+| `C:ee9a12f75` | HONOURED-TESTED (batch L2: `tests/ui_themes.rs::a_duplicated_theme_id_lists_once_with_the_last_definition_winning`) | themes-zoom | fix: theme-dedupe-dialog-crash-guard (#585) |
+| `C:cbd66be53` | HONOURED-TESTED (batch L2: `tests/ui_themes.rs::theme_picker_scroll_follows_keyboard_selection`) | themes-zoom | fix: theme picker scroll follows keyboard selection |
 
 ### Batch W: Multi-window and tab transfer
 

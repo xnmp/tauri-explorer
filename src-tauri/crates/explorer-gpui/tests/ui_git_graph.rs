@@ -1407,6 +1407,56 @@ fn drag_handle_x(cx: &mut TestAppContext, fx: &Fixture, id: &str, dx: f32, relea
     settle(cx, fx);
 }
 
+/// `toggleFileDiff` (#366): with the preview pane open a committed file's
+/// diff opens there, read-only (a "commit abc1234" badge and Close alone),
+/// instead of inline; Close puts it away, and with the preview closed the
+/// inline diff is back.
+#[gpui_kit::test]
+fn a_commit_file_diff_opens_in_the_preview_when_it_is_open(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
+    settle(cx, &fx);
+    click(cx, &fx, &row(&o.feature));
+    click(cx, &fx, "graph-file-f.txt");
+    assert!(!exists(cx, &fx, "graph-file-diff"), "not inline");
+    let (target, lines) = fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.preview().read(cx);
+        (p.diff_target().cloned(), p.diff_lines())
+    });
+    let target = target.expect("the preview shows the diff");
+    assert_eq!(target.path, "f.txt");
+    assert_eq!(target.commit.as_deref(), Some(o.feature.as_str()));
+    assert!(lines.contains(&"+f".to_string()), "{lines:?}");
+    // The workspace re-checks the preview on any pane change: a commit's
+    // diff needs no Source Control panel to stay.
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |_, cx| cx.notify())
+    });
+    settle(cx, &fx);
+    assert!(
+        fx.ws
+            .read_with(cx, |ws, cx| ws.preview().read(cx).diff_target().is_some()),
+        "still shown"
+    );
+    let short: String = o.feature.chars().take(7).collect();
+    assert_eq!(
+        texts_in(cx, &fx, "diff-commit"),
+        [format!("commit {short}")]
+    );
+    assert_eq!(texts_in(cx, &fx, "diff-actions"), ["Close"]);
+    click(cx, &fx, "diff-close");
+    assert!(fx
+        .ws
+        .read_with(cx, |ws, cx| ws.preview().read(cx).diff_target().is_none()));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = false));
+    settle(cx, &fx);
+    click(cx, &fx, "graph-file-f.txt");
+    assert!(
+        exists(cx, &fx, "graph-file-diff"),
+        "inline without the preview"
+    );
+}
+
 #[gpui_kit::test]
 fn inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata(
     cx: &mut TestAppContext,

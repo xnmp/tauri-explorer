@@ -290,8 +290,10 @@ impl PaneView {
                         root: root.clone(),
                         path: path.clone(),
                         staged: *staged,
+                        commit: None,
                     }))
                 }
+                ScmEvent::CloseDiff => cx.emit(PaneEvent::CloseDiff),
                 ScmEvent::ShowHistory { root, path } => {
                     this.show_file_history(root, path, window, cx)
                 }
@@ -309,6 +311,30 @@ impl PaneView {
         self.git.scm = panel;
         if let Some((graph, _)) = &self.git.graph {
             graph.update(cx, |g, cx| g.reload(cx));
+        }
+    }
+
+    /// An action from the preview's diff of this pane's panel: the panel
+    /// runs it (its mutations are serialized there).
+    /// A diff button for `target`; the panel runs it only while it still
+    /// shows that diff.
+    pub fn scm_diff_action(
+        &mut self,
+        target: crate::model::git::DiffTarget,
+        op: crate::domain::git::DiffOp,
+        patch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(panel) = self.scm_panel(cx) {
+            panel.update(cx, |p, cx| p.diff_action(target, op, patch, window, cx));
+        }
+    }
+
+    /// The preview closed the panel's diff.
+    pub fn scm_diff_closed(&mut self, cx: &mut Context<Self>) {
+        if let Some((panel, _)) = &self.git.scm {
+            panel.update(cx, |p, cx| p.diff_closed(cx));
         }
     }
 
@@ -402,6 +428,14 @@ impl PaneView {
             GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
             GraphEvent::RepoChanged => this.refresh_git(cx),
             GraphEvent::TargetsChanged => cx.emit(PaneEvent::GraphTargetsChanged),
+            GraphEvent::OpenCommitDiff { root, oid, path } => {
+                cx.emit(PaneEvent::OpenDiff(crate::model::git::DiffTarget {
+                    root: root.clone(),
+                    path: path.clone(),
+                    staged: false,
+                    commit: Some(oid.clone()),
+                }))
+            }
         });
         self.git.graph = Some((graph, sub));
     }

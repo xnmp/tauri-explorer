@@ -101,6 +101,24 @@ impl GitGraphView {
         cx: &mut Context<Self>,
     ) {
         let row = self.graph.selected_row();
+        // With the preview pane open a committed file's diff shows there
+        // (`toggleFileDiff`, #366). Uncommitted files keep the inline diff:
+        // the WebView hands those to the SCM store only when it owns this
+        // repository, which the shell's per-pane panel does not track here.
+        if oid != UNCOMMITTED_OID && AppState::get(cx).settings.show_preview_pane {
+            self.graph.close_file_diff();
+            self.diff_task = None;
+            if let Some(r) = row {
+                self.invalidate_row_height(r);
+            }
+            cx.emit(GraphEvent::OpenCommitDiff {
+                root: self.graph.root().to_string(),
+                oid,
+                path,
+            });
+            cx.notify();
+            return;
+        }
         let Some(ticket) = self.graph.toggle_file_diff(&path, staged) else {
             self.diff_task = None;
             if let Some(r) = row {

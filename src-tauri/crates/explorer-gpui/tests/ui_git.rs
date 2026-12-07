@@ -589,7 +589,10 @@ fn the_panel_outside_a_repository_says_so(cx: &mut TestAppContext) {
     let plain = tempfile::tempdir().unwrap();
     let plain_root = fs::canonicalize(plain.path()).unwrap();
     navigate(cx, &fx, &plain_root);
-    assert_eq!(texts_in(cx, &fx, "scm-empty"), ["Not a git repository"]);
+    assert_eq!(
+        texts_in(cx, &fx, "scm-empty"),
+        ["Not a git repository", "Initialize Repository"]
+    );
     assert!(!exists(cx, &fx, "scm-commit"));
 }
 

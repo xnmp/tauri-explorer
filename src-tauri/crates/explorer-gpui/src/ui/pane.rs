@@ -253,6 +253,8 @@ pub enum PaneEvent {
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
     OpenDiff(crate::model::git::DiffTarget),
+    /// The SCM panel's diff is gone (its file discarded): close it.
+    CloseDiff,
     /// The SCM panel re-read repository `root`.
     ScmLoaded(String),
 }

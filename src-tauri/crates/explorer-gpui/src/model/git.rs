@@ -274,6 +274,12 @@ pub struct ScmState {
     /// The filter query (#517): narrows the rows shown, never what a
     /// commit acts on.
     pub filter: String,
+    /// The row the keyboard selection is on (`selectedPath`), with its
+    /// section: Enter opens that row's diff.
+    selected: Option<(Section, String)>,
+    /// The diff the preview shows from this panel (`activeDiff`): path and
+    /// side.
+    active_diff: Option<(String, bool)>,
 }
 
 impl ScmState {
@@ -290,8 +296,16 @@ impl ScmState {
                 self.snapshot = None;
             }
             self.dir = dir.to_string();
+            // `activatePath` drops both: they named rows of another folder.
+            self.selected = None;
+            self.active_diff = None;
         }
         self.tickets.issue()
+    }
+
+    /// The ticket the next [`Self::request`] issues is newer than this one.
+    pub fn last_ticket(&self) -> u64 {
+        self.tickets.next
     }
 
     pub fn apply(&mut self, ticket: u64, result: Result<ScmSnapshot, String>) -> bool {
@@ -303,6 +317,8 @@ impl ScmState {
                 if snapshot.summary.repo_root != self.repo_root().map(str::to_string) {
                     self.commit_error = None;
                     self.amend = false;
+                    self.selected = None;
+                    self.active_diff = None;
                 }
                 self.snapshot = Some(snapshot);
                 self.load_error = None;
@@ -384,15 +400,84 @@ impl ScmState {
         }
         true
     }
+
+    /// The rows in the order the panel draws them (`visibleScmRowPaths`):
+    /// filtered, skipping collapsed sections and, in the tree view,
+    /// collapsed folders. Arrow keys walk this list.
+    pub fn visible_rows(&self, tree: bool) -> Vec<(Section, String)> {
+        let collapsed = self.collapsed_folders();
+        let filtering = crate::domain::git::scm_filter_active(&self.filter);
+        Section::ALL
+            .iter()
+            .filter(|s| self.expanded(**s))
+            .flat_map(|&section| {
+                let rows: Vec<GitFileEntry> = self.rows(section).into_iter().cloned().collect();
+                let paths: Vec<String> = if tree {
+                    crate::domain::git::scm_tree_rows(&rows, &collapsed, filtering)
+                        .into_iter()
+                        .filter_map(|r| match r {
+                            crate::domain::git::ScmTreeRow::File { entry, .. } => Some(entry.path),
+                            crate::domain::git::ScmTreeRow::Folder { .. } => None,
+                        })
+                        .collect()
+                } else {
+                    rows.into_iter().map(|r| r.path).collect()
+                };
+                paths.into_iter().map(move |p| (section, p))
+            })
+            .collect()
+    }
+
+    pub fn selected(&self) -> Option<&(Section, String)> {
+        self.selected.as_ref()
+    }
+
+    /// Whether `path` is the selected row's (`.row.selected` is keyed by
+    /// path, so a file in two sections shows selected in both).
+    pub fn is_selected(&self, path: &str) -> bool {
+        self.selected.as_ref().is_some_and(|(_, p)| p == path)
+    }
+
+    pub fn select(&mut self, row: Option<(Section, String)>) {
+        self.selected = row;
+    }
+
+    /// Moves the selection one visible row down or up; returns whether it
+    /// changed.
+    pub fn step_selection(&mut self, tree: bool, down: bool) -> bool {
+        let rows = self.visible_rows(tree);
+        let next = crate::domain::git::next_scm_selection(&rows, self.selected.as_ref(), down);
+        if next.is_none() || next == self.selected {
+            return false;
+        }
+        self.selected = next;
+        true
+    }
+
+    pub fn active_diff(&self) -> Option<&(String, bool)> {
+        self.active_diff.as_ref()
+    }
+
+    /// `openDiff`: the diff shown is this row's, which is also selected.
+    pub fn set_active_diff(&mut self, section: Section, path: &str, staged: bool) {
+        self.active_diff = Some((path.to_string(), staged));
+        self.selected = Some((section, path.to_string()));
+    }
+
+    pub fn clear_active_diff(&mut self) {
+        self.active_diff = None;
+    }
 }
 
-/// A working-tree diff the preview shows: repository, repo-relative path,
-/// and which side.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A diff the preview shows: repository, repo-relative path, and which
+/// side of the working tree, or the commit a git-graph file belongs to
+/// (`scm.openCommitDiff`, #366: read-only, no stage / discard actions).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DiffTarget {
     pub root: String,
     pub path: String,
     pub staged: bool,
+    pub commit: Option<String>,
 }
 
 /// The preview's working-tree diff (`state/preview-diff.svelte.ts`). One
@@ -487,6 +572,104 @@ pub fn unstage(root: &str, paths: &[String]) -> Result<(), String> {
     let repo = open_repo_at(root).map_err(|e| e.to_string())?;
     let tree = head_tree(&repo).map_err(|e| e.to_string())?;
     reset_index_paths(&repo, tree.as_ref(), paths).map_err(|e| e.to_string())
+}
+
+// ── Platform operations (`explorer_platform::git`, `git_actions`) ─────────
+//
+// Each runs on the platform runtime and resolves on any executor; the panel
+// awaits it through `ui::mutations::tracked`.
+
+fn platform<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, explorer_platform::error::AppError>>
+        + Send
+        + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> + Send + 'static {
+    let job = crate::model::platform::spawn(work);
+    async move { job.await.map_err(|e| e.to_string()) }
+}
+
+/// `git_discard`: the shared safety rules (#1604-#1616) decide what may be
+/// reverted or removed.
+pub fn discard(
+    root: String,
+    paths: Vec<String>,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    platform(explorer_platform::git::git_discard(root, paths, None))
+}
+
+/// `git_apply_patch`: one hunk to the index or the working tree.
+pub fn apply_patch(
+    root: String,
+    patch: String,
+    op: crate::domain::git::DiffOp,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    use crate::domain::git::DiffOp;
+    use explorer_platform::git::GitPatchAction;
+    let action = match op {
+        DiffOp::UnstageHunk | DiffOp::Unstage => GitPatchAction::Unstage,
+        DiffOp::DiscardHunk | DiffOp::Discard => GitPatchAction::Discard,
+        DiffOp::StageHunk | DiffOp::Stage => GitPatchAction::Stage,
+    };
+    platform(explorer_platform::git::git_apply_patch(root, patch, action))
+}
+
+/// `git_init` at `dir`; the new (or existing) repository root.
+pub fn init(
+    dir: String,
+) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static {
+    platform(explorer_platform::git::git_init(dir))
+}
+
+/// `git_add_to_gitignore`: the anchored, escaped, idempotent entry (#1591);
+/// the path as added, for the toast.
+pub fn ignore(
+    root: String,
+    entry: String,
+) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static {
+    platform(explorer_platform::git::git_add_to_gitignore(root, entry))
+}
+
+/// `git_archive_untracked`: into `.archive/<same path>`, which is ignored.
+pub fn archive(
+    root: String,
+    paths: Vec<String>,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    platform(explorer_platform::git::git_archive_untracked(root, paths))
+}
+
+/// `git_trash_untracked`: to the OS trash.
+pub fn trash(
+    root: String,
+    paths: Vec<String>,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    platform(explorer_platform::git::git_trash_untracked(root, paths))
+}
+
+/// The banner's Abort for the operation in progress.
+pub fn abort(
+    root: String,
+    op: crate::domain::git::OpAbort,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    use crate::domain::git::OpAbort;
+    use explorer_platform::git_actions as a;
+    let job: std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<(), explorer_platform::error::AppError>> + Send,
+        >,
+    > = match op {
+        OpAbort::Merge => Box::pin(a::git_merge_abort(root)),
+        OpAbort::Rebase => Box::pin(a::git_rebase_abort(root)),
+        OpAbort::CherryPick => Box::pin(a::git_cherry_pick_abort(root)),
+        OpAbort::Revert => Box::pin(a::git_revert_abort(root)),
+    };
+    platform(job)
+}
+
+/// The banner's Continue for a rebase whose conflicts are resolved.
+pub fn rebase_continue(
+    root: String,
+) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+    platform(explorer_platform::git_actions::git_rebase_continue(root))
 }
 
 /// Blocking: commit (or amend) the index.
@@ -875,6 +1058,7 @@ mod tests {
             root: "/r".into(),
             path: "a.txt".into(),
             staged: false,
+            commit: None,
         };
         let mut d = WorkingDiff::default();
         let first = d.request(t.clone()).unwrap();

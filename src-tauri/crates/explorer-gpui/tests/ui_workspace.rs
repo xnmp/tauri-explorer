@@ -868,6 +868,39 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
     );
 }
 
+/// `audit-frontend-batch.spec.ts` "context menu hints follow rebound and
+/// unbound commands": the menu reads each hint from the live keymap, so a
+/// rebound Copy shows its new key, an unbound Cut shows none, and Rename
+/// keeps its default.
+#[gpui_kit::test]
+fn context_menu_hints_follow_rebound_and_unbound_commands(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |state| {
+        state
+            .store
+            .keybindings
+            .insert("edit.copy".into(), Some("Ctrl+Shift+Y".into()));
+        state.store.keybindings.insert("edit.cut".into(), None);
+    });
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    let texts = texts_in(cx, &fx, "popup-menu");
+    let after = |label: &str| {
+        let at = texts.iter().position(|t| t == label).expect(label);
+        texts.get(at + 1).cloned().unwrap_or_default()
+    };
+    assert_eq!(after("Copy"), "Ctrl+Shift+Y", "{texts:?}");
+    assert_eq!(after("Rename"), "F2", "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Ctrl+X"),
+        "an unbound Cut shows no hint: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Ctrl+C"),
+        "the old Copy key is gone: {texts:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     let fx = fixture(cx);

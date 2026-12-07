@@ -1,6 +1,7 @@
 //! Unified-diff parsing for the SCM diff view (`domain/diff.ts`, #55): the
 //! text `explorer_platform::git::git_diff` returns, as a line stream with
-//! kinds and old/new line numbers, plus the view's badge.
+//! kinds and old/new line numbers, the view's badge, and each hunk as a
+//! patch `git apply` takes on its own (hunk staging).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
@@ -22,6 +23,15 @@ pub struct DiffLine {
     pub new_line: Option<u32>,
 }
 
+/// One hunk as a complete patch (`DiffHunk`): the file preamble and the
+/// hunk's own lines, which `git apply` needs together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffHunk {
+    /// Index in [`ParsedDiff::lines`] of the hunk's `@@` line.
+    pub line_index: usize,
+    pub patch: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedDiff {
     pub binary: bool,
@@ -30,6 +40,14 @@ pub struct ParsedDiff {
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub lines: Vec<DiffLine>,
+    pub hunks: Vec<DiffHunk>,
+}
+
+impl ParsedDiff {
+    /// The hunk whose `@@` line is `lines[line_index]`.
+    pub fn hunk_at(&self, line_index: usize) -> Option<&DiffHunk> {
+        self.hunks.iter().find(|h| h.line_index == line_index)
+    }
 }
 
 fn strip_prefix(p: &str) -> String {
@@ -54,14 +72,7 @@ fn hunk_start(line: &str) -> Option<(u32, u32)> {
 pub fn parse_unified_diff(text: &str) -> ParsedDiff {
     let mut out = ParsedDiff::default();
     let (mut old, mut new, mut in_hunk) = (0u32, 0u32, false);
-    let mut raw: Vec<&str> = if text.is_empty() {
-        Vec::new()
-    } else {
-        text.split('\n').collect()
-    };
-    if raw.last() == Some(&"") {
-        raw.pop();
-    }
+    let raw = raw_lines(text);
     let mut push = |kind, text: &str, old_line, new_line| {
         out.lines.push(DiffLine {
             kind,
@@ -72,7 +83,7 @@ pub fn parse_unified_diff(text: &str) -> ParsedDiff {
     };
     let mut paths: (Option<String>, Option<String>, bool, bool, bool) =
         (None, None, false, false, false);
-    for line in raw {
+    for &line in &raw {
         if line.starts_with("diff --git ") {
             in_hunk = false;
             push(LineKind::Header, line, None, None);
@@ -130,15 +141,77 @@ pub fn parse_unified_diff(text: &str) -> ParsedDiff {
     out.added = paths.2;
     out.deleted = paths.3;
     out.binary = paths.4;
+    out.hunks = extract_hunks(&raw, &out.lines);
     out
+}
+
+/// The diff text as lines, without the empty one after a final newline.
+fn raw_lines(text: &str) -> Vec<&str> {
+    let mut raw: Vec<&str> = if text.is_empty() {
+        Vec::new()
+    } else {
+        text.split('\n').collect()
+    };
+    if raw.last() == Some(&"") {
+        raw.pop();
+    }
+    raw
+}
+
+/// `extractDiffHunks`: each hunk as its own patch, repeating the preamble
+/// (`diff --git`, `index`, `---`, `+++`) because `git apply` needs the file
+/// names as well as the selected `@@` block. Aligned with the parsed hunk
+/// lines by order.
+fn extract_hunks(raw: &[&str], lines: &[DiffLine]) -> Vec<DiffHunk> {
+    let starts: Vec<usize> = raw
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| hunk_start(l).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&first) = starts.first() else {
+        return Vec::new();
+    };
+    let preamble = &raw[..first];
+    let rendered = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.kind == LineKind::Hunk)
+        .map(|(i, _)| i);
+    starts
+        .iter()
+        .enumerate()
+        .zip(rendered)
+        .map(|((n, &start), line_index)| {
+            let end = starts.get(n + 1).copied().unwrap_or(raw.len());
+            let mut patch = preamble
+                .iter()
+                .chain(&raw[start..end])
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n");
+            patch.push('\n');
+            DiffHunk { line_index, patch }
+        })
+        .collect()
 }
 
 /// `visibleDiffLines`: file headers and git metadata are not drawn.
 pub fn visible_lines(parsed: &ParsedDiff) -> Vec<&DiffLine> {
+    visible_indexed(parsed)
+        .into_iter()
+        .map(|(_, l)| l)
+        .collect()
+}
+
+/// [`visible_lines`] with each line's index in [`ParsedDiff::lines`] (a
+/// hunk line finds its patch with [`ParsedDiff::hunk_at`]).
+pub fn visible_indexed(parsed: &ParsedDiff) -> Vec<(usize, &DiffLine)> {
     parsed
         .lines
         .iter()
-        .filter(|l| !matches!(l.kind, LineKind::Header | LineKind::Meta))
+        .enumerate()
+        .filter(|(_, l)| !matches!(l.kind, LineKind::Header | LineKind::Meta))
         .collect()
 }
 
@@ -207,5 +280,39 @@ mod tests {
         assert_eq!(subtitle(&renamed, true), "renamed from a.txt");
         assert!(parse_unified_diff("Binary files a/x and b/x differ\n").binary);
         assert!(parse_unified_diff("").lines.is_empty());
+    }
+
+    /// `extractDiffHunks`: two hunks become two patches, each with the file
+    /// preamble, its own lines (including a "No newline" marker) and a
+    /// final newline, keyed by the rendered `@@` line.
+    #[test]
+    fn each_hunk_is_a_patch_with_the_preamble() {
+        let text = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-a\n+A\n b\n@@ -10,2 +10,2 @@\n y\n-z\n+Z\n\\ No newline at end of file\n";
+        let p = parse_unified_diff(text);
+        assert_eq!(p.hunks.len(), 2);
+        let pre = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n";
+        assert_eq!(
+            p.hunks[0].patch,
+            format!("{pre}@@ -1,2 +1,2 @@\n-a\n+A\n b\n")
+        );
+        assert_eq!(
+            p.hunks[1].patch,
+            format!("{pre}@@ -10,2 +10,2 @@\n y\n-z\n+Z\n\\ No newline at end of file\n")
+        );
+        for h in &p.hunks {
+            assert_eq!(p.lines[h.line_index].kind, LineKind::Hunk);
+            assert_eq!(p.hunk_at(h.line_index), Some(h));
+        }
+        assert!(p.lines[p.hunks[1].line_index].text.starts_with("@@ -10,2"));
+        let shown = visible_indexed(&p);
+        assert_eq!(
+            shown[0].0, p.hunks[0].line_index,
+            "the first drawn line is the first hunk"
+        );
+        // No hunks: a binary or empty diff has nothing to apply.
+        assert!(parse_unified_diff("Binary files a/x and b/x differ\n")
+            .hunks
+            .is_empty());
+        assert!(parse_unified_diff("").hunks.is_empty());
     }
 }

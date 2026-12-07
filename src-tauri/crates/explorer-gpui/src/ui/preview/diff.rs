@@ -1,15 +1,20 @@
 //! The SCM diff in the preview pane (`PreviewDiffView.svelte`, #55): a row
 //! clicked in the Source Control panel shows its staged or unstaged diff
 //! here, with the file name, a badge and the repository-relative path, until
-//! the pane's selection changes. The text comes from `explorer_platform`'s
-//! `git::git_diff`; the request rules are `model::git::WorkingDiff`.
+//! the pane's selection changes, with Open File / Stage / Unstage / Discard /
+//! Close and per-hunk Stage / Unstage / Discard (`PreviewDiffLines.svelte`),
+//! which the workspace hands to the panel that opened it. The text comes
+//! from `explorer_platform`'s `git::git_diff`; the request rules are
+//! `model::git::WorkingDiff`.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::PreviewView;
+use super::{DiffRequest, PreviewEvent, PreviewView};
 use crate::domain::diff::{self, LineKind};
+use crate::domain::git::DiffOp;
+use crate::domain::theme::Rgba;
 use crate::model::git::DiffTarget;
 use crate::ui::theme::Tokens;
 
@@ -25,7 +30,13 @@ impl PreviewView {
     /// Repository `root` was re-read: the diff shown from it loads again,
     /// so an edit made since appears (coalesced while one is loading).
     pub fn recheck_diff(&mut self, root: &str, cx: &mut Context<Self>) {
-        let Some(target) = self.diff.target().filter(|t| t.root == root).cloned() else {
+        // A commit's diff never changes.
+        let Some(target) = self
+            .diff
+            .target()
+            .filter(|t| t.root == root && t.commit.is_none())
+            .cloned()
+        else {
             return;
         };
         self.open_diff(target, cx);
@@ -55,6 +66,22 @@ impl PreviewView {
     }
 
     fn load_diff(&mut self, generation: u64, target: DiffTarget, cx: &mut Context<Self>) {
+        if let Some(oid) = target.commit.clone() {
+            let (root, path) = (target.root.clone(), target.path.clone());
+            let job = cx.background_executor().spawn(async move {
+                explorer_platform::git_history::commit_file_diff_at(&root, &oid, &path)
+                    .map_err(|e| e.to_string())
+            });
+            self.diff_task = Some(cx.spawn(async move |this, cx| {
+                let result = job.await;
+                this.update(cx, |this, cx| {
+                    this.diff.land(generation, result);
+                    cx.notify();
+                })
+                .ok();
+            }));
+            return;
+        }
         let request = explorer_platform::git::git_diff(
             target.root.clone(),
             target.path.clone(),
@@ -75,7 +102,20 @@ impl PreviewView {
         }));
     }
 
-    pub(super) fn render_diff(&self, tk: &Tokens, mono: SharedString) -> Option<AnyElement> {
+    /// The diff's buttons (`.diff-actions`) and hunk buttons emit the
+    /// request; the workspace hands it to the panel that opened the diff.
+    fn request(&self, request: DiffRequest, cx: &mut Context<Self>) {
+        if let Some(target) = self.diff.target().cloned() {
+            cx.emit(PreviewEvent::Diff(target, request));
+        }
+    }
+
+    pub(super) fn render_diff(
+        &self,
+        tk: &Tokens,
+        mono: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let target = self.diff.target()?;
         let name = target
             .path
@@ -83,62 +123,114 @@ impl PreviewView {
             .next()
             .unwrap_or(&target.path)
             .to_string();
+        let staged = target.staged;
         let badge = self
             .diff
             .parsed
             .as_ref()
-            .map(|p| diff::subtitle(p, target.staged))
+            .map(|p| diff::subtitle(p, staged))
             .unwrap_or_else(|| {
-                if target.staged {
+                if staged {
                     "staged".into()
                 } else {
                     "unstaged".into()
                 }
             });
-        let badge_id = if target.staged {
-            "diff-staged"
-        } else {
-            "diff-unstaged"
+        let commit = target.commit.clone();
+        let badge = match &commit {
+            Some(oid) => format!("commit {}", oid.chars().take(7).collect::<String>()),
+            None => badge,
         };
+        let badge_id = match (&commit, staged) {
+            (Some(_), _) => "diff-commit",
+            (None, true) => "diff-staged",
+            (None, false) => "diff-unstaged",
+        };
+        // `.diff-staged`: green 20% under #16a34a; `.diff-unstaged`: the
+        // accent at 15% under the accent text; a commit's badge keeps
+        // `.preview-type-badge`'s accent at 12%.
+        let (badge_fg, badge_bg) = match (&commit, staged) {
+            (Some(_), _) => (tk.t.status_text.accent, tk.t.accent.mix_transparent(12.0)),
+            (None, true) => (
+                Rgba::hex(0x16a34a),
+                Rgba::hex(0x22c55e).mix_transparent(20.0),
+            ),
+            (None, false) => (tk.t.status_text.accent, tk.t.accent.mix_transparent(15.0)),
+        };
+        let added = self.diff.parsed.as_ref().is_some_and(|p| p.added);
         let lines: Vec<AnyElement> = self
             .diff
             .parsed
             .as_ref()
-            .map(|p| diff::visible_lines(p))
-            .unwrap_or_default()
-            .into_iter()
-            .enumerate()
-            .map(|(i, line)| {
-                let (bg, fg) = match line.kind {
-                    LineKind::Add => (Some(tk.c(|t| t.success.mix_transparent(14.0))), None),
-                    LineKind::Remove => (Some(tk.c(|t| t.critical.mix_transparent(14.0))), None),
-                    LineKind::Hunk => (None, Some(tk.c(|t| t.text_tertiary))),
-                    _ => (None, None),
-                };
-                let text = line_text(line);
-                div()
-                    .id(("diff-line", i))
-                    .test_support()
-                    .px(tk.px(8.))
-                    .whitespace_nowrap()
-                    .when_some(bg, |d, bg| d.bg(bg))
-                    .when_some(fg, |d, fg| d.text_color(fg))
-                    .child(text.clone().test_text(text))
-                    .into_any_element()
+            .map(|p| {
+                diff::visible_indexed(p)
+                    .into_iter()
+                    .map(|(index, line)| {
+                        // A commit's diff is read-only: no hunk actions.
+                        let hunk = p
+                            .hunk_at(index)
+                            .filter(|_| commit.is_none())
+                            .map(|h| h.patch.clone());
+                        self.render_line(index, line, hunk, staged, added, tk, cx)
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
         let status = if self.diff.loading {
             Some("Loading diff\u{2026}".to_string())
         } else if let Some(e) = &self.diff.error {
             Some(e.clone())
         } else if self.diff.parsed.as_ref().is_some_and(|p| p.binary) {
-            Some("Binary file".to_string())
+            Some("Binary file changed".to_string())
         } else if lines.is_empty() {
             Some("No changes to display".to_string())
         } else {
             None
         };
+        let divider = tk.c(|t| t.divider.over(t.background));
         let path = target.path.clone();
+        let mut actions = Vec::new();
+        // A historical diff offers Close alone (#366).
+        if commit.is_none() {
+            actions.push(self.action_button(
+                "diff-open-file",
+                "Open File",
+                false,
+                DiffRequest::OpenFile,
+                tk,
+                cx,
+            ));
+            if staged {
+                actions.push(self.action_button(
+                    "diff-unstage",
+                    "Unstage",
+                    false,
+                    DiffRequest::Op(DiffOp::Unstage, None),
+                    tk,
+                    cx,
+                ));
+            } else {
+                actions.push(self.action_button(
+                    "diff-stage",
+                    "Stage",
+                    false,
+                    DiffRequest::Op(DiffOp::Stage, None),
+                    tk,
+                    cx,
+                ));
+                if !added {
+                    actions.push(self.action_button(
+                        "diff-discard",
+                        "Discard",
+                        true,
+                        DiffRequest::Op(DiffOp::Discard, None),
+                        tk,
+                        cx,
+                    ));
+                }
+            }
+        }
+        actions.push(self.action_button("diff-close", "Close", false, DiffRequest::Close, tk, cx));
         Some(
             div()
                 .id("preview-pane")
@@ -149,19 +241,27 @@ impl PreviewView {
                 .overflow_hidden()
                 .bg(tk.c(|t| t.card.over(t.background)))
                 .child(
+                    // `.preview-header`: the name over the side's pill.
                     div()
                         .flex()
+                        .flex_col()
                         .flex_none()
-                        .items_center()
-                        .gap(tk.px(8.))
+                        .items_start()
+                        .gap(tk.px(6.))
+                        .pt(tk.px(16.))
                         .px(tk.px(16.))
-                        .py(tk.px(10.))
+                        .pb(tk.px(14.))
                         .border_b_1()
-                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .border_color(divider)
                         .child(
                             div()
                                 .id("preview-filename")
                                 .test_support()
+                                .max_w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(tk.px(14.))
                                 .child(name.clone().test_text(name)),
@@ -170,12 +270,31 @@ impl PreviewView {
                             div()
                                 .id(badge_id)
                                 .test_support()
-                                .px(tk.px(6.))
-                                .rounded(tk.px(4.))
-                                .text_size(tk.px(11.))
-                                .bg(tk.c(|t| t.hover))
-                                .child(badge.clone().test_text(badge)),
+                                .px(tk.px(8.))
+                                .py(tk.px(3.))
+                                .rounded_full()
+                                .text_size(tk.px(10.))
+                                .line_height(relative(1.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(crate::ui::theme::hsla(badge_fg))
+                                .bg(crate::ui::theme::hsla(badge_bg))
+                                .child(badge.to_uppercase().test_text(badge)),
                         ),
+                )
+                .child(
+                    // `.diff-actions`: 6px apart in 6px 12px, wrapping.
+                    div()
+                        .id("diff-actions")
+                        .test_support()
+                        .flex()
+                        .flex_none()
+                        .flex_wrap()
+                        .gap(tk.px(6.))
+                        .px(tk.px(12.))
+                        .py(tk.px(6.))
+                        .border_b_1()
+                        .border_color(divider)
+                        .children(actions),
                 )
                 .child(
                     div()
@@ -183,13 +302,14 @@ impl PreviewView {
                         .flex_1()
                         .min_h_0()
                         .overflow_scroll()
-                        .py(tk.px(6.))
                         .font_family(mono)
-                        .text_size(tk.px(12.))
+                        .text_size(tk.px(11.))
+                        .line_height(tk.px(18.))
                         .children(status.map(|s| {
                             div()
-                                .px(tk.px(16.))
-                                .text_color(tk.c(|t| t.text_secondary))
+                                .p(tk.px(32.))
+                                .text_center()
+                                .text_color(tk.c(|t| t.text_tertiary))
                                 .child(s.clone().test_text(s))
                         }))
                         .children(lines),
@@ -198,22 +318,212 @@ impl PreviewView {
                     div()
                         .flex()
                         .flex_none()
+                        .justify_between()
                         .gap(tk.px(8.))
                         .px(tk.px(16.))
                         .py(tk.px(8.))
-                        .text_size(tk.px(12.))
+                        .text_size(tk.px(11.))
                         .border_t_1()
-                        .border_color(tk.c(|t| t.divider.over(t.background)))
-                        .child(div().text_color(tk.c(|t| t.text_secondary)).child("Path"))
+                        .border_color(divider)
+                        .child(div().text_color(tk.c(|t| t.text_tertiary)).child("Path"))
                         .child(
                             div()
                                 .id("preview-diff-path")
                                 .test_support()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(tk.c(|t| t.text_secondary))
                                 .child(path.clone().test_text(path)),
                         ),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// `.diff-action-btn`: 3px 10px, a divider outline, 12px secondary
+    /// text; hover fills it, and a danger button turns critical.
+    fn action_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        danger: bool,
+        request: DiffRequest,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = tk.c(|t| t.hover);
+        let primary = tk.c(|t| t.text_primary);
+        let critical = tk.c(|t| t.status_text.critical);
+        let critical_line = tk.c(|t| t.critical);
+        div()
+            .id(id)
+            .test_support()
+            .px(tk.px(10.))
+            .py(tk.px(3.))
+            .rounded(tk.px(4.))
+            .border_1()
+            .border_color(tk.c(|t| t.divider))
+            .text_size(tk.px(12.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .cursor_pointer()
+            .hover(move |s| {
+                if danger {
+                    s.bg(hover).text_color(critical).border_color(critical_line)
+                } else {
+                    s.bg(hover).text_color(primary)
+                }
+            })
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.request(request.clone(), cx)),
+            )
+            .child(label.test_text(label))
+            .into_any_element()
+    }
+
+    /// One `.diff-line`: old and new line numbers in 36px gutters, the
+    /// sigil, then the text; a hunk line carries its stage / unstage /
+    /// discard buttons (`PreviewDiffLines.svelte`).
+    #[allow(clippy::too_many_arguments)]
+    fn render_line(
+        &self,
+        index: usize,
+        line: &diff::DiffLine,
+        hunk: Option<String>,
+        staged: bool,
+        added: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (bg, sigil, sigil_color) = match line.kind {
+            LineKind::Add => (
+                Some(Rgba::hex(0x22c55e).mix_transparent(12.0)),
+                "+",
+                Some(Rgba::hex(0x16a34a)),
+            ),
+            LineKind::Remove => (
+                Some(Rgba::hex(0xef4444).mix_transparent(14.0)),
+                "\u{2212}",
+                Some(Rgba::hex(0xdc2626)),
+            ),
+            LineKind::Hunk => (Some(tk.t.accent.mix_transparent(10.0)), "@", None),
+            _ => (None, " ", None),
+        };
+        let gutter_line = tk.c(|t| t.divider.mix_transparent(50.0));
+        let gutter = |n: Option<u32>| {
+            div()
+                .flex_none()
+                .w(tk.px(36.))
+                .pr(tk.px(4.))
+                .text_right()
+                .border_r_1()
+                .border_color(gutter_line)
+                .text_color(tk.c(|t| t.text_tertiary))
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+        let text = line_text(line);
+        let content = match (line.kind, hunk) {
+            (LineKind::Hunk, Some(patch)) => {
+                let mut buttons = Vec::new();
+                let mut push = |id: &'static str, label: &'static str, op: DiffOp, danger: bool| {
+                    let patch = patch.clone();
+                    buttons.push(self.hunk_button((id, index), label, op, patch, danger, tk, cx));
+                };
+                if staged {
+                    push("hunk-unstage", "Unstage hunk", DiffOp::UnstageHunk, false);
+                } else {
+                    push("hunk-stage", "Stage hunk", DiffOp::StageHunk, false);
+                    if !added {
+                        push("hunk-discard", "Discard hunk", DiffOp::DiscardHunk, true);
+                    }
+                }
+                // `.hunk-content`: the range, then the buttons wrapping
+                // under it in a narrow pane (#792).
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl(tk.px(4.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(tk.px(6.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(text.clone().test_text(text)),
+                    )
+                    .child(div().flex().flex_wrap().gap(tk.px(6.)).children(buttons))
+            }
+            _ => div()
+                .flex_1()
+                .min_w_0()
+                .pl(tk.px(4.))
+                .whitespace_nowrap()
+                .child(text.clone().test_text(text)),
+        };
+        div()
+            .id(("diff-line", index))
+            .test_support()
+            .flex()
+            .min_h(tk.px(18.))
+            .pr(tk.px(8.))
+            .when_some(bg, |d, bg| d.bg(crate::ui::theme::hsla(bg)))
+            .when(line.kind == LineKind::Hunk, |d| {
+                d.text_color(tk.c(|t| t.text_tertiary))
+            })
+            .child(gutter(line.old_line))
+            .child(gutter(line.new_line))
+            .child(
+                div()
+                    .flex_none()
+                    .w(tk.px(14.))
+                    .text_center()
+                    .text_color(match sigil_color {
+                        Some(c) => crate::ui::theme::hsla(c),
+                        None => tk.c(|t| t.text_tertiary),
+                    })
+                    .child(sigil),
+            )
+            .child(content)
+            .into_any_element()
+    }
+
+    /// `.hunk-action`: 1px 3px, a divider outline on the card, 10px.
+    #[allow(clippy::too_many_arguments)]
+    fn hunk_button(
+        &self,
+        id: (&'static str, usize),
+        label: &'static str,
+        op: DiffOp,
+        patch: String,
+        danger: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .test_support()
+            .px(tk.px(3.))
+            .py(tk.px(1.))
+            .rounded(tk.px(4.))
+            .border_1()
+            .border_color(tk.c(|t| t.divider))
+            .bg(tk.c(|t| t.card.over(t.background)))
+            .text_size(tk.px(10.))
+            .text_color(if danger {
+                tk.c(|t| t.status_text.critical)
+            } else {
+                tk.c(|t| t.text_secondary)
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.request(DiffRequest::Op(op, Some(patch.clone())), cx)
+            }))
+            .child(label.test_text(label))
+            .into_any_element()
     }
 }
 

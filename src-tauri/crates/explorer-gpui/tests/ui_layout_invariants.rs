@@ -5,7 +5,10 @@
 //! the bugs they missed (a Tiles grid wider than its pane at 150%) lived in
 //! the configurations nobody wrote a test for.
 //!
-//! `LAYOUT_SWEEP=full` runs the whole matrix instead of the sample.
+//! `LAYOUT_SWEEP=full` runs every configuration instead of the sample, each
+//! window in one layout per group so every configuration meets every
+//! layout across the four windows; `LAYOUT_SWEEP=all` crosses every
+//! configuration with every layout in every window (four times as long).
 
 mod common;
 
@@ -612,14 +615,34 @@ struct Case {
     width: f32,
 }
 
+/// The sweep's average wall-time budget per configuration, several times a
+/// healthy run's (0.03-0.07 s in a debug build) so a loaded machine passes.
+const CASE_BUDGET_SECS: f32 = 0.25;
+
+/// How much of the matrix a run takes (`LAYOUT_SWEEP`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sweep {
+    Sample,
+    Full,
+    All,
+}
+
+fn sweep() -> Sweep {
+    match std::env::var("LAYOUT_SWEEP").as_deref() {
+        Ok("full") => Sweep::Full,
+        Ok("all") => Sweep::All,
+        _ => Sweep::Sample,
+    }
+}
+
 /// The configurations for one window: every one for the wallpaper folder
 /// in a single pane without the preview; elsewhere one width per (folder,
 /// zoom, mode, peek), rotating, so every width meets every mode, zoom and
-/// folder across the windows. The layout theme rotates the same way, so
-/// each meets every mode, zoom and window. `LAYOUT_SWEEP=full` takes them
-/// all.
-fn cases(window: usize, core: bool) -> Vec<Case> {
-    let full = std::env::var("LAYOUT_SWEEP").as_deref() == Ok("full");
+/// folder across the windows. The layout theme rotates per group the same
+/// way; the windows' groups start 3 apart, so across the four windows a
+/// group's configurations meet every layout once. `Sweep::Full` takes every
+/// width, `Sweep::All` every width in every layout.
+fn cases(sweep: Sweep, window: usize, core: bool) -> Vec<Case> {
     let mut out = Vec::new();
     let mut group = window * 3;
     for folder in 0..FOLDERS.len() {
@@ -628,9 +651,14 @@ fn cases(window: usize, core: bool) -> Vec<Case> {
                 for peek in [false, true] {
                     group += 1;
                     let rotated = [LAYOUTS[group % LAYOUTS.len()]];
-                    let layouts: &[&'static str] = if full { LAYOUTS } else { &rotated };
+                    let layouts: &[&'static str] = if sweep == Sweep::All {
+                        LAYOUTS
+                    } else {
+                        &rotated
+                    };
                     for (w, &width) in WIDTHS.iter().enumerate() {
-                        if !(full || (core && folder == 0) || w == group % WIDTHS.len()) {
+                        let every = sweep != Sweep::Sample || (core && folder == 0);
+                        if !(every || w == group % WIDTHS.len()) {
                             continue;
                         }
                         for &layout in layouts {
@@ -715,6 +743,37 @@ fn run_case(
     out
 }
 
+/// Every sweep but the sample runs every configuration; `full` puts each in
+/// every layout across the four windows (each window's groups start three
+/// apart, so a group's layouts differ by window), `all` in every window.
+#[test]
+fn the_full_sweep_meets_every_layout_in_every_configuration() {
+    for (sweep, per_window) in [(Sweep::Full, 1), (Sweep::All, LAYOUTS.len())] {
+        let mut seen = std::collections::HashMap::<String, Vec<&str>>::new();
+        for window in 0..4 {
+            for c in cases(sweep, window, window == 0) {
+                let config = format!(
+                    "{} {} {:?} {} {}",
+                    c.folder, c.zoom, c.mode, c.peek, c.width
+                );
+                seen.entry(config).or_default().push(c.layout);
+            }
+        }
+        let configs = FOLDERS.len() * ZOOMS.len() * MODES.len() * 2 * WIDTHS.len();
+        assert_eq!(seen.len(), configs, "{sweep:?}");
+        for (config, mut layouts) in seen {
+            assert_eq!(layouts.len(), 4 * per_window, "{sweep:?} {config}");
+            layouts.sort();
+            layouts.dedup();
+            assert_eq!(
+                layouts.len(),
+                LAYOUTS.len(),
+                "{sweep:?} {config}: {layouts:?}"
+            );
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn every_pane_layout_holds_its_invariants(cx: &mut TestAppContext) {
     let started = Instant::now();
@@ -729,17 +788,29 @@ fn every_pane_layout_holds_its_invariants(cx: &mut TestAppContext) {
             if preview { ", preview" } else { "" }
         );
         let mut prev = None;
-        for case in cases(w, !dual && !preview) {
+        for case in cases(sweep(), w, !dual && !preview) {
             checks += 1;
             found.extend(run_case(cx, &fx, case, prev, &label));
             prev = Some(case);
         }
+        // A finished window would still repaint on every later case's
+        // layout change (a global setting), four windows' rasters a case.
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
     }
-    eprintln!(
-        "layout sweep: {checks} configurations in {:.1}s",
-        started.elapsed().as_secs_f32()
-    );
+    let took = started.elapsed().as_secs_f32();
+    eprintln!("layout sweep: {checks} configurations in {took:.1}s");
+    // A configuration costs a few hundredths of a second; one that paints
+    // a raster per pixel at each window size (#2022's seam and body, 1 s
+    // a configuration in Floating Islands) blows the budget long before
+    // anyone notices the sweep "hanging".
+    let budget = checks as f32 * CASE_BUDGET_SECS;
     if found.is_empty() {
+        assert!(
+            took <= budget,
+            "the sweep took {took:.0}s for {checks} configurations, over its {budget:.0}s budget"
+        );
         return;
     }
     // One example per kind of break, with how often it happened.

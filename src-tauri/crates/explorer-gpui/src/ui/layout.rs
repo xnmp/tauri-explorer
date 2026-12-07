@@ -15,6 +15,7 @@ use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleStat
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::backdrop;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
     Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle, Shadow, SplitDivider,
@@ -400,6 +401,7 @@ thread_local! {
 enum RasterKey {
     Body(Background, u32, u32),
     Seam(SeamKey),
+    SeamLeft(island_seam::LeftKey),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -425,28 +427,50 @@ fn raster(
     key: RasterKey,
     build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
 ) -> Option<Arc<RenderImage>> {
+    raster_kept(window, slot, key, 1, build)
+}
+
+/// [`raster`] keeping the `keep` most recently used keys for `slot`, for a
+/// raster whose key comes back (the seam's left piece across layouts and
+/// zooms).
+fn raster_kept(
+    window: &mut Window,
+    slot: &'static str,
+    key: RasterKey,
+    keep: usize,
+    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<Arc<RenderImage>> {
     let id = window.window_handle().window_id().as_u64();
     let cached = RASTERS.with(|r| {
-        r.borrow()
+        let mut r = r.borrow_mut();
+        let i = r
             .iter()
-            .find(|(w, s, k, _)| *w == id && *s == slot && *k == key)
-            .map(|(_, _, _, img)| img.clone())
+            .position(|(w, s, k, _)| *w == id && *s == slot && *k == key)?;
+        // Most recently used last.
+        let hit = r.remove(i);
+        let image = hit.3.clone();
+        r.push(hit);
+        Some(image)
     });
     if cached.is_some() {
         return cached;
     }
     let (w, h, rgba) = build()?;
     let image = render_image(w, h, rgba)?;
-    let old = RASTERS.with(|r| {
+    let evicted = RASTERS.with(|r| {
         let mut r = r.borrow_mut();
-        let old = r
-            .iter()
-            .position(|(w, s, _, _)| *w == id && *s == slot)
-            .map(|i| r.remove(i).3);
         r.push((id, slot, key, image.clone()));
-        old
+        let mut evicted = Vec::new();
+        while r.iter().filter(|(w, s, ..)| *w == id && *s == slot).count() > keep.max(1) {
+            let oldest = r
+                .iter()
+                .position(|(w, s, ..)| *w == id && *s == slot)
+                .expect("counted above");
+            evicted.push(r.remove(oldest).3);
+        }
+        evicted
     });
-    if let Some(old) = old {
+    for old in evicted {
         let _ = window.drop_image(old);
     }
     Some(image)
@@ -461,8 +485,11 @@ pub fn forget_window(id: u64, cx: &mut App) {
 }
 
 /// The window body (`[data-region="app"]`): a flat colour is the root's
-/// background; gradient layers paint from a raster at half the device
-/// resolution (they are smooth, and the sampler filters linearly).
+/// background; gradient layers paint from a raster (they are smooth, and
+/// the sampler filters linearly): one square stretched over the window
+/// when the layers scale with it (`backdrop::scale_free`), else one at half
+/// the device resolution per window size, coarser past
+/// `backdrop::BODY_TEXELS`.
 pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
     if t.app.is_flat() {
         return None;
@@ -474,10 +501,26 @@ pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
             move |bounds, _, window, _| {
                 let scale = window.scale_factor();
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
-                let image = raster(window, "body", key, || {
-                    Some(crate::domain::backdrop::rasterize(&bg, w, h, scale, 2))
-                });
+                // A body that is one picture at every size rasters once
+                // and stretches; another rasters again at each size, within
+                // a texel budget.
+                let image = if backdrop::scale_free(&bg) {
+                    let key = RasterKey::Body(bg.clone(), 0, 0);
+                    raster(window, "body", key, || {
+                        Some(backdrop::rasterize_scale_free(&bg))
+                    })
+                } else {
+                    let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
+                    raster(window, "body", key, || {
+                        Some(backdrop::rasterize(
+                            &bg,
+                            w,
+                            h,
+                            scale,
+                            backdrop::body_step(w, h, scale),
+                        ))
+                    })
+                };
                 if let Some(image) = image {
                     let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
                 }
@@ -510,18 +553,13 @@ pub fn seam(
             let scale = zoom * device;
             // One device pixel, as the WebView's marks paint it.
             let stroke = 1.0 / scale;
-            let key = RasterKey::Seam(SeamKey {
-                seam: seam.clone(),
-                scale: (scale * 1000.0).round() as u32,
-            });
-            let image = raster(window, "seam", key, || {
-                let p = seam.rasterize(scale, stroke);
-                (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
-            });
-            if let Some(image) = image {
+            let full = (seam.width * scale).ceil().max(0.0) as usize;
+            let device_px = |x: usize| px(x as f32 / device);
+            let paint = |window: &mut Window, image: Option<Arc<RenderImage>>, x: usize| {
+                let Some(image) = image else { return };
                 let size = image.size(0);
                 let image_bounds = Bounds::new(
-                    bounds.origin,
+                    point(bounds.origin.x + device_px(x), bounds.origin.y),
                     gpui_kit::size(
                         px(size.width.0 as f32 / device),
                         px(size.height.0 as f32 / device),
@@ -535,6 +573,51 @@ pub fn seam(
                     0,
                     false,
                 );
+            };
+            let pixels = |p: island_seam::Pixels| {
+                (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
+            };
+            let full_key = RasterKey::Seam(SeamKey {
+                seam: seam.clone(),
+                scale: (scale * 1000.0).round() as u32,
+            });
+            // A strip with a plain middle draws in three: the left piece
+            // (corner, tab, shadows) keyed without the strip's width, so a
+            // resize keeps it; the middle as quads of its one column; the
+            // small right corner. Rasterising the whole strip again at
+            // every window size cost a debug build seconds a resize (#2022).
+            let Some(pieces) = seam.pieces(scale) else {
+                let image = raster(window, "seam", full_key, || {
+                    pixels(seam.rasterize(scale, stroke))
+                });
+                paint(window, image, 0);
+                return;
+            };
+            let left_key = RasterKey::SeamLeft(seam.left_key(scale, stroke, pieces.left));
+            let left = raster_kept(window, "seam-left", left_key, 4, || {
+                pixels(seam.raster_columns(scale, stroke, 0, pieces.left))
+            });
+            paint(window, left, 0);
+            let right = raster(window, "seam-right", full_key, || {
+                pixels(seam.raster_columns(scale, stroke, pieces.right, full))
+            });
+            paint(window, right, pieces.right);
+            let column = seam.raster_columns(scale, stroke, pieces.left, pieces.left + 1);
+            let (x0, x1) = (device_px(pieces.left), device_px(pieces.right));
+            let rows: &[[u8; 4]] = column.rgba.as_chunks::<4>().0;
+            let mut y = 0;
+            while y < rows.len() {
+                let run = rows[y..].iter().take_while(|p| **p == rows[y]).count();
+                let p = rows[y];
+                if p[3] > 0 {
+                    let top = bounds.origin.y + device_px(y);
+                    let quad = Bounds::from_corners(
+                        point(bounds.origin.x + x0, top),
+                        point(bounds.origin.x + x1, top + device_px(run)),
+                    );
+                    window.paint_quad(fill(quad, hsla(Rgba(p[0], p[1], p[2], p[3]))));
+                }
+                y += run;
             }
         },
     )

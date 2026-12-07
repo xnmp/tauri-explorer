@@ -150,9 +150,13 @@ branches on a layout's id.
   `panel` (a bordered panel's inset shadows go on a padding-box layer,
   since GPUI insets from the border box), `edge_handle` and
   `split_handle` (what the preview's, the terminal's and the split's resize
-  handles paint, in place of the kit's hairline), `body` (the gradient body as a
-  half-resolution raster) and `seam` (the island tab seam as a 4x4
-  supersampled raster, `domain::island_seam`). CSS blur is GPUI sigma x 2.
+  handles paint, in place of the kit's hairline), `body` (the gradient body
+  as one 512-texel square stretched over the window when its layers scale
+  with the box, else a half-resolution raster per window size) and `seam`
+  (the island tab seam as a 4x4 supersampled raster, `domain::island_seam`:
+  a wide strip draws as a left piece cached without the strip's width,
+  quads for its plain middle and a small right corner, so a resize does
+  not raster the tab again). CSS blur is GPUI sigma x 2.
   GPUI cannot clip children to an island's rounded corners, so a child
   takes its fill from the island (the preview body) or rounds itself to
   the island's inner radius (the terminal). The terminal counter-zooms as
@@ -233,8 +237,14 @@ Miller, each with and without a Folder Peek, at pane widths 280-1920, zoom
 images, an empty folder and a deep nest, in every built-in layout
 (Default, Floating Islands, Hairline Ledger, Soft Cards). It runs every
 width for one window and a rotating sample elsewhere, the layout rotating
-per group (528 configurations, about 25 s); `LAYOUT_SWEEP=full` runs every
-configuration in every layout.
+per group (528 configurations, about 35 s in a debug build);
+`LAYOUT_SWEEP=full` runs every configuration, each window in one layout
+per group so every configuration meets every layout across the four
+windows (2688, about 85 s), and `LAYOUT_SWEEP=all` every configuration in every layout
+in every window (10752). The sweep fails past an average of
+`CASE_BUDGET_SECS` per configuration: paint work that grows with the
+window (a raster keyed by its size) shows up there first
+(`docs/lessons/2022-gpui-layout-sweep-raster-cost.md`).
 
 ## Test it
 

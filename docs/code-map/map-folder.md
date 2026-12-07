@@ -872,7 +872,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch/service.rs` — dedicated worker owns window-scoped leases, shared observers, cancellation/reclamation, coalesced event flags, debounce/recovery deadlines and invalidation delivery retries.
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
 - `git_actions.rs` — mutating git action Tauri commands for the commit-graph tab: thin forwards to the same-named functions in `explorer-platform/src/git_actions.rs` (#2042); `git_pull` adapts its IPC phase `Channel` to the platform's phase sink (`phase_sink`, tested here).
-- `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055).
+- `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055); remote parsing/selection and issues-URL resolution live in `src-tauri/crates/explorer-platform/src/github_remote.rs` (#2079).
 
 ## website/ — static Vercel site and serverless functions.
 
@@ -1421,6 +1421,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — built-in image providers (#2076; the app keeps their Tauri commands and its `TauriJobEvents` sink).
 
+- `src-tauri/crates/explorer-platform/src/github_remote.rs` — pure GitHub remote URL parser (`parse_github_remote`), `origin`-first remote selection (`selected_remote`/`remote_url`) and `git_issues_url_for_root` shared with the GPUI shell (#2079); re-exported by `src-tauri/src/github.rs`.
 - `src-tauri/crates/explorer-platform/src/nano_banana.rs` — Nano Banana image editing via the Gemini CLI: staged neutral-name source, `--allowed-tools edit_image`, cancellation kills and reaps the child, output staged through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/upscale.rs` — `start_upscale_job`: uploads the image, runs the SeedVR2 queue job via `fal.rs`, stages the result through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/fal.rs` — fal.ai REST helpers: API-key resolution (`FAL_KEY` fallback), CDN upload, queue submit/poll, result download, 30 s request bound.

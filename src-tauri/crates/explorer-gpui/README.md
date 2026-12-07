@@ -163,7 +163,7 @@ window and a rotating sample elsewhere (528 configurations, about 20 s);
 ## Test it
 
 ```sh
-cargo test                                   # 539 unit + 396 headless UI tests
+cargo test                                   # 618 unit + 490 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 

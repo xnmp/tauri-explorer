@@ -241,10 +241,19 @@ impl WorkspaceView {
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
         let window_id = window.window_handle().window_id();
+        let initial_material = {
+            let st = AppState::get(cx);
+            st.settings
+                .translucency
+                .then_some(st.platform_material)
+                .flatten()
+        };
+        layout::set_window_material(window_id.as_u64(), initial_material, cx);
         let retire_on_close = cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
                 crate::ui::mutations::retire(client, cx);
                 crate::ui::pane::FocusRing::forget(client, cx);
+                layout::forget_window(closed.as_u64(), cx);
             }
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
@@ -936,6 +945,16 @@ impl WorkspaceView {
                 .into()
             }),
             ToggleCompact => AppState::update_settings(cx, |s| s.compact = !s.compact),
+            ToggleTranslucency => {
+                if AppState::get(cx).platform_material.is_some() {
+                    AppState::update_settings(cx, |s| s.translucency = !s.translucency);
+                    self.show_toast(
+                        crate::domain::toast::ToastKind::Info,
+                        "Translucency changes apply to new windows.".into(),
+                        cx,
+                    );
+                }
+            }
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
@@ -1050,6 +1069,7 @@ impl WorkspaceView {
             can_restore_tab: !self.closed.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
             crop_target: self.crop_target(cx).is_some(),
+            translucency_available: AppState::get(cx).platform_material.is_some(),
         }
     }
 

@@ -20,9 +20,13 @@
 
 use std::collections::HashMap;
 
+use explorer_platform::translucency::Material;
+
 use crate::domain::layout_css::{self, Cascade, Env, Invalid, Num};
+use crate::domain::material_compensation;
 use crate::domain::theme::Rgba;
 use crate::domain::theme_css;
+use crate::domain::vibrancy_opacity::{self, TRANSLUCENCY_OPACITY_DEFAULT};
 
 /// The built-in layout every unknown or broken id falls back to.
 pub const DEFAULT_ID: &str = "default";
@@ -297,6 +301,27 @@ pub struct Context {
     /// zoom is CSS `zoom` in the WebView, which leaves it alone).
     pub dppx: f32,
     pub status_bar: bool,
+    /// The native window material this window was built with (`None` on Linux
+    /// or when translucency was off at window creation).
+    pub material: Option<Material>,
+    /// `translucencyOpacity` (20–100%, default 55): drives the coverage vars
+    /// when `material` is `Some`.
+    pub translucency_opacity: u32,
+    /// `prefers-reduced-transparency: reduce`: makes translucent surfaces solid.
+    pub reduced_transparency: bool,
+}
+
+impl Context {
+    pub const fn opaque(compact: bool, dppx: f32, status_bar: bool) -> Self {
+        Self {
+            compact,
+            dppx,
+            status_bar,
+            material: None,
+            translucency_opacity: TRANSLUCENCY_OPACITY_DEFAULT,
+            reduced_transparency: false,
+        }
+    }
 }
 
 /// One box shadow (CSS pixels).
@@ -767,11 +792,18 @@ struct Resolver<'a> {
     cascade: Cascade,
     env: Env,
     theme: &'a ThemeVars<'a>,
+    /// Inline root custom properties (`document.documentElement.style`),
+    /// which outrank every stylesheet rule (Translucency Opacity coverage).
+    inline_vars: HashMap<String, String>,
 }
 
 impl Resolver<'_> {
-    /// A root custom property, the layout's over the theme's.
+    /// A root custom property: inline overrides first, then the layout's
+    /// cascade, then the theme's.
     fn var(&self, name: &str) -> Option<String> {
+        if let Some(v) = self.inline_vars.get(name) {
+            return Some(v.clone());
+        }
         self.cascade
             .get(&self.env, "", &format!("--{name}"))
             .map(str::to_string)
@@ -1164,17 +1196,35 @@ impl LayoutTokens {
         let mut env = Env::new(ctx.dppx)
             .with("data-layout-base", def.base.id())
             .with("data-layout", &def.id)
-            .with("data-theme", theme.id);
+            .with("data-theme", theme.id)
+            .with_reduced_transparency(ctx.reduced_transparency);
         if theme.premium {
             env = env.with("data-premium", "true");
         }
         if ctx.compact {
             env = env.with("data-density", "compact");
         }
+        let mut inline_vars = HashMap::new();
+        if let Some(mat) = ctx.material {
+            let mat_attr = match mat {
+                Material::Vibrancy => "vibrancy",
+                Material::Acrylic => "acrylic",
+                Material::Mica => "mica",
+            };
+            env = env
+                .with("data-material", mat_attr)
+                .with("data-native-backdrop", "");
+            inline_vars =
+                vibrancy_opacity::vibrancy_coverage_variables(ctx.translucency_opacity as f64);
+            if ctx.reduced_transparency {
+                inline_vars.insert("material-surface-coverage".into(), "1".into());
+            }
+        }
         let r = Resolver {
             cascade: catalog.cascade(def, ctx.compact),
             env,
             theme,
+            inline_vars,
         };
         const APP: &str = "[data-region=\"app\"]";
         const MAIN: &str = "[data-region=\"main\"]";
@@ -1183,7 +1233,23 @@ impl LayoutTokens {
         let base_color = r
             .var_color("background-solid")
             .unwrap_or(Rgba(255, 255, 255, 255));
-        let app = {
+        let mut app = if ctx.material.is_some() {
+            if ctx.reduced_transparency {
+                Background::solid(base_color)
+            } else if def.base == Base::Default && r.var("layout-app-surface").is_none() {
+                // `+page.svelte`: flat layout under material leaves the body
+                // transparent because every surface paints its own coverage.
+                Background::solid(Rgba(0, 0, 0, 0))
+            } else {
+                // `+page.svelte`: `--material-window-fill`.
+                let fill_expr = "var(--layout-app-surface, var(--vibrancy-tint, light-dark(color-mix(in srgb, var(--background-solid) calc(var(--material-window-coverage, 0.15) * 100%), transparent), color-mix(in srgb, var(--background-solid) calc(var(--material-window-coverage-dark, 0.55) * 100%), transparent))))";
+                let fill = r
+                    .expand(&[""], fill_expr)
+                    .and_then(|v| r.color_of(&v))
+                    .unwrap_or(Rgba(0, 0, 0, 0));
+                Background::solid(fill)
+            }
+        } else {
             let mut bg = r.background(&[APP]);
             let body = flatten(&r.background(&["body"]));
             bg.color = over_any(bg.color, body).over(base_color);
@@ -1206,7 +1272,7 @@ impl LayoutTokens {
             }
         }
         // The sidebar: its container's box, painted by its body.
-        let sidebar = {
+        let mut sidebar = {
             let mut p = r.panel(&["[data-region=\"sidebar\"]"]);
             p.fill = over_any(r.fill(&["[data-region=\"sidebar-body\"]"]), p.fill);
             p
@@ -1217,20 +1283,20 @@ impl LayoutTokens {
             .find(|s| s.blur == 0.0 && s.spread == 0.0 && s.x.abs() > 0.0);
         // A lone pane: the container's box, painted by the pane (whose own
         // box a layout may clear, as Floating Islands does).
-        let panes = {
+        let mut panes = {
             let mut p = r.panel(&["[data-region=\"panes\"]"]);
             let lone = "[data-region=\"panes\"]:not([data-split]) [data-region=\"pane\"]";
             p.fill = over_any(r.fill(&[PANE, lone]), p.fill);
             p
         };
-        let split_pane = r.panel(&[PANE, "[data-region=\"pane\"]:not([data-active])", SPLIT]);
-        let split_active = r.panel(&[
+        let mut split_pane = r.panel(&[PANE, "[data-region=\"pane\"]:not([data-active])", SPLIT]);
+        let mut split_active = r.panel(&[
             PANE,
             "[data-region=\"pane\"][data-active]",
             SPLIT,
             "[data-region=\"panes\"][data-split] [data-region=\"pane\"][data-active]",
         ]);
-        let preview = {
+        let mut preview = {
             let mut p = r.panel(&["[data-region=\"preview\"]"]);
             let body = r.fill(&[
                 "[data-region=\"preview-body\"]",
@@ -1239,7 +1305,39 @@ impl LayoutTokens {
             p.fill = over_any(body, p.fill);
             p
         };
-        let miller = r.panel(&["[data-region=\"miller-island\"]"]);
+        let mut miller = r.panel(&["[data-region=\"miller-island\"]"]);
+        // Flat layout under material (`window-surfaces.css` § @supports): the
+        // pane's surface moves to `--pane-frame-surface` while `--pane-surface`
+        // turns transparent.
+        if ctx.material.is_some() && def.base == Base::Default {
+            if let Some(frame) = r.var_color("pane-frame-surface") {
+                panes.fill = over_any(panes.fill, frame);
+                split_pane.fill = over_any(split_pane.fill, frame);
+                split_active.fill = over_any(split_active.fill, frame);
+            }
+        }
+        // Windows 11 acrylic grey-floor compensation (#1966): dark themes only.
+        if ctx.material == Some(Material::Acrylic) && theme.dark && !ctx.reduced_transparency {
+            let island_fill = (def.base == Base::FloatingIslands).then_some(panes.fill);
+            let structural_fill = (def.base == Base::FloatingIslands).then_some(sidebar.fill);
+            let (c_app, c_island, c_struct) = material_compensation::compensate_acrylic(
+                true,
+                app.color,
+                island_fill,
+                structural_fill,
+            );
+            app.color = c_app;
+            if let Some(ci) = c_island {
+                panes.fill = ci;
+                split_pane.fill = ci;
+                split_active.fill = ci;
+                preview.fill = ci;
+                miller.fill = ci;
+            }
+            if let Some(cs) = c_struct {
+                sidebar.fill = cs;
+            }
+        }
         let terminal = r.panel(&["[data-region=\"terminal\"]"]);
         let terminal_margin = r
             .value(&["[data-region=\"terminal\"]"], "margin")
@@ -1466,11 +1564,7 @@ mod tests {
         LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx)
     }
 
-    const CTX: Context = Context {
-        compact: false,
-        dppx: 1.0,
-        status_bar: true,
-    };
+    const CTX: Context = Context::opaque(false, 1.0, true);
 
     fn shadow(inset: bool, x: f32, y: f32, blur: f32, color: Rgba) -> Shadow {
         Shadow {
@@ -1697,5 +1791,143 @@ mod tests {
         assert_eq!(catalog.resolve("compact").id, DEFAULT_ID);
         assert_eq!(catalog.fallback_reason("compact"), None);
         assert_eq!(tokens("nope", "light", CTX).base, Base::Default);
+    }
+
+    /// `e2e/translucency-opacity.spec.ts`: translucency coverage under macOS
+    /// vibrancy and Windows acrylic, dark & light themes, 100% solid, reduced
+    /// transparency, and acrylic dark compensation.
+    #[test]
+    fn translucency_opacity_drives_material_coverage_and_acrylic_compensation() {
+        let total_alpha = |t: &LayoutTokens, p: Rgba| {
+            let a_body = t.app.color.3 as f64 / 255.0;
+            let a_panel = p.3 as f64 / 255.0;
+            1.0 - (1.0 - a_body) * (1.0 - a_panel)
+        };
+        for (pct, want_island, want_sidebar) in [
+            (20, 0.20, 0.176),
+            (55, 0.545, 0.48),
+            (81, 0.808, 0.712),
+            (100, 1.0, 1.0),
+        ] {
+            let t = tokens(
+                FLOATING_ISLANDS_ID,
+                "dark",
+                Context {
+                    material: Some(Material::Vibrancy),
+                    translucency_opacity: pct,
+                    ..CTX
+                },
+            );
+            let got_island = total_alpha(&t, t.panes.fill);
+            let got_sidebar = total_alpha(&t, t.sidebar.fill);
+            assert!(
+                (got_island - want_island).abs() <= 0.015,
+                "dark {pct}% island alpha {got_island:.3} vs {want_island}"
+            );
+            assert!(
+                (got_sidebar - want_sidebar).abs() <= 0.015,
+                "dark {pct}% sidebar alpha {got_sidebar:.3} vs {want_sidebar}"
+            );
+        }
+
+        let light_55 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 55,
+                ..CTX
+            },
+        );
+        let light_20 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 20,
+                ..CTX
+            },
+        );
+        let light_100 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 100,
+                ..CTX
+            },
+        );
+        assert!((total_alpha(&light_55, light_55.panes.fill) - 0.396).abs() <= 0.02);
+        assert!(
+            total_alpha(&light_20, light_20.panes.fill)
+                < total_alpha(&light_55, light_55.panes.fill)
+        );
+        assert!(total_alpha(&light_100, light_100.app.color) >= 0.99);
+
+        let vib_dark = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        let acr_dark = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        assert!(acr_dark.app.color.0 < vib_dark.app.color.0);
+        assert_ne!(acr_dark.panes.fill, vib_dark.panes.fill);
+        let acr_light = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        let vib_light = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        assert_eq!(acr_light.app.color, vib_light.app.color);
+        assert_eq!(acr_light.panes.fill, vib_light.panes.fill);
+
+        let reduced = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 55,
+                reduced_transparency: true,
+                ..CTX
+            },
+        );
+        assert_eq!(reduced.app.color.3, 255);
+        assert_eq!(reduced.panes.fill.3, 255);
+
+        let flat = tokens(
+            DEFAULT_ID,
+            "dark",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 55,
+                ..CTX
+            },
+        );
+        assert!((flat.panes.fill.3 as f64 / 255.0 - 0.82).abs() <= 0.02);
+        assert!((flat.sidebar.fill.3 as f64 / 255.0 - 0.82).abs() <= 0.02);
     }
 }

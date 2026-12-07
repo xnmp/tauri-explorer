@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::settings::{
-    visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
+    visible_sections_for, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
     THEME_OPTIONS,
 };
 use crate::ui::actions::Run;
@@ -257,8 +257,26 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn set(&mut self, key: SettingKey, value: SettingValue, cx: &mut Context<Self>) {
+    fn set(
+        &mut self,
+        key: SettingKey,
+        value: SettingValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_translucency = AppState::get(cx).settings.translucency;
         AppState::update_settings(cx, |s| *s = s.with(key, value));
+        if key == SettingKey::Translucency
+            && AppState::get(cx).settings.translucency != was_translucency
+        {
+            window.dispatch_action(
+                Box::new(crate::ui::workspace::ShowToast(
+                    crate::domain::toast::ToastKind::Info,
+                    "Translucency changes apply to new windows.".into(),
+                )),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -304,11 +322,9 @@ impl SettingsView {
             (Control::Toggle, SettingValue::Bool(on)) => {
                 toggle(SharedString::from(format!("setting-toggle-{id}")), on, tk)
                     .test_support()
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.set(key, SettingValue::Bool(!on), cx)
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set(key, SettingValue::Bool(!on), window, cx)
+                    }))
                     .into_any_element()
             }
             (Control::Select(options), SettingValue::Choice(current)) => {
@@ -344,8 +360,8 @@ impl SettingsView {
                                 d.text_color(tk.c(|t| t.text_primary))
                                     .hover(move |s| s.bg(hover))
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set(key, SettingValue::Choice(value.clone()), cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set(key, SettingValue::Choice(value.clone()), window, cx)
                             }))
                             .child(label.test_text(*label))
                     }))
@@ -374,8 +390,8 @@ impl SettingsView {
                         .text_color(tk.c(|t| t.text_secondary))
                         .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                         .when(!enabled, |d| d.opacity(0.4))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set(key, SettingValue::Number(n + delta), cx)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set(key, SettingValue::Number(n + delta), window, cx)
                         }))
                         .child(Icon::new(glyph).with_size(tk.px(14.)))
                 };
@@ -442,6 +458,12 @@ impl SettingsView {
         if row.key == SettingKey::PreviewFontSize {
             let size = AppState::get(cx).settings.preview_font_size;
             description = format!("{description} ({size}px)");
+        }
+        if row.key == SettingKey::TranslucencyOpacity {
+            let pct = AppState::get(cx).settings.translucency_opacity;
+            description = format!(
+                "How much of the frosted-glass material the panels hide ({pct}%, lower = more see-through)"
+            );
         }
         let id = row.id();
         setting_row(
@@ -655,8 +677,13 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let sections = visible_sections(&self.query);
-        let error = AppState::get(cx).settings_error.clone();
+        let state = AppState::get(cx);
+        let sections = visible_sections_for(
+            &self.query,
+            state.platform_material.is_some(),
+            state.settings.translucency,
+        );
+        let error = state.settings_error.clone();
         let n = sections.len();
         let body: Vec<AnyElement> = sections
             .iter()

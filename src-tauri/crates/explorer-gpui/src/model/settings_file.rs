@@ -94,9 +94,51 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
         }
     }
     let mut settings: Settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
-    // The platform's reading, legacy keys included (`legacyTranslucency`).
+    // Legacy layout migration (`legacyLayoutThemeId`, #1306): before layout
+    // themes existed, `floatingIslands`, `macOsVibrancy` or a non-"off"
+    // `windowsBackdrop` all implied the Floating Islands arrangement.
+    let has_layout_theme = file
+        .get("layoutTheme")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_layout_theme {
+        let legacy_islands = file.get("floatingIslands").and_then(Value::as_bool) == Some(true)
+            || file.get("macOsVibrancy").and_then(Value::as_bool) == Some(true)
+            || file
+                .get("windowsBackdrop")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s != "off");
+        if legacy_islands {
+            settings.layout_theme = crate::domain::layout::FLOATING_ISLANDS_ID.into();
+        }
+    }
+    // The platform's reading, legacy keys included (`legacyTranslucency`, #1757).
     settings.translucency =
         explorer_platform::translucency::translucency_enabled(Some(&Value::Object(file.clone())));
+    // Legacy Windows Backdrop Opacity migration (`settings-migration.ts` v3):
+    // when settingsVersion < 3 and windowsBackdrop is mica/acrylic with a
+    // numeric windowsBackdropOpacity, map it to the slider value that keeps
+    // the same dark-island alpha.
+    let stored_version = file
+        .get("settingsVersion")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.floor() as u64)
+        .unwrap_or(0);
+    if stored_version < 3 {
+        let win_backdrop = file.get("windowsBackdrop").and_then(Value::as_str);
+        if matches!(win_backdrop, Some("mica" | "acrylic")) {
+            if let Some(op) = file
+                .get("windowsBackdropOpacity")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            {
+                let alpha = op.clamp(0.0, 100.0) / 100.0;
+                settings.translucency_opacity =
+                    crate::domain::vibrancy_opacity::opacity_for_island_alpha(alpha);
+            }
+        }
+    }
     settings.sanitize();
     settings
 }
@@ -572,5 +614,51 @@ mod tests {
             .filter(|e| e.file_name().as_encoded_bytes().starts_with(b".settings"))
             .collect();
         assert!(leftovers.is_empty(), "no temporary files left behind");
+    }
+
+    #[test]
+    fn legacy_macos_vibrancy_and_windows_backdrop_migrate_layout_translucency_and_opacity() {
+        let from_json = |val: Value| match val {
+            Value::Object(m) => settings_from(&m),
+            _ => unreachable!(),
+        };
+        // macOsVibrancy: true -> Floating Islands + translucency on.
+        let mac = from_json(json!({"macOsVibrancy": true}));
+        assert_eq!(mac.layout_theme, "floating-islands");
+        assert!(mac.translucency);
+
+        // windowsBackdrop: "acrylic" + windowsBackdropOpacity: 65 -> Floating
+        // Islands + translucency on + opacity 81 (matching v0.29 dark-island alpha).
+        let win = from_json(json!({
+            "windowsBackdrop": "acrylic",
+            "windowsBackdropOpacity": 65,
+            "settingsVersion": 1
+        }));
+        assert_eq!(win.layout_theme, "floating-islands");
+        assert!(win.translucency);
+        assert_eq!(win.translucency_opacity, 81);
+
+        // windowsBackdrop: "mica" also migrates.
+        let mica = from_json(json!({"windowsBackdrop": "mica"}));
+        assert_eq!(mica.layout_theme, "floating-islands");
+        assert!(mica.translucency);
+
+        // windowsBackdrop: "off" stays Default + translucency off.
+        let off = from_json(json!({"windowsBackdrop": "off"}));
+        assert_eq!(off.layout_theme, "default");
+        assert!(!off.translucency);
+
+        // Explicit layoutTheme and settingsVersion >= 3 win over legacy keys.
+        let explicit = from_json(json!({
+            "settingsVersion": 3,
+            "layoutTheme": "soft-cards",
+            "translucency": false,
+            "translucencyOpacity": 40,
+            "windowsBackdrop": "acrylic",
+            "windowsBackdropOpacity": 65
+        }));
+        assert_eq!(explicit.layout_theme, "soft-cards");
+        assert!(!explicit.translucency);
+        assert_eq!(explicit.translucency_opacity, 40);
     }
 }

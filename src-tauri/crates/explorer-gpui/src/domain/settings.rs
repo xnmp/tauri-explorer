@@ -62,6 +62,9 @@ pub struct Settings {
     /// or Mica. Read through `explorer_platform::translucency`, which also
     /// honours the pre-#1757 keys. Linux and Windows 10 have none.
     pub translucency: bool,
+    /// How much of the window material translucent surfaces hide (20–100%,
+    /// default 55, #1735).
+    pub translucency_opacity: u32,
     /// Expand carets beside folders; off, a plain click toggles a peek.
     pub folder_peek_carets: bool,
     /// Date opened also reads the OS's own recent-files record (#1526).
@@ -154,6 +157,7 @@ impl Default for Settings {
             show_hidden: false,
             show_manually_hidden: false,
             translucency: false,
+            translucency_opacity: crate::domain::vibrancy_opacity::TRANSLUCENCY_OPACITY_DEFAULT,
             confirm_delete: true,
             view_mode: "details".into(),
             show_sidebar: true,
@@ -205,6 +209,7 @@ impl Default for Settings {
 
 /// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
+pub const TRANSLUCENCY_OPACITY_RANGE: (i64, i64) = (20, 100);
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
@@ -253,6 +258,8 @@ impl Settings {
 
     pub fn sanitize(&mut self) {
         self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
+        self.translucency_opacity =
+            crate::domain::vibrancy_opacity::clamp_opacity_u32(self.translucency_opacity);
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
         self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
         self.list_view_columns = self.list_view_columns.min(6);
@@ -344,6 +351,8 @@ impl Settings {
             Theme => Choice(self.theme.clone()),
             Layout => Choice(self.layout_theme.clone()),
             Compact => Bool(self.compact),
+            Translucency => Bool(self.translucency),
+            TranslucencyOpacity => Number(self.translucency_opacity as i64),
             PremiumTheme => Bool(self.premium_theme),
             Zoom => Number(self.zoom_level as i64),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
@@ -389,6 +398,7 @@ impl Settings {
                 let slot = match key {
                     RowThumbnails => &mut next.row_thumbnails,
                     Compact => &mut next.compact,
+                    Translucency => &mut next.translucency,
                     PremiumTheme => &mut next.premium_theme,
                     ShowSidebar => &mut next.show_sidebar,
                     ShowAddressBar => &mut next.show_address_bar,
@@ -434,6 +444,7 @@ impl Settings {
                 let n = (n.clamp(min, max) - min) / step * step + min;
                 match key {
                     Zoom => next.zoom_level = n as u32,
+                    TranslucencyOpacity => next.translucency_opacity = n as u32,
                     RecentItems => next.recent_items_count = n as usize,
                     PreviewFontSize => next.preview_font_size = n as f32,
                     _ => {}
@@ -451,6 +462,8 @@ pub enum SettingKey {
     Theme,
     Layout,
     Compact,
+    Translucency,
+    TranslucencyOpacity,
     PremiumTheme,
     Zoom,
     ThumbnailSize,
@@ -573,6 +586,8 @@ impl SettingRow {
             Theme => "theme",
             Layout => "layout",
             Compact => "compact",
+            Translucency => "translucency",
+            TranslucencyOpacity => "translucency-opacity",
             PremiumTheme => "premium-theme",
             Zoom => "zoom",
             ThumbnailSize => "thumbnail-size",
@@ -648,6 +663,8 @@ pub const ROWS: &[SettingRow] = &[
     row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
     row!(Layout, Appearance, "Layout", "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder", ["floating islands", "hairline ledger", "island", "css", "custom"], Control::Select(LAYOUT_OPTIONS)),
     row!(Compact, Appearance, "Compact", "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout", ["density", "dense", "small", "row height", "spacing"], TOGGLE),
+    row!(Translucency, Appearance, "Translucency", "Frosted-glass window background (applies to new windows)", ["vibrancy", "acrylic", "mica", "backdrop", "transparency", "blur"], TOGGLE),
+    row!(TranslucencyOpacity, Appearance, "Translucency Opacity", "How much of the frosted-glass material the panels hide (lower = more see-through)", ["vibrancy", "transparency", "blur", "acrylic", "mica", "backdrop"], Control::Number { min: TRANSLUCENCY_OPACITY_RANGE.0, max: TRANSLUCENCY_OPACITY_RANGE.1, step: 1 }),
     row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
     row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
     row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
@@ -748,12 +765,38 @@ pub fn row_matches(row: &SettingRow, query: &str) -> bool {
 /// those rows. The Keyboard Shortcuts section has no setting rows; it shows
 /// when [`SHORTCUTS_TERMS`] match.
 pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)> {
+    visible_sections_for(
+        query,
+        explorer_platform::translucency::platform_material().is_some(),
+        false,
+    )
+}
+
+/// [`visible_sections`] with explicit platform translucency availability and
+/// state (`e2e/translucency-opacity.spec.ts`: Linux shows neither row; with
+/// translucency off, the opacity row is hidden).
+pub fn visible_sections_for(
+    query: &str,
+    translucency_available: bool,
+    translucency_on: bool,
+) -> Vec<(Section, Vec<&'static SettingRow>)> {
     Section::ALL
         .into_iter()
         .filter_map(|section| {
             let rows: Vec<&SettingRow> = ROWS
                 .iter()
-                .filter(|r| r.section == section && on_platform(r) && row_matches(r, query))
+                .filter(|r| {
+                    r.section == section
+                        && on_platform(r)
+                        && match r.key {
+                            SettingKey::Translucency => translucency_available,
+                            SettingKey::TranslucencyOpacity => {
+                                translucency_available && translucency_on
+                            }
+                            _ => true,
+                        }
+                        && row_matches(r, query)
+                })
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)

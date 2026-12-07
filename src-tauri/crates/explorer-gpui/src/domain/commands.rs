@@ -82,6 +82,7 @@ pub enum CommandId {
     SwitchLayout,
     ToggleFloatingIslands,
     ToggleCompact,
+    ToggleTranslucency,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -689,6 +690,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ToggleTranslucency,
+        "setting.toggle.translucency",
+        "Toggle Translucency",
+        View,
+        None,
+        ["vibrancy", "acrylic", "mica", "backdrop", "transparency"]
+    ),
+    cmd!(
         ToggleMillerHideEmpty,
         "view.toggleMillerHideEmpty",
         "Miller Columns: Toggle Hide Empty Folders",
@@ -1059,6 +1068,8 @@ pub struct Availability {
     /// The active pane's selection is one image the crop encoder keeps
     /// (`selectedCropImage`).
     pub crop_target: bool,
+    /// Native window translucency is offered on this platform (macOS/Windows 11).
+    pub translucency_available: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1075,6 +1086,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         !ctx.graph_active
     } else if id == CommandId::GitShowGraph {
         ctx.git_graph_enabled
+    } else if id == CommandId::ToggleTranslucency {
+        ctx.translucency_available
     } else if matches!(
         id,
         CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal

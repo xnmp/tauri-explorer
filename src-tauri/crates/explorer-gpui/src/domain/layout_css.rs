@@ -53,11 +53,13 @@ pub struct Rule {
     pub decls: Vec<(String, String)>,
 }
 
-/// The window a cascade is evaluated in: its root attributes and pixel ratio.
+/// The window a cascade is evaluated in: its root attributes, pixel ratio,
+/// and reduced-transparency preference.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Env {
     pub attrs: HashMap<String, String>,
     pub dppx: f32,
+    pub reduced_transparency: bool,
 }
 
 impl Env {
@@ -65,11 +67,17 @@ impl Env {
         Self {
             attrs: HashMap::new(),
             dppx,
+            reduced_transparency: false,
         }
     }
 
     pub fn with(mut self, name: &str, value: &str) -> Self {
         self.attrs.insert(name.to_string(), value.to_string());
+        self
+    }
+
+    pub fn with_reduced_transparency(mut self, reduced: bool) -> Self {
+        self.reduced_transparency = reduced;
         self
     }
 
@@ -85,25 +93,40 @@ impl Env {
         attrs && when.at_rule.as_deref().is_none_or(|q| self.media(q))
     }
 
-    /// `@media` queries this shell can answer; anything else is false.
+    /// `@media` and `@supports` queries this shell can answer; anything else is false.
     fn media(&self, prelude: &str) -> bool {
+        if let Some(supports) = prelude.strip_prefix("@supports") {
+            return supports.contains("rgb(from ");
+        }
         let Some(query) = prelude.strip_prefix("@media") else {
-            return false; // @supports and friends: see the module docs
+            return false;
         };
         let query = query.trim();
-        let ratio = |s: &str| -> Option<f32> {
-            let inner = s.trim().strip_prefix('(')?.strip_suffix(')')?;
-            let (name, value) = inner.split_once(':')?;
-            let v: f32 = value.trim().strip_suffix("dppx")?.trim().parse().ok()?;
+        let part_matches = |s: &str| -> bool {
+            let Some(inner) = s.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+                return false;
+            };
+            let Some((name, value)) = inner.split_once(':') else {
+                return false;
+            };
             match name.trim() {
-                "max-resolution" => Some(if self.dppx <= v { 1.0 } else { 0.0 }),
-                "min-resolution" => Some(if self.dppx >= v { 1.0 } else { 0.0 }),
-                _ => None,
+                "prefers-reduced-transparency" => {
+                    value.trim() == "reduce" && self.reduced_transparency
+                }
+                "max-resolution" => value
+                    .trim()
+                    .strip_suffix("dppx")
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .is_some_and(|v| self.dppx <= v),
+                "min-resolution" => value
+                    .trim()
+                    .strip_suffix("dppx")
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .is_some_and(|v| self.dppx >= v),
+                _ => false,
             }
         };
-        query
-            .split(" and ")
-            .all(|part| ratio(part).is_some_and(|r| r > 0.0))
+        query.split(" and ").all(part_matches)
     }
 }
 

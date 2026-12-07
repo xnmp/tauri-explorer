@@ -573,3 +573,117 @@ fn a_user_layout_applies_its_own_tokens(cx: &mut TestAppContext) {
     );
     assert!(near(sidebar.left(), 6.0), "its base's insets: {sidebar:?}");
 }
+
+/// `e2e/translucency-opacity.spec.ts`: on Linux (no platform material)
+/// neither Translucency row shows; on macOS/Windows both show when enabled,
+/// changing opacity updates island alpha live, and toggling Translucency
+/// explains that it applies to new windows without altering the live window.
+#[gpui_kit::test]
+fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut TestAppContext) {
+    use explorer_platform::translucency::Material;
+
+    // Linux (no material): Settings hides both translucency rows.
+    let linux = fixture(cx, 1200., FLOATING_ISLANDS_ID);
+    cx.update(|cx| cx.global_mut::<AppState>().platform_material = None);
+    run(cx, &linux, CommandId::OpenSettings);
+    assert!(find(cx, &linux, "setting-translucency").is_none());
+    assert!(find(cx, &linux, "setting-translucency-opacity").is_none());
+
+    // macOS vibrancy with translucency on: build a fresh window with material.
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.platform_material = Some(Material::Vibrancy);
+        state.settings.layout_theme = FLOATING_ISLANDS_ID.into();
+        state.settings.theme = "dark".into();
+        state.settings.translucency = true;
+        state.settings.translucency_opacity = 55;
+        state.settings.show_window_controls = false;
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(720.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+
+    let island_alpha = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            let lt = ui::layout::tokens(w, cx);
+            let a_body = lt.app.color.3 as f64 / 255.0;
+            let a_panel = lt.panes.fill.3 as f64 / 255.0;
+            1.0 - (1.0 - a_body) * (1.0 - a_panel)
+        })
+        .unwrap()
+    };
+    let a55 = island_alpha(cx);
+    assert!((a55 - 0.545).abs() <= 0.02, "default 55%: {a55:.3}");
+
+    // Settings shows both Translucency and Translucency Opacity.
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(find(cx, &fx, "setting-translucency").is_some());
+    assert!(find(cx, &fx, "setting-translucency-opacity").is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+
+    // Changing opacity updates live.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.translucency_opacity = 20));
+    settle(cx, &fx);
+    let a20 = island_alpha(cx);
+    assert!((a20 - 0.20).abs() <= 0.02, "20%: {a20:.3}");
+
+    cx.update(|cx| AppState::update_settings(cx, |s| s.translucency_opacity = 100));
+    settle(cx, &fx);
+    let a100 = island_alpha(cx);
+    assert!(a100 >= 0.99, "100% solid: {a100:.3}");
+
+    // Toggling Translucency from the command palette explains that it applies
+    // to new windows, hides the opacity row in Settings, and keeps the live
+    // window's built material unchanged.
+    run(cx, &fx, CommandId::ToggleTranslucency);
+    assert!(!cx.read(|cx| AppState::get(cx).settings.translucency));
+    assert_eq!(
+        cx.update_window(fx.handle, |_, w, cx| ui::layout::window_material(w, cx))
+            .unwrap(),
+        Some(Material::Vibrancy),
+        "live window keeps its built material"
+    );
+    let toasts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.contains("Translucency changes apply to new windows.")),
+        "toast shown: {toasts:?}"
+    );
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(find(cx, &fx, "setting-translucency").is_some());
+    assert!(
+        find(cx, &fx, "setting-translucency-opacity").is_none(),
+        "opacity row hidden when translucency is off"
+    );
+}

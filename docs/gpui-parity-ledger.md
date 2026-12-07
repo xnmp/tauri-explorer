@@ -363,7 +363,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified |
 | `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
 | `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
-| `translucency-opacity.spec.ts` | Gap | The window material follows the setting (`ui/translucency.rs`), but surfaces stay opaque and there is no opacity setting |
+| `translucency-opacity.spec.ts` | Partial | Batch L2: `translucencyOpacity` (20–100%, default 55), `domain::vibrancy_opacity`, `domain::material_compensation` (Windows acrylic dark compensation), Settings rows gated on platform material, `Toggle Translucency` + toast, live coverage resolution in `LayoutTokens`, translucent panel fills (`domain::layout::tests::translucency_opacity_drives_material_coverage_and_acrylic_compensation`, `tests/ui_layouts.rs::translucency_opacity_setting_and_toggle_follow_platform_material`); pixel check pending (coordinator) |
 | `trash-drag-restore.spec.ts` | Partial | Bin rows dropped on a folder in another pane restore there by ID, an occupied name is refused (ui_trash::dragging_bin_rows_onto_a_folder_restores_them_there); bookmarks take no drops yet |
 | `trash-view.spec.ts` | Partial | In-pane Recycle Bin with origins, restore, refusal and confirmed purge (tests/ui_trash.rs); Details only (no List/Tiles), no Enter explanation for trashed folders |
 | `update-notice.spec.ts` | Gap | No updater |

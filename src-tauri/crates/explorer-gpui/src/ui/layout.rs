@@ -32,6 +32,9 @@ struct Key {
     premium: bool,
     compact: bool,
     status_bar: bool,
+    material: Option<explorer_platform::translucency::Material>,
+    translucency_opacity: u32,
+    reduced_transparency: bool,
     layouts: u64,
     themes: u64,
     dppx: u32,
@@ -41,11 +44,50 @@ struct Key {
 #[derive(Default)]
 pub struct ActiveLayout {
     cached: RefCell<Option<(Key, Rc<LayoutTokens>)>>,
+    /// Per-window native material fixed at window creation (`translucency`
+    /// toggles apply only to new windows, #1757).
+    window_materials:
+        RefCell<std::collections::HashMap<u64, Option<explorer_platform::translucency::Material>>>,
     /// Switch Layout…'s live preview (Escape restores the setting).
     pub preview: Option<String>,
 }
 
 impl Global for ActiveLayout {}
+
+/// Records the native material `window_id` was built with.
+pub fn set_window_material(
+    window_id: u64,
+    material: Option<explorer_platform::translucency::Material>,
+    cx: &mut App,
+) {
+    if cx.try_global::<ActiveLayout>().is_none() {
+        cx.set_global(ActiveLayout::default());
+    }
+    cx.global::<ActiveLayout>()
+        .window_materials
+        .borrow_mut()
+        .insert(window_id, material);
+}
+
+/// The native material `window` was built with (captured at creation so
+/// toggling `translucency` only takes effect on new windows).
+pub fn window_material(
+    window: &Window,
+    cx: &App,
+) -> Option<explorer_platform::translucency::Material> {
+    let id = window.window_handle().window_id().as_u64();
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        if let Some(&mat) = active.window_materials.borrow().get(&id) {
+            return mat;
+        }
+    }
+    let state = AppState::get(cx);
+    state
+        .settings
+        .translucency
+        .then_some(state.platform_material)
+        .flatten()
+}
 
 /// The layout the window draws now: the picker's preview, else the setting.
 pub fn requested(cx: &App) -> String {
@@ -72,12 +114,16 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         .try_global::<ActiveTheme>()
         .map(|t| t.id.clone())
         .unwrap_or_else(|| settings.theme.clone());
+    let material = window_material(window, cx);
     let key = Key {
         layout: requested(cx),
         theme: theme_id.clone(),
         premium: settings.premium_theme,
         compact: settings.compact,
         status_bar: settings.show_status_bar,
+        material,
+        translucency_opacity: settings.translucency_opacity,
+        reduced_transparency: state.reduced_transparency,
         layouts: state.layouts_revision,
         themes: state.themes_revision,
         dppx: (window.scale_factor() * 100.0).round() as u32,
@@ -107,6 +153,9 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
             compact: settings.compact,
             dppx: window.scale_factor(),
             status_bar: settings.show_status_bar,
+            material,
+            translucency_opacity: settings.translucency_opacity,
+            reduced_transparency: state.reduced_transparency,
         },
     ));
     if let Some(active) = cx.try_global::<ActiveLayout>() {
@@ -147,9 +196,15 @@ pub fn shadows(tk: &Tokens, list: &[Shadow]) -> Vec<BoxShadow> {
 /// before the panel's content as CSS paints them before its children.
 pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Tokens) -> E {
     let radius = len(tk, p.radius);
-    let mut el = el
-        .bg(hsla(crate::domain::layout::over_any(p.fill, under)))
-        .rounded(radius);
+    // Over an opaque window body, composite `p.fill` over `under`; over a
+    // translucent native-material body (`under.3 < 255`), paint `p.fill` with
+    // its own alpha so the window material shows through.
+    let fill = if under.3 < 255 {
+        p.fill
+    } else {
+        crate::domain::layout::over_any(p.fill, under)
+    };
+    let mut el = el.bg(hsla(fill)).rounded(radius);
     let (inset, outer): (Vec<Shadow>, Vec<Shadow>) =
         p.shadows.iter().cloned().partition(|s| s.inset);
     let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
@@ -374,9 +429,12 @@ fn raster(
     Some(image)
 }
 
-/// Forgets a closed window's rasters.
-pub fn forget_window(id: u64) {
+/// Forgets a closed window's rasters and material.
+pub fn forget_window(id: u64, cx: &mut App) {
     RASTERS.with(|r| r.borrow_mut().retain(|(w, ..)| *w != id));
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        active.window_materials.borrow_mut().remove(&id);
+    }
 }
 
 /// The window body (`[data-region="app"]`): a flat colour is the root's

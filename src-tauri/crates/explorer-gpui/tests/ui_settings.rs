@@ -781,9 +781,9 @@ fn legacy_gpui_state_settings_move_into_settings_json(cx: &mut TestAppContext) {
 }
 
 /// The WebView's settings open at its first section, AI (language
-/// models); the parity report found GPUI opening at Appearance. The
-/// section is present here, its switch off and disabled, so the dialog
-/// opens at the same place, and its row lines up with the others.
+/// models); the parity report found GPUI opening at Appearance. Without a
+/// text service (this fixture's state refuses one) the editor says so and
+/// offers a retry; `tests/ui_language_models.rs` covers the editor itself.
 #[gpui_kit::test]
 fn settings_open_at_the_ai_section_first(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -795,17 +795,14 @@ fn settings_open_at_the_ai_section_first(cx: &mut TestAppContext) {
         "AI comes first: {ai:?} / {appearance:?}"
     );
     let texts = texts_in(cx, &fx, "settings-section-ai");
-    for t in ["AI", "Language models", "Enable language models"] {
+    for t in [
+        "AI",
+        "Language models",
+        "Language models are not available in this build",
+        "Retry loading",
+    ] {
         assert!(texts.contains(&t.to_string()), "{t} in {texts:?}");
     }
-    let rows: Vec<(String, String)> = ["enable-language-models", "theme"]
-        .iter()
-        .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
-        .collect();
-    assert_rows_span_and_align(cx, &fx, "settings-body", &rows);
-    // Clicking the disabled switch changes nothing.
-    click(cx, &fx, "setting-control-enable-language-models");
-    assert_eq!(overlay(cx, &fx), Some("settings"));
 }
 
 #[gpui_kit::test]

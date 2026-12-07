@@ -52,6 +52,7 @@ pub mod tab_strip;
 pub mod terminal_keys;
 pub mod terminal_shell;
 pub mod terminal_theme;
+pub mod text_connections;
 pub mod theme;
 pub mod theme_css;
 pub mod theme_picker;

@@ -200,6 +200,8 @@ pub struct SettingsView {
     search: Entity<InputState>,
     query: String,
     _sub: Subscription,
+    /// Settings → AI → Language models.
+    language_models: Entity<crate::ui::ai::language_models::LanguageModelsView>,
 }
 
 impl EventEmitter<DialogEvent> for SettingsView {}
@@ -224,13 +226,22 @@ impl SettingsView {
                 cx.notify();
             }
         });
+        let client = crate::ui::mutations::session(window, cx).client;
+        let caller = crate::model::ai::settings_caller(client);
+        let language_models = cx
+            .new(|cx| crate::ui::ai::language_models::LanguageModelsView::new(caller, window, cx));
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             search,
             query: String::new(),
             _sub: sub,
+            language_models,
         }
+    }
+
+    pub fn language_models(&self) -> &Entity<crate::ui::ai::language_models::LanguageModelsView> {
+        &self.language_models
     }
 
     pub fn query(&self) -> &str {
@@ -448,9 +459,9 @@ impl SettingsView {
     ) -> AnyElement {
         let title = section.label();
         let body: Vec<AnyElement> = if section == Section::Ai {
-            // `LanguageModelsSettings.svelte`: the heading, its help and the
-            // switch, which stays off and disabled here.
-            let help = "One global text connection for plugin language features. Image connections are configured separately.";
+            // `LanguageModelsSettings.svelte`: the heading, its help, then
+            // the editor over the host text service.
+            let help = crate::domain::text_connections::HELP;
             vec![
                 div()
                     .px(tk.px(12.))
@@ -467,29 +478,7 @@ impl SettingsView {
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(help.test_text(help))
                     .into_any_element(),
-                setting_row(
-                    "setting-enable-language-models".into(),
-                    "Enable language models",
-                    "Not available in this build".into(),
-                    true,
-                    tk,
-                )
-                .test_support()
-                .child(
-                    div()
-                        .id("setting-control-enable-language-models")
-                        .test_support()
-                        .w(tk.px(CONTROL_WIDTH))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .child(
-                            toggle("setting-toggle-enable-language-models".into(), false, tk)
-                                .opacity(0.4)
-                                .cursor_default(),
-                        ),
-                )
-                .into_any_element(),
+                self.language_models.clone().into_any_element(),
             ]
         } else if section == Section::Shortcuts {
             // `.shortcuts-link`

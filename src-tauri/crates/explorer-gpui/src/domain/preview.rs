@@ -515,13 +515,13 @@ pub struct FolderChild {
     pub size: u64,
 }
 
-/// Folders first, then by case-insensitive name.
+/// Folders first, then in the listing's Name order (the WebView's
+/// `Intl.Collator`, `explorer_core::collation`, #2073).
 pub fn sort_children(children: &mut [FolderChild]) {
     children.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| explorer_core::collation::cmp_wire_names(&a.name, &b.name))
     });
 }
 
@@ -907,6 +907,19 @@ mod tests {
         assert_eq!(folder_chain_note(0), None);
         assert_eq!(folder_chain_note(1), Some("single subfolder"));
         assert_eq!(folder_chain_note(3), Some("single-folder chain"));
+    }
+
+    #[test]
+    fn children_follow_the_listings_collation_not_code_points() {
+        let child = |name: &str| FolderChild {
+            name: name.into(),
+            is_dir: false,
+            size: 0,
+        };
+        let mut children = vec![child("zed"), child("Éclair"), child("apple")];
+        sort_children(&mut children);
+        let names: Vec<_> = children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["apple", "Éclair", "zed"]);
     }
 
     #[test]

@@ -54,35 +54,19 @@ pub fn system_catalogue() -> Catalogue {
             )
             .await
             .map_err(|e| e.to_string())?;
-            applications(&listed)
+            Ok(applications(&listed))
         })
     })
 }
 
-/// `OpenWithApplication` keeps its fields private and exposes only its
-/// serialized (IPC) form, so read that.
-fn applications<T: serde::Serialize>(listed: &T) -> Result<Vec<Application>, String> {
-    serde_json::to_value(listed)
-        .and_then(serde_json::from_value)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    #[derive(serde::Serialize)]
-    struct Wire {
-        id: &'static str,
-        name: &'static str,
-    }
-
-    #[test]
-    fn the_platform_wire_form_reads_as_applications() {
-        let apps = super::applications(&vec![Wire {
-            id: "alternate.desktop",
-            name: "Alternate Editor",
-        }])
-        .unwrap();
-        assert_eq!(apps[0].id, "alternate.desktop");
-        assert_eq!(apps[0].name, "Alternate Editor");
-    }
+fn applications(
+    listed: &[explorer_platform::files::open_with::OpenWithApplication],
+) -> Vec<Application> {
+    listed
+        .iter()
+        .map(|app| Application {
+            id: app.id().to_string(),
+            name: app.name().to_string(),
+        })
+        .collect()
 }

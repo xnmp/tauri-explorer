@@ -337,23 +337,24 @@ impl RecycleBin {
     /// Newest deletion first by default, as a trash usually reads.
     fn reorder(&mut self) {
         let mut rows: Vec<&TrashEntry> = self.entries.iter().collect();
-        let name_key = |e: &TrashEntry| e.name.to_lowercase();
+        // The listing's Name order (`explorer_core::collation`, #2073).
+        let by_name = |a: &TrashEntry, b: &TrashEntry| {
+            explorer_core::collation::cmp_wire_names(&a.name, &b.name)
+        };
         match self.sort {
-            None => rows.sort_by(|a, b| {
-                b.deleted_at
-                    .cmp(&a.deleted_at)
-                    .then_with(|| name_key(a).cmp(&name_key(b)))
-            }),
+            None => {
+                rows.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then_with(|| by_name(a, b)))
+            }
             Some((column, asc)) => {
                 rows.sort_by(|a, b| {
                     let ord = match column {
-                        Column::Name => name_key(a).cmp(&name_key(b)),
+                        Column::Name => by_name(a, b),
                         Column::OriginalLocation => original_folder(a.original_path.as_deref())
                             .cmp(&original_folder(b.original_path.as_deref())),
                         Column::Deleted => a.deleted_at.cmp(&b.deleted_at),
                         Column::Size => a.size.cmp(&b.size),
                     }
-                    .then_with(|| name_key(a).cmp(&name_key(b)));
+                    .then_with(|| by_name(a, b));
                     if asc {
                         ord
                     } else {
@@ -437,6 +438,19 @@ mod tests {
         bin.click_sort(Column::OriginalLocation);
         assert_eq!(bin.order(), ["1", "2"]);
         bin.click_sort(Column::OriginalLocation);
+        assert_eq!(bin.order(), ["2", "1"]);
+    }
+
+    #[test]
+    fn the_name_sort_follows_the_listings_collation() {
+        let mut bin = RecycleBin::default();
+        let t = bin.begin_load();
+        let rows = vec![
+            entry("1", "zed", None, None),
+            entry("2", "Éclair", None, None),
+        ];
+        assert!(bin.apply(t, Ok(rows)));
+        bin.click_sort(Column::Name);
         assert_eq!(bin.order(), ["2", "1"]);
     }
 

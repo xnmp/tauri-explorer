@@ -1391,7 +1391,7 @@ impl PaneView {
                 .await
                 .as_deref()
                 .and_then(crate::domain::ai_suggest::content_hint);
-            let request = crate::domain::ai_suggest::rename_request(&name, hint.as_deref(), 1);
+            let request = explorer_platform::ai_rename::text_prompt(&name, hint.as_deref(), 1);
             let reply = service
                 .generate(
                     caller,

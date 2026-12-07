@@ -4,7 +4,7 @@
 //! and launches; this decides what the chooser shows and accepts.
 
 /// One installed application offered for a file.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Application {
     /// The installed desktop ID the platform launches by; never a command.
     pub id: String,

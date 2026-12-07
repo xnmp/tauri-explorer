@@ -260,7 +260,7 @@ pub fn filter_suggestions<'a>(
         .into_iter()
         .filter(|n| n.to_lowercase().starts_with(&lower))
         .collect();
-    out.sort_by_key(|n| n.to_lowercase());
+    out.sort_by(|a, b| explorer_core::collation::cmp_wire_names(a, b));
     out.truncate(MAX_SUGGESTIONS);
     out
 }
@@ -408,5 +408,7 @@ mod tests {
             filter_suggestions(["b", "Apple", "apricot", "c"], "ap"),
             ["Apple", "apricot"]
         );
+        // The listing's collation (#2073), not code points.
+        assert_eq!(filter_suggestions(["uz", "Über"], ""), ["Über", "uz"]);
     }
 }

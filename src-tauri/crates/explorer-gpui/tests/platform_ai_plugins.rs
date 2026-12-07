@@ -5,9 +5,9 @@
 //! `model::plugins::Platform` listing an installed-package index. The
 //! profile is process-wide, so one test drives every case in order.
 //!
-//! Linux only: elsewhere `dirs::config_dir` ignores `XDG_CONFIG_HOME`, so
-//! the services would read and write the user's real profile.
-#![cfg(target_os = "linux")]
+//! The profile is redirected with `config_paths::ConfigRootOverride`, not
+//! `XDG_CONFIG_HOME`: macOS and Windows ignore that variable, so this runs on
+//! every platform without reaching the user's real profile.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -67,6 +67,10 @@ fn open() -> OwnerCheck {
 fn the_shell_ports_drive_the_real_shared_services_in_a_private_profile() {
     let base = tempfile::tempdir().unwrap();
     // Before any platform call: the services resolve their roots once.
+    let _profile =
+        explorer_platform::config_paths::ConfigRootOverride::new(base.path().join("config"));
+    // Belt and braces for anything that still reads the environment (data
+    // and cache dirs on Linux); a credential is never asked for.
     std::env::set_var("XDG_CONFIG_HOME", base.path().join("config"));
     std::env::set_var("XDG_DATA_HOME", base.path().join("data"));
     std::env::set_var("XDG_CACHE_HOME", base.path().join("cache"));
@@ -132,7 +136,14 @@ fn the_shell_ports_drive_the_real_shared_services_in_a_private_profile() {
         .is_empty());
     let root = base.path().join("config/tauri-explorer/installed-plugins");
     std::fs::create_dir_all(&root).unwrap();
-    let target = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    // The host's package target, as `installed_plugins` derives it.
+    let suffix = match std::env::consts::OS {
+        "linux" => "unknown-linux-gnu",
+        "macos" => "apple-darwin",
+        "windows" => "pc-windows-msvc",
+        other => other,
+    };
+    let target = format!("{}-{suffix}", std::env::consts::ARCH);
     std::fs::write(
         root.join("installed.json"),
         json!([{

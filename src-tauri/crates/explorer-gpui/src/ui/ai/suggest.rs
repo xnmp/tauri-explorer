@@ -8,13 +8,15 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::ai_suggest::{self, Request};
+use crate::domain::ai_suggest;
 use crate::domain::wire;
 use crate::model::ai::{OwnerCheck, TextRequest};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::PaneView;
 use crate::ui::settings::{backdrop, card, text_button, DialogEvent, RADIUS_SM};
 use crate::ui::theme::Tokens;
+use explorer_platform::ai::TextPrompt;
+use explorer_platform::{ai_organize, ai_rename};
 
 const WIDTH: f32 = 440.;
 
@@ -202,16 +204,17 @@ impl SuggestView {
                 Err(phase) => phase,
                 Ok(revision) => {
                     let hint = head.await.as_deref().and_then(ai_suggest::content_hint);
-                    let Request {
+                    let TextPrompt {
                         instructions,
                         input,
                     } = match &purpose {
-                        Purpose::Rename(_) => {
-                            ai_suggest::rename_request(&name, hint.as_deref(), count)
-                        }
-                        Purpose::Organize(_) => {
-                            ai_suggest::organize_request(&name, hint.as_deref(), &candidates)
-                        }
+                        Purpose::Rename(_) => ai_rename::text_prompt(&name, hint.as_deref(), count),
+                        Purpose::Organize(_) => ai_organize::text_prompt(
+                            &name,
+                            hint.as_deref(),
+                            &candidates,
+                            ai_suggest::DESTINATIONS as u8,
+                        ),
                     };
                     let reply = service
                         .generate(

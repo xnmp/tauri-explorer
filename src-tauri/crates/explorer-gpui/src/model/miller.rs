@@ -134,10 +134,7 @@ impl MillerListings {
         let Ok(mut entries) = result else {
             return false;
         };
-        entries.sort_by(|a, b| {
-            explorer_core::dir_arena::cmp_name_ci(a.name.as_bytes(), b.name.as_bytes())
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        entries.sort_by(|a, b| explorer_core::collation::cmp_wire_names(&a.name, &b.name));
         slot.entries = Some(entries);
         self.touch(&load.path);
         self.trim();
@@ -285,6 +282,9 @@ mod tests {
         let load = m.show(&["/a".into()]).remove(0);
         m.apply(&load, Ok(vec![e("/a", "b"), e("/a", "C"), e("/a", "a")]));
         assert_eq!(names(&m, "/a").unwrap(), ["a", "b", "C"]);
+        let load = m.changed("/a").unwrap();
+        m.apply(&load, Ok(vec![e("/a", "zed"), e("/a", "Éclair")]));
+        assert_eq!(names(&m, "/a").unwrap(), ["Éclair", "zed"], "collated");
     }
 
     #[test]

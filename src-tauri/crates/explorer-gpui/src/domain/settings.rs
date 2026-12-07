@@ -1,0 +1,862 @@
+//! User settings: the persisted shape, its bounds, and the Settings dialog's
+//! rows (`src/lib/state/settings.svelte.ts`, `domain/settings-rows.ts`,
+//! `domain/settings-search.ts`, `domain/settings-numbers.ts`).
+//!
+//! Keys are the WebView's `settings.json` keys (camelCase), so both shells
+//! read and write one file (`model/settings_file.rs`). Only settings with a
+//! behaviour in this shell are modelled; every other key in the file is kept
+//! untouched by the file layer.
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::details_columns::ColumnVisibility;
+use crate::domain::miller;
+use crate::domain::navigation::ViewMode;
+use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
+use crate::domain::row_thumbnails::RowMetrics;
+use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TileLayout};
+
+/// `navBarButtons`: which navigation buttons the address bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NavBarButtons {
+    pub back: bool,
+    pub forward: bool,
+    pub up: bool,
+    pub refresh: bool,
+}
+
+impl Default for NavBarButtons {
+    fn default() -> Self {
+        // Refresh is omitted by default (tauri-k4ec).
+        Self {
+            back: true,
+            forward: true,
+            up: true,
+            refresh: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub show_hidden: bool,
+    /// Reveal manually hidden entries, ghosted (`domain::manual_hidden`).
+    pub show_manually_hidden: bool,
+    pub confirm_delete: bool,
+    /// Default view for new panes: `details`, `list` or `tiles`.
+    pub view_mode: String,
+    pub show_sidebar: bool,
+    pub show_address_bar: bool,
+    pub show_status_bar: bool,
+    /// Minimise / maximise / close in the title row (off macOS). Off, a
+    /// lone single-pane tab hides the whole row (`domain::titlebar`).
+    pub show_window_controls: bool,
+    pub nav_bar_buttons: NavBarButtons,
+    pub yazi_navigation: bool,
+    /// Folder Peek (#1238): folders expand in place; List flows into
+    /// columns. Off restores the classic views.
+    pub folder_peek: bool,
+    /// The native window material (#1757): macOS vibrancy, Windows acrylic
+    /// or Mica. Read through `explorer_platform::translucency`, which also
+    /// honours the pre-#1757 keys. Linux and Windows 10 have none.
+    pub translucency: bool,
+    /// Expand carets beside folders; off, a plain click toggles a peek.
+    pub folder_peek_carets: bool,
+    /// Date opened also reads the OS's own recent-files record (#1526).
+    pub os_recent_sources: bool,
+    /// Classic List column count (0 = auto, 1-6); only while Folder Peek is off.
+    pub list_view_columns: usize,
+    /// Classic List auto-column width.
+    pub list_column_max_width: f32,
+    /// The Tiles size tier: `small`, `medium`, `large` or `xlarge`
+    /// ([`ThumbnailSize`]).
+    pub thumbnail_size: String,
+    /// Details and List rows show 48px thumbnails in taller rows (#1465).
+    pub row_thumbnails: bool,
+    pub zoom_level: u32,
+    /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
+    /// [`crate::domain::theme::theme_is_dark`].
+    pub theme: String,
+    /// This shell only (the WebView keeps its sidebar width elsewhere).
+    pub sidebar_width: f32,
+    pub recent_items_count: usize,
+    pub show_recycle_bin: bool,
+    pub show_preview_pane: bool,
+    /// Info rows under the preview (name, type, size, modified).
+    pub show_preview_info: bool,
+    /// `right`, `bottom`, `top` or `auto` ([`DockMode`]).
+    pub preview_pane_position: String,
+    /// Docked width at the right; 0 = default (280).
+    pub preview_pane_width: f32,
+    /// Docked height at the top or bottom; 0 = default (240).
+    pub preview_pane_height: f32,
+    /// Base font size for text, code and Markdown previews.
+    pub preview_font_size: f32,
+    /// Git status chips and tinted names in the file list (default off).
+    pub show_git_status: bool,
+    /// The SCM panel groups its rows by folder (`scmTreeView`, #283).
+    pub scm_tree_view: bool,
+    /// A tab inside a repository reads "repo › folder" with the branch
+    /// glyph (default on, #471).
+    pub tab_title_git_root: bool,
+    /// Which optional Details columns show.
+    pub column_visibility: ColumnVisibility,
+    /// Ancestor columns for panes without their own choice (0-3, #229).
+    pub miller_layers: u8,
+    /// The count "Toggle Miller Columns" turns on (1-3).
+    pub miller_layers_preferred: u8,
+    /// Miller columns leave out folders with no visible entries.
+    pub miller_hide_empty: bool,
+    /// This shell only: the Miller panel's width (the WebView keeps it in
+    /// local storage).
+    pub miller_width: f32,
+    /// Feature flag: the commit graph and its palette command (default off,
+    /// #1675).
+    pub enable_git_graph: bool,
+    /// Quick Open shows each result's score breakdown (Alt+D).
+    pub quick_open_debug: bool,
+    /// Feature flag: the integrated terminal panel (default on).
+    pub enable_terminal: bool,
+    /// The terminal's height in px (96-800).
+    pub terminal_panel_height: f32,
+    /// Auto-cd the terminal when the active pane navigates (#149).
+    pub terminal_follows_explorer: bool,
+    /// Navigate the active pane when the shell changes directory (OSC 7).
+    pub explorer_follows_terminal: bool,
+}
+
+impl Default for Settings {
+    /// `DEFAULT_SETTINGS` in `src/lib/state/settings.svelte.ts`.
+    fn default() -> Self {
+        Self {
+            show_hidden: false,
+            show_manually_hidden: false,
+            translucency: false,
+            confirm_delete: true,
+            view_mode: "details".into(),
+            show_sidebar: true,
+            show_address_bar: true,
+            show_status_bar: true,
+            show_window_controls: true,
+            nav_bar_buttons: NavBarButtons::default(),
+            yazi_navigation: true,
+            folder_peek: true,
+            folder_peek_carets: true,
+            os_recent_sources: true,
+            list_view_columns: 0,
+            list_column_max_width: 250.0,
+            thumbnail_size: ThumbnailSize::default().as_str().into(),
+            row_thumbnails: false,
+            zoom_level: 100,
+            theme: "light".into(),
+            sidebar_width: 240.0,
+            recent_items_count: 6,
+            show_recycle_bin: true,
+            show_preview_pane: false,
+            show_preview_info: true,
+            preview_pane_position: "right".into(),
+            preview_pane_width: 0.0,
+            preview_pane_height: 0.0,
+            preview_font_size: 12.0,
+            show_git_status: false,
+            scm_tree_view: false,
+            tab_title_git_root: true,
+            column_visibility: ColumnVisibility::default(),
+            miller_layers: 0,
+            miller_layers_preferred: 2,
+            miller_hide_empty: false,
+            miller_width: crate::domain::miller::WIDTH_DEFAULT,
+            enable_git_graph: false,
+            quick_open_debug: false,
+            enable_terminal: true,
+            terminal_panel_height: TERMINAL_HEIGHT_DEFAULT,
+            terminal_follows_explorer: true,
+            explorer_follows_terminal: true,
+        }
+    }
+}
+
+/// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
+pub const ZOOM_RANGE: (i64, i64) = (50, 200);
+pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
+pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
+/// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
+/// presets, plus the current count when it is another valid one, so it can
+/// show checked.
+pub fn recent_count_choices(current: usize) -> Vec<usize> {
+    let mut out = vec![3, 5, 10, 15, 20];
+    if current > 0 && current <= RECENT_ITEMS_RANGE.1 as usize && !out.contains(&current) {
+        out.push(current);
+        out.sort_unstable();
+    }
+    out
+}
+
+/// `terminalPanelHeight`'s bounds and default.
+pub const TERMINAL_HEIGHT_RANGE: (f32, f32) = (96.0, 800.0);
+pub const TERMINAL_HEIGHT_DEFAULT: f32 = 240.0;
+
+/// A terminal height within bounds, whole pixels; the default for junk.
+pub fn clamp_terminal_height(h: f32) -> f32 {
+    if h.is_finite() {
+        h.round()
+            .clamp(TERMINAL_HEIGHT_RANGE.0, TERMINAL_HEIGHT_RANGE.1)
+    } else {
+        TERMINAL_HEIGHT_DEFAULT
+    }
+}
+
+impl Settings {
+    pub fn view_mode(&self) -> ViewMode {
+        match self.view_mode.as_str() {
+            "list" => ViewMode::List,
+            "tiles" => ViewMode::Tiles,
+            _ => ViewMode::Details,
+        }
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.view_mode = mode.label().to_lowercase();
+    }
+
+    /// Zoom 50..=200 in steps of 10.
+    pub fn zoom_by(&mut self, delta: i32) {
+        self.zoom_level = (self.zoom_level as i32 + delta).clamp(50, 200) as u32;
+    }
+
+    pub fn sanitize(&mut self) {
+        self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
+        self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
+        self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
+        self.list_view_columns = self.list_view_columns.min(6);
+        self.miller_layers = miller::clamp_layers(self.miller_layers as i64);
+        self.miller_layers_preferred = self.miller_layers_preferred.clamp(1, miller::MAX_LAYERS);
+        self.miller_width = miller::clamp_width(self.miller_width);
+        self.list_column_max_width = if self.list_column_max_width.is_finite() {
+            self.list_column_max_width.clamp(100.0, 600.0)
+        } else {
+            250.0
+        };
+        self.view_mode = self.view_mode().label().to_lowercase();
+        self.thumbnail_size = self.thumbnail_size().as_str().into();
+        self.preview_pane_position = self.dock_mode().as_str().into();
+        for (stored, position) in [
+            (&mut self.preview_pane_width, DockPosition::Right),
+            (&mut self.preview_pane_height, DockPosition::Bottom),
+        ] {
+            if !stored.is_finite() {
+                *stored = 0.0;
+            } else if *stored != 0.0 {
+                *stored = clamp_dock_size(position, *stored);
+            }
+        }
+        if !(8.0..=28.0).contains(&self.preview_font_size) {
+            self.preview_font_size = 12.0;
+        }
+        self.terminal_panel_height = clamp_terminal_height(self.terminal_panel_height);
+        if self.theme.trim().is_empty() {
+            self.theme = "light".into();
+        }
+    }
+
+    /// `setMillerLayers` on Settings: a count above 0 also becomes the one
+    /// "Toggle Miller Columns" restores.
+    pub fn set_miller_layers(&mut self, n: i64) {
+        self.miller_layers = miller::clamp_layers(n);
+        if self.miller_layers > 0 {
+            self.miller_layers_preferred = self.miller_layers;
+        }
+    }
+
+    pub fn thumbnail_size(&self) -> ThumbnailSize {
+        ThumbnailSize::parse(&self.thumbnail_size).unwrap_or_default()
+    }
+
+    /// The Tiles geometry these settings lay out with.
+    pub fn tile_layout(&self) -> TileLayout {
+        tile_layout(self.thumbnail_size())
+    }
+
+    /// The Details and List row geometry these settings lay out with.
+    pub fn row_metrics(&self) -> RowMetrics {
+        RowMetrics::new(self.row_thumbnails)
+    }
+
+    pub fn dock_mode(&self) -> DockMode {
+        DockMode::parse(&self.preview_pane_position)
+    }
+
+    /// The value the Settings dialog shows for `key`.
+    pub fn get(&self, key: SettingKey) -> SettingValue {
+        use SettingKey::*;
+        use SettingValue::*;
+        match key {
+            Theme => Choice(self.theme.clone()),
+            Zoom => Number(self.zoom_level as i64),
+            ThumbnailSize => Choice(self.thumbnail_size.clone()),
+            RowThumbnails => Bool(self.row_thumbnails),
+            ShowSidebar => Bool(self.show_sidebar),
+            ShowAddressBar => Bool(self.show_address_bar),
+            ShowStatusBar => Bool(self.show_status_bar),
+            ShowWindowControls => Bool(self.show_window_controls),
+            NavBack => Bool(self.nav_bar_buttons.back),
+            NavForward => Bool(self.nav_bar_buttons.forward),
+            NavUp => Bool(self.nav_bar_buttons.up),
+            NavRefresh => Bool(self.nav_bar_buttons.refresh),
+            ShowHidden => Bool(self.show_hidden),
+            MillerHideEmpty => Bool(self.miller_hide_empty),
+            YaziNavigation => Bool(self.yazi_navigation),
+            FolderPeek => Bool(self.folder_peek),
+            FolderPeekCarets => Bool(self.folder_peek_carets),
+            OsRecentSources => Bool(self.os_recent_sources),
+            TabTitleGitRoot => Bool(self.tab_title_git_root),
+            DefaultView => Choice(self.view_mode.clone()),
+            GitStatus => Bool(self.show_git_status),
+            RecentItems => Number(self.recent_items_count as i64),
+            RecycleBin => Bool(self.show_recycle_bin),
+            ConfirmDelete => Bool(self.confirm_delete),
+            PreviewFontSize => Number(self.preview_font_size.round() as i64),
+            ShowPreviewInfo => Bool(self.show_preview_info),
+            PreviewPosition => Choice(self.preview_pane_position.clone()),
+            EnableGitGraph => Bool(self.enable_git_graph),
+            EnableTerminal => Bool(self.enable_terminal),
+            TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
+            ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
+        }
+    }
+
+    /// A copy with `key` set to `value`, clamped to the row's bounds. A value
+    /// of the wrong kind, or a choice the row does not offer, changes nothing.
+    pub fn with(&self, key: SettingKey, value: SettingValue) -> Settings {
+        use SettingKey::*;
+        let mut next = self.clone();
+        let row = row(key);
+        match (row.control, value) {
+            (Control::Toggle, SettingValue::Bool(b)) => {
+                let slot = match key {
+                    RowThumbnails => &mut next.row_thumbnails,
+                    ShowSidebar => &mut next.show_sidebar,
+                    ShowAddressBar => &mut next.show_address_bar,
+                    ShowStatusBar => &mut next.show_status_bar,
+                    ShowWindowControls => &mut next.show_window_controls,
+                    NavBack => &mut next.nav_bar_buttons.back,
+                    NavForward => &mut next.nav_bar_buttons.forward,
+                    NavUp => &mut next.nav_bar_buttons.up,
+                    NavRefresh => &mut next.nav_bar_buttons.refresh,
+                    ShowHidden => &mut next.show_hidden,
+                    MillerHideEmpty => &mut next.miller_hide_empty,
+                    YaziNavigation => &mut next.yazi_navigation,
+                    FolderPeek => &mut next.folder_peek,
+                    FolderPeekCarets => &mut next.folder_peek_carets,
+                    OsRecentSources => &mut next.os_recent_sources,
+                    TabTitleGitRoot => &mut next.tab_title_git_root,
+                    GitStatus => &mut next.show_git_status,
+                    RecycleBin => &mut next.show_recycle_bin,
+                    ConfirmDelete => &mut next.confirm_delete,
+                    ShowPreviewInfo => &mut next.show_preview_info,
+                    EnableGitGraph => &mut next.enable_git_graph,
+                    EnableTerminal => &mut next.enable_terminal,
+                    TerminalFollowsExplorer => &mut next.terminal_follows_explorer,
+                    ExplorerFollowsTerminal => &mut next.explorer_follows_terminal,
+                    _ => return next,
+                };
+                *slot = b;
+            }
+            (Control::Select(options), SettingValue::Choice(c)) => {
+                if !options.iter().any(|(v, _)| *v == c) {
+                    return next;
+                }
+                match key {
+                    Theme => next.theme = c,
+                    DefaultView => next.view_mode = c,
+                    ThumbnailSize => next.thumbnail_size = c,
+                    PreviewPosition => next.preview_pane_position = c,
+                    _ => {}
+                }
+            }
+            (Control::Number { min, max, step }, SettingValue::Number(n)) => {
+                let n = (n.clamp(min, max) - min) / step * step + min;
+                match key {
+                    Zoom => next.zoom_level = n as u32,
+                    RecentItems => next.recent_items_count = n as usize,
+                    PreviewFontSize => next.preview_font_size = n as f32,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        next
+    }
+}
+
+/// One editable setting with a behaviour in this shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingKey {
+    Theme,
+    Zoom,
+    ThumbnailSize,
+    RowThumbnails,
+    ShowSidebar,
+    ShowAddressBar,
+    ShowStatusBar,
+    ShowWindowControls,
+    NavBack,
+    NavForward,
+    NavUp,
+    NavRefresh,
+    ShowHidden,
+    MillerHideEmpty,
+    YaziNavigation,
+    FolderPeek,
+    FolderPeekCarets,
+    OsRecentSources,
+    TabTitleGitRoot,
+    DefaultView,
+    GitStatus,
+    RecentItems,
+    RecycleBin,
+    ConfirmDelete,
+    PreviewFontSize,
+    ShowPreviewInfo,
+    PreviewPosition,
+    EnableGitGraph,
+    EnableTerminal,
+    TerminalFollowsExplorer,
+    ExplorerFollowsTerminal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    Bool(bool),
+    Choice(String),
+    Number(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Toggle,
+    /// `(stored value, label)` pairs.
+    Select(&'static [(&'static str, &'static str)]),
+    Number {
+        min: i64,
+        max: i64,
+        step: i64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// `LanguageModelsSettings.svelte`, the WebView's first section. Not
+    /// ported (no language models in this shell): its heading and a
+    /// disabled switch keep the dialog's order, so it opens where the
+    /// WebView's does.
+    Ai,
+    Appearance,
+    NavBar,
+    Behavior,
+    Terminal,
+    Experimental,
+    Shortcuts,
+}
+
+impl Section {
+    pub const ALL: [Section; 7] = [
+        Section::Ai,
+        Section::Appearance,
+        Section::NavBar,
+        Section::Behavior,
+        Section::Terminal,
+        Section::Experimental,
+        Section::Shortcuts,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Ai => "AI",
+            Section::Appearance => "Appearance",
+            Section::NavBar => "Navigation Bar Buttons",
+            Section::Behavior => "Behavior",
+            Section::Terminal => "Terminal",
+            Section::Experimental => "Experimental",
+            Section::Shortcuts => "Keyboard Shortcuts",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Section::Ai => "ai",
+            Section::Appearance => "appearance",
+            Section::NavBar => "nav-bar",
+            Section::Behavior => "behavior",
+            Section::Terminal => "terminal",
+            Section::Experimental => "experimental",
+            Section::Shortcuts => "shortcuts",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SettingRow {
+    pub key: SettingKey,
+    pub section: Section,
+    pub label: &'static str,
+    pub description: &'static str,
+    /// Extra search keywords beyond label and description.
+    pub keywords: &'static [&'static str],
+    pub control: Control,
+}
+
+impl SettingRow {
+    /// Stable id fragment for element ids (`setting-<id>`).
+    pub fn id(&self) -> &'static str {
+        use SettingKey::*;
+        match self.key {
+            Theme => "theme",
+            Zoom => "zoom",
+            ThumbnailSize => "thumbnail-size",
+            RowThumbnails => "row-thumbnails",
+            ShowSidebar => "show-sidebar",
+            ShowAddressBar => "show-address-bar",
+            ShowStatusBar => "show-status-bar",
+            ShowWindowControls => "show-window-controls",
+            NavBack => "nav-back",
+            NavForward => "nav-forward",
+            NavUp => "nav-up",
+            NavRefresh => "nav-refresh",
+            ShowHidden => "show-hidden",
+            MillerHideEmpty => "miller-hide-empty",
+            YaziNavigation => "yazi-navigation",
+            FolderPeek => "folder-peek",
+            FolderPeekCarets => "folder-peek-carets",
+            OsRecentSources => "os-recent-sources",
+            TabTitleGitRoot => "tab-title-git-root",
+            DefaultView => "default-view",
+            GitStatus => "git-status",
+            RecentItems => "recent-items",
+            RecycleBin => "recycle-bin",
+            ConfirmDelete => "confirm-delete",
+            PreviewFontSize => "preview-font-size",
+            ShowPreviewInfo => "preview-info",
+            PreviewPosition => "preview-position",
+            EnableGitGraph => "enable-git-graph",
+            EnableTerminal => "enable-terminal",
+            TerminalFollowsExplorer => "terminal-follows-explorer",
+            ExplorerFollowsTerminal => "explorer-follows-terminal",
+        }
+    }
+}
+
+pub const THEME_OPTIONS: &[(&str, &str)] =
+    &[("light", "Light"), ("dark", "Dark"), ("system", "System")];
+pub const VIEW_OPTIONS: &[(&str, &str)] =
+    &[("details", "Details"), ("list", "List"), ("tiles", "Tiles")];
+pub const THUMBNAIL_SIZE_OPTIONS: &[(&str, &str)] = &[
+    ("small", "Small"),
+    ("medium", "Medium"),
+    ("large", "Large"),
+    ("xlarge", "Extra Large"),
+];
+pub const DOCK_OPTIONS: &[(&str, &str)] = &[
+    ("right", "Right"),
+    ("bottom", "Bottom"),
+    ("top", "Top"),
+    ("auto", "Auto"),
+];
+
+macro_rules! row {
+    ($key:ident, $section:ident, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, keywords: &[$($kw),*], control: $control }
+    };
+}
+
+const TOGGLE: Control = Control::Toggle;
+
+/// Rows in dialog order. Labels and descriptions are the WebView's
+/// (`SETTINGS_ROWS`); Zoom, Default View and Preview Pane Position are this
+/// shell's own rows for preferences the WebView sets only by command.
+pub const ROWS: &[SettingRow] = &[
+    row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
+    row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
+    row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
+    row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
+    row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
+    row!(ShowWindowControls, Appearance, "Show Window Controls", "Display minimize, maximize and close buttons", [], TOGGLE),
+    row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
+    row!(ShowStatusBar, Appearance, "Show Status Bar", "Display file info bar at the bottom (Alt+M U)", [], TOGGLE),
+    row!(NavBack, NavBar, "Back", "Show the back navigation button", [], TOGGLE),
+    row!(NavForward, NavBar, "Forward", "Show the forward navigation button", [], TOGGLE),
+    row!(NavUp, NavBar, "Up", "Show the go-up-one-level button", [], TOGGLE),
+    row!(NavRefresh, NavBar, "Refresh", "Show the refresh/reload button", [], TOGGLE),
+    row!(ShowHidden, Behavior, "Show Hidden Files", "Show files and folders starting with a dot (Ctrl+H)", [], TOGGLE),
+    row!(MillerHideEmpty, Behavior, "Hide Empty Folders in Miller View", "Don't show folders that have no visible entries in miller columns", [], TOGGLE),
+    row!(YaziNavigation, Behavior, "Yazi-style Navigation", "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)", [], TOGGLE),
+    row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
+    row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
+    row!(OsRecentSources, Behavior, "Use OS Recent Files for Date Opened", "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer", [], TOGGLE),
+    row!(TabTitleGitRoot, Behavior, "Git Repo Root in Tab Title", "When the folder is inside a git repository, show the repo's root folder name in the tab title", [], TOGGLE),
+    row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
+    row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
+    row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),
+    row!(RecycleBin, Behavior, "Recycle Bin in Sidebar", "Show a shortcut to the system recycle bin below Bookmarks", [], TOGGLE),
+    row!(ConfirmDelete, Behavior, "Confirm before deleting", "Show confirmation dialog when moving files to trash", [], TOGGLE),
+    row!(PreviewFontSize, Behavior, "Preview Font Size", "Font size for text, code and markdown previews", [], Control::Number { min: PREVIEW_FONT_RANGE.0, max: PREVIEW_FONT_RANGE.1, step: 1 }),
+    row!(ShowPreviewInfo, Behavior, "Preview Info", "Show the file name, type badge, size and modified date in the preview pane (off = content only)", ["preview", "metadata", "auxiliary", "minimal"], TOGGLE),
+    row!(PreviewPosition, Behavior, "Preview Pane Position", "Where the preview pane docks (Auto picks the edge from the window's shape)", ["preview", "dock", "right", "bottom", "top"], Control::Select(DOCK_OPTIONS)),
+    row!(TerminalFollowsExplorer, Terminal, "Terminal Follows Explorer", "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)", ["terminal", "cwd", "sync"], TOGGLE),
+    row!(ExplorerFollowsTerminal, Terminal, "Explorer Follows Terminal", "Navigate the active pane when the terminal's shell changes directory (OSC 7)", ["terminal", "cwd", "sync"], TOGGLE),
+    row!(EnableTerminal, Experimental, "Integrated Terminal", "Feature flag: the embedded terminal panel and its Alt+M T shortcut", ["experimental", "feature flag"], TOGGLE),
+    row!(EnableGitGraph, Experimental, "Git Commit Graph", "Feature flag: the git graph tab and its palette command", ["experimental", "feature flag", "git graph"], TOGGLE),
+];
+
+/// `TEXT_SETTINGS_SEARCH_TERMS` (`text-connections.ts`): what finds the AI
+/// section.
+pub const AI_TERMS: &[&str] = &[
+    "AI",
+    "LLM",
+    "Language models",
+    "Codex",
+    "Claude",
+    "DeepSeek",
+    "endpoint",
+    "API key",
+];
+
+/// Search terms of the Keyboard Shortcuts link row (`SETTINGS_ROWS.keyboardShortcuts`).
+pub const SHORTCUTS_TERMS: &[&str] = &[
+    "Keyboard Shortcuts",
+    "keybindings",
+    "hotkeys",
+    "Click on a shortcut to change it",
+    // The section also holds the Plugins link.
+    "Plugins",
+    "Open Plugins",
+];
+
+pub fn row(key: SettingKey) -> &'static SettingRow {
+    ROWS.iter()
+        .find(|r| r.key == key)
+        .expect("every SettingKey has a row")
+}
+
+/// `matchesSettingsQuery`: every whitespace token is a substring or a
+/// subsequence of the joined terms; an empty query matches everything.
+pub fn matches_query(query: &str, terms: &[&str]) -> bool {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    let haystack = terms.join(" ").to_lowercase();
+    needle.split_whitespace().all(|token| {
+        haystack.contains(token) || {
+            let mut want = token.chars().peekable();
+            for ch in haystack.chars() {
+                if want.peek() == Some(&ch) {
+                    want.next();
+                }
+            }
+            want.peek().is_none()
+        }
+    })
+}
+
+/// Whether a row applies on this platform: macOS keeps its traffic lights,
+/// so it has no window-controls row (`{#if !isMac}` in `SettingsDialog`).
+fn on_platform(row: &SettingRow) -> bool {
+    !(cfg!(target_os = "macos") && row.key == SettingKey::ShowWindowControls)
+}
+
+pub fn row_matches(row: &SettingRow, query: &str) -> bool {
+    let mut terms = vec![row.label, row.description];
+    terms.extend_from_slice(row.keywords);
+    matches_query(query, &terms)
+}
+
+/// Sections with at least one row matching `query`, in dialog order, with
+/// those rows. The Keyboard Shortcuts section has no setting rows; it shows
+/// when [`SHORTCUTS_TERMS`] match.
+pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)> {
+    Section::ALL
+        .into_iter()
+        .filter_map(|section| {
+            let rows: Vec<&SettingRow> = ROWS
+                .iter()
+                .filter(|r| r.section == section && on_platform(r) && row_matches(r, query))
+                .collect();
+            let shown = if section == Section::Shortcuts {
+                matches_query(query, SHORTCUTS_TERMS)
+            } else if section == Section::Ai {
+                matches_query(query, AI_TERMS)
+            } else {
+                !rows.is_empty()
+            };
+            shown.then_some((section, rows))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ai_section_comes_first_and_answers_its_search_terms() {
+        let all: Vec<Section> = visible_sections("").into_iter().map(|(s, _)| s).collect();
+        assert_eq!(all.first(), Some(&Section::Ai));
+        let llm: Vec<Section> = visible_sections("language models")
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        assert_eq!(llm.first(), Some(&Section::Ai), "{llm:?}");
+        assert!(!visible_sections("hidden files")
+            .iter()
+            .any(|(s, _)| *s == Section::Ai));
+    }
+
+    #[test]
+    fn every_key_has_one_row_with_a_unique_id() {
+        let mut ids: Vec<&str> = ROWS.iter().map(SettingRow::id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), ROWS.len());
+        for r in ROWS {
+            assert_eq!(row(r.key).id(), r.id());
+        }
+    }
+
+    #[test]
+    fn search_matches_substrings_and_subsequences_and_hides_empty_sections() {
+        let sections = visible_sections("hidden");
+        let keys: Vec<SettingKey> = sections
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
+            .collect();
+        // Subsequence matching is the WebView's: "hidden" also reaches rows
+        // like "sHow sIDebar ..."; Theme and Zoom must stay out.
+        assert!(keys.contains(&SettingKey::ShowHidden));
+        assert!(!keys.contains(&SettingKey::Theme) && !keys.contains(&SettingKey::Zoom));
+        assert!(!sections.iter().any(|s| s.0 == Section::NavBar));
+        let exact: Vec<SettingKey> = visible_sections("confirm before deleting")
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
+            .collect();
+        assert_eq!(exact, [SettingKey::ConfirmDelete]);
+        // Subsequence ("shwhdn") and multi-token queries.
+        assert!(row_matches(row(SettingKey::ShowHidden), "shwhdn"));
+        assert!(row_matches(row(SettingKey::GitStatus), "git indicators"));
+        assert!(!row_matches(row(SettingKey::GitStatus), "git zzz"));
+        assert_eq!(visible_sections("").len(), Section::ALL.len());
+        assert!(visible_sections("xyznonexistent123").is_empty());
+        assert_eq!(
+            visible_sections("keybindings")
+                .iter()
+                .map(|s| s.0)
+                .collect::<Vec<_>>(),
+            [Section::Shortcuts]
+        );
+        let flags = visible_sections("feature flag");
+        let experimental = flags
+            .iter()
+            .find(|(s, _)| *s == Section::Experimental)
+            .expect("the flags' section");
+        assert_eq!(
+            experimental.1.iter().map(|r| r.key).collect::<Vec<_>>(),
+            [SettingKey::EnableTerminal, SettingKey::EnableGitGraph]
+        );
+    }
+
+    #[test]
+    fn recent_count_choices_keep_the_current_valid_count() {
+        assert_eq!(recent_count_choices(6), [3, 5, 6, 10, 15, 20]);
+        assert_eq!(recent_count_choices(10), [3, 5, 10, 15, 20]);
+        assert_eq!(recent_count_choices(0), [3, 5, 10, 15, 20], "hidden");
+        assert_eq!(
+            recent_count_choices(500),
+            [3, 5, 10, 15, 20],
+            "out of range"
+        );
+    }
+
+    #[test]
+    fn with_sets_clamps_and_rejects_foreign_values() {
+        let s = Settings::default();
+        let on = s.with(SettingKey::ShowHidden, SettingValue::Bool(true));
+        assert!(on.show_hidden);
+        assert_eq!(on.get(SettingKey::ShowHidden), SettingValue::Bool(true));
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(9999));
+        assert_eq!(zoom.zoom_level, 200);
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(127));
+        assert_eq!(zoom.zoom_level, 120, "zoom snaps to its step");
+        let recent = s.with(SettingKey::RecentItems, SettingValue::Number(-4));
+        assert_eq!(recent.recent_items_count, 0);
+        let font = s.with(SettingKey::PreviewFontSize, SettingValue::Number(99));
+        assert_eq!(font.preview_font_size, 28.0);
+        assert_eq!(
+            s.with(SettingKey::Theme, SettingValue::Choice("dark".into()))
+                .theme,
+            "dark"
+        );
+        // A choice the row does not offer and a value of the wrong kind are
+        // ignored.
+        assert_eq!(
+            s.with(SettingKey::Theme, SettingValue::Choice("neon".into())),
+            s
+        );
+        assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1)), s);
+        let nav = s.with(SettingKey::NavRefresh, SettingValue::Bool(true));
+        assert!(nav.nav_bar_buttons.refresh && nav.nav_bar_buttons.back);
+    }
+
+    #[test]
+    fn sanitize_repairs_out_of_range_values() {
+        let mut s = Settings {
+            zoom_level: 9999,
+            sidebar_width: 5.0,
+            recent_items_count: 500,
+            view_mode: "grid".into(),
+            preview_pane_position: "sideways".into(),
+            preview_pane_width: 5000.0,
+            preview_pane_height: f32::NAN,
+            preview_font_size: -3.0,
+            theme: " ".into(),
+            thumbnail_size: "huge".into(),
+            ..Settings::default()
+        };
+        s.sanitize();
+        assert_eq!(s.zoom_level, 200);
+        assert_eq!(s.sidebar_width, 180.0);
+        assert_eq!(s.recent_items_count, 20);
+        assert_eq!(s.view_mode, "details");
+        assert_eq!(s.preview_pane_position, "right");
+        assert_eq!(s.preview_pane_width, 600.0);
+        assert_eq!(s.preview_pane_height, 0.0);
+        assert_eq!(s.preview_font_size, 12.0);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.thumbnail_size, "small", "an unknown tile size");
+        let mut z = Settings::default();
+        z.zoom_by(-100);
+        assert_eq!(z.zoom_level, 50);
+    }
+
+    #[test]
+    fn miller_layers_are_bounded_and_a_count_becomes_the_toggle_preference() {
+        let mut s = Settings {
+            miller_layers: 9,
+            miller_layers_preferred: 0,
+            miller_width: 2000.0,
+            ..Settings::default()
+        };
+        s.sanitize();
+        assert_eq!(
+            (s.miller_layers, s.miller_layers_preferred, s.miller_width),
+            (3, 1, 600.0)
+        );
+        s.set_miller_layers(2);
+        assert_eq!((s.miller_layers, s.miller_layers_preferred), (2, 2));
+        s.set_miller_layers(0);
+        assert_eq!((s.miller_layers, s.miller_layers_preferred), (0, 2));
+        let hide = s.with(SettingKey::MillerHideEmpty, SettingValue::Bool(true));
+        assert!(hide.miller_hide_empty);
+    }
+}

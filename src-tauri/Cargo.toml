@@ -1,5 +1,6 @@
 [workspace]
 members = [".", "crates/explorer-core", "crates/explorer-platform"]
+exclude = ["crates/explorer-gpui"]
 
 [package]
 name = "tauri-explorer"

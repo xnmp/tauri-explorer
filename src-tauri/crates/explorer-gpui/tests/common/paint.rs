@@ -1,0 +1,114 @@
+//! What the last frame painted (#2022): GPUI's quads in paint order and a
+//! model of the quad shader, so a test can ask which colour is on top at a
+//! point instead of which elements exist. Shared by the title-row and the
+//! window-chrome suites.
+#![allow(dead_code)]
+
+use gpui_kit::AppContext as _;
+use gpui_kit::{
+    point, size, AnyWindowHandle, Bounds, Hsla, Pixels, Point, Quad, ScaledPixels, TestAppContext,
+};
+
+/// What one quad paints at a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Paint {
+    Solid(Hsla),
+    Gradient,
+}
+
+pub fn same(a: Hsla, b: Hsla) -> bool {
+    let (a, b) = (a.to_rgb(), b.to_rgb());
+    (a.r - b.r).abs() < 0.01
+        && (a.g - b.g).abs() < 0.01
+        && (a.b - b.b).abs() < 0.01
+        && (a.a - b.a).abs() < 0.01
+}
+
+/// The last frame's quads in paint order, in window pixels.
+pub fn painted_quads(cx: &mut TestAppContext, handle: AnyWindowHandle) -> (Vec<Quad>, f32) {
+    cx.update_window(handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+        .unwrap()
+}
+
+/// What `q` paints at `p` (window pixels): its border inside the border
+/// band, else its background, within its rounded outline and content mask.
+/// A model of GPUI's quad shader without its half-pixel antialiasing, so
+/// sample points should keep a pixel from any edge.
+pub fn paint_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Paint> {
+    let f = |b: Bounds<ScaledPixels>| {
+        Bounds::new(
+            point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+            size(b.size.width.0 / scale, b.size.height.0 / scale),
+        )
+    };
+    let (b, mask) = (f(q.bounds), f(q.content_mask.bounds));
+    if !mask.contains(&p) || !b.contains(&p) {
+        return None;
+    }
+    let half = point(b.size.width / 2., b.size.height / 2.);
+    let c = point(p.x - (b.origin.x + half.x), p.y - (b.origin.y + half.y));
+    let (left, top) = (c.x < 0., c.y < 0.);
+    let r = match (left, top) {
+        (true, true) => q.corner_radii.top_left,
+        (false, true) => q.corner_radii.top_right,
+        (true, false) => q.corner_radii.bottom_left,
+        (false, false) => q.corner_radii.bottom_right,
+    }
+    .0 / scale;
+    let r = r.min(half.x).min(half.y);
+    let w = &q.border_widths;
+    let border = point(
+        if left { w.left.0 } else { w.right.0 } / scale,
+        if top { w.top.0 } else { w.bottom.0 } / scale,
+    );
+    // Mirrored into the bottom-right quadrant: both components <= 0 inside.
+    let to_corner = point(c.x.abs() - half.x, c.y.abs() - half.y);
+    let to_centre = point(to_corner.x + r, to_corner.y + r);
+    let rounded = to_centre.x > 0. && to_centre.y > 0.;
+    let outer = if rounded {
+        (to_centre.x.powi(2) + to_centre.y.powi(2)).sqrt() - r
+    } else {
+        to_corner.x.max(to_corner.y)
+    };
+    if outer > 0. {
+        return None;
+    }
+    let in_border = if rounded {
+        let inner_r = (r - border.x.max(border.y)).max(0.);
+        let inner_centre = point(to_centre.x, to_centre.y);
+        to_corner.x + border.x > 0.
+            || to_corner.y + border.y > 0.
+            || (inner_centre.x.powi(2) + inner_centre.y.powi(2)).sqrt() > inner_r
+    } else {
+        to_corner.x + border.x > 0. || to_corner.y + border.y > 0.
+    };
+    if in_border && !q.border_color.is_transparent() {
+        return Some(Paint::Solid(q.border_color));
+    }
+    if q.background.is_transparent() {
+        return None;
+    }
+    Some(match q.background.as_solid() {
+        Some(c) => Paint::Solid(c),
+        None => Paint::Gradient,
+    })
+}
+
+/// The topmost quad paint at `p`.
+pub fn top_paint(quads: &[Quad], scale: f32, p: Point<f32>) -> Option<Paint> {
+    quads.iter().rev().find_map(|q| paint_at(q, scale, p))
+}
+
+pub fn f32_bounds(b: Bounds<Pixels>) -> Bounds<f32> {
+    Bounds::new(
+        point(f32::from(b.origin.x), f32::from(b.origin.y)),
+        size(f32::from(b.size.width), f32::from(b.size.height)),
+    )
+}
+
+/// Samples every whole pixel centre inside `b`.
+pub fn pixels(b: Bounds<f32>) -> impl Iterator<Item = Point<f32>> {
+    let (x0, y0) = (b.left().ceil() as i32, b.top().ceil() as i32);
+    let (x1, y1) = (b.right().floor() as i32, b.bottom().floor() as i32);
+    (y0..y1).flat_map(move |y| (x0..x1).map(move |x| point(x as f32 + 0.5, y as f32 + 0.5)))
+}

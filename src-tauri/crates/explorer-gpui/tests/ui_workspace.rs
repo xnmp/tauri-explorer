@@ -1,0 +1,3037 @@
+//! Headless UI tests for the GPUI shell: real filesystem (temp dirs), real
+//! views, simulated input. Each test asserts the user-visible outcome — the
+//! listing, the selection, files on disk — not intermediate view state.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::model::mutations::TransferMode;
+use explorer_gpui::model::pane::PaneState;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    ScrollDelta, SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+    launched: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{alpha/, beta/, notes.txt, zeta.md, .hidden}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+/// [`fixture`], with `configure` applied to the app state first.
+fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("alpha")).unwrap();
+    fs::create_dir(root.join("beta")).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    fs::write(root.join(".hidden"), "").unwrap();
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        // Deterministic: blocking work runs on the test scheduler.
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        let log = launched.clone();
+        state.launcher = Arc::new(move |p: &Path, _line: Option<u32>| {
+            log.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
+        configure(&mut state);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+        launched,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+/// Type-ahead selection, after letting any earlier type-ahead burst lapse.
+fn select(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys(
+        cx,
+        fx,
+        &prefix
+            .chars()
+            .map(String::from)
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn pane<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PaneState) -> R) -> R {
+    fx.ws
+        .read_with(cx, |ws, cx| f(&ws.active_pane().read(cx).state))
+}
+
+fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx, |st| {
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    })
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = pane(cx, fx, |st| {
+        st.selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    });
+    out.sort();
+    out
+}
+
+fn path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    pane(cx, fx, |st| st.path().to_string())
+}
+
+fn entry_id(p: &Path) -> String {
+    format!("entry-{}", s(p))
+}
+
+// ── Listing ────────────────────────────────────────────────────────────────
+
+/// A batch reports each changed folder once, so moving many files out of
+/// one folder cannot push the destination out of the kept window that the
+/// Miller columns read (#598).
+#[gpui_kit::test]
+fn a_change_batch_keeps_every_folder_it_touched(cx: &mut TestAppContext) {
+    let _fx = fixture(cx);
+    let dest = "/dest".to_string();
+    cx.update(|cx| {
+        AppState::dirs_changed(
+            cx,
+            std::iter::once(dest.clone()).chain((0..400).map(|_| "/source".to_string())),
+        )
+    });
+    let kept: Vec<String> = cx.read(|cx| {
+        AppState::get(cx)
+            .dir_changes
+            .iter()
+            .map(|(_, d)| d.clone())
+            .collect()
+    });
+    assert!(kept.contains(&dest), "{} kept", kept.len());
+    assert_eq!(kept.iter().filter(|d| *d == "/source").count(), 1);
+}
+
+#[gpui_kit::test]
+fn lists_folders_first_and_hides_dotfiles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
+    let found = with_window(cx, &fx, |w, _| {
+        w.try_find(entry_id(&fx.root.join("alpha"))).is_some()
+    });
+    assert!(found, "rows are rendered, not just modelled");
+}
+
+#[gpui_kit::test]
+fn toggle_hidden_shows_dotfiles_in_every_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-h");
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+    keys(cx, &fx, "ctrl-h");
+    assert!(!names(cx, &fx).contains(&".hidden".to_string()));
+}
+
+#[gpui_kit::test]
+fn all_three_view_modes_render_entries(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (cmd, mode) in [
+        (CommandId::ViewList, ViewMode::List),
+        (CommandId::ViewTiles, ViewMode::Tiles),
+        (CommandId::ViewDetails, ViewMode::Details),
+    ] {
+        run(cx, &fx, cmd);
+        assert_eq!(pane(cx, &fx, |st| st.view), mode);
+        let id = entry_id(&fx.root.join("notes.txt"));
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find(id.clone()).is_some()),
+            "{mode:?} renders notes.txt"
+        );
+        // Clicking a rendered row selects it in every view.
+        with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+        settle(cx, &fx);
+        assert_eq!(selected(cx, &fx), ["notes.txt"], "{mode:?} click selects");
+    }
+}
+
+#[gpui_kit::test]
+fn watched_folder_refreshes_after_a_debounced_change(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("external.log"), "x").unwrap();
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        1,
+        "the open folder is watched"
+    );
+    settle(cx, &fx);
+    assert!(
+        !names(cx, &fx).contains(&"external.log".to_string()),
+        "debounce holds the rescan"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"external.log".to_string()));
+    // Leaving the folder drops its watch.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(fx.watcher.changed(&fx.root), 0);
+    assert_eq!(fx.watcher.changed(&fx.root.join("alpha")), 1);
+}
+
+/// A folder that keeps changing is rescanned at most once per 2 s, not
+/// after every 150 ms burst (`820757a29`; WebView `refresh-manager.ts`).
+#[gpui_kit::test]
+fn a_busy_folder_is_rescanned_at_most_every_two_seconds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("one.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"one.log".to_string()));
+    fs::write(fx.root.join("two.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        !names(cx, &fx).contains(&"two.log".to_string()),
+        "the second burst waits for the minimum interval"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1800));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"two.log".to_string()));
+}
+
+/// A change during a rescan that is still listing is not lost: it leaves
+/// one pending rescan, which runs after the first lands and the minimum
+/// interval passes (`7abe389c5`; listings here take 1 s of fake time).
+#[gpui_kit::test]
+fn a_change_during_a_slow_rescan_is_picked_up_after_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    fs::write(fx.root.join("one.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    // The rescan read the folder and is still returning its listing.
+    fs::write(fx.root.join("two.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    let listed = names(cx, &fx);
+    assert!(
+        listed.contains(&"one.log".to_string()) && !listed.contains(&"two.log".to_string()),
+        "the first rescan landed with what it read: {listed:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    assert!(
+        names(cx, &fx).contains(&"two.log".to_string()),
+        "the pending rescan ran"
+    );
+}
+
+/// The open folder vanishing (deleted from a terminal or the other pane)
+/// moves the pane to its nearest existing ancestor instead of an error
+/// screen (A:153, `ee3342076`, `c00b8fe66`).
+#[gpui_kit::test]
+fn a_deleted_open_folder_falls_back_to_its_nearest_existing_ancestor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let deep = fx.root.join("alpha/deep/deeper");
+    fs::create_dir_all(&deep).unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&deep));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&deep));
+    fs::remove_dir_all(fx.root.join("alpha")).unwrap();
+    fx.watcher.changed(&deep);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(pane(cx, &fx, |st| st.error().is_none()), "no error screen");
+    assert_eq!(names(cx, &fx), ["beta", "notes.txt", "zeta.md"]);
+}
+
+/// Back or Forward to a folder that no longer exists lands on its nearest
+/// existing ancestor (`a49730bbe`).
+#[gpui_kit::test]
+fn history_to_a_deleted_folder_lands_on_its_nearest_ancestor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    fs::remove_dir(fx.root.join("beta")).unwrap();
+    run(cx, &fx, CommandId::GoForward);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(pane(cx, &fx, |st| st.error().is_none()), "no error screen");
+    assert_eq!(names(cx, &fx), ["alpha", "notes.txt", "zeta.md"]);
+}
+
+// ── Selection & keyboard navigation ───────────────────────────────────────
+
+#[gpui_kit::test]
+fn click_modifiers_toggle_and_extend_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, notes, zeta) = (
+        entry_id(&fx.root.join("alpha")),
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("zeta.md")),
+    );
+    with_window(cx, &fx, |w, cx| w.click(alpha.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(zeta.clone(), gpui_kit::Modifiers::control(), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha", "zeta.md"]);
+    with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(alpha.clone(), gpui_kit::Modifiers::shift(), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha", "beta", "notes.txt"]);
+    keys(cx, &fx, "escape");
+    assert!(selected(cx, &fx).is_empty(), "Escape clears the selection");
+    keys(cx, &fx, "ctrl-a");
+    assert_eq!(selected(cx, &fx).len(), 4);
+}
+
+#[gpui_kit::test]
+fn type_ahead_enter_and_up_round_trip(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    assert_eq!(selected(cx, &fx), ["beta"]);
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert_eq!(
+        selected(cx, &fx),
+        ["beta"],
+        "Up re-selects the folder it came from"
+    );
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("beta")),
+        "Back returns to beta"
+    );
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+#[gpui_kit::test]
+fn arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "down");
+    let first = selected(cx, &fx);
+    assert_eq!(first.len(), 1);
+    keys(cx, &fx, "down");
+    let second = selected(cx, &fx);
+    assert_ne!(first, second, "Down advances");
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "right");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("alpha")),
+        "yazi Right opens a folder"
+    );
+    keys(cx, &fx, "left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "yazi Left goes to the parent");
+}
+
+// ── File operations ────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn enter_on_a_file_launches_it_and_records_frecency(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "enter");
+    assert_eq!(*fx.launched.lock().unwrap(), [fx.root.join("notes.txt")]);
+    assert_eq!(path(cx, &fx), s(&fx.root), "files do not navigate");
+    let id = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.double_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.launched.lock().unwrap().last(),
+        Some(&fx.root.join("zeta.md")),
+        "double-click opens"
+    );
+}
+
+#[gpui_kit::test]
+fn f2_renames_selecting_only_the_stem(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    press(cx, &fx, "enter");
+    assert!(
+        fx.root.join("renamed.txt").exists(),
+        "typing replaced only the stem"
+    );
+    assert!(!fx.root.join("notes.txt").exists());
+    assert_eq!(selected(cx, &fx), ["renamed.txt"]);
+}
+
+#[gpui_kit::test]
+fn rename_escape_cancels_and_invalid_names_are_rejected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "other");
+    press(cx, &fx, "escape");
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "Escape leaves the file alone"
+    );
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "a/b");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("notes.txt").exists(), "a separator is refused");
+    let err = pane(cx, &fx, |st| {
+        st.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+    });
+    assert_eq!(
+        err.as_deref(),
+        Some("Name cannot contain path separators: a/b.txt")
+    );
+}
+
+#[gpui_kit::test]
+fn new_folder_and_new_file_shortcuts_create_on_enter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-n");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("create-row")
+        .is_some()));
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("New folder").is_dir());
+    assert_eq!(selected(cx, &fx), ["New folder"]);
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "projects");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("projects").is_dir());
+    keys(cx, &fx, "ctrl-alt-n");
+    type_text(cx, &fx, "todo.md");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("todo.md").is_file());
+}
+
+/// Rename and create touch the disk on the background executor, never in
+/// the key handler: on a stalled network mount the UI thread must stay
+/// free (A:098, `bf6f667d0`). The press returns before the disk changes;
+/// the executor then completes it.
+#[gpui_kit::test]
+fn rename_and_create_run_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "the key handler did not rename on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("renamed.txt").exists());
+    assert_eq!(selected(cx, &fx), ["renamed.txt"]);
+
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "made");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert!(
+        !fx.root.join("made").exists(),
+        "the key handler did not create on the UI thread"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("made").is_dir());
+    assert_eq!(selected(cx, &fx), ["made"]);
+
+    // A failure arrives later too, and keeps the editor open with the error.
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "alpha");
+    press(cx, &fx, "enter");
+    let err = pane(cx, &fx, |st| {
+        st.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+    });
+    assert!(
+        err.is_some_and(|e| e.contains("already exists")),
+        "an existing name reports in the editor"
+    );
+}
+
+#[gpui_kit::test]
+fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // The delete runs on the platform's runtime and wakes this test from it.
+    cx.executor().allow_parking();
+    select(cx, &fx, "z");
+    keys(cx, &fx, "shift-delete");
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "confirmation dialog shown"
+    );
+    press(cx, &fx, "escape");
+    assert!(fx.root.join("zeta.md").exists());
+    keys(cx, &fx, "shift-delete");
+    press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the delete", |cx, fx| {
+        names(cx, fx) == ["alpha", "beta", "notes.txt"]
+    });
+    assert!(!fx.root.join("zeta.md").exists());
+}
+
+/// Settles until `done` holds, for up to 10 s of real time: deletes run on
+/// the platform's runtime, off GPUI's test scheduler (the test must call
+/// `allow_parking` before starting one).
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext, &Fixture) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx, fx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Dropping entries moves them; holding the copy modifier (Ctrl, Alt on
+/// macOS) copies instead, for drops on a folder row (A:143).
+#[gpui_kit::test]
+fn dragging_onto_a_folder_moves_and_the_copy_modifier_copies(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let copy_modifier = if cfg!(target_os = "macos") {
+        gpui_kit::Modifiers::alt()
+    } else {
+        gpui_kit::Modifiers::control()
+    };
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(copy_modifier);
+    let (notes, alpha) = (
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("alpha")),
+    );
+    with_window(cx, &fx, |w, cx| w.drag_to(notes.clone(), alpha.clone(), cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/notes.txt").is_file(), "copied in");
+    assert!(
+        fx.root.join("notes.txt").is_file(),
+        "the copy modifier keeps the source"
+    );
+
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    let zeta = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.drag_to(zeta.clone(), alpha.clone(), cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("alpha/zeta.md").is_file(), "moved in");
+    assert!(!fx.root.join("zeta.md").exists(), "a plain drop moves");
+}
+
+#[gpui_kit::test]
+fn copy_paste_duplicates_in_place_and_into_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes - Copy.txt")).unwrap(),
+        "notes"
+    );
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "pasted items are selected"
+    );
+}
+
+#[gpui_kit::test]
+fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "conflict dialog shown"
+    );
+    // Both sides are described, so Replace is not a blind choice (A:118).
+    let shown: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    for want in ["Source", "5 bytes", "Existing", "3 bytes", "now"] {
+        assert!(shown.iter().any(|t| t == want), "{want} in {shown:?}");
+    }
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(!fx.root.join("notes.txt").exists(), "cut moves the source");
+}
+
+#[gpui_kit::test]
+fn a_partial_cut_paste_returns_the_cut_and_dismissing_the_prompt_cancels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/notes.txt"), "old").unwrap();
+    select(cx, &fx, "n");
+    with_window(cx, &fx, |w, cx| {
+        w.click_with_modifiers(
+            entry_id(&fx.root.join("zeta.md")),
+            gpui_kit::Modifiers::control(),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-x");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("alpha/zeta.md").exists(),
+        "the clear item moved"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old",
+        "the skipped one did not"
+    );
+    // The Cut was not consumed: its lease returned, so it can be pasted
+    // again, and the item left behind still shows as cut.
+    assert!(is_cut(cx, &fx.root.join("notes.txt")), "returned");
+
+    // Paste again: the prompt returns for the remaining item, and Esc
+    // cancels it without touching either file or the clipboard.
+    keys(cx, &fx, "ctrl-v");
+    assert!(with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    keys(cx, &fx, "escape");
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old"
+    );
+    assert!(is_cut(cx, &fx.root.join("notes.txt")), "still cut");
+
+    // And the next paste still asks, so the transfer was not left half-open.
+    keys(cx, &fx, "ctrl-v");
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        cx.read(|cx| AppState::get(cx).clipboard.content().is_none()),
+        "a complete move consumes the Cut"
+    );
+}
+
+fn is_cut(cx: &mut TestAppContext, path: &Path) -> bool {
+    cx.read(|cx| AppState::get(cx).clipboard.is_cut(&s(path)))
+}
+
+#[gpui_kit::test]
+fn overlapping_transfers_run_one_at_a_time(cx: &mut TestAppContext) {
+    // Two pastes into one folder, both conflicting on notes.txt. The second
+    // must wait and plan against what the first leaves, so the user's
+    // answers always describe the folder as it is.
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("notes.txt"), "old").unwrap();
+    fs::write(fx.root.join("beta/notes.txt"), "B's only copy").unwrap();
+    let start = |cx: &mut TestAppContext, source: PathBuf, mode| {
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane().clone());
+        let dest = alpha.clone();
+        cx.update_window(fx.handle, |_, w, cx| {
+            pane.update(cx, |p, cx| p.transfer(vec![source], dest, mode, w, cx))
+        })
+        .unwrap();
+    };
+    start(cx, fx.root.join("notes.txt"), TransferMode::Copy);
+    settle(cx, &fx);
+    start(cx, fx.root.join("beta/notes.txt"), TransferMode::Move);
+    settle(cx, &fx);
+    assert_eq!(fs::read_to_string(alpha.join("notes.txt")).unwrap(), "old");
+
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes",
+        "the first paste replaced the old file"
+    );
+    assert!(
+        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        "the second paste now asks about the first one's result"
+    );
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("beta/notes.txt")).unwrap(),
+        "B's only copy"
+    );
+}
+
+#[gpui_kit::test]
+fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
+        "menu opened"
+    );
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "right-click selects the row"
+    );
+    // Open, Open with…, ─, Cut, Copy, Copy Path
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(5usize, cx));
+    settle(cx, &fx);
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        text.as_deref(),
+        Some(s(&fx.root.join("notes.txt")).as_str())
+    );
+}
+
+#[gpui_kit::test]
+fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    let row = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
+    keys(cx, &fx, "shift-f10");
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    assert!(
+        near(menu.top(), row.bottom(), 1.0)
+            && menu.left() > row.left()
+            && menu.left() < row.right(),
+        "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
+    );
+    // The first item is lit: Down passes Open with… and skips the
+    // separator, so four steps reach Copy Path.
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    press(cx, &fx, "enter");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_none()),
+        "running an item closes the menu"
+    );
+    let text = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        text.as_deref(),
+        Some(s(&fx.root.join("notes.txt")).as_str())
+    );
+    // Escape closes without running anything and hands keys back to the list.
+    keys(cx, &fx, "shift-f10");
+    press(cx, &fx, "escape");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("popup-menu")
+        .is_none()));
+    keys(cx, &fx, "up");
+    assert_eq!(
+        selected(cx, &fx),
+        ["beta"],
+        "the list has the keyboard again"
+    );
+}
+
+#[gpui_kit::test]
+fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    let row = find_bounds(cx, &fx, id.clone());
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    assert!(menu.size.width >= px(220.), "220px minimum: {menu:?}");
+    assert!(
+        near(menu.left(), row.center().x, 1.0) && near(menu.top(), row.center().y, 1.0),
+        "a pointer menu opens at the pointer: {menu:?}, row {row:?}"
+    );
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
+    // ─, Compress to ZIP, Create Symlink.
+    let rows = [0usize, 1, 3, 4, 5, 7, 8, 9, 11, 12];
+    let items: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        rows.into_iter()
+            .map(|i| w.within("popup-menu").find(i).bounds())
+            .collect()
+    });
+    // Every row leads with its 16px glyph, in one column, 14px in.
+    let icons: Vec<Bounds<Pixels>> = with_window(cx, &fx, |w, _| {
+        rows.into_iter()
+            .map(|i| w.within("popup-menu").find(("menu-icon", i)).bounds())
+            .collect()
+    });
+    for (icon, item) in icons.iter().zip(&items) {
+        assert_eq!(icon.size, size(px(16.), px(16.)), "{icon:?}");
+        assert!(
+            near(icon.left(), item.left() + px(14.), 0.5),
+            "{icon:?} in {item:?}"
+        );
+        assert!(
+            near(icon.center().y, item.center().y, 0.5),
+            "centred: {icon:?}"
+        );
+    }
+    for item in &items {
+        assert!(
+            near(item.size.height, px(34.), 0.5),
+            "9px padding around the 16px glyph (a button's normal line height): {item:?}"
+        );
+        assert!(
+            near(item.left(), menu.left() + px(7.), 0.5)
+                && near(item.right(), menu.right() - px(7.), 0.5),
+            "items span the menu inside its 6px padding and 1px stroke: {item:?} in {menu:?}"
+        );
+    }
+    let texts = texts_in(cx, &fx, "popup-menu");
+    for label in [
+        "Open with\u{2026}",
+        "Hide",
+        "Compress to ZIP",
+        "Create Symlink",
+    ] {
+        assert!(texts.iter().any(|t| t == label), "{label} shown: {texts:?}");
+    }
+    for (label, hint) in [("Cut", "Ctrl+X"), ("Rename", "F2"), ("Delete", "Del")] {
+        let at = texts.iter().position(|t| t == label).expect(label);
+        assert_eq!(
+            texts.get(at + 1).map(String::as_str),
+            Some(hint),
+            "{texts:?}"
+        );
+    }
+}
+
+/// `ContextMenu.svelte` focuses its first enabled item however it opened;
+/// `.menu-item:focus-visible` draws the 2px ring only when that focus is
+/// visible: from the keyboard, or from the pointer after the keyboard put
+/// the row's ring up (WebKit's script focus after a key press). A hover
+/// lights the row's fill and moves no focus.
+#[gpui_kit::test]
+fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    let ring_on = |cx: &mut TestAppContext| -> Option<Bounds<Pixels>> {
+        with_window(cx, &fx, |w, _| {
+            w.try_find("menu-focus-ring").map(|e| e.bounds())
+        })
+    };
+    let first_item = |cx: &mut TestAppContext| -> Bounds<Pixels> {
+        with_window(cx, &fx, |w, _| w.within("popup-menu").find(0usize).bounds())
+    };
+    // From the keyboard: the ring, on Open.
+    select(cx, &fx, "no");
+    keys(cx, &fx, "shift-f10");
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "Shift+F10 rings Open");
+    press(cx, &fx, "escape");
+
+    // From the pointer on the row the keyboard focused: the same ring.
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "after type-ahead");
+    // A hover moves no focus.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(4usize, cx));
+    settle(cx, &fx);
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "hover leaves focus");
+    press(cx, &fx, "escape");
+
+    // After a click, a right-click focuses Open without the ring; Down
+    // shows it on the next item (Open with…).
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert!(ring_on(cx).is_none(), "no visible focus after a click");
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx), ["notes.txt"], "the menu has the keys");
+    let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(1usize).bounds());
+    assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
+}
+
+/// `fixedMenuPosition(..., 12)`: a menu that would overflow the window is
+/// clamped 12px inside its edge (the parity capture: the WebView's menu
+/// ends 12px above the window's bottom; GPUI's `anchored` kept 8px plus the
+/// frame's client inset, even when the window is tiled).
+#[gpui_kit::test]
+fn a_menu_near_the_bottom_is_clamped_twelve_pixels_inside_the_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.simulate_window_resize(fx.handle, size(px(1200.), px(560.)));
+    settle(cx, &fx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    assert!(
+        near(menu.bottom(), window.height - px(12.), 0.5),
+        "bottom {:?} in a {:?}-high window",
+        menu.bottom(),
+        window.height
+    );
+}
+
+/// Items whose feature is not ported are shown disabled: a click runs
+/// nothing and leaves the menu open.
+#[gpui_kit::test]
+fn an_unported_menu_item_is_inert(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    // AI ›.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(14usize, cx));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
+        "the menu stays open"
+    );
+    assert!(fx.root.join("notes.txt").exists());
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+}
+
+/// Right-clicks `name` and clicks menu item `index`.
+fn menu_item(cx: &mut TestAppContext, fx: &Fixture, name: &str, index: usize) {
+    let id = entry_id(&fx.root.join(name));
+    with_window(cx, fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, fx);
+    with_window(cx, fx, |w, cx| w.within("popup-menu").click(index, cx));
+}
+
+fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+fn zip_names(path: &Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .collect()
+}
+
+/// `ContextMenu.svelte` → `pane-mutations.ts`: Compress to ZIP writes
+/// "<name>.zip" beside the selection; Extract to Folder unpacks into a new
+/// folder named after the archive; Extract Here refuses to overwrite and
+/// says so. The listing shows each result without a watcher event.
+#[gpui_kit::test]
+fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
+    // ─, Compress to ZIP.
+    menu_item(cx, &fx, "notes.txt", 11);
+    let zip = fx.root.join("notes.zip");
+    wait_for(cx, &fx, "the archive", |cx, fx| {
+        names(cx, fx).contains(&"notes.zip".to_string())
+    });
+    assert_eq!(zip_names(&zip), ["notes.txt"]);
+
+    // A ZIP adds ─, Extract Here, Extract to Folder after Hide.
+    menu_item(cx, &fx, "notes.zip", 12);
+    wait_for(cx, &fx, "the extracted folder", |cx, fx| {
+        names(cx, fx).contains(&"notes".to_string())
+    });
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes/notes.txt")).unwrap(),
+        "notes"
+    );
+
+    fs::write(fx.root.join("notes.txt"), "kept").unwrap();
+    menu_item(cx, &fx, "notes.zip", 11);
+    wait_for(cx, &fx, "the refusal", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.starts_with("Extract failed: "))
+    });
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "kept",
+        "Extract Here never overwrites"
+    );
+    let jobs = cx.read(|cx| AppState::get(cx).jobs.all().to_vec());
+    assert!(
+        jobs.iter()
+            .any(|j| j.kind == explorer_gpui::model::jobs::JobKind::Compress
+                && j.label == "notes.txt"),
+        "the jobs panel lists the compression by its item: {jobs:?}"
+    );
+}
+
+/// The jobs panel's Cancel stops an archive job: the platform removes the
+/// partial output, the job leaves without "Complete" and an info toast says
+/// so (`runArchiveJob`).
+#[gpui_kit::test]
+fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    menu_item(cx, &fx, "notes.txt", 11);
+    // Before the worker runs: the registry keeps an early cancel.
+    cx.update(|cx| {
+        let id = AppState::get(cx).jobs.all()[0].id;
+        explorer_gpui::ui::jobs::cancel(id, cx);
+    });
+    wait_for(cx, &fx, "the cancel toast", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Info && m == "Compression cancelled")
+    });
+    assert!(!fx.root.join("notes.zip").exists());
+    assert!(cx.read(|cx| AppState::get(cx).jobs.is_empty()));
+}
+
+/// Create Symlink links the entry as "<name> - Link" in the listed folder,
+/// through the platform's entry plan, and the listing shows it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn create_symlink_links_the_entry_beside_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // … ─, Compress to ZIP, Create Symlink.
+    menu_item(cx, &fx, "notes.txt", 12);
+    wait_for(cx, &fx, "the link", |cx, fx| {
+        names(cx, fx).contains(&"notes.txt - Link".to_string())
+    });
+    let link = fx.root.join("notes.txt - Link");
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(fs::read_to_string(&link).unwrap(), "notes");
+}
+
+/// Set as Desktop Background is offered for images only and goes through
+/// the wallpaper seam (never the real desktop here): a partial change
+/// gives the backend's notice, a failure says why.
+#[gpui_kit::test]
+fn set_as_desktop_background_goes_through_the_wallpaper_backend(cx: &mut TestAppContext) {
+    let asked: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let log = asked.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.wallpaper = Rc::new(move |path: String| {
+            log.borrow_mut().push(path.clone());
+            Box::pin(async move {
+                if path.ends_with("bad.png") {
+                    Err("no wallpaper tool".to_string())
+                } else {
+                    Ok(Some(
+                        "Could only change wallpaper on some displays".to_string(),
+                    ))
+                }
+            })
+        });
+    });
+    fs::write(fx.root.join("photo.png"), b"\x89PNG").unwrap();
+    fs::write(fx.root.join("bad.png"), b"\x89PNG").unwrap();
+    cx.update(|cx| AppState::dirs_changed(cx, vec![s(&fx.root)]));
+    wait_for(cx, &fx, "the images", |cx, fx| {
+        names(cx, fx).contains(&"photo.png".to_string())
+    });
+    // Open, Open with…, Set as Desktop Background.
+    menu_item(cx, &fx, "photo.png", 2);
+    wait_for(cx, &fx, "the notice", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(_, m)| m == "Could only change wallpaper on some displays")
+    });
+    menu_item(cx, &fx, "bad.png", 2);
+    wait_for(cx, &fx, "the failure", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m == "Set wallpaper failed: no wallpaper tool")
+    });
+    assert_eq!(
+        *asked.borrow(),
+        [s(&fx.root.join("photo.png")), s(&fx.root.join("bad.png"))]
+    );
+}
+
+/// Hide takes an entry out of the listing and records it in
+/// `manual-hidden.json`, the WebView's file and format; "Show manually
+/// hidden" brings it back ghosted, with Unhide in its menu.
+#[gpui_kit::test]
+fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
+    let config = tempfile::tempdir().unwrap();
+    let file = config.path().join("manual-hidden.json");
+    let target = file.clone();
+    let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    // The WebView hid something elsewhere since this shell started.
+    fs::write(&file, r#"{"/elsewhere": ["kept"]}"#).unwrap();
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide.
+    menu_item(cx, &fx, "notes.txt", 9);
+    settle(cx, &fx);
+    assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
+    let cursor = pane(cx, &fx, |st| st.cursor().map(|i| st.path_at(i)));
+    assert_eq!(
+        cursor,
+        Some(s(&fx.root.join("zeta.md"))),
+        "the cursor moves to the row now in the hidden row's place"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({ s(&fx.root): ["notes.txt"], "/elsewhere": ["kept"] }),
+        "the other shell's change survives"
+    );
+
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = true));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
+    let ghost = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .ghost(&s(&fx.root.join("notes.txt")), cx)
+    });
+    assert!(
+        ghost.is_some_and(|g| g.quiet_name && g.icon_opacity < 1.0),
+        "shown ghosted: {ghost:?}"
+    );
+    // The same slot now reads Unhide.
+    menu_item(cx, &fx, "notes.txt", 9);
+    settle(cx, &fx);
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ "/elsewhere": ["kept"] }));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = false));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
+}
+
+// ── Workspace: tabs, panes, overlays ──────────────────────────────────────
+
+fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len())
+}
+
+#[gpui_kit::test]
+fn tabs_open_close_and_reopen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // The custom title bar keeps the strip (and its one tab) on Linux and
+    // Windows; macOS draws its native title bar and shows tabs from two.
+    assert_eq!(
+        with_window(cx, &fx, |w, _| w.try_find(("tab", 0usize)).is_some()),
+        !cfg!(target_os = "macos"),
+        "a single tab shows in the custom title bar"
+    );
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(("tab", 1usize))
+        .is_some()));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-shift-w");
+    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    keys(cx, &fx, "ctrl-shift-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("alpha")),
+        "restored tab keeps its folder"
+    );
+    with_window(cx, &fx, |w, cx| w.click(("tab", 0usize), cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+#[gpui_kit::test]
+fn dual_pane_split_focus_and_transfer(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 2);
+    // Navigate the new (focused) pane into alpha, then copy notes from the other.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root), "focus moved to the first pane");
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-shift-f5");
+    assert!(
+        fx.root.join("alpha/notes.txt").is_file(),
+        "copied to the other pane's folder"
+    );
+    select(cx, &fx, "z");
+    keys(cx, &fx, "f6");
+    assert!(
+        fx.root.join("alpha/zeta.md").is_file(),
+        "F6 moves to the other pane"
+    );
+    assert!(!fx.root.join("zeta.md").exists());
+    // Directional focus: the second pane sits to the right of the first.
+    keys(cx, &fx, "alt-'");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+    keys(cx, &fx, "alt-l");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 1);
+}
+
+#[gpui_kit::test]
+fn function_keys_do_not_act_on_files_while_typing_in_the_address_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    keys(cx, &fx, "alt-right");
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-l");
+    keys(cx, &fx, "f6");
+    keys(cx, &fx, "delete");
+    assert!(
+        fx.root.join("notes.txt").exists(),
+        "list commands stay with the list"
+    );
+    let dialog = with_window(cx, &fx, |w, cx| w.has_active_dialog(cx));
+    assert!(!dialog);
+}
+
+#[gpui_kit::test]
+fn command_palette_runs_the_chosen_command(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    assert!(with_window(cx, &fx, |w, _| w.try_find("picker").is_some()));
+    type_text(cx, &fx, "hidden files");
+    press(cx, &fx, "enter");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("picker").is_none()),
+        "palette closes"
+    );
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+}
+
+#[gpui_kit::test]
+fn quick_open_navigates_to_a_nested_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // The shared search walks on its own threads and wakes this test.
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep/needle")).unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).contains(&"needle".to_string())
+    });
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha/deep/needle")));
+}
+
+fn quick_open_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    })
+}
+
+fn sidebar_recent(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        ui::sidebar::sections(AppState::get(cx), AppState::now_ms())
+            .into_iter()
+            .filter(|s| s.title == "Recent")
+            .flat_map(|s| s.rows.into_iter().map(|r| r.label))
+            .collect()
+    })
+}
+
+/// The sidebar's Recent ranks folders where files were opened, not every
+/// folder browsed through (`4bf441b63`), and a folder that vanished leaves
+/// Recent and Quick Open's recent list (A:034, A:051, A:168).
+#[gpui_kit::test]
+fn recent_follows_file_opens_and_drops_vanished_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/doc.txt"), "x").unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(
+        sidebar_recent(cx),
+        Vec::<String>::new(),
+        "browsing ranks nothing"
+    );
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    select(cx, &fx, "d");
+    keys(cx, &fx, "enter");
+    assert_eq!(*fx.launched.lock().unwrap(), [fx.root.join("beta/doc.txt")]);
+    assert_eq!(
+        sidebar_recent(cx),
+        ["beta"],
+        "opening a file ranks its folder"
+    );
+    run(cx, &fx, CommandId::GoUp);
+    keys(cx, &fx, "ctrl-p");
+    assert!(quick_open_labels(cx, &fx).contains(&"beta".to_string()));
+    press(cx, &fx, "escape");
+
+    fs::remove_dir_all(fx.root.join("beta")).unwrap();
+    keys(cx, &fx, "ctrl-p");
+    let labels = quick_open_labels(cx, &fx);
+    assert!(
+        !labels.iter().any(|l| l == "beta" || l == "doc.txt"),
+        "vanished paths leave Quick Open: {labels:?}"
+    );
+    assert!(labels.contains(&"alpha".to_string()), "{labels:?}");
+    assert_eq!(sidebar_recent(cx), Vec::<String>::new(), "and Recent");
+}
+
+/// Quick Open downvote (`quickopen-downvote.spec.ts`, #438): the row's
+/// button and Ctrl+Delete drop a result from the Recent list at once, other
+/// recents stay, and the folder's frecency falls without being forgotten.
+#[gpui_kit::test]
+fn quick_open_downvotes_drop_a_result_from_the_recent_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (readme, notes) = (s(&fx.root.join("notes.txt")), s(&fx.root.join("zeta.md")));
+    let alpha = s(&fx.root.join("alpha"));
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for t in 1..=4 {
+                st.record_access(&alpha, t * 1000);
+            }
+            st.add_recent(&notes, false);
+            st.add_recent(&readme, false);
+            st.add_recent(&alpha, true);
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    let labels = quick_open_labels(cx, &fx);
+    assert!(labels.contains(&"notes.txt".into()) && labels.contains(&"zeta.md".into()));
+    let row = labels.iter().position(|l| l == "notes.txt").unwrap();
+    // The button shows on the hovered row.
+    with_window(cx, &fx, |w, cx| w.hover(("picker-item", row), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click(("quick-open-downvote", row), cx));
+    settle(cx, &fx);
+    let labels = quick_open_labels(cx, &fx);
+    assert!(!labels.contains(&"notes.txt".into()), "{labels:?}");
+    assert!(labels.contains(&"zeta.md".into()), "other recents stay");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
+        "still open"
+    );
+    // Ctrl+Delete downvotes the highlighted row: exactly one fewer.
+    let before = labels.len();
+    keys(cx, &fx, "ctrl-delete");
+    assert_eq!(quick_open_labels(cx, &fx).len(), before - 1);
+    // Soft: alpha (the first row) keeps half its history.
+    let frecency = cx.read(|cx| AppState::get(cx).store.frecency_of(&alpha, 4000));
+    assert!(frecency > 0.0, "not a blacklist");
+    let recent = cx.read(|cx| {
+        AppState::get(cx)
+            .store
+            .recent
+            .iter()
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        !recent.contains(&readme) && !recent.contains(&alpha),
+        "{recent:?}"
+    );
+    // With a typed query the row is re-ranked, not hidden
+    // (`session.rerank()`).
+    type_text(cx, &fx, "zeta");
+    assert!(quick_open_labels(cx, &fx).contains(&"zeta.md".into()));
+    keys(cx, &fx, "ctrl-delete");
+    assert!(
+        quick_open_labels(cx, &fx).contains(&"zeta.md".into()),
+        "still listed: {:?}",
+        quick_open_labels(cx, &fx)
+    );
+}
+
+/// Quick Open's footer offers Alt+D (`quickopen-debug.spec.ts`), which
+/// shows each row's score breakdown and is remembered.
+#[gpui_kit::test]
+fn quick_open_alt_d_shows_the_score_breakdown(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-p");
+    let footer = texts_in(cx, &fx, "picker-footer");
+    assert!(footer.iter().any(|t| t == "Debug"), "{footer:?}");
+    assert!(footer.iter().any(|t| t == "Downvote"), "{footer:?}");
+    type_text(cx, &fx, "alpha");
+    assert!(texts_in(cx, &fx, "quick-open-debug-0").is_empty());
+    keys(cx, &fx, "alt-d");
+    assert!(cx.read(|cx| AppState::get(cx).settings.quick_open_debug));
+    assert!(texts_in(cx, &fx, "picker-footer")
+        .iter()
+        .any(|t| t == "Debug ON"));
+    let lines = texts_in(cx, &fx, "quick-open-debug-0");
+    assert!(lines.iter().any(|l| l.starts_with("name:")), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "dir:\u{d7}1.25"), "{lines:?}");
+}
+
+/// A typed query matches recent and frecent paths outside the pane's
+/// folder at once (A:162, `45a050a3e`); the recursive walk waits for the
+/// 150 ms trailing debounce (#600).
+#[gpui_kit::test]
+fn quick_open_matches_history_now_and_walks_after_the_debounce(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let wallpaper = fs::canonicalize(elsewhere.path())
+        .unwrap()
+        .join("Wallpaper");
+    fs::create_dir(&wallpaper).unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&wallpaper));
+    press(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "wallp");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["Wallpaper"],
+        "found outside the walked folder, before any walk"
+    );
+    press(cx, &fx, "escape");
+
+    // The folder's own entries match at once too (#385).
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "zeta");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["zeta.md"],
+        "the pane's own entry"
+    );
+    press(cx, &fx, "escape");
+
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();
+    fs::write(fx.root.join("alpha/deep/omega-nested.md"), "x").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "omega-nes");
+    std::thread::sleep(Duration::from_millis(300));
+    settle(cx, &fx);
+    assert!(
+        quick_open_labels(cx, &fx).is_empty(),
+        "no walk while typing (fake clock still inside the debounce)"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx) == ["omega-nested.md"]
+    });
+}
+
+/// The folder a window or tab opens on is a visit like any other: Quick
+/// Open's recent list offers it (`navigateTo` adds every resolved folder to
+/// `recentFilesStore`, the startup load included).
+#[gpui_kit::test]
+fn quick_open_offers_the_folder_the_window_opened_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let name = fx.root.file_name().unwrap().to_str().unwrap().to_string();
+    keys(cx, &fx, "ctrl-p");
+    assert!(
+        quick_open_labels(cx, &fx).contains(&name),
+        "empty query: {:?}",
+        quick_open_labels(cx, &fx)
+    );
+    type_text(cx, &fx, &name);
+    assert!(
+        quick_open_labels(cx, &fx).contains(&name),
+        "typed: {:?}",
+        quick_open_labels(cx, &fx)
+    );
+}
+
+/// A folder becomes a recent visit only once it loads, under the path it
+/// was listed at (`navigateTo` records the resolved path on success): a
+/// typed path that fails to open is not offered again.
+#[gpui_kit::test]
+fn only_folders_that_load_are_recorded_as_visits(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let recents = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            AppState::get(cx)
+                .store
+                .recent
+                .iter()
+                .map(|e| e.path.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let missing = s(&fx.root.join("no-such-folder"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&missing, cx))
+    });
+    settle(cx, &fx);
+    assert!(pane(cx, &fx, |st| st.error().is_some()), "the load failed");
+    assert!(!recents(cx).contains(&missing), "{:?}", recents(cx));
+
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&alpha, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(recents(cx).first(), Some(&alpha));
+}
+
+fn quick_open_searching(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().is_some_and(|p| p.read(cx).searching)
+    })
+}
+
+/// While the walk runs, the local rows stay listed (the WebView keeps its
+/// rows and shows "N scanned" with a spinner), and new input leaves the
+/// running search: its results never land, the new query's do (#600, #615).
+#[gpui_kit::test]
+fn quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();
+    fs::write(fx.root.join("alpha/deep/zeta-old.txt"), "x").unwrap();
+    fs::write(fx.root.join("alpha/deep/notes-new.txt"), "x").unwrap();
+    let gate = explorer_platform::search::install_stream_gate_for_test(&fx.root);
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "zeta");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    gate.started.wait();
+    settle(cx, &fx);
+    assert!(quick_open_searching(cx, &fx), "the walk is held");
+    assert_eq!(
+        quick_open_labels(cx, &fx),
+        ["zeta.md"],
+        "the pane's own match stays listed while the walk runs"
+    );
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("quick-open-status").is_some()),
+        "the search status shows"
+    );
+    let rendered = with_window(cx, &fx, |w, _| {
+        (0..4usize)
+            .filter(|i| w.try_find(("picker-item", *i)).is_some())
+            .count()
+    });
+    assert_eq!(rendered, 1, "the row is drawn, not hidden behind a status");
+
+    // New input while the old walk is held.
+    for _ in 0.."zeta".len() {
+        press(cx, &fx, "backspace");
+    }
+    type_text(cx, &fx, "notes-new");
+    gate.release.wait();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the new walk", |cx, fx| {
+        !quick_open_searching(cx, fx)
+    });
+    assert_eq!(quick_open_labels(cx, &fx), ["notes-new.txt"]);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("quick-open-status").is_none()),
+        "the status leaves once the walk is done"
+    );
+}
+
+#[gpui_kit::test]
+fn filter_bar_narrows_and_escape_restores(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    assert_eq!(names(cx, &fx), ["beta", "zeta.md"]);
+    press(cx, &fx, "escape");
+    assert_eq!(names(cx, &fx).len(), 4);
+}
+
+#[gpui_kit::test]
+fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("beta")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
+}
+
+/// Address-bar suggestions list folders off the UI thread after a 150 ms
+/// trailing debounce (A:161), so typing never waits on `read_dir`, and a
+/// symlinked folder counts as a folder (A:127).
+#[cfg(unix)]
+#[gpui_kit::test]
+fn address_suggestions_are_debounced_and_include_symlinked_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    std::os::unix::fs::symlink(fx.root.join("alpha"), fx.root.join("alias")).unwrap();
+    std::os::unix::fs::symlink(fx.root.join("notes.txt"), fx.root.join("anote")).unwrap();
+    let suggestions = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+    };
+    keys(cx, &fx, "ctrl-l");
+    let typed = format!("{}/a", s(&fx.root));
+    // Select-all then type replaces the path.
+    type_text(cx, &fx, &typed);
+    assert!(
+        suggestions(cx).is_empty(),
+        "no listing until the typing pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        suggestions(cx),
+        [s(&fx.root.join("alias")), s(&fx.root.join("alpha"))],
+        "folders and folder links, never files or file links"
+    );
+}
+
+#[gpui_kit::test]
+fn sidebar_system_folders_and_bookmarks_navigate(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join("Downloads")).unwrap();
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    with_window(cx, &fx, |w, cx| w.click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("Downloads")),
+        "the first row is Downloads: the WebView has no Home row"
+    );
+    run(cx, &fx, CommandId::GoUp);
+    // Bookmark alpha through the palette command, then follow the new row.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::BookmarkCurrent);
+    run(cx, &fx, CommandId::GoUp);
+    let bookmarked = cx.update(|cx| {
+        AppState::get(cx)
+            .store
+            .is_bookmarked(&s(&fx.root.join("alpha")))
+    });
+    assert!(bookmarked);
+}
+
+#[gpui_kit::test]
+fn close_surface_closes_pane_then_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-shift-d");
+    keys(cx, &fx, "ctrl-w");
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(
+        (tab_count(cx, &fx), panes),
+        (2, 1),
+        "Ctrl+W closes the split pane first"
+    );
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(tab_count(cx, &fx), 1, "then the tab");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppContext) {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    let raw = fx.root.join(OsStr::from_bytes(b"bad\xffname.txt"));
+    fs::write(&raw, "raw").unwrap();
+    keys(cx, &fx, "f5");
+    let id = entry_id(&raw);
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, "ctrl-v");
+    let copy = fx.root.join(OsStr::from_bytes(b"bad\xffname - Copy.txt"));
+    assert_eq!(
+        fs::read_to_string(&copy).unwrap(),
+        "raw",
+        "the copy keeps the exact bytes"
+    );
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "shift-delete");
+    press(cx, &fx, "enter");
+    let gone = raw.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
+    assert!(
+        !raw.exists(),
+        "delete removed the original, not a lossy namesake"
+    );
+    assert!(copy.exists());
+}
+
+#[gpui_kit::test]
+fn inline_edits_survive_the_window_losing_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "draft");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    let still_editing = pane(cx, &fx, |st| st.edit.is_some());
+    assert!(
+        still_editing,
+        "switching to another app keeps the rename open"
+    );
+    assert!(fx.root.join("notes.txt").exists(), "and does not commit it");
+}
+
+#[gpui_kit::test]
+fn quick_open_path_queries_navigate_directly(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "~/beta");
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")), "~ expands to home");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, &s(&fx.root.join("alpha")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+}
+
+#[gpui_kit::test]
+fn filter_selection_follows_the_query(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    assert_eq!(selected(cx, &fx), ["beta"], "first match selected");
+    type_text(cx, &fx, "qq");
+    assert!(
+        selected(cx, &fx).is_empty(),
+        "no match clears the selection"
+    );
+}
+
+// ── Visual polish: bounds ──────────────────────────────────────────────────
+//
+// Headless tests once passed while rows were sized to their content instead
+// of spanning the list (crate CLAUDE.md § Visual polish). These assert the
+// geometry the WebView has: rows span their container, columns line up.
+
+fn find_bounds(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    let id = id.into();
+    with_window(cx, fx, move |w, _| w.find(id).bounds())
+}
+
+/// Texts painted inside the element with id `id`.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
+#[gpui_kit::test]
+fn details_rows_span_the_grid_and_cells_sit_under_their_headers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let grid = find_bounds(cx, &fx, "details-grid");
+    let header = find_bounds(cx, &fx, "details-header");
+    let notes = fx.root.join("notes.txt");
+    let alpha = fx.root.join("alpha");
+    for p in [&notes, &alpha] {
+        let row = find_bounds(cx, &fx, entry_id(p));
+        assert!(
+            near(row.left(), grid.left(), 0.5) && near(row.right(), grid.right(), 0.5),
+            "{p:?} row spans the grid: {row:?} vs {grid:?}"
+        );
+        assert!(near(row.size.height, px(32.), 0.5), "32px rows");
+    }
+    assert!(near(header.left(), grid.left(), 0.5) && near(header.right(), grid.right(), 0.5));
+    // Six uppercase headers, in the WebView's order.
+    assert_eq!(
+        texts_in(cx, &fx, "details-header"),
+        [
+            "NAME",
+            "DATE MODIFIED",
+            "TYPE",
+            "SIZE",
+            "LENGTH",
+            "RESOLUTION"
+        ]
+    );
+    // Header cells abut; each row's date cell starts under its header
+    // (offset only by the row's 3px selection border).
+    let cells: Vec<Bounds<Pixels>> = (0..6)
+        .map(|i| find_bounds(cx, &fx, SharedString::from(format!("col-cell-{i}"))))
+        .collect();
+    for pair in cells.windows(2) {
+        assert!(near(pair[0].right(), pair[1].left(), 0.5), "{pair:?}");
+    }
+    let date = find_bounds(cx, &fx, SharedString::from(format!("date-{}", s(&notes))));
+    assert!(
+        near(date.left(), cells[1].left(), 3.5),
+        "date cell {date:?} under its header {:?}",
+        cells[1]
+    );
+    // Folders show a dash for Size; every row shows one for Resolution.
+    let folder = texts_in(cx, &fx, &entry_id(&alpha));
+    assert_eq!(
+        folder.iter().filter(|t| *t == "\u{2014}").count(),
+        2,
+        "folder size and resolution are dashes: {folder:?}"
+    );
+    let file = texts_in(cx, &fx, &entry_id(&notes));
+    assert!(file.contains(&"5 bytes".to_string()), "{file:?}");
+    assert_eq!(file.last().map(String::as_str), Some("\u{2014}"));
+}
+
+#[gpui_kit::test]
+fn a_narrow_details_view_scrolls_sideways_instead_of_clipping(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let scroller = find_bounds(cx, &fx, "details-scroll");
+    let grid = find_bounds(cx, &fx, "details-grid");
+    assert!(
+        grid.size.width > scroller.size.width,
+        "the 1200px window is narrower than the grid: {grid:?} in {scroller:?}"
+    );
+    let last = SharedString::from("col-cell-5");
+    assert!(find_bounds(cx, &fx, last.clone()).right() > scroller.right());
+    // A vertical wheel must not move the grid sideways.
+    let before = find_bounds(cx, &fx, last.clone()).left();
+    with_window(cx, &fx, |w, cx| {
+        w.scroll(
+            "details-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    assert_eq!(find_bounds(cx, &fx, last.clone()).left(), before);
+    // A horizontal one brings the last column fully into view.
+    with_window(cx, &fx, |w, cx| {
+        w.scroll(
+            "details-scroll",
+            ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let cell = find_bounds(cx, &fx, last);
+    assert!(
+        cell.right() <= scroller.right() + px(0.5) && cell.left() >= scroller.left(),
+        "Resolution {cell:?} is reachable inside {scroller:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn palette_box_rows_and_backdrop_match_the_webview_geometry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let backdrop = find_bounds(cx, &fx, "picker-backdrop");
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    assert!(
+        near(backdrop.size.width, window.width, 0.5)
+            && near(backdrop.size.height, window.height, 0.5),
+        "the backdrop dims the whole window: {backdrop:?}"
+    );
+    let picker = find_bounds(cx, &fx, "picker");
+    assert!(near(picker.size.width, px(600.), 0.5), "{picker:?}");
+    assert!(
+        near(picker.top(), window.height * 0.15, 1.0),
+        "15vh from the top: {picker:?}"
+    );
+    assert!(
+        near(picker.center().x, window.width / 2., 1.0),
+        "centred: {picker:?}"
+    );
+    let rows: Vec<_> = with_window(cx, &fx, |w, _| {
+        (0..6usize)
+            .map_while(|i| w.try_find(("picker-item", i)))
+            .collect()
+    });
+    assert!(rows.len() > 3, "the palette lists commands");
+    let first = rows[0].bounds();
+    // The list has 8px padding inside the box's 1px stroke.
+    assert!(
+        near(first.left(), picker.left() + px(9.), 0.5)
+            && near(first.right(), picker.right() - px(9.), 0.5),
+        "rows span the list: {first:?} in {picker:?}"
+    );
+    for pair in rows.windows(2) {
+        let (a, b) = (pair[0].bounds(), pair[1].bounds());
+        assert_eq!((a.left(), a.size.width), (b.left(), b.size.width));
+    }
+    let footer = texts_in(cx, &fx, "picker-footer");
+    for hint in ["Navigate", "Execute", "Close"] {
+        assert!(footer.iter().any(|t| t == hint), "{hint} in {footer:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let sidebar = find_bounds(cx, &fx, "sidebar");
+    assert!(near(sidebar.size.width, px(240.), 0.5), "{sidebar:?}");
+    let labels = texts_in(cx, &fx, "sidebar");
+    assert!(
+        !labels.iter().any(|t| t == "Home"),
+        "no Home row: {labels:?}"
+    );
+    assert_eq!(labels.first().map(String::as_str), Some("BOOKMARKS"));
+    assert_eq!(labels.get(1).map(String::as_str), Some("Downloads"));
+    let first = find_bounds(cx, &fx, "side-Bookmarks-0");
+    let second = find_bounds(cx, &fx, "side-Bookmarks-1");
+    assert!(
+        near(first.size.height, px(34.), 0.5),
+        "34px rows: {first:?}"
+    );
+    assert_eq!(
+        (first.left(), first.size.width),
+        (second.left(), second.size.width)
+    );
+    // Section padding (4px) and list indent (4px). The edge rule is drawn
+    // over the sidebar's last pixel (`default.css`: an inset shadow), so it
+    // takes no room.
+    assert!(
+        near(first.left(), sidebar.left() + px(8.), 0.5)
+            && near(first.right(), sidebar.right() - px(4.), 0.5),
+        "rows span the sidebar: {first:?} in {sidebar:?}"
+    );
+    // Opening a file lists its folder under Recent.
+    fs::write(fx.root.join("alpha/a.txt"), "x").unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    let labels = texts_in(cx, &fx, "sidebar");
+    let recent = labels
+        .iter()
+        .position(|t| t == "RECENT")
+        .expect("Recent section");
+    assert_eq!(labels.get(recent + 1).map(String::as_str), Some("alpha"));
+    // The header's chevron collapses and restores its section.
+    with_window(cx, &fx, |w, cx| w.click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("side-Bookmarks-0")
+        .is_none()));
+    assert!(texts_in(cx, &fx, "sidebar").contains(&"alpha".to_string()));
+    with_window(cx, &fx, |w, cx| w.click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("side-Bookmarks-0")
+        .is_some()));
+}
+
+#[gpui_kit::test]
+fn the_title_bar_holds_the_tab_strip_above_the_navigation(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    if cfg!(target_os = "macos") {
+        return; // the native title bar; tabs appear from two (see above)
+    }
+    let tab = find_bounds(cx, &fx, ("tab", 0usize));
+    let row = find_bounds(cx, &fx, "title-row");
+    assert!(
+        near(row.size.height, px(38.), 0.5),
+        "38px title bar: {row:?}"
+    );
+    assert!(near(tab.size.height, px(30.), 0.5), "30px tabs: {tab:?}");
+    assert!(
+        near(tab.bottom(), row.bottom() - px(1.), 0.5),
+        "tabs sit on the strip's floor, a row above the bar's base line"
+    );
+    let nav = find_bounds(cx, &fx, "sidebar");
+    assert!(
+        nav.top() >= row.bottom(),
+        "content starts below the title bar"
+    );
+    assert!(
+        texts_in(cx, &fx, "title-row")
+            .iter()
+            .any(|t| t == explorer_gpui::domain::paths::basename(&s(&fx.root))),
+        "the tab is titled with its folder"
+    );
+}
+
+/// A path typed into Quick Open is stat'ed off the UI thread (a typed path
+/// can sit on a stalled mount); it still opens once the stat lands (A:098).
+#[gpui_kit::test]
+fn a_path_typed_into_quick_open_is_checked_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let target = fx.root.join("alpha");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, &s(&target));
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root),
+        "the key handler stat'ed the typed path on the UI thread"
+    );
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&target));
+}
+
+/// A system folder row (Downloads, Music…) can be removed from Bookmarks,
+/// the choice persists in the store, and the Bookmarks header's menu
+/// restores the defaults (`e43a66cee`, A:104).
+#[gpui_kit::test]
+fn system_folders_can_be_removed_from_bookmarks_and_restored(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first_row =
+        |cx: &mut TestAppContext| texts_in(cx, &fx, "side-Bookmarks-0").into_iter().next();
+    assert_eq!(first_row(cx).as_deref(), Some("Downloads"));
+    with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        first_row(cx).as_deref(),
+        Some("Documents"),
+        "Downloads left the sidebar"
+    );
+    let hidden = cx.update(|cx| AppState::get(cx).store.hidden_system_folders.clone());
+    assert_eq!(hidden, ["Downloads"], "and stays hidden across restarts");
+
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        first_row(cx).as_deref(),
+        Some("Downloads"),
+        "Restore default folders brings it back"
+    );
+}
+
+/// "About" from the palette (`about-command.spec.ts`): the version and the
+/// environment facts as label/value pairs; Escape, Close and a click outside
+/// dismiss it, and it reopens.
+#[gpui_kit::test]
+fn about_shows_the_running_version_and_environment_and_dismisses(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let about_open =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.try_find("about").is_some());
+    let open_from_palette = |cx: &mut TestAppContext| {
+        keys(cx, &fx, "ctrl-shift-p");
+        type_text(cx, &fx, "About");
+        assert_eq!(
+            quick_open_labels(cx, &fx).first().map(String::as_str),
+            Some("About")
+        );
+        press(cx, &fx, "enter");
+    };
+    open_from_palette(cx);
+    assert!(about_open(cx));
+    let version = format!("Version {}", explorer_gpui::ui::about::VERSION);
+    assert!(texts_in(cx, &fx, "about").contains(&version));
+    let labels: Vec<String> = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(ui::workspace::Overlay::About(v)) => v
+            .read(cx)
+            .environment()
+            .map(|f| f.iter().map(|(l, _)| l.clone()).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    });
+    assert!(labels.contains(&"OS".to_string()), "{labels:?}");
+    assert!(texts_in(cx, &fx, "about-environment").contains(&"OS".to_string()));
+    press(cx, &fx, "escape");
+    assert!(!about_open(cx));
+    open_from_palette(cx);
+    with_window(cx, &fx, |w, cx| w.click("about-close", cx));
+    settle(cx, &fx);
+    assert!(!about_open(cx));
+    open_from_palette(cx);
+    with_window(cx, &fx, |w, cx| {
+        // A press and release on the backdrop, outside the card.
+        let p = point(px(300.), px(200.));
+        w.drag(p, p, cx)
+    });
+    settle(cx, &fx);
+    assert!(!about_open(cx));
+}
+
+/// Palette synonyms (`palette-synonyms.spec.ts`, #1247): "hotkeys" finds
+/// Keyboard Shortcuts.
+#[gpui_kit::test]
+fn a_palette_synonym_finds_the_keyboard_shortcuts_command(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "hotkeys");
+    assert!(
+        quick_open_labels(cx, &fx).contains(&"Keyboard Shortcuts".to_string()),
+        "{:?}",
+        quick_open_labels(cx, &fx)
+    );
+}
+
+/// The Recent header's menu chooses how many recent locations are listed
+/// (`recent-count-menu.spec.ts`, #1661) and saves the shared setting.
+#[gpui_kit::test]
+fn the_recent_header_menu_changes_how_many_recents_are_listed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dirs: Vec<String> = (0..8)
+        .map(|i| {
+            let d = fx.root.join(format!("r{i}"));
+            fs::create_dir(&d).unwrap();
+            s(&d)
+        })
+        .collect();
+    let now = AppState::now_ms();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for (i, d) in dirs.iter().enumerate() {
+                st.record_access(d, now - (i as i64 + 1) * 60_000);
+            }
+        })
+    });
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx).len(), 6, "the default count");
+    // Menu rows: the label, then 3, 5, 6 (current), 10, 15, 20.
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(1usize, cx));
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx), ["r0", "r1", "r2"], "the newest three");
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
+    settle(cx, &fx);
+    // Now 3, 5, 10, 15, 20: 10 is the fourth choice.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(3usize, cx));
+    settle(cx, &fx);
+    assert_eq!(sidebar_recent(cx).len(), 8, "all eight");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.recent_items_count),
+        10
+    );
+}
+
+/// Cut entries are ghosted like hidden ones while they wait for a paste: the
+/// icon fades and the name quiets (`92c38331d`, every view paints from the
+/// same row ghost). A copy is not ghosted.
+#[gpui_kit::test]
+fn cut_entries_are_ghosted_and_copies_are_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = s(&fx.root.join("notes.txt"));
+    let ghost = |cx: &mut TestAppContext, p: &str| {
+        let p = p.to_string();
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).ghost(&p, cx))
+            .expect("row listed")
+    };
+    assert_eq!(ghost(cx, &notes).icon_opacity, 1.0);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    let cut = ghost(cx, &notes);
+    assert!(
+        cut.icon_opacity < 1.0 && cut.quiet_name,
+        "cut entry ghosted: {cut:?}"
+    );
+    assert_eq!(
+        ghost(cx, &s(&fx.root.join("zeta.md"))).icon_opacity,
+        1.0,
+        "only the cut entry"
+    );
+    keys(cx, &fx, "ctrl-c");
+    assert!(!ghost(cx, &notes).quiet_name, "a copy is not ghosted");
+}
+
+/// Runs `f` and paints, without running tasks: work handed to the
+/// background executor is still pending afterwards.
+fn unsettled(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+}
+
+type Toasts = Rc<std::cell::RefCell<Vec<(ToastKind, String)>>>;
+
+/// Records the toasts the active pane raises from now on.
+fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
+    let toasts: Toasts = Rc::default();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let sink = toasts.clone();
+    cx.update(|cx| {
+        cx.subscribe(&pane, move |_, ev: &PaneEvent, _| {
+            if let PaneEvent::Toast(kind, msg) = ev {
+                sink.borrow_mut().push((*kind, msg.clone()));
+            }
+        })
+        .detach()
+    });
+    toasts
+}
+
+/// A create still running when the user cancels and opens another editor
+/// lands without touching that editor: its draft survives, and its own
+/// Enter commits while the first create is still on the disk.
+#[gpui_kit::test]
+fn a_late_create_result_leaves_the_next_editor_alone(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "first");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    unsettled(cx, &fx, |w, cx| w.press("ctrl-shift-n", cx));
+    unsettled(cx, &fx, |w, cx| w.input("second", cx));
+    assert!(
+        !fx.root.join("first").exists(),
+        "the first create is pending"
+    );
+    settle(cx, &fx);
+    assert!(fx.root.join("first").is_dir(), "the first create landed");
+    assert!(
+        pane(cx, &fx, |st| st.edit.is_some()),
+        "the second editor is still open"
+    );
+    press(cx, &fx, "enter");
+    assert!(
+        fx.root.join("second").is_dir(),
+        "and kept its draft \"second\""
+    );
+    assert_eq!(selected(cx, &fx), ["second"]);
+
+    // Enter in a new editor while an earlier commit runs commits it too.
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "third");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    unsettled(cx, &fx, |w, cx| w.press("ctrl-shift-n", cx));
+    unsettled(cx, &fx, |w, cx| w.input("fourth", cx));
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    settle(cx, &fx);
+    assert!(fx.root.join("third").is_dir() && fx.root.join("fourth").is_dir());
+    assert!(pane(cx, &fx, |st| st.edit.is_none()), "both editors closed");
+    assert_eq!(selected(cx, &fx), ["fourth"]);
+}
+
+/// The open folder vanishing while an inline rename is open moves the pane
+/// to the nearest ancestor and gives the keyboard back to the list; a
+/// rename that fails after its editor closed still reports why.
+#[gpui_kit::test]
+fn a_folder_vanishing_under_an_inline_edit_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let deep = fx.root.join("alpha/deep");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("x.txt"), "x").unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&deep));
+    press(cx, &fx, "enter");
+    select(cx, &fx, "x");
+    keys(cx, &fx, "f2");
+    assert!(pane(cx, &fx, |st| st.edit.is_some()));
+    fs::remove_dir_all(fx.root.join("alpha")).unwrap();
+    fx.watcher.changed(&deep);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    select(cx, &fx, "z");
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "type-ahead still works");
+
+    let toasts = record_toasts(cx, &fx);
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "renamed");
+    unsettled(cx, &fx, |w, cx| w.press("enter", cx));
+    unsettled(cx, &fx, |w, cx| w.press("escape", cx));
+    fs::remove_file(fx.root.join("zeta.md")).unwrap();
+    settle(cx, &fx);
+    assert!(
+        toasts
+            .borrow()
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.starts_with("Rename failed")),
+        "the failure is reported: {:?}",
+        toasts.borrow()
+    );
+}
+
+/// Typing after picking a suggestion drops the highlight at once, so a
+/// quick Enter opens what was typed, not the earlier pick; Escape closes
+/// the dropdown for good, even with a listing still pending.
+#[gpui_kit::test]
+fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let suggestions = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+    };
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(suggestions(cx)[0], s(&fx.root.join("alpha")));
+    keys(cx, &fx, "down");
+    type_text(cx, &fx, "beta");
+    press(cx, &fx, "enter");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("beta")),
+        "not the stale pick"
+    );
+
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    type_text(cx, &fx, "a");
+    keys(cx, &fx, "escape");
+    assert!(suggestions(cx).is_empty());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        suggestions(cx).is_empty(),
+        "the pending listing stays closed"
+    );
+}
+
+/// Quick Open keeps the highlight on the entry the user moved to: the
+/// history prune that runs on open does not reset it, and neither does the
+/// debounced walk landing with more results.
+#[gpui_kit::test]
+fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/one.txt"), "x").unwrap();
+    fs::write(fx.root.join("beta/two.txt"), "x").unwrap();
+    for (dir, file) in [("a", "o"), ("b", "t")] {
+        select(cx, &fx, dir);
+        keys(cx, &fx, "enter");
+        select(cx, &fx, file);
+        keys(cx, &fx, "enter");
+        run(cx, &fx, CommandId::GoUp);
+    }
+    let highlighted = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.picker().and_then(|p| p.read(cx).selected_label())
+        })
+    };
+    // two.txt vanished: the prune on open drops it from above the
+    // highlighted entry.
+    fs::remove_file(fx.root.join("beta/two.txt")).unwrap();
+    for key in ["ctrl-p", "down", "down"] {
+        unsettled(cx, &fx, |w, cx| w.press(key, cx));
+    }
+    let picked = highlighted(cx);
+    let labels = quick_open_labels(cx, &fx);
+    let gone = labels.iter().position(|l| l == "two.txt");
+    let kept = labels.iter().position(|l| Some(l) == picked.as_ref());
+    assert!(
+        gone < kept,
+        "two.txt is listed above the pick: {labels:?} {picked:?}"
+    );
+    assert!(picked.is_some());
+    settle(cx, &fx);
+    assert!(!quick_open_labels(cx, &fx).contains(&"two.txt".to_string()));
+    assert_eq!(highlighted(cx), picked, "the prune on open kept it");
+    press(cx, &fx, "escape");
+
+    cx.executor().allow_parking();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "t");
+    keys(cx, &fx, "down");
+    let before = quick_open_labels(cx, &fx);
+    let picked = highlighted(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx) != before
+    });
+    assert_eq!(highlighted(cx), picked, "the walk landing kept it");
+}
+
+/// A drop from another application copies: the platform does not report
+/// the keyboard state of a drag that started elsewhere (on Wayland the
+/// window never sees Ctrl), so a move would be a guess that could lose the
+/// user's original. Stale modifier state does not change this.
+#[gpui_kit::test]
+fn a_drop_from_another_application_copies(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let source = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    fs::write(&source, "ext").unwrap();
+    let pane_bounds = find_bounds(cx, &fx, "pane-1");
+    let position = point(pane_bounds.center().x, pane_bounds.bottom() - px(20.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position,
+        paths: gpui_kit::ExternalPaths([source.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position });
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.root.join("ext.txt")).ok().as_deref(),
+        Some("ext"),
+        "dropped in"
+    );
+    assert!(source.is_file(), "the other application's file stays");
+}
+
+// ── Toasts and the notice banner ──────────────────────────────────────────
+
+fn window_size(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::Size<Pixels> {
+    with_window(cx, fx, |w, _| w.viewport_size())
+}
+
+fn all_texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// `ToastOverlay.svelte`: Copy shows an accent clipboard pill 16px inside
+/// the bottom-right corner that says how to paste; a Cut replaces it; it
+/// leaves after 3 seconds.
+#[gpui_kit::test]
+fn clipboard_toasts_show_bottom_right_replace_each_other_and_expire(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-c");
+    let toasts = find_bounds(cx, &fx, "toasts");
+    let win = window_size(cx, &fx);
+    assert_eq!(toasts.right(), win.width - px(16.), "16px from the right");
+    assert_eq!(
+        toasts.bottom(),
+        win.height - px(16.),
+        "16px from the bottom"
+    );
+    assert!(
+        all_texts(cx, &fx).contains(&"Copied: notes.txt \u{2014} Ctrl+V to paste".to_string()),
+        "{:?}",
+        all_texts(cx, &fx)
+    );
+    // A pill: 11px x 1.5 between 8px padding and a 1px stroke.
+    assert!(
+        (f32::from(toasts.size.height) - (16.5 + 18.)).abs() <= 1.,
+        "{toasts:?}"
+    );
+    keys(cx, &fx, "ctrl-x");
+    let shown = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert_eq!(
+        shown,
+        [(
+            ToastKind::Clipboard { cut: true },
+            "Cut: notes.txt".to_string()
+        )],
+        "the Cut replaced the Copy"
+    );
+    cx.executor().advance_clock(Duration::from_millis(3100));
+    settle(cx, &fx);
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("toasts").is_none()),
+        "gone after 3s"
+    );
+}
+
+/// An error from a pane (here a rename that cannot happen) shows as a
+/// toast in the window, not as a gpui-component notification.
+#[gpui_kit::test]
+fn pane_errors_show_as_toasts(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fx.ws.update(cx, |ws, cx| {
+        ws.show_toast(ToastKind::Error, "Rename failed: nope".into(), cx)
+    });
+    settle(cx, &fx);
+    assert!(all_texts(cx, &fx).contains(&"Rename failed: nope".to_string()));
+    cx.executor().advance_clock(Duration::from_millis(3100));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.try_find("toasts").is_none()));
+}
+
+/// `CrashNotice.svelte`: the newest unseen crash report is offered once,
+/// centred 40px above the bottom; Dismiss hides the banner. A second launch
+/// offers nothing.
+#[gpui_kit::test]
+fn a_crash_report_is_offered_once_in_the_notice_banner(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let report = explorer_gpui::model::crash::panic_report("0", "os: test", 1, "boom", "a:1:1", "");
+    let written =
+        explorer_platform::crash_report::publish_report(&dir, 1, report.as_bytes()).unwrap();
+    let name = written.file_name().unwrap().to_str().unwrap().to_string();
+    let fx = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while with_window(cx, &fx, |w, _| w.try_find("crash-notice").is_none()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the banner never showed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, &fx);
+    }
+    let banner = find_bounds(cx, &fx, "crash-notice");
+    let win = window_size(cx, &fx);
+    assert!(
+        near(banner.center().x, win.width / 2., 1.0),
+        "centred: {banner:?}"
+    );
+    assert!(
+        near(banner.bottom(), win.height - px(40.), 0.5),
+        "40px up: {banner:?}"
+    );
+    assert!(banner.size.width <= px(720.));
+    let texts = all_texts(cx, &fx);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("Tauri Explorer crashed last time")),
+        "{texts:?}"
+    );
+    assert!(texts.contains(&name), "names the file: {texts:?}");
+    with_window(cx, &fx, |w, cx| w.click("crash-dismiss", cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("crash-notice")
+        .is_none()));
+    assert!(
+        fx.launched.lock().unwrap().is_empty(),
+        "nothing opened; Report… goes to Report Issue (tests/ui_report.rs)"
+    );
+
+    let again = fixture_with(cx, |s| s.crash_dir = Some(dir.clone()));
+    std::thread::sleep(Duration::from_millis(200));
+    settle(cx, &again);
+    assert!(
+        with_window(cx, &again, |w, _| w.try_find("crash-notice").is_none()),
+        "offered once"
+    );
+}
+
+// ── Ghosting ──────────────────────────────────────────────────────────────
+
+fn drawn(cx: &mut TestAppContext, fx: &Fixture, id: String) -> bool {
+    with_window(cx, fx, |w, _| {
+        w.try_find(SharedString::from(id))
+            .is_some_and(|e| e.bounds().size.width > px(0.))
+    })
+}
+
+/// Hidden entries, empty folders and cut entries draw their icon faded
+/// (`ghost-<path>`) in Details, List and Tiles, and so do hidden, empty and
+/// cut folders in the Miller columns; other entries draw theirs at full
+/// strength (`icon-<path>`).
+#[gpui_kit::test]
+fn hidden_empty_and_cut_entries_are_ghosted_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join(".cfg")).unwrap();
+    fs::create_dir(fx.root.join("alpha/inner")).unwrap();
+    fs::write(fx.root.join("alpha/inner/x.txt"), "x").unwrap();
+    run(cx, &fx, CommandId::ToggleHidden);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    select(cx, &fx, "no");
+    keys(cx, &fx, "ctrl-x");
+    let p = |name: &str| s(&fx.root.join(name));
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        settle(cx, &fx);
+        for ghosted in [".hidden", ".cfg", "beta", "notes.txt"] {
+            assert!(
+                drawn(cx, &fx, format!("ghost-{}", p(ghosted))),
+                "{view:?}: {ghosted} ghosted"
+            );
+        }
+        for plain in ["zeta.md", "alpha"] {
+            assert!(
+                drawn(cx, &fx, format!("icon-{}", p(plain))),
+                "{view:?}: {plain} at full strength"
+            );
+        }
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::MillerLayers1);
+    cx.dispatch_action(fx.handle, ui::workspace::NavigateTo(p("alpha/inner")));
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    }
+    // The one column lists alpha's folders: inner (on the path).
+    // Go up one so the column is the root's: .cfg, alpha, beta.
+    cx.dispatch_action(fx.handle, ui::workspace::NavigateTo(p("alpha")));
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    }
+    for ghosted in [".cfg", "beta"] {
+        assert!(
+            drawn(cx, &fx, format!("ghost-{}", p(ghosted))),
+            "Miller: {ghosted} ghosted"
+        );
+    }
+    assert!(
+        with_window(cx, &fx, |w, _| w
+            .try_find(SharedString::from(format!("miller-entry-{}", p("alpha"))))
+            .is_some()),
+        "the root's column is shown"
+    );
+}
+
+/// Emptiness is the app's `is_directory_empty` rule (the platform probe,
+/// #2059): with hidden files off only dot-entries are invisible, so a folder
+/// holding just `Thumbs.db` is not ghosted, while one holding just `.cache`
+/// is.
+#[gpui_kit::test]
+fn only_dot_entries_make_a_folder_look_empty(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/Thumbs.db"), "x").unwrap();
+    fs::write(fx.root.join("beta/.cache"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let p = |name: &str| s(&fx.root.join(name));
+    assert!(
+        drawn(cx, &fx, format!("icon-{}", p("alpha"))),
+        "Thumbs.db counts"
+    );
+    assert!(
+        drawn(cx, &fx, format!("ghost-{}", p("beta"))),
+        "a dot-entry does not"
+    );
+}
+
+// ── Scrollbars ────────────────────────────────────────────────────────────
+
+/// The thin pill scrollbar (`ui::scrollbar`) lies over the right edge of
+/// each scroller: the file lists in every view, the palette, Quick Open,
+/// settings, the keybinding editor and the cheatsheet.
+#[gpui_kit::test]
+fn every_scroller_carries_the_thin_scrollbar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bar = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, &fx, |w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap_or_else(|| panic!("{id} drawn"))
+    };
+    let pane = fx.ws.read_with(cx, |ws, cx| {
+        format!("pane-{}", ws.active_pane().read(cx).id)
+    });
+    let list = find_bounds(cx, &fx, SharedString::from(pane));
+    let details = bar(cx, "details-vbar");
+    assert_eq!(details.right(), list.right(), "at the list's right edge");
+    assert!(details.top() > list.top(), "below the column header");
+    assert_eq!(details.bottom(), list.bottom());
+    for (view, id) in [
+        (CommandId::ViewList, "list-hbar"),
+        (CommandId::ViewTiles, "tiles-vbar"),
+    ] {
+        run(cx, &fx, view);
+        let b = bar(cx, id);
+        assert!(
+            b.size.width > px(0.) && b.size.height > px(0.),
+            "{id}: {b:?}"
+        );
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    for (open, id) in [("ctrl-shift-p", "picker-vbar"), ("ctrl-p", "picker-vbar")] {
+        keys(cx, &fx, open);
+        let list = find_bounds(cx, &fx, "picker-list");
+        assert_eq!(bar(cx, id).right(), list.right(), "{open}");
+        press(cx, &fx, "escape");
+    }
+    for (cmd, id) in [
+        (CommandId::OpenSettings, "settings-vbar"),
+        (CommandId::OpenKeybindings, "kb-vbar"),
+        (CommandId::ShortcutCheatsheet, "cheatsheet-vbar"),
+    ] {
+        run(cx, &fx, cmd);
+        let b = bar(cx, id);
+        assert!(b.size.height > px(0.), "{id}: {b:?}");
+        press(cx, &fx, "escape");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx, &fx);
+    }
+}
+
+/// `.commands-container { max-height: 400px }`: the palette's list, its
+/// 8px padding included, never grows past 400px.
+#[gpui_kit::test]
+fn the_palette_list_is_capped_at_400px(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let list = find_bounds(cx, &fx, "picker-list");
+    assert_eq!(list.size.height, px(400.), "{list:?}");
+}
+
+// ── Tiles ─────────────────────────────────────────────────────────────────
+
+/// `.name-tiles`: a long hyphenated name wraps inside its tile, at most two
+/// lines (13px x 1.4), never wider than the tile; the selected tile keeps
+/// its label inside too.
+#[gpui_kit::test]
+fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = "a-very-long-hyphenated-file-name-that-keeps-going-and-going-and-going.txt";
+    fs::write(fx.root.join(long), "").unwrap();
+    fs::write(fx.root.join("b".repeat(80)), "").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    select(cx, &fx, "a-v");
+    for name in [long.to_string(), "b".repeat(80)] {
+        let path = s(&fx.root.join(&name));
+        let tile = find_bounds(cx, &fx, SharedString::from(format!("entry-{path}")));
+        let label = find_bounds(cx, &fx, SharedString::from(format!("tile-name-{path}")));
+        assert!(
+            label.left() >= tile.left() && label.right() <= tile.right(),
+            "{name}: inside its tile: {label:?} in {tile:?}"
+        );
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.visible() && t.text() == name.as_str())
+                .map(|t| t.bounds())
+        })
+        .expect("label drawn");
+        assert!(
+            text.size.height <= px(2. * 13. * 1.4 + 0.5),
+            "{name}: two lines at most: {text:?}"
+        );
+        assert!(
+            text.size.height > px(13. * 1.4 + 0.5),
+            "{name}: it wraps rather than running on: {text:?}"
+        );
+        assert!(
+            text.right() <= tile.right() && text.left() >= tile.left(),
+            "{text:?}"
+        );
+    }
+}
+
+/// `MaterialFileIcon.svelte`: in Tiles, a file with no artwork of its own
+/// draws the label sheet with its extension ("BIN"); in Details it keeps
+/// the plain document icon. The parity report found GPUI's `archive.bin`
+/// tile with a plain icon.
+#[gpui_kit::test]
+fn an_unknown_files_tile_shows_its_extension_label(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("archive.bin"), [0u8, 1, 2]).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let entry = SharedString::from(format!("entry-{}", s(&fx.root.join("archive.bin"))));
+    let texts_of = |cx: &mut TestAppContext| {
+        let want = gpui_kit::ElementId::from(entry.clone());
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&want))
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(
+        !texts_of(cx).contains(&"BIN".to_string()),
+        "Details: no label"
+    );
+    run(cx, &fx, CommandId::ViewTiles);
+    let texts = texts_of(cx);
+    assert!(texts.contains(&"BIN".to_string()), "{texts:?}");
+}
+
+/// `.tile-item { padding: 6px 4px 6px; border: 1px solid transparent }`
+/// (small tiles): the name wraps within the tile less 5px a side, so
+/// neighbouring names keep 10px or more between them. The parity report
+/// found GPUI's names spanning the whole track, `photo-02.jpg
+/// photo-03.png` about 3px apart, where the WebView wraps them.
+#[gpui_kit::test]
+fn tile_names_keep_the_tiles_side_padding(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let mut checked = 0;
+    for entry in fs::read_dir(&fx.root).unwrap() {
+        let path = s(&entry.unwrap().path());
+        let tile = SharedString::from(format!("entry-{path}"));
+        let name = SharedString::from(format!("tile-name-{path}"));
+        let (Some(tile), Some(label)) = (
+            with_window(cx, &fx, |w, _| w.try_find(tile).map(|e| e.bounds())),
+            with_window(cx, &fx, |w, _| w.try_find(name).map(|e| e.bounds())),
+        ) else {
+            continue;
+        };
+        checked += 1;
+        assert!(
+            (label.left() - tile.left() - px(5.)).abs() < px(0.5)
+                && (tile.right() - label.right() - px(5.)).abs() < px(0.5),
+            "{path}: the name is inset 5px a side: {label:?} in {tile:?}"
+        );
+    }
+    assert!(checked > 0, "tiles drawn");
+}
+
+/// `NavigationBar.svelte`: a 40px bar with 28px buttons, and the root
+/// anchor drawn as the WebView's 14px folder (a home outline under `~`).
+#[gpui_kit::test]
+fn the_navigation_bar_is_40px_with_28px_buttons_and_a_14px_anchor(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let nav = find_bounds(cx, &fx, "nav-bar");
+    assert_eq!(nav.size.height, px(40.), "{nav:?}");
+    for id in ["back", "forward", "up"] {
+        let b = find_bounds(cx, &fx, id);
+        assert_eq!(b.size, size(px(28.), px(28.)), "{id}");
+        assert!(
+            near(b.center().y, nav.center().y, 1.0),
+            "{id} centred: {b:?}"
+        );
+    }
+    let anchor = find_bounds(cx, &fx, "crumb-anchor");
+    // 14px glyph inside 3px/4px padding.
+    assert!(near(anchor.size.width, px(14. + 8.), 0.5), "{anchor:?}");
+}
+
+/// `.search-container`: 16px padding around the 16px input (CSS `normal`
+/// line height, ~19.4px for Inter) and a divider: the palette's row is held
+/// open by its 18px ">" at the body's 1.5 line height (60px), Quick Open's
+/// by the input (~52px).
+#[gpui_kit::test]
+fn picker_input_rows_match_the_webview_heights(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let palette = find_bounds(cx, &fx, "picker-input-row");
+    press(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-p");
+    let quick = find_bounds(cx, &fx, "picker-input-row");
+    assert!(
+        near(palette.size.height, px(60.), 1.0),
+        "palette {palette:?}"
+    );
+    assert!(
+        near(quick.size.height, px(52.4), 1.0),
+        "Quick Open {quick:?}"
+    );
+}
+
+/// `QuickOpen.svelte`: the selected row's icon turns white on the accent
+/// fill; other rows keep their colours.
+#[gpui_kit::test]
+fn quick_open_whitens_the_selected_rows_icon(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    fs::write(fx.root.join("needle-a.txt"), "").unwrap();
+    fs::write(fx.root.join("needle-b.txt"), "").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).len() >= 2
+    });
+    let white = |cx: &mut TestAppContext, i: usize| {
+        with_window(cx, &fx, |w, _| {
+            w.try_find(("quick-open-icon-white", i)).is_some()
+        })
+    };
+    assert!(white(cx, 0), "the selected row's icon is white");
+    assert!(!white(cx, 1), "the others keep their colours");
+    press(cx, &fx, "down");
+    assert!(white(cx, 1) && !white(cx, 0), "it follows the selection");
+}
+
+/// `StatusBar.svelte`'s path is `direction: rtl; text-align: right`: flush
+/// right inside the 16px inset, with the leading "/" drawn at the end.
+#[gpui_kit::test]
+fn the_status_path_reads_right_to_left(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let want = format!("{}/", s(&fx.root).trim_start_matches('/'));
+    let bar = find_bounds(cx, &fx, "status-bar");
+    let text = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == want.as_str())
+            .map(|t| t.bounds())
+    })
+    .unwrap_or_else(|| panic!("{want} shown"));
+    assert!(
+        near(text.right(), bar.right() - px(16.), 1.0),
+        "flush right: {text:?}"
+    );
+}
+
+/// `.settings-search`: 200px wide, 5px/10px padding around a 13px input
+/// at CSS `normal` line height, inside a 1px border (about 27.75px), not
+/// gpui-component's taller ringed field.
+#[gpui_kit::test]
+fn the_settings_filter_field_has_the_webview_box(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    let field = find_bounds(cx, &fx, "settings-filter");
+    assert!(near(field.size.width, px(200.), 0.5), "{field:?}");
+    assert!(near(field.size.height, px(27.75), 0.5), "{field:?}");
+}
+
+/// `docs/lessons/678`: an empty folder's ghost clears when this app moves
+/// something into it, even though the pane showing it lists another folder
+/// whose own contents did not change.
+#[gpui_kit::test]
+fn a_folder_stops_looking_empty_once_the_app_copies_into_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = s(&fx.root.join("alpha"));
+    keys(cx, &fx, "ctrl-shift-d");
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "alt-right");
+    assert_eq!(path(cx, &fx), s(&fx.root), "the first pane shows the root");
+    assert!(
+        drawn(cx, &fx, format!("ghost-{alpha}")),
+        "alpha starts empty and ghosted"
+    );
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-shift-f5");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    settle(cx, &fx);
+    assert!(
+        drawn(cx, &fx, format!("icon-{alpha}")),
+        "alpha is no longer ghosted in the root's pane"
+    );
+}
+
+/// A list that fits reserves no scrollbar gutter: the rows run to the edge.
+#[gpui_kit::test]
+fn a_list_that_fits_reserves_no_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bar = find_bounds(cx, &fx, "details-vbar");
+    let viewport = find_bounds(cx, &fx, "details-scroll");
+    assert_eq!(viewport.right(), bar.right(), "{viewport:?} / {bar:?}");
+}

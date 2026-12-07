@@ -1,0 +1,321 @@
+//! GPUI views. Everything stateful worth testing lives in `model`; these
+//! modules render it and translate input into model calls.
+
+pub mod about;
+pub mod actions;
+pub mod ai;
+pub mod app_state;
+pub mod cheatsheet;
+pub mod clipboard;
+pub mod content_search;
+pub mod dialogs;
+pub mod drives;
+pub mod file_actions;
+pub mod git_graph;
+pub mod icons;
+pub mod jobs;
+pub mod keybindings;
+pub mod markdown;
+pub mod menus;
+pub mod mutations;
+pub mod open_with;
+pub mod opened;
+pub mod pane;
+pub mod picker;
+pub mod plugins;
+pub mod plugins_dialog;
+pub mod preview;
+pub mod recovery;
+pub mod report;
+pub mod resolutions;
+pub mod scm;
+pub mod scrollbar;
+pub mod settings;
+pub mod sidebar;
+pub mod tab_search;
+pub mod terminal;
+pub mod theme;
+pub mod theme_picker;
+pub mod thumbnails;
+pub mod translucency;
+pub mod window_chrome;
+pub mod workspace;
+
+use gpui_kit::*;
+
+use crate::ui::app_state::AppState;
+use crate::ui::workspace::WorkspaceView;
+
+/// Registers globals, theme and key bindings. Call once per app before
+/// opening a window (tests call it too).
+pub fn init(store: AppState, cx: &mut App) {
+    gpui_kit::init(cx);
+    // `:focus-visible` modality (`domain::focus_ring`): every key press,
+    // shortcuts included. An interceptor runs before any handler can
+    // consume the key; `capture_key_down` never sees a key a binding took.
+    cx.intercept_keystrokes(|_, _, cx| {
+        pane::FocusRing::apply(crate::domain::focus_ring::RowFocusRing::key_press, cx)
+    })
+    .detach();
+    theme::load_fonts(cx);
+    // `-webkit-font-smoothing: antialiased`: greyscale glyphs everywhere,
+    // not the platform's subpixel (ClearType-style) default.
+    cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
+    // `system` resolves against a window once one opens.
+    let mut store = store;
+    store.load_user_themes_now();
+    let def = store.themes.resolve(&store.settings.theme, false).clone();
+    let tokens = store.themes.tokens(&def.id, false);
+    let zoom = store.settings.zoom_level;
+    cx.set_global(store);
+    theme::apply(tokens, &def.id, zoom, cx);
+    actions::bind(cx);
+    open_with::bind(cx);
+    watch_settings(cx);
+    drain_runtime_changes(cx);
+    recovery::start(cx);
+    plugins::start(cx);
+    drain_plugin_events(cx);
+}
+
+/// The plugin host's events (`installed_plugins::PluginHost`): a package
+/// change lists the packages again in every open Plugins dialog.
+fn drain_plugin_events(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(mut events) = cx.global_mut::<AppState>().plugin_events.take() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Some((event, _payload)) = events.next().await {
+            if event == "plugins:changed" {
+                cx.update(|cx| cx.global_mut::<AppState>().packages_revision += 1);
+            }
+        }
+    })
+    .detach();
+}
+
+/// The recovery runtime's directory-change port (`model::mutations::runtime`)
+/// reports, from its workers, the listings a completed effect changed; every
+/// view showing one re-reads it.
+fn drain_runtime_changes(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(mut changes) = cx.global_mut::<AppState>().runtime_changes.take() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Some(dirs) = changes.next().await {
+            cx.update(|cx| mutations::publish(dirs, cx));
+        }
+    })
+    .detach();
+}
+
+/// Config autoreload (ADR 0004): `settings.json` edited by hand, by a
+/// dotfile manager through a symlink, or by the WebView shell is adopted
+/// live. The platform's config watcher (`model::config_watch`) owns the
+/// watch, its symlink targets and their retargets; this loop only maps the
+/// names it settles to reloads ([`config_watch::reload_for`]) and coalesces
+/// a burst (write + rename) into one read.
+fn watch_settings(cx: &mut App) {
+    use crate::model::config_watch::{self, Reload};
+    use futures::StreamExt as _;
+    let Some(dir) = AppState::get(cx).settings_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let Some((guard, mut changes)) = AppState::get(cx).config_watcher.watch(&dir) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let _guard = guard;
+        while let Some(name) = changes.next().await {
+            let mut kinds = vec![config_watch::reload_for(&name)];
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            while let Ok(name) = changes.try_recv() {
+                kinds.push(config_watch::reload_for(&name));
+            }
+            if kinds.contains(&Reload::Settings) {
+                cx.update(AppState::reload_settings);
+            }
+            if kinds.contains(&Reload::Themes) {
+                cx.update(AppState::reload_user_themes);
+            }
+        }
+    })
+    .detach();
+}
+
+/// The main window. As in the WebView (`src-tauri/src/lib.rs`, created with
+/// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS
+/// title bar: the app draws its own title row with the tabs and window
+/// controls (`WorkspaceView::render_title_bar`), and gpui-component's `Root`
+/// draws the client-side frame (10px radius, 1px stroke, resize edges) when
+/// the compositor grants client decorations. The title row draws minimise,
+/// maximise and close whatever the decoration mode (`ui/window_chrome.rs`),
+/// as the WebView always does off macOS: tiling compositors that grant
+/// server-side decorations draw no title bar of their own. macOS keeps its
+/// native title bar and traffic lights.
+pub fn window_options(cx: &App) -> WindowOptions {
+    let base = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1200.), px(800.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(480.), px(320.))),
+        app_id: Some("tauri-explorer-gpui".into()),
+        window_background: translucency::for_platform(AppState::get(cx).settings.translucency),
+        ..Default::default()
+    };
+    if cfg!(target_os = "macos") {
+        return WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Tauri Explorer".into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            ..base
+        };
+    }
+    let drawn = gpui_kit::component::TitleBar::window_options();
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Tauri Explorer".into()),
+            ..gpui_kit::component::TitleBar::title_bar_options()
+        }),
+        app_owns_titlebar_drag: drawn.app_owns_titlebar_drag,
+        window_decorations: Some(WindowDecorations::Client),
+        ..base
+    }
+}
+
+/// How a workspace window opens: its folder, and for a window opened from
+/// another one (New Window), that window's view mode and bounds.
+#[derive(Clone, Debug, Default)]
+pub struct WindowRequest {
+    pub path: String,
+    /// The opener's view mode (`52d0022ae`); `None` takes the setting.
+    pub view: Option<crate::domain::navigation::ViewMode>,
+    /// The opener's bounds; the window opens at its size, 30 px down and
+    /// right (`b4eaa1212`).
+    pub parent: Option<Bounds<Pixels>>,
+    /// Focus the address bar with the whole path selected, ready to type
+    /// over (`f39b21d6f`, #820). Only windows the user opens ask for it.
+    pub focus_address: bool,
+}
+
+/// The workspace of the window `handle`, while it is open.
+pub fn workspace_of(handle: AnyWindowHandle, cx: &App) -> Option<Entity<WorkspaceView>> {
+    AppState::get(cx)
+        .workspaces
+        .get(&handle.window_id().as_u64())
+        .and_then(|w| w.upgrade())
+}
+
+/// Where a window opened from `parent` goes: the same size, offset 30 px
+/// to the bottom right (the WebView's `cascadeOffset`).
+pub fn cascaded(parent: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds {
+        origin: point(parent.origin.x + px(30.), parent.origin.y + px(30.)),
+        size: parent.size,
+    }
+}
+
+pub fn open_main_window(start: String, cx: &mut App) {
+    open_workspace_window(
+        WindowRequest {
+            path: start,
+            ..Default::default()
+        },
+        cx,
+    );
+}
+
+/// Opens a workspace window for `request`.
+pub fn open_workspace_window(
+    request: WindowRequest,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let mut opts = window_options(cx);
+    if let Some(parent) = request.parent {
+        opts.window_bounds = Some(WindowBounds::Windowed(cascaded(parent)));
+    }
+    match gpui_kit::open_window(opts, cx, move |window, cx| {
+        cx.new(|cx| WorkspaceView::opened(request, window, cx))
+    }) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("explorer-gpui: failed to open window: {e}");
+            None
+        }
+    }
+}
+
+/// Entry point for the binary.
+pub fn run(start: Option<String>) {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            let mut state =
+                AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
+            state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
+            state.open_history_file = crate::model::open_history::Persistence::platform();
+            state.crash_dir = crate::model::crash::default_dir();
+            // Report Issue: the relay with this shell's version, the
+            // GitHub fallback, this session's warnings and a draft that
+            // outlives the process (beside gpui-state.json).
+            state.report_sender = report::app_sender();
+            state.ai = std::sync::Arc::new(crate::model::ai::Platform);
+            state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
+            // The shared plugin host: profile ownership, package backends,
+            // the install queue and durable jobs (ADR 0033). Its events
+            // come back through this channel.
+            let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
+            state.plugin_events = Some(events_rx);
+            state.url_opener = report::app_opener();
+            state.recent_errors = report::app_errors();
+            state.report_clipboard = report::app_clipboard();
+            state.wallpaper = file_actions::app_wallpaper();
+            state.manual_hidden_file = crate::model::store::Store::default_path()
+                .and_then(|p| p.parent().map(|d| d.join("manual-hidden.json")));
+            state.manual_hidden = std::sync::Arc::new(
+                state
+                    .manual_hidden_file
+                    .as_deref()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json))
+                    .unwrap_or_default(),
+            );
+            state.report_draft_file = crate::model::store::Store::default_path()
+                .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
+            state.report =
+                crate::model::user_report::Drafts::load(state.report_draft_file.as_deref());
+            static RING: explorer_platform::recent_errors::RingLog =
+                explorer_platform::recent_errors::RingLog;
+            if log::set_logger(&RING).is_ok() {
+                log::set_max_level(log::LevelFilter::Warn);
+            }
+            explorer_platform::load_diagnostics::set_app_version(about::VERSION);
+            if let Some(dir) = state.crash_dir.clone() {
+                crate::model::crash::install_panic_hook(dir);
+            }
+            let start = start.unwrap_or_else(|| state.home.clone());
+            crate::model::platform::install();
+            if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
+                crate::model::plugins::HostSink(events_tx),
+            )) {
+                log::warn!("plugin host did not start: {e}");
+            }
+            cx.on_app_quit(|_| async {
+                explorer_platform::installed_plugins::shutdown();
+            })
+            .detach();
+            init(state, cx);
+            drives::start(cx);
+            open_main_window(start, cx);
+            cx.activate(true);
+        });
+}

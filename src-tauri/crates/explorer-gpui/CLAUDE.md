@@ -66,7 +66,9 @@ windows) on a private headless cage, and writes a pixel-diff report to
 `--compare-to <scores.json>` prints the per-scene delta) to check a visual
 fix against the WebView; commit only `--summary-to`'s `scores.json` and
 `findings.json`, never the images. A capture whose theme differs from the
-user's `settings.json` fails its scene. `scripts/parity/README.md` explains the
+user's `settings.json` fails its scene; the theme is whatever that file names
+now (rule 3's "Everforest dark" was true when the rules were written; it was
+flexoki-light on 2026-12-07). `scripts/parity/README.md` explains the
 scenes, inputs and outputs. Never weaken these safety rules; earlier capture
 runs leaked windows onto the user's screen three times:
 

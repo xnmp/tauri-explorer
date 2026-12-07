@@ -445,8 +445,19 @@ impl AppState {
         f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
     ) {
         let state = cx.global_mut::<AppState>();
-        let mut next = (*state.manual_hidden).clone();
+        // The WebView writes the same file: start from what is on disk, so
+        // a change it made since this shell read the file is kept.
+        let on_disk = state
+            .manual_hidden_file
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json));
+        let mut next = on_disk.unwrap_or_else(|| (*state.manual_hidden).clone());
         if !f(&mut next) {
+            if *state.manual_hidden != next {
+                state.manual_hidden = Arc::new(next);
+                cx.refresh_windows();
+            }
             return;
         }
         let json = next.to_json();

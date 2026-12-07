@@ -1186,13 +1186,25 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
     let file = config.path().join("manual-hidden.json");
     let target = file.clone();
     let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    // The WebView hid something elsewhere since this shell started.
+    fs::write(&file, r#"{"/elsewhere": ["kept"]}"#).unwrap();
     // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide.
     menu_item(cx, &fx, "notes.txt", 9);
     settle(cx, &fx);
     assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
+    let cursor = pane(cx, &fx, |st| st.cursor().map(|i| st.path_at(i)));
+    assert_eq!(
+        cursor,
+        Some(s(&fx.root.join("zeta.md"))),
+        "the cursor moves to the row now in the hidden row's place"
+    );
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(saved, serde_json::json!({ s(&fx.root): ["notes.txt"] }));
+    assert_eq!(
+        saved,
+        serde_json::json!({ s(&fx.root): ["notes.txt"], "/elsewhere": ["kept"] }),
+        "the other shell's change survives"
+    );
 
     cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = true));
     settle(cx, &fx);
@@ -1209,7 +1221,9 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
     // The same slot now reads Unhide.
     menu_item(cx, &fx, "notes.txt", 9);
     settle(cx, &fx);
-    assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ "/elsewhere": ["kept"] }));
     cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = false));
     settle(cx, &fx);
     assert!(names(cx, &fx).contains(&"notes.txt".to_string()));

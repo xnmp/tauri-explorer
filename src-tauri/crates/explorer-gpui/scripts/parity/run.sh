@@ -3,7 +3,7 @@
 #
 #   scripts/parity/run.sh                         build both release binaries, capture every scene, write the report
 #   scripts/parity/run.sh --no-build              reuse the binaries already in $PARITY_TARGET
-#   scripts/parity/run.sh --only a,b              capture only these scenes
+#   scripts/parity/run.sh --only a,b              capture only these scenes (PARITY_OUT=<earlier run> merges into it)
 #   scripts/parity/run.sh --dry-run               the safety dry run alone (GPUI for 5 s, one capture)
 #   scripts/parity/run.sh --compare-to F.json     also print each scene's delta against an earlier scores.json
 #   scripts/parity/run.sh --summary-to DIR        also copy the run's scores.json (and findings.json) into DIR
@@ -42,6 +42,14 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+# A partial run in a fresh folder scores only its scenes: copying that over
+# a committed summary would drop the others. Rerun scenes into an earlier
+# run's folder instead (PARITY_OUT), whose other results it merges with.
+if [[ -n "$summary_to" && " ${args[*]} " == *" --only "* && -z "${PARITY_OUT:-}" ]]; then
+  echo "parity: --summary-to with --only needs PARITY_OUT=<an earlier run's folder> (it merges)" >&2
+  exit 2
+fi
 
 if [[ $build == 1 ]]; then
   # The WebView release binary needs the custom-protocol feature, or it is a

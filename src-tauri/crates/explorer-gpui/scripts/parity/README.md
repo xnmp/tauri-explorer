@@ -20,7 +20,10 @@ changed regions), `img/`, `scores.json`, `runs.json` (what ran, what was
 skipped and why, each capture's theme check and click targets) and the leak
 monitor's `clients-before.json` / `clients-after.json`. A hand-written
 `findings.json` (`{scene: text}`) in that folder is folded into the report.
-Commit only the summary (`--summary-to`): the repository's screenshot hook
+`--only` writes a fresh folder holding just those scenes; point `PARITY_OUT`
+at an earlier run's folder to rerun scenes into it (its other results and
+images are kept, and the scores cover every scene). `--summary-to` refuses a
+partial run without that. Commit only the summary (`--summary-to`): the repository's screenshot hook
 wants every committed PNG read, so full image sets stay out of git unless a
 copy is asked for (`--copy-to`). `PARITY_CLEAN=1` removes
 `target-parity/gpui` and `target-parity/tauri` and keeps `reports/`.
@@ -66,17 +69,24 @@ used to shrink the report images when present. Linux only.
    `--focus-stroke-outer` under the keyboard ring), or the preview image, as
    the largest saturated region of the preview pane. `context-menu` then
    checks the selection bar did not move, so both apps right-clicked the file
-   the type-ahead chose; a miss fails the scene. `runs.json` records each
-   target.
+   the type-ahead chose; a miss fails the scene. A bar counts only with the
+   selected row's tint beside it, so an icon or a field's focus edge is not
+   taken for it. `runs.json` records each target.
 5. The theme check: the first stable capture after launch (before any
    overlay dims the window) must show the theme `settings.json` names, by
-   its `color-scheme` and its `--background*` colours (`locate.check_theme`),
+   its `color-scheme` and its `--background*` colours (hex or `rgb[a]()`,
+   within 12 a channel of the capture's dominant colour, so Nord does not
+   pass for Gruvbox; `locate.check_theme`),
    or the scene fails with "theme mismatch". It reads the theme's CSS from
    the private copy of the user's `themes/`, then `src/lib/themes/`.
 6. A capture is taken once two consecutive grabs are identical, or differ
-   only by a blinking caret (one changed box at most 6x60 px: the WebView's
-   Settings search field has focus), then every process of that launch is
-   killed by PID.
+   only by a blinking caret (changes above 8/255 confined to one box at
+   most 6x60 px: the WebView's Settings search field has focus, and
+   WebKitGTK redraws text under the dialog's backdrop with a few levels of
+   noise), then every process of that launch is killed by PID.
+7. Both apps start in Details (`BASE_OVERRIDES`) and reach List or Tiles
+   through the palette: the WebView ignores `viewMode` in a fresh profile,
+   and a switch in one app but not the other changes the focus ring.
 
 The WebView's release binary forks and `setsid`s at start, so its window
 lives outside the launcher's tree. Every child carries a run token and a

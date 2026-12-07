@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 
 HEX = re.compile(r"#([0-9a-fA-F]{6})\b")
+RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)")
+COMMENT = re.compile(r"/\*.*?\*/", re.S)
 
 
 def theme_css(name: str, dirs: list[Path]) -> str | None:
@@ -40,7 +42,7 @@ def theme_vars(css: str, name: str) -> dict[str, str]:
     (`[data-theme="x"] {…}`, not its `:not(...)`/descendant variants)."""
     out: dict[str, str] = {}
     pattern = re.compile(r'\[data-theme="' + re.escape(name) + r'"\]\s*\{([^}]*)\}')
-    for block in pattern.findall(css):
+    for block in pattern.findall(COMMENT.sub("", css)):
         for decl in block.split(";"):
             if ":" not in decl:
                 continue
@@ -52,11 +54,16 @@ def theme_vars(css: str, name: str) -> dict[str, str]:
 
 
 def hex_rgb(value: str) -> tuple[int, int, int] | None:
+    """The first colour in a CSS value: `#rrggbb`, or `rgb()`/`rgba()` with
+    its alpha ignored (a near-opaque surface is close to its colour)."""
     m = HEX.search(value or "")
-    if not m:
-        return None
-    h = m.group(1)
-    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    if m:
+        h = m.group(1)
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    m = RGB.search(value or "")
+    if m:
+        return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return None
 
 
 def dominant(img: np.ndarray) -> tuple[int, int, int]:
@@ -78,7 +85,7 @@ def luminance(rgb: tuple[int, int, int]) -> float:
 
 def check_theme(img: np.ndarray, name: str, vars_: dict[str, str]) -> tuple[bool, str]:
     """Whether the capture shows the theme `name`: its dominant colour is
-    light or dark as the theme's `color-scheme` says, and within 28 (max
+    light or dark as the theme's `color-scheme` says, and within 12 (max
     channel) of one of the theme's `--background*` colours when it lists
     any. Returns (ok, detail)."""
     dom = dominant(img)
@@ -90,7 +97,7 @@ def check_theme(img: np.ndarray, name: str, vars_: dict[str, str]) -> tuple[bool
     backgrounds = [c for k, v in vars_.items() if k.startswith("--background") and (c := hex_rgb(v))]
     if backgrounds:
         nearest = min(max(abs(a - b) for a, b in zip(dom, c)) for c in backgrounds)
-        if nearest > 28:
+        if nearest > 12:
             listed = ", ".join("#" + bytes(c).hex() for c in backgrounds)
             return False, detail + f": no --background* colour near it ({listed})"
     return True, detail
@@ -133,10 +140,22 @@ def selection_bar(img: np.ndarray, colours: list[tuple[int, int, int]], x_from: 
         width = 1
         while x + width < mask.shape[1] and mask[top:bottom, x + width].mean() > 0.8:
             width += 1
-        if 2 <= width <= 8:
+        if 2 <= width <= 8 and _row_fill_beside(img, x_from + x + width, top, bottom):
             best = (x_from + x + width, (top + bottom) // 2, bottom - top)
             break
     return best
+
+
+def _row_fill_beside(img: np.ndarray, x: int, top: int, bottom: int) -> bool:
+    """A selection bar edges a selected row: just right of it, most of the
+    run's height is tinted away from the window's main background (the
+    selection fill), unlike an icon or a field's focus edge on bare ground."""
+    strip = np.asarray(img[top:bottom, x + 2:x + 40], dtype=np.int32)
+    if strip.size == 0:
+        return False
+    dom = np.array(dominant(img))
+    tinted = (np.abs(strip - dom).max(-1) > 4).mean(axis=1) > 0.5
+    return bool(tinted.mean() > 0.6)
 
 
 def largest_colourful(img: np.ndarray, x_from: int, min_area: int = 4000) -> tuple[int, int, int, int] | None:
@@ -179,6 +198,8 @@ def selftest() -> None:
     img = np.zeros((300, 400, 3), dtype=np.uint8) + np.array(bg, dtype=np.uint8)
     img[40:60, 20:36] = accent            # an icon: too short
     img[120:165, 100:104] = accent        # the bar: 4 px wide, 45 tall
+    img[120:165, 104:240] = (228, 226, 218)  # the selected row's fill
+    img[200:245, 60:63] = accent          # a bar on bare ground: not a row
     img[10:200, 300:304] = (90, 90, 90)   # a grey divider: not the colour
     found = selection_bar(img, [accent], 0, 250)
     assert found == (104, 142, 45), found
@@ -190,6 +211,11 @@ def selftest() -> None:
                        '[data-theme="t"]:not([data-premium="true"]) { --background-solid: #000000 }', "t")
     assert vars_["--background-solid"] == "#f2efe4" and vars_["color-scheme"] == "light", vars_
     assert check_theme(img, "t", vars_)[0]
+    commented = theme_vars('[data-theme="c"] {\n  /* Backgrounds */\n  --background-mica: rgba(46, 52, 64, 0.96);\n}', "c")
+    assert hex_rgb(commented["--background-mica"]) == (46, 52, 64), commented
+    nord_like = np.zeros((40, 40, 3), dtype=np.uint8) + np.array((40, 40, 40), dtype=np.uint8)
+    ok, why = check_theme(nord_like, "c", {**commented, "color-scheme": "dark"})
+    assert not ok and "no --background" in why, "a same-scheme wrong theme fails: " + why
     dark = np.zeros((100, 100, 3), dtype=np.uint8) + 30
     ok, why = check_theme(dark, "t", vars_)
     assert not ok and "dark capture" in why, why

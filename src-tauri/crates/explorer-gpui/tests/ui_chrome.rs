@@ -792,6 +792,53 @@ fn the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview(
     );
 }
 
+/// A folder opened or left from the keyboard focuses its row by script
+/// after a key press, so the ring shows even after a click (the WebView
+/// keeps the browser's heuristic for navigation); a palette command that
+/// opens a tab restores the last row's state instead of lighting it (#1729).
+#[gpui_kit::test]
+fn keyboard_navigation_lights_the_ring_and_a_palette_new_tab_restores_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    let docs = entry_id(cx, &fx, "Documents");
+    cx.update_window(fx.handle, |_, w, cx| w.click(docs, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_none(), "a click: no ring");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-alt-up", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["Documents"], "back where it came from");
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "Enter then Go Up: the folder's row has the ring"
+    );
+
+    let notes = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(notes, cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-shift-p", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.simulate_input(fx.handle, "New Tab");
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let tabs = cx.read_entity(&fx.ws, |ws, _| ws.workspace().tabs().len());
+    assert_eq!(tabs, 2, "the palette opened a tab");
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "a palette New Tab restores the clicked row's state: no ring"
+    );
+}
+
 // ── Command palette and Quick Open ─────────────────────────────────────────
 
 fn picker_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {

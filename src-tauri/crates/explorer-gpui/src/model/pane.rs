@@ -516,13 +516,25 @@ impl PaneState {
         if Arc::ptr_eq(&self.manual_hidden, hidden) && self.show_manually_hidden == show {
             return;
         }
+        let cursor_at = self.cursor();
+        let cursor_path = cursor_at.map(|i| self.path_at(i));
         self.manual_hidden = Arc::clone(hidden);
         self.show_manually_hidden = show;
         self.rebuild_positions();
         self.rebuild_tree();
         let rows = self.rows();
         let mut sel = self.selection.clone();
+        // A hidden cursor row hands the cursor to the row now in its place,
+        // so the keyboard carries on from there.
+        let unlisted = cursor_path.is_some_and(|c| rows.index_of(&c).is_none());
         sel.retain_listed(&rows);
+        if unlisted {
+            let len = self.len();
+            match cursor_at.map(|i| i.min(len.saturating_sub(1))) {
+                Some(i) if len > 0 => sel.set_cursor(self.path_at(i)),
+                _ => sel.reset(),
+            }
+        }
         self.selection = sel;
     }
 

@@ -570,6 +570,7 @@ impl PaneView {
                 }
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
                     explorer_platform::recent_actions::record("nav:parent-fallback");
+                    FocusRing::apply(RowFocusRing::row_refocused, cx);
                     cx.emit(PaneEvent::Navigated(request.path.clone()));
                     this.load(request, LoadOrigin::Navigate, cx);
                     return;
@@ -659,6 +660,7 @@ impl PaneView {
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
         // The kind of navigation, never its path (#1688).
         explorer_platform::recent_actions::record("nav:navigate");
+        FocusRing::apply(RowFocusRing::row_refocused, cx);
         self.cancel_edit();
         let request = self.state.navigate(path);
         cx.emit(PaneEvent::Navigated(path.to_string()));
@@ -669,6 +671,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.back() {
             explorer_platform::recent_actions::record("nav:history");
+            FocusRing::apply(RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -678,6 +681,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
             explorer_platform::recent_actions::record("nav:history");
+            FocusRing::apply(RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -688,6 +692,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.up() {
             explorer_platform::recent_actions::record("nav:navigate");
+            FocusRing::apply(RowFocusRing::row_refocused, cx);
             // Going up selects the folder we came from.
             self.pending_select = vec![from];
             cx.emit(PaneEvent::Navigated(r.path.clone()));
@@ -1566,6 +1571,8 @@ impl PaneView {
     ) {
         self.cancel_edit();
         if let Some(path) = created {
+            // The list takes focus back on the new or renamed row.
+            FocusRing::apply(RowFocusRing::row_refocused, cx);
             let path = wire::to_wire(&path);
             AppState::dirs_changed(cx, crate::domain::paths::parent(&path));
             self.state.selection.select_only(path.clone());

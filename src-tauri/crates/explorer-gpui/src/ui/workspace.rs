@@ -2047,10 +2047,15 @@ impl Render for WorkspaceView {
                 }
             })
             // The recent-actions trail (#1688): every command run, by its
-            // WebView id only, wherever in the window it is handled.
-            .capture_action(|a: &Run, _, _| {
-                explorer_platform::recent_actions::record(crate::domain::commands::spec(a.0).key)
-            })
+            // WebView id only, wherever in the window it is handled; like
+            // `executeCommand`, only one whose `when` admits it.
+            .capture_action(cx.listener(|this, a: &Run, _, cx| {
+                if available(a.0, this.availability(cx)) {
+                    explorer_platform::recent_actions::record(
+                        crate::domain::commands::spec(a.0).key,
+                    )
+                }
+            }))
             .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(

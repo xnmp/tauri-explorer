@@ -694,6 +694,12 @@ fn recent_errors_are_opt_in_and_sent_as_previewed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContext) {
     let fx = fixture(cx);
+    // Nothing to go forward to: `executeCommand` refuses it unrecorded.
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::GoForward),
+    );
+    settle(cx, &fx);
     cx.dispatch_action(
         fx.handle,
         explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::ViewList),
@@ -716,6 +722,10 @@ fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContex
     }
     let root = explorer_gpui::domain::wire::to_wire(&fx.root);
     assert!(!shown.contains(&root), "never a path");
+    assert!(
+        !shown.contains("navigation.goForward"),
+        "an unavailable command is not recorded: {shown}"
+    );
     fill(cx, &fx, Field::Title, "Ticked");
     click(cx, &fx, "report-include-recent-actions");
     keys(cx, &fx, "ctrl-enter");

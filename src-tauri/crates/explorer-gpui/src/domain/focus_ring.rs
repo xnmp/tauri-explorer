@@ -21,6 +21,9 @@
 //!   Peek into Folder from the palette, all without a ring).
 //! - A new tab's or split's first focus is a restore: it keeps the ring as
 //!   it was (`tabs-3`: Ctrl+T twice after start-up, no ring).
+//! - Opening a folder or committing a rename focuses a row by script, as
+//!   navigation does in the WebView (`ExplorerPane.svelte` keeps the
+//!   browser's heuristic there): the ring follows the last input.
 //!
 //! Window-wide, as the WebView's record is: the restoring row belongs to a
 //! different pane than the recorded one.
@@ -98,6 +101,18 @@ impl RowFocusRing {
         }
     }
 
+    /// The pane moved focus to a row by script inside the list (a folder
+    /// opened from the keyboard or the pointer, a rename committed): the
+    /// browser's heuristic, so the ring follows the last input, and a row
+    /// holds focus again.
+    pub fn row_refocused(self) -> Self {
+        Self {
+            visible: self.keyboard,
+            row_focused: true,
+            ..self
+        }
+    }
+
     /// The pane's view changed: no row holds focus.
     pub fn view_switched(self) -> Self {
         Self {
@@ -157,6 +172,16 @@ mod tests {
                 .shown(),
             "a click focuses a row again"
         );
+    }
+
+    #[test]
+    fn a_folder_opened_or_a_rename_committed_follows_the_last_input() {
+        // Enter on a folder after a click: the key press lights the new row.
+        assert!(start().pointer_press().key_press().row_refocused().shown());
+        // A double-click: no ring.
+        assert!(!start().key_press().pointer_press().row_refocused().shown());
+        // After a view switch, a keyboard navigation focuses a row again.
+        assert!(start().view_switched().key_press().row_refocused().shown());
     }
 
     #[test]

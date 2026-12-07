@@ -1,4 +1,5 @@
-//! Shared helpers for commands that call the fal.ai REST API (#276).
+//! Shared helpers for commands that call the fal.ai REST API (#276), for
+//! every shell (#2076).
 //!
 //! fal's queue protocol: upload the input to fal's CDN (documented
 //! `api.fal.ai` file endpoints are forbidden for scoped keys, so this uses

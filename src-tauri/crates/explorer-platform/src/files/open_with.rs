@@ -11,6 +11,18 @@ pub struct OpenWithApplication {
     name: String,
 }
 
+impl OpenWithApplication {
+    /// The desktop application id (`org.gnome.eog.desktop`) to launch with.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The application's display name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 fn regular_file(path: &str) -> Result<PathBuf, AppError> {
     let path = std::path::absolute(crate::wire_path::decode(path)?)?;
     let metadata = std::fs::metadata(&path).map_err(|error| {

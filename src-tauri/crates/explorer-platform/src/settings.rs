@@ -30,7 +30,7 @@ impl Settings for SettingsFile {
 pub fn read_settings_value() -> Option<serde_json::Value> {
     const SETTINGS_FILE: &str = "settings.json";
     const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
-    let path = dirs::config_dir()?
+    let path = crate::config_paths::config_root()?
         .join("tauri-explorer")
         .join(SETTINGS_FILE);
     let bytes = std::fs::read(path).ok()?;

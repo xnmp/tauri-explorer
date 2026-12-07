@@ -201,6 +201,24 @@ image with the copied file as fallback) with the async
 as forwards and re-exports `render_for_crash` at `crate::recent_actions` for
 its panic hook and frontend crash files.
 
+The built-in image providers moved too (#2076): `nano_banana` (Gemini CLI
+edit), `upscale` (fal.ai SeedVR2), `fal` (upload, queue poll, download) and
+`image_operation` (input snapshots, traced publication, attempt settlement),
+with `plugin_job::CommitTraced`. `start_nano_banana_job` and
+`start_upscale_job` take the shell's `plugin_job::PluginJobEvents` sink and a
+request struct and spawn on the platform executor; `trace:changed` and the
+`{prefix}-complete`/`-error` events go through that sink. The app's commands
+pass `plugin_job::TauriJobEvents`. `fal`, `image_operation` and `gemini` are
+no longer re-exported at `crate::` because nothing in the app uses them
+(an unused `pub(crate) use` fails `-D warnings`). `ai_rename` and
+`ai_organize` expose `build_prompt` and `text_prompt`, which splits the
+same request into instructions and file input (`ai::TextPrompt`) for a text
+service. `config_paths::ConfigRootOverride` (`cfg(test)`/`test-support`) gives
+real-platform tests a private config root, since `dirs::config_dir` ignores
+`XDG_CONFIG_HOME` on macOS and Windows; `config_dir` and the `settings.json`
+reader resolve through `config_paths::config_root`. `OpenWithApplication`
+has `id()` and `name()` accessors.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

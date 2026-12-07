@@ -9,7 +9,7 @@ pub mod image_migration;
 mod storage;
 use credentials::{OsSecrets, SecretStore};
 use domain::*;
-pub use domain::{AgentDescribe, AgentResult, Describe, ServiceError, TextResult};
+pub use domain::{AgentDescribe, AgentResult, Describe, ServiceError, TextPrompt, TextResult};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::{

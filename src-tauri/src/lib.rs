@@ -18,7 +18,6 @@ mod crash_report;
 pub(crate) use explorer_platform::diagnostics_cli;
 pub(crate) use explorer_platform::environment;
 pub use explorer_platform::error;
-mod fal;
 mod file_history;
 mod file_mutation;
 mod file_picker;
@@ -32,7 +31,6 @@ mod tab_transfer;
 // pub: criterion benches (src-tauri/benches/) call into
 // files::dir_listing::{scan_directory_parallel, sort_entries} directly.
 pub mod files;
-pub(crate) use explorer_platform::gemini;
 pub mod git;
 pub mod git_actions;
 mod git_avatar;
@@ -57,7 +55,6 @@ mod git_watch;
 mod github;
 pub(crate) use explorer_platform::http_timeouts;
 pub(crate) use explorer_platform::image_crop;
-mod image_operation;
 mod installed_plugins;
 #[cfg(target_os = "linux")]
 mod jsc_workaround;

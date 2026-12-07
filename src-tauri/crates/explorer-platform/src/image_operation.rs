@@ -1,5 +1,8 @@
 //! Common image producer contract: immutable input, durable attempt, exact
 //! staged evidence before no-replace publication, and durable terminal status.
+//! Shared by the built-in image producers (`nano_banana`, `upscale`) of every
+//! shell (#2076); a settled attempt reports `trace:changed` through the
+//! shell's [`PluginJobEvents`](plugin_job::PluginJobEvents) sink.
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use crate::installed_plugins::provenance as trace;
 use crate::{error::AppError, plugin_job};
@@ -8,17 +11,18 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 fn invalid(message: &str) -> AppError {
     AppError::Other(message.into())
 }
-pub(crate) struct GeneratedImage {
+pub struct GeneratedImage {
     pub bytes: Vec<u8>,
     pub details: Value,
 }
 
-pub(crate) struct CapturedImage {
+pub struct CapturedImage {
     pub snapshot: PathBuf,
     pub input: trace::OperationInput,
     _owner: tempfile::TempDir,
@@ -67,7 +71,7 @@ impl CapturedImage {
         })
     }
 }
-pub(crate) fn bounded_bytes(file: &mut std::fs::File) -> Result<Vec<u8>, AppError> {
+pub fn bounded_bytes(file: &mut std::fs::File) -> Result<Vec<u8>, AppError> {
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
@@ -77,16 +81,18 @@ pub(crate) fn bounded_bytes(file: &mut std::fs::File) -> Result<Vec<u8>, AppErro
 }
 /// A worker/future drop is also a terminal attempt; success and uncertainty
 /// already settled by the publisher are preserved by Trace's status guard.
-pub(crate) struct Attempt {
+pub struct Attempt {
     pub run: trace::TraceRunHandle,
     control: plugin_job::JobControl,
-    app: Option<tauri::AppHandle>,
+    events: Option<TraceEvents>,
     armed: bool,
 }
+/// The shell's event sink, told when a settled attempt changed the trace.
+pub type TraceEvents = Arc<dyn plugin_job::PluginJobEvents + Send + Sync>;
 fn settle_attempt(
     run: &trace::TraceRunHandle,
     control: &plugin_job::JobControl,
-    app: Option<&tauri::AppHandle>,
+    events: Option<&TraceEvents>,
 ) {
     let result = if control.has_published() {
         trace::mark_operation_uncertain(run, "image_completion_pending")
@@ -98,9 +104,8 @@ fn settle_attempt(
     if let Err(error) = result {
         log::warn!("Image attempt settlement pending: {error}");
     }
-    if let Some(app) = app {
-        use tauri::Emitter;
-        let _ = app.emit("trace:changed", ());
+    if let Some(events) = events {
+        events.trace_changed();
     }
 }
 impl Attempt {
@@ -108,18 +113,18 @@ impl Attempt {
         Self {
             run,
             control,
-            app: None,
+            events: None,
             armed: true,
         }
     }
-    pub fn with_app(mut self, app: tauri::AppHandle) -> Self {
-        self.app = Some(app);
+    pub fn with_events(mut self, events: TraceEvents) -> Self {
+        self.events = Some(events);
         self
     }
     /// Call on a blocking worker before reporting a terminal result.
     pub fn settle(mut self) {
         self.armed = false;
-        settle_attempt(&self.run, &self.control, self.app.as_ref());
+        settle_attempt(&self.run, &self.control, self.events.as_ref());
     }
 }
 impl Drop for Attempt {
@@ -129,16 +134,16 @@ impl Drop for Attempt {
         }
         let run = self.run.clone();
         let control = self.control.clone();
-        let app = self.app.clone();
+        let events = self.events.clone();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn_blocking(move || settle_attempt(&run, &control, app.as_ref()));
+            runtime.spawn_blocking(move || settle_attempt(&run, &control, events.as_ref()));
         } else {
-            settle_attempt(&run, &control, app.as_ref());
+            settle_attempt(&run, &control, events.as_ref());
         }
     }
 }
 
-pub(crate) fn execute_recorded(
+pub fn execute_recorded(
     run: &trace::TraceRunHandle,
     target: &Path,
     control: &plugin_job::JobControl,
@@ -147,7 +152,7 @@ pub(crate) fn execute_recorded(
     execute_with_completion(run, target, control, generate, trace::complete_operation)
 }
 
-pub(crate) fn execute_with_completion(
+pub fn execute_with_completion(
     run: &trace::TraceRunHandle,
     target: &Path,
     control: &plugin_job::JobControl,
@@ -224,7 +229,7 @@ pub(crate) fn execute_with_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const PNG: &[u8] = include_bytes!("../icons/32x32.png");
+    const PNG: &[u8] = include_bytes!("../../../icons/32x32.png");
     #[test]
     fn captured_provider_input_is_immutable_when_the_original_changes() {
         let root = tempfile::tempdir().unwrap();

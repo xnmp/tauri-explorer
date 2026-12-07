@@ -137,17 +137,27 @@ branches on a layout's id.
   border, shadows, opacity), the gap and insets, the window body's
   gradients, the status bar, the navigation bar's toolbar fill and rule,
   the preview body's divider, the panel resize handles (Default's line or
-  Floating Islands' gutter grip), the terminal island's margins and the tab
-  seam. Declarations the layouts override but the component stylesheets
+  Floating Islands' gutter grip), the split divider's line and grip, the
+  terminal island's margins and the terminal's own top rule (unless a
+  layout's `border` shorthand replaces it), and the tab seam. A user
+  layout's id is its file name, `.css` included, as in the WebView (they
+  share `settings.json`, and `data-layout` carries it). Declarations the layouts override but the component stylesheets
   make (`Sidebar.svelte`, `PaneContainer.svelte`, `ExplorerPane.svelte`, the
   status and title bars) are a native table (`COMPONENT`), each row naming
   its file: there is no CSS for them to parse here.
 - `ui::layout` turns tokens into GPUI: `tokens(window, cx)` (cached per
   layout, theme, premium, compact, status bar, revisions and scale),
   `panel` (a bordered panel's inset shadows go on a padding-box layer,
-  since GPUI insets from the border box), `body` (the gradient body as a
+  since GPUI insets from the border box), `edge_handle` and
+  `split_handle` (what the preview's, the terminal's and the split's resize
+  handles paint, in place of the kit's hairline), `body` (the gradient body as a
   half-resolution raster) and `seam` (the island tab seam as a 4x4
   supersampled raster, `domain::island_seam`). CSS blur is GPUI sigma x 2.
+  GPUI cannot clip children to an island's rounded corners, so a child
+  takes its fill from the island (the preview body) or rounds itself to
+  the island's inner radius (the terminal). The terminal counter-zooms as
+  in the WebView (#419): `Panel::counter_zoomed` keeps its outline and
+  shadows at their CSS size.
 - Switch Layout... (`view.switchLayout`) shares the theme picker
   (`ui::theme_picker::Kind::Layout`): arrows preview live through
   `ActiveLayout::preview`, Escape restores, Enter saves `layoutTheme`.
@@ -164,7 +174,8 @@ declaration it overrides is missing, add its row to `COMPONENT` with the
 file it comes from. Add a golden test of its values, a scene in
 `scripts/parity/scenes.py` (`layout_scene`, which sets `geometry`), and
 run the harness with `compare.py --geometry`. A user layout needs no code:
-drop `name.css` in the layouts folder with an `@extends` base.
+drop `name.css` in the layouts folder with an `@extends` base; its id
+and `data-layout` value is `name.css`.
 
 Limits: Soft Cards' and Hairline Ledger's component restyles (their tab
 shapes, the ledger's monospace font, toolbar and row rules) and Compact's

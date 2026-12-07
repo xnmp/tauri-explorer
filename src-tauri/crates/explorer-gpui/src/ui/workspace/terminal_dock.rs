@@ -138,9 +138,16 @@ impl WorkspaceView {
             .ml(tk.px(left))
             .overflow_hidden();
         Some(
-            crate::ui::layout::panel(frame, &lt.terminal, lt.app.color, tk)
-                .child(panel.clone())
-                .into_any_element(),
+            // The panel counter-zooms itself (#419), so its outline and
+            // shadows stay their CSS size (`Panel::counter_zoomed`).
+            crate::ui::layout::panel(
+                frame,
+                &lt.terminal.counter_zoomed(tk.scale),
+                lt.app.color,
+                tk,
+            )
+            .child(panel.clone())
+            .into_any_element(),
         )
     }
 

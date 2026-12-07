@@ -101,7 +101,8 @@ scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 
       notes="Three tabs, the last active, and the New-tab button.")
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
-scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0)
+scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
+             expect={"regions": ["sidebar", "pane", "preview"]})
 scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select("notes"), final_wait=2.0)
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
@@ -144,13 +145,20 @@ scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait",
 # user's theme, built-in light and dark with Premium Theme Effects on and
 # off, at 100% zoom, in a narrow window, and with split panes, the preview,
 # the terminal, three tabs and a context menu. `geometry` names the layout
-# whose island geometry compare.py checks region by region (--geometry).
+# whose island geometry compare.py checks region by region (--geometry), and
+# `expect` declares what geometry.py must find in each capture: `regions`
+# (the islands left to right, rows top to bottom), `stacks` (pairs [upper,
+# lower] whose vertical gap is checked) and `rules` (lines of a flush layout).
+# A scene whose declared regions are not all found FAILS; so does one with
+# nothing declared.
 ISLANDS = {"layoutTheme": "floating-islands"}
+SIDEBAR_PANE = {"regions": ["sidebar", "pane"]}
 
 
-def layout_scene(name: str, title: str, layout: dict, **kw) -> None:
+def layout_scene(name: str, title: str, layout: dict, expect: dict | None = None, **kw) -> None:
     settings = {**layout, **kw.pop("settings", {})}
-    scene(name, title, settings=settings, geometry=layout.get("layoutTheme", "default"), **kw)
+    scene(name, title, settings=settings, geometry=layout.get("layoutTheme", "default"),
+          expect=expect or SIDEBAR_PANE, **kw)
 
 
 layout_scene("islands-main", "Floating Islands, the user's theme", ISLANDS,
@@ -171,19 +179,26 @@ layout_scene("islands-tabs-3", "Floating Islands, three tabs", ISLANDS,
              steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
              notes="The active tab's hole, rounded top corners, shadows and outline.")
 layout_scene("islands-split", "Floating Islands, split panes", ISLANDS,
+             expect={"regions": ["sidebar", "pane 1", "pane 2"]},
              steps=palette("Split Pane Right"), notes="Each pane its own island, the active one in the accent.")
 layout_scene("islands-preview", "Floating Islands, preview island", ISLANDS,
-             settings=PREVIEW, steps=select("landscape"), final_wait=2.0)
+             settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
+             expect={"regions": ["sidebar", "pane", "preview"]})
 layout_scene("islands-terminal", "Floating Islands, terminal island", ISLANDS,
+             expect={"regions": ["sidebar", "pane", "terminal"],
+                     "stacks": [["sidebar", "terminal"], ["pane", "terminal"]]},
              steps=palette("Toggle Terminal") + [("wait", 2.5)])
 layout_scene("islands-context-menu", "Floating Islands, context menu", ISLANDS,
              steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
-             notes="The menu opens at the pointer, above the islands.")
-layout_scene("default-main", "Default layout (geometry reference)", {"layoutTheme": "default"})
+             notes="The menu opens at the pointer, above the islands (geometry.py ignores it: it overlaps the pane).")
+# The Default layout is one flush surface: no islands, so the checks are the
+# rule between sidebar and pane and the status bar's top edge.
+layout_scene("default-main", "Default layout (geometry reference)", {"layoutTheme": "default"},
+             expect={"rules": ["sidebar|pane", "status bar top"]})
 
 
 def describe() -> list[dict]:
-    keep = ("name", "title", "notes", "size", "path", "geometry")
+    keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []
     for s in SCENES:
         d = {k: v for k, v in s.items() if k in keep}

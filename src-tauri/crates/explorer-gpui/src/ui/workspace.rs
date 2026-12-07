@@ -1680,6 +1680,7 @@ impl WorkspaceView {
                     Axis::Column => v_resizable(SharedString::from(format!("split-{key}"))),
                 };
                 group
+                    .with_handle_appearance(layout::split_handle(&lt.split_divider, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
                         resizable_panel()
@@ -2388,22 +2389,33 @@ impl Render for WorkspaceView {
             // (`TerminalPanel` is a sibling of `.main-content`).
             // `.main-content`: the layout's inset round the panels and its
             // gap between them (Floating Islands: 8px, 6px at the sides).
+            // `.main-content` stacks above the terminal (`position:
+            // relative; z-index: 1` in `+page.svelte`), so its islands'
+            // shadows fall over the terminal island: this column lays the
+            // terminal out last but paints it first.
             .child(
                 div()
-                    .id("main-content")
-                    .test_support()
                     .flex()
+                    .flex_col_reverse()
                     .flex_1()
                     .min_h_0()
-                    .pt(tk.px(lt.inset[0]))
-                    .pr(tk.px(lt.inset[1]))
-                    .pb(tk.px(lt.inset[2]))
-                    .pl(tk.px(lt.inset[3]))
-                    .gap(tk.px(lt.gap))
-                    .children(sidebar_el)
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
+                    .children(terminal)
+                    .child(
+                        div()
+                            .id("main-content")
+                            .test_support()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .pt(tk.px(lt.inset[0]))
+                            .pr(tk.px(lt.inset[1]))
+                            .pb(tk.px(lt.inset[2]))
+                            .pl(tk.px(lt.inset[3]))
+                            .gap(tk.px(lt.gap))
+                            .children(sidebar_el)
+                            .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
+                    ),
             )
-            .children(terminal)
             .children(status)
             .children(fullscreen.map(|p| {
                 // The overlay owns the pointer: a press must never fall

@@ -11,11 +11,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
-    Background, Context as LayoutContext, LayoutTokens, Panel, Shadow, ThemeVars,
+    Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle, Shadow, SplitDivider,
+    ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -174,6 +177,130 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
         );
     }
     el
+}
+
+/// A mark on a resize handle's 1px line (the handle's content box):
+/// `girth` across the line, centred on it, running its whole length or
+/// `len` of it, centred too. `across`: the line runs vertically (the
+/// handle resizes along x).
+fn handle_mark(across: bool, girth: Pixels, len: Option<Pixels>, colour: Rgba, round: bool) -> Div {
+    let line_box = px(1.0);
+    let outer = div().absolute().flex().items_center().justify_center();
+    let outer = if across {
+        outer
+            .top_0()
+            .bottom_0()
+            .left((line_box - girth) / 2.0)
+            .w(girth)
+            .flex_col()
+    } else {
+        outer
+            .left_0()
+            .right_0()
+            .top((line_box - girth) / 2.0)
+            .h(girth)
+    };
+    let inner = div()
+        .flex_none()
+        .bg(hsla(colour))
+        .when(round, |d| d.rounded_full());
+    let inner = match (across, len) {
+        (true, Some(l)) => inner.w_full().h(l),
+        (true, None) => inner.w_full().h_full(),
+        (false, Some(l)) => inner.h_full().w(l),
+        (false, None) => inner.h_full().w_full(),
+    };
+    outer.child(inner)
+}
+
+/// What a split divider paints (`LayoutTokens::split_divider`), in place of
+/// the kit's hairline: the layout's line, if it keeps one (a 1px rule that
+/// turns into a wider accent bar while hovered or dragged), and its grip.
+/// The handle's content box is a 1px line centred in the gutter between
+/// the panes; the marks are centred on it.
+pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
+    let d = d.clone();
+    let scale = tk.scale;
+    Rc::new(move |handle: &ResizeHandleContext, _, _| {
+        let state = handle.state();
+        let hot = state != ResizeHandleState::Idle;
+        let held = state.is_active();
+        let across = handle.axis() == Axis::Horizontal;
+        let mut el = div().flex_none().relative().size_full();
+        if let Some(rest) = d.line {
+            let (colour, width) = if hot {
+                (d.hot, d.active_width)
+            } else {
+                (rest, d.rest_width)
+            };
+            el = el.child(handle_mark(across, px(width * scale), None, colour, false));
+        }
+        if let Some(g) = &d.grip {
+            let colour = if held {
+                g.dragging
+            } else if hot {
+                g.hot
+            } else {
+                g.rest
+            };
+            if colour.3 > 0 {
+                let len = if held { g.drag_len } else { g.len };
+                el = el.child(handle_mark(
+                    across,
+                    px(g.girth * scale),
+                    Some(px(len * scale)),
+                    colour,
+                    true,
+                ));
+            }
+        }
+        Some(el.into_any_element())
+    })
+}
+
+/// What a docked panel's edge handle paints (the preview's and the
+/// terminal's, `LayoutTokens::resize`), in place of the kit's hairline: the
+/// layout's line in its rest, hot and dragging colours, or, where the
+/// layout draws a grip instead (Floating Islands), the grip on the line
+/// while hot, so nothing crosses an island's rounded corners at rest. The
+/// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
+/// stay inside their panel, which clips them.
+pub fn edge_handle(r: &ResizeHandle, tk: &Tokens) -> ResizeHandleRenderer {
+    let r = r.clone();
+    let scale = tk.scale;
+    Rc::new(move |handle: &ResizeHandleContext, _, _| {
+        let state = handle.state();
+        let hot = state != ResizeHandleState::Idle;
+        let held = state.is_active();
+        let across = handle.axis() == Axis::Horizontal;
+        let colour = if held {
+            r.dragging
+        } else if hot {
+            r.hot
+        } else {
+            r.rest
+        };
+        let mut el = div().flex_none().relative().size_full();
+        if colour.3 > 0 {
+            el = el.child(match &r.grip {
+                Some(g) => handle_mark(
+                    across,
+                    px(g.girth * scale),
+                    Some(px(if held { g.drag_len } else { g.len } * scale)),
+                    colour,
+                    true,
+                ),
+                None => handle_mark(
+                    across,
+                    px(if hot { r.active_width } else { r.rest_width } * scale),
+                    None,
+                    colour,
+                    false,
+                ),
+            });
+        }
+        Some(el.into_any_element())
+    })
 }
 
 /// The window body's colour at `(x, y)` of a `w` x `h` window (CSS

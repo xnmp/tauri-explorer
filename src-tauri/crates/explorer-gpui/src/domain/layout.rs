@@ -131,9 +131,14 @@ impl Default for LayoutCatalog {
     }
 }
 
-/// Title case of a file stem (`dense-grid` → "Dense Grid").
-fn title_case(stem: &str) -> String {
-    stem.split(['-', '_', ' '])
+/// A user layout's name from its file name (`dense-grid.css` → "Dense
+/// Grid"), as the WebView's `layoutNameFromFilename`.
+fn title_case(file: &str) -> String {
+    let stem = file.strip_suffix(".css").unwrap_or(file);
+    if stem.trim_matches(['-', '_', '.', ' ']).is_empty() {
+        return file.to_string();
+    }
+    stem.split(['-', '_', '.', ' '])
         .filter(|w| !w.is_empty())
         .map(|w| {
             let mut c = w.chars();
@@ -145,15 +150,18 @@ fn title_case(stem: &str) -> String {
         .join(" ")
 }
 
-/// A user file's id, or `None` for a name the WebView does not list (a
-/// plain `.css` file name, no folder, no leading dot).
+/// A user file's id: its file name, `.css` included, as the WebView's
+/// (`layout-theme.ts`, `isLayoutFilename`), so a choice saved by either
+/// app resolves in the other and `:root[data-layout="x.css"]` matches in
+/// both. `None` for a name the WebView does not list (no folder, no
+/// leading dot, at most 255 bytes).
 pub fn user_layout_id(file: &str) -> Option<&str> {
-    let stem = file.strip_suffix(".css")?;
-    let ok = !stem.is_empty()
-        && !stem.starts_with('.')
-        && !stem.contains(['/', '\\'])
-        && Base::ALL.iter().all(|b| b.id() != stem);
-    ok.then_some(stem)
+    let ok = file.len() > 4
+        && file.len() <= 255
+        && file.ends_with(".css")
+        && !file.starts_with('.')
+        && !file.contains(['/', '\\', '\0']);
+    ok.then_some(file)
 }
 
 impl LayoutCatalog {
@@ -360,6 +368,36 @@ impl Panel {
     pub fn is_island(&self) -> bool {
         self.radius > 0.0 || self.border.is_some() || self.shadows.iter().any(|s| !s.inset)
     }
+
+    /// The panel drawn on an element that counter-zooms itself to a net
+    /// zoom of 1 (`TerminalPanel.svelte`'s `style:zoom`, #419): its border
+    /// and shadows stay their CSS size at any app zoom, so they are scaled
+    /// by `1 / zoom` here to come out unzoomed. Its radius (and margins)
+    /// re-apply `--app-zoom` in the stylesheets, so they keep the zoom.
+    pub fn counter_zoomed(&self, zoom: f32) -> Panel {
+        if zoom <= 0.0 {
+            return self.clone();
+        }
+        let k = 1.0 / zoom;
+        Panel {
+            border: self.border.map(|b| Stroke {
+                width: b.width * k,
+                ..b
+            }),
+            shadows: self
+                .shadows
+                .iter()
+                .map(|s| Shadow {
+                    x: s.x * k,
+                    y: s.y * k,
+                    blur: s.blur * k,
+                    spread: s.spread * k,
+                    ..*s
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 /// The title row's tab seam (the active tab owns the window, #1785).
@@ -413,6 +451,9 @@ pub struct LayoutTokens {
     pub terminal: Panel,
     /// The terminal island's margin: top, right, bottom, left.
     pub terminal_margin: [f32; 4],
+    /// The terminal panel's own top rule, unless the layout's `border`
+    /// replaces it (Floating Islands: the island's outline).
+    pub terminal_rule: Option<Rgba>,
     pub status_bar: StatusBar,
     pub toolbar: Toolbar,
     pub tab: TabSeam,
@@ -420,6 +461,8 @@ pub struct LayoutTokens {
     pub preview_rule: Option<Rgba>,
     /// Panel resize handles (`[data-region="resize-handle"]`).
     pub resize: ResizeHandle,
+    /// The divider between split panes (`[data-region="split-divider"]`).
+    pub split_divider: SplitDivider,
     /// `--layout-row-height` (Details rows), clamped to 20–64.
     pub row_height: f32,
 }
@@ -457,6 +500,33 @@ pub struct Grip {
     pub drag_len: f32,
     /// The capsule's distance from the strip's outer side.
     pub at: f32,
+}
+
+/// The divider between split panes (`PaneLayoutView.svelte`'s
+/// `.pane-divider`): a line centred in the gutter, `rest_width` at rest and
+/// `active_width` in `hot` while hovered or dragged (`None`: the layout
+/// hides it, `::before { display: none }`), and the grip a layout may show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitDivider {
+    pub line: Option<Rgba>,
+    pub hot: Rgba,
+    pub rest_width: f32,
+    pub active_width: f32,
+    pub grip: Option<SplitGrip>,
+}
+
+/// The split divider's grip (`[data-region="split-grip"]`), a capsule
+/// centred on the divider, `girth` across and `len` (`drag_len` while
+/// dragging) along it. Each colour carries the grip's opacity in that
+/// state (Floating Islands: invisible at rest).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitGrip {
+    pub rest: Rgba,
+    pub hot: Rgba,
+    pub dragging: Rgba,
+    pub girth: f32,
+    pub len: f32,
+    pub drag_len: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -608,11 +678,33 @@ const COMPONENT: &[Component] = &[
         "transparent",
     ),
     c("[data-region=\"miller-island\"]", "box-shadow", "none"),
-    // TerminalPanel.svelte
+    // TerminalPanel.svelte (`.terminal-panel`)
     c("[data-region=\"terminal\"]", "margin", "0"),
-    c("[data-region=\"terminal\"]", "border", "none"),
+    c(
+        "[data-region=\"terminal\"]",
+        "background",
+        "var(--background-solid)",
+    ),
+    c(
+        "[data-region=\"terminal\"]",
+        "border-top",
+        "1px solid var(--divider)",
+    ),
     c("[data-region=\"terminal\"]", "border-radius", "0"),
     c("[data-region=\"terminal\"]", "box-shadow", "none"),
+    // PaneLayoutView.svelte: the split divider's line (`::before`) and grip
+    c(
+        SPLIT_LINE,
+        "background",
+        "var(--resize-line, var(--layout-hairline, var(--divider)))",
+    ),
+    c(
+        SPLIT_LINE_HOT,
+        "background",
+        "var(--resize-active, var(--accent))",
+    ),
+    c(SPLIT_GRIP, "display", "none"),
+    c(SPLIT_GRIP, "background", "var(--text-tertiary)"),
     // StatusBar.svelte
     c("[data-region=\"status-bar\"]", "height", "28px"),
     c(
@@ -646,6 +738,16 @@ const COMPONENT: &[Component] = &[
 ];
 
 const RESIZE: &str = "[data-region=\"resize-handle\"]";
+const SPLIT_LINE: &str = "[data-region=\"split-divider\"]::before";
+const SPLIT_LINE_HOT: &str = "[data-region=\"split-divider\"]:is(:hover, :focus-visible)::before";
+const SPLIT_GRIP: &str = "[data-region=\"split-grip\"]";
+const SPLIT_GRIP_HOT: &str =
+    "[data-region=\"split-divider\"]:is(:hover, :focus-visible) [data-region=\"split-grip\"]";
+const SPLIT_GRIP_DRAG: &str =
+    "[data-region=\"split-divider\"][data-dragging] [data-region=\"split-grip\"]";
+/// `.divider-handle` in a row split (`PaneLayoutView.svelte`): 3 × 24px,
+/// 48px long while resizing. No layout restyles its size.
+const SPLIT_GRIP_SIZE: (f32, f32, f32) = (3.0, 24.0, 48.0);
 const RESIZE_SIDE: &str =
     "[data-region=\"resize-handle\"]:is([data-edge=\"left\"], [data-edge=\"right\"])";
 const RESIZE_LINE: &str = "[data-region=\"resize-handle\"]::before";
@@ -1143,6 +1245,16 @@ impl LayoutTokens {
             .value(&["[data-region=\"terminal\"]"], "margin")
             .and_then(|v| edges(&v))
             .unwrap_or([0.0; 4]);
+        // The component's `border-top`, unless a layout's `border`
+        // shorthand wins it.
+        let terminal_rule =
+            match r.winner(&["[data-region=\"terminal\"]"], &["border-top", "border"]) {
+                Some((p, v)) if p == "border-top" => r
+                    .expand(&["[data-region=\"terminal\"]"], &v)
+                    .and_then(|v| border(&v, r.theme.dark))
+                    .map(|b| b.color),
+                _ => None,
+            };
         let status_bar = {
             let t = &["[data-region=\"status-bar\"]"][..];
             let rule = r
@@ -1266,6 +1378,40 @@ impl LayoutTokens {
                 grip,
             }
         };
+        let split_divider = {
+            let colour = |chain: &[&str]| {
+                r.value(chain, "background")
+                    .and_then(|v| r.color_of(&v))
+                    .unwrap_or(Rgba(0, 0, 0, 0))
+            };
+            let shown = |chain: &[&str]| r.value(chain, "display").as_deref() != Some("none");
+            // A state's colour at that state's opacity.
+            let grip_in = |chain: &[&str]| {
+                let Rgba(red, g, b, a) = colour(chain);
+                let opacity = r
+                    .value(chain, "opacity")
+                    .and_then(|v| layout_css::number(&v))
+                    .map(|n| n.value())
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0);
+                Rgba(red, g, b, (f32::from(a) * opacity).round() as u8)
+            };
+            let (girth, len, drag_len) = SPLIT_GRIP_SIZE;
+            SplitDivider {
+                line: shown(&[SPLIT_LINE]).then(|| colour(&[SPLIT_LINE])),
+                hot: colour(&[SPLIT_LINE, SPLIT_LINE_HOT]),
+                rest_width: r.var_px("resize-line-width").unwrap_or(1.0),
+                active_width: r.var_px("resize-active-width").unwrap_or(3.0),
+                grip: shown(&[SPLIT_GRIP]).then(|| SplitGrip {
+                    rest: grip_in(&[SPLIT_GRIP]),
+                    hot: grip_in(&[SPLIT_GRIP, SPLIT_GRIP_HOT]),
+                    dragging: grip_in(&[SPLIT_GRIP, SPLIT_GRIP_HOT, SPLIT_GRIP_DRAG]),
+                    girth,
+                    len,
+                    drag_len,
+                }),
+            }
+        };
         let row_height = if ctx.compact {
             r.var_px("layout-compact-row-height")
                 .or_else(|| r.var_px("layout-row-height"))
@@ -1290,11 +1436,13 @@ impl LayoutTokens {
             miller,
             terminal,
             terminal_margin,
+            terminal_rule,
             status_bar,
             toolbar,
             tab,
             preview_rule,
             resize,
+            split_divider,
             row_height,
         }
     }
@@ -1422,6 +1570,35 @@ mod tests {
                 at: 2.5,
             })
         );
+        // The island's outline replaces the terminal's own top rule
+        // (`border` wins `border-top`), and the split divider draws no line,
+        // only a grip, invisible at rest.
+        assert_eq!(t.terminal_rule, None);
+        assert_eq!(t.terminal.fill.3, 255, "the panel's opaque fill");
+        let d = &t.split_divider;
+        assert_eq!(d.line, None);
+        assert_eq!(
+            d.grip,
+            Some(SplitGrip {
+                rest: Rgba(
+                    theme.text_tertiary.0,
+                    theme.text_tertiary.1,
+                    theme.text_tertiary.2,
+                    0
+                ),
+                hot: theme.text_tertiary,
+                dragging: theme.accent,
+                girth: 3.0,
+                len: 24.0,
+                drag_len: 48.0,
+            })
+        );
+        // The terminal counter-zooms (#419): its outline and shadows stay
+        // their CSS size, its radius keeps the zoom.
+        let z = t.terminal.counter_zoomed(1.4);
+        assert!((z.border.unwrap().width * 1.4 - 1.0).abs() < 1e-5);
+        assert!((z.shadows[1].blur * 1.4 - t.terminal.shadows[1].blur).abs() < 1e-5);
+        assert_eq!(z.radius, 14.0);
     }
 
     #[test]
@@ -1450,6 +1627,17 @@ mod tests {
         assert_eq!((r.rest, r.hot), (theme.divider, theme.accent));
         assert_eq!((r.rest_width, r.active_width), (1.0, 3.0));
         assert_eq!(r.grip, None);
+        // The terminal's own top rule, and the split divider's line.
+        assert_eq!(t.terminal_rule, Some(theme.divider));
+        assert!(!t.terminal.is_island());
+        let d = &t.split_divider;
+        assert_eq!((d.line, d.hot), (Some(theme.divider), theme.accent));
+        assert_eq!((d.rest_width, d.active_width), (1.0, 3.0));
+        assert_eq!(d.grip, None);
+        // Hairline Ledger keeps the terminal's top rule, in its hairline.
+        let ledger = tokens("hairline-ledger", "light", CTX);
+        assert!(ledger.terminal_rule.is_some());
+        assert_eq!(ledger.terminal.border, None);
     }
 
     #[test]
@@ -1461,11 +1649,13 @@ mod tests {
         let css = "/*\n * @name Wide Gaps\n * @extends floating-islands\n */\n\
                    :root { --layout-radius: 30px; }\n\
                    :root[data-layout=\"wide-gaps\"] { --layout-gap: 20px; }\n";
-        let catalog = LayoutCatalog::new(&[("wide-gaps.css".into(), css.into())]);
-        let def = catalog.resolve("wide-gaps");
+        let css = css.replace("\"wide-gaps\"", "\"wide-gaps.css\"");
+        let catalog = LayoutCatalog::new(&[("wide-gaps.css".into(), css)]);
+        // The id is the file name, as the WebView's (`data-layout` too).
+        let def = catalog.resolve("wide-gaps.css");
         assert_eq!(
             (def.id.as_str(), def.name.as_str()),
-            ("wide-gaps", "Wide Gaps")
+            ("wide-gaps.css", "Wide Gaps")
         );
         assert_eq!(def.base, Base::FloatingIslands);
         let themes = ThemeCatalog::default();
@@ -1477,10 +1667,26 @@ mod tests {
             premium: false,
             lookup: &lookup,
         };
-        let t = LayoutTokens::resolve(&catalog, "wide-gaps", &vars, CTX);
+        let t = LayoutTokens::resolve(&catalog, "wide-gaps.css", &vars, CTX);
         assert_eq!(t.gap, 20.0, "the user's gap");
         assert_eq!(t.inset, [20.0, 6.0, 4.0, 6.0], "its base's insets use it");
         assert_eq!(t.radius, 14.0, "a plain :root rule loses to the base's");
+    }
+
+    #[test]
+    fn user_layout_ids_are_the_webviews_file_names() {
+        assert_eq!(user_layout_id("dense-grid.css"), Some("dense-grid.css"));
+        // A file named like a built-in is its own layout, not the built-in.
+        assert_eq!(user_layout_id("default.css"), Some("default.css"));
+        for bad in [".hidden.css", "a/b.css", ".css", "notes.txt", "x.CSS"] {
+            assert_eq!(user_layout_id(bad), None, "{bad}");
+        }
+        assert_eq!(user_layout_id(&format!("{}.css", "a".repeat(252))), None);
+        assert_eq!(title_case("dense_grid.v2.css"), "Dense Grid V2");
+        let catalog =
+            LayoutCatalog::new(&[("default.css".into(), ":root { --layout-gap: 3px; }".into())]);
+        assert_eq!(catalog.resolve("default.css").id, "default.css");
+        assert_eq!(catalog.resolve(DEFAULT_ID).user, None, "the built-in stays");
     }
 
     #[test]

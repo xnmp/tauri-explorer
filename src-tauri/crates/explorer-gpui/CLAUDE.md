@@ -69,10 +69,13 @@ declaration that a Svelte component makes and a layout overrides goes in
 `COMPONENT` with its source file; nothing else is native. Island panels go
 through `ui::layout::panel` (GPUI paints inset shadows from the border box
 and cannot clip children to rounded corners, so children must not paint
-opaque fills into an island's corners). To add a layout: its stylesheet in
-`src/lib/layouts/`, a `Base` variant, a golden test in `domain::layout`, a
-geometry scene in `scripts/parity/scenes.py`, and a `compare.py
---geometry` run. Lesson: `docs/lessons/2022-gpui-layout-tokens.md`.
+opaque fills into an island's corners: take the fill from the island or
+round to its inner radius, and draw resize handles with
+`ui::layout::edge_handle`/`split_handle`, never the kit's hairline;
+`tests/ui_layouts.rs` checks all four corners of every island). To add
+a layout: its stylesheet in `src/lib/layouts/`, a `Base` variant, a golden
+test in `domain::layout`, a geometry scene in `scripts/parity/scenes.py`,
+and a `compare.py --geometry` run. Lesson: `docs/lessons/2022-gpui-layout-tokens.md`.
 
 ## Layout invariants
 

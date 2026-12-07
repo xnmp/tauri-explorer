@@ -272,6 +272,106 @@ fn islands_keep_their_corners_and_gutters_clear(cx: &mut TestAppContext) {
     );
 }
 
+/// Every island's four corners show what lies outside it (the window body),
+/// not a child's square fill (GPUI cannot clip children to rounded
+/// corners): the sidebar, split panes, the preview and the terminal, at
+/// 100% and 140%. Its terminal is sized as CSS `border-box` (its outline
+/// counts in its height), and the split gutter draws no divider line.
+#[gpui_kit::test]
+fn every_island_keeps_its_four_corners_clear(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    for zoom in [100, 140] {
+        for scenario in ["split and terminal", "preview"] {
+            let fx = fixture(cx, 1200., FLOATING_ISLANDS_ID);
+            set_zoom(cx, &fx, zoom);
+            let mut islands = vec![("sidebar", get(cx, &fx, "sidebar-container"))];
+            if scenario == "preview" {
+                run(cx, &fx, CommandId::TogglePreviewPane);
+                islands.push(("pane", get(cx, &fx, "pane-column")));
+                islands.push(("preview", get(cx, &fx, "preview-dock")));
+            } else {
+                run(cx, &fx, CommandId::SplitRight);
+                run(cx, &fx, CommandId::ToggleTerminal);
+                islands.push(("first pane", get(cx, &fx, "pane-frame-1")));
+                let second = find(cx, &fx, "pane-frame-2").expect("the second pane");
+                islands.push(("second pane", second));
+                let terminal = get(cx, &fx, "terminal-island");
+                islands.push(("terminal", terminal));
+                let height = cx.read(|cx| AppState::get(cx).settings.terminal_panel_height);
+                assert!(
+                    near(terminal.size.height, height * zoom as f32 / 100.0),
+                    "{zoom}%: the terminal island is {height}px tall, outline included: {terminal:?}"
+                );
+            }
+            let (painted, scale) = quads(cx, &fx);
+            let at =
+                |x: Pixels, y: Pixels| seen_at(&painted, scale, point(f32::from(x), f32::from(y)));
+            let d = px(1.5);
+            for (name, b) in &islands {
+                for (corner, inside, outside) in [
+                    (
+                        "top-left",
+                        (b.left() + d, b.top() + d),
+                        (b.left() - d, b.top() + d),
+                    ),
+                    (
+                        "top-right",
+                        (b.right() - d, b.top() + d),
+                        (b.right() + d, b.top() + d),
+                    ),
+                    (
+                        "bottom-left",
+                        (b.left() + d, b.bottom() - d),
+                        (b.left() - d, b.bottom() - d),
+                    ),
+                    (
+                        "bottom-right",
+                        (b.right() - d, b.bottom() - d),
+                        (b.right() + d, b.bottom() - d),
+                    ),
+                ] {
+                    let (a, b) = (at(inside.0, inside.1), at(outside.0, outside.1));
+                    assert!(
+                        a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 0.01),
+                        "{zoom}%, {scenario}: the {name} island's {corner} corner is clear: {a:?} vs {b:?}"
+                    );
+                }
+            }
+            if scenario != "preview" {
+                // The gutter between the split panes is the window body, as
+                // the gap beside the sidebar is: no divider line.
+                let (a, b) = (islands[1].1, islands[2].1);
+                let y = a.center().y;
+                let side = islands[0].1;
+                let (g, s) = (
+                    at(a.right() + (b.left() - a.right()) / 2.0, y),
+                    at(side.right() + (a.left() - side.right()) / 2.0, y),
+                );
+                assert!(
+                    g.iter().zip(&s).all(|(x, y)| (x - y).abs() < 0.01),
+                    "{zoom}%: no line in the split gutter: {g:?} vs {s:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The colour the quads composite to at `p` (RGB, 0-1), solid fills only,
+/// painted in order over black: what the eye sees where a child paints a
+/// translucent or faded fill (an inactive split pane fades to 70%).
+fn seen_at(quads: &[Quad], scale: f32, p: Point<f32>) -> [f32; 3] {
+    let mut out = [0.0f32; 3];
+    for q in quads {
+        if let Some(common::paint::Paint::Solid(c)) = common::paint::paint_at(q, scale, p) {
+            let c = c.to_rgb();
+            for (o, v) in out.iter_mut().zip([c.r, c.g, c.b]) {
+                *o = *o * (1.0 - c.a) + v * c.a;
+            }
+        }
+    }
+    out
+}
+
 /// The island seam cuts the selected tab's hole where the tab is: the
 /// bounds it records span the tab, not its content box (an unpinned
 /// absolute child sits after the tab's 12px padding, which drew the hole
@@ -335,6 +435,23 @@ fn the_terminal_is_an_island_in_floating_islands(cx: &mut TestAppContext) {
     assert!(
         (r - 14.0).abs() < 0.01 && (bw - 1.0).abs() < 0.01,
         "radius {r}, border {bw}"
+    );
+    // `.main-content` stacks above the terminal (`z-index: 1`), so the
+    // islands above it cast their shadows over it: the pane island paints
+    // after the terminal island.
+    let index = |b: Bounds<Pixels>| {
+        let device = |v: Pixels| (f32::from(v) * scale).round();
+        painted.iter().position(|q| {
+            q.bounds.origin.x.0.round() == device(b.origin.x)
+                && q.bounds.origin.y.0.round() == device(b.origin.y)
+                && q.bounds.size.width.0.round() == device(b.size.width)
+                && q.bounds.size.height.0.round() == device(b.size.height)
+        })
+    };
+    let (t, p) = (index(island), index(panes));
+    assert!(
+        t.zip(p).is_some_and(|(t, p)| t < p),
+        "the pane paints over the terminal: {t:?} < {p:?}"
     );
 }
 
@@ -426,7 +543,8 @@ fn switch_layout_previews_reverts_and_commits(cx: &mut TestAppContext) {
 /// config watcher triggers, and its own tokens draw: here a wider gap.
 #[gpui_kit::test]
 fn a_user_layout_applies_its_own_tokens(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200., "wide-gaps");
+    // A user layout's id is its file name, as the WebView's.
+    let fx = fixture(cx, 1200., "wide-gaps.css");
     set_zoom(cx, &fx, 100);
     let flush = get(cx, &fx, "sidebar-container");
     assert!(
@@ -437,7 +555,7 @@ fn a_user_layout_applies_its_own_tokens(cx: &mut TestAppContext) {
     fs::write(
         dir.path().join("wide-gaps.css"),
         "/*\n * @name Wide Gaps\n * @extends floating-islands\n */\n\
-         :root[data-layout=\"wide-gaps\"] { --layout-gap: 20px; }\n",
+         :root[data-layout=\"wide-gaps.css\"] { --layout-gap: 20px; }\n",
     )
     .unwrap();
     let path = dir.path().to_path_buf();

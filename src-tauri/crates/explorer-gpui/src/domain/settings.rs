@@ -81,7 +81,8 @@ pub struct Settings {
     pub theme: String,
     /// The layout theme (#1306, `domain::layout`): a built-in id
     /// (`default`, `floating-islands`, `hairline-ledger`, `soft-cards`) or a
-    /// `<config>/layouts/*.css` file's stem. A file written before layout
+    /// `<config>/layouts/*.css` file's name, `.css` included, as the
+    /// WebView's (`domain::layout::user_layout_id`). A file written before layout
     /// themes has none: the field then reads empty (the field-level
     /// default, not [`Settings::default`]'s), so [`Settings::sanitize`]
     /// can migrate it from `floatingIslands`.
@@ -296,6 +297,15 @@ impl Settings {
         if self.layout_theme == "compact" {
             self.layout_theme = crate::domain::layout::DEFAULT_ID.into();
             self.compact = true;
+        }
+        // `withLegacyLayoutMirror`: a built-in choice is mirrored into the
+        // retired toggle, so a WebView from before layout themes reading
+        // the shared file shows the same layout. A user layout leaves it.
+        if crate::domain::layout::Base::ALL
+            .iter()
+            .any(|b| b.id() == self.layout_theme)
+        {
+            self.floating_islands = self.layout_theme == crate::domain::layout::FLOATING_ISLANDS_ID;
         }
     }
 
@@ -895,6 +905,11 @@ mod tests {
             (compact.layout_theme.as_str(), compact.compact),
             ("default", true)
         );
+        // A built-in choice is mirrored into the retired toggle; a user
+        // layout leaves it as it was.
+        assert!(!load(r#"{"layoutTheme":"default","floatingIslands":true}"#).floating_islands);
+        assert!(load(r#"{"layoutTheme":"floating-islands"}"#).floating_islands);
+        assert!(load(r#"{"layoutTheme":"mine.css","floatingIslands":true}"#).floating_islands);
     }
 
     #[test]

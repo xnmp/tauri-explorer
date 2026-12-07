@@ -44,7 +44,7 @@ used to shrink the report images when present. Linux only.
 | `scenes.py` | the compared surfaces and the input that reaches each one |
 | `fixtures.py` | the deterministic fixture tree (images, Markdown, code, CSV, PDF, long names, a git repo with staged, modified and untracked files) |
 | `compare.py` | SSIM, delta heatmaps, changed regions, the HTML report, `--compare-to` deltas |
-| `geometry.py` | layout geometry (`compare.py --geometry`, #2022): for scenes whose `geometry` key names a layout, each island's bounds, gaps, corner patch, fill, stroke and shadow in both captures, failing a region beyond ±1 device pixel or ±3 levels; writes `geometry.json`. `--zoom` gives the scenes' default zoom for runs recorded without one |
+| `geometry.py` | layout geometry (`compare.py --geometry`, #2022): finds each island by its outline (not its fill) and checks it against the scene's declared `expect` (`scenes.py`: `regions`, `stacks`, `rules`) in both captures: sub-pixel bounds and gaps within ±1 device pixel, all four corners (outside block ±3 levels, radius within ±1 device pixel, unmeasurable fails), fill, stroke and shadow ±3 levels; a missing, extra or miscounted island, or a run with no checks, fails; writes `geometry.json`. `--zoom` gives the scenes' default zoom for runs recorded without one |
 | `locate.py` | reads captures: click targets (the selected row's bar, the preview image), the theme check; `python3 locate.py` runs its self-test |
 | `parityctl.c` + `protocols/` | tiny Wayland client built at run time: sets the headless output's size (`zwlr_output_manager_v1`) and drives a virtual pointer (`zwlr_virtual_pointer_v1`) |
 

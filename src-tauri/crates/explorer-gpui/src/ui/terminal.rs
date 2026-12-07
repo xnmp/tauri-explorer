@@ -15,6 +15,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
 use gpui_kit::component::resize_handle;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
@@ -661,6 +662,16 @@ impl Render for TerminalPanel {
             .draft
             .unwrap_or(AppState::get(cx).settings.terminal_panel_height);
         let scale = tk.scale;
+        // The layout's terminal box (`ui::layout`): the island's outline
+        // is drawn round this panel and counts in its height (CSS
+        // `border-box`); its fill rounds to the island's inner corners
+        // (GPUI cannot clip it to them); its own top rule, unless the
+        // layout's outline replaces it.
+        let lt = crate::ui::layout::tokens(window, cx);
+        let island = lt.terminal.counter_zoomed(scale);
+        let outline = crate::ui::layout::len(&tk, island.border.map_or(0.0, |b| b.width));
+        let inner = (crate::ui::layout::len(&tk, island.radius) - outline).max(px(0.0));
+        let rule = lt.terminal_rule;
         let lines = self.session.lines();
         let measured = self.measured.clone();
         let grid = div()
@@ -801,16 +812,17 @@ impl Render for TerminalPanel {
             .flex_col()
             .flex_none()
             .w_full()
-            .h(tk.px(height))
+            .h((tk.px(height) - outline * 2.0).max(px(0.0)))
             .bg(hsla(palette.background))
-            .border_t_1()
-            .border_color(tk.c(|t| t.divider))
+            .rounded(inner)
+            .when_some(rule, |d, rule| d.border_t_1().border_color(hsla(rule)))
             .child(header)
             .child(grid)
             .children(exited)
             .child(
                 resize_handle::<TerminalResize, ResizeGhost>("terminal-resize", Axis::Vertical)
                     .inside(HandleEdge::Leading)
+                    .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
                     .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| ResizeGhost)),
             )
             .on_drag_move::<TerminalResize>(cx.listener(

@@ -64,6 +64,35 @@ Rules worth keeping:
   and list; the shell drew it round the list only, so the bar sat 1px high
   and wide in every layout. `.preview-island` is its dock's size plus the
   island border. Measure the WebView's boxes, not just the layout's.
+- **Every island, every corner.** An independent review found the preview
+  and terminal islands with all four corners filled square: the preview
+  painted its own card fill and the terminal its palette fill, both
+  unrounded, and the kit's resize handles drew a hairline across the
+  terminal's and preview's top corners. A corner test that probed only the
+  pane's top-left missed all of it. The preview body now leaves its fill to
+  the island (`[data-region="preview-body"]` is transparent in islands),
+  the terminal rounds to the island's inner radius, edge handles draw the
+  layout's line or grip (`ui::layout::edge_handle`, nothing at rest in
+  islands) and split dividers the layout's (`split_handle`; Floating
+  Islands hides the line). Compare the colour the eye sees (quads
+  composited in order), not the topmost quad: an inactive split pane fades
+  to 70%, so the same colour arrives with another alpha
+  (`tests/ui_layouts.rs::every_island_keeps_its_four_corners_clear`).
+- **Counter-zoomed components keep their CSS size.** The WebView's
+  terminal panel counter-zooms itself (#419): its outline and shadows
+  render at net zoom 1, while the layout re-applies `--app-zoom` to its
+  margins and radius. `Panel::counter_zoomed` scales the island's border
+  and shadows back. Its height is CSS `border-box`, so the outline counts
+  in the saved height.
+- **Shorthands override longhands.** The terminal's own `border-top`
+  (`TerminalPanel.svelte`) is replaced by Floating Islands' `border`
+  shorthand; the resolver asks which of the two wins (`terminal_rule`),
+  instead of drawing both.
+- **User layout ids are file names.** The WebView keys a user layout by
+  its file name, `.css` included, and sets `data-layout` to it; the shell
+  used the stem, so a layout chosen in one app fell back to Default in the
+  other (they share `settings.json`) and `:root[data-layout="x.css"]`
+  rules did not apply.
 - **Views re-render on layout data.** A preview or a reloaded user layout
   changes no setting, so the workspace observes `ActiveLayout` and the
   layouts revision; otherwise the window keeps drawing the old layout.

@@ -284,7 +284,10 @@ def run_geometry(run: Path, meta: dict, img: Path, zoom: float | None) -> None:
     """geometry.py's checks for every scene naming a layout, into
     `<run>/geometry.json`, with a table on stdout."""
     import geometry
+    import scenes
 
+    # Runs recorded before a scene declared its expectation take the current one.
+    declared = {d["name"]: d.get("expect") for d in scenes.describe()}
     default_zoom = zoom if zoom is not None else float(meta.get("zoom") or 100)
     out = {}
     for s in meta["scenes"]:
@@ -297,7 +300,7 @@ def run_geometry(run: Path, meta: dict, img: Path, zoom: float | None) -> None:
         a, b = load(pa), load(pb)
         h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
         scale = float(s.get("zoom") or default_zoom) / 100.0
-        g = geometry.diff(a[:h, :w], b[:h, :w], scale)
+        g = geometry.diff(a[:h, :w], b[:h, :w], scale, s.get("expect") or declared.get(name))
         g["layout"] = s["geometry"]
         out[name] = g
         print(geometry.table(name, g))

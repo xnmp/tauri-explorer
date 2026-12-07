@@ -1242,7 +1242,11 @@ impl PreviewView {
                         crate::domain::theme::Rgba(r, g, b, 255)
                     }))
                 } else {
-                    d.bg(tk.c(|t| t.card.over(t.background)))
+                    // Docked, the layout's preview island paints the body's
+                    // fill (`.preview-island`, `[data-region="preview-body"]`
+                    // in `ui::workspace`), rounded: a fill here would square
+                    // off the island's corners (GPUI cannot clip it).
+                    d
                 }
             })
             .on_key_down(cx.listener(Self::key_down));
@@ -1305,7 +1309,8 @@ impl PreviewView {
         let scale = tk.scale;
         // The body's divider on its docked edge; a layout may drop it
         // (Floating Islands: the island's own border bounds it).
-        let rule = crate::ui::layout::tokens(window, cx).preview_rule;
+        let lt = crate::ui::layout::tokens(window, cx);
+        let rule = lt.preview_rule;
         root.when_some(rule, |d, rule| {
             d.border_color(crate::ui::theme::hsla(rule))
                 .map(|d| match position {
@@ -1317,6 +1322,7 @@ impl PreviewView {
         .child(
             resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
                 .inside(edge)
+                .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
                 .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
         )
         .on_drag_move::<PreviewResize>(cx.listener(

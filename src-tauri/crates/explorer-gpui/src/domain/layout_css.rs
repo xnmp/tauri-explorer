@@ -13,11 +13,12 @@
 //! would: matching rules ordered by specificity, then source order.
 //!
 //! What is deliberately not modelled (each documented where it matters):
-//! - `@supports` blocks never match: they test CSS relative colour, which
-//!   only the native-material rules use, and this shell has no material.
+//! - `@supports` blocks match only when they test CSS relative colour
+//!   (`rgb(from …)`), which the WebView's engines support and only the
+//!   native-material rules use; every other `@supports` is false.
 //! - `@media` matches `max-resolution`/`min-resolution` against the
-//!   window's device pixel ratio; every other query (reduced
-//!   transparency, …) is false.
+//!   window's device pixel ratio and `prefers-reduced-transparency: reduce`
+//!   against the OS preference; every other query is false.
 //! - Selectors are matched by their exact normalised text, not by a DOM:
 //!   the shell asks for the targets it draws (`domain::layout`).
 
@@ -736,8 +737,11 @@ mod tests {
         @media (prefers-reduced-transparency: reduce) {
           :root[data-layout-base="islands"] { --gap: 0px; }
         }
-        @supports (color: rgb(from red r g b)) {
+        @supports (display: grid-lanes) {
           :root[data-layout-base="islands"] { --gap: 1px; }
+        }
+        @supports (color: rgb(from red r g b)) {
+          :root[data-layout-base="islands"] { --relative: yes; }
         }
         :root[data-layout-base="islands"] [data-region="sidebar"],
         :root[data-layout-base="islands"]   [data-region="panes"]  [data-region="pane"] { border-radius: var(--r); }
@@ -768,6 +772,16 @@ mod tests {
             c.get(&env, "", "--gap"),
             Some("8px"),
             "media and supports blocks that do not match are skipped"
+        );
+        assert_eq!(
+            c.get(&env, "", "--relative"),
+            Some("yes"),
+            "a relative-colour @supports block matches"
+        );
+        assert_eq!(
+            c.get(&islands().with_reduced_transparency(true), "", "--gap"),
+            Some("0px"),
+            "prefers-reduced-transparency matches the OS preference"
         );
         assert_eq!(
             c.get(&env, "", "--fill"),

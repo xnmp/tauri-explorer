@@ -96,6 +96,9 @@ impl Inline {
                 },
             ),
             mdast::Node::Break(_) => text(" ", marks),
+            // Markdown never draws images (`domain/markdown.ts`): the alt
+            // text stands in.
+            mdast::Node::Image(i) => text(&i.alt, marks),
             mdast::Node::Strong(n) => self.children(
                 &n.children,
                 InlineMarks {
@@ -166,18 +169,9 @@ impl Inline {
     }
 }
 
-/// A column's `:--` / `:-:` / `--:` alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CellAlign {
-    Left,
-    Center,
-    Right,
-}
-
 /// A GFM table, header row first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableBlock {
-    pub align: Vec<CellAlign>,
     pub rows: Vec<Vec<Inline>>,
     pub offset: usize,
 }
@@ -298,15 +292,6 @@ fn parse_block(node: &mdast::Node, source: &str) -> Option<MarkdownNode> {
             )
         }
         mdast::Node::Table(table) => {
-            let align = table
-                .align
-                .iter()
-                .map(|a| match a {
-                    mdast::AlignKind::Center => CellAlign::Center,
-                    mdast::AlignKind::Right => CellAlign::Right,
-                    _ => CellAlign::Left,
-                })
-                .collect();
             let rows = table
                 .children
                 .iter()
@@ -321,17 +306,7 @@ fn parse_block(node: &mdast::Node, source: &str) -> Option<MarkdownNode> {
                         .unwrap_or_default()
                 })
                 .collect();
-            Some(
-                MarkdownNode::new(
-                    TABLE,
-                    TableBlock {
-                        align,
-                        rows,
-                        offset,
-                    },
-                )
-                .text(node.to_string()),
-            )
+            Some(MarkdownNode::new(TABLE, TableBlock { rows, offset }).text(node.to_string()))
         }
         mdast::Node::List(list) => {
             let tasks = list
@@ -385,8 +360,15 @@ fn task_item(item: &mdast::ListItem, source: &str) -> TaskItem {
             Some(
                 text.lines()
                     .map(|l| {
-                        let pad = l.len() - l.trim_start_matches(' ').len();
-                        &l[pad.min(indent)..]
+                        // The item's indent, and a container's `>` markers
+                        // when the list sits in a blockquote.
+                        let cut = l
+                            .char_indices()
+                            .take(indent)
+                            .take_while(|(_, c)| matches!(c, ' ' | '>' | '\t'))
+                            .last()
+                            .map_or(0, |(i, c)| i + c.len_utf8());
+                        &l[cut..]
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
@@ -472,7 +454,9 @@ fn render_code(block: &CodeBlock, font: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// `table` / `th` / `td` (`display: block; border-collapse: collapse`):
+/// `table` / `th` / `td` (`display: block; border-collapse: collapse`;
+/// `text-align: left` overrides a column's `:-:` / `--:`, so every cell
+/// is left-aligned):
 /// each column as wide as its widest cell, the table as wide as its
 /// columns (scrolling sideways when wider than the pane), 1px divider
 /// borders, `4px 8px` padding, and a header row on the subtle fill in
@@ -485,7 +469,6 @@ fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
     let cell_h = tk.px(line + 8.0 + 1.0);
     let columns = table.columns();
     let column = |c: usize| {
-        let align = table.align.get(c).copied().unwrap_or(CellAlign::Left);
         div()
             .id(("md-table-col", c))
             .test_support()
@@ -500,11 +483,6 @@ fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
                     .px(tk.px(8.))
                     .flex()
                     .items_center()
-                    .map(|d| match align {
-                        CellAlign::Left => d.justify_start(),
-                        CellAlign::Center => d.justify_center(),
-                        CellAlign::Right => d.justify_end(),
-                    })
                     .whitespace_nowrap()
                     .border_b_1()
                     .when(c + 1 < columns, |d| d.border_r_1())
@@ -702,8 +680,8 @@ mod tests {
     use gpui_kit::HighlightStyle;
 
     use super::{
-        heading_style, line_highlights, parse_block, CellAlign, CodeBlock, Heading, InlineMarks,
-        TableBlock, TaskList, CODE, HEADING, TABLE, TASKS,
+        heading_style, line_highlights, parse_block, CodeBlock, Heading, InlineMarks, TableBlock,
+        TaskList, CODE, HEADING, TABLE, TASKS,
     };
     use crate::domain::syntax;
     use crate::domain::theme::{Rgba, DARK, LIGHT};
@@ -746,18 +724,22 @@ mod tests {
     }
 
     #[test]
-    fn tables_keep_their_cells_marks_and_alignment() {
-        let src = "| Column | **Value** |\n| :-- | --: |\n| `a` | [b](x) |\n| c |\n";
+    fn tables_keep_their_cells_and_marks_and_images_their_alt_text() {
+        let src =
+            "| Column | **Value** |\n| :-- | --: |\n| `a` | [b](x) |\n| ![alt text](p.png) |\n";
         let nodes = parse(src);
         assert_eq!(nodes[0].name(), TABLE);
         let t = nodes[0].data::<TableBlock>().unwrap();
-        assert_eq!(t.align, [CellAlign::Left, CellAlign::Right]);
         let texts: Vec<Vec<&str>> = t
             .rows
             .iter()
             .map(|r| r.iter().map(|c| c.text.as_str()).collect())
             .collect();
-        assert_eq!(texts, [vec!["Column", "Value"], vec!["a", "b"], vec!["c"]]);
+        assert_eq!(
+            texts,
+            [vec!["Column", "Value"], vec!["a", "b"], vec!["alt text"]],
+            "an image stands as its alt text"
+        );
         assert_eq!(t.columns(), 2, "a short row still has two columns");
         let bold = InlineMarks {
             bold: true,
@@ -785,6 +767,21 @@ mod tests {
             Some("more text\n\n- nested"),
             "later blocks keep their Markdown, out-dented"
         );
+    }
+
+    /// Review finding: a task list inside a blockquote kept the `>`
+    /// markers on its items' later blocks, which re-rendered as a quote.
+    #[test]
+    fn a_quoted_task_items_later_blocks_lose_the_quote_markers() {
+        let src = "> - [ ] first\n>\n>   more text\n";
+        let ast = mdast_of(src);
+        let mut out = Vec::new();
+        collect(&ast, src, &mut out);
+        let list = out
+            .iter()
+            .find_map(|n| n.data::<TaskList>())
+            .expect("the quoted task list");
+        assert_eq!(list.items[0].rest.as_deref(), Some("more text"));
     }
 
     #[test]

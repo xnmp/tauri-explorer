@@ -119,6 +119,9 @@ pub struct ThemeTokens {
     /// themes set it to their accent; a theme that leaves it unset gets
     /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
     pub git_badge: Rgba,
+    /// `--system-*-text` and `--accent-text`: a status colour's text shade
+    /// where a theme sets one, else the status colour itself.
+    pub status_text: StatusText,
     /// `--address-bar-bg` / `-stroke` and their hover values: the address
     /// field's pill.
     pub address_bar: Rgba,
@@ -130,6 +133,17 @@ pub struct ThemeTokens {
     pub focus_stroke: Rgba,
     /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
     pub git: GitColors,
+}
+
+/// The text shades of the status colours (`var(--system-caution-text,
+/// var(--system-caution))` and friends), which the SCM panel's letters
+/// mix with the text colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusText {
+    pub critical: Rgba,
+    pub success: Rgba,
+    pub caution: Rgba,
+    pub accent: Rgba,
 }
 
 /// Tinted names and status chips (#1852). Ignored entries use
@@ -242,6 +256,12 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     caution: Rgba::hex(0x9d5d00),
     folder: Rgba::hex(0xe8a800),
     git_badge: Rgba::hex(0x0066cc),
+    status_text: StatusText {
+        critical: Rgba::hex(0xc42b1c),
+        success: Rgba::hex(0x0f7b0f),
+        caution: Rgba::hex(0x9d5d00),
+        accent: Rgba::hex(0x0066cc),
+    },
     address_bar: Rgba::with_alpha(0x000000, 0.04),
     address_bar_stroke: Rgba::with_alpha(0x000000, 0.12),
     address_bar_hover: Rgba::with_alpha(0x000000, 0.06),
@@ -282,6 +302,12 @@ pub const DARK: ThemeTokens = ThemeTokens {
     caution: Rgba::hex(0xffd43b),
     folder: Rgba::hex(0xffc83d),
     git_badge: Rgba::hex(0x4cc2f4),
+    status_text: StatusText {
+        critical: Rgba::hex(0xff6b6b),
+        success: Rgba::hex(0x69db7c),
+        caution: Rgba::hex(0xffd43b),
+        accent: Rgba::hex(0x4cc2f4),
+    },
     address_bar: Rgba::with_alpha(0xffffff, 0.12),
     address_bar_stroke: Rgba::with_alpha(0xffffff, 0.18),
     address_bar_hover: Rgba::with_alpha(0xffffff, 0.16),
@@ -432,9 +458,13 @@ impl ThemeTokens {
                 .and_then(|raw| theme_css::color(&raw, &lookup, def.dark))
                 .unwrap_or(fallback)
         };
+        let accent = c("accent", base.accent);
+        let critical = c("system-critical", base.critical);
+        let success = c("system-success", base.success);
+        let caution = c("system-caution", base.caution);
         ThemeTokens {
             dark: def.dark,
-            accent: c("accent", base.accent),
+            accent,
             accent_light: c("accent-light", base.accent_light),
             text_primary: c("text-primary", base.text_primary),
             text_secondary: c("text-secondary", base.text_secondary),
@@ -451,11 +481,17 @@ impl ThemeTokens {
             control_fill: c("control-fill", base.control_fill),
             control_fill_secondary: c("control-fill-secondary", base.control_fill_secondary),
             surface_stroke: c("surface-stroke", base.surface_stroke),
-            critical: c("system-critical", base.critical),
-            success: c("system-success", base.success),
-            caution: c("system-caution", base.caution),
+            critical,
+            success,
+            caution,
             folder: c("icon-folder", base.folder),
             git_badge: c("icon-git-badge", GIT_BADGE_FALLBACK),
+            status_text: StatusText {
+                critical: c("system-critical-text", critical),
+                success: c("system-success-text", success),
+                caution: c("system-caution-text", caution),
+                accent: c("accent-text", accent),
+            },
             address_bar: c("address-bar-bg", base.address_bar),
             address_bar_stroke: c("address-bar-stroke", base.address_bar_stroke),
             address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
@@ -623,6 +659,22 @@ mod tests {
     /// #f05033)`. The bundled themes set it (mostly to their accent); a
     /// user theme such as Everforest leaves it unset, so its repository
     /// folders are Git red, not the accent (the parity report).
+    /// `var(--system-caution-text, var(--system-caution))`: the text
+    /// shade where a theme sets it (nord, gruvbox, ...), else the colour.
+    #[test]
+    fn status_text_shades_fall_back_to_their_colours() {
+        let user = vec![(
+            "t.css".to_string(),
+            r#"[data-theme="t"] { color-scheme: dark; --theme-name: "T"; --system-caution: #aa0000; --system-success-text: #00bb00; }"#
+                .to_string(),
+        )];
+        let catalog = ThemeCatalog::new(&user);
+        let t = catalog.tokens("t", false);
+        assert_eq!(t.status_text.caution, Rgba::hex(0xaa0000));
+        assert_eq!(t.status_text.success, Rgba::hex(0x00bb00));
+        assert_eq!(t.status_text.accent, t.accent);
+    }
+
     #[test]
     fn repository_folders_take_the_git_badge_or_git_red() {
         let user = vec![(

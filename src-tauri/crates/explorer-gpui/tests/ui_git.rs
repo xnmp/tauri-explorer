@@ -309,6 +309,23 @@ fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppC
         assert_eq!(chip(cx, &fx, &demo, "clean.txt"), None, "{view:?}");
         assert_eq!(chip(cx, &fx, &base, "outside.txt"), None, "{view:?}");
     }
+    // The peeked repository is watched as well as the folder, so a
+    // git-only change (staging, a commit) there refreshes the statuses.
+    assert_eq!(
+        fx.watcher.live(&demo),
+        2,
+        "the peek folder and its repository"
+    );
+    git(&demo, &["add", "new.txt"]);
+    fx.watcher.changed(&demo);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        chip(cx, &fx, &demo, "new.txt").as_deref(),
+        Some("A"),
+        "staged"
+    );
     // An edit in the repository reaches the peek once its folder rescans.
     fs::write(demo.join("clean.txt"), "c, edited\n").unwrap();
     fx.watcher.changed(&demo);
@@ -319,6 +336,7 @@ fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppC
     // Closing the peek and turning indicators off leave nothing behind.
     click(cx, &fx, format!("caret-{}", s(&demo)));
     assert_eq!(chip(cx, &fx, &demo, "tracked.txt"), None);
+    assert_eq!(fx.watcher.live(&demo), 0, "no watch outlives the peek");
 }
 
 #[gpui_kit::test]

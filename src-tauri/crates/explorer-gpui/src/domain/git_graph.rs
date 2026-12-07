@@ -723,21 +723,29 @@ impl DateStyle {
             .replace('-', "_")
             .to_ascii_lowercase();
         match tag.as_str() {
-            "" | "c" | "posix" | "en" | "en_us" | "en_ph" | "en_um" | "en_as" | "en_gu"
-            | "en_pr" | "en_vi" => DateStyle::MonthFirst,
+            "" | "c" | "posix" | "en" | "en_us" | "en_ca" | "en_ph" | "en_um" | "en_as"
+            | "en_gu" | "en_pr" | "en_vi" => DateStyle::MonthFirst,
             _ => DateStyle::DayFirst,
         }
     }
 
-    /// The process's locale (`LC_ALL`, `LC_TIME`, then `LANG`, as the
-    /// WebView's engine reads it on Linux).
+    /// The process's UI language as WebKitGTK reads it
+    /// (`g_get_language_names`: the first of `LANGUAGE`, `LC_ALL`,
+    /// `LC_MESSAGES`, `LANG`), read once. Windows and macOS read their
+    /// region from the system, which this shell does not yet: there an
+    /// unset environment gives the US order.
     pub fn from_env() -> DateStyle {
-        let pick = ["LC_ALL", "LC_TIME", "LANG"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok())
-            .find(|v| !v.is_empty())
-            .unwrap_or_default();
-        DateStyle::of_locale(&pick)
+        static STYLE: std::sync::OnceLock<DateStyle> = std::sync::OnceLock::new();
+        *STYLE.get_or_init(|| {
+            let read = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+            let pick = read("LANGUAGE")
+                .map(|v| v.split(':').next().unwrap_or("").to_string())
+                .or_else(|| read("LC_ALL"))
+                .or_else(|| read("LC_MESSAGES"))
+                .or_else(|| read("LANG"))
+                .unwrap_or_default();
+            DateStyle::of_locale(&pick)
+        })
     }
 }
 
@@ -1319,7 +1327,15 @@ mod tests {
         assert_eq!(format_graph_date(1_763_337_600, now_ms, au), "17 Nov 2025");
         assert_eq!(format_graph_date(1_757_000_000, now_ms, au), "4 Sept 2025");
         assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms, au), "5m");
-        for us in ["en_US.UTF-8", "en-US", "C", "POSIX", "C.UTF-8", ""] {
+        for us in [
+            "en_US.UTF-8",
+            "en-US",
+            "en_CA.UTF-8",
+            "C",
+            "POSIX",
+            "C.UTF-8",
+            "",
+        ] {
             assert_eq!(DateStyle::of_locale(us), DateStyle::MonthFirst, "{us:?}");
         }
         for day_first in ["en_GB.UTF-8", "de_DE.UTF-8", "fr_FR@euro", "en-AU"] {

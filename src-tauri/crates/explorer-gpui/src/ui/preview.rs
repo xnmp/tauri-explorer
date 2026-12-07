@@ -806,8 +806,11 @@ impl PreviewView {
         // `.preview-image-container`: 20px padding docked, none fullscreen.
         let fullscreen = self.fullscreen;
         let inset = if fullscreen { px(0.) } else { tk.px(20.) };
-        let scale = tk.scale;
-        // Natural size is in device-independent pixels at 100% zoom.
+        // Natural size is in device-independent pixels at 100% zoom. The
+        // fullscreen pane cancels the app zoom (`.preview-pane.fullscreen
+        // { zoom: calc(1 / var(--app-zoom)) }`), so there a picture's
+        // natural size, its pans and the checkerboard are unscaled.
+        let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
         let picture = img(wire::native(path))
             .object_fit(ObjectFit::Contain)

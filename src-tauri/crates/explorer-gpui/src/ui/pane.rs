@@ -1957,8 +1957,12 @@ impl PaneView {
         let git = if own {
             self.git_presentation(&row.name_wire(), cx)
         } else {
-            crate::domain::paths::parent(&row.path_wire())
-                .and_then(|dir| self.peek_git_presentation(&dir, &row.name_wire(), cx))
+            // The peek folder that lists the row, as the tree knows it (the
+            // key its load used): never a re-split of the row's own path,
+            // whose separator is the platform's (`\\` on Windows).
+            self.state
+                .place(pos)
+                .and_then(|place| self.peek_git_presentation(&place.parent, &row.name_wire(), cx))
         };
         let name = wire::display(&row.name_wire());
         let is_dir = row.is_dir();

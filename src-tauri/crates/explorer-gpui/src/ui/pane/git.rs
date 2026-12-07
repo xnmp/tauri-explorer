@@ -34,6 +34,9 @@ pub(super) struct PaneGit {
     cancel: Option<Arc<AtomicBool>>,
     /// The watched repository root and its watch.
     repo_watch: Option<(String, WatchGuard, Task<()>)>,
+    /// Watches on the repositories open peek folders belong to, other than
+    /// the pane's own: a stage or commit there refreshes their statuses.
+    peek_watches: std::collections::HashMap<String, (WatchGuard, Task<()>)>,
     scm: Option<(Entity<ScmPanel>, Subscription)>,
     scm_visible: bool,
     /// The commit graph shown in place of the file list.
@@ -74,6 +77,7 @@ impl PaneView {
             self.git.cancel_load();
             self.git.badges.clear();
             self.git.peek.clear();
+            self.git.peek_watches.clear();
             self.git.repo_watch = None;
             return;
         }
@@ -189,6 +193,7 @@ impl PaneView {
             };
             this.update(cx, |this, cx| {
                 if this.git.peek.apply(&owned, ticket, snapshot) {
+                    this.watch_peek_repos(cx);
                     cx.notify();
                 }
             })
@@ -197,10 +202,50 @@ impl PaneView {
         .detach();
     }
 
-    /// Forgets the statuses of peek folders that closed.
+    /// Forgets the statuses of peek folders that closed, and the watches
+    /// of repositories no open peek belongs to any more.
     pub(super) fn prune_peek_git(&mut self) {
         let state = &self.state;
         self.git.peek.retain(|dir| state.is_expanded(dir));
+        let roots = self.git.peek.roots();
+        self.git.peek_watches.retain(|root, _| roots.contains(root));
+    }
+
+    /// Keeps a watch on every repository an open peek folder belongs to
+    /// (the pane's own repository is watched already): a change there
+    /// reloads the open peek folders' statuses, debounced like the pane's.
+    fn watch_peek_repos(&mut self, cx: &mut Context<Self>) {
+        let own = self
+            .git
+            .repo_watch
+            .as_ref()
+            .map(|(root, _, _)| root.clone());
+        let roots = self.git.peek.roots();
+        self.git.peek_watches.retain(|root, _| roots.contains(root));
+        for root in roots {
+            if Some(&root) == own.as_ref() || self.git.peek_watches.contains_key(&root) {
+                continue;
+            }
+            let watcher = AppState::get(cx).watcher.clone();
+            let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+                continue;
+            };
+            let task = cx.spawn(async move |this, cx| {
+                while rx.next().await.is_some() {
+                    cx.background_executor().timer(REPO_DEBOUNCE).await;
+                    while rx.try_recv().is_ok() {}
+                    let alive = this.update(cx, |this, cx| {
+                        for dir in this.git.peek.dirs() {
+                            this.refresh_peek_git(&dir, cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            });
+            self.git.peek_watches.insert(root, (guard, task));
+        }
     }
 
     /// The Git status indicators setting changed.

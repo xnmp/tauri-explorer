@@ -346,11 +346,12 @@ pub fn scm_letter_color(
     status: GitStatusCode,
     t: &crate::domain::theme::ThemeTokens,
 ) -> crate::domain::theme::Rgba {
+    let text = &t.status_text;
     let base = match status {
-        GitStatusCode::Modified | GitStatusCode::TypeChange => t.caution,
-        GitStatusCode::Added | GitStatusCode::Untracked => t.success,
-        GitStatusCode::Deleted | GitStatusCode::Conflicted => t.critical,
-        GitStatusCode::Renamed | GitStatusCode::Copied => t.accent,
+        GitStatusCode::Modified | GitStatusCode::TypeChange => text.caution,
+        GitStatusCode::Added | GitStatusCode::Untracked => text.success,
+        GitStatusCode::Deleted | GitStatusCode::Conflicted => text.critical,
+        GitStatusCode::Renamed | GitStatusCode::Copied => text.accent,
         GitStatusCode::Ignored => return t.text_tertiary,
     };
     base.mix(t.text_primary, 75.0)
@@ -530,7 +531,14 @@ mod scm_tree_tests {
     fn status_letters_mix_the_status_colour_with_the_text() {
         let t = DARK;
         let m = scm_letter_color(GitStatusCode::Modified, &t);
-        assert_eq!(m, t.caution.mix(t.text_primary, 75.0));
+        assert_eq!(m, t.status_text.caution.mix(t.text_primary, 75.0));
+        // A theme's `--system-caution-text` wins over `--system-caution`.
+        let mut shaded = t;
+        shaded.status_text.caution = Rgba::hex(0x123456);
+        assert_eq!(
+            scm_letter_color(GitStatusCode::Modified, &shaded),
+            Rgba::hex(0x123456).mix(t.text_primary, 75.0)
+        );
         assert_eq!(
             scm_letter_color(GitStatusCode::Untracked, &t),
             scm_letter_color(GitStatusCode::Added, &t),

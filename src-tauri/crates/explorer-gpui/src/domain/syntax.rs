@@ -150,7 +150,9 @@ fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
 }
 
 /// The highlight.js language a preview highlights `name` in
-/// (`syntax-highlight.ts::hasLanguageSupport`): the text after the last
+/// (`syntax-highlight.ts::hasLanguageSupport`, with each registered
+/// language's built-in aliases and the app's `registerAliases`, the later
+/// winning: `jsx`/`tsx` are XML): the text after the last
 /// dot, lowercased, when it names a registered language or alias, so
 /// `Makefile` (no dot) is `makefile` and `notes.txt` has none.
 pub fn language_for_file(name: &str) -> Option<&'static str> {
@@ -158,27 +160,28 @@ pub fn language_for_file(name: &str) -> Option<&'static str> {
     let lang = match ext.as_str() {
         "bash" | "sh" | "zsh" | "fish" => "bash",
         "c" | "h" => "c",
-        "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => "cpp",
-        "csharp" | "cs" => "csharp",
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" | "c++" | "h++" => "cpp",
+        "csharp" | "cs" | "c#" => "csharp",
         "css" => "css",
         "diff" | "patch" => "diff",
-        "go" => "go",
-        "xml" | "htm" | "html" | "svg" | "svelte" | "vue" | "jsx" | "tsx" => "xml",
+        "go" | "golang" => "go",
+        "xml" | "htm" | "html" | "svg" | "svelte" | "vue" | "jsx" | "tsx" | "xhtml" | "rss"
+        | "atom" | "xjb" | "xsd" | "xsl" | "plist" | "wsf" => "xml",
         "ini" | "toml" | "cfg" | "conf" | "env" | "properties" => "ini",
-        "java" => "java",
+        "java" | "jsp" => "java",
         "javascript" | "js" | "mjs" | "cjs" => "javascript",
         "json" | "jsonc" | "json5" => "json",
         "kotlin" | "kt" | "kts" => "kotlin",
-        "lua" => "lua",
-        "makefile" | "mk" => "makefile",
-        "markdown" | "md" | "mdx" => "markdown",
+        "lua" | "pluto" => "lua",
+        "makefile" | "mk" | "mak" | "make" => "makefile",
+        "markdown" | "md" | "mdx" | "mkdown" | "mkd" => "markdown",
         "perl" | "pl" | "pm" => "perl",
         "php" => "php",
-        "python" | "py" | "pyw" | "pyi" => "python",
-        "ruby" | "rb" | "gemspec" | "rake" => "ruby",
+        "python" | "py" | "pyw" | "pyi" | "gyp" | "ipython" => "python",
+        "ruby" | "rb" | "gemspec" | "rake" | "podspec" | "thor" | "irb" => "ruby",
         "rust" | "rs" => "rust",
         "scss" | "sass" => "scss",
-        "shell" => "shell",
+        "shell" | "console" | "shellsession" => "shell",
         "sql" => "sql",
         "swift" => "swift",
         "typescript" | "ts" | "mts" | "cts" => "typescript",
@@ -319,6 +322,14 @@ mod tests {
             ("notes.txt", None),
             ("README", None),
             ("archive.tar.gz", None),
+            // highlight.js's own aliases (the review found these missing).
+            ("Info.plist", Some("xml")),
+            ("schema.xsd", Some("xml")),
+            ("page.jsp", Some("java")),
+            ("build.mak", Some("makefile")),
+            ("session.irb", Some("ruby")),
+            ("deps.gyp", Some("python")),
+            ("run.console", Some("shell")),
             ("", None),
         ] {
             assert_eq!(language_for_file(name), lang, "{name}");

@@ -1453,6 +1453,24 @@ fn fullscreen_chrome_ignores_the_app_zoom(cx: &mut TestAppContext) {
         (window.height - pill.bottom() - px(16.)).abs() < px(0.5),
         "{pill:?}"
     );
+    // A picture smaller than the window shows at its natural size, not
+    // the app zoom's.
+    keys(cx, &fx, "escape");
+    image::RgbImage::from_pixel(64, 48, image::Rgb([200, 30, 30]))
+        .save(fx.root.join("tiny.png"))
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "ti");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let pic = bounds(cx, &fx, "preview-image");
+    assert!(
+        (pic.size.width - px(64.)).abs() < px(0.5) && (pic.size.height - px(48.)).abs() < px(0.5),
+        "natural size at 140%: {pic:?}"
+    );
 }
 
 #[gpui_kit::test]

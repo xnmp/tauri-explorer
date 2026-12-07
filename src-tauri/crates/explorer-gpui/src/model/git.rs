@@ -160,25 +160,33 @@ impl GitBadges {
 /// peeked from a folder outside it gets its chips and tints this way.
 #[derive(Debug, Default)]
 pub struct PeekBadges {
-    dirs: std::collections::HashMap<String, (Tickets, Option<BadgeSnapshot>)>,
+    /// Per folder: the ticket in flight, if any, and its statuses.
+    dirs: std::collections::HashMap<String, (Option<u64>, Option<BadgeSnapshot>)>,
+    /// Tickets are unique across folders and reopenings, so a load still
+    /// in flight from before a folder closed can never pass for a newer
+    /// one after it reopens.
+    next: u64,
 }
 
 impl PeekBadges {
     /// Starts a load for peek folder `dir`; its current statuses stay
     /// until the new ones land.
     pub fn request(&mut self, dir: &str) -> u64 {
-        self.dirs.entry(dir.to_string()).or_default().0.issue()
+        self.next += 1;
+        self.dirs.entry(dir.to_string()).or_default().0 = Some(self.next);
+        self.next
     }
 
     /// Applies a finished load; false for a superseded ticket or a folder
     /// no longer tracked.
     pub fn apply(&mut self, dir: &str, ticket: u64, snapshot: BadgeSnapshot) -> bool {
-        let Some((tickets, slot)) = self.dirs.get_mut(dir) else {
+        let Some((pending, slot)) = self.dirs.get_mut(dir) else {
             return false;
         };
-        if !tickets.accept(ticket) {
+        if *pending != Some(ticket) {
             return false;
         }
+        *pending = None;
         *slot = Some(snapshot);
         true
     }
@@ -192,6 +200,14 @@ impl PeekBadges {
             .statuses
             .get(name_wire)
             .copied()
+    }
+
+    /// The repositories the tracked folders' statuses came from.
+    pub fn roots(&self) -> std::collections::HashSet<String> {
+        self.dirs
+            .values()
+            .filter_map(|(_, snap)| snap.as_ref()?.repo_root.clone())
+            .collect()
     }
 
     /// Whether `dir` has statuses or a load in flight.
@@ -527,8 +543,28 @@ mod peek_badge_tests {
         assert!(!b.tracks("/repo/src"));
         assert!(!b.apply("/repo/src", late, snapshot(&[])));
         assert_eq!(b.status("/repo/src", "main.rs"), None);
+        assert_eq!(
+            b.roots(),
+            std::collections::HashSet::from(["/repo".to_string()])
+        );
         b.clear();
         assert!(b.dirs().is_empty());
+        assert!(b.roots().is_empty());
+    }
+
+    /// Review finding: closing a folder dropped its tickets, so after a
+    /// reopen the new load reused ticket 1; the load still in flight from
+    /// before the close was accepted and the fresh one refused.
+    #[test]
+    fn a_load_from_before_a_close_never_passes_for_the_reopened_folders() {
+        let mut b = PeekBadges::default();
+        let old = b.request("/r/d");
+        b.retain(|_| false);
+        let new = b.request("/r/d");
+        assert_ne!(old, new);
+        assert!(!b.apply("/r/d", old, snapshot(&[("a", GitStatusCode::Modified)])));
+        assert!(b.apply("/r/d", new, snapshot(&[("a", GitStatusCode::Added)])));
+        assert_eq!(b.status("/r/d", "a"), Some(GitStatusCode::Added));
     }
 }
 

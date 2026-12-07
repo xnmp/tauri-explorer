@@ -104,7 +104,7 @@ fn next_request_id() -> String {
 
 /// The first `HINT_READ_BYTES` of a text file, read without following
 /// what the whole file would cost (#1884: cut, never refuse).
-fn read_head(path: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_head(path: &str) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let file = std::fs::File::open(wire::native(path)).ok()?;
     if !file.metadata().ok()?.is_file() {

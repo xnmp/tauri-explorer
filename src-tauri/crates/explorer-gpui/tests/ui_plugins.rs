@@ -290,3 +290,63 @@ fn closing_the_dialog_cancels_its_request(cx: &mut TestAppContext) {
         "a late reply renames nothing"
     );
 }
+
+/// Selects `name` and opens its rename editor with F2.
+fn rename(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
+    let id = format!("entry-{}", fx.path(name));
+    fx.with_window(cx, |w, cx| w.click(id, cx));
+    fx.settle(cx);
+    fx.keys(cx, "f2");
+}
+
+#[gpui_kit::test]
+fn tab_takes_the_rename_suggestion_and_enter_renames(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply("meeting-notes.md");
+    let fx = notes(cx, ai);
+    rename(cx, &fx, "notes.md");
+    assert_eq!(
+        fx.texts_in(cx, "rename-suggestion"),
+        ["\u{2726} meeting-notes.md"]
+    );
+    let sent = fx.ai.generated();
+    assert!(sent[0].request.instructions.starts_with("Suggest 1 "));
+    fx.keys(cx, "tab");
+    assert!(fx.texts_in(cx, "rename-suggestion").is_empty(), "taken");
+    fx.keys(cx, "enter");
+    assert!(fx.root.join("meeting-notes.md").exists());
+}
+
+#[gpui_kit::test]
+fn clicking_the_suggestion_fills_the_field_without_committing(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply("meeting-notes.md");
+    let fx = notes(cx, ai);
+    rename(cx, &fx, "notes.md");
+    fx.with_window(cx, |w, cx| w.click("rename-suggestion", cx));
+    fx.settle(cx);
+    assert!(fx.texts_in(cx, "rename-suggestion").is_empty());
+    assert!(fx.root.join("notes.md").exists(), "nothing committed yet");
+    fx.keys(cx, "escape");
+    assert!(fx.root.join("notes.md").exists());
+    assert!(!fx.root.join("meeting-notes.md").exists());
+}
+
+#[gpui_kit::test]
+fn no_model_or_the_setting_off_means_no_suggestion_and_rename_still_works(cx: &mut TestAppContext) {
+    let fx = notes(cx, Scripted::default());
+    rename(cx, &fx, "notes.md");
+    assert!(fx.texts_in(cx, "rename-suggestion").is_empty());
+    assert!(fx.ai.generated().is_empty());
+    // The stem is selected: typing replaces it.
+    cx.simulate_input(fx.handle, "plain");
+    fx.settle(cx);
+    fx.keys(cx, "enter");
+    assert!(fx.root.join("plain.md").exists());
+    let ai = Scripted::available();
+    let off = fixture(cx, ai, &["a.md"], &[], |s| {
+        s.store.ai_rename_inline = Some(false)
+    });
+    rename(cx, &off, "a.md");
+    assert!(off.ai.generated().is_empty(), "the inline setting is off");
+}

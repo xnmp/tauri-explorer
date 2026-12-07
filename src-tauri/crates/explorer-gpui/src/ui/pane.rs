@@ -305,6 +305,14 @@ pub struct PaneView {
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
     edit_input: Option<(Entity<InputState>, Subscription)>,
+    /// AI Rename's suggestion for the open rename editor (#215): the
+    /// editor it belongs to and the name. Tab or a click takes it.
+    rename_hint: Option<(EntityId, String)>,
+    /// Takes Tab for the suggestion: bindings (focus traversal) run before
+    /// key listeners, so it is an interceptor, alive with the editor.
+    _hint_tab: Option<Subscription>,
+    /// Where the editor's field was drawn; the hint sits under it.
+    editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pending_select: Vec<String>,
     /// The row drawing the keyboard focus ring this frame: the cursor's,
     /// while this pane has focus and the ring shows ([`FocusRing`]).
@@ -436,6 +444,9 @@ impl PaneView {
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
+            rename_hint: None,
+            _hint_tab: None,
+            editor_bounds: Default::default(),
             pending_select: Vec::new(),
             ring_row: None,
             load_task: None,
@@ -1316,6 +1327,7 @@ impl PaneView {
         // The editor edits display text; the typed name is literal UTF-8.
         let (name, is_dir) = (wire::display(&row.name_wire()), row.is_dir());
         let range = naming::rename_selection(&name, is_dir);
+        let suggest_for = (!is_dir).then(|| (path.clone(), name.clone()));
         self.state.edit = Some(InlineEdit::Rename {
             path,
             original: name.clone(),
@@ -1324,6 +1336,112 @@ impl PaneView {
         });
         self.open_editor(name, range, window, cx);
         self.reveal_cursor();
+        if let Some((path, name)) = suggest_for {
+            self.fetch_rename_hint(path, name, window, cx);
+        }
+    }
+
+    /// Asks the default text profile for one name as the rename starts
+    /// (`renameSuggestionStore.fetch`), when AI Rename and its inline
+    /// setting are on. Failures are silent; a reply for an editor that has
+    /// closed, or that equals the current name, is dropped.
+    fn fetch_rename_hint(
+        &mut self,
+        path: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rename_hint = None;
+        let state = AppState::get(cx);
+        let plugin_on = state.plugins.registry.owner("ai-rename").is_some();
+        if !plugin_on || state.store.ai_rename_inline == Some(false) {
+            return;
+        }
+        let Some(editor) = self.editor_id() else {
+            return;
+        };
+        let service = state.ai.clone();
+        let session = crate::ui::mutations::session(window, cx);
+        let caller = crate::model::ai::window_caller(session.client);
+        let owner: crate::model::ai::OwnerCheck = {
+            let alive = session.owner.clone();
+            std::sync::Arc::new(move || !alive.active())
+        };
+        let hint_wanted = crate::domain::ai_suggest::can_send_hint(&name, false);
+        let head_path = path.clone();
+        let head = AppState::spawn_blocking(cx, move || {
+            hint_wanted
+                .then(|| crate::ui::ai::suggest::read_head(&head_path))
+                .flatten()
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(described) = service.describe(owner.clone()).await else {
+                return;
+            };
+            if !described.available {
+                return;
+            }
+            let hint = head
+                .await
+                .as_deref()
+                .and_then(crate::domain::ai_suggest::content_hint);
+            let request = crate::domain::ai_suggest::rename_request(&name, hint.as_deref(), 1);
+            let reply = service
+                .generate(
+                    caller,
+                    owner,
+                    crate::model::ai::TextRequest {
+                        request_id: format!("rename-hint-{editor}"),
+                        instructions: request.instructions,
+                        input: request.input,
+                        max_output_tokens: crate::domain::ai_suggest::MAX_OUTPUT_TOKENS,
+                        expected_revision: Some(described.revision),
+                    },
+                )
+                .await;
+            let Ok(text) = reply else {
+                return;
+            };
+            let Some(suggestion) = explorer_platform::ai_rename::clean_suggestions(&text, &name, 1)
+                .into_iter()
+                .next()
+                .filter(|s| *s != name)
+            else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.editor_id() == Some(editor) {
+                    this.rename_hint = Some((editor, suggestion));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The suggestion to show under the editor: none once the field holds
+    /// it.
+    pub fn rename_hint(&self, cx: &App) -> Option<String> {
+        let (editor, name) = self.rename_hint.as_ref()?;
+        (self.editor_id() == Some(*editor) && self.draft(cx) != *name).then(|| name.clone())
+    }
+
+    /// Fills the editor with the suggestion; focus stays in the field and
+    /// nothing is committed.
+    fn accept_rename_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(name) = self.rename_hint(cx) else {
+            return false;
+        };
+        if let Some((input, _)) = &self.edit_input {
+            input.update(cx, |st, cx| {
+                st.set_value(name.clone(), window, cx);
+                st.focus(window, cx);
+            });
+        }
+        cx.notify();
+        true
     }
 
     fn begin_create(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1372,6 +1490,27 @@ impl PaneView {
                 _ => {}
             },
         );
+        // Tab (not Shift+Tab) in this field takes AI Rename's suggestion.
+        let handle = window.window_handle();
+        let me = cx.entity().downgrade();
+        let field = input.read(cx).focus_handle(cx);
+        self._hint_tab = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+            let m = &ev.keystroke.modifiers;
+            if window.window_handle() != handle
+                || ev.keystroke.key != "tab"
+                || m.shift
+                || m.control
+                || m.alt
+                || m.platform
+                || !field.is_focused(window)
+            {
+                return;
+            }
+            let Some(me) = me.upgrade() else { return };
+            if me.update(cx, |p, cx| p.accept_rename_hint(window, cx)) {
+                cx.stop_propagation();
+            }
+        }));
         self.edit_input = Some((input, sub));
         cx.notify();
     }
@@ -1379,6 +1518,7 @@ impl PaneView {
     fn cancel_edit(&mut self) {
         self.state.edit = None;
         self.edit_input = None;
+        self.rename_hint = None;
     }
 
     /// Identifies the open editor: a commit result applies only to the
@@ -1422,8 +1562,13 @@ impl PaneView {
     /// see them (bindings dispatch before key listeners). Enter commits via
     /// the input's PressEnter event.
     fn editor(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
+        let hint = self.rename_hint(cx);
+        let tk = Tokens::get(cx);
+        let bounds = self.editor_bounds.clone();
         div()
+            .id("rename-editor")
             .flex_1()
+            .on_prepaint(move |b, _, _| bounds.set(Some(b)))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
                     this.cancel_edit_and_refocus(window, cx);
@@ -1431,6 +1576,49 @@ impl PaneView {
             )
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
             .child(Input::new(input).small().cleanable(false))
+            .when_some(hint.zip(self.editor_bounds.get()), |d, (name, at)| {
+                let label = format!("\u{2726} {name}");
+                d.child(
+                    deferred(
+                        anchored()
+                            .position(point(at.left(), at.bottom() + px(2.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(
+                                div()
+                                    .id("rename-suggestion")
+                                    .test_support()
+                                    .flex()
+                                    .items_center()
+                                    .gap(tk.px(8.))
+                                    .px(tk.px(8.))
+                                    .py(tk.px(3.))
+                                    .rounded(tk.px(6.))
+                                    .bg(tk.c(|t| t.acrylic.over(t.background)))
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                                    .text_size(tk.px(12.))
+                                    .text_color(tk.c(|t| t.text_secondary))
+                                    .cursor_pointer()
+                                    .tooltip(|w, cx| {
+                                        Tooltip::new("Press Tab to accept").build(w, cx)
+                                    })
+                                    // A press must not blur (and so
+                                    // commit) the field first.
+                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                        window.prevent_default()
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.accept_rename_hint(window, cx);
+                                    }))
+                                    .child(label.clone().test_text(label))
+                                    .child(
+                                        div().text_color(tk.c(|t| t.text_tertiary)).child("Tab"),
+                                    ),
+                            ),
+                    )
+                    .with_priority(1),
+                )
+            })
             .into_any_element()
     }
 
@@ -1451,11 +1639,6 @@ impl PaneView {
         }
     }
 
-    /// Validates the draft here and runs the rename or create on the
-    /// background executor: even a one-entry `rename(2)` can block for
-    /// seconds on a stalled network mount (A:098). The editor stays open
-    /// until the result lands; a second Enter in the same editor meanwhile
-    /// is ignored. A new editor opened meanwhile commits independently.
     /// Renames `path` (a wire path in any folder) to `name` through the
     /// platform's entry plan, as an inline rename commits: one history
     /// entry, the clipboard and opened files follow the new name, and every
@@ -1507,6 +1690,11 @@ impl PaneView {
         })
     }
 
+    /// Validates the draft here and runs the rename or create on the
+    /// background executor: even a one-entry `rename(2)` can block for
+    /// seconds on a stalled network mount (A:098). The editor stays open
+    /// until the result lands; a second Enter in the same editor meanwhile
+    /// is ignored. A new editor opened meanwhile commits independently.
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor_id() else {
             return;

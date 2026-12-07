@@ -41,7 +41,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::menus::{
     self, CompressSelection, CopyPath, CreateSymlink, ExtractArchive, FileMenu, HideSelection,
-    MenuModel, SetWallpaper, ToggleBookmark, ToggleColumn,
+    MenuModel, OpenInTerminal, SetWallpaper, ToggleBookmark, ToggleColumn,
 };
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
@@ -3756,6 +3756,9 @@ impl Render for PaneView {
                     let folder = this.state.path().to_string();
                     crate::ui::file_actions::create_symlink(target.clone(), folder, w, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &OpenInTerminal, w, cx| {
+                crate::ui::file_actions::open_terminal(this.state.path().to_string(), w, cx);
             }))
             .on_action(cx.listener(|_, a: &SetWallpaper, w, cx| {
                 record_actioned(std::slice::from_ref(&a.0), cx);

@@ -3035,3 +3035,62 @@ fn a_list_that_fits_reserves_no_gutter(cx: &mut TestAppContext) {
     let viewport = find_bounds(cx, &fx, "details-scroll");
     assert_eq!(viewport.right(), bar.right(), "{viewport:?} / {bar:?}");
 }
+
+/// Open in Terminal (`ContextMenu.svelte` → `openTerminal`): the background
+/// menu opens the user's terminal at the folder with the configured
+/// `terminalApp`, through the terminal seam (nothing starts in tests); a
+/// failure is a toast. Without the integrated terminal, Open Terminal Here
+/// does the same (#237).
+type TerminalLog = Rc<std::cell::RefCell<Vec<(String, Option<String>)>>>;
+
+#[gpui_kit::test]
+fn open_in_terminal_starts_the_users_terminal_at_the_folder(cx: &mut TestAppContext) {
+    let asked: TerminalLog = Rc::default();
+    let log = asked.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.settings.terminal_app = "kitty".into();
+        state.terminal = Rc::new(move |path: String, terminal: Option<String>| {
+            log.borrow_mut().push((path, terminal.clone()));
+            Box::pin(async move {
+                match terminal.as_deref() {
+                    Some("broken") => Err("No terminal emulator found".to_string()),
+                    _ => Ok(()),
+                }
+            })
+        });
+    });
+    with_window(cx, &fx, |w, cx| w.right_click("details-rows-port", cx));
+    settle(cx, &fx);
+    let labels: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().iter().any(|p| p.to_string() == "popup-menu"))
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert!(
+        labels.contains(&"Open in Terminal".to_string()),
+        "{labels:?}"
+    );
+    // Paste, ─, New folder, New file, Open in Terminal.
+    let ix = 4;
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(ix, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [(s(&fx.root), Some("kitty".to_string()))]
+    );
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.enable_terminal = false;
+            s.terminal_app = "broken".into();
+        })
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::OpenTerminal);
+    assert_eq!(asked.borrow().len(), 2);
+    assert!(toasts(cx, &fx).contains(&(
+        ToastKind::Error,
+        "Open terminal failed: No terminal emulator found".into()
+    )));
+}

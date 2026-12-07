@@ -130,6 +130,9 @@ pub struct AppState {
     /// Sets the desktop wallpaper (the platform's backends in the app; a
     /// recording double in tests, never the real desktop).
     pub wallpaper: crate::ui::file_actions::WallpaperSetter,
+    /// Opens the user's terminal at a folder: the platform's launcher in the
+    /// app, one that refuses otherwise; tests record instead.
+    pub terminal: crate::ui::file_actions::TerminalLauncher,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
     /// The colour themes: the bundled ones and the user's
@@ -362,6 +365,7 @@ impl AppState {
             manual_hidden: Default::default(),
             manual_hidden_file: None,
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
+            terminal: crate::ui::file_actions::refusing_terminal(),
             job_controls: Default::default(),
             jobs_ticking: false,
             themes: Default::default(),

@@ -125,6 +125,9 @@ pub struct Settings {
     pub terminal_follows_explorer: bool,
     /// Navigate the active pane when the shell changes directory (OSC 7).
     pub explorer_follows_terminal: bool,
+    /// The external terminal Open in Terminal starts (`terminalApp`); empty
+    /// lets the platform pick one.
+    pub terminal_app: String,
 }
 
 impl Default for Settings {
@@ -174,6 +177,7 @@ impl Default for Settings {
             terminal_panel_height: TERMINAL_HEIGHT_DEFAULT,
             terminal_follows_explorer: true,
             explorer_follows_terminal: true,
+            terminal_app: String::new(),
         }
     }
 }

@@ -725,6 +725,12 @@ impl WorkspaceView {
     pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         use CommandId::*;
         match id {
+            // Without the integrated terminal, "Open Terminal Here" opens
+            // the user's terminal app instead (#237, #250).
+            OpenTerminal if !AppState::get(cx).settings.enable_terminal => {
+                let folder = self.active_pane().read(cx).state.path().to_string();
+                crate::ui::file_actions::open_terminal(folder, window, cx);
+            }
             OpenTerminal | ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => {
                 if AppState::get(cx).settings.enable_terminal {

@@ -60,6 +60,11 @@ pub struct ExtractArchive(pub bool);
 #[action(namespace = explorer, no_json)]
 pub struct CreateSymlink;
 
+/// Opens the user's terminal at the pane's folder (`ContextMenu.svelte`).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct OpenInTerminal;
+
 /// Sets one image (wire path) as the desktop wallpaper.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
@@ -85,8 +90,8 @@ pub enum MenuCommand {
     CreateSymlink,
     SetWallpaper(String),
     Hide(bool),
-    /// A disabled item whose feature is not ported; never runs.
-    Unported,
+    /// Opens the user's terminal at the pane's folder.
+    OpenTerminal,
     /// A plugin's file-menu action (`ui::plugins`), by contribution key.
     Plugin(String),
     /// Opens a submenu of these entries beside the row (the `AI ›`
@@ -128,8 +133,9 @@ impl MenuCommand {
             MenuCommand::CreateSymlink => Box::new(CreateSymlink),
             MenuCommand::SetWallpaper(p) => Box::new(SetWallpaper(p.clone())),
             MenuCommand::Hide(hide) => Box::new(HideSelection(*hide)),
+            MenuCommand::OpenTerminal => Box::new(OpenInTerminal),
             MenuCommand::Plugin(key) => Box::new(RunPlugin(key.clone())),
-            MenuCommand::Unported | MenuCommand::Submenu(_) => Box::new(NoAction),
+            MenuCommand::Submenu(_) => Box::new(NoAction),
         }
     }
 }
@@ -210,15 +216,6 @@ fn is_image(path: &str) -> bool {
     crate::domain::file_types::is_image_name(crate::domain::paths::basename(path))
 }
 
-/// Items whose feature this shell has not ported yet. The WebView offers
-/// them, so the menu shows them in place, disabled, rather than reflowing
-/// around their absence (`docs/gpui-parity-ledger.md` lists them).
-fn unported(label: &str, icon: &'static str) -> MenuItem<MenuCommand> {
-    MenuItem::new(label, MenuCommand::Unported)
-        .icon(icon)
-        .disabled(true)
-}
-
 /// The menu for the current selection, in `ContextMenu.svelte`'s order.
 /// `hint` gives a command's live shortcut in WebView spelling.
 pub fn file_menu_entries(
@@ -238,7 +235,9 @@ pub fn file_menu_entries(
             Separator,
             Item(cmd("New folder", CommandId::NewFolder, "menu-new-folder")),
             Item(cmd("New file", CommandId::NewFile, "menu-new-file")),
-            Item(unported("Open in Terminal", "menu-terminal")),
+            Item(
+                MenuItem::new("Open in Terminal", MenuCommand::OpenTerminal).icon("menu-terminal"),
+            ),
             Separator,
             Label("View".into()),
             Item(
@@ -1197,7 +1196,11 @@ mod tests {
             matches!(&background[0], MenuEntry::Item(i) if i.disabled),
             "nothing to paste"
         );
-        assert!(item(&background, "Open in Terminal").disabled);
+        assert!(!item(&background, "Open in Terminal").disabled);
+        assert_eq!(
+            item(&background, "Open in Terminal").command,
+            MenuCommand::OpenTerminal
+        );
         assert_eq!(item(&background, "Details").checked, Some(true));
         assert_eq!(item(&background, "Show hidden files").checked, Some(false));
     }

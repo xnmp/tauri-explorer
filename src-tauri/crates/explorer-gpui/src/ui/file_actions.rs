@@ -44,6 +44,53 @@ pub fn app_wallpaper() -> WallpaperSetter {
     })
 }
 
+/// Opens the user's terminal at a folder (wire path), with the configured
+/// terminal command when one is set (`terminalApp`), as
+/// `files::external_apps::open_in_terminal`.
+pub type TerminalLauncher =
+    Rc<dyn Fn(String, Option<String>) -> LocalBoxFuture<'static, Result<(), String>>>;
+
+/// Outside the app no terminal starts.
+pub fn refusing_terminal() -> TerminalLauncher {
+    Rc::new(|_, _| Box::pin(async { Err("Terminals are not opened from this build".into()) }))
+}
+
+/// The app's wiring: the platform's terminal launcher (configured command,
+/// then the platform's own detection).
+pub fn app_terminal() -> TerminalLauncher {
+    Rc::new(|path, terminal| {
+        Box::pin(async move {
+            crate::model::platform::spawn(
+                explorer_platform::files::external_apps::open_in_terminal(path, terminal),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+    })
+}
+
+/// Open in Terminal (`openTerminal`): the user's terminal at `folder`; a
+/// failure is a toast in the window that asked.
+pub fn open_terminal(folder: String, window: &Window, cx: &mut App) {
+    let client = crate::ui::mutations::session(window, cx).client;
+    let state = AppState::get(cx);
+    let configured = Some(state.settings.terminal_app.clone()).filter(|t| !t.trim().is_empty());
+    let work = (state.terminal)(folder, configured);
+    cx.spawn(async move |cx| {
+        if let Err(e) = work.await {
+            cx.update(|cx| {
+                toast(
+                    client,
+                    ToastKind::Error,
+                    format!("Open terminal failed: {e}"),
+                    cx,
+                )
+            });
+        }
+    })
+    .detach();
+}
+
 /// `PARTIAL_NOTICE_MS`: a partial wallpaper change's notice lingers.
 const PARTIAL_NOTICE_MS: u64 = 8000;
 

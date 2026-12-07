@@ -94,8 +94,7 @@ pub struct AppState {
     pub(crate) transfer_registry: crate::domain::tab_transfer::TransferRegistry,
     /// Test seam: one-shot hook fired on the destination after it claims a
     /// tab transfer and before it adopts (simulates closing on receipt).
-    pub(crate) on_transfer_claim:
-        std::collections::HashMap<u64, Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>>,
+    pub(crate) on_transfer_claim: std::collections::HashMap<u64, TransferClaimHook>,
     /// Latest persisted-shape snapshot of each live explorer window, updated
     /// on tab/pane/navigation changes without re-entering entity borrows.
     pub(crate) live_sessions:
@@ -224,6 +223,9 @@ pub struct AppState {
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
 }
+
+/// One-shot test hook fired on a transfer destination after claim and before adoption.
+pub(crate) type TransferClaimHook = Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>;
 
 /// Entry in the live window registry (`A:182`, #2007), keyed by window id.
 /// Tracks both explorer windows and non-explorer windows (e.g. pickers) so

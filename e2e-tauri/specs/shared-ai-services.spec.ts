@@ -489,6 +489,22 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     expect(saved.profiles.length).toBe(2);
     expect(saved.defaultConnectionId).not.toBe(connectionA);
     expect(saved.profiles.every((p: any) => p.credential.kind === "none")).toBe(true);
+    // DIAG2045 (temporary): why does this screenshot hang on CI WebKitGTK?
+    console.log("DIAG2045 state", JSON.stringify(await browser.execute(() => ({
+      visibility: document.visibilityState, hasFocus: document.hasFocus(),
+      animations: document.getAnimations().map(a => ({ id: (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? a.id, state: a.playState, target: ((a.effect as KeyframeEffect | null)?.target as Element | null)?.className?.toString().slice(0, 80) })),
+      popovers: [...document.querySelectorAll(":popover-open")].map(e => e.className.toString().slice(0, 80)),
+      dialogs: [...document.querySelectorAll("dialog[open]")].map(e => e.className.toString().slice(0, 80)),
+      inert: [...document.querySelectorAll("[inert]")].length,
+    }))));
+    console.log("DIAG2045 raf", JSON.stringify(await browser.executeAsync((done: (v: unknown) => void) => {
+      const t = performance.now(); let frames = 0;
+      const tick = () => { frames++; if (performance.now() - t < 1000) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); setTimeout(() => done({ frames, elapsed: performance.now() - t }), 1200);
+    })));
+    const diagShot = browser.saveScreenshot("/tmp/diag2045.png").then(() => "ok", (e: unknown) => String(e));
+    console.log("DIAG2045 shot", await Promise.race([diagShot, new Promise(r => setTimeout(() => r("pending after 15s"), 15_000))]));
+    console.log("DIAG2045 after", JSON.stringify(await Promise.race([browser.execute(() => document.title).then(t => `execute ok ${t}`), new Promise(r => setTimeout(() => r("execute pending after 10s"), 10_000))])));
     await screenshot("caller-draft-returned");
     settingsReady = true;
   });

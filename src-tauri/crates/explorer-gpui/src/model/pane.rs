@@ -119,6 +119,10 @@ pub struct PaneState {
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
+    /// The AI filter (#1506): while it owns the listing it replaces the
+    /// substring filter, showing everything while it loads and only its
+    /// matches once applied.
+    ai: crate::domain::ai_filter::State,
     pub view: ViewMode,
     pub selection: Selection,
     pub edit: Option<InlineEdit>,
@@ -163,6 +167,7 @@ impl PaneState {
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
+            ai: Default::default(),
             view: ViewMode::Details,
             selection: Selection::default(),
             edit: None,
@@ -281,6 +286,7 @@ impl PaneState {
         self.edit = None;
         self.filter.clear();
         self.filter_open = false;
+        self.ai = Default::default();
         self.type_ahead.clear();
         // Expansions outlive navigation (paths are absolute); their listings
         // are re-read on return.
@@ -336,7 +342,7 @@ impl PaneState {
                         arena,
                         self.sort(),
                         self.show_hidden,
-                        self.filter.clone(),
+                        self.effective_filter(),
                     ));
                 }
                 if let Some(listing) = &self.listing {
@@ -398,6 +404,19 @@ impl PaneState {
                         .copied()
                         .filter(|&i| {
                             !names.contains(&crate::domain::wire::display(
+                                &arena.row_unchecked(i).name_wire(),
+                            ))
+                        })
+                        .collect(),
+                );
+            }
+            if let Some(names) = self.ai.names() {
+                let base = self.shown.as_deref().unwrap_or(order);
+                self.shown = Some(
+                    base.iter()
+                        .copied()
+                        .filter(|&i| {
+                            names.contains(&crate::domain::wire::display(
                                 &arena.row_unchecked(i).name_wire(),
                             ))
                         })
@@ -556,11 +575,102 @@ impl PaneState {
         &self.filter
     }
 
+    /// The substring the listing matches: none while the AI filter owns it
+    /// (its query is in the box, not a name fragment).
+    fn effective_filter(&self) -> String {
+        if self.ai.owns_listing() {
+            String::new()
+        } else {
+            self.filter.clone()
+        }
+    }
+
+    pub fn ai_filter(&self) -> &crate::domain::ai_filter::State {
+        &self.ai
+    }
+
+    /// Starts an AI filter request: the whole folder shows until it settles.
+    pub fn begin_ai_filter(&mut self, target: crate::domain::ai_filter::Target) {
+        self.ai = crate::domain::ai_filter::State::Loading(target);
+        self.reproject_all();
+    }
+
+    /// Settles request `request_id`; `None` when it is stale (superseded,
+    /// cleared or for another folder). Applied matches select the first one.
+    pub fn settle_ai_filter(
+        &mut self,
+        request_id: &str,
+        outcome: crate::domain::ai_filter::Outcome,
+    ) -> Option<crate::domain::ai_filter::State> {
+        let next = self.ai.settle(request_id, self.path(), outcome)?;
+        self.ai = next.clone();
+        self.reproject_all();
+        if self.ai.names().is_some_and(|n| !n.is_empty()) {
+            let first = self.path_at(0);
+            self.selection.select_only(first);
+        }
+        Some(next)
+    }
+
+    /// Ends the AI filter, returning the listing to the box's text. Gives
+    /// the request id still loading, for the caller to cancel.
+    pub fn clear_ai_filter(&mut self) -> Option<String> {
+        let loading = match &self.ai {
+            crate::domain::ai_filter::State::Loading(t) => Some(t.request_id.clone()),
+            _ => None,
+        };
+        if self.ai != crate::domain::ai_filter::State::Idle {
+            let owned = self.ai.owns_listing();
+            self.ai = Default::default();
+            if owned {
+                self.reproject_all();
+            }
+        }
+        loading
+    }
+
+    /// The folder's shown entries in display order, as the AI filter's
+    /// prompt describes them.
+    pub fn ai_filter_entries(&self) -> Vec<crate::domain::ai_filter::Entry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        self.order()
+            .iter()
+            .filter_map(|&idx| listing.arena().row(idx))
+            .map(|row| crate::domain::ai_filter::Entry {
+                name: crate::domain::wire::display(&row.name_wire()),
+                is_dir: row.is_dir(),
+                size: row.size(),
+                modified: row
+                    .mtime_secs()
+                    .map(|s| explorer_core::format_local_iso(s).replace('T', " "))
+                    .map(|s| s.chars().take(16).collect())
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// Re-projects after the AI filter changed what the listing matches.
+    fn reproject_all(&mut self) {
+        let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.effective_filter());
+        if let Some(listing) = &mut self.listing {
+            listing.update_view(sort, hidden, filter);
+        }
+        self.meta_order = None;
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
     /// Live substring filter; re-selects the first displayed entry.
     /// Filters the listing (`filter-auto-select`): a non-empty query selects
     /// the first match; clearing it, or matching nothing, clears selection.
     pub fn set_filter(&mut self, filter: &str) {
         self.filter = filter.to_string();
+        // Editing the query returns to the ordinary substring filter.
+        if self.ai != crate::domain::ai_filter::State::Idle {
+            self.ai = Default::default();
+        }
         self.reproject();
         if self.filter.is_empty() || self.is_empty() {
             self.selection.clear();
@@ -572,14 +682,16 @@ impl PaneState {
 
     pub fn close_filter(&mut self) {
         self.filter_open = false;
-        if !self.filter.is_empty() {
+        let ai = self.ai.owns_listing();
+        self.ai = Default::default();
+        if !self.filter.is_empty() || ai {
             self.filter.clear();
-            self.reproject();
+            self.reproject_all();
         }
     }
 
     fn reproject(&mut self) {
-        let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.filter.clone());
+        let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.effective_filter());
         if let Some(listing) = &mut self.listing {
             if listing.update_view(sort, hidden, filter) {
                 self.meta_order = None;
@@ -611,7 +723,7 @@ impl PaneState {
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
         let active = self.capability != PeekCapability::None
-            && (!self.peek.expanded.is_empty() || !self.filter.trim().is_empty());
+            && (!self.peek.expanded.is_empty() || !self.effective_filter().trim().is_empty());
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 Some(peek::build_tree_in(
@@ -621,7 +733,7 @@ impl PaneState {
                     self.capability,
                     self.sort(),
                     self.show_hidden,
-                    &self.filter,
+                    &self.effective_filter(),
                     self.peek_now,
                 ))
             }
@@ -1234,6 +1346,60 @@ mod tests {
         load(&mut p, &v, req);
         assert_eq!(names(&p), ["docs", "src", "a.txt", "c.txt"]);
         assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+    }
+
+    #[test]
+    fn the_ai_filter_shows_everything_while_loading_then_only_its_matches() {
+        use crate::domain::ai_filter::{Outcome, State, Target};
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        p.filter_open = true;
+        // The box holds the request, which matches no name as a substring.
+        p.set_filter("text files");
+        assert!(names(&p).is_empty());
+        let target = |id: &str| Target {
+            request_id: id.into(),
+            query: "text files".into(),
+            path: "/root".into(),
+        };
+        p.begin_ai_filter(target("r1"));
+        assert_eq!(names(&p).len(), 4, "a pending request shows the folder");
+        let sent: Vec<String> = p.ai_filter_entries().into_iter().map(|e| e.name).collect();
+        assert_eq!(sent, ["docs", "src", "a.txt", "b.txt"]);
+        let matched = |names: &[&str]| Outcome::Matched {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            sent: 4,
+            total: 4,
+            truncated: false,
+        };
+        assert!(p.settle_ai_filter("stale", matched(&["a.txt"])).is_none());
+        p.settle_ai_filter("r1", matched(&["b.txt", "a.txt"]))
+            .unwrap();
+        assert_eq!(names(&p), ["a.txt", "b.txt"]);
+        assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+        // Typing returns to the substring filter.
+        p.set_filter("b");
+        assert_eq!(p.ai_filter(), &State::Idle);
+        assert_eq!(names(&p), ["b.txt"]);
+        // A pending request is handed back for cancelling, and closing the
+        // box restores the folder.
+        p.begin_ai_filter(Target {
+            query: "b".into(),
+            ..target("r2")
+        });
+        assert_eq!(p.clear_ai_filter().as_deref(), Some("r2"));
+        p.begin_ai_filter(target("r3"));
+        p.settle_ai_filter("r3", matched(&["docs"])).unwrap();
+        p.close_filter();
+        assert_eq!(names(&p).len(), 4);
+        // A result for a folder the pane left is dropped.
+        p.begin_ai_filter(target("r4"));
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert!(p.settle_ai_filter("r4", matched(&["readme.md"])).is_none());
+        assert_eq!(names(&p), ["readme.md"]);
     }
 
     #[test]

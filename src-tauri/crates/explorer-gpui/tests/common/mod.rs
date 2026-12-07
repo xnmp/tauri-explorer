@@ -1,5 +1,6 @@
 //! Helpers shared by the headless UI suites.
 
+pub mod ai;
 pub mod layout;
 pub mod paint;
 

@@ -246,6 +246,7 @@ pub fn run(start: Option<String>) {
             // GitHub fallback, this session's warnings and a draft that
             // outlives the process (beside gpui-state.json).
             state.report_sender = report::app_sender();
+            state.ai = std::sync::Arc::new(crate::model::ai::Platform);
             state.url_opener = report::app_opener();
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();

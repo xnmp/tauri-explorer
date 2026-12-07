@@ -142,6 +142,10 @@ pub struct AppState {
     pub themes_revision: u64,
     /// The newest user-theme read; an older one landing late is dropped.
     themes_generation: u64,
+    /// The host text service (`model::ai`): the platform's in the app
+    /// (`ui::run`), one that refuses everything otherwise, so no test can
+    /// reach a provider or the OS keyring unless it installs a fake.
+    pub ai: Arc<dyn crate::model::ai::TextService>,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -335,6 +339,7 @@ impl AppState {
             themes_dir,
             themes_revision: 0,
             themes_generation: 0,
+            ai: Arc::new(crate::model::ai::Refusing),
         }
     }
 

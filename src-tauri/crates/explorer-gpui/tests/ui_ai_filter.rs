@@ -1,0 +1,284 @@
+//! AI filter (#1506, #1522; `e2e/ai-filter.spec.ts`): Alt+Enter in the
+//! filter box sends the folder's listing to the default text profile and
+//! shows only the entries the model names. The text service is a scripted
+//! fake (`common::ai`), so no provider, keyring or network is involved.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use common::ai::Scripted;
+use explorer_gpui::domain::toast::ToastKind;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    ai: Scripted,
+}
+
+const FILES: [&str; 5] = [
+    "Invoice-0142.pdf",
+    "Invoice-0143.pdf",
+    "Invoice-0098.pdf",
+    "Quarterly report.docx",
+    "holiday.jpg",
+];
+
+fn fixture(cx: &mut TestAppContext, ai: Scripted) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for f in FILES {
+        fs::write(root.join(f), "x").unwrap();
+    }
+    fs::create_dir(root.join("Receipts")).unwrap();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    cx.executor().allow_parking();
+    let service = ai.clone();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.ai = Arc::new(service);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        ai,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn shown(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.active_pane();
+        let st = &p.read(cx).state;
+        (0..st.len())
+            .map(|i| st.row(i).unwrap().name_wire().into_owned())
+            .collect()
+    })
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.active_pane();
+        let st = &p.read(cx).state;
+        st.selection.ordered(&st.rows())
+    })
+}
+
+fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+fn status(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let want = ElementId::from(SharedString::from("filter-ai-status"));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Opens the filter box and types `query` into it.
+fn filter(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
+    keys(cx, fx, "ctrl-f");
+    cx.simulate_input(fx.handle, query);
+    settle(cx, fx);
+}
+
+#[gpui_kit::test]
+fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(r#"{"names":["Invoice-0142.pdf","invented.pdf","invoice-0143.PDF"]}"#);
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices from last 3 days");
+    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"], "the hint shows");
+    assert!(
+        shown(cx, &fx).is_empty(),
+        "the substring filter matches nothing"
+    );
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(shown(cx, &fx), ["Invoice-0142.pdf", "Invoice-0143.pdf"]);
+    assert_eq!(status(cx, &fx), ["2 items match · Esc to clear"]);
+    let root = explorer_gpui::domain::wire::to_wire(&fx.root);
+    assert_eq!(selected(cx, &fx), [format!("{root}/Invoice-0142.pdf")]);
+    let sent = fx.ai.generated();
+    assert_eq!(sent.len(), 1);
+    let input = &sent[0].request.input;
+    assert!(input.starts_with("Request: invoices from last 3 days\nCurrent time: "));
+    assert!(input.contains(&format!("Folder: {root}\n")));
+    assert!(input.contains("\tInvoice-0098.pdf\tpdf\t1\t"));
+    assert!(input.contains("d\tReceipts\t\t-\t"));
+    assert_eq!(sent[0].request.expected_revision, Some(3));
+    assert_eq!(sent[0].request.max_output_tokens, 4096);
+    assert!(sent[0].caller.starts_with("window:"));
+    keys(cx, &fx, "escape");
+    assert_eq!(shown(cx, &fx).len(), 6);
+    assert!(
+        toasts(cx, &fx).is_empty(),
+        "a non-empty result needs no toast"
+    );
+}
+
+#[gpui_kit::test]
+fn editing_the_query_returns_to_the_substring_filter(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(r#"["holiday.jpg"]"#);
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "pictures");
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(shown(cx, &fx), ["holiday.jpg"]);
+    keys(
+        cx,
+        &fx,
+        "backspace backspace backspace backspace backspace backspace backspace backspace",
+    );
+    cx.simulate_input(fx.handle, "Invoice");
+    settle(cx, &fx);
+    assert_eq!(shown(cx, &fx).len(), 3);
+    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"]);
+}
+
+#[gpui_kit::test]
+fn a_pending_request_shows_the_folder_and_escape_cancels_it(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(
+        shown(cx, &fx).len(),
+        6,
+        "a pending request shows everything"
+    );
+    assert_eq!(status(cx, &fx), ["AI filtering… Esc to cancel"]);
+    keys(cx, &fx, "escape");
+    let id = fx.ai.generated()[0].request.request_id.clone();
+    assert!(
+        fx.ai.lock().cancelled.iter().any(|(_, r)| *r == id),
+        "Escape cancels the request"
+    );
+    // A late reply changes nothing.
+    fx.ai.release(Ok(r#"["holiday.jpg"]"#.into()));
+    settle(cx, &fx);
+    assert_eq!(shown(cx, &fx).len(), 6);
+    assert!(toasts(cx, &fx).is_empty());
+}
+
+#[gpui_kit::test]
+fn an_empty_request_and_a_model_that_matches_nothing_both_say_so(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(r#"{"names":[]}"#);
+    let fx = fixture(cx, ai);
+    keys(cx, &fx, "ctrl-f");
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(
+        toasts(cx, &fx),
+        [(
+            ToastKind::Info,
+            "Type what you are looking for, then press Alt+Enter for an AI filter.".into()
+        )]
+    );
+    assert!(fx.ai.generated().is_empty());
+    cx.simulate_input(fx.handle, "replays");
+    settle(cx, &fx);
+    keys(cx, &fx, "alt-enter");
+    assert!(shown(cx, &fx).is_empty());
+    assert!(toasts(cx, &fx).contains(&(
+        ToastKind::Info,
+        "AI filter: no items match \"replays\"".into()
+    )));
+}
+
+#[gpui_kit::test]
+fn without_a_language_model_alt_enter_explains_and_sends_nothing(cx: &mut TestAppContext) {
+    let ai = Scripted::default();
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "Invoice");
+    assert!(status(cx, &fx).is_empty(), "no hint without a model");
+    keys(cx, &fx, "alt-enter");
+    let message = "AI filter needs a language model. Set one up in Settings → AI.";
+    assert_eq!(toasts(cx, &fx), [(ToastKind::Error, message.into())]);
+    assert_eq!(status(cx, &fx), [message]);
+    assert!(fx.ai.generated().is_empty());
+    assert_eq!(shown(cx, &fx).len(), 3, "the substring filter still works");
+}
+
+#[gpui_kit::test]
+fn a_backend_failure_or_malformed_reply_is_reported(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.fail("rate_limited", "Provider is rate limited");
+    ai.reply("I could not decide.");
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "alt-enter");
+    assert!(toasts(cx, &fx).contains(&(
+        ToastKind::Error,
+        "AI filter failed: Provider is rate limited".into()
+    )));
+    keys(cx, &fx, "alt-enter");
+    assert!(toasts(cx, &fx).contains(&(
+        ToastKind::Error,
+        "The language model did not return a list of matching items.".into()
+    )));
+}
+
+#[gpui_kit::test]
+fn closing_the_window_cancels_its_requests_and_trips_their_owner_check(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "alt-enter");
+    let owner = fx.ai.generated()[0].owner.clone();
+    let caller = fx.ai.generated()[0].caller.clone();
+    assert!(!owner(), "the window is open");
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(owner(), "the owner check reports the closed window");
+    assert!(fx.ai.lock().cancelled_callers.contains(&caller));
+}

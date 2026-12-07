@@ -1,10 +1,12 @@
 //! GPUI-free product logic for the native shell. Everything here is unit
 //! tested through its public API; views only translate input into these calls.
 
+pub mod ai_filter;
 pub mod clipboard;
 pub mod coalesce;
 pub mod commands;
 pub mod content_search;
+pub mod contributions;
 pub mod details_columns;
 pub mod diff;
 pub mod file_icons;

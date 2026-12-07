@@ -1,0 +1,344 @@
+//! The native contribution registry (ADR 0033): what plugins add to the
+//! shell, as data. Palette commands, file-menu actions and Details columns,
+//! each owned by one plugin. Surfaces read the registry whenever they draw,
+//! so a registration made while the palette or a menu is open shows at once
+//! (#1270). Disposing a plugin removes everything it registered, and a
+//! failure is reported against the plugin that caused it (#782, #890).
+//!
+//! Generic over the handler `H` a registration runs, so it holds no GPUI
+//! types; `ui::plugins` stores closures here.
+
+/// A plugin that owns contributions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// Stable id, e.g. `ai-rename`.
+    pub id: String,
+    /// Shown in failure toasts and the Plugins dialog.
+    pub name: String,
+    /// The plugin's place in the plugin list. Menus and settings sort by it,
+    /// so registration completion order never reorders them (#782).
+    pub position: u32,
+}
+
+/// Which part of the file menu an action belongs to. AI actions share the
+/// `AI ›` submenu (R:comp-18, #625); the rest list in the plugin section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MenuGroup {
+    Ai,
+    Plugin,
+}
+
+/// Which selections a file-menu action applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applies {
+    /// Exactly one regular file.
+    OneFile,
+    /// One or more entries, files or folders.
+    AnySelection,
+    /// One or more regular files and no folders.
+    FilesOnly,
+}
+
+impl Applies {
+    /// Whether a selection of `(path, is_dir)` entries qualifies.
+    pub fn matches(self, selection: &[(String, bool)]) -> bool {
+        match self {
+            Applies::OneFile => matches!(selection, [(_, false)]),
+            Applies::AnySelection => !selection.is_empty(),
+            Applies::FilesOnly => {
+                !selection.is_empty() && selection.iter().all(|(_, is_dir)| !is_dir)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    /// A palette command, listed under `category`.
+    Command {
+        category: String,
+        keywords: Vec<String>,
+    },
+    /// A file-menu action.
+    MenuAction { group: MenuGroup, applies: Applies },
+    /// A Details column (`registerDetailColumns`).
+    Column { width: f32 },
+}
+
+/// One registration.
+#[derive(Debug, Clone)]
+pub struct Contribution<H> {
+    /// Unique across the registry, e.g. `ai-rename.suggest`.
+    pub key: String,
+    pub owner: String,
+    pub label: String,
+    pub kind: Kind,
+    pub handler: H,
+}
+
+/// Why a registration was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// No such owner is registered (it was disposed, or never was).
+    UnknownOwner,
+    /// Another registration already uses this key.
+    DuplicateKey,
+    /// Empty key or label.
+    Invalid,
+}
+
+#[derive(Debug, Clone)]
+pub struct Registry<H> {
+    owners: Vec<Owner>,
+    items: Vec<Contribution<H>>,
+    revision: u64,
+}
+
+impl<H> Default for Registry<H> {
+    fn default() -> Self {
+        Self {
+            owners: Vec::new(),
+            items: Vec::new(),
+            revision: 0,
+        }
+    }
+}
+
+impl<H: Clone> Registry<H> {
+    /// Bumped by every change; views that cache a projection compare it.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Adds `owner`, or updates its name and position.
+    pub fn add_owner(&mut self, owner: Owner) {
+        match self.owners.iter_mut().find(|o| o.id == owner.id) {
+            Some(existing) => *existing = owner,
+            None => self.owners.push(owner),
+        }
+        self.revision += 1;
+    }
+
+    pub fn owner(&self, id: &str) -> Option<&Owner> {
+        self.owners.iter().find(|o| o.id == id)
+    }
+
+    pub fn owners(&self) -> &[Owner] {
+        &self.owners
+    }
+
+    pub fn register(&mut self, item: Contribution<H>) -> Result<(), Refused> {
+        if item.key.trim().is_empty() || item.label.trim().is_empty() {
+            return Err(Refused::Invalid);
+        }
+        if self.owner(&item.owner).is_none() {
+            return Err(Refused::UnknownOwner);
+        }
+        if self.items.iter().any(|i| i.key == item.key) {
+            return Err(Refused::DuplicateKey);
+        }
+        self.items.push(item);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Removes one registration; whether it existed.
+    pub fn unregister(&mut self, key: &str) -> bool {
+        let before = self.items.len();
+        self.items.retain(|i| i.key != key);
+        let removed = self.items.len() != before;
+        if removed {
+            self.revision += 1;
+        }
+        removed
+    }
+
+    /// Removes `owner` and everything it registered.
+    pub fn dispose(&mut self, owner: &str) {
+        let before = (self.owners.len(), self.items.len());
+        self.owners.retain(|o| o.id != owner);
+        self.items.retain(|i| i.owner != owner);
+        if before != (self.owners.len(), self.items.len()) {
+            self.revision += 1;
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Contribution<H>> {
+        self.items.iter().find(|i| i.key == key)
+    }
+
+    fn position(&self, owner: &str) -> u32 {
+        self.owner(owner).map_or(u32::MAX, |o| o.position)
+    }
+
+    /// Registrations of one kind, by their owner's list position and, within
+    /// one owner, in registration order.
+    fn sorted(&self, keep: impl Fn(&Kind) -> bool) -> Vec<&Contribution<H>> {
+        let mut out: Vec<(u32, usize, &Contribution<H>)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| keep(&i.kind))
+            .map(|(n, i)| (self.position(&i.owner), n, i))
+            .collect();
+        out.sort_by_key(|(position, n, _)| (*position, *n));
+        out.into_iter().map(|(_, _, i)| i).collect()
+    }
+
+    pub fn commands(&self) -> Vec<&Contribution<H>> {
+        self.sorted(|k| matches!(k, Kind::Command { .. }))
+    }
+
+    /// The file-menu actions of `group` that apply to `selection`.
+    pub fn menu_actions(
+        &self,
+        group: MenuGroup,
+        selection: &[(String, bool)],
+    ) -> Vec<&Contribution<H>> {
+        self.sorted(|k| {
+            matches!(k, Kind::MenuAction { group: g, applies } if *g == group && applies.matches(selection))
+        })
+    }
+
+    pub fn columns(&self) -> Vec<&Contribution<H>> {
+        self.sorted(|k| matches!(k, Kind::Column { .. }))
+    }
+}
+
+/// The toast a failed handler raises (`<Plugin name>: <message>`,
+/// `e2e/plugin-failure-isolation.spec.ts`): it names the plugin, so a
+/// failure is never attributed to the shell or to another plugin (#782,
+/// #890).
+pub fn failure_message(plugin_name: &str, error: &str) -> String {
+    let error = error.trim();
+    if error.is_empty() {
+        format!("{plugin_name}: failed")
+    } else {
+        format!("{plugin_name}: {error}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(id: &str, position: u32) -> Owner {
+        Owner {
+            id: id.into(),
+            name: id.to_uppercase(),
+            position,
+        }
+    }
+
+    fn command(key: &str, owner: &str) -> Contribution<u8> {
+        Contribution {
+            key: key.into(),
+            owner: owner.into(),
+            label: key.into(),
+            kind: Kind::Command {
+                category: "AI".into(),
+                keywords: vec![],
+            },
+            handler: 0,
+        }
+    }
+
+    fn action(key: &str, owner: &str, applies: Applies) -> Contribution<u8> {
+        Contribution {
+            kind: Kind::MenuAction {
+                group: MenuGroup::Ai,
+                applies,
+            },
+            ..command(key, owner)
+        }
+    }
+
+    #[test]
+    fn contributions_list_by_plugin_position_not_by_completion_order() {
+        let mut r = Registry::default();
+        r.add_owner(owner("late", 2));
+        r.add_owner(owner("early", 1));
+        r.register(command("late.a", "late")).unwrap();
+        r.register(command("early.b", "early")).unwrap();
+        r.register(command("early.a", "early")).unwrap();
+        let keys: Vec<&str> = r.commands().iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["early.b", "early.a", "late.a"]);
+    }
+
+    #[test]
+    fn disposing_a_plugin_removes_only_its_contributions() {
+        let mut r = Registry::default();
+        r.add_owner(owner("a", 0));
+        r.add_owner(owner("b", 1));
+        r.register(command("a.x", "a")).unwrap();
+        r.register(command("b.x", "b")).unwrap();
+        let before = r.revision();
+        r.dispose("a");
+        assert!(r.revision() > before);
+        assert_eq!(r.commands().len(), 1);
+        assert_eq!(r.commands()[0].key, "b.x");
+        assert_eq!(
+            r.register(command("a.y", "a")),
+            Err(Refused::UnknownOwner),
+            "a disposed plugin cannot register again until re-added"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_or_empty_registration_is_refused_and_changes_nothing() {
+        let mut r = Registry::default();
+        r.add_owner(owner("a", 0));
+        r.register(command("a.x", "a")).unwrap();
+        let revision = r.revision();
+        assert_eq!(r.register(command("a.x", "a")), Err(Refused::DuplicateKey));
+        assert_eq!(r.register(command(" ", "a")), Err(Refused::Invalid));
+        assert_eq!(r.revision(), revision);
+    }
+
+    #[test]
+    fn every_registration_moves_the_revision_so_open_surfaces_requery() {
+        let mut r = Registry::default();
+        r.add_owner(owner("a", 0));
+        let open = r.revision();
+        r.register(command("a.late", "a")).unwrap();
+        assert_ne!(r.revision(), open);
+        assert!(r.unregister("a.late"));
+        assert!(!r.unregister("a.late"));
+    }
+
+    #[test]
+    fn menu_actions_follow_their_selection_rule() {
+        let mut r = Registry::default();
+        r.add_owner(owner("a", 0));
+        r.register(action("one", "a", Applies::OneFile)).unwrap();
+        r.register(action("files", "a", Applies::FilesOnly))
+            .unwrap();
+        r.register(action("any", "a", Applies::AnySelection))
+            .unwrap();
+        let keys = |sel: &[(String, bool)]| -> Vec<String> {
+            r.menu_actions(MenuGroup::Ai, sel)
+                .iter()
+                .map(|c| c.key.clone())
+                .collect()
+        };
+        let file = ("/a.txt".to_string(), false);
+        let dir = ("/d".to_string(), true);
+        assert_eq!(keys(std::slice::from_ref(&file)), ["one", "files", "any"]);
+        assert_eq!(keys(&[file.clone(), file.clone()]), ["files", "any"]);
+        assert_eq!(keys(std::slice::from_ref(&dir)), ["any"]);
+        assert_eq!(keys(&[file, dir]), ["any"]);
+        assert!(keys(&[]).is_empty());
+        assert!(r
+            .menu_actions(MenuGroup::Plugin, &[("/a".into(), false)])
+            .is_empty());
+    }
+
+    #[test]
+    fn a_failure_names_its_plugin() {
+        assert_eq!(
+            failure_message("Theme from Image", " palette service unavailable "),
+            "Theme from Image: palette service unavailable"
+        );
+        assert_eq!(failure_message("AI Rename", ""), "AI Rename: failed");
+    }
+}

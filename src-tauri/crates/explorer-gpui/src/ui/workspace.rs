@@ -37,6 +37,7 @@ use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::theme::{self, Tokens};
 
+mod ai_filter;
 mod notices;
 mod tabs;
 mod terminal_dock;
@@ -191,6 +192,11 @@ pub struct WorkspaceView {
     /// The SCM diff in the preview: the pane it came from and that pane's
     /// selected entry then. A new selection (or pane) closes it.
     diff_anchor: std::cell::RefCell<Option<(PaneId, Option<String>)>>,
+    /// This window's identity and lifetime for AI requests (ADR 0033).
+    ai: ai_filter::WindowAi,
+    /// Whether the default text profile was available when the filter box
+    /// last opened (shows the Alt+Enter hint).
+    ai_available: bool,
 }
 
 impl WorkspaceView {
@@ -210,6 +216,7 @@ impl WorkspaceView {
         cx.global_mut::<AppState>().workspaces.insert(client, me);
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
+        let ai = ai_filter::WindowAi::new(client, window, cx);
         let preview = cx.new(PreviewView::new);
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
@@ -272,6 +279,8 @@ impl WorkspaceView {
             theme_picker: None,
             applied_themes: 0,
             diff_anchor: Default::default(),
+            ai,
+            ai_available: false,
         };
         view.load_crash_notice(cx);
         let mut state = view.initial_pane_state(&start, cx);
@@ -1261,6 +1270,8 @@ impl WorkspaceView {
             |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
+                    // Editing the query returns to the substring filter.
+                    this.clear_ai_filter(cx);
                     this.active_pane()
                         .update(cx, |p, cx| p.set_filter(&text, cx));
                 }
@@ -1271,10 +1282,14 @@ impl WorkspaceView {
         self.active_pane()
             .update(cx, |p, _| p.state.filter_open = true);
         self.filter = Some((input, sub));
+        self.refresh_ai_availability(cx);
         cx.notify();
     }
 
     fn close_filter(&mut self, cx: &mut Context<Self>) {
+        if self.filter.is_some() {
+            self.clear_ai_filter(cx);
+        }
         if self.filter.take().is_some() {
             self.active_pane().update(cx, |p, cx| {
                 p.state.close_filter();
@@ -1513,6 +1528,19 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .gap_2()
+                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                    let m = &e.keystroke.modifiers;
+                    if crate::domain::ai_filter::is_ai_filter_key(
+                        &e.keystroke.key,
+                        m.alt,
+                        m.control,
+                        m.shift,
+                        m.platform,
+                    ) {
+                        this.run_ai_filter(cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.key == "escape" {
                         this.close_filter(cx);
@@ -1522,6 +1550,19 @@ impl WorkspaceView {
                 }))
                 .child(Icon::new(IconName::Search).with_size(tk.px(14.)))
                 .child(Input::new(input).small().cleanable(true))
+                .children(self.ai_filter_line(cx).map(|line| {
+                    div()
+                        .id("filter-ai-status")
+                        .test_support()
+                        .flex_none()
+                        .max_w(tk.px(320.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(line.clone().test_text(line))
+                }))
                 .into_any_element()
         } else if let Some((input, _)) = &self.address {
             div()

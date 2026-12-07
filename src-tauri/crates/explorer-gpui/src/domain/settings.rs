@@ -82,6 +82,9 @@ pub struct Settings {
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
+    /// Configured wallpaper image path (`backgroundImage`, read by Theme from
+    /// Wallpaper).
+    pub background_image: String,
     /// The layout theme (#1306, `domain::layout`): a built-in id
     /// (`default`, `floating-islands`, `hairline-ledger`, `soft-cards`) or a
     /// `<config>/layouts/*.css` file's name, `.css` included, as the
@@ -175,6 +178,7 @@ impl Default for Settings {
             row_thumbnails: false,
             zoom_level: 100,
             theme: "light".into(),
+            background_image: String::new(),
             layout_theme: crate::domain::layout::DEFAULT_ID.into(),
             floating_islands: false,
             compact: false,

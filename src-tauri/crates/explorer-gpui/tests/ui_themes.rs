@@ -23,8 +23,8 @@ use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString, TestAppContext,
-    WindowBounds, WindowOptions, px, size,
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -557,4 +557,123 @@ fn theme_picker_scroll_follows_keyboard_selection(cx: &mut TestAppContext) {
             && f32::from(row_bounds.bottom()) <= f32::from(list_bounds.bottom()) + 1.0,
         "initial selection {row_bounds:?} must scroll into visible list {list_bounds:?}"
     );
+}
+
+/// `e2e/theme-from-image.spec.ts` + `RM-36`: right-clicking a single image
+/// offers "Create Theme from Image" in the AI submenu, runs the platform's
+/// median-cut palette extractor, writes `<themes_dir>/img-<name>.css`,
+/// applies the generated theme live, and "Create Theme from Wallpaper"
+/// explains when no wallpaper is configured.
+#[gpui_kit::test]
+fn theme_from_image_generates_writes_and_applies_a_theme(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let img_path = fx.config.parent().unwrap().join("files/sunset.png");
+    let mut buf = image::RgbImage::new(32, 32);
+    for (x, y, px) in buf.enumerate_pixels_mut() {
+        *px = if x < 8 && y < 8 {
+            image::Rgb([0xd9, 0x85, 0x00])
+        } else {
+            image::Rgb([0x1a, 0x22, 0x33])
+        };
+    }
+    buf.save(&img_path).unwrap();
+    let img_wire = s(&img_path);
+
+    let ai_items = cx.read(|cx| {
+        AppState::get(cx).plugins.menu_actions(
+            explorer_gpui::domain::contributions::MenuGroup::Ai,
+            &[(img_wire.clone(), false)],
+        )
+    });
+    assert!(
+        ai_items.iter().any(|(_, l)| l == "Create Theme from Image"),
+        "AI submenu must offer Create Theme from Image: {ai_items:?}"
+    );
+
+    let inv = ui::plugins::Invocation {
+        folder: s(&fx.config.parent().unwrap().join("files")),
+        selection: vec![(img_wire.clone(), false)],
+        workspace: fx.ws.downgrade(),
+    };
+    let ok = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::plugins::run("theme-from-image.create", &inv, w, cx)
+        })
+        .unwrap();
+    assert!(ok);
+    settle(cx, &fx);
+
+    assert_eq!(saved_theme(&fx).as_deref(), Some("img-sunset"));
+    assert!(fx.config.join("themes/img-sunset.css").is_file());
+    let applied = cx.read(|cx| Tokens::get(cx).t);
+    assert!(applied.dark, "dominant dark navy produces a dark theme");
+    // Vibrant orange block drives the accent (high R, medium G, low B).
+    assert!(
+        applied.accent.0 > 180 && applied.accent.1 > 90 && applied.accent.2 < 60,
+        "expected orange accent from image, got {:?}",
+        applied.accent
+    );
+    let all_texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        all_texts
+            .iter()
+            .any(|t| t.contains("Theme \"sunset\" created and applied")),
+        "toast shown: {all_texts:?}"
+    );
+
+    // Create Theme from Wallpaper without a configured wallpaper explains itself.
+    let ok = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::plugins::run("theme-from-image.fromWallpaper", &inv, w, cx)
+        })
+        .unwrap();
+    assert!(ok);
+    settle(cx, &fx);
+    let all_texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        all_texts.iter().any(|t| t.contains("No wallpaper set")),
+        "wallpaper toast shown: {all_texts:?}"
+    );
+}
+
+/// `e2e/theme-from-image-selection.spec.ts`: hides "Create Theme from Image"
+/// for non-images, directories, multi-selection, and virtual images.
+#[gpui_kit::test]
+fn theme_from_image_is_hidden_for_non_images_multi_selection_and_virtual_paths(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::domain::contributions::MenuGroup;
+    let _fx = fixture(cx);
+    let offered = |sel: &[(String, bool)]| {
+        cx.read(|cx| {
+            AppState::get(cx)
+                .plugins
+                .menu_actions(MenuGroup::Ai, sel)
+                .into_iter()
+                .any(|(_, label)| label == "Create Theme from Image")
+        })
+    };
+    assert!(!offered(&[("/home/user/Documents/notes.md".into(), false)]));
+    assert!(!offered(&[("/home/user/Pictures".into(), true)]));
+    assert!(!offered(&[
+        ("/home/user/Pictures/photo1.jpg".into(), false),
+        ("/home/user/Pictures/photo2.jpg".into(), false),
+    ]));
+    assert!(!offered(&[("demo://theme-source.png".into(), false)]));
+    assert!(!offered(&[("trash://deleted.png".into(), false)]));
+    assert!(offered(&[("/home/user/Pictures/photo1.jpg".into(), false)]));
 }

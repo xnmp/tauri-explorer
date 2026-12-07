@@ -198,6 +198,19 @@ fn the_ai_submenu_offers_the_image_items_only_for_images_they_accept(cx: &mut Te
     assert!(!items
         .iter()
         .any(|i| i.contains("Nano Banana") || i.contains("Upscale")));
+    fx.keys(cx, "escape");
+    fx.keys(cx, "escape");
+    // Disabling the plugin removes its item.
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("nano-banana", false, cx));
+    fx.settle(cx);
+    fx.right_click(cx, "image.png");
+    fx.menu_click(cx, "AI");
+    let items = fx.texts_in(cx, "ai-submenu");
+    assert!(
+        !items.contains(&"Edit with Nano Banana".to_string()),
+        "{items:?}"
+    );
+    assert!(items.contains(&"Upscale Image".to_string()));
 }
 
 #[gpui_kit::test]

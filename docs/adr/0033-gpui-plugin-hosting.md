@@ -109,10 +109,14 @@ Native hosts of web-based plugin UI take one of three routes:
   dialogs) still need the WebView app; the parity ledger marks those specs
   N/A (WebView), citing this ADR, rather than Gap. Their services,
   jobs and AI operations work in both shells.
-- The image-generation built-ins (Nano Banana, Upscale) are not ported: their
-  provider adapters (`src-tauri/src/nano_banana.rs`, `upscale.rs`, `fal.rs`)
-  are still in the Tauri crate. Moving them into `explorer-platform` is a
-  separate shared-crate change (#2023).
+- The image-generation built-ins (Nano Banana, Upscale) are native
+  contributions too, since their providers moved into `explorer-platform`
+  (#2076): the shell starts their jobs through `start_nano_banana_job` /
+  `start_upscale_job` behind `AppState::image_jobs`, reads their keys from
+  the plugin storage the WebView shares, and shows their progress, Retry and
+  the durable package jobs (Cancel, Resume, Dismiss) in its own job
+  surfaces. The platform offers no cancel for a running built-in image job,
+  as under the WebView.
 - Adding a contribution kind means a registry kind plus its native renderer,
   tested headlessly and in the layout-invariant sweep. There is no generic
   escape hatch to keep working.

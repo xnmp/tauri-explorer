@@ -17,10 +17,19 @@ closes the window while the fixture still holds the view.
 **Related.** A test that checks a dialog's release (the Language models
 test generation cancelled when Settings closes) must drop its own handle
 to the dialog first, or it observes the test's reference, not the app's.
-`ui::mutations::retire` (file-history sessions) still follows `on_release`
-only, so the rename box's suggestion takes the window's AI owner
+`ui::mutations::retire` (file-history sessions) followed `on_release`
+only, so the rename box's suggestion took the window's AI owner
 (`AppState::ai_owners`) instead of the session's: the review found its
 check never tripped on close (`ui_plugins::the_rename_suggestion_request_stops_when_its_window_closes`).
+Batch H made `retire` follow `on_window_closed` too
+(`ui_windows::closing_a_window_retires_its_session_while_its_view_is_still_held`),
+and the image jobs' outcome channel closes with the window
+(`docs/lessons/2022-gpui-image-jobs.md`).
+
+**Same shape, wider scope.** Per-window state kept in a process global
+leaks across windows: the row focus ring's `:focus-visible` modality was one
+global, so a key press in one window showed the ring in all of them. It is
+keyed by window now (`ui_windows::a_key_press_shows_the_focus_ring_only_in_its_own_window`).
 
 **Same shape, different trigger.** The filter bar's AI filter ended only
 when a pane was activated by the mouse; keyboard pane and tab switches

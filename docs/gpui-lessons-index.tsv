@@ -399,7 +399,7 @@ L:994-details-image-resolution	lesson	Details image resolution	lazy header read 
 L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	HONOURED-TESTED	-	file-list-views
 L:README	lesson	Lessons — one file per issue	per-issue files avoid append conflicts	merge conflict,lessons file	N/A-INFRA	-	-	other
 L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	HONOURED-TESTED	-	marquee
-L:ai-operation-elapsed-stops	lesson	A settled AI job's duration must end at settlement, not at its last update	duration used updated_at not settled_at	duration keeps growing,jobs panel	RULE	FEATURE-NOT-PORTED	-	ai
+L:ai-operation-elapsed-stops	lesson	A settled AI job's duration must end at settlement, not at its last update	duration used updated_at not settled_at	duration keeps growing,jobs panel	RULE	HONOURED-TESTED	-	ai
 L:ai-ops-auto-settle-review	lesson	Automatic AI settlement must reconcile custody before releasing claims	status query before settle after restart	paid result lost,restart,provider	RULE	FEATURE-NOT-PORTED	-	ai
 L:ai-ops-bound-spool-sweep	lesson	Acquisition release cancels a pending bound host spool	release marks bound spools released	reference state machine failure,spool	RULE	FEATURE-NOT-PORTED	-	ai
 L:ai-ops-custody-tenth-review	lesson	AI custody must follow OS completion and artifact authority	cancel is request; preserve natural exit output	cancelled mislabel,stdout recovery,quota	RULE	FEATURE-NOT-PORTED	-	ai
@@ -459,7 +459,7 @@ A:045	archive	fix/delete-modal-lingers-move-progress-to-toast: Confirm closes th
 A:046	archive	fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs	Refresh broadcasts must reach inactive tabs	cut indicator,paste,tab,stale listing	RULE	HONOURED-UNTESTED	-	watcher-refresh
 A:047	archive	investigate/preview-renders-faster-than-thumbnails (issue #69): Different pipelines, not a bug	Preview vs thumbnail pipelines differ	preview,thumbnail,asset protocol,latency	N/A-WEBVIEW	-	-	preview
 A:048	archive	fix/cached-previews-update-when-file-changes: Bust mtime through both layers	Preview cache key includes mtime/size	preview,stale,edited externally,cache	RULE	HONOURED-UNTESTED	-	preview
-A:049	archive	feat/manual-hide-via-right-click-context-menu: Per-folder hide list piggybacks the dotfile dim	Per-folder manual hide list, all three views	hide,context menu,manually hidden,views	RULE	FEATURE-NOT-PORTED	-	file-list-views
+A:049	archive	feat/manual-hide-via-right-click-context-menu: Per-folder hide list piggybacks the dotfile dim	Per-folder manual hide list, all three views	hide,context menu,manually hidden,views	RULE	HONOURED-TESTED	-	file-list-views
 A:050	archive	feat/command-palette-sort-modifiers: piggyback existing toggle semantics	Sort commands reuse toggle-direction semantics	sort,palette,type,direction	RULE	HONOURED-UNTESTED	-	palette-commands
 A:051	archive	fix/recent-folders-list-shows-non-existent-paths: Lazy prune in the consumer	Prune recents in consumer on mount/visibility	recent,nonexistent,sidebar,prune	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
@@ -1011,7 +1011,7 @@ C:709551b0e	commit	fix: remove redundant repo-path header from git graph (#245)	
 C:fa5efb6f7	commit	fix: folder drop-target highlight no longer blinks while dragging over it (#242)	dragenter/dragleave child bubbling	drag,hover,blink,highlight	N/A-WEBVIEW	-	-	dnd
 C:badb4983c	commit	fix: marquee coordinate conversions use standardized CSS zoom on every engine (#241)	CSS zoom coordinate maths	marquee,zoom,offset	N/A-WEBVIEW	-	-	marquee
 C:57d91c031	commit	fix: directional pane split defaults move to Cmd/Super+Alt+P/L/;/' (#239)	default shortcut change	pane split,hotkey,defaults	RULE	HONOURED-UNTESTED	-	keybindings
-C:44f4140c9	commit	fix: Alt+M T opens the integrated terminal panel when the option is enabled (#237)	command wiring	terminal,Alt+M T	RULE	FEATURE-NOT-PORTED	-	terminal
+C:44f4140c9	commit	fix: Alt+M T opens the integrated terminal panel when the option is enabled (#237)	command wiring	terminal,Alt+M T	RULE	HONOURED-TESTED	-	terminal
 C:4b087d270	commit	fix: fullscreen preview centers under UI zoom, adds drag-pan and cursor-anchored wheel zoom (#236)	preview pan/zoom	preview,fullscreen,pan,zoom	RULE	HONOURED-TESTED	-	preview
 C:61b66e823	commit	fix: tab strip blends seamlessly with the titlebar; unfocused tabs get a visible fill (#238)	CSS styling	tab strip,titlebar,fill	N/A-WEBVIEW	-	-	window-chrome
 C:539feaf1d	commit	fix: unfocused tab hover is an inset pill that respects the active tab's fillet (#235)	CSS hover	tab,hover,fillet	RULE	HONOURED-TESTED	-	window-chrome
@@ -1025,7 +1025,7 @@ C:e916e7e64	commit	fix: multi-pane amendments — titlebar tabs, per-pane miller
 C:7c908162e	commit	fix: git graph VSCode layout, engine-correct zoom menus, diff highlighting, SCM placement (#227)	CSS zoom and layout	graph,layout,zoom,menu	N/A-WEBVIEW	-	-	git-graph
 C:ae0bf3c5b	commit	fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221)	inline diffs and fuzzy scoring	graph,diff,commit details	RULE	FEATURE-NOT-PORTED	-	git-graph
 C:316e8d8b8	commit	fix: mobile preview overlay covered all but one explorer row (#218)	website CSS	website,mobile	N/A-INFRA	-	-	other
-C:377cdd833	commit	fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209)	AI plugin arg injection, asset scope	nano-banana,injection,asset protocol	RULE	FEATURE-NOT-PORTED	-	ai
+C:377cdd833	commit	fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209)	AI plugin arg injection, asset scope	nano-banana,injection,asset protocol	RULE	HONOURED-UNTESTED	-	ai
 C:9e0a71f9c	commit	fix: security audit Tier 1 — decode limits, selection contract, hardening (#208)	image decode limits, 0600 reports	decode,PNG bomb,memory,preview	RULE	UNCLEAR	-	preview
 C:c4ffc6254	commit	fix: mod palette landed inside portal's cfg gate, breaking non-Linux builds (#204)	cfg gating	build,cfg,non-Linux	N/A-INFRA	-	-	other
 C:b7e53d755	commit	fix: terminal opened blank when the prompt raced listener registration (#201)	PTY output vs listener race	terminal,blank,race	RULE	FEATURE-NOT-PORTED	-	terminal
@@ -1286,7 +1286,7 @@ C:de60f1718	commit	fix: prevent chord suffix keys from triggering type-ahead nav
 C:9bae960b5	commit	fix: reduce delete modal lag and thumbnail flicker in tiles view	duplicate of f4dd82399	delete modal,lag	N/A-WEBVIEW	-	-	file-list-views
 C:cf7126f8a	commit	fix: allow new folder creation in empty directories	duplicate of 4d9895cc3	new folder,empty	DUP	-	-	file-ops
 C:ab6ef88e2	commit	fix: relax flaky perf test thresholds from 200ms to 500ms	e2e threshold	perf,flaky,e2e	N/A-INFRA	-	-	other
-C:43bdba745	commit	fix: deduplicate Nano Banana output filename (#feat/nano-banana)	AI image output name collision	nano banana,output filename,exists	RULE	FEATURE-NOT-PORTED	-	ai
+C:43bdba745	commit	fix: deduplicate Nano Banana output filename (#feat/nano-banana)	AI image output name collision	nano banana,output filename,exists	RULE	HONOURED-TESTED	-	ai
 C:65a9aa3c1	commit	fix: deduplicate output filename when file already exists	duplicate of 43bdba745	output filename,exists	DUP	-	-	ai
 C:5be3712e8	commit	fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode)	hyprpaper config value	wallpaper,hyprpaper,fit mode	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 C:3eaa6904a	commit	fix: use fill instead of cover for hyprpaper wallpaper fit_mode	duplicate of 5be3712e8	wallpaper,hyprpaper	DUP	-	-	linux-desktop-integration
@@ -1488,7 +1488,7 @@ C:c00b8fe66	commit	fix: navigate to parent when current directory is deleted	fil
 C:441c1658d	commit	fix: add native drop handler for drag-to-quick-access bookmarking	drop folder on sidebar adds bookmark	drag,bookmark,sidebar,drop	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
 C:0687569f4	commit	fix: make clipboard app-global via Tauri inter-window events	clipboard shared across windows	clipboard,windows,paste	RULE	FEATURE-NOT-PORTED	-	multi-window
 C:55ef1a533	commit	fix: prevent tiles view from freezing by progressive rendering	DOM node count in tiles	tiles,freeze,large folder	N/A-WEBVIEW	-	-	file-list-views
-C:efe4dbeff	commit	fix: use correct terminal-specific args for open in terminal	per-terminal cwd flags	terminal,working directory,open in terminal	RULE	FEATURE-NOT-PORTED	-	terminal
+C:efe4dbeff	commit	fix: use correct terminal-specific args for open in terminal	per-terminal cwd flags	terminal,working directory,open in terminal	RULE	HONOURED-UNTESTED	-	terminal
 C:6949f9ac6	commit	fix: correct context menu position with CSS zoom and viewport clamping	menu clamped inside viewport	context menu,offscreen,clamp	RULE	HONOURED-UNTESTED	-	file-list-views
 C:b7854a5cb	commit	fix: resolve keyboard shortcut conflicts (F5, F6, Ctrl+Tab)	duplicate default shortcuts	shortcut,conflict,F5,Ctrl+Tab	RULE	HONOURED-TESTED	-	keybindings
 C:09a0d924e	commit	fix: Prevent triple paste by stopping event propagation	paste handled by multiple handlers	paste,duplicate,triple	N/A-WEBVIEW	-	-	clipboard

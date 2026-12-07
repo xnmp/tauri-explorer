@@ -40,8 +40,12 @@ run and no web view is embedded. AI features call the host text service
 through `AppState::ai` (`model::ai::TextService`), never a provider or the
 Gemini CLI directly. Every AI request names its window's caller and an
 owner check that trips when that window closes. API keys travel only as
-`model::ai::Secret` from their masked field to the service: never store,
-log or render one. Tests use `tests/common/ai.rs`'s scripted service and
+`model::ai::Secret` from their masked field to the service (the AI
+credential store, or for Nano Banana and Upscale the plugin storage the
+WebView shares, read again at each job start): never keep one in shell
+state, log or render it. Image jobs start through `AppState::image_jobs`,
+their keys come from `AppState::plugin_keys` and package jobs from
+`AppState::package_jobs`; tests install fakes (`tests/ui_image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and
 `model::plugins::Memory`; nothing may touch the user's plugin profile or
 keyring.
 

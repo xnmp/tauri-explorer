@@ -367,6 +367,10 @@ SCM panel residuals: discard, hunk staging, init, ignore actions, abort/continue
 
 Residual (review D3): Stage / Unstage / Discard on a staged rename act on the new path only, as in the WebView (`scm-sidebar-actions.ts` sends `row.path`); unchanged here.
 
+Residual (re-review R1): the diff header's Discard chooses "run at once" (tracked) or "Remove untracked file?" (untracked) from the panel's last status (`ui/scm.rs` `diff_action`). A file that became untracked outside the app before the watcher reloads the panel (`git rm --cached f && git commit`) is deleted without a dialog. The WebView never confirms a diff Discard, so this is no worse than parity; closing it means deciding tracked/untracked at act time.
+
+Residual (re-review R2, cosmetic): when the repository is deleted while a Discard dialog is open, the refusal toast says "the panel now shows another repository" although it shows none.
+
 Scar rows (17):
 
 | Scar row | Status | Feature | Rule or fix |

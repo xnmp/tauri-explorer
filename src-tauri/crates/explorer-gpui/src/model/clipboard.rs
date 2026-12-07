@@ -138,7 +138,17 @@ impl OsClipboard for Platform {
 /// (`coordinator.rs`), for tests and as the default. Tests act as "another
 /// program" through [`Memory::replace_externally`] and friends.
 #[derive(Clone, Default)]
-pub struct Memory(Arc<Mutex<MemoryState>>);
+pub struct Memory {
+    state: Arc<Mutex<MemoryState>>,
+    /// Serializes overlapping `publish` calls in FIFO queue order, matching
+    /// `explorer-platform`'s clipboard worker (#835).
+    publish_queue: Arc<futures::lock::Mutex<()>>,
+}
+
+type PublishGate = (
+    futures::channel::oneshot::Sender<()>,
+    futures::channel::oneshot::Receiver<()>,
+);
 
 #[derive(Default)]
 struct MemoryState {
@@ -153,6 +163,7 @@ struct MemoryState {
     image_probe_error: Option<String>,
     image_paste_error: Option<String>,
     image_gate: Option<futures::channel::oneshot::Receiver<()>>,
+    publish_gates: std::collections::HashMap<String, PublishGate>,
 }
 
 impl MemoryState {
@@ -173,7 +184,7 @@ fn ready<T: Send + 'static>(value: Result<T, String>) -> ClipFuture<T> {
 
 impl Memory {
     fn with<R>(&self, f: impl FnOnce(&mut MemoryState) -> R) -> R {
-        f(&mut self.0.lock().expect("clipboard state"))
+        f(&mut self.state.lock().expect("clipboard state"))
     }
 
     /// Another program put `paths` (wire) on the clipboard.
@@ -227,22 +238,53 @@ impl Memory {
         self.with(|s| s.image_gate = Some(rx));
         tx
     }
+
+    /// Holds the next `publish` whose first path equals `path` (wire) after it
+    /// enters the FIFO publish queue and before it writes to the clipboard.
+    /// The returned receiver fires when the publish reaches the head of the
+    /// queue; send on (or drop) the sender to let it complete.
+    pub fn hold_publish(
+        &self,
+        path: &str,
+    ) -> (
+        futures::channel::oneshot::Receiver<()>,
+        futures::channel::oneshot::Sender<()>,
+    ) {
+        let (started_tx, started_rx) = futures::channel::oneshot::channel();
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        self.with(|s| {
+            s.publish_gates
+                .insert(path.to_string(), (started_tx, release_rx));
+        });
+        (started_rx, release_tx)
+    }
 }
 
 impl OsClipboard for Memory {
     fn publish(&self, paths: Vec<String>, op: Op) -> ClipFuture<Snapshot> {
-        ready(self.with(|s| {
-            if paths.is_empty() {
-                return Err("No paths to copy".into());
+        let this = self.clone();
+        Box::pin(async move {
+            let _turn = this.publish_queue.lock().await;
+            let gate = paths
+                .first()
+                .and_then(|first| this.with(|s| s.publish_gates.remove(first)));
+            if let Some((started_tx, release_rx)) = gate {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
             }
-            if let (Op::Cut, Some(reason)) = (op, &s.refuse_cut) {
-                return Err(reason.clone());
-            }
-            s.revision += 1;
-            s.paths = paths.clone();
-            s.selection = Some((paths, op));
-            Ok(s.current())
-        }))
+            this.with(|s| {
+                if paths.is_empty() {
+                    return Err("No paths to copy".into());
+                }
+                if let (Op::Cut, Some(reason)) = (op, &s.refuse_cut) {
+                    return Err(reason.clone());
+                }
+                s.revision += 1;
+                s.paths = paths.clone();
+                s.selection = Some((paths, op));
+                Ok(s.current())
+            })
+        })
     }
 
     fn snapshot(&self) -> ClipFuture<Snapshot> {

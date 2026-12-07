@@ -595,7 +595,7 @@ A:178	archive	2026-06-14 Windows compatibility pass (deferred issues + marquee z
 A:179	archive	2026-06-15 Windows feature batch (filter, preview, drives, paste, thumbnails)	CSS specificity; Svelte microtask lag; Windows features	hidden,filter,specificity,screenshot	N/A-WEBVIEW	-	-	settings
 A:180	archive	2026-06-16 Windows fixes batch (context menu, history, drives, preview, sort)	Double zoom division on fixed overlays per engine	context menu,zoom,offset,windows	N/A-WEBVIEW	-	-	themes-zoom
 A:181	archive	2026-06-23 UI batch (rename box, auto-enter, SVG preview, frecency, history menu)	Fixed-width rename input; measure text to size	rename,box,width,long name	RULE	UNCLEAR	-	file-list-views
-A:182	archive	2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool	Label prefix used for lifecycle; closing original killed app	ctrl+n,close window,app exits,warm	RULE	FEATURE-NOT-PORTED	-	multi-window
+A:182	archive	2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool	Label prefix used for lifecycle; closing original killed app	ctrl+n,close window,app exits,warm	RULE	HONOURED-TESTED	ui_windows::closing_the_original_window_keeps_the_child_window_alive_and_functional	multi-window
 A:183	archive	2026-07-04 feat/plugin-api-foundation: plugin system (#142)	Disposer removing by object identity fails on proxy	plugin toggle,menu item remains	N/A-WEBVIEW	-	-	plugins
 A:184	archive	fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces	Orphaned component; diff actions not in new surface	diff,stage,unstage,discard	RULE	FEATURE-NOT-PORTED	-	scm
 A:185	archive	2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208)	Crafted image header allocates huge buffer before resize	image,decompression,oom,huge dimensions	RULE	UNCLEAR	-	preview
@@ -875,7 +875,7 @@ C:7abe389c5	commit	fix: adapt watcher refresh cadence to slow listings (#620)	ba
 C:9e27bbef3	commit	fix: reload symlinked config targets (#626)	watch canonical target of symlinked config	symlink,dotfiles,config,autoreload	RULE	HONOURED-TESTED	-	settings
 C:1e78ac387	commit	fix: group AI context-menu actions (#625)	menu grouping of plugin items	ai,context menu,submenu	RULE	HONOURED-TESTED	-	ai
 C:90ce2bb8c	commit	fix: refresh Miller columns after folder mutations (#623)	mutation events update column views	miller,delete,move,stale	RULE	HONOURED-TESTED	-	miller-columns
-C:f39b21d6f	commit	fix: focus address bar in new windows (#622)	focus handoff in warm window	new window,address bar,focus	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:f39b21d6f	commit	fix: focus address bar in new windows (#622)	focus handoff in warm window	new window,address bar,focus	RULE	HONOURED-TESTED	ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected	multi-window
 C:3a907337a	commit	fix: consolidate Windows installation (#581)	installer script and workflow	windows,installer,install	N/A-INFRA	-	-	other
 C:fed0ebea0	commit	fix: await pane loads during manager teardown (#614)	async teardown race in tab store	dispose,teardown,tab,race	N/A-WEBVIEW	-	-	tabs-panes
 C:f03fc32c0	commit	fix: copy path from context menu (#617)	context-menu Copy Path action	copy path,context menu,clipboard	RULE	HONOURED-TESTED	-	clipboard
@@ -1219,7 +1219,7 @@ C:3583d8ced	commit	fix: register miller column paths with fs watcher	Miller colu
 C:2d7792165	commit	fix: add post-build icon stamp to prevent macOS white plate background	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	macos
 C:cb6d36d0a	commit	fix detail view drag and drop overflow#2	CSS highlight overflow	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
 C:c24e0e25a	commit	fixed detailview drag and drop highlight border overflow	CSS highlight overflow	visual,coordinates,webview	N/A-WEBVIEW	-	-	dnd
-C:b4eaa1212	commit	fix: spawn new window at parent size, offset 30px to bottom-right	new-window geometry	missing,feature	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:b4eaa1212	commit	fix: spawn new window at parent size, offset 30px to bottom-right	new-window geometry	missing,feature	RULE	HONOURED-TESTED	ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected	multi-window
 C:b2f8b0268	commit	fix: create child windows via Rust with background_color to eliminate white flash	WebView white flash	visual,coordinates,webview	N/A-WEBVIEW	-	-	multi-window
 C:e7cf6a5ca	commit	fix: eliminate white flash on new window by persisting computed   background color	WebView white flash	visual,coordinates,webview	N/A-WEBVIEW	-	-	themes-zoom
 C:93db9546b	commit	fix: add macOS support for set as desktop background	wallpaper command for macOS	missing,feature	RULE	FEATURE-NOT-PORTED	-	other
@@ -1459,18 +1459,18 @@ C:8e847cd6c	commit	fix: reconcile UI facelift and thumbnail changes after merge 
 C:17b8a3649	commit	fix: compilation fixes for Rust tests and thumbnail module	compile fix	compile,tests	N/A-INFRA	-	-	thumbnails
 C:b4e83e3a6	commit	fix: batch UI polish — esc closes modals, toasts, nav bar fixes	Escape dismisses open modal dialogs	escape,modal,dialog	RULE	HONOURED-TESTED	-	keyboard-focus
 C:0e3484c02	commit	fix: child windows skip saved-state restoration, use URL path	new window opens at given path	new window,restore,path	RULE	HONOURED-TESTED	ui_windows::session_restores_multiple_windows_and_child_windows_skip_restore	multi-window
-C:52d0022ae	commit	fix: new windows inherit path/viewMode from last focused window	new window inherits context	new window,view mode,path	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:52d0022ae	commit	fix: new windows inherit path/viewMode from last focused window	new window inherits context	new window,view mode,path	RULE	HONOURED-TESTED	ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected	multi-window
 C:366e12792	commit	fix: null-check dataTransfer in cross-window drag handlers	DOM DataTransfer null in dragover	drag,dataTransfer,null	N/A-WEBVIEW	-	-	dnd
 C:c0e459b10	commit	fix: rapture theme folder icon color and details header background (tauri-6u0j)	theme CSS	rapture,folder icon,header	N/A-WEBVIEW	-	-	themes-zoom
 C:6483db2aa	commit	fix: make directory listing commands async to prevent UI freeze (tauri-cj2c)	sync Tauri commands block main thread	freeze,listing,sync command	N/A-WEBVIEW	-	-	listing-backend
 C:af008e067	commit	fix: broadcast file changes on undo/redo for cross-pane refresh (tauri-vz1q)	undo does not refresh other panes	undo,redo,stale pane	RULE	HONOURED-TESTED	-	undo-redo
-C:7880e21fc	commit	fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0)	cross-window DnD payload	drag,cross window,drop	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:7880e21fc	commit	fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0)	cross-window DnD payload	drag,cross window,drop	RULE	HONOURED-TESTED	ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it	multi-window
 C:efcd206ea	commit	fix: implement undo for delete operations (tauri-15y5)	trash undo	undo,delete,restore	RULE	HONOURED-TESTED	-	undo-redo
 C:29091632a	commit	fix: ignore keyboard events from inputs in ExplorerPane handler	list shortcuts steal keys from text inputs	typing,input,shortcut,space	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:0c4c164f4	commit	fix: path autocomplete trailing slash and dropdown clipping	trailing slash lists directory contents	autocomplete,trailing slash,address bar	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:5157bea49	commit	fix: show house icon in address bar breadcrumb for home directory	breadcrumb icon	breadcrumb,home icon	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:4422cd756	commit	fix: remove 32px marquee boundary in list/tiles views	marquee start region	marquee,boundary	RULE	HONOURED-UNTESTED	-	marquee
-C:b6a94a912	commit	fix: cross-window file change notifications via BroadcastChannel	cross-window refresh	multi window,stale,refresh	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:b6a94a912	commit	fix: cross-window file change notifications via BroadcastChannel	cross-window refresh	multi window,stale,refresh	RULE	HONOURED-TESTED	ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it	multi-window
 C:d9c8e661a	commit	fix: Ctrl+Shift+T opens new window when restoring from closed window	reopen closed tab/window	reopen,ctrl+shift+t,window	RULE	HONOURED-TESTED	ui_windows::ctrl_shift_t_reopens_a_closed_window_with_address_selected	multi-window
 C:7bd3e2c2a	commit	fix: make details view column headers opaque when scrolling	CSS header transparency	header,scroll,transparent	N/A-WEBVIEW	-	-	file-list-views
 C:28d24f858	commit	fix: resolve list/tiles view CSS bugs (icon shift, spacing, selection)	CSS layout in list/tiles	icon shift,spacing,selection	N/A-WEBVIEW	-	-	file-list-views
@@ -1480,7 +1480,7 @@ C:664131923	commit	fix: Style theme-select option elements with theme colors	nat
 C:ee3342076	commit	fix: navigate to parent when current directory is deleted or missing	refresh failure falls back to parent	deleted dir,refresh,parent	RULE	HONOURED-TESTED	-	navigation-history
 C:3b1ceb62b	commit	fix: clipboard copy/cut freezes window due to $effect infinite loop	Svelte effect loop	copy,freeze,effect	N/A-WEBVIEW	-	-	clipboard
 C:6edd68936	commit	fix: make clipboard commands async to prevent UI freeze	sync Tauri command blocking	clipboard,freeze	N/A-WEBVIEW	-	-	clipboard
-C:6c9d750f5	commit	fix: refresh source pane after cross-window drag-and-drop	source stale after cross-window move	drag,stale,refresh	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:6c9d750f5	commit	fix: refresh source pane after cross-window drag-and-drop	source stale after cross-window move	drag,stale,refresh	RULE	HONOURED-TESTED	ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it	multi-window
 C:14b86200c	commit	fix: symlink to directory now navigates instead of opening terminal	listing must stat through symlinks for kind	symlink,directory,open,navigate	SHARED-BACKEND	SHARED	-	listing-backend
 C:2ae00948d	commit	fix: context menu for list/tiles views and second right-click	DOM contextmenu handling	context menu,right-click	N/A-WEBVIEW	-	-	file-list-views
 C:5162f7b70	commit	fix: replace '/' text with folder icon in address bar breadcrumbs	breadcrumb visual	breadcrumb,icon	N/A-WEBVIEW	-	-	breadcrumbs-address
@@ -1489,7 +1489,7 @@ C:afeaa70f3	commit	fix: correct marquee selection box offset with CSS zoom	CSS z
 C:ecfd2673b	commit	fix: prevent browser context menu on double right-click	native browser menu	context menu,double right-click	N/A-WEBVIEW	-	-	file-list-views
 C:c00b8fe66	commit	fix: navigate to parent when current directory is deleted	file deletion of open dir falls back	delete,current dir,parent	RULE	HONOURED-TESTED	-	navigation-history
 C:441c1658d	commit	fix: add native drop handler for drag-to-quick-access bookmarking	drop folder on sidebar adds bookmark	drag,bookmark,sidebar,drop	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
-C:0687569f4	commit	fix: make clipboard app-global via Tauri inter-window events	clipboard shared across windows	clipboard,windows,paste	RULE	FEATURE-NOT-PORTED	-	multi-window
+C:0687569f4	commit	fix: make clipboard app-global via Tauri inter-window events	clipboard shared across windows	clipboard,windows,paste	RULE	HONOURED-TESTED	ui_windows::cross_window_overlapping_copy_publishes_latest_to_both_windows	multi-window
 C:55ef1a533	commit	fix: prevent tiles view from freezing by progressive rendering	DOM node count in tiles	tiles,freeze,large folder	N/A-WEBVIEW	-	-	file-list-views
 C:efe4dbeff	commit	fix: use correct terminal-specific args for open in terminal	per-terminal cwd flags	terminal,working directory,open in terminal	RULE	HONOURED-UNTESTED	-	terminal
 C:6949f9ac6	commit	fix: correct context menu position with CSS zoom and viewport clamping	menu clamped inside viewport	context menu,offscreen,clamp	RULE	HONOURED-UNTESTED	-	file-list-views
@@ -1570,7 +1570,7 @@ R:state-08	rule	Watchers and listings: - Miller columns cache ancestor listings 
 R:state-09	rule	Watchers and listings: - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the bu	opaque entry IDs, broadcastFileChange, no watcher	trash view,restore,recycle bin	RULE	FEATURE-NOT-PORTED	-	trash
 R:state-10	rule	Quick Open (#600, #651, #1007): Quick Open keeps local active-pane/recent/frecency matches immediate and caps 	bounded rendered list, cancel superseded walk	quick open,typing lag,cancel,stale	RULE	HONOURED-TESTED	-	quick-open
 R:state-11	rule	Windows: titles, launch and startup: - Native window titles have two phases: every creation path (Rust main, f	title before visibility, reactive sync	window title,path,tab switch	RULE	HONOURED-UNTESTED	-	window-chrome
-R:state-12	rule	Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c	launch URL vs warm dispatch after navigation	new window,address bar focus	RULE	FEATURE-NOT-PORTED	-	multi-window
+R:state-12	rule	Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c	launch URL vs warm dispatch after navigation	new window,address bar focus	RULE	HONOURED-TESTED	ui_windows::a_late_first_listing_keeps_what_was_typed	multi-window
 R:state-13	rule	Windows: titles, launch and startup: - Startup marks belong to one owner: `window-session` records `mount`/`se	window-session vs page marks	startup timing,marks	N/A-INFRA	-	-	startup-session
 R:state-14	rule	Previews: Preview file-kind precedence lives only in `domain/preview-kind.ts`. File loaders, image holds/cache	domain/preview-kind owns precedence, untracked reads	preview kind,double request	RULE	HONOURED-UNTESTED	-	preview
 R:state-15	rule	Previews: Video frames in `PreviewPane.svelte` come from `getVideoThumbnailData`, not the tile component. Keep	guard async result by path mtime size	video frame,stale thumbnail	RULE	FEATURE-NOT-PORTED	-	preview

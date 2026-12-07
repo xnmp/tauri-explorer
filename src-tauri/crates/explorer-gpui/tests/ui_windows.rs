@@ -1921,3 +1921,492 @@ fn titlebar_and_native_close_retire_only_the_requested_window(cx: &mut TestAppCo
     navigate(cx, fx.handle, &fx.ws, &beta);
     assert_eq!(names_in(cx, &fx.ws), ["dest.txt"]);
 }
+
+fn wait_signal(
+    cx: &mut TestAppContext,
+    rx: &mut futures::channel::oneshot::Receiver<()>,
+    label: &str,
+) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if let Ok(Some(())) = rx.try_recv() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("signal {label} never fired");
+}
+
+fn select_entry(cx: &mut TestAppContext, handle: AnyWindowHandle, path: &Path) {
+    let id = format!("entry-{}", s(path));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(id, cx);
+    })
+    .unwrap();
+    settle(cx, handle);
+}
+
+/// `clipboard-cross-window.spec.ts` ("both windows receive B and paste B from
+/// the native clipboard") + `C:0687569f4`: overlapping Copies from two windows
+/// serialize in FIFO queue order even when B's gate releases first; both
+/// windows observe B and paste only B into their respective folders.
+#[gpui_kit::test]
+fn cross_window_overlapping_copy_publishes_latest_to_both_windows(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-copy");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let latest = work.join("latest.txt");
+    let dest_a = fx.root.join("paste-in-A");
+    let dest_b = fx.root.join("paste-in-B");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&latest, "latest payload\n").unwrap();
+    fs::create_dir(&dest_a).unwrap();
+    fs::create_dir(&dest_b).unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    let (mut latest_started, latest_release) = clip.hold_publish(&s(&latest));
+
+    // Window A starts Copy(older.txt) -> reaches head of FIFO queue.
+    select_entry(cx, fx.handle, &older);
+    cx.simulate_keystrokes(fx.handle, "ctrl-c");
+    wait_signal(cx, &mut older_started, "older started");
+
+    // Window B starts Copy(latest.txt) -> queued behind A.
+    select_entry(cx, child, &latest);
+    cx.simulate_keystrokes(child, "ctrl-c");
+    cx.run_until_parked();
+
+    // Release B's gate FIRST: FIFO queue must still hold B behind A.
+    let _ = latest_release.send(());
+    cx.run_until_parked();
+    assert!(
+        latest_started.try_recv().unwrap().is_none(),
+        "FIFO queue keeps B behind held A even when B's gate releases first"
+    );
+
+    // Release A -> A finishes, then B runs and wins as latest.
+    let _ = older_release.send(());
+    wait_signal(cx, &mut latest_started, "latest started after older");
+    settle(cx, fx.handle);
+    settle(cx, child);
+
+    assert_eq!(clip.os_paths(), vec![s(&latest)]);
+    let content = cx.update(|cx| AppState::get(cx).clipboard.content().cloned());
+    assert_eq!(
+        content,
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&latest)],
+            op: explorer_gpui::domain::clipboard::Op::Copy,
+        })
+    );
+
+    // Both windows paste only latest.txt.
+    for (h, ws, dest) in [(fx.handle, &fx.ws, &dest_a), (child, &child_ws, &dest_b)] {
+        navigate(cx, h, ws, dest);
+        keys(cx, h, "ctrl-v");
+        assert_eq!(
+            fs::read_to_string(dest.join("latest.txt")).unwrap(),
+            "latest payload\n"
+        );
+        assert!(!dest.join("older.txt").exists());
+        assert!(names_in(cx, ws).contains(&"latest.txt".to_string()));
+    }
+    assert!(older.is_file() && latest.is_file());
+}
+
+/// `clipboard-cross-window.spec.ts` ("the latest Cut moves only B; an external
+/// Copy subsequently wins") + `C:0687569f4`.
+#[gpui_kit::test]
+fn cross_window_cut_moves_only_latest_and_external_copy_wins(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-cut");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let latest = work.join("latest.txt");
+    let external = work.join("external.txt");
+    let moved = fx.root.join("moved");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&latest, "latest payload\n").unwrap();
+    fs::write(&external, "external payload\n").unwrap();
+    fs::create_dir(&moved).unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    let (mut latest_started, latest_release) = clip.hold_publish(&s(&latest));
+
+    select_entry(cx, fx.handle, &older);
+    cx.simulate_keystrokes(fx.handle, "ctrl-x");
+    wait_signal(cx, &mut older_started, "older cut started");
+
+    select_entry(cx, child, &latest);
+    cx.simulate_keystrokes(child, "ctrl-x");
+    cx.run_until_parked();
+
+    let _ = older_release.send(());
+    wait_signal(cx, &mut latest_started, "latest cut started");
+    let _ = latest_release.send(());
+    settle(cx, fx.handle);
+    settle(cx, child);
+
+    assert_eq!(clip.os_paths(), vec![s(&latest)]);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).clipboard.content().cloned()),
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&latest)],
+            op: explorer_gpui::domain::clipboard::Op::Cut,
+        })
+    );
+
+    // Pasting in main moves only latest.txt, leaving older.txt intact.
+    navigate(cx, fx.handle, &fx.ws, &moved);
+    keys(cx, fx.handle, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(moved.join("latest.txt")).unwrap(),
+        "latest payload\n"
+    );
+    assert!(!latest.exists(), "latest was moved");
+    assert!(older.is_file(), "older stayed put");
+    assert!(names_in(cx, &fx.ws).contains(&"latest.txt".to_string()));
+
+    // An external Copy subsequently wins and pastes as Copy.
+    clip.replace_externally(vec![s(&external)]);
+    keys(cx, fx.handle, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(moved.join("external.txt")).unwrap(),
+        "external payload\n"
+    );
+    assert!(external.is_file(), "external copy leaves source intact");
+}
+
+/// `clipboard-cross-window.spec.ts` ("publishes a settled Copy even when its
+/// originating window closes") + `C:0687569f4`.
+#[gpui_kit::test]
+fn settled_copy_publishes_after_originating_window_closes(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-close");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let external = work.join("external.txt");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&external, "external payload\n").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    select_entry(cx, fx.handle, &external);
+    keys(cx, fx.handle, "ctrl-c");
+    assert_eq!(clip.os_paths(), vec![s(&external)]);
+
+    // Child starts Copy(older.txt), then closes BEFORE its publish finishes.
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    select_entry(cx, child, &older);
+    cx.simulate_keystrokes(child, "ctrl-c");
+    wait_signal(cx, &mut older_started, "child copy started");
+
+    cx.update_window(child, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(child_ws);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ui::workspace_of(child, cx)).is_none());
+
+    // Releasing the gate publishes to the OS clipboard and updates AppState::clipboard
+    // without needing a paste or manual snapshot in the surviving window.
+    let _ = older_release.send(());
+    settle(cx, fx.handle);
+    assert_eq!(clip.os_paths(), vec![s(&older)]);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).clipboard.content().cloned()),
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&older)],
+            op: explorer_gpui::domain::clipboard::Op::Copy,
+        })
+    );
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("{mode}: {action} tab keeps
+/// keyboard browsing after new-window address selection"): across Details,
+/// List and Tiles, after Escape closes the initial new-window address edit,
+/// opening a tab and switching by click or Ctrl+Shift+Tab keeps keyboard
+/// browsing (type-ahead, Enter, Ctrl+L) without re-opening the address bar.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let docs = root.join("Documents");
+    let project = docs.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(root.join("readme.txt"), "hi").unwrap();
+
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        for action in ["open", "switch-click", "switch-shortcut"] {
+            cx.executor().allow_parking();
+            let (handle, ws) = cx.update(|cx| {
+                let mut state = AppState::new(None);
+                state.blocking = BlockingPool::Executor;
+                state.home = s(&root);
+                state.watcher = Rc::new(ManualWatcher::default());
+                state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+                state.settings.set_view_mode(mode);
+                ui::init(state, cx);
+                cx.set_reduce_motion(true);
+                ui::open_workspace_window(
+                    ui::WindowRequest {
+                        path: s(&root),
+                        view: Some(mode),
+                        focus_address: true,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+                .unwrap()
+            });
+            settle(cx, handle);
+
+            let want = s(&root);
+            assert_eq!(
+                address(cx, handle, &ws),
+                Some((want.clone(), 0..want.len(), true)),
+                "{mode:?}/{action}: new window focused address bar"
+            );
+            press(cx, handle, "escape");
+            assert_eq!(address(cx, handle, &ws), None);
+
+            keys(cx, handle, "ctrl-t");
+            assert_eq!(ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+            match action {
+                "switch-click" => {
+                    cx.update_window(handle, |_, w, cx| {
+                        w.render_frame(cx);
+                        w.click(("tab", 0usize), cx);
+                    })
+                    .unwrap();
+                    settle(cx, handle);
+                }
+                "switch-shortcut" => {
+                    keys(cx, handle, "ctrl-shift-tab");
+                }
+                _ => {}
+            }
+            assert_eq!(
+                address(cx, handle, &ws),
+                None,
+                "{mode:?}/{action}: address bar stayed closed"
+            );
+
+            // Type-ahead selects Documents without opening address bar, then Enter enters it.
+            cx.update_window(handle, |_, w, cx| w.input("Doc", cx))
+                .unwrap();
+            settle(cx, handle);
+            assert_eq!(address(cx, handle, &ws), None);
+            let selected = ws.read_with(cx, |ws, cx| {
+                let st = &ws.active_pane().read(cx).state;
+                st.cursor()
+                    .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            });
+            assert_eq!(
+                selected.as_deref(),
+                Some("Documents"),
+                "{mode:?}/{action}: type-ahead selected Documents"
+            );
+            press(cx, handle, "enter");
+            assert_eq!(path_of(cx, &ws), s(&docs));
+            assert!(names_in(cx, &ws).contains(&"project".to_string()));
+
+            // Ctrl+L still opens the focused address bar with the new path.
+            keys(cx, handle, "ctrl-l");
+            let docs_wire = s(&docs);
+            assert_eq!(
+                address(cx, handle, &ws),
+                Some((docs_wire.clone(), 0..docs_wire.len(), true)),
+                "{mode:?}/{action}: Ctrl+L opened address bar"
+            );
+
+            let _ = cx.update_window(handle, |_, w, _| w.remove_window());
+            drop(ws);
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("opening a tab during slow
+/// window startup cancels pending address selection").
+#[gpui_kit::test]
+fn opening_a_tab_during_slow_new_window_startup_cancels_address_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_secs(2));
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    cx.run_until_parked();
+    assert!(
+        address(cx, child, &child_ws).is_some(),
+        "new window starts with address bar focused"
+    );
+
+    // Open a new tab BEFORE the initial slow listing finishes.
+    cx.simulate_keystrokes(child, "ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    assert_eq!(
+        address(cx, child, &child_ws),
+        None,
+        "opening a tab cancels address edit immediately"
+    );
+
+    // When the slow initial listings arrive, the address bar stays closed.
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+    assert_eq!(
+        address(cx, child, &child_ws),
+        None,
+        "late initial listing does not re-open address bar"
+    );
+    keys(cx, child, "ctrl-l");
+    assert!(
+        address(cx, child, &child_ws).is_some_and(|(_, _, f)| f),
+        "Ctrl+L still focuses the address bar afterwards"
+    );
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("new-window address selection
+/// survives a settings remount during initial navigation").
+#[gpui_kit::test]
+fn new_window_address_selection_survives_settings_change_during_slow_load(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("photo.jpg"), "img").unwrap();
+    cx.update(|cx| {
+        let st = cx.global_mut::<AppState>();
+        st.settings.show_preview_pane = true;
+        st.settings.preview_pane_position = "right".into();
+        st.listing_latency = Duration::from_secs(2);
+    });
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    cx.run_until_parked();
+
+    // Change preview dock position mid-initial-load (triggers settings_changed / layout update).
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.preview_pane_position = "bottom".into();
+        });
+    });
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+
+    let want = s(&fx.root);
+    assert_eq!(
+        address(cx, child, &child_ws),
+        Some((want.clone(), 0..want.len(), true)),
+        "address bar kept focus and full selection across settings change"
+    );
+    let dest = s(&alpha);
+    cx.update_window(child, |_, w, cx| w.input(&dest, cx))
+        .unwrap();
+    press(cx, child, "enter");
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+    assert_eq!(path_of(cx, &child_ws), dest);
+    assert!(names_in(cx, &child_ws).contains(&"photo.jpg".to_string()));
+}
+
+/// `A:182`: window lifecycle decisions use live registry state, never a
+/// hardcoded "main" label — closing the original first window leaves any child
+/// window alive, navigable, watched, and able to open new windows of its own.
+#[gpui_kit::test]
+fn closing_the_original_window_keeps_the_child_window_alive_and_functional(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("a.txt"), "a").unwrap();
+    fs::write(beta.join("b.txt"), "b").unwrap();
+
+    let (child, child_ws) = two_windows(cx, &fx);
+    let main_id = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let child_id = child_ws.read_with(cx, |ws, _| ws.client_id());
+
+    // Close the original window first.
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(fx.ws);
+    settle(cx, child);
+    assert!(cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none());
+    assert!(cx.update(|cx| !AppState::has_window(main_id, cx)));
+    assert!(cx.update(|cx| AppState::has_window(child_id, cx)));
+
+    // Child remains fully functional: navigates, watches, and opens its own child.
+    navigate(cx, child, &child_ws, &alpha);
+    assert_eq!(names_in(cx, &child_ws), ["a.txt"]);
+    fs::write(alpha.join("after-main-closed.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, child);
+    assert!(names_in(cx, &child_ws).contains(&"after-main-closed.txt".to_string()));
+
+    keys(cx, child, "ctrl-n");
+    let (grandchild, grandchild_ws) = new_window(cx, &[child]);
+    settle(cx, grandchild);
+    assert_eq!(path_of(cx, &grandchild_ws), s(&alpha));
+    press(cx, grandchild, "escape");
+    navigate(cx, grandchild, &grandchild_ws, &beta);
+    assert_eq!(names_in(cx, &grandchild_ws), ["b.txt"]);
+}
+
+/// Measures headless GPUI new-window creation-to-first-paint latency (for the
+/// warm-window pool N/A decision on `LN:warm-window` / `LN:warm-window-lifetime`).
+#[gpui_kit::test]
+fn measure_new_window_creation_to_first_paint(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let mut samples_us = Vec::new();
+    let mut known = vec![fx.handle];
+    for _ in 0..10 {
+        let t0 = std::time::Instant::now();
+        cx.simulate_keystrokes(fx.handle, "ctrl-n");
+        let (child, child_ws) = new_window(cx, &known);
+        cx.update_window(child, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        let elapsed_us = t0.elapsed().as_micros();
+        samples_us.push(elapsed_us);
+        known.push(child);
+        cx.update_window(child, |_, w, _| w.remove_window())
+            .unwrap();
+        drop(child_ws);
+        cx.run_until_parked();
+        known.pop();
+    }
+    samples_us.sort_unstable();
+    let median_ms = samples_us[samples_us.len() / 2] as f64 / 1000.0;
+    let p95_ms =
+        samples_us[(samples_us.len() * 95 / 100).min(samples_us.len() - 1)] as f64 / 1000.0;
+    let max_ms = *samples_us.last().unwrap() as f64 / 1000.0;
+    eprintln!(
+        "gpui headless new-window creation-to-first-paint (n=10): median={median_ms:.2}ms p95={p95_ms:.2}ms max={max_ms:.2}ms"
+    );
+    assert!(samples_us.len() == 10);
+}

@@ -721,6 +721,11 @@ impl AppState {
         }
     }
 
+    /// Whether `client` is currently registered in the live window registry.
+    pub fn has_window(client: u64, cx: &App) -> bool {
+        Self::get(cx).windows.contains_key(&client)
+    }
+
     /// Registers a live explorer window in the process window registry (`A:182`, #2007).
     pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
         cx.global_mut::<AppState>().windows.insert(

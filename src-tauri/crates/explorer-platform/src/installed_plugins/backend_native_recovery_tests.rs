@@ -251,14 +251,14 @@ fn native_startup_recovery_holds_readiness_and_shutdown_for_actual_io() {
             .unwrap()["execution"]["state"],
         "running"
     );
+    // The unrecovered claim keeps both packages busy. Since #1103 an explicit
+    // package change no longer waits for that claim: `drain_idle` admits it
+    // and cancels live work (AI operations never veto repair or removal), so
+    // probing it here would fence the very recovery this fixture observes.
     for package in [CONSUMER, PROVIDER] {
         assert!(
-            super::super::lifecycle::drain_idle(
-                super::super::service_host::store().unwrap(),
-                package
-            )
-            .is_err(),
-            "{package} was released for package changes before its claim was recovered"
+            store.busy(package).unwrap(),
+            "{package} was released before its claim was recovered"
         );
     }
     let operations = super::super::ai_operations::snapshot().unwrap();

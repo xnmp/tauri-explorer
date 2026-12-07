@@ -15,6 +15,7 @@ use std::fs;
 
 const LEGACY: &str = "fixture.legacy";
 const MODERN: &str = "fixture.modern";
+const COLD_LEGACY: &str = "fixture.cold-legacy";
 
 fn publish(root: &Path) {
     fs::create_dir_all(root).unwrap();
@@ -124,6 +125,9 @@ fn native_unreadable_ai_storage_keeps_legacy_backends_and_retries() {
     let config = config::config_dir().unwrap();
     let root = root().unwrap();
     publish(&root);
+    let mut entries = package::list(&root).unwrap();
+    entries.push(scripted(&root, COLD_LEGACY, 2, "quiesce"));
+    package::write_index(&root, &entries).unwrap();
     // The ledger cannot open: its directory path is occupied.
     fs::write(config.join("service-state"), b"not a directory").unwrap();
     super::initialize(app.handle().clone()).unwrap();
@@ -133,18 +137,24 @@ fn native_unreadable_ai_storage_keeps_legacy_backends_and_retries() {
     assert!(methods(&root, MODERN).is_empty());
     assert!(ensure_services().is_err());
     // The open failure is not cached. A later startup-recovery error still
-    // degrades: an interrupted package change now holds every backend.
+    // degrades: an interrupted package change now holds every backend start.
+    // A backend already running keeps answering (#1103: an active broker needs
+    // no startup admission, so its controls stay usable), so the hold is
+    // observed on a legacy package that has not started yet.
     fs::remove_file(config.join("service-state")).unwrap();
     fs::create_dir_all(root.join("upgrade-pending")).unwrap();
     fs::write(root.join("upgrade-pending/upgrade.json"), b"{").unwrap();
     assert!(ensure_services().is_err());
     assert!(service_host::store().is_ok());
-    assert!(backend::ensure(LEGACY).is_err());
+    assert!(backend::ensure(COLD_LEGACY).is_err());
+    assert!(methods(&root, COLD_LEGACY).is_empty());
     assert!(backend::ensure(MODERN).is_err());
+    assert!(serves(LEGACY));
     fs::remove_dir_all(root.join("upgrade-pending")).unwrap();
     ensure_services().unwrap();
     assert!(serves(MODERN));
     assert!(serves(LEGACY));
+    assert!(serves(COLD_LEGACY));
     shutdown();
     drop(app);
 }

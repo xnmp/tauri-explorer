@@ -480,6 +480,31 @@ fn dismissing_a_stopped_unknown_operation_clears_it_durably_and_keeps_its_eviden
         JobState::Discarded
     );
 }
+/// #2045: the host's terminal settlement can win the race with the consumer's
+/// own report. A provider-confirmed cancellation must then still be presented
+/// as Cancelled, the outcome the consumer reports, never as a lost output.
+#[test]
+fn host_settlement_presents_a_confirmed_cancellation_as_cancelled() {
+    use crate::service_state::job::JobState;
+    let (_root, s) = fixture();
+    let op = "host-settled-cancel";
+    s.register_job(job(op, 11)).unwrap();
+    start(&s, op);
+    call(&s, "cancel", json!({"operationId":op}), |_, _| {
+        Ok(cancelled(op))
+    })
+    .unwrap();
+    let settled = s
+        .reconcile_terminal_job("consumer", op)
+        .unwrap()
+        .expect("the confirmed cancellation settles its job");
+    assert_eq!(settled.state, JobState::Cancelled, "{settled:?}");
+    assert!(settled.output_path.is_none());
+    assert!(settled.error.is_some());
+    // Settling again, as a late consumer report or sweep would, changes nothing.
+    assert!(s.reconcile_terminal_job("consumer", op).unwrap().is_none());
+    assert_eq!(s.job(&settled.job_key).unwrap().unwrap(), settled);
+}
 #[test]
 fn only_a_stopped_unknown_operation_can_be_dismissed() {
     let (_root, s) = fixture();

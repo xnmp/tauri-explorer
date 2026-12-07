@@ -34,6 +34,9 @@ jobs:
           repository: xnmp/TraceExplorer
           ref: ${{ inputs.plugin_revision }}
           path: plugin-fixture
+          # TraceExplorer is private: the default GITHUB_TOKEN cannot read it.
+          # TRACE_EXPLORER_TOKEN is a fine-grained PAT with read-only Contents on it (#2045).
+          token: ${{ secrets.TRACE_EXPLORER_TOKEN }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:

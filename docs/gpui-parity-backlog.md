@@ -1343,5 +1343,5 @@ Batch PL takes these. They come from batch K's leftovers and are not covered abo
 |---|---|---|
 | K-1 | Migrate the legacy `geminiApiKey` setting into the shared plugin key storage, as the WebView does | T |
 | K-2 | Validate native jobs like the WebView's `validNativeJob`: reject `ownershipEpoch: null`, and validate `runId` and `sourceRevision` | T |
-| K-3 | Add a shared cancel entry point for `start_nano_banana_job`/`start_upscale_job` (a job-id registry over `JobControl`) and wire Cancel in the jobs panel. Shared part landed in #2080 (`plugin_job::cancel_image_job`); the GPUI jobs panel Cancel remains | T |
+| K-3 | Add a shared cancel entry point for `start_nano_banana_job`/`start_upscale_job` (a job-id registry over `JobControl`) and wire Cancel in the jobs panel. Shared part landed in #2080 (`plugin_job::cancel_image_job`). Ported (ui_image_jobs::cancel_stops_a_running_image_job_and_reports_it_cancelled, cancelling_a_finished_job_does_nothing, a_cancel_the_platform_refuses_gives_the_button_back): the jobs panel's Cancel on a running built-in row, settling it as Cancelled without a failure toast | T |
 | K-4 | Redact the gemini CLI stderr in Nano Banana error text. Landed in #2080 (`nano_banana` redacts and keeps the tail of the CLI output); nothing left in the shell | T |

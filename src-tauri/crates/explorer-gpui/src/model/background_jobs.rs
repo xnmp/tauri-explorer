@@ -22,8 +22,15 @@ const MAX_SETTLED: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuiltInState {
     Running,
-    Completed { output_path: String },
-    Failed { error: String },
+    Completed {
+        output_path: String,
+    },
+    Failed {
+        error: String,
+    },
+    /// Stopped by the user's Cancel: the platform's "cancelled" error
+    /// event is not a failure to report.
+    Cancelled,
 }
 
 /// A built-in image job this window started.
@@ -39,6 +46,9 @@ pub struct BuiltInJob {
     pub end_ms: Option<u64>,
     /// A Retry is starting: its button is disabled until it settles.
     pub retrying: bool,
+    /// Cancel was asked and the platform accepted it; the outcome event
+    /// that follows settles the job.
+    pub cancel_requested: bool,
 }
 
 /// What the panel asked of a package job, and how it went.
@@ -131,6 +141,7 @@ impl BackgroundJobs {
             start_ms: now_ms,
             end_ms: None,
             retrying: false,
+            cancel_requested: false,
         });
         let early = self.pending.iter().position(|(k, _)| *k == key)?;
         let (_, event) = self.pending.remove(early)?;
@@ -183,12 +194,45 @@ impl BackgroundJobs {
                 let warning = warning.map(|w| format!(". {w}")).unwrap_or_default();
                 Announcement::Success(format!("{} complete: {name}{warning}", kind.action()))
             }
+            JobEvent::Failed { .. } if job.cancel_requested => {
+                job.state = BuiltInState::Cancelled;
+                return None;
+            }
             JobEvent::Failed { kind, error, .. } => {
                 let toast = failure_toast(kind, &error);
                 job.state = BuiltInState::Failed { error };
                 toast
             }
         })
+    }
+
+    /// Cancel on a running built-in job: `true` when the platform should be
+    /// asked (the job runs and no Cancel is pending). A finished job, an
+    /// unknown one or a second click does nothing.
+    pub fn begin_cancel(&mut self, kind: ImageKind, job_id: u64) -> bool {
+        match self
+            .built_in
+            .iter_mut()
+            .find(|j| j.kind == kind && j.job_id == job_id)
+        {
+            Some(job) if job.state == BuiltInState::Running && !job.cancel_requested => {
+                job.cancel_requested = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The platform did not accept the Cancel (the job was already past
+    /// the point of cancelling): its button comes back.
+    pub fn end_cancel_refused(&mut self, kind: ImageKind, job_id: u64) {
+        if let Some(job) = self
+            .built_in
+            .iter_mut()
+            .find(|j| j.kind == kind && j.job_id == job_id)
+        {
+            job.cancel_requested = false;
+        }
     }
 
     /// Starts a Retry of a failed built-in job: returns its request, or
@@ -461,6 +505,7 @@ impl BackgroundJobs {
                     Some(basename(output_path).to_string()),
                 ),
                 BuiltInState::Failed { error } => (RowIcon::Failed, error.clone(), None),
+                BuiltInState::Cancelled => (RowIcon::Settled, "Cancelled".to_string(), None),
             };
             let failed = matches!(j.state, BuiltInState::Failed { .. });
             Row {
@@ -475,8 +520,8 @@ impl BackgroundJobs {
                 control_error: None,
                 timing: elapsed(&t, ""),
                 output,
-                cancel: None,
-                cancel_requested: false,
+                cancel: running.then_some(!j.cancel_requested),
+                cancel_requested: j.cancel_requested,
                 retry: failed.then_some(!j.retrying),
                 dismiss: (!running).then_some(!j.retrying),
                 active: running || j.retrying,

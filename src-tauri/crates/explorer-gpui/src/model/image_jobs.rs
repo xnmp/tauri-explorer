@@ -131,6 +131,13 @@ pub trait ImageJobs: Send + Sync {
     /// Starts `request` with `key` and returns its job id; its outcome
     /// arrives on `sink`, possibly before this reply.
     fn start(&self, request: ImageRequest, key: Secret, sink: JobSink) -> Reply<u64>;
+
+    /// Asks the running job `job_id` to stop. `true` when it accepted: its
+    /// outcome event then reports the cancellation. `false` when the job is
+    /// unknown or already past cancelling.
+    fn cancel(&self, _job_id: u64) -> bool {
+        false
+    }
 }
 
 /// The built-ins' API keys, in the plugin storage both shells share.
@@ -250,6 +257,10 @@ impl ImageJobs for Platform {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    fn cancel(&self, job_id: u64) -> bool {
+        explorer_platform::plugin_job::cancel_image_job(job_id)
     }
 }
 

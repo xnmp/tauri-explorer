@@ -33,7 +33,9 @@ pub fn on_action(ws: WeakEntity<WorkspaceView>) -> OnAction {
             JobAction::Cancel(JobRef::Native(key)) => {
                 crate::ui::background_jobs::control(ws, key, Control::Cancel, cx)
             }
-            JobAction::Cancel(JobRef::BuiltIn(..)) => {}
+            JobAction::Cancel(JobRef::BuiltIn(kind, id)) => {
+                crate::ui::background_jobs::cancel_built_in(ws, kind, id, cx)
+            }
             JobAction::Retry(JobRef::BuiltIn(kind, id)) => {
                 crate::ui::background_jobs::retry(ws, kind, id, cx)
             }

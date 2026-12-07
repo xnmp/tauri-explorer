@@ -2,8 +2,9 @@
 //! (#2036, #2044): the cancel/publish decision point, process-unique job ids,
 //! output-target validation and staging, the timeout wrapper, and the
 //! `{prefix}-complete` / `{prefix}-error` events the frontend plugins listen
-//! for, published through the shell's [`PluginJobEvents`] sink. The Tauri
-//! app's `plugin_job` keeps its event sink and the traced image commit.
+//! for, published through the shell's [`PluginJobEvents`] sink, and the
+//! traced image commit the built-in image producers publish with (#2076).
+//! The Tauri app's `plugin_job` keeps only its event sink.
 
 use crate::error::AppError;
 use serde::Serialize;
@@ -182,6 +183,36 @@ impl StagedOutput {
         control.publish(|| {
             self.0.persist(final_output).map(|_| ()).map_err(|error| {
                 AppError::Other(format!("Failed to publish plugin output: {}", error.error))
+            })
+        })
+    }
+}
+
+/// Publish a staged image output through its provenance trace run.
+pub trait CommitTraced {
+    fn commit_traced(
+        self,
+        run: &crate::installed_plugins::provenance::TraceRunHandle,
+        target: &std::path::Path,
+        control: &JobControl,
+    ) -> Result<JobOutput, AppError>;
+}
+
+impl CommitTraced for StagedOutput {
+    fn commit_traced(
+        mut self,
+        run: &crate::installed_plugins::provenance::TraceRunHandle,
+        target: &std::path::Path,
+        control: &JobControl,
+    ) -> Result<JobOutput, AppError> {
+        use std::io::{Seek, SeekFrom};
+        self.file_mut().sync_all()?;
+        self.file_mut().seek(SeekFrom::Start(0))?;
+        crate::image_operation::execute_recorded(run, target, control, || {
+            let bytes = crate::image_operation::bounded_bytes(self.file_mut())?;
+            Ok(crate::image_operation::GeneratedImage {
+                bytes,
+                details: serde_json::Value::Null,
             })
         })
     }

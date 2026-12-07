@@ -26,6 +26,7 @@ pub mod durable_dir;
 pub mod environment;
 pub mod error;
 pub mod executor;
+pub mod fal;
 pub mod file_history;
 pub mod file_mutation;
 pub mod files;
@@ -48,6 +49,7 @@ pub mod http_timeouts;
 // C toolchain for the target (cross-checks) leaves them out.
 #[cfg(feature = "native-codecs")]
 pub mod image_crop;
+pub mod image_operation;
 pub mod installed_plugins;
 pub mod lifetime;
 pub mod load_diagnostics;
@@ -56,6 +58,7 @@ pub mod load_diagnostics;
 #[cfg(feature = "native-codecs")]
 pub mod media_duration;
 pub mod media_magic;
+pub mod nano_banana;
 pub mod native_deadline;
 pub mod open_history;
 pub mod os_recent;
@@ -86,6 +89,7 @@ pub mod terminal;
 pub mod thumbnails;
 pub mod translucency;
 pub mod update_check;
+pub mod upscale;
 pub mod user_report;
 pub mod user_report_github;
 pub mod wallpaper;

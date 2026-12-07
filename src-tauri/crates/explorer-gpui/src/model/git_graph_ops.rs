@@ -142,6 +142,49 @@ pub fn behind_upstream(root: &str, branch: &str) -> Option<usize> {
     ops::branch_behind_upstream(root, branch).ok().flatten()
 }
 
+/// Outcome of F5 local-branch sync (`explorer_platform::git_actions::git_sync_local_branches`,
+/// #432, #1590).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncOutcome {
+    pub fast_forwarded: Vec<String>,
+    pub diverged: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// Blocking: fast-forwards every local branch strictly behind its upstream
+/// without moving any branch checked out, rebased, or bisected in any
+/// worktree (#1590). Delegates directly to `explorer_platform::git_actions`.
+pub fn sync_local_branches(root: &str) -> Result<SyncOutcome, String> {
+    let res = futures::executor::block_on(crate::model::platform::spawn(
+        explorer_platform::git_actions::git_sync_local_branches(root.to_string()),
+    ))
+    .map_err(|e| e.to_string())?;
+    Ok(SyncOutcome {
+        fast_forwarded: res.fast_forwarded,
+        diverged: res.diverged,
+        skipped: res.skipped,
+    })
+}
+
+/// Blocking: stages repo-relative paths from the inline commit panel (#466).
+pub fn stage_paths(root: &str, paths: &[String]) -> Result<(), String> {
+    crate::model::git::stage(root, paths)
+}
+
+/// Blocking: unstages repo-relative paths from the inline commit panel (#466).
+pub fn unstage_paths(root: &str, paths: &[String]) -> Result<(), String> {
+    crate::model::git::unstage(root, paths)
+}
+
+/// Blocking: commits staged changes from the inline commit panel (#466).
+pub fn commit_staged(root: &str, message: &str) -> Result<String, String> {
+    let req = crate::domain::git::CommitRequest {
+        message: message.trim().to_string(),
+        amend: false,
+    };
+    crate::model::git::commit(root, &req).map(|res| res.commit_id)
+}
+
 fn short(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
@@ -395,6 +438,108 @@ mod tests {
             }
             .success_message(),
             "Reset (soft) done"
+        );
+    }
+
+    /// #1590: F5 local-branch sync fast-forwards free branches behind their
+    /// upstream, reports diverged branches without touching them, and NEVER
+    /// moves a branch checked out in a linked worktree.
+    #[test]
+    fn sync_local_branches_fast_forwards_reports_diverged_and_protects_linked_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let remote = base.join("origin.git");
+        let work = base.join("work");
+        let other = base.join("other");
+        let linked = base.join("linked-wt");
+        git(&base, &["init", "--bare", "-q", remote.to_str().unwrap()]);
+        git(
+            &base,
+            &[
+                "clone",
+                "-q",
+                remote.to_str().unwrap(),
+                work.to_str().unwrap(),
+            ],
+        );
+        git(&work, &["checkout", "-q", "-b", "main"]);
+        fs::write(work.join("a.txt"), "v1\n").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "init"]);
+        git(&work, &["push", "-q", "-u", "origin", "main"]);
+
+        // Create three tracking branches:
+        // 1. `ff`: strictly behind upstream (free, not checked out anywhere)
+        // 2. `div`: diverged from upstream
+        // 3. `wt`: checked out in a linked worktree, behind upstream
+        for name in ["ff", "div", "wt"] {
+            git(&work, &["checkout", "-q", "-b", name, "main"]);
+            git(&work, &["push", "-q", "-u", "origin", name]);
+        }
+        git(&work, &["checkout", "-q", "main"]);
+        // Check out `wt` in a linked worktree.
+        git(
+            &work,
+            &["worktree", "add", "-q", linked.to_str().unwrap(), "wt"],
+        );
+        let wt_before = git(&linked, &["rev-parse", "HEAD"]);
+
+        // Local diverging commit on `div`.
+        git(&work, &["checkout", "-q", "div"]);
+        fs::write(work.join("local.txt"), "local\n").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "local div"]);
+        let div_before = git(&work, &["rev-parse", "div"]);
+        git(&work, &["checkout", "-q", "main"]);
+
+        // Push new upstream commits to all three branches from a second clone.
+        git(
+            &base,
+            &[
+                "clone",
+                "-q",
+                remote.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        );
+        let mut upstream_ff = String::new();
+        for name in ["ff", "div", "wt"] {
+            git(
+                &other,
+                &["checkout", "-q", "-B", name, &format!("origin/{name}")],
+            );
+            fs::write(other.join(format!("{name}.txt")), "upstream\n").unwrap();
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", &format!("upstream {name}")]);
+            git(&other, &["push", "-q", "origin", name]);
+            if name == "ff" {
+                upstream_ff = git(&other, &["rev-parse", "HEAD"]);
+            }
+        }
+
+        // Fetch into `work`, then run `sync_local_branches`.
+        git(&work, &["fetch", "-q", "origin"]);
+        let wire_work = crate::domain::wire::to_wire(&work);
+        let outcome = sync_local_branches(&wire_work).unwrap();
+
+        assert!(
+            outcome.fast_forwarded.contains(&"ff".to_string()),
+            "free branch behind upstream fast-forwards: {outcome:?}"
+        );
+        assert_eq!(git(&work, &["rev-parse", "ff"]), upstream_ff);
+        assert!(
+            outcome.diverged.contains(&"div".to_string()),
+            "diverged branch is reported: {outcome:?}"
+        );
+        assert_eq!(git(&work, &["rev-parse", "div"]), div_before);
+        assert!(
+            !outcome.fast_forwarded.contains(&"wt".to_string()),
+            "linked worktree branch must NEVER be moved (#1590): {outcome:?}"
+        );
+        assert_eq!(git(&linked, &["rev-parse", "HEAD"]), wt_before);
+        assert!(
+            git(&linked, &["status", "--porcelain"]).is_empty(),
+            "linked worktree must remain clean"
         );
     }
 }

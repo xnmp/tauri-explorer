@@ -3,6 +3,8 @@
 //!
 //!   sort_entries/10k_entries   time: [1.4000 ms 1.4019 ms 1.4039 ms]
 //!
+//! #2073 (collation order, 24-thread box): 2.36 ms on dev before, 1.72 ms after.
+//!
 //! Re-run `cargo bench` after touching `sort_entries` (src/files/dir_listing.rs)
 //! and compare against this baseline.
 
@@ -36,6 +38,7 @@ fn build_fixture(count: usize) -> Vec<FileEntry> {
                 kind,
                 size: (shuffled as u64) * 137,
                 modified: "2024-01-01T00:00:00Z".to_string(),
+                modified_nanos: 0,
                 is_symlink: false,
                 symlink_target: None,
                 is_empty: None,

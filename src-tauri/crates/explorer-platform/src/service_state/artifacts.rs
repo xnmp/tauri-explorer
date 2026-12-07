@@ -704,7 +704,7 @@ impl Store {
             fs::hard_link(&pending, &target)
                 .map_err(|_| reject("immutable artifact publication failed"))?;
             #[cfg(any(test, feature = "test-support"))]
-            self.test_fs.file_synced(&target);
+            self.test_fs.linked(&pending, &target);
             self.checkpoint("seal-published")?;
         }
         self.sync_artifact_directory(target.parent().unwrap())?;

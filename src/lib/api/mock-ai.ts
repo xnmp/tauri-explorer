@@ -126,6 +126,8 @@ export const aiCommands: Record<string, CommandHandler> = {
 
   start_upscale_job: () => 1,
 
+  cancel_image_job: () => false,
+
   // Deterministic fake filename suggestions so browser E2E exercises the picker
   // without a real model. Derives names from the original's extension.
   ai_suggest_destination: (args) => {

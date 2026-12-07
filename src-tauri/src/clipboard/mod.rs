@@ -1,10 +1,8 @@
 //! OS clipboard commands. The ordered file-clipboard worker, its coordinator
 //! and the per-OS backends live in the platform crate
-//! (`explorer_platform::clipboard`); these commands wrap it, emit
-//! `app://clipboard-sync` for accepted publications, and build report
-//! attachments (`report.rs`).
-
-mod report;
+//! (`explorer_platform::clipboard`); these commands wrap it and emit
+//! `app://clipboard-sync` for accepted publications. Report attachments are
+//! built in the platform crate (`explorer_platform::clipboard::report`, #2070).
 
 use crate::error::AppError;
 use explorer_platform::clipboard as platform;
@@ -31,35 +29,13 @@ pub async fn clipboard_has_image() -> Result<bool, AppError> {
 /// Report attachments include clipboard screenshots and copied video files.
 #[tauri::command]
 pub async fn clipboard_has_report_attachment() -> Result<bool, AppError> {
-    let paths = platform::clipboard_snapshot()
-        .await
-        .map(FileClipboardSnapshot::into_paths)
-        .unwrap_or_default();
-    tokio::task::spawn_blocking(move || {
-        report::has_report_attachment(&paths, platform::reader().as_ref())
-    })
-    .await
-    .map_err(|error| AppError::Other(format!("Clipboard task failed: {error}")))?
+    platform::clipboard_has_report_attachment().await
 }
 
 #[tauri::command]
 pub async fn clipboard_read_report_attachment(
 ) -> Result<crate::user_report::ReportAttachment, crate::user_report::SubmitReportError> {
-    // A failed file-list probe must not hide either the image or its error.
-    let paths = platform::clipboard_snapshot()
-        .await
-        .map(FileClipboardSnapshot::into_paths)
-        .unwrap_or_default();
-    tokio::task::spawn_blocking(move || {
-        report::read_report_attachment(&paths, platform::reader().as_ref())
-    })
-    .await
-    .map_err(|error| {
-        crate::user_report::SubmitReportError::new(
-            "clipboard_unavailable",
-            format!("Clipboard task failed: {error}"),
-        )
-    })?
+    platform::clipboard_read_report_attachment().await
 }
 
 /// Paste clipboard image data to a file in the given directory.

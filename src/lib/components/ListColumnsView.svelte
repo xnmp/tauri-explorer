@@ -17,8 +17,7 @@
   import { getPaneIdContext } from "$lib/state/pane-context";
   import { getFileIconColor } from "$lib/domain/file-types";
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
-  import RowThumbnail from "./RowThumbnail.svelte";
+  import RowIcon from "./RowIcon.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import InlineNewFolder from "./InlineNewFolder.svelte";
   import EntryCell from "./EntryCell.svelte";
@@ -165,7 +164,7 @@
           void explorer.togglePeek(row.entry.path);
         }}></button>
     {/if}
-    <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={row.entry.kind !== "directory" ? getFileIconColor(row.entry) : undefined}>{#if thumbnails}<RowThumbnail entry={row.entry} />{:else}<FileIcon entry={row.entry} size="small" />{/if}</span>
+    <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={row.entry.kind !== "directory" ? getFileIconColor(row.entry) : undefined}><RowIcon entry={row.entry} {thumbnails} /></span>
     <span data-drag-name><EntryName entry={row.entry} index={row.entryIndex} {explorer} directory={row.parentPath} variant="list" bold={row.expanded} /></span>
     <GitStatusBadge directory={row.parentPath} entryName={row.entry.name} />
     {#if explorer.rowClickOwnsPeek(row.entry) && explorer.renameRequest?.entry.path !== row.entry.path}

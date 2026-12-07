@@ -76,6 +76,15 @@ read/write on the tap only); without it the job warns and the tap stays on
 the previous release. It is its own job so a tap failure never touches the
 release, and "Re-run failed jobs" retries only the tap write.
 
+`shared-ai-services.yml` is dispatch-only: `gh workflow run
+shared-ai-services.yml --ref <branch> -f plugin_revision=<40-hex TraceExplorer
+commit with both SDK3 packages>`. It checks out the private `xnmp/TraceExplorer`
+with the `TRACE_EXPLORER_TOKEN` secret (a fine-grained token with read-only
+Contents on that repo; the default token cannot read it, #2045). Its Linux
+native fixtures each must run exactly one test: `--exact` with a renamed test
+runs nothing and exits 0. Nothing runs it automatically, so dispatch it after
+changing `installed_plugins` or `service_state` behaviour they cover.
+
 `ci-auto-rerun.yml` (`workflow_run`, so the default-branch copy runs) re-runs a
 failed first attempt's failed jobs once, only when every failed non-gate job
 stopped at an install/setup step (`SETUP_STEP` in `scripts/ci-jobs.mjs`). Gate

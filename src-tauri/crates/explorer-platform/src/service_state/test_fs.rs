@@ -1,6 +1,9 @@
 //! Faults and power-loss snapshots around production filesystem boundaries.
 //! SQLite retains real FULL-synchronous transactions. Entry durability and file
-//! content durability are tracked independently, including partial writes.
+//! content durability are tracked independently, including partial writes. A
+//! file created since its last sync has no durable object at all: a synced
+//! directory entry cannot keep it, and a hard link to it shares that state
+//! (#2053).
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -43,14 +46,102 @@ pub fn for_root(root: &Path) -> Arc<TestFs> {
         return fs;
     }
     let fs = Arc::new(TestFs::default());
+    fs.0.lock().unwrap().volatile = is_volatile(root);
     roots.insert(root.into(), Arc::downgrade(&fs));
     fs
+}
+
+/// Where a test profile's files live (#2047).
+///
+/// `Durable` is the ordinary temp directory, as every fixture used before
+/// #2047, so on a disk-backed `TMPDIR` every production `fsync` and
+/// FULL-synchronous SQLite commit pays its real cost. Any test that can call
+/// [`TestFs::power_loss`] must use it. What survives a modelled power loss is
+/// still decided by this oracle, so the tier is a policy boundary, not extra
+/// assertion strength.
+///
+/// `Volatile` is for state-machine tests whose crashes are process deaths
+/// (restart, injected checkpoint, rolled-back commit) and whose faults are
+/// injected by this oracle. A process death never loses written data, so those
+/// assertions cannot depend on `fsync` reaching the disk. On Linux the profile
+/// lives on tmpfs (`/dev/shm`), where `fsync` returns without journal
+/// commits; elsewhere, or when `/dev/shm` is unusable, it falls back to the
+/// ordinary temp directory. Production code and its SQLite pragmas are the
+/// same in both tiers. An oracle under a volatile profile refuses
+/// `power_loss`, so a power-loss case can never run there unnoticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Durable,
+    Volatile,
+}
+/// A private test profile directory, removed on drop. See [`Tier`].
+pub struct Profile {
+    dir: tempfile::TempDir,
+    /// Canonical path registered as volatile, removed again on drop.
+    volatile: Option<PathBuf>,
+}
+impl Profile {
+    pub fn new(tier: Tier) -> Self {
+        let builder = || {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("te-profile.");
+            builder
+        };
+        if tier == Tier::Durable {
+            return Self {
+                dir: builder().tempdir().unwrap(),
+                volatile: None,
+            };
+        }
+        let dir = tmpfs_dir(&builder()).unwrap_or_else(|| builder().tempdir().unwrap());
+        let canonical = dunce::canonicalize(dir.path()).unwrap();
+        volatile_roots().lock().unwrap().push(canonical.clone());
+        Self {
+            dir,
+            volatile: Some(canonical),
+        }
+    }
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.volatile {
+            volatile_roots()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| p != path);
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+fn tmpfs_dir(builder: &tempfile::Builder) -> Option<tempfile::TempDir> {
+    builder.tempdir_in("/dev/shm").ok()
+}
+#[cfg(not(target_os = "linux"))]
+fn tmpfs_dir(_: &tempfile::Builder) -> Option<tempfile::TempDir> {
+    None
+}
+fn volatile_roots() -> &'static Mutex<Vec<PathBuf>> {
+    static VOLATILE: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    VOLATILE.get_or_init(Default::default)
+}
+fn is_volatile(root: &Path) -> bool {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.into());
+    volatile_roots()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|profile| root.starts_with(profile))
 }
 
 #[derive(Default)]
 pub struct TestFs(Mutex<State>);
 #[derive(Default)]
 struct State {
+    /// Set for roots under a [`Tier::Volatile`] profile.
+    volatile: bool,
     checkpoint: Option<&'static str>,
     checkpoint_hits: BTreeMap<&'static str, u64>,
     unlink: bool,
@@ -58,7 +149,9 @@ struct State {
     removed: BTreeMap<PathBuf, Vec<u8>>,
     removed_aliases: BTreeMap<PathBuf, (String, Vec<PathBuf>)>,
     entries: BTreeMap<PathBuf, Entry>,
-    contents: BTreeMap<PathBuf, Vec<u8>>,
+    /// Durable contents of each written path; `None` while the file object
+    /// created since the last barrier has never been synced.
+    contents: BTreeMap<PathBuf, Option<Vec<u8>>>,
 }
 #[derive(Clone)]
 enum Entry {
@@ -105,8 +198,8 @@ impl TestFs {
         if path.is_dir() {
             return;
         }
-        let content = fs::read(path).unwrap_or_default();
-        if !path.exists() {
+        let content = path.exists().then(|| fs::read(path).unwrap_or_default());
+        if content.is_none() {
             state.entries.entry(path.into()).or_insert(Entry::Missing);
         }
         state.contents.entry(path.into()).or_insert(content);
@@ -114,10 +207,20 @@ impl TestFs {
     pub fn created(&self, path: &Path) {
         let mut state = self.0.lock().unwrap();
         state.entries.entry(path.into()).or_insert(Entry::Missing);
-        state.contents.entry(path.into()).or_default();
+        state.contents.entry(path.into()).or_insert(None);
     }
     pub fn file_synced(&self, path: &Path) {
         self.0.lock().unwrap().contents.remove(path);
+    }
+    /// Call after `fs::hard_link(source, target)`. Both names reach one file
+    /// object, so the target is exactly as durable as the source was: linking
+    /// never flushes data, and an unsynced source leaves the target unsynced.
+    pub fn linked(&self, source: &Path, target: &Path) {
+        let mut state = self.0.lock().unwrap();
+        match state.contents.get(source).cloned() {
+            Some(content) => state.contents.insert(target.into(), content),
+            None => state.contents.remove(target),
+        };
     }
     pub fn before_rename(&self, source: &Path, target: &Path) {
         let mut state = self.0.lock().unwrap();
@@ -146,7 +249,16 @@ impl TestFs {
     pub fn unflushed_data_paths(&self) -> Vec<(PathBuf, u64)> {
         let state = self.0.lock().unwrap();
         let mut paths = BTreeMap::new();
-        for (path, bytes) in state.removed.iter().chain(state.contents.iter()) {
+        let contents = state
+            .contents
+            .iter()
+            .map(|(path, bytes)| (path, bytes.as_deref().unwrap_or_default()));
+        for (path, bytes) in state
+            .removed
+            .iter()
+            .map(|(path, bytes)| (path, bytes.as_slice()))
+            .chain(contents)
+        {
             if is_data_path(path) {
                 paths
                     .entry(path.clone())
@@ -171,8 +283,11 @@ impl TestFs {
         state
             .removed
             .iter()
-            .chain(state.contents.iter())
             .any(|(p, v)| is_data_path(p) && v == bytes)
+            || state
+                .contents
+                .iter()
+                .any(|(p, v)| is_data_path(p) && v.as_deref() == Some(bytes))
             || state
                 .entries
                 .iter()
@@ -188,12 +303,13 @@ impl TestFs {
         if state.unlink {
             return Err(std::io::Error::other("injected unlink failure"));
         }
-        let bytes = state
-            .contents
-            .get(path)
-            .cloned()
-            .or_else(|| fs::read(path).ok());
-        let newly_created = matches!(state.entries.get(path), Some(Entry::Missing));
+        let bytes = match state.contents.get(path) {
+            Some(content) => content.clone(),
+            None => fs::read(path).ok(),
+        };
+        // A never-synced file object cannot return, whatever its entry did.
+        let newly_created = matches!(state.entries.get(path), Some(Entry::Missing))
+            || matches!(state.contents.get(path), Some(None));
         let identity = model_file_identity(path).ok();
         let aliases = identity
             .as_ref()
@@ -245,6 +361,13 @@ impl TestFs {
         Ok(())
     }
     pub fn power_loss(&self) {
+        // Checked before taking the state lock so the refusal cannot poison
+        // the oracle for teardown.
+        let volatile = self.0.lock().unwrap().volatile;
+        assert!(
+            !volatile,
+            "power loss on a volatile test profile: a power-loss case must use Tier::Durable (#2047)"
+        );
         let mut state = self.0.lock().unwrap();
         let entries = std::mem::take(&mut state.entries);
         // Discard absent-at-barrier descendants before their parents.
@@ -271,9 +394,12 @@ impl TestFs {
                 }
             }
         }
-        for (path, bytes) in std::mem::take(&mut state.contents) {
+        for (path, content) in std::mem::take(&mut state.contents) {
             if path.is_file() {
-                fs::write(path, bytes).unwrap();
+                match content {
+                    Some(bytes) => fs::write(path, bytes).unwrap(),
+                    None => fs::remove_file(path).unwrap(),
+                }
             }
         }
         let aliases = std::mem::take(&mut state.removed_aliases);
@@ -308,6 +434,33 @@ impl TestFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_durable_profile_store_can_lose_power() {
+        let open = |profile: &Profile| {
+            super::super::Store::open(
+                profile.path().join("service-state"),
+                super::super::model::Limits::default(),
+            )
+            .unwrap()
+        };
+        let durable = Profile::new(Tier::Durable);
+        open(&durable).test_fs.power_loss();
+        let volatile = Profile::new(Tier::Volatile);
+        let store = open(&volatile);
+        let refused =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.test_fs.power_loss()));
+        assert!(refused.is_err(), "a volatile profile accepted power loss");
+        // The refusal leaves the oracle usable for the rest of the test.
+        store
+            .test_fs
+            .sync(&volatile.path().join("service-state"))
+            .unwrap();
+        drop(store);
+        drop(volatile);
+        // Unregistered on drop: a later store at an unrelated root is durable.
+        let later = Profile::new(Tier::Durable);
+        open(&later).test_fs.power_loss();
+    }
     #[test]
     fn interrupted_hard_link_cleanup_restores_one_physical_object() {
         let root = tempfile::tempdir().unwrap();
@@ -359,10 +512,63 @@ mod tests {
         let oracle = TestFs::default();
         let path = root.path().join("stdout");
         oracle.before_mutation(&path);
+        fs::write(&path, b"paid image").unwrap();
+        crate::durable_dir::sync_file(&path).unwrap();
+        oracle.file_synced(&path);
+        oracle.sync(root.path()).unwrap();
+        oracle.before_mutation(&path);
         fs::write(&path, b"partial").unwrap();
         oracle.sync(root.path()).unwrap();
         oracle.power_loss();
-        assert_eq!(fs::read(path).unwrap(), b"");
+        assert_eq!(fs::read(path).unwrap(), b"paid image");
+    }
+    #[test]
+    fn directory_sync_never_keeps_a_file_that_was_never_synced() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let path = root.path().join("stdout");
+        oracle.before_mutation(&path);
+        fs::write(&path, b"partial").unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!path.exists());
+    }
+    #[test]
+    fn hard_link_to_an_unsynced_file_is_not_durable_after_the_source_unlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let pending = root.path().join("a.pending");
+        let target = root.path().join("a.bin");
+        oracle.before_mutation(&pending);
+        fs::write(&pending, b"sealed").unwrap();
+        oracle.before_mutation(&target);
+        fs::hard_link(&pending, &target).unwrap();
+        oracle.linked(&pending, &target);
+        oracle.sync(root.path()).unwrap();
+        oracle.unlink(&pending).unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!pending.exists() && !target.exists());
+    }
+    #[test]
+    fn hard_link_to_a_synced_file_is_durable_once_its_entry_is() {
+        let root = tempfile::tempdir().unwrap();
+        let oracle = TestFs::default();
+        let pending = root.path().join("a.pending");
+        let target = root.path().join("a.bin");
+        oracle.before_mutation(&pending);
+        fs::write(&pending, b"sealed").unwrap();
+        crate::durable_dir::sync_file(&pending).unwrap();
+        oracle.file_synced(&pending);
+        oracle.before_mutation(&target);
+        fs::hard_link(&pending, &target).unwrap();
+        oracle.linked(&pending, &target);
+        oracle.sync(root.path()).unwrap();
+        oracle.unlink(&pending).unwrap();
+        oracle.sync(root.path()).unwrap();
+        oracle.power_loss();
+        assert!(!pending.exists());
+        assert_eq!(fs::read(target).unwrap(), b"sealed");
     }
     #[test]
     fn unflushed_rename_restores_both_original_names_and_contents() {

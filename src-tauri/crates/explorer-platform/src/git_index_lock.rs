@@ -75,6 +75,26 @@ impl Drop for Held {
     }
 }
 
+/// `t` floored to the whole second, for the private index copy (#2065).
+/// libgit2 judges raciness in nanoseconds but git's CLI in whole seconds, so
+/// an entry a few milliseconds older than the index is racy only for the CLI.
+/// With a whole-second stamp libgit2 treats every entry from the index's
+/// second as racy and checks it against the work tree before writing, so a
+/// same-second, same-size edit is smudged instead of recorded as clean. This
+/// only adds content checks; it never trusts stat data the CLI would doubt.
+fn whole_second(t: std::time::SystemTime) -> std::time::SystemTime {
+    use std::time::{Duration, UNIX_EPOCH};
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(since) => UNIX_EPOCH + Duration::from_secs(since.as_secs()),
+        // Before the epoch: flooring toward the past is the same idea.
+        Err(before) => {
+            let before = before.duration();
+            let secs = before.as_secs() + u64::from(before.subsec_nanos() > 0);
+            UNIX_EPOCH - Duration::from_secs(secs)
+        }
+    }
+}
+
 fn locked_error(lock: &Path) -> AppError {
     AppError::Other(format!(
         "another git process holds the index ({}); nothing was changed. \
@@ -201,7 +221,7 @@ pub fn with_locked_index_mapped<T>(
                 .create_new(true)
                 .open(&held.private)?;
             copy.write_all(&bytes)?;
-            copy.set_modified(meta.modified()?)?;
+            copy.set_modified(whole_second(meta.modified()?))?;
         }
         // An unborn repository may have no index yet: start from empty.
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -399,6 +419,62 @@ pub mod tests {
         ok(d.path(), &["add", "a"]);
         ok(d.path(), &["commit", "-q", "-m", "c"]);
         d
+    }
+
+    /// #2065: an edit made in the same second as the index write, keeping
+    /// the file's size, must stay visible to git's CLI (whole-second racy
+    /// checks) after the app rewrites the index for another path. libgit2
+    /// judges raciness in nanoseconds, so it only smudges the entry when the
+    /// private copy carries a whole-second stamp.
+    #[test]
+    fn writing_the_index_keeps_a_same_second_same_size_edit_visible_to_git() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let d = repo();
+        // ctime cannot be set, so only the mtimes decide raciness here.
+        ok(d.path(), &["config", "core.trustctime", "false"]);
+        let at = |secs: u64, nanos: u32| UNIX_EPOCH + Duration::new(secs, nanos);
+        let set_mtime = |path: &Path, t: SystemTime| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        // An hour ago, so the app's own write lands in a later second.
+        let base = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 3600;
+        let a = d.path().join("a");
+        set_mtime(&a, at(base, 100));
+        ok(d.path(), &["add", "a"]);
+        // The index is written 200ns after the entry; the file is then
+        // rewritten, same size, within that same second.
+        set_mtime(&d.path().join(".git/index"), at(base, 300));
+        std::fs::write(&a, "z\n").unwrap();
+        set_mtime(&a, at(base, 200));
+        // `--no-optional-locks`: a plain status would rewrite the index itself.
+        let status = |d: &Path| ok(d, &["--no-optional-locks", "status", "--porcelain", "a"]);
+        assert_eq!(
+            status(d.path()),
+            " M a\n",
+            "git sees the racy edit before the app writes"
+        );
+
+        std::fs::write(d.path().join("b"), "b\n").unwrap();
+        let repo = Repository::open(d.path()).unwrap();
+        with_locked_index(&repo, IndexCase::Exact, |index| {
+            index.add_path(Path::new("b")).map_err(super::to_app_err)?;
+            Ok(((), IndexUpdate::Write))
+        })
+        .unwrap();
+        assert_eq!(
+            status(d.path()),
+            " M a\n",
+            "staging another path must not hide the edit from git"
+        );
     }
 
     #[test]

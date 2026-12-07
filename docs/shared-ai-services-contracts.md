@@ -26,7 +26,7 @@ Trace title recipe v1: concise 2–6 word title, prompt treated as data, same la
 
 ## Ownership of work
 
-- Native text agent: `src-tauri/src/ai/**`, credential abstraction/dependencies, native command registration, config/migration primitives and tests.
+- Native text agent: `src-tauri/crates/explorer-platform/src/ai/**` (Tauri commands in `src-tauri/src/ai/mod.rs`), credential abstraction/dependencies, native command registration, config/migration primitives and tests.
 - UI agent: TS text domain/API/state, settings components and SettingsDialog integration, tests and mocks. No native or SDK edits.
 - Coordinator: broker/SDK integration, code map integration, Trace changes, service/image contracts and further extraction.
 
@@ -50,7 +50,7 @@ Purpose (#1884): answer a question about the files of one folder in one job,
 for example "for every file, find the invoice date; reply with JSON keyed by
 file name" for an AI Details column (#1886). A cheap model runs as a read-only
 agent in the folder and reads only the files it needs. No file content is
-pasted into the prompt. Code: `src-tauri/src/ai/` (`Service::run_agent`,
+pasted into the prompt. Code: `src-tauri/crates/explorer-platform/src/ai/` (`Service::run_agent`,
 `cli::run_agent`, `agent_folder.rs`; tests in `agent_tests.rs`); frontend
 `src/lib/api/ai-agent.ts`, `src/lib/domain/ai-agent.ts`; plugin SDK `ctx.agent`
 (capability `folderAgent`).
@@ -150,7 +150,7 @@ should run jobs only on request or on a folder the user opted in.
 
 ## Owned processes (`host.process.run`)
 
-Reverse request from a plugin backend; the host runs the program as an owned process tree (SDK 3 on Unix: the parent-death-safe supervisor; Windows: a kill-on-close job). Implementation: `src-tauri/src/installed_plugins/process_run.rs`. Plugin side: Trace `crates/plugin-runtime/src/process.rs`, whose `ProcessRequest` has this exact shape.
+Reverse request from a plugin backend; the host runs the program as an owned process tree (SDK 3 on Unix: the parent-death-safe supervisor; Windows: a kill-on-close job). Implementation: `src-tauri/crates/explorer-platform/src/installed_plugins/process_run.rs`. Plugin side: Trace `crates/plugin-runtime/src/process.rs`, whose `ProcessRequest` has this exact shape.
 
 Params (unknown fields are refused): `{program, args, cwd, env, stdoutLimit, stderrLimit, stdin?, consumerPackageId?, operationId?}`. `program` is an absolute path; at most 128 `args` of 64 KiB each; `cwd` is a path or null; `env` is at most 128 `[name, value|null]` pairs, where null removes the variable; `stdoutLimit` ≤ 16 MiB and `stderrLimit` ≤ 1 MiB. The result is `{handle, status, stdout, stderr}`, where `stdout`/`stderr` are spool paths kept until `host.process.release {handle}`. `host.process.cancel {requestId}` cancels a run; the plugin runtime sends it on its own cancellation or deadline.
 

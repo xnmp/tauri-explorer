@@ -4,11 +4,11 @@ Status: Proposed. Linux only, like ADR 0020 and ADR 0023.
 
 Governs: `src-tauri/src/files/recovery/checkpoint.rs`,
 `src-tauri/src/files/recovery/retention.rs`,
-`src-tauri/src/files/recovery/retirement.rs`,
+`src-tauri/crates/explorer-platform/src/files/recovery/retirement.rs`,
 `src-tauri/src/files/recovery/durable_model.rs`,
 `src-tauri/src/files/recovery/move_model.rs`,
 `src-tauri/src/files/recovery/move_cleanup.rs`,
-`src-tauri/src/files/recovery/service.rs`.
+`src-tauri/crates/explorer-platform/src/files/recovery/service.rs`.
 
 Amends [ADR 0020](0020-durable-file-recovery.md) (record formats) and
 [ADR 0023](0023-recovery-artifact-retention.md) (retirement state machine).

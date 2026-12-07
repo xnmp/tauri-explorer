@@ -4,7 +4,7 @@
 //! `search-results` event sink.
 use crate::error::AppError;
 use explorer_platform::search as platform;
-pub(crate) use platform::{invalidate_search_cache_for_change, invalidate_search_cache_root};
+pub(crate) use platform::invalidate_search_cache_for_change;
 pub use platform::{SearchFilter, SearchResponse, SearchResultsEvent};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

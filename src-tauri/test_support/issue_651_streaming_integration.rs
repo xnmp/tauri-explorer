@@ -451,7 +451,7 @@ fn issue_651_real_streaming_command_reuses_refreshes_and_cancels_listings() {
     ))
     .unwrap();
     let (entered, release) =
-        crate::files::fs_watcher::change_tests::gate_registration(registration_root.path());
+        explorer_platform::files::search_observation::gate_registration(registration_root.path());
     let registration_id = searches.start(registration_root.path(), "needle");
     entered.recv_timeout(Duration::from_secs(5)).unwrap();
     tauri::async_runtime::block_on(cancel_search(registration_id)).unwrap();

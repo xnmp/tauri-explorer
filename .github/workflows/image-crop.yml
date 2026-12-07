@@ -66,7 +66,7 @@ jobs:
       - name: Verify opt-in durable replacement and retained history
         if: runner.os == 'Linux'
         shell: bash
-        run: cargo test --manifest-path src-tauri/Cargo.toml --features durable-recovery files::image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/durable-tests.log
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --features durable-recovery --lib files::image_crop -- --nocapture 2>&1 | tee qualification-results/image-crop/durable-tests.log
       - name: Upload codec qualification
         if: always()
         uses: actions/upload-artifact@v7

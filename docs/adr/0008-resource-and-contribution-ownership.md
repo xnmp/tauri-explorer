@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Governs: src/lib/state/directory-watch.ts, src/lib/state/preview-lifetime.ts, src/lib/state/terminal-session.ts, src/lib/state/owned-registry.ts, src/lib/state/git-graph-cache.ts, src/lib/state/git-summary-cache.ts, src/lib/state/git-graph-refresh.ts, src/lib/state/git-repo-watch.ts, src/lib/domain/git-warm.ts, src/lib/state/repo-root-cache.svelte.ts, src/lib/plugins/api.ts, src-tauri/src/task_registry.rs, src-tauri/src/terminal.rs
+Governs: src/lib/state/directory-watch.ts, src/lib/state/preview-lifetime.ts, src/lib/state/terminal-session.ts, src/lib/state/owned-registry.ts, src/lib/state/git-graph-cache.ts, src/lib/state/git-summary-cache.ts, src/lib/state/git-graph-refresh.ts, src/lib/state/git-repo-watch.ts, src/lib/domain/git-warm.ts, src/lib/state/repo-root-cache.svelte.ts, src/lib/plugins/api.ts, src-tauri/crates/explorer-platform/src/task_registry.rs, src-tauri/crates/explorer-platform/src/terminal.rs
 
 ## Context
 

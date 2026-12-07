@@ -29,7 +29,7 @@ View release").
 
 ## Which installs self-update
 
-Decided at runtime by `src-tauri/src/update_check/eligibility.rs`. The bundle type
+Decided at runtime by `src-tauri/crates/explorer-platform/src/update_check/eligibility.rs`. The bundle type
 that the Tauri bundler embeds in the binary is not enough: the AUR `-bin` package
 repacks the `.deb`, and the source `PKGBUILD` and Nix builds are `--no-bundle`.
 
@@ -145,7 +145,7 @@ Releases published before this feature have no `latest.json`. The app then logs
 
 ## Testing
 
-- Policy: `cargo test --lib update_check` (eligibility matrix, macOS bundle paths).
+- Policy: `cargo test -p explorer-platform --lib update_check` (eligibility matrix, macOS bundle paths, release order, the notice); the endpoint pin to `tauri.conf.json` is `cargo test -p tauri-explorer --lib update_check`.
 - Manifest and signature verification: `bunx vitest run tests/updater-manifest.test.ts`
   (fixture signed by the real tauri-cli with a throwaway key).
 - Frontend contract (mock backend): `npx playwright test e2e/auto-update.spec.ts`.

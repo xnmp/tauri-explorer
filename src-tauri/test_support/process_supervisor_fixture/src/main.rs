@@ -31,9 +31,9 @@ mod error {
         }
     }
 }
-#[path = "../../../src/process_ext.rs"]
+#[path = "../../../crates/explorer-platform/src/process_ext.rs"]
 mod process_ext;
-#[path = "../../../src/process_supervisor.rs"]
+#[path = "../../../crates/explorer-platform/src/process_supervisor.rs"]
 mod process_supervisor;
 use std::{
     io::{Read, Write},

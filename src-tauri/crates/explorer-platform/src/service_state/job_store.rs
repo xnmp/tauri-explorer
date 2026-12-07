@@ -19,6 +19,7 @@ const MAX_ACTIVE: usize = 128;
 const MAX_TERMINAL: usize = 256;
 const NO_RECOVERABLE_OUTPUT: &str =
     "The operation ended without a recoverable output; it will not be replayed";
+const PROVIDER_CANCELLED: &str = "The provider cancelled the operation; nothing was delivered";
 const ROWS: &str = "SELECT CASE WHEN length(CAST(key AS BLOB))<=48 THEN key ELSE NULL END,CASE WHEN length(CAST(owner AS BLOB))<=256 THEN owner ELSE NULL END,CASE WHEN length(CAST(operation AS BLOB))<=128 THEN operation ELSE NULL END,job_id,revision,CASE WHEN length(CAST(record AS BLOB))<=16384 THEN record ELSE NULL END,model_estimate_ms FROM presentation_jobs";
 
 /// Presentation the host already settled by explicit user action: a stopped
@@ -518,17 +519,22 @@ impl Store {
                     released.needs_attention = false;
                     Self::persist(conn, &released)?;
                     Self::release_job_custody_in(conn, &released)?;
-                    let reason = Self::provider_receipt_at(conn, &released)?.and_then(|receipt| {
+                    let receipt = Self::provider_receipt_at(conn, &released)?;
+                    let cancelled = receipt
+                        .as_ref()
+                        .is_some_and(|r| r["execution"]["state"] == "cancelled");
+                    let reason = receipt.and_then(|receipt| {
                         receipt["execution"]["error"]["message"]
                             .as_str()
                             .map(str::to_owned)
                     });
-                    self.settle_dismissed_job_in(
-                        conn,
-                        consumer,
-                        op,
-                        Some(reason.as_deref().unwrap_or(NO_RECOVERABLE_OUTPUT)),
-                    )
+                    // A confirmed cancellation is its own outcome, not a lost output.
+                    let reason = match (reason.as_deref(), cancelled) {
+                        (Some(reason), _) => Some(reason),
+                        (None, true) => None,
+                        (None, false) => Some(NO_RECOVERABLE_OUTPUT),
+                    };
+                    self.settle_dismissed_job_in(conn, consumer, op, reason, cancelled)
                 }
                 super::receipts::TerminalDelivery::Pending => Ok(None),
             }
@@ -683,12 +689,16 @@ impl Store {
         })
     }
     /// Settle presentation while keeping the stopped observation fence and original reason.
+    /// `provider_cancelled` presents the provider's confirmed cancellation as
+    /// Cancelled: the same outcome the consumer would report for it, so the
+    /// host settling first cannot turn a cancellation into a discard (#2045).
     pub(super) fn settle_dismissed_job_in(
         &self,
         conn: &Connection,
         consumer: &str,
         operation: &str,
         reason: Option<&str>,
+        provider_cancelled: bool,
     ) -> Result<Option<JobRecord>> {
         let sequence = watermark(conn)?;
         let Some(raw) = conn
@@ -717,12 +727,23 @@ impl Store {
             return Ok(None);
         }
         let before = record.clone();
-        record.state = JobState::Discarded;
+        record.state = if provider_cancelled {
+            JobState::Cancelled
+        } else {
+            JobState::Discarded
+        };
         record.phase = Some("stopped".into());
         if let Some(reason) = reason {
             record.error = Some(reason.into());
         } else if record.error.is_none() {
-            record.error = Some(NO_RECOVERABLE_OUTPUT.into());
+            record.error = Some(
+                if provider_cancelled {
+                    PROVIDER_CANCELLED
+                } else {
+                    NO_RECOVERABLE_OUTPUT
+                }
+                .into(),
+            );
         }
         record.output_path = None;
         record.updated_at_ms = clock()?;

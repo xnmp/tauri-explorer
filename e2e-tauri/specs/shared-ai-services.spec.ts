@@ -114,9 +114,28 @@ async function command(label: string): Promise<void> {
   await item.click();
   await $(".command-palette-dialog").waitForDisplayed({ reverse: true });
 }
+/** Evidence captures that did not finish; recorded in the outcomes JSON. */
+const missedScreenshots: string[] = [];
+/**
+ * Evidence only, never an assertion. On the CI runner's WebKitGTK the
+ * WebDriver screenshot after the connections child closes never returns,
+ * while the page keeps rendering (requestAnimationFrame at 60 fps) and other
+ * WebDriver commands keep working (#2045). Bound the capture and record a miss
+ * instead of letting it consume the case's timeout.
+ */
 async function screenshot(name: string): Promise<void> {
   fs.mkdirSync(evidence, { recursive: true });
-  await browser.saveScreenshot(path.join(evidence, `${present ? "present" : "absent"}-${name}.png`));
+  const file = path.join(evidence, `${present ? "present" : "absent"}-${name}.png`);
+  let timer: NodeJS.Timeout | undefined;
+  const captured = await Promise.race([
+    // A late rejection (session teardown) must not surface as unhandled.
+    browser.saveScreenshot(file).then(() => true, () => false),
+    new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 15_000); }),
+  ]).finally(() => clearTimeout(timer));
+  if (!captured) {
+    missedScreenshots.push(name);
+    console.warn(`evidence screenshot ${name} did not complete within 15 s; continuing`);
+  }
 }
 /** Chooses an option in a native <select> or a WAI-ARIA select-only combobox, detected by feature. */
 async function chooseOption(trigger: ChainablePromiseElement, value: string): Promise<void> {
@@ -126,6 +145,12 @@ async function chooseOption(trigger: ChainablePromiseElement, value: string): Pr
   }
   await trigger.click();
   await $(`[role="listbox"] [role="option"][data-value="${value}"]`).click();
+}
+/** Trace's image form button (TraceExplorer #82 shortened its text to "Configure"). */
+const CONFIGURE_IMAGE_CONNECTIONS = '[aria-label="Configure image connections"]';
+/** The chosen value of a native <select> or a plugin select-only combobox. */
+async function selectedValue(trigger: ChainablePromiseElement): Promise<string> {
+  return (await trigger.getTagName()) === "select" ? trigger.getValue() : (await trigger.getAttribute("data-value")) ?? "";
 }
 async function field(label: string, value: string): Promise<void> {
   await $(".connections").$(`label*=${label}`).$("input").setValue(value);
@@ -387,7 +412,7 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     releaseText();
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     fs.mkdirSync(evidence, { recursive: true });
-    fs.writeFileSync(path.join(evidence, `${present ? "present" : "absent"}-outcomes.json`), JSON.stringify({ qualification: "dirty-working-snapshot", privateProcesses: privateProcesses(), requests, textRequests, providerPresent: present, generationEnabled: generate }, null, 2));
+    fs.writeFileSync(path.join(evidence, `${present ? "present" : "absent"}-outcomes.json`), JSON.stringify({ qualification: "dirty-working-snapshot", privateProcesses: privateProcesses(), requests, textRequests, providerPresent: present, generationEnabled: generate, missedScreenshots }, null, 2));
   });
   it("cold starts installed SDK3 packages with shipped CSP and styles in the private process tree", async () => {
     await browser.waitUntil(async () => {
@@ -417,8 +442,12 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
       { timeoutMsg: "native Trace did not show the core crop provenance edge" });
     const strokes = await browser.execute(() => [...document.querySelectorAll<SVGPathElement>("path[data-route]")].map(route => getComputedStyle(route).stroke));
     expect(strokes).not.toContain("none");
-    const styled = await browser.execute(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(link => link.href.includes("plugin") && link.sheet !== null).length);
-    expect(styled).toBe(present ? 2 : 1);
+    // Count each installed package's own stylesheet by its package id: the
+    // host's lazily loaded `plugin-dialog.*.css` chunk also has "plugin" in
+    // its href (#2045).
+    const styled = await browser.execute(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(link => link.sheet !== null).map(link => decodeURIComponent(link.href)));
+    const packageSheets = ["xnmp.trace-explorer", "xnmp.image-generation"].map(id => styled.filter(href => href.includes(`/${id}/`)).length);
+    expect(packageSheets).toEqual(present ? [1, 1] : [1, 0]);
     const rows = privateProcesses() as { exe: string }[];
     expect(rows.some(row => row.exe.endsWith("tauri-explorer"))).toBe(true);
     expect(rows.some(row => row.exe.endsWith("WebKitWebProcess"))).toBe(true);
@@ -448,13 +477,13 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     await $(entryPathSelector(source)).click();
     await command("AI: Generate Image…");
     await $("textarea").setValue("Keep the native caller draft");
-    await $("button=Configure connections").click();
+    await $(CONFIGURE_IMAGE_CONNECTIONS).click();
     await $(".connections").waitForDisplayed();
     connectionA = await addConnection("Native connection A");
     await $(".connections").$("button=Close").click();
     await $(".connections").waitForDisplayed({ reverse: true });
     await chooseOption($('[aria-label="Image connection"]'), connectionA);
-    await $("button=Configure connections").click();
+    await $(CONFIGURE_IMAGE_CONNECTIONS).click();
     await $(".connections").waitForDisplayed();
     await addConnection("Native connection B");
     await field("Name", "Unsaved child draft");
@@ -466,8 +495,14 @@ gatedDescribe("shared AI native working snapshot", [[process.platform === "linux
     await $("button=Discard edits and close").click();
     await $(".connections").waitForDisplayed({ reverse: true });
     expect(await $("textarea").getValue()).toBe("Keep the native caller draft");
-    expect(await $('[aria-label="Image connection"]').getValue()).toBe(connectionA);
-    expect(await browser.execute(() => document.activeElement?.textContent)).toContain("Configure connections");
+    expect(await selectedValue($('[aria-label="Image connection"]'))).toBe(connectionA);
+    // Focus returns to the caller's dialog. Not to the Configure button itself:
+    // TraceExplorer (since its #82) disables that button until the closed
+    // child's connections reload, so it cannot take focus back (#2045).
+    await browser.waitUntil(() => browser.execute(() => {
+      const caller = document.querySelector("textarea")?.closest(".modal-overlay");
+      return !!caller && caller.contains(document.activeElement);
+    })).catch(async () => { throw new Error(`focus did not return to the caller dialog: ${await activeDescription()}`); });
     expect(requests.length).toBe(0);
     const saved = await backend("xnmp.image-generation", "settings.read");
     expect(saved.profiles.length).toBe(2);

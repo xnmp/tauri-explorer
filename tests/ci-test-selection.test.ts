@@ -343,6 +343,8 @@ describe("Rust test step", () => {
     });
     expect(calls()).toEqual([
       "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features avif,e2e-hooks -- -D warnings",
+      // The platform's feature-gated recovery tests (#2043).
+      "cargo clippy --manifest-path src-tauri/Cargo.toml -p explorer-platform --all-targets --features durable-recovery,e2e-renderer-recovery,e2e-hooks -- -D warnings",
       "cargo test --manifest-path src-tauri/Cargo.toml --features avif -p tauri-explorer -p explorer-platform",
     ]);
   });

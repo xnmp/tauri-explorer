@@ -305,6 +305,7 @@ fn scan_linux_getdents(
     let mut flags = vec![0u8; n];
     let mut sizes = vec![0u64; n];
     let mut mtimes = vec![MTIME_UNKNOWN; n];
+    let mut mtime_nanos = vec![0u32; n];
     let mut diagnostics = ScanDiagnostics::default();
     let mut symlink_targets: Vec<(u32, Box<str>)> = Vec::new();
 
@@ -357,6 +358,7 @@ fn scan_linux_getdents(
                 flags: u8,
                 size: u64,
                 mtime: i64,
+                mtime_nanos: u32,
                 symlink_target: Option<Box<str>>,
                 error: Option<String>,
             }
@@ -378,6 +380,7 @@ fn scan_linux_getdents(
                             flags: 0,
                             size: 0,
                             mtime: MTIME_UNKNOWN,
+                            mtime_nanos: 0,
                             symlink_target: None,
                             error: Some(format!("metadata error for {name_lossy}: {err}")),
                         };
@@ -424,6 +427,7 @@ fn scan_linux_getdents(
                         flags: f,
                         size: sz,
                         mtime: effective_st.st_mtime,
+                        mtime_nanos: stat_mtime_nanos(&effective_st),
                         symlink_target,
                         error: None,
                     }
@@ -441,6 +445,7 @@ fn scan_linux_getdents(
                 flags[i] = row.flags;
                 sizes[i] = row.size;
                 mtimes[i] = row.mtime;
+                mtime_nanos[i] = row.mtime_nanos;
                 if let Some(t) = row.symlink_target {
                     symlink_targets.push((i as u32, t));
                 }
@@ -466,6 +471,7 @@ fn scan_linux_getdents(
                         None,
                         sizes[i],
                         (mtimes[i] != MTIME_UNKNOWN).then_some(mtimes[i]),
+                        mtime_nanos[i],
                         targets_map.remove(&(i as u32)),
                     );
                 }
@@ -482,6 +488,7 @@ fn scan_linux_getdents(
         flags,
         sizes,
         mtimes,
+        mtime_nanos,
         symlink_targets,
     );
     Ok((arena, diagnostics))
@@ -542,10 +549,17 @@ fn hydrate_linux_fstatat(
             is_git_repo,
             sz,
             Some(eff.st_mtime),
+            stat_mtime_nanos(&eff),
             symlink_target,
         );
     }
     Ok(())
+}
+
+/// A `stat`'s nanoseconds past `st_mtime`, as stored in the arena.
+#[cfg(target_os = "linux")]
+fn stat_mtime_nanos(st: &libc::stat) -> u32 {
+    u32::try_from(st.st_mtime_nsec).unwrap_or(0)
 }
 
 #[cfg(target_os = "linux")]
@@ -560,16 +574,20 @@ impl Drop for OwnedFd {
     }
 }
 
+/// Whole epoch seconds, floored, and the nanoseconds past them.
 #[cfg(not(target_os = "linux"))]
-fn system_time_to_epoch_secs(t: std::time::SystemTime) -> Option<i64> {
+fn system_time_to_epoch(t: std::time::SystemTime) -> Option<(i64, u32)> {
     match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).ok(),
+        Ok(d) => Some((i64::try_from(d.as_secs()).ok()?, d.subsec_nanos())),
         Err(e) => {
             let d = e.duration();
             let secs = i64::try_from(d.as_secs()).ok()?;
-            // Floor negative sub-second timestamps toward -infinity so formatting matches DateTime.
-            let extra = i64::from(d.subsec_nanos() > 0);
-            secs.checked_add(extra)?.checked_neg()
+            // Floor negative sub-second timestamps toward -infinity so formatting matches
+            // DateTime; the nanoseconds then count forward from that floor.
+            let nanos = d.subsec_nanos();
+            let extra = i64::from(nanos > 0);
+            let floored = secs.checked_add(extra)?.checked_neg()?;
+            Some((floored, if nanos > 0 { 1_000_000_000 - nanos } else { 0 }))
         }
     }
 }
@@ -615,7 +633,7 @@ fn scan_portable(
         is_symlink: bool,
         is_git_repo: bool,
         size: u64,
-        mtime: Option<i64>,
+        mtime: Option<(i64, u32)>,
         symlink_target: Option<String>,
     }
 
@@ -636,7 +654,7 @@ fn scan_portable(
                         let is_dir = eff.is_dir() || (is_symlink && fs::read_dir(path).is_ok());
                         let is_git_repo = is_dir && check_git_repo(path, options);
                         let size = if is_dir { 0 } else { eff.len() };
-                        let mtime = eff.modified().ok().and_then(system_time_to_epoch_secs);
+                        let mtime = eff.modified().ok().and_then(system_time_to_epoch);
                         let symlink_target = if is_symlink {
                             fs::read_link(path)
                                 .ok()
@@ -684,7 +702,8 @@ fn scan_portable(
             true,
             None,
             item.size,
-            item.mtime,
+            item.mtime.map(|(secs, _)| secs),
+            item.mtime.map_or(0, |(_, nanos)| nanos),
             item.symlink_target,
         );
     }
@@ -721,7 +740,7 @@ fn hydrate_portable(
         let is_dir = eff.is_dir() || (is_symlink && fs::read_dir(&path).is_ok());
         let is_git_repo = is_dir && check_git_repo(&path, options);
         let size = if is_dir { 0 } else { eff.len() };
-        let mtime = eff.modified().ok().and_then(system_time_to_epoch_secs);
+        let mtime = eff.modified().ok().and_then(system_time_to_epoch);
         let symlink_target = if is_symlink {
             fs::read_link(&path)
                 .ok()
@@ -735,7 +754,8 @@ fn hydrate_portable(
             is_symlink,
             is_git_repo,
             size,
-            mtime,
+            mtime.map(|(secs, _)| secs),
+            mtime.map_or(0, |(_, nanos)| nanos),
             symlink_target,
         );
     }
@@ -837,6 +857,7 @@ impl Vfs for MemoryVfs {
                 None,
                 if stated { entry.size } else { 0 },
                 if stated { Some(entry.mtime_secs) } else { None },
+                0,
                 if stated {
                     entry.symlink_target.clone()
                 } else {
@@ -871,6 +892,7 @@ impl Vfs for MemoryVfs {
                     entry.is_git_repo && options.probe_git_repos,
                     entry.size,
                     Some(entry.mtime_secs),
+                    0,
                     entry.symlink_target.clone(),
                 );
             }
@@ -883,6 +905,86 @@ impl Vfs for MemoryVfs {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// #2046: two writes within one second that keep the size must still
+    /// change the scanned row, or every version derived from it (thumbnail
+    /// keys, the pane's `updated` delta) keeps serving the first write.
+    #[test]
+    fn a_same_second_same_size_rewrite_is_a_changed_row() {
+        use crate::pane_model::{PaneModel, ReconcileOutcome, MAX_CHANNEL_DELTA_BYTES};
+        use std::time::{Duration, SystemTime};
+
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("photo.png");
+        let second = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let write = |bytes: &[u8], at: SystemTime| {
+            fs::write(&file, bytes).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        write(b"first", second + Duration::from_millis(100));
+
+        let wire = wire_path::encode_path(dir.path()).into_owned();
+        for lazy in [false, true] {
+            let options = ScanOptions {
+                mode: if lazy {
+                    ScanMode::LazyName
+                } else {
+                    ScanMode::Full
+                },
+                ..ScanOptions::default()
+            };
+            let scan = |options: &ScanOptions| {
+                let (mut arena, _) = OsVfs.scan_dir(&wire, options).unwrap();
+                if lazy {
+                    OsVfs.hydrate_indices(&mut arena, &[0], options).unwrap();
+                }
+                arena
+            };
+            write(b"first", second + Duration::from_millis(100));
+            let mut pane = PaneModel::new(
+                Arc::new(scan(&options)),
+                Default::default(),
+                false,
+                String::new(),
+            );
+            write(b"other", second + Duration::from_millis(600));
+            match pane.reconcile_arena(Arc::new(scan(&options)), MAX_CHANNEL_DELTA_BYTES) {
+                ReconcileOutcome::Delta(delta) => {
+                    assert_eq!(delta.updated.len(), 1, "lazy: {lazy}");
+                    assert_eq!(delta.updated[0].name, "photo.png");
+                    assert_eq!(delta.updated[0].modified_nanos, 600_000_000);
+                    let row = pane.arena().row_unchecked(0);
+                    assert_eq!(row.mtime_secs(), Some(1_700_000_000));
+                    assert_eq!(row.mtime_subsec_nanos(), 600_000_000);
+                }
+                other => panic!("lazy {lazy}: the rewrite was not seen: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn epoch_times_floor_whole_seconds_and_count_nanoseconds_forward() {
+        use std::time::Duration;
+        let at = |secs: u64, nanos: u32| UNIX_EPOCH + Duration::new(secs, nanos);
+        let before = |secs: u64, nanos: u32| UNIX_EPOCH - Duration::new(secs, nanos);
+        // Windows FILETIME has 100 ns ticks, so fixtures use whole ticks.
+        assert_eq!(
+            system_time_to_epoch(at(5, 250_000_000)),
+            Some((5, 250_000_000))
+        );
+        assert_eq!(system_time_to_epoch(at(5, 0)), Some((5, 0)));
+        assert_eq!(
+            system_time_to_epoch(before(1, 300_000_000)),
+            Some((-2, 700_000_000))
+        );
+        assert_eq!(system_time_to_epoch(before(1, 0)), Some((-1, 0)));
+    }
 
     #[test]
     fn os_vfs_scans_full_and_lazy_consistently() {

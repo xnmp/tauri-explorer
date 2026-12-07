@@ -91,8 +91,11 @@ function normalizeSeedEntry(raw: unknown, root: string, windowsPaths: boolean): 
     if (raw[key] !== undefined && typeof raw[key] !== "boolean") return null;
   }
   if (raw.symlink_target !== undefined && !isWindowPath(raw.symlink_target)) return null;
+  const nanos = raw.modified_nanos;
+  if (nanos !== undefined && !(Number.isInteger(nanos) && (nanos as number) >= 0 && (nanos as number) < 1e9)) return null;
   return {
     name: raw.name, path: raw.path, kind: raw.kind, size: raw.size, modified: raw.modified,
+    ...(nanos ? { modified_nanos: nanos as number } : {}),
     ...(raw.is_symlink !== undefined ? { is_symlink: raw.is_symlink as boolean } : {}),
     ...(raw.is_empty !== undefined ? { is_empty: raw.is_empty as boolean } : {}),
     ...(raw.is_git_repo !== undefined ? { is_git_repo: raw.is_git_repo as boolean } : {}),

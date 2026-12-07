@@ -2,8 +2,9 @@
 
 These cover the whole feature: `GitGraphView.svelte`, `GitAuthorAvatar.svelte`
 and this directory, `state/git-graph-*.ts` and `state/git-pr-*.svelte.ts`,
-`domain/git-graph*.ts`, and the Rust commands in `src-tauri/src/git_*.rs`,
-`github.rs` and `git_avatar.rs`. Root `CLAUDE.md`'s refresh split applies: the
+`domain/git-graph*.ts`, the Rust commands in `src-tauri/src/git_*.rs`,
+`github.rs` and `git_avatar.rs`, and the services those commands forward to in
+`src-tauri/crates/explorer-platform/src/git_*.rs` (#2042). Root `CLAUDE.md`'s refresh split applies: the
 graph once built a private refresh stack and produced #431/#432.
 
 ## History and lineage

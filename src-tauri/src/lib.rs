@@ -15,10 +15,9 @@ mod config;
 pub mod config_watch;
 mod content_search;
 mod crash_report;
-pub(crate) use explorer_platform::diagnostics;
-mod diagnostics_cli;
+pub(crate) use explorer_platform::diagnostics_cli;
+pub(crate) use explorer_platform::environment;
 pub use explorer_platform::error;
-mod fal;
 mod file_history;
 mod file_mutation;
 mod file_picker;
@@ -26,48 +25,43 @@ mod open_history;
 mod os_recent;
 mod recent_actions;
 mod recent_errors;
-mod report_redaction;
 mod session_marker;
 mod shared_history;
 mod tab_transfer;
 // pub: criterion benches (src-tauri/benches/) call into
 // files::dir_listing::{scan_directory_parallel, sort_entries} directly.
-pub(crate) use explorer_platform::durable_dir;
-mod environment;
 pub mod files;
-mod gemini;
 pub mod git;
 pub mod git_actions;
 mod git_avatar;
 pub mod git_branch_status;
 pub(crate) use explorer_platform::git_common;
+// Only the discard contracts in `test_support/git_discard.rs` reach the
+// discard core now that the SCM commands' bodies live in explorer-platform.
+#[cfg(test)]
 pub(crate) use explorer_platform::git_discard;
 #[cfg(test)]
 #[path = "../test_support/git_discard.rs"]
 mod git_discard_tests;
-// Only the git tests reach the index-lock leftovers oracle now that
+// Only the discard contracts reach the index-lock leftovers oracle now that
 // `git_discard` lives in explorer-platform.
 #[cfg(test)]
 pub(crate) use explorer_platform::git_index_lock;
-pub(crate) use explorer_platform::git_index_reset;
 pub mod git_log;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/git_observation_probe.rs"]
 mod git_observation_probe;
 mod git_watch;
 mod github;
-mod http_timeouts;
+pub(crate) use explorer_platform::http_timeouts;
 pub(crate) use explorer_platform::image_crop;
-mod image_operation;
 mod installed_plugins;
 #[cfg(target_os = "linux")]
 mod jsc_workaround;
 pub mod launch_args;
-pub(crate) use explorer_platform::native_deadline;
 mod native_file_drag;
 #[cfg(unix)]
-mod process_supervisor;
-mod recovery_actor;
+pub(crate) use explorer_platform::process_supervisor;
 #[cfg(unix)]
 mod termination_signals;
 
@@ -75,12 +69,19 @@ mod termination_signals;
 /// newest crash and WARN/ERROR tail, then exit before any window, webview or
 /// single-instance lock exists.
 pub fn run_diagnostics_cli() -> Option<i32> {
-    diagnostics_cli::run_if_requested()
+    environment::set_webview_version_probe(webview_version);
+    diagnostics_cli::run_if_requested(env!("CARGO_PKG_VERSION"))
+}
+
+/// The webview engine's version for the environment summary (#1683), probed
+/// lazily by `environment::summary` off the startup path.
+fn webview_version() -> Option<String> {
+    tauri::webview_version().ok()
 }
 
 /// Install one local plugin package without starting the app.
 pub fn run_plugin_install_cli() -> Option<i32> {
-    installed_plugins::cli::run_if_requested()
+    explorer_platform::installed_plugins::cli::run_if_requested()
 }
 
 /// Dispatch the private Wayland clipboard owner (#927) before initializing the
@@ -115,7 +116,6 @@ mod renderer_owner;
 #[cfg(all(target_os = "linux", feature = "e2e-renderer-recovery"))]
 #[path = "../test_support/renderer_recovery.rs"]
 mod renderer_recovery;
-pub(crate) use explorer_platform::service_state;
 mod update_check;
 mod upscale;
 mod user_report;
@@ -127,9 +127,7 @@ mod window_launch;
 /// Non-Linux stub so the command registry stays platform-independent.
 #[cfg(not(target_os = "linux"))]
 mod portal {
-    pub fn is_portal_mode() -> bool {
-        false
-    }
+    pub use explorer_platform::portal_mode::is_portal_mode;
 }
 mod search;
 // Only the watcher's change tests reach the search cache directly now that
@@ -161,7 +159,6 @@ fn e2e_webview2_browser_args() -> String {
     )
 }
 pub mod translucency;
-pub(crate) use explorer_platform::wsl;
 
 use system::{
     get_log_dir, log_startup_progress, log_startup_timing, open_recycle_bin, set_window_theme,
@@ -190,27 +187,10 @@ fn window_title(path: &std::path::Path, home: &std::path::Path) -> String {
     format!("{display} - Tauri Explorer")
 }
 
-/// Minimal stdout logger for `#[ignore]`d diagnostic tests (git_status.rs,
-/// git.rs) run manually against a live WSL distro: `cargo test` normally has
-/// no `log` sink installed, so `gitstat:` lines would otherwise be silently
-/// dropped. Shared here so both test modules can install it.
+/// Stdout logger for the `#[ignore]`d WSL diagnostic tests; it lives in the
+/// platform crate with the SCM status diagnostic (#2042).
 #[cfg(test)]
-pub(crate) fn init_test_logger() {
-    struct StdoutLog;
-    impl log::Log for StdoutLog {
-        fn enabled(&self, _metadata: &log::Metadata) -> bool {
-            true
-        }
-        fn log(&self, record: &log::Record) {
-            println!("[{}] {}", record.level(), record.args());
-        }
-        fn flush(&self) {}
-    }
-    // Multiple diagnostic tests may call this; a second install attempt is
-    // expected to fail and is intentionally ignored.
-    let _ = log::set_boxed_logger(Box::new(StdoutLog));
-    log::set_max_level(log::LevelFilter::Debug);
-}
+pub(crate) use explorer_platform::init_test_logger;
 
 /// Process-exit cleanup: cancel AI CLI children and settle installed-plugin
 /// mutations. Runs on `RunEvent::Exit`, and from the updater's Windows
@@ -242,6 +222,10 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
     // first job, so this starts no runtime threads before the environment
     // writes below (explorer_platform::executor).
     explorer_platform::executor::install(|| tauri::async_runtime::handle().inner().clone());
+    // Before anything can probe the environment summary or trace a listing
+    // (#2044).
+    environment::set_webview_version_probe(webview_version);
+    load_diagnostics::set_app_version(env!("CARGO_PKG_VERSION"));
     let t_start_epoch_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64() * 1000.0)
@@ -674,6 +658,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             // Nano Banana (AI image editing)
             nano_banana::start_nano_banana_job,
             upscale::start_upscale_job,
+            plugin_job::cancel_image_job,
             // AI rename suggestions
             ai_rename::ai_suggest_filenames,
             ai_organize::ai_suggest_destination,
@@ -746,7 +731,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             #[cfg(target_os = "linux")]
             match tauri::Manager::path(app).app_local_data_dir() {
                 Ok(data) => {
-                    tauri::Manager::manage(app, files::recovery::Runtime::new(data.join("file-recovery")));
+                    tauri::Manager::manage(app, files::recovery::runtime(data.join("file-recovery")));
                 }
                 Err(error) => log::error!("File recovery storage is unavailable: {error}"),
             }
@@ -798,7 +783,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                     }
                 }
                 if let Ok(log_dir) = tauri::Manager::path(app).app_log_dir() {
-                    session_marker::start(log_dir);
+                    session_marker::start(log_dir, env!("CARGO_PKG_VERSION"));
                 }
             }
 

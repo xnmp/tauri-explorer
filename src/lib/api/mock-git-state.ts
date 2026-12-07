@@ -53,7 +53,7 @@ if (loadReposEnabled) {
 export const mockGitignored = new Set<string>();
 export const mockGitArchived = new Set<string>();
 
-// ----- Stateful in-memory git repo (mirrors src-tauri/src/git.rs contract) -----
+// ----- Stateful in-memory git repo (mirrors src-tauri/crates/explorer-platform/src/git.rs) -----
 //
 // The SCM E2E tests assert real outcomes (a staged row leaves Changes, commit
 // empties the staged section, an external edit shows up on refresh). To make

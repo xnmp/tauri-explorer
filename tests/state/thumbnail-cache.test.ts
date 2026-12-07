@@ -211,6 +211,22 @@ describe("content-versioned keys (#1937)", () => {
     expect(getThumbnailCache(thumbnailCacheKey("image", "/v/a.png", 256, 80, thumbnailVersion({ modified: "2026-11-28T10:00:00.000Z", size: 100 })))).toEqual(entry("v-old"));
   });
 
+  it("gives two same-size writes within one second different versions (#2046)", () => {
+    // The listing's `modified` text has whole seconds; the native listing
+    // carries the rest of the time in `modified_nanos`.
+    const first = { modified: "2026-11-28T10:00:00", modified_nanos: 100_000_000, size: 100 };
+    const second = { ...first, modified_nanos: 600_000_000 };
+    expect(thumbnailVersion(second)).not.toBe(thumbnailVersion(first));
+    const key = (v: string) => thumbnailCacheKey("image", "/v/same-second.png", 256, 80, v);
+    setThumbnailCache(key(thumbnailVersion(first)), entry("first-write"));
+    expect(getThumbnailCache(key(thumbnailVersion(second)))).toBeUndefined();
+    // A whole-second time keeps the older key shape, and still differs.
+    const whole = { modified: first.modified, size: 100 };
+    expect(thumbnailVersion(whole)).toBe(thumbnailVersion({ ...whole, modified_nanos: 0 }));
+    expect(thumbnailVersion(whole)).not.toBe(thumbnailVersion(first));
+    expect(thumbnailVersion(second)).not.toContain(":");
+  });
+
   it("drops and revokes the older version when the new one is cached, keeping other sizes", () => {
     const v1 = thumbnailVersion({ modified: "2026-01-01T00:00:00Z", size: 1 });
     const v2 = thumbnailVersion({ modified: "2026-01-02T00:00:00Z", size: 1 });

@@ -68,7 +68,7 @@ both). They use private fake processes and no real provider or credential
 operations.
 
 1. `native_private_preflight_retirement_and_shutdown`
-   (`src-tauri/src/installed_plugins/backend_native_tests.rs`). It observes an old
+   (`src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_tests.rs`). It observes an old
    index and unchanged real DB during held validation, responsive unrelated RPC,
    all reverse requests denied, zero candidate events, rollback preserving
    DB/index, fresh real-data startup, actual reader/writer/stderr retirement,
@@ -84,7 +84,7 @@ operations.
    fails ("Shutdown finished while an admitted publisher lease was live",
    finished in 2.24 s, i.e. at the poller bound); restored source passes.
 2. `native_startup_recovery_holds_readiness_and_shutdown_for_actual_io`
-   (`src-tauri/src/installed_plugins/backend_native_recovery_tests.rs`). Before
+   (`src-tauri/crates/explorer-platform/src/installed_plugins/backend_native_recovery_tests.rs`). Before
    `initialize`, public `Store` APIs seed the private `service-state` ledger with
    an accepted shared-provider claim owned by dead incarnations of two fake SDK3
    packages and its running presentation job. The provider records every method,
@@ -138,7 +138,7 @@ do
   chmod 700 "$fixture_root/runtime"
   CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" HOME="$fixture_root/home" \
   XDG_CONFIG_HOME="$fixture_root/config" XDG_DATA_HOME="$fixture_root/data" XDG_CACHE_HOME="$fixture_root/cache" XDG_STATE_HOME="$fixture_root/state" XDG_RUNTIME_DIR="$fixture_root/runtime" \
-    env -u WAYLAND_DISPLAY -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u ANTHROPIC_API_KEY GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --locked --manifest-path src-tauri/Cargo.toml --lib "$test" -- --ignored --exact --nocapture --test-threads=1
+    env -u WAYLAND_DISPLAY -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u ANTHROPIC_API_KEY GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --locked --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib "$test" -- --ignored --exact --nocapture --test-threads=1
   rm -rf "$fixture_root"
 done
 ```

@@ -25,6 +25,33 @@ pub struct FileClipboardSnapshot {
 }
 
 impl FileClipboardSnapshot {
+    /// Changes whenever the clipboard's meaning changes, including when another
+    /// program replaces it; guards clear, rekey and the Cut claim.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The app's own published entries, or `None` for an external (or
+    /// consumed) file list.
+    pub fn entries(&self) -> Option<&[Value]> {
+        self.entries.as_deref()
+    }
+
+    /// The OS clipboard's file list, as wire paths.
+    pub fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
+    /// Copy or Cut for the app's own selection; `None` when it holds none.
+    pub fn operation(&self) -> Option<ClipboardOperation> {
+        self.operation
+    }
+
+    /// Why the OS mirror of the app's Copy failed, while the app still offers it.
+    pub fn mirror_error(&self) -> Option<&str> {
+        self.mirror_error.as_deref()
+    }
+
     /// The OS clipboard's file list, as wire paths.
     pub fn into_paths(self) -> Vec<String> {
         self.paths

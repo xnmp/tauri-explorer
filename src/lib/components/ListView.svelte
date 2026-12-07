@@ -18,8 +18,7 @@
   import { getFileIconColor } from "$lib/domain/file-types";
 
   import EntryName from "./EntryName.svelte";
-  import FileIcon from "./FileIcon.svelte";
-  import RowThumbnail from "./RowThumbnail.svelte";
+  import RowIcon from "./RowIcon.svelte";
   import GitStatusBadge from "./GitStatusBadge.svelte";
   import InlineNewFolder, { isNewFolderSentinel } from "./InlineNewFolder.svelte";
   import EntryCell from "./EntryCell.svelte";
@@ -98,7 +97,7 @@
           {:else}
           <EntryCell column={col + 1} class="list-item" index={row.startIndex + col - grid.sentinelOffset} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
             <span class="list-icon" class:thumbnail={thumbnails} data-drag-icon style:color={entry.kind !== "directory" ? getFileIconColor(entry) : undefined}>
-              {#if thumbnails}<RowThumbnail {entry} />{:else}<FileIcon {entry} size="small" />{/if}
+              <RowIcon {entry} />
             </span>
             <span data-drag-name><EntryName {entry} index={row.startIndex + col - grid.sentinelOffset} {explorer} variant="list" /></span>
             <GitStatusBadge entryName={entry.name} />

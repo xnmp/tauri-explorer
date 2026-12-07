@@ -8,7 +8,6 @@
 //! directory instead of a storm. App-settled mutations bypass the trailing
 //! debounce and publish on the next flush, retaining priority when coalesced.
 
-use notify::Watcher;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,12 +22,17 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 use super::dir_listing::invalidate_dir_cache_sync;
 use super::directory_watches::{DirectoryWatches, Lease, Observer};
-use super::search_observation::SearchObservation;
-use super::watch_observation::{Callback, Factory, Mode, Notice, Observation};
 use crate::error::AppError;
 use crate::load_diagnostics::{Phase, TraceHandle};
 use crate::renderer_owner::{self, Owner};
-use crate::search::{invalidate_search_cache_for_change, invalidate_search_cache_root};
+use crate::search::invalidate_search_cache_for_change;
+// Recursive search-cache coverage and native observation are shell-neutral
+// (#2046); this module admits them per directory lease.
+use explorer_platform::files::search_observation::SearchObservation;
+use explorer_platform::files::search_watch::{
+    native_watcher, recursive_observation, CacheInvalidation, GlobalSearchCache,
+};
+use explorer_platform::files::watch_observation::{Factory, Mode, Notice, Observation};
 
 /// Trailing debounce window for `directory-changed` events.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -85,24 +89,6 @@ impl PendingChange {
         self.origin == ChangeOrigin::Mutation
             || now.duration_since(self.last_event) >= DEBOUNCE
             || now.duration_since(self.first_event) >= MAX_WAIT
-    }
-}
-
-/// Cache invalidation boundary used by both native observation modes.
-trait CacheInvalidation: Clone + Send + Sync + 'static {
-    fn changed(&self, path: &Path);
-    fn root(&self, path: &Path);
-}
-
-#[derive(Clone, Copy)]
-struct GlobalSearchCache;
-
-impl CacheInvalidation for GlobalSearchCache {
-    fn changed(&self, path: &Path) {
-        invalidate_search_cache_for_change(path);
-    }
-    fn root(&self, path: &Path) {
-        invalidate_search_cache_root(path);
     }
 }
 
@@ -303,37 +289,27 @@ fn take_ready_changes(
     ready
 }
 
-fn native_watcher(callback: Callback) -> notify::Result<Box<dyn Watcher + Send>> {
-    notify::recommended_watcher(callback)
-        .map(|watcher| Box::new(watcher) as Box<dyn Watcher + Send>)
-}
-
-fn observation<C: CacheInvalidation>(mode: Mode, factory: Factory, cache: C) -> Observation {
+/// A pane directory's direct observation: its listing cache, the search
+/// listings containing a renamed name, and a `directory-changed` event. The
+/// recursive search observation is the platform's `recursive_observation`.
+fn direct_observation<C: CacheInvalidation>(factory: Factory, cache: C) -> Observation {
     Observation::new(
-        mode,
+        Mode::Direct,
         factory,
         Arc::new(move |notice| match notice {
             Notice::Wake => retire_owners(),
             Notice::Changed { path, names } => {
-                if mode == Mode::Recursive {
+                invalidate_dir_cache_sync(&crate::wire_path::encode_path(&path));
+                if names {
                     cache.changed(&path);
-                } else {
-                    if names {
-                        invalidate_dir_cache_sync(&crate::wire_path::encode_path(&path));
-                        cache.changed(&path);
-                    } else {
-                        invalidate_dir_cache_sync(&crate::wire_path::encode_path(&path));
-                    }
-                    queue_directory_change(&path, ChangeOrigin::Watcher);
                 }
+                queue_directory_change(&path, ChangeOrigin::Watcher);
             }
             Notice::Lost(roots) => {
                 for root in roots {
                     cache.root(&root);
-                    if mode == Mode::Direct {
-                        invalidate_dir_cache_sync(&crate::wire_path::encode_path(&root));
-                        queue_directory_change(&root, ChangeOrigin::Watcher);
-                    }
+                    invalidate_dir_cache_sync(&crate::wire_path::encode_path(&root));
+                    queue_directory_change(&root, ChangeOrigin::Watcher);
                 }
             }
             Notice::Invalidated(roots) => {
@@ -341,13 +317,11 @@ fn observation<C: CacheInvalidation>(mode: Mode, factory: Factory, cache: C) -> 
                 // from the gap must not publish into the recovered cache.
                 for root in roots {
                     cache.root(&root);
-                    if mode == Mode::Direct {
-                        invalidate_dir_cache_sync(&crate::wire_path::encode_path(&root));
-                    }
+                    invalidate_dir_cache_sync(&crate::wire_path::encode_path(&root));
                 }
             }
             Notice::Restored { roots, refresh } => {
-                if mode == Mode::Direct && refresh {
+                if refresh {
                     for root in roots {
                         queue_directory_change(&root, ChangeOrigin::Watcher);
                     }
@@ -366,11 +340,11 @@ impl NativeObserver<GlobalSearchCache> {
 impl<C: CacheInvalidation> NativeObserver<C> {
     fn with_cache(cache: C, factory: impl Fn(Mode) -> Factory) -> Self {
         Self {
-            direct: observation(Mode::Direct, factory(Mode::Direct), cache.clone()),
-            search: SearchObservation::new(observation(
-                Mode::Recursive,
+            direct: direct_observation(factory(Mode::Direct), cache.clone()),
+            search: SearchObservation::new(recursive_observation(
                 factory(Mode::Recursive),
                 cache.clone(),
+                retire_owners,
             )),
             cache,
         }
@@ -620,8 +594,11 @@ pub(crate) mod change_tests;
 #[cfg(test)]
 pub(crate) fn native_search_change_for_test(
     path: &Path,
-) -> super::watch_observation::tests::ChangeReceipt {
-    super::watch_observation::tests::subscribe_changes(path, Mode::Recursive)
+) -> explorer_platform::files::watch_observation::test_doubles::ChangeReceipt {
+    explorer_platform::files::watch_observation::test_doubles::subscribe_changes(
+        path,
+        Mode::Recursive,
+    )
 }
 
 #[cfg(test)]

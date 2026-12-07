@@ -1,5 +1,5 @@
 /** File preview dispatch and per-mount resource ownership. Geometry/diffs stay in the view. */
-import type { FileEntry } from "$lib/domain/file";
+import { modifiedStamp, type FileEntry } from "$lib/domain/file";
 import { classifyPreview, shouldHoldPreviewImage, type PreviewKind } from "$lib/domain/preview-kind";
 import { parseCsvPreview, type CsvPreview } from "$lib/domain/csv-preview";
 import { highlightCode, hasLanguageSupport } from "$lib/domain/syntax-highlight";
@@ -109,7 +109,7 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
   const lifetime = createPreviewLifetime(revokeObjectUrl);
   const cache = createPreviewImageCache(revokeObjectUrl);
   const markdownCache = createVersionedLru<MarkdownContent>(MARKDOWN_CACHE_LIMITS, markdownWeight);
-  const textVersion = (file: FileEntry, options: PreviewContentOptions) => `${file.modified}|${file.size}|${options.localRevision}`;
+  const textVersion = (file: FileEntry, options: PreviewContentOptions) => `${modifiedStamp(file)}|${file.size}|${options.localRevision}`;
 
   /**
    * Markdown is typeset and shown a slice per frame, starting the frame after
@@ -215,7 +215,7 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
           return { kind, path: file.path, name: file.name, key: `${request.key}|${options.localRevision}`, component };
         } catch (error) { return { kind: "error", message: `Cannot preview video: ${extractError(error)}` }; }
       case "image": {
-        const bust = `${file.modified}-${file.size}-${options.localRevision}`;
+        const bust = `${modifiedStamp(file)}-${file.size}-${options.localRevision}`;
         const image = await loadPreviewImage(file.path, bust, imageOwner(request), options.imageOptions);
         if (image.status === "stale") return null;
         if (image.status === "failed") return { kind: "error", message: "Cannot preview image" };
@@ -255,14 +255,14 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
   return {
     /** Publishes replacements atomically; obsolete requests never publish. Cache hits are synchronous. */
     async load(file: FileEntry, previous: Content, options: PreviewContentOptions, publish: (content: Content) => void): Promise<void> {
-      const request = lifetime.begin(`${file.path}|${file.modified}|${file.size}`);
+      const request = lifetime.begin(`${file.path}|${modifiedStamp(file)}|${file.size}`);
       const kind = classifyPreview(file);
       fullResolution.showing(null);
       const image = previous.kind === "image" || previous.kind === "audio-cover" ? previous : null;
       const hold = image && shouldHoldPreviewImage(image.kind, kind);
       if (!hold) lifetime.clearBlob();
       if (kind === "image") {
-        const bust = `${file.modified}-${file.size}-${options.localRevision}`;
+        const bust = `${modifiedStamp(file)}-${file.size}-${options.localRevision}`;
         const cached = cache.lookup(file.path, bust, options.imageOptions);
         if (cached) {
           lifetime.clearBlob();

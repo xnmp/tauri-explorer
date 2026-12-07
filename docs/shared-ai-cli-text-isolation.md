@@ -1,6 +1,6 @@
 # CLI text adapters: isolation and refusal rules
 
-Short-text requests (Trace prompt titles and other consumers of the host text service) can run through the **Codex CLI** (the default profile) or the **Claude Code CLI** using the CLI's saved login. A title request must never become an agent run. The code is `src-tauri/src/ai/cli.rs`, and its tests are in `src-tauri/src/ai/cli_tests.rs`.
+Short-text requests (Trace prompt titles and other consumers of the host text service) can run through the **Codex CLI** (the default profile) or the **Claude Code CLI** using the CLI's saved login. A title request must never become an agent run. The code is `src-tauri/crates/explorer-platform/src/ai/cli.rs`, and its tests are in `src-tauri/crates/explorer-platform/src/ai/cli_tests.rs`.
 
 Folder-agent jobs (#1884) deliberately differ: they run in a chosen folder with read-only file tools. Their argv, confinement evidence and limits are in [shared AI services contract § Folder agent](shared-ai-services-contracts.md#folder-agent); everything below still applies to them except the empty working directory, `--tools ""` and Codex's disabled shell.
 

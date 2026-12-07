@@ -1,6 +1,8 @@
 //! An in-memory OS clipboard for coordinator and worker tests. The test holds
 //! a `FakeOs` handle and acts as the other programs on the desktop; the
-//! coordinator sees it only through `ClipboardBackend`.
+//! coordinator sees it only through `ClipboardBackend`. Other crates' tests
+//! reach it through the `test-support` feature (#2046) and start an ordered
+//! worker over it with [`FakeOs::file_clipboard`].
 
 use super::backend::{
     ClipboardBackend, ClipboardOperation, SelectionOwner, CUT_NEEDS_NATIVE_OWNERSHIP,
@@ -27,8 +29,8 @@ struct OsClipboard {
 }
 
 /// What the simulated platform can prove about its writes.
-#[derive(Clone, Copy)]
-pub(super) struct Capabilities {
+#[derive(Clone, Copy, Debug)]
+pub struct Capabilities {
     /// The backend offers Cut before trying a write.
     pub admits_cut: bool,
     /// Writes carry a readable ownership token.
@@ -55,10 +57,16 @@ impl Capabilities {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct FakeOs(Arc<Mutex<OsClipboard>>);
+pub struct FakeOs(Arc<Mutex<OsClipboard>>);
 
 impl FakeOs {
-    pub fn backend(&self, capabilities: Capabilities) -> Box<dyn ClipboardBackend> {
+    /// A production file-clipboard worker whose OS clipboard is this fake.
+    pub fn file_clipboard(&self, capabilities: Capabilities) -> super::FileClipboard {
+        let os = self.clone();
+        super::FileClipboard::spawn(move || os.backend(capabilities))
+    }
+
+    pub(super) fn backend(&self, capabilities: Capabilities) -> Box<dyn ClipboardBackend> {
         Box::new(FakeBackend {
             os: self.clone(),
             capabilities,

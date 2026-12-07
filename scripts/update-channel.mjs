@@ -16,8 +16,8 @@
 //                    release. The bridge and every later build read only it
 //                    (tauri.conf.json `plugins.updater.endpoints`, and
 //                    update_check.rs for the notice), ordering releases with
-//                    src-tauri/src/update_check/release_order.rs, mirrored
-//                    here by `isReleasedAfter`.
+//                    src-tauri/crates/explorer-platform/src/update_check/
+//                    release_order.rs, mirrored here by `isReleasedAfter`.
 //
 // Usage (release.yml):
 //   node scripts/update-channel.mjs bridge --manifest <latest.json> --repo <owner/name>

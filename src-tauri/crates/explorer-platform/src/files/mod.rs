@@ -4,12 +4,28 @@
 //! `crate::files::<name>` path; shells call these directly.
 
 pub mod admission;
+// Unix copy engine; only Linux production paths call it until a macOS adapter
+// is connected (#772), so macOS keeps its dead-code allowance here (#870).
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+pub mod anchored_copy;
+pub mod archive_plan;
 pub mod batch;
+// Case-only renames through the production rename and move paths (#798).
+#[cfg(test)]
+#[path = "../../test_support/case_only_rename.rs"]
+mod case_only_rename_tests;
 #[cfg(unix)]
 pub mod contained_removal;
+pub mod copy_session;
 pub mod drives;
+pub mod emptiness;
+pub mod entry_execution;
+pub mod entry_plan;
 pub mod entry_version;
 pub mod external_apps;
+pub mod file_ops;
+pub mod image_resolution;
 // The Unix file-identity and handle-relative directory modules compile and
 // run their unit tests on macOS, but only Linux production paths call some of
 // them until a macOS adapter is connected (#772). Their dead-code allowance is
@@ -19,6 +35,7 @@ pub mod external_apps;
 pub mod file_identity;
 #[cfg(target_os = "linux")]
 pub mod freedesktop_trash;
+pub mod image_crop;
 #[cfg(target_os = "linux")]
 pub mod linux_gvfs_watch;
 #[cfg(target_os = "linux")]
@@ -30,6 +47,9 @@ pub mod linux_volumes;
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
 #[path = "../../test_support/mount_namespace.rs"]
 pub mod mount_namespace;
+pub mod move_execution;
+pub mod move_plan;
+pub mod move_session;
 pub mod mutation;
 #[cfg(any(unix, windows, test))]
 // Recovery-only operations are currently exercised by tests on these platforms;
@@ -38,15 +58,20 @@ pub mod mutation;
 pub mod native_directory;
 pub mod object_id;
 pub mod open_with;
+pub mod pdf_preview;
 pub mod permanent_delete;
 // Selections are admitted on Linux; other Unix platforms prepare one native
 // permanent deletion through the same observation and budget.
 #[cfg(unix)]
 pub mod prepared_selection;
+pub mod publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub mod recovery;
+pub mod replacement;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;
+pub mod search_observation;
+pub mod search_watch;
 pub mod trash;
 pub mod trash_artifact;
 pub mod trash_inventory;
@@ -60,6 +85,8 @@ pub mod trash_origins;
 pub mod trash_outcome;
 #[cfg(unix)]
 pub mod tree_removal;
+pub mod video_info;
+pub mod watch_observation;
 #[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]
@@ -67,6 +94,7 @@ pub mod windows_paths;
 #[cfg(target_os = "windows")]
 pub mod windows_restore;
 pub mod worker;
+pub use worker::{run_blocking_context, Completion as WorkerCompletion};
 
 /// Native path prefixes distinguish remote shares from extended local paths.
 /// On Unix, even a double leading slash has no Windows prefix.
@@ -99,6 +127,11 @@ pub struct FileEntry {
     pub kind: FileKind,
     pub size: u64,
     pub modified: String, // ISO 8601
+    /// Nanoseconds past `modified`'s whole second, omitted when 0 (#2046).
+    /// With `size` it versions the entry's content (thumbnail keys), so two
+    /// writes within one second still differ.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub modified_nanos: u32,
     #[serde(default)]
     pub is_symlink: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +143,10 @@ pub struct FileEntry {
     /// callers/fixtures that omit the field compatible.
     #[serde(default)]
     pub is_git_repo: bool,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,15 +216,12 @@ pub fn metadata_to_entry_with_git_repo_probe(
         effective.len()
     };
 
-    let modified = effective
-        .modified()
-        .ok()
-        .map(|t| {
-            DateTime::<Local>::from(t)
-                .format("%Y-%m-%dT%H:%M:%S")
-                .to_string()
-        })
+    let modified_at = effective.modified().ok().map(DateTime::<Local>::from);
+    let modified = modified_at
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string())
         .unwrap_or_default();
+    // Past the floored second, as `explorer_core`'s listings store it.
+    let modified_nanos = modified_at.map_or(0, |t| t.timestamp_subsec_nanos().min(999_999_999));
 
     let symlink_target = if is_symlink {
         fs::read_link(path)
@@ -203,6 +237,7 @@ pub fn metadata_to_entry_with_git_repo_probe(
         kind,
         size,
         modified,
+        modified_nanos,
         is_symlink,
         symlink_target,
         is_empty: None,
@@ -236,4 +271,70 @@ pub fn fill_is_empty(entries: &mut [FileEntry]) {
                     .is_ok_and(|path| fs::read_dir(path).is_ok_and(|mut d| d.next().is_none())),
             );
         });
+}
+
+/// Test accounting uses the native object identity so hard links count once.
+#[cfg(test)]
+pub(crate) fn model_file_identity(path: &std::path::Path) -> std::io::Result<String> {
+    let file = std::fs::File::open(path)?;
+    serde_json::to_string(&self::file_identity::of_file(&file)?).map_err(std::io::Error::other)
+}
+
+/// The mount table, for finding the mount that holds a path by pathname
+/// alone. Lookups never stat the path, so they stay responsive while that
+/// mount is hung (slow-load diagnostics, #1022). Bind-mount and namespace
+/// subtleties that trash placement resolves by mount ID do not matter for a
+/// diagnostic.
+#[cfg(target_os = "linux")]
+pub struct MountTable(trash_mounts::MountSnapshot);
+
+#[cfg(target_os = "linux")]
+impl MountTable {
+    pub fn read() -> Option<Self> {
+        trash_mounts::MountSnapshot::read().ok().map(Self)
+    }
+
+    /// `(fs type, mount point)` of the mount whose pathname contains `path`.
+    pub fn mount_for(&self, path: &std::path::Path) -> Option<(String, std::path::PathBuf)> {
+        let mount = self.0.resolve_by_path(path)?;
+        Some((
+            crate::wire_path::lossy(&crate::wire_path::encode(&mount.filesystem)).into_owned(),
+            mount.mount_point.clone(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// A single-entry result (create/rename/copy) versions a same-second
+    /// rewrite like a listing row does (#2046), and serializes the sub-second
+    /// part only when there is one.
+    #[test]
+    fn an_entry_carries_its_sub_second_modified_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        fs::write(&path, b"pixels").unwrap();
+        let second = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+
+        file.set_modified(second + Duration::from_millis(600))
+            .unwrap();
+        let entry = metadata_to_entry(&path, &fs::symlink_metadata(&path).unwrap());
+        assert_eq!(entry.modified_nanos, 600_000_000);
+        assert_eq!(
+            serde_json::to_value(&entry).unwrap()["modified_nanos"],
+            600_000_000
+        );
+
+        file.set_modified(second).unwrap();
+        let entry = metadata_to_entry(&path, &fs::symlink_metadata(&path).unwrap());
+        assert_eq!(entry.modified_nanos, 0);
+        assert!(serde_json::to_value(&entry)
+            .unwrap()
+            .get("modified_nanos")
+            .is_none());
+    }
 }

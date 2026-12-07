@@ -1,6 +1,6 @@
 /**
  * IPC wrapper for trunk-aware branch status (#1081), mirroring
- * `src-tauri/src/git_branch_status.rs`. Kept out of `git-log.ts` because that
+ * `src-tauri/crates/explorer-platform/src/git_branch_status.rs`. Kept out of `git-log.ts` because that
  * module is in the startup bundle while only the lazily loaded graph needs
  * this call.
  */

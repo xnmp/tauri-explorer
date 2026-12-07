@@ -808,6 +808,50 @@ pub const GRAPH_PALETTE: [u32; 12] = [
     0xdc5b23, 0x6f24d6, 0xffcc00,
 ];
 
+/// `AVATAR_COLORS` (`domain/git-avatar.ts`).
+pub const AVATAR_COLORS: [u32; 12] = [
+    0x2563eb, 0x7c3aed, 0xc026d3, 0xdb2777, 0xdc2626, 0xea580c, 0xca8a04, 0x16a34a, 0x0891b2,
+    0x4f46e5, 0x9333ea, 0x0d9488,
+];
+
+/// An author's local avatar: an initial on a colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvatarFallback {
+    pub initial: String,
+    pub color: u32,
+}
+
+/// `avatarFallback` (`domain/git-avatar.ts`, GG3-8): the deterministic
+/// local avatar the WebView draws before and after any image lookup. The
+/// colour is FNV-1a over the UTF-16 units of `lowercase(trimmed name) NUL
+/// lowercase(trimmed email)`; the initial is the first character of the
+/// trimmed name (else the email) uppercased, or `?`. A name starting
+/// outside the BMP keeps its whole character where JavaScript's `charAt`
+/// would take a lone surrogate.
+pub fn avatar_fallback(name: &str, email: &str) -> AvatarFallback {
+    let name = name.trim();
+    let email = email.trim().to_lowercase();
+    let identity = format!("{}\0{}", name.to_lowercase(), email);
+    let mut hash: u32 = 2_166_136_261;
+    for unit in identity.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let source = if name.is_empty() {
+        email.as_str()
+    } else {
+        name
+    };
+    let initial = source
+        .chars()
+        .next()
+        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect());
+    AvatarFallback {
+        initial,
+        color: AVATAR_COLORS[hash as usize % AVATAR_COLORS.len()],
+    }
+}
+
 pub fn palette_color(slot: usize) -> u32 {
     GRAPH_PALETTE[slot % GRAPH_PALETTE.len()]
 }
@@ -2160,6 +2204,37 @@ mod tests {
         );
         assert_eq!(segment_style(&dirty, Some(false)).alpha, 0.16, "dimmed");
         assert!(!segment_style(&dirty, Some(true)).dashed, "a lit connector");
+    }
+
+    /// Golden values from the WebView's `avatarFallback` (run under bun,
+    /// 2026-12-08): the same initial and palette slot for every input.
+    #[test]
+    fn avatar_fallbacks_match_the_webview() {
+        let cases = [
+            ("Parity Bot", "parity@example.com", "P", 0x16a34a),
+            ("  Ada Lovelace ", "ADA@Example.COM", "A", 0x0d9488),
+            ("", "", "?", 0xdb2777),
+            ("", "zoe@x.io", "Z", 0xdb2777),
+            ("Željko Ívan", "z@x", "Ž", 0xc026d3),
+            ("ßeta", "b@x", "SS", 0x0891b2),
+            ("李雷", "li@x", "李", 0x4f46e5),
+            ("Test User", "test@example.com", "T", 0x4f46e5),
+        ];
+        for (name, email, initial, color) in cases {
+            assert_eq!(
+                avatar_fallback(name, email),
+                AvatarFallback {
+                    initial: initial.into(),
+                    color
+                },
+                "{name:?} <{email}>"
+            );
+        }
+        // Huge input: still one initial and a palette colour.
+        let long = "x".repeat(100_000);
+        let a = avatar_fallback(&long, &long);
+        assert_eq!(a.initial, "X");
+        assert!(AVATAR_COLORS.contains(&a.color));
     }
 
     #[test]

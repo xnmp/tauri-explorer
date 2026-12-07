@@ -88,6 +88,10 @@ pub struct GitGraphPrefs {
     pub show_date: bool,
     pub show_commit: bool,
     pub show_parent: bool,
+    /// Author avatars before the Author column (`git-graph-avatar-
+    /// preferences`' `visible`, default on). Only the local initials
+    /// fallback is drawn (GG3-8); network lookups are batch GG2's.
+    pub show_avatars: bool,
     pub show_detail_meta: bool,
     pub mute_merges: bool,
     pub mute_base_update_merges: bool,
@@ -107,6 +111,7 @@ impl Default for GitGraphPrefs {
             show_date: true,
             show_commit: true,
             show_parent: false,
+            show_avatars: true,
             show_detail_meta: false,
             mute_merges: true,
             mute_base_update_merges: true,

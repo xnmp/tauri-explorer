@@ -413,17 +413,18 @@ fn the_command_shows_history_with_refs_and_toggles_back(cx: &mut TestAppContext)
         [o.feature.clone(), o.second.clone(), o.init.clone()],
         "newest first"
     );
+    // The author avatar's initial (GG3-8) sits before the date.
     assert_eq!(
         texts_in(cx, &fx, &row(&o.feature)),
-        ["feature", "feature work", date().as_str()]
+        ["feature", "feature work", "T", date().as_str()]
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.second)),
-        ["main", "second", date().as_str()]
+        ["main", "second", "T", date().as_str()]
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.init)),
-        ["v1", "init", date().as_str()]
+        ["v1", "init", "T", date().as_str()]
     );
     assert!(exists(cx, &fx, "graph-ref-branch-main"));
     assert!(exists(cx, &fx, "graph-ref-tag-v1"));
@@ -666,7 +667,7 @@ fn a_detached_head_is_flagged(cx: &mut TestAppContext) {
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.init)),
-        ["HEAD", "v1", "init", date().as_str()],
+        ["HEAD", "v1", "init", "T", date().as_str()],
         "the HEAD chip sits on the checked-out commit"
     );
 }
@@ -771,11 +772,11 @@ fn an_external_commit_refreshes_the_open_graph(cx: &mut TestAppContext) {
     assert_eq!(row_oids(cx, &fx)[0], third);
     assert_eq!(
         texts_in(cx, &fx, &row(&third)),
-        ["main", "third", date().as_str()]
+        ["main", "third", "T", date().as_str()]
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&o.second)),
-        ["second", date().as_str()],
+        ["second", "T", date().as_str()],
         "main's chip moved"
     );
 }
@@ -1063,11 +1064,11 @@ fn f5_fetches_every_remote_then_reloads(cx: &mut TestAppContext) {
     assert_eq!(rev(&fx.root, "origin/main"), upstream);
     assert_eq!(
         texts_in(cx, &fx, &row(&upstream)),
-        ["origin/main", "upstream", date().as_str()]
+        ["origin/main", "upstream", "T", date().as_str()]
     );
     assert_eq!(
         texts_in(cx, &fx, &row(&rx)),
-        ["origin/remote-x", "remote x", date().as_str()]
+        ["origin/remote-x", "remote x", "T", date().as_str()]
     );
     assert_eq!(head_branch(&fx.root), "main", "fetch does not move HEAD");
     assert_eq!(rev(&fx.root, "main"), o.second, "fetch does not merge");
@@ -3303,4 +3304,59 @@ fn inline_stage_buttons_show_on_row_hover_only(cx: &mut TestAppContext) {
     hover_on(cx, &fx, "graph-file-staged-c.txt");
     assert!(snapshot(cx, &fx, "graph-unstage-c.txt").0);
     assert!(!snapshot(cx, &fx, "graph-stage-a.txt").0);
+}
+
+/// GG3-8 (`GitAuthorAvatar.svelte`'s fallback, `avatarFallback`): with
+/// avatars shown (the default) every commit row draws a 20px circle in
+/// the author's colour with the white initial, 8px before Author; the
+/// uncommitted row draws none. Avatars borrow from the message cell: the
+/// table's width and the Author column stay where they are at a narrow
+/// width. The header menu's Avatars toggles them and persists.
+#[gpui_kit::test]
+fn author_avatars_draw_the_local_initial_and_borrow_from_the_message(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    fs::write(root.join("a.txt"), "dirty\n").unwrap();
+    let fx = open_sized(cx, dir, root, 700., 700.);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let expected = explorer_gpui::domain::git_graph::avatar_fallback("t", "t@t");
+    assert_eq!(expected.initial, "T");
+    for oid in [&o.second, &o.feature, &o.init] {
+        let id = format!("graph-avatar-{oid}");
+        assert_eq!(texts_in(cx, &fx, &id), ["T"]);
+        let avatar = bounds_of(cx, &fx, &id);
+        assert!(
+            (avatar.size.width - px(20.)).abs() < px(0.5)
+                && (avatar.size.height - px(20.)).abs() < px(0.5),
+            "{avatar:?}"
+        );
+        let author = bounds_of(cx, &fx, &format!("graph-author-{oid}"));
+        assert!(
+            (author.left() - avatar.right() - px(8.)).abs() < px(0.6),
+            "8px before Author: {avatar:?} {author:?}"
+        );
+        let fill = paint_at(cx, &fx, common::paint::f32_bounds(avatar).center())
+            .expect("the circle paints");
+        assert!(
+            common::paint::same(fill, hex(expected.color)),
+            "the author's colour: {fill:?}"
+        );
+    }
+    assert!(
+        !exists(cx, &fx, "graph-avatar-*"),
+        "none on Uncommitted Changes"
+    );
+
+    let header_on = bounds_of(cx, &fx, "graph-header");
+    let author_on = bounds_of(cx, &fx, &format!("graph-author-{}", o.second));
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-avatars");
+    assert!(!exists(cx, &fx, &format!("graph-avatar-{}", o.second)));
+    assert!(!cx.read(|cx| AppState::get(cx).store.git_graph.show_avatars));
+    let header_off = bounds_of(cx, &fx, "graph-header");
+    let author_off = bounds_of(cx, &fx, &format!("graph-author-{}", o.second));
+    assert_eq!(
+        header_on.size.width, header_off.size.width,
+        "avatars never widen the table"
+    );
+    assert_eq!(author_on.left(), author_off.left(), "Author stays put");
 }

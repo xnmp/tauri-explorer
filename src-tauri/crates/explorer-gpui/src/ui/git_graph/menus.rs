@@ -262,6 +262,13 @@ impl GitGraphView {
                     ))
                     .child(sep())
                     .child(toggle_row(
+                        "graph-toggle-avatars",
+                        "Avatars",
+                        prefs.show_avatars,
+                        |p| p.show_avatars = !p.show_avatars,
+                    ))
+                    .child(sep())
+                    .child(toggle_row(
                         "graph-toggle-detail-meta",
                         "Details metadata",
                         prefs.show_detail_meta,

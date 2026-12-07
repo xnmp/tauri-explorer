@@ -32,12 +32,12 @@ use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
-    auto_graph_width, detached_head_indicator, format_graph_date_locale, group_ref_chips,
-    minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state, segment_style,
-    stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit, LineDirection,
-    LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry, RowTraceState,
-    Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE,
-    GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
+    auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
+    group_ref_chips, minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state,
+    segment_style, stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit,
+    LineDirection, LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry,
+    RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
+    DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
@@ -1588,6 +1588,41 @@ impl GitGraphView {
                     )
                     .children(refs_button),
             )
+            // `GitAuthorAvatar`'s local fallback (GG3-8): a 20px circle in
+            // the author's colour with a white 10px bold initial. It is a
+            // flex sibling of the message cell, so at narrow widths it
+            // borrows from the message, never the table minimum.
+            .when(prefs.show_avatars && !synthetic, |d| {
+                let avatar = avatar_fallback(&commit.author_name, &commit.author_email);
+                let initial = avatar.initial.clone();
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("graph-avatar-{}", commit.oid)))
+                        .test_support()
+                        .flex_none()
+                        .size(tk.px(20.))
+                        .rounded_full()
+                        .bg(rgb(avatar.color))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(white())
+                        .text_size(tk.px(10.))
+                        .line_height(tk.px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .tooltip({
+                            let who: SharedString = if commit.author_name.is_empty() {
+                                commit.author_email.clone().into()
+                            } else {
+                                commit.author_name.clone().into()
+                            };
+                            move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(who.clone()).build(w, cx)
+                            }
+                        })
+                        .child(initial.clone().test_text(initial)),
+                )
+            })
             .when(prefs.show_author && !synthetic, |d| {
                 d.child(
                     div()

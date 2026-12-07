@@ -31,3 +31,10 @@ export async function startUpscaleJob(
     return { ok: true, data };
   } catch (err) { return { ok: false, error: extractError(err) }; }
 }
+
+export async function cancelImageJob(jobId: number): Promise<ApiResult<boolean>> {
+  try {
+    const data = await invoke<boolean>("cancel_image_job", { jobId });
+    return { ok: true, data };
+  } catch (err) { return { ok: false, error: extractError(err) }; }
+}

@@ -658,6 +658,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             // Nano Banana (AI image editing)
             nano_banana::start_nano_banana_job,
             upscale::start_upscale_job,
+            plugin_job::cancel_image_job,
             // AI rename suggestions
             ai_rename::ai_suggest_filenames,
             ai_organize::ai_suggest_destination,

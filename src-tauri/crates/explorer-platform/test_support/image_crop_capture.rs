@@ -1,6 +1,10 @@
+use super::save::capture_with_preview_limit;
 use super::*;
+use crate::image_crop;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use image::AnimationDecoder;
 use std::fs::File;
+use std::path::PathBuf;
 
 async fn execute(plan: SavePlan, runtime: &super::super::admission::Runtime) -> Outcome {
     super::execute(plan, runtime).await
@@ -45,15 +49,15 @@ async fn real_copy_preserves_saved_animation_frames_timing_and_repetition() {
     for (extension, original) in [
         (
             "gif",
-            include_bytes!("fixtures/image-crop-animation.gif").as_slice(),
+            include_bytes!("../../../test_support/fixtures/image-crop-animation.gif").as_slice(),
         ),
         (
             "webp",
-            include_bytes!("fixtures/image-crop-animation.webp").as_slice(),
+            include_bytes!("../../../test_support/fixtures/image-crop-animation.webp").as_slice(),
         ),
         (
             "png",
-            include_bytes!("fixtures/image-crop-animation.png").as_slice(),
+            include_bytes!("../../../test_support/fixtures/image-crop-animation.png").as_slice(),
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -94,7 +98,7 @@ async fn real_copy_preserves_saved_animation_frames_timing_and_repetition() {
 async fn real_copy_preserves_saved_avif_animation_pixels_and_timing() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("source.avif");
-    let original = include_bytes!("fixtures/image-crop-animation.avif");
+    let original = include_bytes!("../../../test_support/fixtures/image-crop-animation.avif");
     fs::write(&path, original).unwrap();
     let captured = capture(path.clone()).unwrap();
     let mut save = request(
@@ -443,7 +447,7 @@ fn symlink_is_refused_without_touching_target() {
 async fn canonical_capture_and_save_use_the_same_oriented_pixel_grid() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("oriented.png");
-    let original = include_bytes!("../../e2e-tauri/fixtures/image-crop/oriented.png");
+    let original = include_bytes!("../../../../e2e-tauri/fixtures/image-crop/oriented.png");
     fs::write(&path, original).unwrap();
     let captured = capture(path.clone()).unwrap();
     let preview = STANDARD
@@ -496,7 +500,7 @@ async fn canonical_capture_and_save_use_the_same_oriented_pixel_grid() {
 #[test]
 fn canonical_capture_preserves_every_oriented_apng_frame_and_timing() {
     use image::metadata::Orientation;
-    let input = include_bytes!("fixtures/image-crop-animation.png");
+    let input = include_bytes!("../../../test_support/fixtures/image-crop-animation.png");
     for (tag, orientation) in [
         (1, Orientation::NoTransforms),
         (2, Orientation::FlipHorizontal),
@@ -554,7 +558,7 @@ fn canonical_capture_preserves_every_oriented_apng_frame_and_timing() {
 fn normalized_preview_refusal_preserves_the_captured_source() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("oriented.png");
-    let original = include_bytes!("../../e2e-tauri/fixtures/image-crop/oriented.png");
+    let original = include_bytes!("../../../../e2e-tauri/fixtures/image-crop/oriented.png");
     fs::write(&path, original).unwrap();
     assert!(original.len() as u64 <= MAX_CAPTURE_BYTES);
     let error = capture_with_preview_limit(path.clone(), 1024)
@@ -580,7 +584,7 @@ fn canonical_avif_capture_uses_browser_compatible_first_frame_without_changing_s
     ] {
         let original = fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("test_support/fixtures")
+                .join("../../test_support/fixtures")
                 .join(name),
         )
         .unwrap();
@@ -656,13 +660,15 @@ fn canonical_avif_capture_uses_browser_compatible_first_frame_without_changing_s
 
 #[test]
 fn avif_crop_preview_keeps_authoritative_base_icc_instead_of_overriding_it_with_cicp() {
-    let preview =
-        crate::image_crop::avif_preview(include_bytes!("fixtures/image-crop-static.avif")).unwrap();
+    let preview = crate::image_crop::avif_preview(include_bytes!(
+        "../../../test_support/fixtures/image-crop-static.avif"
+    ))
+    .unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(preview));
     let reader = decoder.read_info().unwrap();
     assert_eq!(
         reader.info().icc_profile.as_deref(),
-        Some(include_bytes!("fixtures/image-crop-srgb.icc").as_slice())
+        Some(include_bytes!("../../../test_support/fixtures/image-crop-srgb.icc").as_slice())
     );
     assert!(reader.info().coding_independent_code_points.is_none());
 }
@@ -670,7 +676,7 @@ fn avif_crop_preview_keeps_authoritative_base_icc_instead_of_overriding_it_with_
 #[test]
 fn canonical_capture_preserves_oriented_animated_webp_frames_and_timing() {
     use image::metadata::Orientation;
-    let input = include_bytes!("fixtures/image-crop-animation.webp");
+    let input = include_bytes!("../../../test_support/fixtures/image-crop-animation.webp");
     for (tag, orientation) in [
         (1, Orientation::NoTransforms),
         (2, Orientation::FlipHorizontal),

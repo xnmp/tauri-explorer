@@ -2032,10 +2032,7 @@ impl Render for WorkspaceView {
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
             // `:focus-visible` modality for the file rows' focus ring: a
-            // key press shows it, a pointer press hides it.
-            .capture_key_down(|_, _, cx| {
-                crate::ui::pane::FocusRing::apply(RowFocusRing::key_press, cx)
-            })
+            // pointer press hides it (key presses: `ui::init`).
             // A right press is the row's own (`PaneView::row_mouse_down`):
             // on the row that already has focus it moves no focus.
             .capture_any_mouse_down(|e: &MouseDownEvent, _, cx| {

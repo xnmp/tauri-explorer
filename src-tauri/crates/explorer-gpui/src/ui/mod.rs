@@ -47,6 +47,13 @@ use crate::ui::workspace::WorkspaceView;
 /// opening a window (tests call it too).
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
+    // `:focus-visible` modality (`domain::focus_ring`): every key press,
+    // shortcuts included. An interceptor runs before any handler can
+    // consume the key; `capture_key_down` never sees a key a binding took.
+    cx.intercept_keystrokes(|_, _, cx| {
+        pane::FocusRing::apply(crate::domain::focus_ring::RowFocusRing::key_press, cx)
+    })
+    .detach();
     theme::load_fonts(cx);
     // `-webkit-font-smoothing: antialiased`: greyscale glyphs everywhere,
     // not the platform's subpixel (ClearType-style) default.

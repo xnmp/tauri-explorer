@@ -8,11 +8,13 @@
 
 use crate::error::AppError;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
+static IMAGE_JOBS: LazyLock<ImageJobRegistry> = LazyLock::new(ImageJobRegistry::new);
 
 #[derive(Clone)]
 pub struct JobControl {
@@ -84,6 +86,90 @@ impl JobControl {
 /// Allocate a process-unique job id.
 pub fn next_job_id() -> u64 {
     NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Tracks in-flight built-in image jobs by job ID so shells can cancel them
+/// through their [`JobControl`].
+#[derive(Clone, Default)]
+pub struct ImageJobRegistry {
+    jobs: Arc<Mutex<HashMap<u64, JobControl>>>,
+}
+
+/// Panic-safe RAII registration for one in-flight image job. Dropping the guard
+/// removes `job_id` from its [`ImageJobRegistry`].
+pub struct ImageJobGuard {
+    jobs: Arc<Mutex<HashMap<u64, JobControl>>>,
+    job_id: u64,
+}
+
+impl Drop for ImageJobGuard {
+    fn drop(&mut self) {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.job_id);
+    }
+}
+
+impl ImageJobRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register `job_id` so [`Self::cancel`] can signal `control` until the
+    /// returned [`ImageJobGuard`] is dropped.
+    pub fn register(&self, job_id: u64, control: JobControl) -> ImageJobGuard {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(job_id, control);
+        ImageJobGuard {
+            jobs: Arc::clone(&self.jobs),
+            job_id,
+        }
+    }
+
+    /// Request cancellation of `job_id`. Returns `true` when `job_id` was
+    /// registered and active (transitioned to cancelled), or `false` when the
+    /// ID is unknown, already cancelled, or already committed.
+    pub fn cancel(&self, job_id: u64) -> bool {
+        let control = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&job_id)
+            .cloned();
+        control.is_some_and(|control| control.cancel())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_empty(&self) -> bool {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn contains(&self, job_id: u64) -> bool {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&job_id)
+    }
+}
+
+/// Register an in-flight built-in image job in the process-wide registry.
+/// The returned [`ImageJobGuard`] unregisters `job_id` on drop.
+pub fn register_image_job(job_id: u64, control: JobControl) -> ImageJobGuard {
+    IMAGE_JOBS.register(job_id, control)
+}
+
+/// Cancel an in-flight built-in image job (`start_nano_banana_job` /
+/// `start_upscale_job`) by job ID. Returns `true` if the job was active and
+/// transitioned to cancelled, `false` if unknown or already terminal.
+pub fn cancel_image_job(job_id: u64) -> bool {
+    IMAGE_JOBS.cancel(job_id)
 }
 
 /// Generous upper bound for a single plugin job; external tools/APIs can be
@@ -260,6 +346,44 @@ pub async fn run_and_emit_detailed(
     job: impl std::future::Future<Output = Result<JobOutput, AppError>>,
 ) {
     let result = run_with_timeout(event_prefix, control, job_timeout(), job).await;
+    events.trace_changed();
+    emit_result(events, event_prefix, job_id, result);
+}
+
+/// Like [`run_and_emit_detailed`], while holding `registration` for the
+/// lifetime of `job`. The guard is dropped as soon as `job` settles (before
+/// emitting the terminal event) and also drops on panic or future cancellation.
+pub async fn run_registered_and_emit_detailed(
+    events: &impl PluginJobEvents,
+    event_prefix: &str,
+    job_id: u64,
+    control: JobControl,
+    registration: ImageJobGuard,
+    job: impl std::future::Future<Output = Result<JobOutput, AppError>>,
+) {
+    run_registered_with_timeout_and_emit(
+        events,
+        event_prefix,
+        job_id,
+        control,
+        registration,
+        job_timeout(),
+        job,
+    )
+    .await;
+}
+
+async fn run_registered_with_timeout_and_emit(
+    events: &impl PluginJobEvents,
+    event_prefix: &str,
+    job_id: u64,
+    control: JobControl,
+    registration: ImageJobGuard,
+    timeout: std::time::Duration,
+    job: impl std::future::Future<Output = Result<JobOutput, AppError>>,
+) {
+    let result = run_with_timeout(event_prefix, control, timeout, job).await;
+    drop(registration);
     events.trace_changed();
     emit_result(events, event_prefix, job_id, result);
 }
@@ -509,5 +633,323 @@ mod tests {
         let a = next_job_id();
         let b = next_job_id();
         assert!(b > a);
+    }
+
+    #[derive(Default)]
+    struct RecordedJobEvents {
+        completes: Mutex<Vec<(String, PluginJobCompleteEvent)>>,
+        errors: Mutex<Vec<(String, PluginJobErrorEvent)>>,
+    }
+
+    impl PluginJobEvents for Arc<RecordedJobEvents> {
+        fn trace_changed(&self) {}
+        fn complete(&self, event: &str, payload: PluginJobCompleteEvent) {
+            self.completes
+                .lock()
+                .unwrap()
+                .push((event.to_string(), payload));
+        }
+        fn error(&self, event: &str, payload: PluginJobErrorEvent) {
+            self.errors
+                .lock()
+                .unwrap()
+                .push((event.to_string(), payload));
+        }
+    }
+
+    #[test]
+    fn image_job_cancel_before_finish_stops_job_and_reports_cancelled() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let registry = ImageJobRegistry::new();
+            let events = Arc::new(RecordedJobEvents::default());
+            let job_id = next_job_id();
+            let control = JobControl::new();
+            let worker_control = control.clone();
+            let registration = registry.register(job_id, control.clone());
+            let started = Arc::new(tokio::sync::Notify::new());
+            let notify_started = Arc::clone(&started);
+            let task_events = Arc::clone(&events);
+
+            let handle = tokio::spawn(async move {
+                run_registered_and_emit_detailed(
+                    &task_events,
+                    "nano-banana",
+                    job_id,
+                    control,
+                    registration,
+                    async move {
+                        notify_started.notify_one();
+                        loop {
+                            worker_control.check()?;
+                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        }
+                    },
+                )
+                .await;
+            });
+
+            started.notified().await;
+            assert!(registry.contains(job_id));
+            assert!(registry.cancel(job_id));
+            // Second cancel while draining returns false (already cancelled).
+            assert!(!registry.cancel(job_id));
+            handle.await.unwrap();
+
+            assert!(registry.is_empty());
+            assert!(!registry.cancel(job_id));
+            assert!(events.completes.lock().unwrap().is_empty());
+            let errors = events.errors.lock().unwrap();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].0, "nano-banana-error");
+            assert_eq!(errors[0].1.job_id, job_id);
+            assert!(
+                errors[0].1.error.contains("cancelled"),
+                "unexpected error: {}",
+                errors[0].1.error
+            );
+        });
+    }
+
+    #[test]
+    fn image_job_cancel_of_unknown_or_finished_id_returns_false() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let registry = ImageJobRegistry::new();
+            assert!(!registry.cancel(u64::MAX));
+            assert!(!cancel_image_job(u64::MAX));
+
+            let events = Arc::new(RecordedJobEvents::default());
+            let job_id = next_job_id();
+            let control = JobControl::new();
+            let registration = registry.register(job_id, control.clone());
+
+            run_registered_and_emit_detailed(
+                &events,
+                "upscale",
+                job_id,
+                control,
+                registration,
+                async {
+                    Ok(JobOutput {
+                        path: "/tmp/out.png".into(),
+                        warning: None,
+                    })
+                },
+            )
+            .await;
+
+            assert!(registry.is_empty());
+            assert!(!registry.cancel(job_id));
+            assert_eq!(events.completes.lock().unwrap().len(), 1);
+            assert!(events.errors.lock().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn image_job_registry_is_empty_after_every_terminal_path() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let registry = ImageJobRegistry::new();
+            let events = Arc::new(RecordedJobEvents::default());
+
+            // 1. Success
+            let id = next_job_id();
+            let control = JobControl::new();
+            let reg = registry.register(id, control.clone());
+            run_registered_and_emit_detailed(&events, "upscale", id, control, reg, async {
+                Ok(JobOutput {
+                    path: "/tmp/ok.png".into(),
+                    warning: None,
+                })
+            })
+            .await;
+            assert!(registry.is_empty(), "not empty after success");
+
+            // 2. Error
+            let id = next_job_id();
+            let control = JobControl::new();
+            let reg = registry.register(id, control.clone());
+            run_registered_and_emit_detailed(&events, "upscale", id, control, reg, async {
+                Err(AppError::Other("provider failed".into()))
+            })
+            .await;
+            assert!(registry.is_empty(), "not empty after error");
+
+            // 3. Timeout
+            let id = next_job_id();
+            let control = JobControl::new();
+            let worker_control = control.clone();
+            let reg = registry.register(id, control.clone());
+            run_registered_with_timeout_and_emit(
+                &events,
+                "upscale",
+                id,
+                control,
+                reg,
+                std::time::Duration::from_millis(10),
+                async move {
+                    loop {
+                        worker_control.check()?;
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                },
+            )
+            .await;
+            assert!(registry.is_empty(), "not empty after timeout");
+
+            // 4. Panic unwind
+            let id = next_job_id();
+            let control = JobControl::new();
+            let reg = registry.register(id, control.clone());
+            let panic_events = Arc::clone(&events);
+            let join = tokio::spawn(async move {
+                run_registered_and_emit_detailed(
+                    &panic_events,
+                    "upscale",
+                    id,
+                    control,
+                    reg,
+                    async {
+                        panic!("simulated worker panic");
+                    },
+                )
+                .await;
+            })
+            .await;
+            assert!(join.unwrap_err().is_panic());
+            assert!(registry.is_empty(), "not empty after panic");
+
+            // 5. Dropped future before completion
+            let id = next_job_id();
+            let control = JobControl::new();
+            let reg = registry.register(id, control.clone());
+            assert!(registry.contains(id));
+            let fut = run_registered_and_emit_detailed(
+                &events,
+                "upscale",
+                id,
+                control,
+                reg,
+                std::future::pending::<Result<JobOutput, AppError>>(),
+            );
+            drop(fut);
+            assert!(registry.is_empty(), "not empty after dropped future");
+        });
+    }
+
+    #[test]
+    fn concurrent_image_jobs_cancel_independently() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let registry = ImageJobRegistry::new();
+            let events = Arc::new(RecordedJobEvents::default());
+
+            let id_a = next_job_id();
+            let control_a = JobControl::new();
+            let worker_a = control_a.clone();
+            let reg_a = registry.register(id_a, control_a.clone());
+            let started_a = Arc::new(tokio::sync::Notify::new());
+            let notify_a = Arc::clone(&started_a);
+            let events_a = Arc::clone(&events);
+
+            let id_b = next_job_id();
+            let control_b = JobControl::new();
+            let worker_b = control_b.clone();
+            let reg_b = registry.register(id_b, control_b.clone());
+            let started_b = Arc::new(tokio::sync::Notify::new());
+            let notify_b = Arc::clone(&started_b);
+            let release_b = Arc::new(tokio::sync::Notify::new());
+            let wait_b = Arc::clone(&release_b);
+            let events_b = Arc::clone(&events);
+
+            let handle_a = tokio::spawn(async move {
+                run_registered_and_emit_detailed(
+                    &events_a,
+                    "nano-banana",
+                    id_a,
+                    control_a,
+                    reg_a,
+                    async move {
+                        notify_a.notify_one();
+                        loop {
+                            worker_a.check()?;
+                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        }
+                    },
+                )
+                .await;
+            });
+
+            let handle_b = tokio::spawn(async move {
+                run_registered_and_emit_detailed(
+                    &events_b,
+                    "upscale",
+                    id_b,
+                    control_b,
+                    reg_b,
+                    async move {
+                        notify_b.notify_one();
+                        wait_b.notified().await;
+                        worker_b.check()?;
+                        Ok(JobOutput {
+                            path: "/tmp/b.png".into(),
+                            warning: None,
+                        })
+                    },
+                )
+                .await;
+            });
+
+            started_a.notified().await;
+            started_b.notified().await;
+            assert!(registry.contains(id_a) && registry.contains(id_b));
+
+            // Cancel only job A; job B must remain active and finish cleanly.
+            assert!(registry.cancel(id_a));
+            handle_a.await.unwrap();
+            assert!(!registry.contains(id_a));
+            assert!(registry.contains(id_b));
+
+            release_b.notify_one();
+            handle_b.await.unwrap();
+            assert!(registry.is_empty());
+
+            let errors = events.errors.lock().unwrap();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].1.job_id, id_a);
+            assert!(errors[0].1.error.contains("cancelled"));
+
+            let completes = events.completes.lock().unwrap();
+            assert_eq!(completes.len(), 1);
+            assert_eq!(completes[0].1.job_id, id_b);
+            assert_eq!(completes[0].1.output_path, "/tmp/b.png");
+        });
+    }
+
+    #[test]
+    fn global_cancel_image_job_cancels_registered_job_and_cleans_up() {
+        let id = next_job_id();
+        let control = JobControl::new();
+        let guard = register_image_job(id, control.clone());
+        assert!(IMAGE_JOBS.contains(id));
+        assert!(cancel_image_job(id));
+        assert!(control.check().is_err());
+        assert!(!cancel_image_job(id));
+        drop(guard);
+        assert!(!IMAGE_JOBS.contains(id));
+        assert!(!cancel_image_job(id));
     }
 }

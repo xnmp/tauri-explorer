@@ -136,6 +136,7 @@ where
     events.trace_changed();
     let job_id = plugin_job::next_job_id();
     let control = plugin_job::JobControl::new();
+    let registration = plugin_job::register_image_job(job_id, control.clone());
     let worker_control = control.clone();
 
     let attempt =
@@ -168,7 +169,15 @@ where
                 .map_err(|_| AppError::Other("Image attempt settlement worker failed".into()))?;
             result
         };
-        plugin_job::run_and_emit_detailed(&*events, "nano-banana", job_id, control, job).await;
+        plugin_job::run_registered_and_emit_detailed(
+            &*events,
+            "nano-banana",
+            job_id,
+            control,
+            registration,
+            job,
+        )
+        .await;
     });
 
     Ok(job_id)

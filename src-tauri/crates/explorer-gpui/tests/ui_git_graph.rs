@@ -345,10 +345,10 @@ fn picker_selected(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
 /// The fixture commits' date cell, in the locale's order ("Nov 14, 2023"
 /// or "14 Nov 2023").
 fn date() -> String {
-    explorer_gpui::domain::git_graph::format_graph_date(
+    explorer_gpui::domain::git_graph::format_graph_date_locale(
         T0,
         explorer_gpui::ui::app_state::AppState::now_ms(),
-        explorer_gpui::domain::git_graph::DateStyle::from_env(),
+        explorer_gpui::model::git_graph::system_date_locale(),
     )
 }
 
@@ -2195,22 +2195,19 @@ fn merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_rac
     run(cx, &fx, CommandId::GitShowGraph);
     click(cx, &fx, "graph-filter-toggle");
 
-    // Part A: local + remote-tracking branch refs (R:gg-02) with an active path filter.
+    // Part A: pick local + remote-tracking branch refs through the actual Fork
+    // Point UI pickers (exercises `branch_ref` -> `refs/heads/` & `refs/remotes/`,
+    // R:gg-02) while a file-path filter is active.
     let g = graph(cx, &fx);
     type_text(cx, &fx, "f.txt");
     assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
 
-    cx.update_window(fx.handle, |_, _, cx| {
-        g.update(cx, |g, cx| {
-            g.set_merge_base_branches(
-                Some("refs/heads/feature".into()),
-                Some("refs/remotes/origin/main".into()),
-                cx,
-            );
-        });
-    })
-    .unwrap();
-    settle(cx, &fx);
+    click(cx, &fx, "graph-merge-first");
+    assert!(exists(cx, &fx, "graph-merge-picker-1"));
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/feature");
+    click(cx, &fx, "graph-merge-second");
+    assert!(exists(cx, &fx, "graph-merge-picker-2"));
+    click(cx, &fx, "graph-merge-opt-2-refs/remotes/origin/main");
     click(cx, &fx, "graph-merge-jump");
     assert_eq!(
         selected(cx, &fx).as_deref(),
@@ -2329,14 +2326,21 @@ fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
     let loads_initial = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
     assert_eq!(loads_initial, 1);
 
-    // Close and reopen: hydrates synchronously from cache without a redundant load_history (#505).
+    // Close and reopen: frame 0 hydrates synchronously from the snapshot cache
+    // (no loading placeholder, rows immediately present) while stale-while-revalidate
+    // refreshes in the background (#505, git-cache-lifetime).
     run(cx, &fx, CommandId::GitShowGraph);
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(!exists(cx, &fx, "graph-loading"));
+    let g_remounted = graph(cx, &fx);
+    assert!(
+        g_remounted.read_with(cx, |g, _| g.hydrated_from_cache()),
+        "remount hydrated synchronously from GraphSnapshotCache (#505)"
+    );
     let loads_after_remount = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
-    assert_eq!(
-        loads_after_remount, loads_initial,
-        "cached remount skipped redundant git-log request (#505)"
+    assert!(
+        loads_after_remount > loads_initial,
+        "stale-while-revalidate triggered background refresh on remount"
     );
 
     // Cached partial history still paginates all the way to the oldest commit.
@@ -2345,11 +2349,21 @@ fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
     }
     assert_eq!(row_oids(cx, &fx).len(), total);
 
-    // An external commit evicts the cache and reloads fresh history.
+    // Pressing F5 evicts the cache and reloads fresh history.
+    let f5_commit = commit(&fx.root, "f5.txt", "from f5\n", "f5 commit", T0 + 9_000);
+    press(cx, &fx, "f5");
+    let loads_after_f5 = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    assert!(
+        loads_after_f5 > loads_after_remount,
+        "F5 evicted cache and reloaded history"
+    );
+    assert_eq!(row_oids(cx, &fx)[0], f5_commit);
+
+    // An external commit delivered via the repository watcher also evicts and reloads.
     let fresh = commit(&fx.root, "fresh.txt", "new\n", "fresh", T0 + 10_000);
     repo_changed(cx, &fx);
     let loads_after_watch = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
-    assert!(loads_after_watch > loads_after_remount);
+    assert!(loads_after_watch > loads_after_f5);
     assert_eq!(row_oids(cx, &fx)[0], fresh);
 }
 
@@ -2559,4 +2573,304 @@ fn git_graph_layout_invariants_are_clean(cx: &mut TestAppContext) {
     click(cx, &fx, "graph-filter-toggle");
     let s3 = collect_graph_surface(cx, &fx, "git graph with filter popover");
     common::layout::assert_clean(&s3, "git graph with filter popover");
+}
+
+// ── Review regression suite (cache staleness, trace perf, paging, keyboard scroll) ──
+
+#[gpui_kit::test]
+fn reopening_a_hidden_graph_includes_external_and_scm_commits(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+
+    // 1. Hide the graph, make a real external git commit WITHOUT delivering any
+    //    watcher notification, then reopen the graph: stale-while-revalidate must
+    //    surface the new commit instead of sticking to the cached snapshot.
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    let external_oid = commit(
+        &fx.root,
+        "external.txt",
+        "from outside\n",
+        "external while hidden",
+        T0 + 500,
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert_eq!(
+        row_oids(cx, &fx)[0],
+        external_oid,
+        "reopening a hidden graph must include an external commit made while hidden"
+    );
+
+    // 2. Hide the graph, enable Git Status Indicators & SCM panel, stage and
+    //    commit via the SCM panel, then verify the cache was evicted and
+    //    reopening shows the SCM commit.
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    fs::write(fx.root.join("scm-hidden.txt"), "via scm\n").unwrap();
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(exists(cx, &fx, "scm-panel"));
+    let scm = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).scm_panel(cx))
+        .expect("scm panel open");
+    click(cx, &fx, "scm-stage-untracked-scm-hidden.txt");
+    let msg = scm.read_with(cx, |s, _| s.message_input().clone());
+    cx.update_window(fx.handle, |_, w, cx| {
+        msg.update(cx, |m, cx| m.set_value("scm while hidden", w, cx));
+        scm.update(cx, |s, cx| s.commit(false, w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(subject(&fx.root, "HEAD"), "scm while hidden");
+    let scm_oid = rev(&fx.root, "HEAD");
+    // Cache must have been evicted by the SCM commit.
+    assert!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.is_empty()),
+        "SCM commit must evict GraphSnapshotCache for the repository"
+    );
+
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        row_oids(cx, &fx)[0],
+        scm_oid,
+        "reopening a hidden graph includes an SCM commit made while hidden"
+    );
+}
+
+#[gpui_kit::test]
+fn lineage_trace_is_computed_once_per_selection_change_across_many_rows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 60;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g = graph(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        0,
+        "no trace computed when nothing is hovered or selected"
+    );
+
+    // Selecting row 0 computes the trace ONCE across all visible rows (not once per row!).
+    let rows = row_oids(cx, &fx);
+    click(cx, &fx, &row(&rows[0]));
+    let after_select = g.read_with(cx, |g, _| g.trace_computations());
+    assert_eq!(
+        after_select, 1,
+        "trace must be computed once for selection across all visible rows"
+    );
+
+    // Forcing 5 redundant re-renders without changing hover/selection computes 0 more times.
+    for _ in 0..5 {
+        cx.update_window(fx.handle, |_, _, cx| {
+            g.update(cx, |_, cx| cx.notify());
+        })
+        .unwrap();
+        settle(cx, &fx);
+    }
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        1,
+        "re-rendering without hover/selection change must reuse cached trace"
+    );
+
+    // Hovering a different row recomputes exactly once.
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_hovered_oid(Some(rows[5].clone()), cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, _| g.trace_computations()),
+        2,
+        "changing hover computes trace once (not once per visible row)"
+    );
+}
+
+#[gpui_kit::test]
+fn merge_base_jump_pages_through_700_commits_to_reveal_fork_point(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    // 700 commits on main; `feature` forks from mark :11 (c10, well past page 1 = 300).
+    let total = 700;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("c{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let feat_msg = "feature tip";
+    stream.push_str(&format!(
+        "commit refs/heads/feature\nmark :999\ncommitter t <t@t> {} +0000\ndata {}\n{}\nfrom :11\n\n",
+        T0 + total as i64 + 10,
+        feat_msg.len(),
+        feat_msg
+    ));
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+    let fork_oid = rev(&root, "feature~1");
+
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let initial_rows = row_oids(cx, &fx);
+    assert!(
+        initial_rows.len() < total,
+        "first page is partial ({})",
+        initial_rows.len()
+    );
+    assert!(
+        !initial_rows.contains(&fork_oid),
+        "fork point c10 must start beyond page 1"
+    );
+
+    // Pick both branches via the real UI picker buttons and click Jump to merge-base.
+    click(cx, &fx, "graph-filter-toggle");
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/main");
+    click(cx, &fx, "graph-merge-second");
+    click(cx, &fx, "graph-merge-opt-2-refs/heads/feature");
+    click(cx, &fx, "graph-merge-jump");
+
+    assert!(
+        row_oids(cx, &fx).contains(&fork_oid),
+        "merge-base jump paged through history to load c10"
+    );
+    assert_eq!(
+        selected(cx, &fx).as_deref(),
+        Some(fork_oid.as_str()),
+        "fork point c10 is selected after paging"
+    );
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Fork point: main / feature"]
+    );
+}
+
+#[gpui_kit::test]
+fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let total = 50;
+    let mut stream = String::new();
+    for i in 0..total {
+        let msg = format!("k{i}");
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter t <t@t> {} +0000\ndata {}\n{}\n",
+            i + 1,
+            T0 + i as i64,
+            msg.len(),
+            msg
+        ));
+        if i > 0 {
+            stream.push_str(&format!("from :{i}\n"));
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git")
+        .current_dir(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    git(&root, &["reset", "-q", "--hard", "main"]);
+    let head = rev(&root, "HEAD");
+
+    let fx = open_sized(cx, dir, root, 1200., 500.);
+    run(cx, &fx, CommandId::GitShowGraph);
+
+    // Open the scroll-anchored `···` References menu on HEAD, then press PageDown
+    // enough times to scroll the viewport: the anchored menu must dismiss.
+    click(cx, &fx, &format!("graph-refs-button-{head}"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    for _ in 0..3 {
+        press(cx, &fx, "pagedown");
+    }
+    assert!(
+        !exists(cx, &fx, "popup-menu"),
+        "PageDown keyboard scrolling must dismiss scroll-anchored references menu"
+    );
+
+    // Return to top, re-open `···`, and press End: must dismiss immediately on
+    // the very first frame (no 1-frame stale anchored menu flash).
+    press(cx, &fx, "home");
+    click(cx, &fx, &format!("graph-refs-button-{head}"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    cx.update_window(fx.handle, |_, w, cx| w.press("end", cx))
+        .unwrap();
+    common::settle(cx, fx.handle, 1);
+    assert!(
+        !exists(cx, &fx, "popup-menu"),
+        "End keyboard scrolling must dismiss scroll-anchored references menu on frame 1"
+    );
 }

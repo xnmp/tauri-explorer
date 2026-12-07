@@ -1023,14 +1023,9 @@ pub fn toggle_author_in_filter(
 
 // ── Branch status badges (#1081) ────────────────────────────────────────────
 
-/// Trunk-aware branch classification (`domain/git-branch-status.ts`, #1081).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BranchStatus {
-    Merged,
-    SquashMerged,
-    Stale,
-    Unknown,
-}
+/// Trunk-aware branch classification (`domain/git-branch-status.ts`, #1081),
+/// reused directly from `explorer_platform::git_branch_status`.
+pub use explorer_platform::git_branch_status::BranchStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchStatusBadge {
@@ -1105,7 +1100,11 @@ pub fn base_update_merge_oids(
                     if preferred_name.as_deref() == Some(r.name.as_str()) {
                         return Some(oid.as_str());
                     }
-                    if split_remote_ref(&r.name).branch == branch && r.name.contains('/') {
+                    let suffix = r
+                        .name
+                        .split_once('/')
+                        .map_or(r.name.as_str(), |(_, rest)| rest);
+                    if suffix == branch {
                         remote_tip = Some(oid.as_str());
                     }
                 }
@@ -1168,6 +1167,55 @@ pub fn should_mute_base_update_merge(
     enabled: bool,
 ) -> bool {
     enabled && base_updates.contains(oid)
+}
+
+/// Visual trace classification for a commit row while lineage tracing is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowTraceState {
+    Lit,
+    Dim,
+}
+
+impl RowTraceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RowTraceState::Lit => "lit",
+            RowTraceState::Dim => "dim",
+        }
+    }
+
+    pub fn is_dim(self) -> bool {
+        self == RowTraceState::Dim
+    }
+}
+
+/// Single source of truth for whether `row_ix` is lit or dimmed by `trace`
+/// (shared by the row renderer and headless test probes).
+pub fn row_trace_state(row_ix: usize, trace: Option<&LineageTrace>) -> Option<RowTraceState> {
+    let trace = trace?;
+    Some(if trace.rows.contains(&row_ix) {
+        RowTraceState::Lit
+    } else {
+        RowTraceState::Dim
+    })
+}
+
+/// Single source of truth for a commit row's text opacity (`0.32` for muted
+/// base-update merges, `0.5` for generic muted merges, `1.0` otherwise; #458,
+/// #527), shared by `render_row` and headless test probes.
+pub fn row_text_opacity(
+    commit: &GraphCommit,
+    base_updates: &HashSet<String>,
+    mute_merges: bool,
+    mute_base_update_merges: bool,
+) -> f32 {
+    if should_mute_base_update_merge(&commit.oid, base_updates, mute_base_update_merges) {
+        0.32
+    } else if mute_merges && commit.parents.len() > 1 {
+        0.5
+    } else {
+        1.0
+    }
 }
 
 // ── Column widths, gutter sizing and viewport anchor (#341, #402, #1082) ───
@@ -1288,71 +1336,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
-/// How `Intl.DateTimeFormat(undefined, { year, month: "short", day })`
-/// orders a date in the system locale: "Nov 17, 2026" in US English (and
-/// the C locale, which browsers read as en-US), "17 Nov 2026" in the
-/// day-first English locales (en-AU, en-GB, ...), where CLDR also spells
-/// September "Sept".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DateStyle {
-    MonthFirst,
-    DayFirst,
-}
-
-impl DateStyle {
-    /// The style of POSIX locale `name` (`en_AU.UTF-8`, `en-US`, `C`).
-    /// Month-first for US English, the C/POSIX locale and an unset one;
-    /// day-first otherwise (the date order every other locale uses for a
-    /// short month; their month names are not localised here).
-    pub fn of_locale(name: &str) -> DateStyle {
-        let tag = name
-            .split(['.', '@'])
-            .next()
-            .unwrap_or("")
-            .replace('-', "_")
-            .to_ascii_lowercase();
-        match tag.as_str() {
-            "" | "c" | "posix" | "en" | "en_us" | "en_ca" | "en_ph" | "en_um" | "en_as"
-            | "en_gu" | "en_pr" | "en_vi" => DateStyle::MonthFirst,
-            _ => DateStyle::DayFirst,
-        }
-    }
-
-    /// The process's UI language as WebKitGTK reads it
-    /// (`g_get_language_names`: the first of `LANGUAGE`, `LC_ALL`,
-    /// `LC_MESSAGES`, `LANG`), read once. Windows and macOS read their
-    /// region from the system, which this shell does not yet: there an
-    /// unset environment gives the US order.
-    pub fn from_env() -> DateStyle {
-        static STYLE: std::sync::OnceLock<DateStyle> = std::sync::OnceLock::new();
-        *STYLE.get_or_init(|| {
-            let read = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-            let pick = read("LANGUAGE")
-                .map(|v| v.split(':').next().unwrap_or("").to_string())
-                .or_else(|| read("LC_ALL"))
-                .or_else(|| read("LC_MESSAGES"))
-                .or_else(|| read("LANG"))
-                .unwrap_or_default();
-            DateStyle::of_locale(&pick)
-        })
-    }
-}
-
-/// `formatGraphDate`: commits from the same day read as an age ("5m",
-/// #389, #458); older ones as the locale's short date, "Dec 5, 2026" or
-/// "5 Dec 2026". Days are UTC days here (the crate has no time-zone
-/// database).
-pub fn format_graph_date(unix_seconds: i64, now_ms: i64, style: DateStyle) -> String {
-    let locale = match style {
-        DateStyle::MonthFirst => DateLocale::EnUs,
-        DateStyle::DayFirst => DateLocale::EnDayFirst,
-    };
-    format_graph_date_locale(unix_seconds, now_ms, locale)
-}
-
 /// Locale-aware short date formatting matching `Intl.DateTimeFormat(undefined,
 /// { year: "numeric", month: "short", day: "numeric" })` across English and
-/// non-English locales (PS-43d).
+/// non-English locales (PS-43d). Pure tag parsing only; reading the process
+/// environment or OS region lives in `model::git_graph::system_date_locale`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateLocale {
     EnUs,
@@ -1427,60 +1414,10 @@ impl DateLocale {
             _ => DateLocale::EnDayFirst,
         }
     }
-
-    /// Reads the process UI locale once (env vars first as WebKitGTK does,
-    /// then OS region fallback on macOS/Windows when env is unset).
-    pub fn from_env() -> DateLocale {
-        static LOCALE: std::sync::OnceLock<DateLocale> = std::sync::OnceLock::new();
-        *LOCALE.get_or_init(|| {
-            let read = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-            let pick = read("LANGUAGE")
-                .map(|v| v.split(':').next().unwrap_or("").to_string())
-                .or_else(|| read("LC_ALL"))
-                .or_else(|| read("LC_MESSAGES"))
-                .or_else(|| read("LANG"))
-                .or_else(system_region_locale)
-                .unwrap_or_default();
-            DateLocale::of_locale(&pick)
-        })
-    }
 }
 
-#[cfg(target_os = "macos")]
-fn system_region_locale() -> Option<String> {
-    let out = std::process::Command::new("defaults")
-        .args(["read", "-g", "AppleLocale"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
-    (!s.is_empty()).then_some(s)
-}
-
-#[cfg(target_os = "windows")]
-fn system_region_locale() -> Option<String> {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
-    }
-    let mut buf = [0u16; 85];
-    // SAFETY: `buf` is valid for `buf.len()` UTF-16 code units.
-    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-    if len <= 1 {
-        return None;
-    }
-    let s = String::from_utf16_lossy(&buf[..(len as usize - 1)]);
-    (!s.is_empty()).then_some(s)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn system_region_locale() -> Option<String> {
-    None
-}
-
-/// Locale-aware `formatGraphDate` (PS-43d).
+/// Locale-aware `formatGraphDate` (PS-43d): commits from the same day read as
+/// an age ("5m", #389, #458); older ones as the locale's short date.
 pub fn format_graph_date_locale(unix_seconds: i64, now_ms: i64, locale: DateLocale) -> String {
     let day = unix_seconds.div_euclid(86_400);
     let today = now_ms.div_euclid(1000).div_euclid(86_400);
@@ -2185,14 +2122,20 @@ mod tests {
     #[test]
     fn dates_are_relative_today_and_calendar_dates_before() {
         let now_ms = 1_764_936_000_000; // 2025-12-05 12:00 UTC
-        let us = DateStyle::MonthFirst;
-        assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms, us), "5m");
+        let us = DateLocale::EnUs;
         assert_eq!(
-            format_graph_date(1_764_936_000 - 86_400, now_ms, us),
+            format_graph_date_locale(1_764_936_000 - 300, now_ms, us),
+            "5m"
+        );
+        assert_eq!(
+            format_graph_date_locale(1_764_936_000 - 86_400, now_ms, us),
             "Dec 4, 2025"
         );
-        assert_eq!(format_graph_date(0, now_ms, us), "Jan 1, 1970");
-        assert_eq!(format_graph_date(951_782_400, now_ms, us), "Feb 29, 2000");
+        assert_eq!(format_graph_date_locale(0, now_ms, us), "Jan 1, 1970");
+        assert_eq!(
+            format_graph_date_locale(951_782_400, now_ms, us),
+            "Feb 29, 2000"
+        );
     }
 
     /// The parity report: the WebView under en_AU wrote "17 Nov 2026"
@@ -2201,11 +2144,20 @@ mod tests {
     #[test]
     fn dates_follow_the_locales_order() {
         let now_ms = 1_764_936_000_000;
-        let au = DateStyle::of_locale("en_AU.UTF-8");
-        assert_eq!(au, DateStyle::DayFirst);
-        assert_eq!(format_graph_date(1_763_337_600, now_ms, au), "17 Nov 2025");
-        assert_eq!(format_graph_date(1_757_000_000, now_ms, au), "4 Sept 2025");
-        assert_eq!(format_graph_date(1_764_936_000 - 300, now_ms, au), "5m");
+        let au = DateLocale::of_locale("en_AU.UTF-8");
+        assert_eq!(au, DateLocale::EnDayFirst);
+        assert_eq!(
+            format_graph_date_locale(1_763_337_600, now_ms, au),
+            "17 Nov 2025"
+        );
+        assert_eq!(
+            format_graph_date_locale(1_757_000_000, now_ms, au),
+            "4 Sept 2025"
+        );
+        assert_eq!(
+            format_graph_date_locale(1_764_936_000 - 300, now_ms, au),
+            "5m"
+        );
         for us in [
             "en_US.UTF-8",
             "en-US",
@@ -2215,15 +2167,12 @@ mod tests {
             "C.UTF-8",
             "",
         ] {
-            assert_eq!(DateStyle::of_locale(us), DateStyle::MonthFirst, "{us:?}");
+            assert_eq!(DateLocale::of_locale(us), DateLocale::EnUs, "{us:?}");
         }
-        for day_first in ["en_GB.UTF-8", "de_DE.UTF-8", "fr_FR@euro", "en-AU"] {
-            assert_eq!(
-                DateStyle::of_locale(day_first),
-                DateStyle::DayFirst,
-                "{day_first:?}"
-            );
-        }
+        assert_eq!(DateLocale::of_locale("en_GB.UTF-8"), DateLocale::EnDayFirst);
+        assert_eq!(DateLocale::of_locale("en-AU"), DateLocale::EnDayFirst);
+        assert_eq!(DateLocale::of_locale("de_DE.UTF-8"), DateLocale::De);
+        assert_eq!(DateLocale::of_locale("fr_FR@euro"), DateLocale::Fr);
     }
 
     #[test]
@@ -2524,5 +2473,61 @@ mod tests {
             format_graph_date_locale(nov_17, now_ms, DateLocale::of_locale("ru_RU.UTF-8")),
             "17 \u{043d}\u{043e}\u{044f}\u{0431}. 2025"
         );
+    }
+
+    #[test]
+    fn base_update_merge_oids_matches_slashless_remote_ref_fallback() {
+        // Matches TS `ref.name.slice(ref.name.indexOf("/") + 1) === branch`:
+        // when a remote ref has no '/', indexOf('/') == -1 so the full name matches.
+        let commits = vec![
+            c("m", &["f", "b"]),
+            c("f", &["a"]),
+            c("b", &["a"]),
+            c("a", &[]),
+        ];
+        let mut decs = HashMap::new();
+        decs.insert(
+            "m".into(),
+            vec![RefDecoration {
+                kind: RefKind::LocalBranch,
+                name: "feat".into(),
+            }],
+        );
+        decs.insert(
+            "b".into(),
+            vec![RefDecoration {
+                kind: RefKind::RemoteBranch,
+                name: "main".into(),
+            }],
+        );
+        let prs = vec![OpenPrBase {
+            number: 7,
+            head_ref: "feat".into(),
+            base_ref: "main".into(),
+            base_remote: None,
+        }];
+        let muted = base_update_merge_oids(&commits, &decs, &prs);
+        assert!(muted.contains("m"));
+    }
+
+    #[test]
+    fn row_text_opacity_and_row_trace_state_match_presentation_rules() {
+        let normal = c("n", &["p1"]);
+        let merge = c("m", &["p1", "p2"]);
+        let base_upd: HashSet<String> = ["m".to_string()].into_iter().collect();
+
+        assert_eq!(row_text_opacity(&normal, &base_upd, true, true), 1.0);
+        assert_eq!(row_text_opacity(&merge, &base_upd, true, true), 0.32);
+        assert_eq!(row_text_opacity(&merge, &base_upd, false, true), 0.32);
+        assert_eq!(row_text_opacity(&merge, &base_upd, true, false), 0.5);
+        assert_eq!(row_text_opacity(&merge, &base_upd, false, false), 1.0);
+
+        let commits = vec![c("f", &["a"]), c("b", &["a"]), c("a", &[])];
+        let layout = assign_layout(&commits, None);
+        let trace = trace_branch_lineage(&commits, &layout, 0);
+        assert_eq!(row_trace_state(0, None), None);
+        assert_eq!(row_trace_state(0, Some(&trace)), Some(RowTraceState::Lit));
+        assert_eq!(row_trace_state(1, Some(&trace)), Some(RowTraceState::Dim));
+        assert_eq!(row_trace_state(2, Some(&trace)), Some(RowTraceState::Lit));
     }
 }

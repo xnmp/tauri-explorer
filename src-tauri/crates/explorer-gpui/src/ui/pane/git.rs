@@ -133,10 +133,16 @@ impl PaneView {
         let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
             return;
         };
+        let watched_root = root.clone();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
                 cx.background_executor().timer(REPO_DEBOUNCE).await;
                 while rx.try_recv().is_ok() {}
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>()
+                        .git_graph_cache
+                        .evict_repo(&watched_root);
+                });
                 if this.update(cx, |this, cx| this.refresh_git(cx)).is_err() {
                     break;
                 }
@@ -296,11 +302,14 @@ impl PaneView {
     }
 
     /// After the panel's own mutation: the panel reloads itself, the badges
-    /// follow.
+    /// follow, and an open commit graph reloads immediately.
     fn refresh_badges_only(&mut self, cx: &mut Context<Self>) {
         let panel = self.git.scm.take();
         self.refresh_git(cx);
         self.git.scm = panel;
+        if let Some((graph, _)) = &self.git.graph {
+            graph.update(cx, |g, cx| g.reload(cx));
+        }
     }
 
     /// The SCM panel, when shown (with indicators on, as in the WebView).

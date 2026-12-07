@@ -18,7 +18,7 @@ use crate::domain::git_graph::{
     is_branch_shown, remote_only_branch_names, toggle_all_branches, toggle_author_in_filter,
     toggle_branch_in_filter, BranchEntry,
 };
-use crate::model::git_graph::{self as model, GraphFilter, MergeBaseState};
+use crate::model::git_graph::{self as model, GraphFilter, MergeBaseState, MergeBaseStep};
 use crate::model::store::SavedGraphFilter;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
@@ -90,10 +90,11 @@ impl GitGraphView {
         cx.notify();
     }
 
-    /// Starts the fork-point jump (`jumpToMergeBase`, #1083, #1281, R:gg-02):
+    /// Thin async driver over [`GraphState::settle_merge_base_lookup`] and
+    /// [`GraphState::next_merge_base_reveal_step`] (#1083, #1281, R:gg-02):
     /// synchronously cancels any pending debounced path-filter reload before
-    /// awaiting `git_history::merge_base`, then clears history filters, pages
-    /// through history if needed, and selects + reveals the ancestor commit.
+    /// awaiting `git_history::merge_base`, then executes each model step until
+    /// the ancestor is revealed or settled.
     pub fn jump_to_merge_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(first_ref), Some(second_ref)) =
             (self.first_merge_ref.clone(), self.second_merge_ref.clone())
@@ -103,15 +104,13 @@ impl GitGraphView {
         if first_ref == second_ref || self.graph.merge_base_busy() {
             return;
         }
-        let first_label = ref_display_label(&first_ref);
-        let second_label = ref_display_label(&second_ref);
         // #1281 (C:afe5cc888): cancel pending debounced filter reload
         // synchronously at lookup acceptance, BEFORE any await!
         self.path_debounce_task = None;
-        let Some(ticket) = self
-            .graph
-            .begin_merge_base(first_label.clone(), second_label.clone())
-        else {
+        let Some(ticket) = self.graph.begin_merge_base(
+            ref_display_label(&first_ref),
+            ref_display_label(&second_ref),
+        ) else {
             return;
         };
         let root = self.graph.root().to_string();
@@ -124,135 +123,86 @@ impl GitGraphView {
                 bg.timer(latency).await;
             }
             let r = root.clone();
-            let f = first_ref.clone();
-            let s = second_ref.clone();
             let found = bg
-                .spawn(async move { model::find_merge_base(&r, &f, &s) })
+                .spawn(async move { model::find_merge_base(&r, &first_ref, &second_ref) })
                 .await;
-            let oid = match found {
-                Ok(Some(oid)) => oid,
-                Ok(None) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.graph.settle_merge_base(
-                            ticket,
-                            Err("These branches have no common ancestor".into()),
-                        );
-                        cx.notify();
-                    });
-                    return;
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.graph.settle_merge_base(ticket, Err(e));
-                        cx.notify();
-                    });
-                    return;
-                }
+            let Some(oid) = this
+                .update(cx, |this, cx| {
+                    let res = this.graph.settle_merge_base_lookup(ticket, found);
+                    cx.notify();
+                    res
+                })
+                .ok()
+                .flatten()
+            else {
+                return;
             };
 
-            // Check still current before clearing filters and revealing.
-            let still_current = this
-                .read_with(cx, |this, _| this.graph.is_merge_base_current(ticket))
-                .unwrap_or(false);
-            if !still_current {
-                return;
-            }
-
-            // Clear history curation if any filter is active, then reload cleanly
-            // without cancelling this merge-base lookup.
-            let needs_clear = this
-                .read_with(cx, |this, _| {
-                    this.graph.filter != GraphFilter::default()
-                })
-                .unwrap_or(false);
-            if needs_clear {
-                if let Some(input) = path_input {
-                    let _ = cx.update_window(win_handle, |_, w, cx| {
-                        input.update(cx, |s, cx| s.set_value("", w, cx));
-                    });
-                }
-                let reload_req = this
-                    .update(cx, |this, cx| {
-                        if !this.graph.is_merge_base_current(ticket) {
-                            return None;
-                        }
-                        this.graph.filter = GraphFilter::default();
-                        this.persist_repo_filter(cx);
-                        let (rt, limit) = this.graph.request_reload_for_reveal();
-                        Some((rt, limit))
-                    })
-                    .ok()
-                    .flatten();
-                let Some((reload_ticket, limit)) = reload_req else {
-                    return;
-                };
-                let r = root.clone();
-                let snap = bg
-                    .spawn(async move {
-                        model::load_snapshot(
-                            &r,
-                            &GraphFilter::default(),
-                            limit,
-                            &AtomicBool::new(false),
-                        )
-                    })
-                    .await;
-                let ok = this
-                    .update(cx, |this, cx| {
-                        if !this.graph.is_merge_base_current(ticket) {
-                            return false;
-                        }
-                        let applied =
-                            this.graph.apply_reload(reload_ticket, snap, AppState::now_ms());
-                        if applied {
-                            this.sync_list_reset();
-                            cx.emit(GraphEvent::TargetsChanged);
-                            cx.notify();
-                        }
-                        applied
-                    })
-                    .unwrap_or(false);
-                if !ok {
-                    return;
-                }
-            }
-
-            // Page through history until `oid` is loaded or history ends.
             loop {
-                let state = this
-                    .update(cx, |this, _| {
-                        if !this.graph.is_merge_base_current(ticket) {
-                            return None;
+                let step = this
+                    .update(cx, |this, cx| {
+                        let step = this.graph.next_merge_base_reveal_step(ticket, &oid);
+                        if matches!(step, MergeBaseStep::ClearFilterAndReload { .. }) {
+                            this.persist_repo_filter(cx);
                         }
-                        if this.graph.position_of(&oid).is_some() {
-                            return Some(Ok(true));
-                        }
-                        match this.graph.request_more() {
-                            Some((mt, cursor)) => Some(Err((
-                                mt,
-                                cursor,
-                                this.graph.filter.clone(),
-                                this.graph.refs().cloned().unwrap_or_default(),
-                            ))),
-                            None => Some(Ok(false)),
-                        }
-                    })
-                    .ok()
-                    .flatten();
-                match state {
-                    None => return,
-                    Some(Ok(true)) => break,
-                    Some(Ok(false)) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.graph.settle_merge_base(
-                                ticket,
-                                Err("Could not reveal the merge-base; history changed or is incomplete. Try again.".into()),
-                            );
+                        if matches!(step, MergeBaseStep::Failed) {
                             cx.notify();
-                        });
-                        return;
+                        }
+                        step
+                    })
+                    .unwrap_or(MergeBaseStep::Stale);
+
+                match step {
+                    MergeBaseStep::Stale | MergeBaseStep::Failed => return,
+                    MergeBaseStep::ClearFilterAndReload {
+                        reload_ticket,
+                        limit,
+                    } => {
+                        if let Some(input) = path_input.as_ref() {
+                            let input = input.clone();
+                            let _ = cx.update_window(win_handle, |_, w, cx| {
+                                input.update(cx, |s, cx| s.set_value("", w, cx));
+                            });
+                        }
+                        let r = root.clone();
+                        let snap = bg
+                            .spawn(async move {
+                                model::load_snapshot(
+                                    &r,
+                                    &GraphFilter::default(),
+                                    limit,
+                                    &AtomicBool::new(false),
+                                )
+                            })
+                            .await;
+                        let ok = this
+                            .update(cx, |this, cx| {
+                                if !this.graph.is_merge_base_current(ticket) {
+                                    return false;
+                                }
+                                let applied = this.graph.apply_reload(
+                                    reload_ticket,
+                                    snap,
+                                    AppState::now_ms(),
+                                );
+                                if applied {
+                                    this.sync_list_reset();
+                                    cx.emit(GraphEvent::TargetsChanged);
+                                    cx.notify();
+                                }
+                                applied
+                            })
+                            .unwrap_or(false);
+                        if !ok {
+                            return;
+                        }
                     }
-                    Some(Err((mt, cursor, filter, refs))) => {
+                    MergeBaseStep::LoadMore {
+                        more_ticket,
+                        cursor,
+                        filter,
+                        refs,
+                    } => {
                         let r = root.clone();
                         let page = bg
                             .spawn(async move {
@@ -265,49 +215,43 @@ impl GitGraphView {
                                 )
                             })
                             .await;
-                        let appended = this
+                        let ok = this
                             .update(cx, |this, cx| {
                                 if !this.graph.is_merge_base_current(ticket) {
                                     return false;
                                 }
                                 let old_len = this.graph.rows().len();
-                                let out = this.graph.apply_more(mt, page);
-                                if out == model::MoreOutcome::Appended {
+                                if this.graph.apply_more(more_ticket, page)
+                                    == model::MoreOutcome::Appended
+                                {
                                     let new_len = this.graph.rows().len();
                                     this.list.splice(old_len..old_len, new_len - old_len);
                                     cx.notify();
                                     true
                                 } else {
+                                    this.graph.fail_merge_base_reveal(ticket);
+                                    cx.notify();
                                     false
                                 }
                             })
                             .unwrap_or(false);
-                        if !appended {
-                            let _ = this.update(cx, |this, cx| {
-                                this.graph.settle_merge_base(
-                                    ticket,
-                                    Err("Could not reveal the merge-base; history changed or is incomplete. Try again.".into()),
-                                );
-                                cx.notify();
-                            });
+                        if !ok {
                             return;
                         }
                     }
+                    MergeBaseStep::Reveal(reveal_oid) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.graph.settle_merge_base(ticket, Ok(reveal_oid.clone())) {
+                                this.filter_open = false;
+                                this.merge_picker_open = None;
+                                this.select_without_cancelling_merge_base(&reveal_oid, cx);
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
                 }
             }
-
-            // Reveal and settle!
-            let _ = this.update(cx, |this, cx| {
-                if !this.graph.is_merge_base_current(ticket) {
-                    return;
-                }
-                if this.graph.settle_merge_base(ticket, Ok(oid.clone())) {
-                    this.filter_open = false;
-                    this.merge_picker_open = None;
-                    this.select_without_cancelling_merge_base(&oid, cx);
-                    cx.notify();
-                }
-            });
         }));
         cx.notify();
     }

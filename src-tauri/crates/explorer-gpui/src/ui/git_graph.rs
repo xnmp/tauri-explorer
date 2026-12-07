@@ -33,9 +33,9 @@ use gpui_kit::*;
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
     auto_graph_width, detached_head_indicator, format_graph_date_locale, group_ref_chips,
-    minimum_graph_table_width, palette_color, should_mute_base_update_merge, stretched_edge,
-    trace_branch_lineage, BranchStatus, DateLocale, GraphColumnWidths, GraphCommit, LineDirection,
-    LineageTrace, OpenPrBase, PaletteAction, RefChips, RowGeometry, Segment, StretchedEdge, Vertex,
+    minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state, stretched_edge,
+    BranchStatus, GraphColumnWidths, GraphCommit, LineDirection, LineageTrace, OpenPrBase,
+    PaletteAction, RefChips, RowGeometry, RowTraceState, Segment, StretchedEdge, Vertex,
     AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH,
     UNCOMMITTED_OID,
 };
@@ -217,6 +217,7 @@ pub struct GitGraphView {
     commit_error: Option<String>,
     committing: bool,
     hovered_oid: Option<String>,
+    hydrated_from_cache: bool,
     resize_drag: Option<ResizeDrag>,
     handle_focus: [FocusHandle; 3],
 }
@@ -309,20 +310,31 @@ impl GitGraphView {
             commit_error: None,
             committing: false,
             hovered_oid: None,
+            hydrated_from_cache: hydrated,
             resize_drag: None,
             handle_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
         };
         view.watch(cx);
         view.load_branch_statuses(cx);
         view.load_branch_authors(cx);
-        if !hydrated {
-            view.reload(cx);
-        }
+        // Stale-while-revalidate (#505, git-cache-lifetime): when hydrated from
+        // cache, frame 0 paints cached history immediately without a loading
+        // placeholder AND a background reload always runs so external or SCM
+        // commits made while the graph was hidden are never missed.
+        view.reload(cx);
         view
     }
 
     pub fn state(&self) -> &GraphState {
         &self.graph
+    }
+
+    pub fn hydrated_from_cache(&self) -> bool {
+        self.hydrated_from_cache
+    }
+
+    pub fn trace_computations(&self) -> usize {
+        self.graph.trace_computations()
     }
 
     pub fn root(&self) -> &str {
@@ -363,34 +375,29 @@ impl GitGraphView {
 
     /// Current trace classification for `oid`: `Some("lit")`, `Some("dim")`,
     /// or `None` when branch tracing is off or no row is hovered/selected.
+    /// Delegates to the exact same [`row_trace_state`] domain function and
+    /// cached trace that `render_row` draws.
     pub fn row_trace_state(&self, oid: &str, cx: &App) -> Option<&'static str> {
-        let trace = self.active_trace(cx)?;
+        if !AppState::get(cx).store.git_graph.branch_tracing {
+            return None;
+        }
         let row = self.graph.position_of(oid)?;
-        Some(if trace.rows.contains(&row) {
-            "lit"
-        } else {
-            "dim"
-        })
+        let trace = self.graph.cached_trace();
+        row_trace_state(row, trace.as_deref()).map(RowTraceState::as_str)
     }
 
     /// Effective text opacity for `oid` (1.0 normal, 0.5 generic merge muted,
-    /// 0.32 base-update merge muted; #458, #527).
+    /// 0.32 base-update merge muted; #458, #527). Delegates to the exact same
+    /// [`row_text_opacity`] domain function that `render_row` draws.
     pub fn row_text_opacity(&self, oid: &str, cx: &App) -> Option<f32> {
         let commit = self.graph.rows().iter().find(|r| r.oid == oid)?;
         let prefs = AppState::get(cx).store.git_graph.clone();
-        let base_update = should_mute_base_update_merge(
-            &commit.oid,
+        Some(row_text_opacity(
+            commit,
             self.graph.base_update_merges(),
+            prefs.mute_merges,
             prefs.mute_base_update_merges,
-        );
-        let generic_merge = prefs.mute_merges && commit.parents.len() > 1;
-        Some(if base_update {
-            0.32
-        } else if generic_merge {
-            0.5
-        } else {
-            1.0
-        })
+        ))
     }
 
     /// Effective graph gutter width in design pixels (auto lane-derived until
@@ -493,17 +500,17 @@ impl GitGraphView {
         }
     }
 
-    pub(super) fn reveal_row(&mut self, row: usize) {
+    pub(super) fn reveal_row(&mut self, row: usize) -> bool {
         if row >= self.graph.rows().len() {
-            return;
+            return false;
         }
         if let Some(bounds) = self.list.bounds_for_item(row) {
             let vp = self.list.viewport_bounds();
             if bounds.top() >= vp.top() && bounds.bottom() <= vp.bottom() {
-                return;
+                return false;
             }
             self.list.scroll_to_reveal_item(row);
-            return;
+            return true;
         }
         let top_ix = self.list.logical_scroll_top().item_ix;
         let anchor = if row > top_ix {
@@ -515,6 +522,21 @@ impl GitGraphView {
             item_ix: anchor,
             offset_in_item: px(0.),
         });
+        true
+    }
+
+    pub(super) fn dismiss_anchored_menu(&mut self) {
+        let is_anchored = matches!(
+            &self.overlay_menu,
+            Some(OverlayMenu::References { .. })
+                | Some(OverlayMenu::CommitActions {
+                    anchor_viewport: Some(_),
+                    ..
+                })
+        );
+        if is_anchored {
+            self.overlay_menu = None;
+        }
     }
 
     pub(super) fn clamp_hscroll_after_layout_change(&mut self) {
@@ -525,20 +547,15 @@ impl GitGraphView {
         }
     }
 
-    fn active_trace(&self, cx: &App) -> Option<LineageTrace> {
-        if !AppState::get(cx).store.git_graph.branch_tracing {
-            return None;
-        }
-        let oid = self
+    /// Synchronizes the cached lineage trace once per hover/selection/layout
+    /// change instead of walking history inside every visible `render_row`.
+    fn sync_cached_trace(&mut self, cx: &App) {
+        let enabled = AppState::get(cx).store.git_graph.branch_tracing;
+        let target = self
             .hovered_oid
-            .as_deref()
-            .or_else(|| self.graph.selected())?;
-        let row = self.graph.position_of(oid)?;
-        Some(trace_branch_lineage(
-            self.graph.rows(),
-            self.graph.layout(),
-            row,
-        ))
+            .clone()
+            .or_else(|| self.graph.selected().map(str::to_string));
+        self.graph.sync_trace(target.as_deref(), enabled);
     }
 
     // ── Loading ───────────────────────────────────────────────────────────
@@ -786,7 +803,9 @@ impl GitGraphView {
             self.load_detail(ticket, oid, cx);
         }
         self.invalidate_row_height(row);
-        self.reveal_row(row);
+        if self.reveal_row(row) {
+            self.dismiss_anchored_menu();
+        }
         if row + PREFETCH_ROWS >= self.graph.rows().len() && self.graph.has_more() {
             self.load_more(cx);
         }
@@ -1358,21 +1377,14 @@ impl GitGraphView {
             self.graph.head_branch(),
         );
         let prefs = AppState::get(cx).store.git_graph.clone();
-        let base_update_muted = should_mute_base_update_merge(
-            &commit.oid,
+        let text_opacity = row_text_opacity(
+            &commit,
             self.graph.base_update_merges(),
+            prefs.mute_merges,
             prefs.mute_base_update_merges,
         );
-        let merge_muted = prefs.mute_merges && commit.parents.len() > 1;
-        let text_opacity = if base_update_muted {
-            0.32
-        } else if merge_muted {
-            0.5
-        } else {
-            1.0
-        };
-        let trace = self.active_trace(cx);
-        let row_dimmed = trace.as_ref().is_some_and(|t| !t.rows.contains(&ix));
+        let trace = self.graph.cached_trace();
+        let row_dimmed = row_trace_state(ix, trace.as_deref()).is_some_and(RowTraceState::is_dim);
         let lanes = lanes_canvas(
             ix,
             geometry.clone(),
@@ -1381,7 +1393,7 @@ impl GitGraphView {
             commit.stash.is_some(),
             expanded,
             prev_expanded,
-            trace.as_ref(),
+            trace,
             *tk,
         );
         let oid = commit.oid.clone();
@@ -1394,7 +1406,7 @@ impl GitGraphView {
             format_graph_date_locale(
                 commit.author_time,
                 AppState::now_ms(),
-                DateLocale::from_env(),
+                model::system_date_locale(),
             )
         };
         let has_refs = !synthetic
@@ -1643,7 +1655,7 @@ impl GitGraphView {
         // Inline commit detail directly below the expanded commit row (#221),
         // with stretched lane lines in the left gutter honoring #390.
         let inline_detail = self.render_inline_detail(&commit, tk, window, cx);
-        let stretch_lanes = expanded_lanes_canvas(ix, geometry, trace.as_ref(), *tk);
+        let stretch_lanes = expanded_lanes_canvas(ix, geometry, self.graph.cached_trace(), *tk);
         div()
             .w_full()
             .flex()
@@ -2520,14 +2532,14 @@ fn lanes_canvas(
     stash: bool,
     expanded: bool,
     prev_expanded: bool,
-    trace: Option<&LineageTrace>,
+    trace: Option<Arc<LineageTrace>>,
     tk: Tokens,
 ) -> impl IntoElement {
-    let lit_edges = trace.map(|t| t.lit_edges.clone());
-    let dot_dimmed = trace.is_some_and(|t| !t.rows.contains(&row_ix));
+    let dot_dimmed = trace.as_deref().is_some_and(|t| !t.rows.contains(&row_ix));
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            let lit_edges = trace.as_ref().map(|t| &t.lit_edges);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let h = bounds.size.height;
                 let lane_w = tk.px(LANE_WIDTH);
@@ -2550,7 +2562,7 @@ fn lanes_canvas(
                 };
                 if row_ix > 0 {
                     for s in &geometry.from_above {
-                        let color = stroke_color(row_ix - 1, s, lit_edges.as_ref());
+                        let color = stroke_color(row_ix - 1, s, lit_edges);
                         if prev_expanded && s.merge_edge_first && s.from_lane != s.to_lane {
                             // #390: a stretched merge edge already crossed at the
                             // child dot above the expansion, so it enters vertically
@@ -2570,7 +2582,7 @@ fn lanes_canvas(
                     }
                 }
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges.as_ref());
+                    let color = stroke_color(row_ix, s, lit_edges);
                     if expanded && !s.merge_edge_first && s.from_lane != s.to_lane {
                         // #221: non-merge stretched edge stays vertical in its
                         // source lane through the expansion, crossing only at
@@ -2620,13 +2632,13 @@ fn lanes_canvas(
 fn expanded_lanes_canvas(
     row_ix: usize,
     geometry: RowGeometry,
-    trace: Option<&LineageTrace>,
+    trace: Option<Arc<LineageTrace>>,
     tk: Tokens,
 ) -> impl IntoElement {
-    let lit_edges = trace.map(|t| t.lit_edges.clone());
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
+            let lit_edges = trace.as_ref().map(|t| &t.lit_edges);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let row_h = f32::from(tk.px(ROW_HEIGHT));
                 let extra = f32::from(bounds.size.height);
@@ -2640,7 +2652,7 @@ fn expanded_lanes_canvas(
                 let stroke = tk.px(2.);
                 let d = px(row_h * 0.8);
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges.as_ref());
+                    let color = stroke_color(row_ix, s, lit_edges);
                     let mut path = PathBuilder::stroke(stroke);
                     match stretched_edge(*s, row_h, extra) {
                         StretchedEdge::Vertical { lane } => {
@@ -2699,6 +2711,7 @@ impl Render for GitGraphView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
+        self.sync_cached_trace(cx);
         // Check scroll-anchored menu dismissal on every render (#1082).
         let current_vp = self.current_viewport_position();
         let should_dismiss = match &self.overlay_menu {

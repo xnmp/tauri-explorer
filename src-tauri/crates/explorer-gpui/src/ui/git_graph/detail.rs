@@ -11,9 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::diff::{self, LineKind, ParsedDiff};
-use crate::domain::git_graph::{
-    format_graph_date_locale, DateLocale, GraphCommit, UNCOMMITTED_OID,
-};
+use crate::domain::git_graph::{format_graph_date_locale, GraphCommit, UNCOMMITTED_OID};
 use crate::domain::wire;
 use crate::model::git_graph::{self as model, ChangedFile, FileDiffState, WorkingSection};
 use crate::model::git_graph_ops as ops;
@@ -276,7 +274,7 @@ impl GitGraphView {
             let date_str = format_graph_date_locale(
                 commit.author_time,
                 AppState::now_ms(),
-                DateLocale::from_env(),
+                model::system_date_locale(),
             );
             let meta_block = show_meta.then(|| {
                 let commit_line = format!("Commit: {}", commit.oid);
@@ -627,10 +625,9 @@ impl GitGraphView {
                 }))
                 .child(if is_staged { "\u{2212}" } else { "+" })
         });
-        let diff_block = is_open.then(|| {
-            let diff_state = open_diff.expect("checked");
-            render_file_diff(diff_state, tk, mono)
-        });
+        let diff_block = open_diff
+            .filter(|d| d.path == file.path && d.staged == staged)
+            .map(|diff_state| render_file_diff(diff_state, tk, mono));
         let file_row_id = if working_staged == Some(true) {
             format!("graph-file-staged-{}", file.path)
         } else {

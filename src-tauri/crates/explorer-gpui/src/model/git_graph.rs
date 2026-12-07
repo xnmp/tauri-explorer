@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use explorer_platform::git_branch_status::{self, DEFAULT_LIMITS};
 use explorer_platform::git_common::open_repo_at;
@@ -22,9 +23,9 @@ use crate::domain::diff::{parse_unified_diff, ParsedDiff};
 use crate::domain::git::letter;
 use crate::domain::git_graph::{
     assign_layout, base_update_merge_oids, branch_status_badge, branch_walk_query, palette_targets,
-    row_geometry, step_on_branch_line, with_uncommitted_row, BranchEntry, BranchStatus,
-    BranchStatusBadge, GraphCommit, GraphLayout, LineDirection, OpenPrBase, PaletteTarget,
-    RefDecoration, RefKind, RowGeometry, UNCOMMITTED_OID,
+    row_geometry, step_on_branch_line, trace_branch_lineage, with_uncommitted_row, BranchEntry,
+    BranchStatus, BranchStatusBadge, DateLocale, GraphCommit, GraphLayout, LineDirection,
+    LineageTrace, OpenPrBase, PaletteTarget, RefDecoration, RefKind, RowGeometry, UNCOMMITTED_OID,
 };
 use crate::model::git::Tickets;
 
@@ -310,20 +311,64 @@ pub fn load_branch_statuses(root: &str) -> BranchStatusSnapshot {
     let statuses = res
         .statuses
         .into_iter()
-        .map(|entry| {
-            let status = match entry.status {
-                git_branch_status::BranchStatus::Merged => BranchStatus::Merged,
-                git_branch_status::BranchStatus::SquashMerged => BranchStatus::SquashMerged,
-                git_branch_status::BranchStatus::Stale => BranchStatus::Stale,
-                git_branch_status::BranchStatus::Unknown => BranchStatus::Unknown,
-            };
-            (entry.name, status)
-        })
+        .map(|entry| (entry.name, entry.status))
         .collect();
     BranchStatusSnapshot {
         trunk: res.trunk,
         statuses,
     }
+}
+
+/// Reads the process UI locale once (env vars first as WebKitGTK does, then OS
+/// region fallback on macOS/Windows when env is unset) and parses it via the
+/// pure domain parser [`DateLocale::of_locale`].
+pub fn system_date_locale() -> DateLocale {
+    static LOCALE: std::sync::OnceLock<DateLocale> = std::sync::OnceLock::new();
+    *LOCALE.get_or_init(|| {
+        let read = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let pick = read("LANGUAGE")
+            .map(|v| v.split(':').next().unwrap_or("").to_string())
+            .or_else(|| read("LC_ALL"))
+            .or_else(|| read("LC_MESSAGES"))
+            .or_else(|| read("LANG"))
+            .or_else(system_region_locale)
+            .unwrap_or_default();
+        DateLocale::of_locale(&pick)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn system_region_locale() -> Option<String> {
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLocale"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+#[cfg(target_os = "windows")]
+fn system_region_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+    }
+    let mut buf = [0u16; 85];
+    // SAFETY: `buf` is valid for `buf.len()` UTF-16 code units.
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 1 {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&buf[..(len as usize - 1)]);
+    (!s.is_empty()).then_some(s)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn system_region_locale() -> Option<String> {
+    None
 }
 
 /// Blocking: branch-creator names for the Authors section of the filter
@@ -497,6 +542,34 @@ pub enum MoreOutcome {
     Failed,
 }
 
+/// Next step produced by [`GraphState::next_merge_base_reveal_step`] for the
+/// view's thin async driver (#1083, #1281).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeBaseStep {
+    /// Active history filters must be cleared and reloaded before revealing.
+    ClearFilterAndReload { reload_ticket: u64, limit: usize },
+    /// Ancestor is not in the loaded pages yet; load the next cursor page.
+    LoadMore {
+        more_ticket: u64,
+        cursor: String,
+        filter: GraphFilter,
+        refs: Refs,
+    },
+    /// Ancestor is loaded and ready to select/reveal.
+    Reveal(String),
+    /// Lookup settled with an error state.
+    Failed,
+    /// Lookup ticket was superseded; stop silently.
+    Stale,
+}
+
+#[derive(Debug, Clone)]
+struct CachedTrace {
+    row: usize,
+    generation: u64,
+    trace: Arc<LineageTrace>,
+}
+
 /// One pane's commit graph.
 #[derive(Debug)]
 pub struct GraphState {
@@ -523,6 +596,10 @@ pub struct GraphState {
     rows: Vec<GraphCommit>,
     layout: GraphLayout,
     geometry: Vec<RowGeometry>,
+    /// Bumped on every `rebuild()` so cached lineage traces stay coherent.
+    layout_generation: u64,
+    cached_trace: Option<CachedTrace>,
+    trace_computations: usize,
     selected: Option<String>,
     detail: Option<Detail>,
     now_ms: i64,
@@ -552,6 +629,9 @@ impl GraphState {
             rows: Vec::new(),
             layout: assign_layout(&[], None),
             geometry: Vec::new(),
+            layout_generation: 0,
+            cached_trace: None,
+            trace_computations: 0,
             selected: None,
             detail: None,
             now_ms: 0,
@@ -726,6 +806,8 @@ impl GraphState {
     }
 
     fn rebuild(&mut self) {
+        self.layout_generation = self.layout_generation.wrapping_add(1);
+        self.cached_trace = None;
         let Some(s) = &self.snapshot else {
             self.rows.clear();
             self.layout = assign_layout(&[], None);
@@ -744,6 +826,47 @@ impl GraphState {
         self.geometry = row_geometry(&self.layout, self.rows.len());
         self.base_update_merges =
             base_update_merge_oids(&s.page.commits, &s.page.decorations, &self.open_prs);
+    }
+
+    /// Computes or reuses the cached lineage trace for `(target_oid, enabled)`,
+    /// keyed by `(row, layout_generation)` so rendering N visible rows never
+    /// recomputes `trace_branch_lineage` per row or per frame.
+    pub fn sync_trace(&mut self, target_oid: Option<&str>, enabled: bool) -> Option<&LineageTrace> {
+        if !enabled {
+            self.cached_trace = None;
+            return None;
+        }
+        let Some(row) = target_oid.and_then(|oid| self.position_of(oid)) else {
+            self.cached_trace = None;
+            return None;
+        };
+        let hit = self
+            .cached_trace
+            .as_ref()
+            .is_some_and(|c| c.row == row && c.generation == self.layout_generation);
+        if !hit {
+            let trace = Arc::new(trace_branch_lineage(&self.rows, &self.layout, row));
+            self.trace_computations += 1;
+            self.cached_trace = Some(CachedTrace {
+                row,
+                generation: self.layout_generation,
+                trace,
+            });
+        }
+        self.cached_trace.as_ref().map(|c| c.trace.as_ref())
+    }
+
+    /// The currently cached lineage trace (populated by [`GraphState::sync_trace`]).
+    pub fn cached_trace(&self) -> Option<Arc<LineageTrace>> {
+        self.cached_trace
+            .as_ref()
+            .filter(|c| c.generation == self.layout_generation)
+            .map(|c| Arc::clone(&c.trace))
+    }
+
+    /// Number of times `trace_branch_lineage` has been computed (perf probe).
+    pub fn trace_computations(&self) -> usize {
+        self.trace_computations
     }
 
     pub fn apply_branch_statuses(&mut self, statuses: BranchStatusSnapshot) {
@@ -835,6 +958,80 @@ impl GraphState {
             Err(e) => MergeBaseState::Error(e),
         };
         true
+    }
+
+    /// Processes the backend `find_merge_base` reply for `ticket`. Returns
+    /// `Some(oid)` when the ticket is still current and a common ancestor was
+    /// found, or settles any error / missing-ancestor state and returns `None`.
+    pub fn settle_merge_base_lookup(
+        &mut self,
+        ticket: u64,
+        found: Result<Option<String>, String>,
+    ) -> Option<String> {
+        if !self.is_merge_base_current(ticket) {
+            return None;
+        }
+        match found {
+            Ok(Some(oid)) => Some(oid),
+            Ok(None) => {
+                self.settle_merge_base(
+                    ticket,
+                    Err("These branches have no common ancestor".into()),
+                );
+                None
+            }
+            Err(e) => {
+                self.settle_merge_base(ticket, Err(e));
+                None
+            }
+        }
+    }
+
+    /// Drives the post-lookup reveal loop for `ticket` and `oid`:
+    /// 1. If any history filter is active, clears it and returns
+    ///    `MergeBaseStep::ClearFilterAndReload`.
+    /// 2. If `oid` is already loaded, returns `MergeBaseStep::Reveal(oid)`.
+    /// 3. Otherwise requests the next cursor page (`MergeBaseStep::LoadMore`),
+    ///    or settles an error (`MergeBaseStep::Failed`) if history ran out.
+    pub fn next_merge_base_reveal_step(&mut self, ticket: u64, oid: &str) -> MergeBaseStep {
+        if !self.is_merge_base_current(ticket) {
+            return MergeBaseStep::Stale;
+        }
+        if self.filter != GraphFilter::default() {
+            self.filter = GraphFilter::default();
+            let (reload_ticket, limit) = self.request_reload_for_reveal();
+            return MergeBaseStep::ClearFilterAndReload {
+                reload_ticket,
+                limit,
+            };
+        }
+        if self.position_of(oid).is_some() {
+            return MergeBaseStep::Reveal(oid.to_string());
+        }
+        match self.request_more() {
+            Some((more_ticket, cursor)) => MergeBaseStep::LoadMore {
+                more_ticket,
+                cursor,
+                filter: self.filter.clone(),
+                refs: self.refs().cloned().unwrap_or_default(),
+            },
+            None => {
+                self.fail_merge_base_reveal(ticket);
+                MergeBaseStep::Failed
+            }
+        }
+    }
+
+    /// Settles `ticket` with the standard reveal failure error when paging or
+    /// filter-clear reload could not expose the ancestor commit.
+    pub fn fail_merge_base_reveal(&mut self, ticket: u64) {
+        self.settle_merge_base(
+            ticket,
+            Err(
+                "Could not reveal the merge-base; history changed or is incomplete. Try again."
+                    .into(),
+            ),
+        );
     }
 
     /// Nothing loaded yet and no error: the first load is running.
@@ -1518,5 +1715,86 @@ mod tests {
         assert_eq!(cache.len(), GRAPH_CACHE_MAX);
         assert!(cache.get("/repo/0", &default_filter).is_none());
         assert!(cache.get("/repo/4", &default_filter).is_some());
+    }
+
+    #[test]
+    fn lineage_trace_cache_recomputes_only_when_target_or_layout_changes() {
+        let (_d, root) = repo();
+        let mut g = loaded(&root, GraphFilter::default());
+        let first = g.rows()[0].oid.clone();
+        let second = g.rows()[1].oid.clone();
+
+        assert_eq!(g.trace_computations(), 0);
+        // Repeated syncs for the same row across many renders compute only once.
+        for _ in 0..20 {
+            assert!(g.sync_trace(Some(&first), true).is_some());
+        }
+        assert_eq!(g.trace_computations(), 1);
+        assert!(g.cached_trace().is_some());
+
+        // Switching target recomputes once.
+        assert!(g.sync_trace(Some(&second), true).is_some());
+        assert_eq!(g.trace_computations(), 2);
+
+        // Disabling clears cache without recomputing.
+        assert!(g.sync_trace(Some(&second), false).is_none());
+        assert!(g.cached_trace().is_none());
+        assert_eq!(g.trace_computations(), 2);
+
+        // Re-enabling recomputes once, and a layout rebuild invalidates the cache.
+        assert!(g.sync_trace(Some(&second), true).is_some());
+        assert_eq!(g.trace_computations(), 3);
+        let (t, limit) = g.request_reload();
+        let snap = load_snapshot(&root, &g.filter, limit, &no_cancel());
+        assert!(g.apply_reload(t, snap, 0));
+        assert!(g.cached_trace().is_none());
+        assert!(g.sync_trace(Some(&second), true).is_some());
+        assert_eq!(g.trace_computations(), 4);
+    }
+
+    #[test]
+    fn merge_base_state_machine_clears_filter_pages_and_retires_stale_tickets() {
+        let (_d, root) = repo();
+        let p = Path::new(&root);
+        let side_oid = git(p, &["rev-parse", "side"]);
+
+        // Start with an active file_path filter that hides `side`.
+        let mut g = loaded(
+            &root,
+            GraphFilter {
+                file_path: "a.txt".into(),
+                ..Default::default()
+            },
+        );
+        let ticket = g
+            .begin_merge_base("main".into(), "side".into())
+            .expect("accepted");
+        let oid = g
+            .settle_merge_base_lookup(ticket, Ok(Some(side_oid.clone())))
+            .expect("oid");
+        // Step 1: active filter must be cleared and reloaded first.
+        let (rt, limit) = match g.next_merge_base_reveal_step(ticket, &oid) {
+            MergeBaseStep::ClearFilterAndReload {
+                reload_ticket,
+                limit,
+            } => (reload_ticket, limit),
+            other => panic!("expected ClearFilterAndReload, got {other:?}"),
+        };
+        assert_eq!(g.filter, GraphFilter::default());
+        let snap = load_snapshot(&root, &g.filter, limit, &no_cancel());
+        assert!(g.apply_reload(rt, snap, 0));
+
+        // Step 2: `side_oid` is now loaded -> Reveal!
+        assert_eq!(
+            g.next_merge_base_reveal_step(ticket, &oid),
+            MergeBaseStep::Reveal(side_oid.clone())
+        );
+
+        // Stale ticket returns Stale without mutating state.
+        let _ = g.request_reload();
+        assert_eq!(
+            g.next_merge_base_reveal_step(ticket, &oid),
+            MergeBaseStep::Stale
+        );
     }
 }

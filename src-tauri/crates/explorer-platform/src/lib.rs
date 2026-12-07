@@ -43,6 +43,7 @@ pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_log;
 pub mod git_scm;
+pub mod github_remote;
 pub mod http_timeouts;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
 // with CMake); `native-codecs` is a default feature so only a host without a

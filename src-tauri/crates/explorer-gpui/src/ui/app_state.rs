@@ -163,6 +163,18 @@ pub struct AppState {
     /// Each window's AI lifetime (`WindowAi`), by its session client, so
     /// views inside a window (the rename box) take the same owner check.
     pub(crate) ai_owners: std::collections::HashMap<u64, crate::model::ai::WindowOwner>,
+    /// The built-in image jobs (`model::image_jobs`): the platform's job
+    /// entry points in the app, a port that refuses otherwise.
+    pub image_jobs: Arc<dyn crate::model::image_jobs::ImageJobs>,
+    /// Their API keys: the shared plugin storage in the app, memory
+    /// otherwise, so no test reads a real key.
+    pub plugin_keys: Arc<dyn crate::model::image_jobs::PluginKeys>,
+    /// The durable package job bridge: the platform's in the app, none
+    /// otherwise.
+    pub package_jobs: Arc<dyn crate::model::image_jobs::PackageJobs>,
+    /// The wall clock at the executor instant it was read: job times are
+    /// epoch milliseconds that follow the executor's clock (tests advance it).
+    pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -363,7 +375,25 @@ impl AppState {
             package_failures: Default::default(),
             plugin_events: None,
             ai_owners: Default::default(),
+            image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
+            package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),
+            clock_base: Default::default(),
         }
+    }
+
+    /// Now, in epoch milliseconds on the executor's clock (job times).
+    pub fn clock_ms(cx: &App) -> u64 {
+        let now = cx.background_executor().now();
+        let state = Self::get(cx);
+        let (epoch, at) = state.clock_base.get().unwrap_or_else(|| {
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            state.clock_base.set(Some((epoch, now)));
+            (epoch, now)
+        });
+        epoch + now.saturating_duration_since(at).as_millis() as u64
     }
 
     /// Reads the user themes before the first window draws (no flash of the

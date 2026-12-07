@@ -51,6 +51,24 @@ fn dialog(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<PluginsView>> 
 
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementId>) {
     let id = id.into();
+    // The built-ins come first; scroll a package row's control into view.
+    let past = fx.with_window(cx, |w, _| {
+        let body = w.find_all("plugins-body").first().map(|b| b.bounds())?;
+        Some(w.find(id.clone()).bounds().bottom() - body.bottom())
+    });
+    if let Some(past) = past.filter(|p| *p > gpui_kit::px(0.)) {
+        fx.with_window(cx, |w, cx| {
+            w.scroll(
+                "plugins-body",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    -(past + gpui_kit::px(16.)),
+                )),
+                cx,
+            )
+        });
+        fx.settle(cx);
+    }
     fx.with_window(cx, |w, cx| w.click(id, cx));
     fx.settle(cx);
 }

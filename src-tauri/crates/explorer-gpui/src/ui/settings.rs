@@ -202,6 +202,8 @@ pub struct SettingsView {
     _sub: Subscription,
     /// Settings → AI → Language models.
     language_models: Entity<crate::ui::ai::language_models::LanguageModelsView>,
+    /// Settings → AI → the image plugins' API keys.
+    plugin_keys: Entity<crate::ui::plugin_keys::PluginKeysView>,
 }
 
 impl EventEmitter<DialogEvent> for SettingsView {}
@@ -230,6 +232,7 @@ impl SettingsView {
         let caller = crate::model::ai::settings_caller(client);
         let language_models = cx
             .new(|cx| crate::ui::ai::language_models::LanguageModelsView::new(caller, window, cx));
+        let plugin_keys = cx.new(|cx| crate::ui::plugin_keys::PluginKeysView::new(window, cx));
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -237,7 +240,12 @@ impl SettingsView {
             query: String::new(),
             _sub: sub,
             language_models,
+            plugin_keys,
         }
+    }
+
+    pub fn plugin_keys(&self) -> &Entity<crate::ui::plugin_keys::PluginKeysView> {
+        &self.plugin_keys
     }
 
     pub fn language_models(&self) -> &Entity<crate::ui::ai::language_models::LanguageModelsView> {
@@ -479,6 +487,7 @@ impl SettingsView {
                     .child(help.test_text(help))
                     .into_any_element(),
                 self.language_models.clone().into_any_element(),
+                self.plugin_keys.clone().into_any_element(),
             ]
         } else if section == Section::Shortcuts {
             // `.shortcuts-link`

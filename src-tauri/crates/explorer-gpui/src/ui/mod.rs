@@ -5,6 +5,7 @@ pub mod about;
 pub mod actions;
 pub mod ai;
 pub mod app_state;
+pub mod background_jobs;
 pub mod cheatsheet;
 pub mod clipboard;
 pub mod content_search;
@@ -13,7 +14,9 @@ pub mod drives;
 pub mod file_actions;
 pub mod git_graph;
 pub mod icons;
+pub mod image_jobs;
 pub mod jobs;
+pub mod jobs_panel;
 pub mod keybindings;
 pub mod markdown;
 pub mod menus;
@@ -22,6 +25,7 @@ pub mod open_with;
 pub mod opened;
 pub mod pane;
 pub mod picker;
+pub mod plugin_keys;
 pub mod plugins;
 pub mod plugins_dialog;
 pub mod preview;
@@ -86,9 +90,11 @@ fn drain_plugin_events(cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx| {
-        while let Some((event, _payload)) = events.next().await {
+        while let Some((event, payload)) = events.next().await {
             if event == "plugins:changed" {
                 cx.update(|cx| cx.global_mut::<AppState>().packages_revision += 1);
+            } else if event == "plugin-jobs:changed" {
+                cx.update(|cx| background_jobs::package_event(&payload, cx));
             }
         }
     })
@@ -270,6 +276,9 @@ pub fn run(start: Option<String>) {
             state.report_sender = report::app_sender();
             state.ai = std::sync::Arc::new(crate::model::ai::Platform);
             state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
+            state.image_jobs = std::sync::Arc::new(crate::model::image_jobs::Platform);
+            state.plugin_keys = std::sync::Arc::new(crate::model::image_jobs::PlatformKeys);
+            state.package_jobs = std::sync::Arc::new(crate::model::image_jobs::PlatformPackageJobs);
             // The shared plugin host: profile ownership, package backends,
             // the install queue and durable jobs (ADR 0033). Its events
             // come back through this channel.

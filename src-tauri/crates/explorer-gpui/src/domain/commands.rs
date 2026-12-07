@@ -110,6 +110,7 @@ pub enum CommandId {
     FileRecovery,
     About,
     ReportIssue,
+    OpenJobsPanel,
     // Terminal (#139)
     OpenTerminal,
     ToggleTerminal,
@@ -876,6 +877,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(About, "help.about", "About", General, None, []),
     cmd!(
+        OpenJobsPanel,
+        "general.openJobsPanel",
+        "Jobs Panel",
+        General,
+        None,
+        ["background jobs", "progress", "image generation"]
+    ),
+    cmd!(
         ReportIssue,
         "help.reportIssue",
         "Report Issue",
@@ -942,7 +951,8 @@ pub const COMMANDS: &[CommandSpec] = &[
 ];
 
 /// Fixed secondary chords (`tabs.nextTab` alt Ctrl+PageDown, and the
-/// WebView's hard-wired window keys: Ctrl+, opens Settings, `window-keys.ts`).
+/// WebView's hard-wired window keys: Ctrl+, opens Settings and Ctrl+J the
+/// Jobs Panel, `window-keys.ts`).
 /// They are not rebindable; a user binding on the same keys takes them over
 /// (`domain/keybindings.rs`).
 pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
@@ -950,6 +960,7 @@ pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::PrevTab, "ctrl-pageup"),
     (CommandId::ToggleDualPane, "ctrl-\\"),
     (CommandId::OpenSettings, "ctrl-,"),
+    (CommandId::OpenJobsPanel, "ctrl-j"),
 ];
 
 /// Commands that exist only while the active pane shows the commit graph

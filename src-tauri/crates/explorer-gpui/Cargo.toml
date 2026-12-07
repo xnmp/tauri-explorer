@@ -67,7 +67,9 @@ libc = "0.2"
 # The streaming search's walk gate and phase trace (model::quick_open tests),
 # and the interrupted-replacement seed File recovery's tests restore
 # (`files::recovery::native_probe`, tests/ui_recovery.rs).
-explorer-platform = { path = "../explorer-platform", features = ["test-support", "e2e-renderer-recovery"] }
+# `e2e-hooks` lets tests/platform_image_jobs.rs shorten the plugin job
+# timeout (`TAURI_EXPLORER_E2E_PLUGIN_JOB_TIMEOUT_MS`); test builds only.
+explorer-platform = { path = "../explorer-platform", features = ["test-support", "e2e-renderer-recovery", "e2e-hooks"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 tempfile = "3"
 # Parses fixtures into the mdast gpui-component's TextView hands the

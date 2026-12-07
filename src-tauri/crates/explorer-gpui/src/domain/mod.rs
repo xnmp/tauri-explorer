@@ -33,6 +33,7 @@ pub mod menu;
 pub mod meta_sort;
 pub mod miller;
 pub mod naming;
+pub mod native_jobs;
 pub mod navigation;
 pub mod open_history;
 pub mod open_with;

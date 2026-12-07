@@ -90,6 +90,8 @@ pub enum Overlay {
     Report(Entity<crate::ui::report::ReportView>),
     AiSuggest(Entity<crate::ui::ai::suggest::SuggestView>),
     Plugins(Entity<crate::ui::plugins_dialog::PluginsView>),
+    Jobs(Entity<crate::ui::jobs_panel::JobsView>),
+    ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
 }
 
 impl Overlay {
@@ -105,6 +107,8 @@ impl Overlay {
             Overlay::Report(v) => v.clone().into(),
             Overlay::AiSuggest(v) => v.clone().into(),
             Overlay::Plugins(v) => v.clone().into(),
+            Overlay::Jobs(v) => v.clone().into(),
+            Overlay::ImageJob(v) => v.clone().into(),
         }
     }
 }
@@ -203,6 +207,8 @@ pub struct WorkspaceView {
     /// Whether the default text profile was available when the filter box
     /// last opened (shows the Alt+Enter hint).
     ai_available: bool,
+    /// This window's background jobs (image jobs, package jobs).
+    pub(crate) jobs: crate::ui::background_jobs::WindowJobs,
 }
 
 impl WorkspaceView {
@@ -223,6 +229,7 @@ impl WorkspaceView {
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
         let ai = ai_filter::WindowAi::new(client, window, cx);
+        let jobs = crate::ui::background_jobs::WindowJobs::new(client, window, cx);
         let preview = cx.new(PreviewView::new);
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
@@ -288,6 +295,7 @@ impl WorkspaceView {
             diff_anchor: Default::default(),
             ai,
             ai_available: false,
+            jobs,
         };
         view.load_crash_notice(cx);
         let mut state = view.initial_pane_state(&start, cx);
@@ -889,6 +897,7 @@ impl WorkspaceView {
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
             OpenPlugins => self.open_overlay(OverlayKind::Plugins, window, cx),
+            OpenJobsPanel => self.open_overlay(OverlayKind::Jobs, window, cx),
             InstallPlugin => {
                 self.open_overlay(OverlayKind::Plugins, window, cx);
                 if let Some((Overlay::Plugins(v), _)) = &self.overlay {
@@ -1009,6 +1018,10 @@ impl WorkspaceView {
             OverlayKind::Plugins => Overlay::Plugins(
                 cx.new(|cx| crate::ui::plugins_dialog::PluginsView::new(window, cx)),
             ),
+            OverlayKind::Jobs => {
+                let me = cx.entity().downgrade();
+                Overlay::Jobs(cx.new(|cx| crate::ui::jobs_panel::JobsView::new(me, window, cx)))
+            }
         };
         self.set_overlay(overlay, window, cx);
     }
@@ -1066,6 +1079,16 @@ impl WorkspaceView {
                 })
             }
             Overlay::Plugins(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::Jobs(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::ImageJob(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
                     on_event(this, ev, w, cx)
                 })
@@ -2159,7 +2182,12 @@ impl Render for WorkspaceView {
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, cx);
-        let jobs = crate::ui::jobs::render(&tk, cx);
+        let jobs = crate::ui::jobs::render(
+            &tk,
+            self.jobs.model.rows(AppState::clock_ms(cx)),
+            crate::ui::jobs_panel::on_action(cx.entity().downgrade()),
+            cx,
+        );
         // The navigation bar belongs to the pane column, as in the WebView
         // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
         // runs the window's full height beside it, and a top dock sits
@@ -2292,4 +2320,26 @@ enum OverlayKind {
     About,
     Report,
     Plugins,
+    Jobs,
+}
+
+impl WorkspaceView {
+    /// Nano Banana's or Upscale's dialog for one image.
+    pub fn open_image_job(
+        &mut self,
+        kind: crate::model::image_jobs::ImageKind,
+        source: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.entity().downgrade();
+        let view =
+            cx.new(|cx| crate::ui::image_jobs::ImageJobView::new(kind, source, me, window, cx));
+        self.set_overlay(Overlay::ImageJob(view), window, cx);
+    }
+
+    /// The window's job rows, as both job surfaces draw them.
+    pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
+        self.jobs.model.rows(AppState::clock_ms(cx))
+    }
 }

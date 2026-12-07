@@ -43,8 +43,8 @@ pub struct BuiltIn {
 }
 
 /// The built-in plugins, in the WebView's plugin-list order
-/// (`plugins/registry.svelte.ts`) minus those not ported (Nano Banana,
-/// Theme from Image, Upscale). Their list position orders menus (#782).
+/// (`plugins/registry.svelte.ts`) minus those not ported (AI Columns,
+/// Theme from Image). Their list position orders menus (#782).
 pub fn built_ins() -> Vec<BuiltIn> {
     vec![
         BuiltIn {
@@ -53,6 +53,14 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: "Shows how plugins add commands and context-menu items.",
             enabled_by_default: false,
             activate: activate_demo,
+        },
+        BuiltIn {
+            id: "nano-banana",
+            name: "Nano Banana",
+            description:
+                "AI image editing with Gemini — right-click an image to edit it with a text prompt.",
+            enabled_by_default: true,
+            activate: crate::ui::image_jobs::activate_nano_banana,
         },
         BuiltIn {
             id: "ai-rename",
@@ -68,6 +76,13 @@ pub fn built_ins() -> Vec<BuiltIn> {
                 "Suggests a destination folder for a file with the default language model.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
+        },
+        BuiltIn {
+            id: "upscale",
+            name: "Upscale",
+            description: "AI image upscaling with SeedVR2 on fal.ai — right-click an image to increase its resolution.",
+            enabled_by_default: true,
+            activate: crate::ui::image_jobs::activate_upscale,
         },
     ]
 }

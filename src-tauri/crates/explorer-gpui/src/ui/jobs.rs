@@ -90,12 +90,54 @@ pub fn cancel(id: u64, cx: &mut App) {
     }
 }
 
-/// The panel, bottom right over the file area, while it is shown.
-pub fn render(tk: &Tokens, cx: &App) -> Option<AnyElement> {
+/// The panel, bottom right over the file area, while it is shown: file
+/// operations past their gate, and the window's image jobs
+/// (`ProgressDialog.svelte`'s "Background progress" region).
+pub fn render(
+    tk: &Tokens,
+    image_rows: Vec<crate::model::background_jobs::Row>,
+    on: crate::ui::jobs_panel::OnAction,
+    cx: &App,
+) -> Option<AnyElement> {
     let jobs = AppState::get(cx).jobs.visible();
-    if jobs.is_empty() {
+    if jobs.is_empty() && image_rows.is_empty() {
         return None;
     }
+    let title = match (image_rows.is_empty(), jobs.is_empty()) {
+        (false, false) => "Background Operations",
+        (false, true) => "Image generation",
+        _ => "File Operations",
+    };
+    let active =
+        image_rows.iter().any(|r| r.active) || jobs.iter().any(|j| j.status == JobStatus::Running);
+    let settled: Vec<crate::model::background_jobs::JobRef> = image_rows
+        .iter()
+        .filter(|r| !r.active)
+        .map(|r| r.job.clone())
+        .collect();
+    let images = image_rows
+        .iter()
+        .enumerate()
+        .map(|(ix, r)| crate::ui::jobs_panel::row(ix, r, false, tk, &on))
+        .collect::<Vec<_>>();
+    let close = (!active && !image_rows.is_empty()).then(|| {
+        let on = on.clone();
+        crate::ui::settings::text_button("jobs-progress-close", "Close", tk)
+            .test_support()
+            .text_size(tk.px(11.))
+            .px(tk.px(8.))
+            .py(tk.px(2.))
+            .on_click(move |_, w, cx| {
+                for job in &settled {
+                    on(
+                        crate::ui::jobs_panel::JobAction::Dismiss(job.clone()),
+                        w,
+                        cx,
+                    );
+                }
+                cx.global_mut::<AppState>().jobs.dismiss();
+            })
+    });
     let rows = jobs.iter().map(|job| {
         let title = match &job.destination {
             Some(dest) => format!("{} {} to {dest}", job.kind.running_label(), job.label),
@@ -187,11 +229,21 @@ pub fn render(tk: &Tokens, cx: &App) -> Option<AnyElement> {
             .occlude()
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.text_primary))
-                    .child("File Operations".test_text("File Operations")),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("jobs-panel-heading")
+                            .test_support()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child(title.test_text(title)),
+                    )
+                    .children(close),
             )
             .children(rows)
+            .children(images)
             .into_any_element(),
     )
 }

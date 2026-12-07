@@ -2,6 +2,7 @@
 //! filesystem mutations. Views hold these and render them.
 
 pub mod ai;
+pub mod background_jobs;
 pub mod clipboard;
 pub mod config_watch;
 pub mod content_search;
@@ -9,6 +10,7 @@ pub mod crash;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
+pub mod image_jobs;
 pub mod jobs;
 pub mod launch;
 /// The Tauri shell's own command-line parser (#1478), compiled here from its

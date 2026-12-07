@@ -206,6 +206,8 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::Report(_) => "report",
             Overlay::AiSuggest(_) => "ai-suggest",
             Overlay::Plugins(_) => "plugins",
+            Overlay::Jobs(_) => "jobs",
+            Overlay::ImageJob(_) => "image-job",
         })
     })
 }
@@ -990,8 +992,9 @@ fn escape_cancels_recording_and_reset_restores_defaults(cx: &mut TestAppContext)
     record(cx, &fx, "edit.copy", false);
     keys(cx, &fx, "ctrl-k");
     record(cx, &fx, "pane.copyToOther", false);
-    keys(cx, &fx, "ctrl-j");
-    assert_eq!(shown_shortcut(cx, &fx, "pane.copyToOther"), ["Ctrl+J"]);
+    // Ctrl+J is the Jobs Panel's window key: take a free chord.
+    keys(cx, &fx, "ctrl-alt-j");
+    assert_eq!(shown_shortcut(cx, &fx, "pane.copyToOther"), ["Ctrl+Alt+J"]);
     click(cx, &fx, "kb-reset-all");
     assert_eq!(shown_shortcut(cx, &fx, "edit.copy"), ["Ctrl+C"]);
     assert_eq!(shown_shortcut(cx, &fx, "pane.copyToOther"), other_default);

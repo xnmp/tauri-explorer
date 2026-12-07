@@ -87,6 +87,25 @@ pub fn check_new_name(name: &str) -> Option<String> {
     None
 }
 
+/// A derived image's free name beside its source (`findAvailableFilename`):
+/// `photo_edit.png`, then `photo_edit_2.png` … `_20`, then a timestamped
+/// name. A name without an extension (or a dotfile) gets `.png`.
+pub fn available_output_name(
+    name: &str,
+    suffix: &str,
+    exists: impl Fn(&str) -> bool,
+    now_ms: u64,
+) -> String {
+    let (base, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ".png"),
+    };
+    std::iter::once(format!("{base}{suffix}{ext}"))
+        .chain((2..=20).map(|n| format!("{base}{suffix}_{n}{ext}")))
+        .find(|candidate| !exists(candidate))
+        .unwrap_or_else(|| format!("{base}{suffix}_{now_ms}{ext}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +154,23 @@ mod tests {
         assert_eq!(
             check_rename("a", " b.txt "),
             RenameCheck::Commit("b.txt".into())
+        );
+    }
+
+    #[test]
+    fn derived_outputs_take_the_first_free_suffix() {
+        let taken = ["photo_edit.png", "photo_edit_2.png"];
+        assert_eq!(
+            available_output_name("photo.png", "_edit", |n| taken.contains(&n), 7),
+            "photo_edit_3.png"
+        );
+        assert_eq!(
+            available_output_name(".env", "_upscaled", |_| false, 7),
+            ".env_upscaled.png"
+        );
+        assert_eq!(
+            available_output_name("a.b.jpg", "_x", |_| true, 7),
+            "a.b_x_7.jpg"
         );
     }
 }

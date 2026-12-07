@@ -37,6 +37,16 @@ pub enum Applies {
     AnySelection,
     /// One or more regular files and no folders.
     FilesOnly,
+    /// Exactly one raster image (`isImageFile`), not a virtual entry.
+    OneImage,
+    /// Exactly one image SeedVR2 accepts: JPG, PNG or WebP.
+    OneUpscalableImage,
+}
+
+/// The file name of a selected wire path, unless it is a virtual entry
+/// (`trash://…`, a plugin view): those are not real files (#152).
+fn real_name(path: &str) -> Option<&str> {
+    (!path.contains("://")).then(|| path.rsplit(['/', '\\']).next().unwrap_or(path))
 }
 
 impl Applies {
@@ -48,6 +58,21 @@ impl Applies {
             Applies::FilesOnly => {
                 !selection.is_empty() && selection.iter().all(|(_, is_dir)| !is_dir)
             }
+            Applies::OneImage => match selection {
+                [(path, false)] => {
+                    real_name(path).is_some_and(crate::domain::file_types::is_image_name)
+                }
+                _ => false,
+            },
+            Applies::OneUpscalableImage => match selection {
+                [(path, false)] => real_name(path).is_some_and(|name| {
+                    matches!(
+                        crate::domain::file_types::extension(name).as_str(),
+                        "jpg" | "jpeg" | "png" | "webp"
+                    )
+                }),
+                _ => false,
+            },
         }
     }
 }
@@ -340,5 +365,26 @@ mod tests {
             "Theme from Image: palette service unavailable"
         );
         assert_eq!(failure_message("AI Rename", ""), "AI Rename: failed");
+    }
+
+    #[test]
+    fn image_actions_apply_to_one_real_image_only() {
+        let one = |p: &str| vec![(p.to_string(), false)];
+        assert!(Applies::OneImage.matches(&one("/p/a.GIF")));
+        assert!(!Applies::OneImage.matches(&one("/p/a.svg")));
+        assert!(
+            !Applies::OneImage.matches(&one("trash://x/a.png")),
+            "virtual"
+        );
+        assert!(
+            !Applies::OneImage.matches(&[("/p/d.png".into(), true)]),
+            "a folder"
+        );
+        assert!(!Applies::OneImage.matches(&[("/a.png".into(), false), ("/b.png".into(), false)]));
+        assert!(Applies::OneUpscalableImage.matches(&one("/p/a.webp")));
+        assert!(
+            !Applies::OneUpscalableImage.matches(&one("/p/a.gif")),
+            "fal rejects it"
+        );
     }
 }

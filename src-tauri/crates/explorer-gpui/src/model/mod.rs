@@ -23,6 +23,7 @@ pub mod open_with;
 pub mod pane;
 pub mod peek;
 pub mod platform;
+pub mod plugins;
 pub mod preview;
 pub mod quick_open;
 pub mod recovery;

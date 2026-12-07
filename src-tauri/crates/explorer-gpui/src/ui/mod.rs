@@ -23,6 +23,7 @@ pub mod opened;
 pub mod pane;
 pub mod picker;
 pub mod plugins;
+pub mod plugins_dialog;
 pub mod preview;
 pub mod recovery;
 pub mod report;
@@ -74,6 +75,24 @@ pub fn init(store: AppState, cx: &mut App) {
     drain_runtime_changes(cx);
     recovery::start(cx);
     plugins::start(cx);
+    drain_plugin_events(cx);
+}
+
+/// The plugin host's events (`installed_plugins::PluginHost`): a package
+/// change lists the packages again in every open Plugins dialog.
+fn drain_plugin_events(cx: &mut App) {
+    use futures::StreamExt as _;
+    let Some(mut events) = cx.global_mut::<AppState>().plugin_events.take() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Some((event, _payload)) = events.next().await {
+            if event == "plugins:changed" {
+                cx.update(|cx| cx.global_mut::<AppState>().packages_revision += 1);
+            }
+        }
+    })
+    .detach();
 }
 
 /// The recovery runtime's directory-change port (`model::mutations::runtime`)
@@ -250,6 +269,12 @@ pub fn run(start: Option<String>) {
             // outlives the process (beside gpui-state.json).
             state.report_sender = report::app_sender();
             state.ai = std::sync::Arc::new(crate::model::ai::Platform);
+            state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
+            // The shared plugin host: profile ownership, package backends,
+            // the install queue and durable jobs (ADR 0033). Its events
+            // come back through this channel.
+            let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
+            state.plugin_events = Some(events_rx);
             state.url_opener = report::app_opener();
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();
@@ -279,6 +304,15 @@ pub fn run(start: Option<String>) {
             }
             let start = start.unwrap_or_else(|| state.home.clone());
             crate::model::platform::install();
+            if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
+                crate::model::plugins::HostSink(events_tx),
+            )) {
+                log::warn!("plugin host did not start: {e}");
+            }
+            cx.on_app_quit(|_| async {
+                explorer_platform::installed_plugins::shutdown();
+            })
+            .detach();
             init(state, cx);
             drives::start(cx);
             open_main_window(start, cx);

@@ -629,6 +629,9 @@ pub const SHORTCUTS_TERMS: &[&str] = &[
     "keybindings",
     "hotkeys",
     "Click on a shortcut to change it",
+    // The section also holds the Plugins link.
+    "Plugins",
+    "Open Plugins",
 ];
 
 pub fn row(key: SettingKey) -> &'static SettingRow {

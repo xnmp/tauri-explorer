@@ -89,6 +89,7 @@ pub enum Overlay {
     About(Entity<crate::ui::about::AboutView>),
     Report(Entity<crate::ui::report::ReportView>),
     AiSuggest(Entity<crate::ui::ai::suggest::SuggestView>),
+    Plugins(Entity<crate::ui::plugins_dialog::PluginsView>),
 }
 
 impl Overlay {
@@ -103,6 +104,7 @@ impl Overlay {
             Overlay::About(v) => v.clone().into(),
             Overlay::Report(v) => v.clone().into(),
             Overlay::AiSuggest(v) => v.clone().into(),
+            Overlay::Plugins(v) => v.clone().into(),
         }
     }
 }
@@ -873,6 +875,13 @@ impl WorkspaceView {
             }),
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
+            OpenPlugins => self.open_overlay(OverlayKind::Plugins, window, cx),
+            InstallPlugin => {
+                self.open_overlay(OverlayKind::Plugins, window, cx);
+                if let Some((Overlay::Plugins(v), _)) = &self.overlay {
+                    v.update(cx, |v, cx| v.install(cx));
+                }
+            }
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
             FileRecovery => self.open_overlay(OverlayKind::Recovery, window, cx),
             // A hidden address bar has no field to focus; an unrendered
@@ -984,6 +993,9 @@ impl WorkspaceView {
             OverlayKind::Report => {
                 Overlay::Report(cx.new(|cx| crate::ui::report::ReportView::new(window, cx)))
             }
+            OverlayKind::Plugins => Overlay::Plugins(
+                cx.new(|cx| crate::ui::plugins_dialog::PluginsView::new(window, cx)),
+            ),
         };
         self.set_overlay(overlay, window, cx);
     }
@@ -1002,6 +1014,7 @@ impl WorkspaceView {
                     this.open_overlay(OverlayKind::Keybindings, window, cx)
                 }
                 DialogEvent::OpenSettings => this.open_overlay(OverlayKind::Settings, window, cx),
+                DialogEvent::OpenPlugins => this.open_overlay(OverlayKind::Plugins, window, cx),
             }
             cx.notify();
         };
@@ -1035,6 +1048,11 @@ impl WorkspaceView {
                 })
             }
             Overlay::AiSuggest(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::Plugins(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
                     on_event(this, ev, w, cx)
                 })
@@ -2247,4 +2265,5 @@ enum OverlayKind {
     Recovery,
     About,
     Report,
+    Plugins,
 }

@@ -27,6 +27,8 @@ pub enum DialogEvent {
     OpenKeybindings,
     /// Open Settings in its place (a feature that needs a language model).
     OpenSettings,
+    /// Open the Plugins dialog in its place.
+    OpenPlugins,
 }
 
 /// `--radius-sm` / `--radius-lg` (`+page.svelte`).
@@ -498,6 +500,14 @@ impl SettingsView {
                     .py(tk.px(8.))
                     .font_weight(FontWeight::NORMAL)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
+                    .into_any_element(),
+                text_button("settings-open-plugins", "Open Plugins", tk)
+                    .test_support()
+                    .mt(tk.px(8.))
+                    .px(tk.px(12.))
+                    .py(tk.px(8.))
+                    .font_weight(FontWeight::NORMAL)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
                     .into_any_element(),
             ]
         } else {

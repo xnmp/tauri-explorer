@@ -323,8 +323,12 @@ impl Fixture {
     }
 
     /// The texts drawn under element `scope`.
-    pub fn texts_in(&self, cx: &mut gpui_kit::TestAppContext, scope: &str) -> Vec<String> {
-        let want = gpui_kit::ElementId::from(gpui_kit::SharedString::from(scope.to_string()));
+    pub fn texts_in(
+        &self,
+        cx: &mut gpui_kit::TestAppContext,
+        scope: impl Into<gpui_kit::ElementId>,
+    ) -> Vec<String> {
+        let want: gpui_kit::ElementId = scope.into();
         self.with_window(cx, |w, _| {
             gpui_kit::base::test_support::texts(w)
                 .into_iter()

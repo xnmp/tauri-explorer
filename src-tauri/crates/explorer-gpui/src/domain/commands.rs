@@ -117,6 +117,9 @@ pub enum CommandId {
     // Bookmarks
     BookmarkCurrent,
     RemoveCurrentBookmark,
+    // Plugins (ADR 0033)
+    OpenPlugins,
+    InstallPlugin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +131,7 @@ pub enum Category {
     Selection,
     Bookmarks,
     General,
+    Plugins,
 }
 
 impl Category {
@@ -140,6 +144,7 @@ impl Category {
             Category::Selection => "Selection",
             Category::Bookmarks => "Bookmarks",
             Category::General => "General",
+            Category::Plugins => "Plugins",
         }
     }
 }
@@ -917,6 +922,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         Bookmarks,
         None,
         ["unfavorite", "unpin", "unstar"]
+    ),
+    cmd!(
+        OpenPlugins,
+        "plugins.openSettings",
+        "Plugins",
+        Plugins,
+        None,
+        ["extensions", "packages", "add-ons"]
+    ),
+    cmd!(
+        InstallPlugin,
+        "plugins.installPackage",
+        "Install Plugin\u{2026}",
+        Plugins,
+        None,
+        ["teplugin", "package", "extension"]
     ),
 ];
 

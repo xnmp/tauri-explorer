@@ -148,6 +148,18 @@ pub struct AppState {
     pub ai: Arc<dyn crate::model::ai::TextService>,
     /// The plugin host: built-in plugins' contributions (`ui::plugins`).
     pub plugins: crate::ui::plugins::Host,
+    /// Installed packages (`model::plugins`): the shared lifecycle in the
+    /// app, an in-memory catalogue otherwise.
+    pub packages: Arc<dyn crate::model::plugins::Packages>,
+    /// Bumped when packages change (here or `plugins:changed` from the
+    /// host); open Plugins dialogs list again.
+    pub packages_revision: u64,
+    /// Package failures shown on their rows (#1597).
+    pub package_failures: crate::model::plugins::Failures,
+    /// Events from the plugin host (`model::plugins::HostSink`); `ui::init`
+    /// drains them.
+    pub(crate) plugin_events:
+        Option<futures::channel::mpsc::UnboundedReceiver<(String, serde_json::Value)>>,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -343,6 +355,10 @@ impl AppState {
             themes_generation: 0,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),
+            packages: Arc::new(crate::model::plugins::Memory::default()),
+            packages_revision: 0,
+            package_failures: Default::default(),
+            plugin_events: None,
         }
     }
 

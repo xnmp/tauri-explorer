@@ -1516,6 +1516,10 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/diff.rs` — unified-diff parsing for the SCM diff view (`diff.ts`): line kinds with old/new numbers, added/deleted/renamed/binary, the visible lines and the badge.
 - `src/domain/clipboard.rs` — OS file clipboard rules (port of `selectPasteSource` and the clipboard store): `Op`, `Snapshot` of the platform worker, `select_paste_source` (internal entries while the OS clipboard mirrors them, else external paths as a Copy), publish notices, `cut_complete`, and the `Mirror` the UI dims Cut rows from.
 - `src/domain/commands.rs` — command registry (`CommandId`, WebView ids/labels/default shortcuts, `Availability` gates, palette search over effective shortcuts, `display_shortcut`).
+- `src/domain/contributions.rs` — the native plugin contribution registry (ADR 0033): owners with list positions, commands, file-menu actions (`MenuGroup::Ai` submenu, `Applies` selection rules), columns; revision for live surfaces; dispose by owner; `failure_message` (`<Plugin>: <message>`).
+- `src/domain/ai_filter.rs` — AI filter (#1506, `domain/ai-filter.ts`): bounded listing prompt, reply validation against the names sent, request state machine, status/notice texts (#1522), Alt+Enter key test.
+- `src/domain/ai_suggest.rs` — AI Rename / AI Organize requests over the default text profile (split instructions/input), content hint eligibility and cut, destination candidates, `sanitize_chosen`.
+- `src/domain/text_connections.rs` — Settings → AI → Language models draft over the service's JSON (profiles, transports, credential sources, add/delete/edit, key presence), UI strings.
 - `src/domain/content_search.rs` — Search in Files results (port of `content-search-flatten.ts`): `Results::ingest` of streamed batches, five matches per file then an expandable more row, filenames-only rows, the result filter, UTF-16 highlight offsets and CSS-collapsed `display_parts`, stats/progress text.
 - `src/domain/file_icons.rs` — Material file-icon identities (by filename, then extension; ported from `file-icon-identity.ts`), bundled `src/lib/components/icons/material/*.svg` via `include_str!`, CSS `var()` fallback resolution for usvg, folder artwork with link/repository decorations.
 - `src/domain/file_types.rs` — extension → type label, icon category/colour (generated from `file-types.ts`).
@@ -1645,10 +1649,18 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/model/mutations.rs` — the shell's file mutation service (batch E): every rename/create/delete/copy/move/Recycle Bin effect and Undo/Redo over the platform's history, receipts and transfer engine; touches no filesystem itself.
 - `src/model/open_history.rs` — open history state and persistence of the shared `open-history.json`, merged with what the WebView shell saved (#1525).
 - `src/model/open_with.rs` — Open with… backend seam (#822) over `explorer_platform::files::open_with`; tests swap in a recording launcher so no application starts.
+- `src/model/ai.rs` — the host text service port (`TextService`): `Platform` over `explorer_platform::ai`, `Refusing` default, `Secret` (redacted Debug), `WindowOwner` owner checks, window/settings caller names.
+- `src/model/plugins.rs` — installed packages port (`Packages`): `Platform` over `installed_plugins`, in-memory `Memory`, `Failures` pruned by listing (#1597), `HostSink` (the shell's `PluginHost`).
 - `src/model/recovery.rs` — File Recovery view state; records, inspection and Restore/Discard/Forget are the platform recovery runtime's.
 - `src/ui/jobs.rs` — the jobs panel ("File Operations"): running jobs with progress and Cancel through the session's `Control`.
 - `src/ui/mutations.rs` — GPUI glue for `model::mutations`: per-window history client and lifetime owner, Undo/Redo, the copy/move runner and its conflict prompt, the in-flight count tests settle on.
 - `src/ui/open_with.rs` — the Open with… chooser (`OpenWithDialog.svelte`, #822), catalogue loaded off the UI thread.
+- `src/ui/plugins.rs` — the plugin host: built-in plugins (Demo, AI Rename, AI Organize), enablement (persisted in the store), activation/disposal, `run` with failure isolation (#782).
+- `src/ui/plugins_dialog.rs` — the Plugins dialog (`PluginsDialog.svelte`): built-in switches, AI Rename settings, installed packages (install via picker, enable, disable, remove), row failures.
+- `src/ui/ai/mod.rs` — AI built-ins' contributions (AI submenu items, palette commands).
+- `src/ui/ai/suggest.rs` — "Suggest rename" / "Suggest destination" dialog: ask, list, rename or move, failure row with Retry; bounded text-head read.
+- `src/ui/ai/language_models.rs` — Settings → AI → Language models editor: profiles, save with revision, check, test generation, write-only key replace/clear.
+- `src/ui/workspace/ai_filter.rs` — the filter bar's Alt+Enter AI filter and the window's AI identity (`WindowAi`: caller, owner check tripped on window close).
 - `src/ui/opened.rs` — Date opened (#1525, #1526): app open history merged with OS recent files, newest wins; load and debounced save off the UI thread.
 - `src/ui/recovery.rs` — File Recovery dialog and the status bar's "N to recover" notice: Inspect, Restore, Discard, Forget, Refresh, Reclaim space.
 - `src/ui/workspace.rs` — window root: custom title bar (gpui-component `TitleBar`, tab strip, window controls), split tree, nav bar/breadcrumbs/address edit, filter bar, status bar, command router, dialog overlays, applying settings changes per window.
@@ -1669,6 +1681,12 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_trash.rs` — headless trash suite on a real XDG trash under a private `XDG_DATA_HOME`: delete to trash, Recycle Bin listing with origin, restore, occupied-destination refusal, purge, permanent delete, no writes into the bin.
 - `tests/ui_recovery.rs` — headless File Recovery suite on a private recovery storage: restoring a replacement the platform crash seed abandoned mid-flight, through the dialog's Inspect/Restore actions (#2022).
 - `tests/ui_open_with.rs` — headless Open with… suite: the chooser over real GIO application fixtures in a private XDG profile, launches only recorded through the `AppState::open_with` seam, and a late catalogue answer never reopening a closed chooser (#2022).
+- `tests/common/ai.rs` — scripted text service (records callers, requests, owner checks; holds replies) and a shared window fixture for the AI and plugin suites.
+- `tests/ui_ai_filter.rs` — headless AI filter suite (#1506, #1522) over the scripted service, including window-close cancellation.
+- `tests/ui_plugins.rs` — plugin host suite: late palette registration, demo enable/disable, failure isolation, the AI submenu, AI Rename/Organize on disk, the rename box suggestion.
+- `tests/ui_plugins_dialog.rs` — Plugins dialog suite over in-memory packages: list/filter, enable/disable/remove, install via picker, row failures (#1597), layout invariants.
+- `tests/ui_language_models.rs` — Language models settings suite: profile edits and saves, conflict, check/test, write-only keys, test cancelled on close.
+- `tests/platform_ai_plugins.rs` — the shell's platform ports against the real shared services in a private XDG profile (loopback OpenAI-compatible fake, installed-package index).
 - `tests/common/paint.rs` — the last frame's painted quads and a quad-shader model: which colour is on top at a point (title row and chrome suites).
 - `tests/common/mod.rs` — helpers shared by the headless suites, including settling on mutations still running on the platform runtime off GPUI's test scheduler.
 - `tests/ui_details_metadata.rs` — headless Length and Date opened columns suite (#995, #1525, #1526): values, sorting, renames/moves/deletes keeping Date opened current.

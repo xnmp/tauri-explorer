@@ -7,7 +7,7 @@ L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered
 L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed the spinner again	No per-pane image cache; latest-only queue wait	preview,spinner,revisit,large image	RULE	UNCLEAR	-	preview
 L:1022-slow-load-diagnostics	lesson	Slow folder loads: capture while stuck (#1022)	Phase-tagged diagnostics captured while load pending	slow load,loading stuck,diagnostics,mount	N/A-INFRA	-	-	reports-diagnostics
 L:1028-recursive-watch-navigation-isolation	lesson	Recursive search watching must not own the navigation lock (#1028)	Recursive watch registration on dedicated worker, not dir lease mutex	navigation,stall,recursive watch,inotify	RULE	HONOURED-UNTESTED	-	watcher-refresh
-L:1037-plugin-profile-lock-release	lesson	Plugin profile ownership must release the lock explicitly	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	FEATURE-NOT-PORTED	-	plugins
+L:1037-plugin-profile-lock-release	lesson	Plugin profile ownership must release the lock explicitly	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	HONOURED-UNTESTED	-	plugins
 L:1039-fullscreen-text-zoom	lesson	Fullscreen text preview size and wheel zoom (#1039)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	N/A-WEBVIEW	-	-	preview
 L:1040-preview-large-folder-lag	lesson	#1040 — Previewing a huge folder lagged the UI	Preview folder list not virtualized	preview,huge folder,freeze,lag	RULE	HONOURED-UNTESTED	-	preview
 L:1044-linked-folder-tile-icon-size	lesson	#1044 - symlinked folder tile icon larger than a real folder's	CSS flex-shrink on scaled tile icon children	tile,icon size,symlink,folder	N/A-WEBVIEW	-	-	file-list-views
@@ -104,7 +104,7 @@ L:1418-markdown-preview-navigation-lag	lesson	#1418: arrowing through Markdown w
 L:1425-video-volume-control	lesson	Video volume control: a pop-up that never moves the controls row	hover-grown slider shifted button under pointer	volume,mute click,hover,video	N/A-WEBVIEW	-	-	preview
 L:1427-portal-process-lifecycle	lesson	FileChooser portal process lifetime	D-Bus portal backend never exits	portal,dbus,stale binary,file chooser	N/A-INFRA	-	-	linux-desktop-integration
 L:1431-lineage-peek	lesson	Lineage peek: occurrences, mocks and perf baselines	repeated paths in displayEntries; indexOf first match	duplicate path,peek,delete twice,cursor	RULE	FEATURE-NOT-PORTED	-	folder-peek
-L:1433-plugin-profile-owner	lesson	Naming the plugin profile owner	lease file owner record for refused process	plugin,lock,owner,refused	RULE	FEATURE-NOT-PORTED	-	plugins
+L:1433-plugin-profile-owner	lesson	Naming the plugin profile owner	lease file owner record for refused process	plugin,lock,owner,refused	RULE	HONOURED-UNTESTED	-	plugins
 L:1441-macos-wallpaper-all-spaces	lesson	#1441 — macOS "Set as Wallpaper" on every display and Space	NSWorkspace per screen; Spaces limitation	wallpaper,macOS,spaces,multi display	RULE	FEATURE-NOT-PORTED	-	macos
 L:1443-lineage-peek-reveal-race	lesson	#1443 — a reveal that beat the lineage load was hidden by grouping	reveal at depth 0 pruned after grouping lands	reveal,selection lost,peek,race	RULE	FEATURE-NOT-PORTED	-	folder-peek
 L:1448-lineage-peek-caretless-affordance	lesson	#1448 — caret-less peek hid lineage edits with no pointer way in	no pointer affordance for peekable non-directory	peek,caret,hover,lineage	RULE	FEATURE-NOT-PORTED	-	folder-peek
@@ -120,8 +120,8 @@ L:1499-special-folder-icons-everywhere	lesson	#1499 — special folder icons eve
 L:1507-gvfs-copy-mode-enotsup	lesson	#1507: Pasting into a GVfs Google Drive mount failed on chmod	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	HONOURED-TESTED	-	file-ops
 L:1508-gvfs-google-drive-delete	lesson	GVfs (Google Drive) locations have no trash and no stable staging identity	trash planner ENOENT on gvfs top dir	delete fails,google drive,gvfs,trash	RULE	HONOURED-TESTED	-	trash
 L:1520-apt-timeout-orphans-dpkg-lock	lesson	#1520 — `timeout sudo apt-get` orphans apt and keeps the dpkg lock	timeout signals wrong process group	CI,apt,dpkg lock,release	N/A-INFRA	-	-	other
-L:1522-ai-filter-silent-no-op	lesson	#1522 — AI filter: Alt+Enter looked like it did nothing	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	FEATURE-NOT-PORTED	-	ai
-L:1528-pending-plugin-queue-late-ownership	lesson	Queued plugin installs wait for ownership, not for startup	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	FEATURE-NOT-PORTED	-	plugins
+L:1522-ai-filter-silent-no-op	lesson	#1522 — AI filter: Alt+Enter looked like it did nothing	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	HONOURED-TESTED	-	ai
+L:1528-pending-plugin-queue-late-ownership	lesson	Queued plugin installs wait for ownership, not for startup	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	HONOURED-UNTESTED	-	plugins
 L:1529-plugin-menu-native-controls	lesson	#1529 — Plugins menu controls looked like browser defaults	undefined CSS vars made buttons unstyled	plugin settings,unstyled,buttons	N/A-WEBVIEW	-	-	plugins
 L:1530-plugin-icon-filter-scroll	lesson	#1530 — CSS `filter` on `<img>` icons wrecks Tiles scrolling in WebKitGTK	per-frame filter rasterization	scroll lag,tiles,filter,webkitgtk	N/A-WEBVIEW	-	-	file-list-views
 L:1532-icon-shadow-filter	lesson	#1532 — Icon drop-shadow filter cost Tiles scroll frames	CSS drop-shadow re-rasterized per frame	scroll lag,tiles,drop-shadow	N/A-WEBVIEW	-	-	file-list-views
@@ -144,7 +144,7 @@ L:1594-symlink-into-own-target	lesson	Moving a symlink into its own target is no
 L:1595-user-theme-listing-skips-bad-files	lesson	One bad theme file must not hide all user themes (#1595)	per-file error aborted whole user theme listing	theme list empty,bad css,fifo,non-utf8	SHARED-BACKEND	SHARED	-	themes-zoom
 L:1596-git-log-stale-cursor	lesson	git_log cursor: stale or malformed is an error, not an empty page (#1596)	build_log returns stale_cursor error; client reloads	rebase,history end,duplicate rows,stale cursor	SHARED-BACKEND	SHARED	-	git-graph
 L:1597-media-extension-tables	lesson	Media extension tables disagreed (#1597)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
-L:1597-plugin-stale-start-failure	lesson	Plugin start failures outlive the install they describe (#1597)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	FEATURE-NOT-PORTED	-	plugins
+L:1597-plugin-stale-start-failure	lesson	Plugin start failures outlive the install they describe (#1597)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	HONOURED-TESTED	-	plugins
 L:1597-powershell-terminal-quoting	lesson	PowerShell terminal paths were double-quoted (#1597)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	HONOURED-TESTED	-	terminal
 L:1597-undeclared-dev-imports	lesson	#1597 — undeclared test imports and an unfrozen CI install	undeclared deps and non-frozen bun install	missing module,lockfile,ci install	N/A-INFRA	-	-	other
 L:1597-windows-autocomplete-and-remote-branch-suffix	lesson	#1597: Windows address-bar autocomplete and remote-branch suffix matching	backslash split only for drive/UNC paths; exact remote prefix	backslash,autocomplete,breadcrumb,remote branch	RULE	HONOURED-TESTED	-	breadcrumbs-address
@@ -206,7 +206,7 @@ L:1827-native-robustness-batch	lesson	#1827 native robustness batch (from #1597,
 L:1838-media-preview-fixture-text-busy	lesson	Companion-audio fixtures must execute stable launchers	ETXTBSY from fork inheriting writable fd of fake ffmpeg	ETXTBSY,flaky,fixture,ffmpeg	N/A-INFRA	-	-	other
 L:1859-overlays-under-title-bar	lesson	Overlays inside the window body stayed under the title bar (#1859)	z-index stacking context confines overlays	overlay,title bar,clicks through,z-index	N/A-WEBVIEW	-	-	window-chrome
 L:1864-video-marker-webkit-budget	lesson	Video-marker matrix exhausted WebKit's test budget	cumulative scenario time over test timeout	timeout,flaky,WebKit,matrix	N/A-INFRA	-	-	other
-L:1884-ai-generated-column	lesson	`readTextFile`'s limit refuses, it does not truncate (#1884)	read_text_file errors over limit rather than truncating	too large,AI hint,truncate,read limit	RULE	FEATURE-NOT-PORTED	-	ai
+L:1884-ai-generated-column	lesson	`readTextFile`'s limit refuses, it does not truncate (#1884)	read_text_file errors over limit rather than truncating	too large,AI hint,truncate,read limit	RULE	HONOURED-TESTED	-	ai
 L:1891-islands-tab-accent	lesson	#1891 — No accent on the selected tab (Floating Islands)	layout CSS reset border removed accent	tab,accent,missing,border	N/A-WEBVIEW	-	-	tabs-panes
 L:1892-report-dialog-small-window	lesson	#1892 — Report Issue dialog overflowed small or zoomed windows	viewport units scaled by CSS zoom	dialog,overflow,zoom,small window	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1893-trash-in-sidebar-recent	lesson	#1893 — Recycle Bin listed under sidebar Recent	trash path in frecency leaked into Recent list	recent,recycle bin,duplicate,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
@@ -338,7 +338,7 @@ L:774-native-recovery-suites	lesson	774 — Gated native recovery suites never r
 L:776-copy-session-convergence	lesson	776 — One production copy path	Retire legacy copy_entry IPC command	copy, IPC, dead branch, mock	N/A-WEBVIEW	-	-	file-ops
 L:779-zsh-shim-race	lesson	779 — Concurrent terminal spawns deleted the shared zsh shim	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	SHARED-BACKEND	SHARED	-	terminal
 L:781-fresh-window-selection-diagnostics	lesson	#781: Sample before native window retirement and fresh selection	WebDriver window-switch diagnostics sampler	WebDriver, fresh window, invalid session	N/A-INFRA	-	-	other
-L:782-plugin-failure-isolation	lesson	782 — Plugin failures must stay with their plugin	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
+L:782-plugin-failure-isolation	lesson	782 — Plugin failures must stay with their plugin	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	HONOURED-TESTED	-	plugins
 L:784-zsh-shim-history-path	lesson	784 — zsh history followed the injected ZDOTDIR	HISTFILE restored before user zshrc	terminal, zsh, history, macOS	SHARED-BACKEND	SHARED	-	terminal
 L:785-theme-contrast-accessibility	lesson	785 — Theme contrast: measure what axe can see, and fix tokens at the source	WCAG AA contrast across built-in themes	contrast, WCAG, theme, text	RULE	HONOURED-TESTED	-	themes-zoom
 L:788-stale-alias-identity-rejects-artifact-root	lesson	788 — A recorded identity is only evidence while its object is alive	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
@@ -655,7 +655,7 @@ C:04e3f64d7	commit	fix: reload a thumbnail when its file's contents change (#193
 C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929)	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	FEATURE-NOT-PORTED	-	preview
 C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 C:b0664a76d	commit	fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922)	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
-C:fcc2dd9c4	commit	fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	FEATURE-NOT-PORTED	-	plugins
+C:fcc2dd9c4	commit	fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	HONOURED-TESTED	-	plugins
 C:c9248d576	commit	fix: quote PowerShell terminal paths verbatim (#1597) (#1912)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	FEATURE-NOT-PORTED	-	terminal
 C:57b78535b	commit	fix: label every media-thumbnail extension as media (#1597) (#1908)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
 C:1ece445ec	commit	fix: restore the selected tab's accent in Floating Islands (#1891) (#1898)	layout CSS reset border removed accent	tab,accent,missing,border	N/A-WEBVIEW	-	-	tabs-panes
@@ -713,10 +713,10 @@ C:c5fc23bd4	commit	fix: gate warm-pool withdraw_ready to its macOS/Linux caller 
 C:7dab88373	commit	fix: frontend races and PDF control wrapping (#1579, #1580, #1581, #1582, #1583) (#1609)	flex-wrap and CSS container query zoom	pdf,toolbar wrap,narrow preview	N/A-WEBVIEW	-	-	preview
 C:c963431f4	commit	fix: audit-cleanup — verified defects, dead code, and Bulk Rename removal (#1562) (#1564)	CSV BOM strip, root isInsideDir, amend author, dangling symlink staging etc	csv,bom,header,amend,symlink	RULE	HONOURED-TESTED	-	preview
 C:71c5fc8ee	commit	fix: offer confirmed permanent delete on volumes without a usable trash (#1550) (#1561)	fuse FS lacks POSIX modes so trash dir refused	delete fails,rclone,fuse,trash dir	RULE	HONOURED-TESTED	-	trash
-C:7ac4cfe93	commit	fix: AI filter never fails silently (#1522) (#1559)	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	FEATURE-NOT-PORTED	-	ai
+C:7ac4cfe93	commit	fix: AI filter never fails silently (#1522) (#1559)	silent failures, AltGraph reports altKey=false	alt enter,no feedback,ai,altgr	RULE	HONOURED-TESTED	-	ai
 C:0dd7beb02	commit	fix(icon): fill the tau and stop enlarging the Windows ICO (#1553) (#1556)	ICO scale and transparent aperture	icon,windows,transparent,taskbar	N/A-INFRA	-	-	window-chrome
 C:dd87b7f36	commit	fix: gate the plugin queue-worker test counter to Linux (#1546) (#1547)	gate plugin test counter to Linux	ci,flake,build,test	N/A-INFRA	-	-	plugins
-C:7ae5a921f	commit	fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540)	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	FEATURE-NOT-PORTED	-	plugins
+C:7ae5a921f	commit	fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540)	queue worker bound to ownership transition	plugin install,pending,lease,startup	RULE	HONOURED-UNTESTED	-	plugins
 C:7bd8eb059	commit	fix: drop the CSS filter from plugin file icons (#1530) (#1533)	per-frame filter rasterization	scroll lag,tiles,filter,webkitgtk	N/A-WEBVIEW	-	-	file-list-views
 C:4fb8fffa5	commit	fix: run the apt attempt timeout inside sudo so it stops apt and dpkg (#1520) (#1521)	timeout signals wrong process group	CI,apt,dpkg lock,release	N/A-INFRA	-	-	other
 C:097169015	commit	fix: tolerate unsupported chmod when pasting onto GVfs mounts (#1507) (#1515)	fchmod ENOTSUP on gvfsd-fuse propagated as error	paste fails,google drive,gvfs,Operation not supported	RULE	HONOURED-TESTED	-	file-ops
@@ -794,7 +794,7 @@ C:882263e1c	commit	fix: isolate recursive search watches from navigation; releas
 C:3ebfba579	commit	fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043)	Preview folder list not virtualized	preview,huge folder,freeze,lag	RULE	HONOURED-UNTESTED	-	preview
 C:39435d5dc	commit	fix: generated-theme-contrast — solve Theme from Image text tokens for WCAG AA (#791) (#1042)	Theme-from-image text solved vs composited surfaces	theme from image, contrast, tertiary	RULE	FEATURE-NOT-PORTED	-	themes-zoom
 C:6958d3d3d	commit	fix: move Create Theme from Image into AI submenu (#1041)	Create Theme from Image menu under AI submenu	theme,image,ai,menu	RULE	FEATURE-NOT-PORTED	-	ai
-C:e1d4b8ad3	commit	fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038)	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	FEATURE-NOT-PORTED	-	plugins
+C:e1d4b8ad3	commit	fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038)	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	HONOURED-UNTESTED	-	plugins
 C:6732c4e8f	commit	fix: fullscreen for plugin Preview target images (#1033) (#1034)	fullscreen for plugin Preview target images	plugin,preview,fullscreen	RULE	FEATURE-NOT-PORTED	-	plugins
 C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
 C:e0bd2ea42	commit	fix: keep address bar in view when a lone pane is shorter than the pane minimum (#1005)	lone pane min height hides address bar in short window	address bar,short window,scroll	N/A-WEBVIEW	-	-	window-chrome
@@ -820,13 +820,13 @@ C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues 
 C:6da9bd031	commit	fix: stop config watch handover deadlocking against the notify callback (#913) (#935)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	SHARED-BACKEND	SHARED	-	watcher-refresh
 C:50946c6d7	commit	fix: claim a Cut before moving it so only one paste moves it (#871) (#908)	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	HONOURED-TESTED	-	clipboard
 C:a75672a26	commit	fix: prune stale zsh shims and isolate PTY tests (#883) (#904)	prune stale zsh shims, isolate PTY tests	zsh,pty,terminal,shim	RULE	FEATURE-NOT-PORTED	-	terminal
-C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures (#890) (#906)	attribute plugin event/provider/activation failures	plugin,failure,attribution	RULE	FEATURE-NOT-PORTED	-	plugins
+C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures (#890) (#906)	attribute plugin event/provider/activation failures	plugin,failure,attribution	RULE	HONOURED-TESTED	-	plugins
 C:7167ded7a	commit	fix: preserve report submission and draft ownership (#852)	preserve report submission and draft ownership	report,draft,submit	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:4c3fec510	commit	fix: keep frozen dependencies in release builds (#840)	frozen deps in release builds	ci,flake,build,test	N/A-INFRA	-	-	release
 C:1404dd22d	commit	fix: keep immediate Windows Copy → Paste responsive (#834)	immediate Windows Copy then Paste responsive	copy,paste,windows,clipboard	SHARED-BACKEND	SHARED	-	clipboard
 C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admission budgets for durable move records	move, recovery, discard, budget	SHARED-BACKEND	SHARED	-	undo-redo
 C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
-C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	FEATURE-NOT-PORTED	-	plugins
+C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	HONOURED-TESTED	-	plugins
 C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
 C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	SHARED-BACKEND	SHARED	-	terminal
 C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
@@ -870,7 +870,7 @@ C:c0ea4a86a	commit	fix: enumerate Linux removable drives from mount table (#630)
 C:9e2b5747d	commit	fix: correct macOS context-menu placement under zoom (#627)	CSS zoom coordinate mapping	macos,context menu,zoom,position	N/A-WEBVIEW	-	-	themes-zoom
 C:7abe389c5	commit	fix: adapt watcher refresh cadence to slow listings (#620)	backoff when listing is slow; drop stale refresh	watcher,slow,refresh,starvation,network	RULE	HONOURED-TESTED	-	watcher-refresh
 C:9e27bbef3	commit	fix: reload symlinked config targets (#626)	watch canonical target of symlinked config	symlink,dotfiles,config,autoreload	RULE	HONOURED-TESTED	-	settings
-C:1e78ac387	commit	fix: group AI context-menu actions (#625)	menu grouping of plugin items	ai,context menu,submenu	RULE	FEATURE-NOT-PORTED	-	ai
+C:1e78ac387	commit	fix: group AI context-menu actions (#625)	menu grouping of plugin items	ai,context menu,submenu	RULE	HONOURED-TESTED	-	ai
 C:90ce2bb8c	commit	fix: refresh Miller columns after folder mutations (#623)	mutation events update column views	miller,delete,move,stale	RULE	HONOURED-TESTED	-	miller-columns
 C:f39b21d6f	commit	fix: focus address bar in new windows (#622)	focus handoff in warm window	new window,address bar,focus	RULE	FEATURE-NOT-PORTED	-	multi-window
 C:3a907337a	commit	fix: consolidate Windows installation (#581)	installer script and workflow	windows,installer,install	N/A-INFRA	-	-	other
@@ -1044,15 +1044,15 @@ C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#
 C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	SHARED-BACKEND	SHARED	-	clipboard
 C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	FEATURE-NOT-PORTED	-	dnd
 C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	FEATURE-NOT-PORTED	-	terminal
-C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	FEATURE-NOT-PORTED	-	plugins
+C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	HONOURED-TESTED	-	plugins
 C:9d3e44b35	commit	fix: list-view marquee E2E used the wrong background point (#130)	e2e test fix	e2e,marquee	N/A-INFRA	-	-	marquee
 C:a970be650	commit	fix: multi-item drag-and-drop is one undoable operation (#163)	single undo batch for multi DnD	dnd,undo,multi-item	RULE	HONOURED-TESTED	-	undo-redo
 C:9a92b0bf7	commit	fix: mock-invoke coverage for 8 unmocked commands (#117)	mock backend	mock,e2e	N/A-WEBVIEW	-	-	other
 C:b67e9f864	commit	fix: USB drive anchor shows icon then letter, not letter-in-icon (#159)	breadcrumb styling	usb,drive,icon	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:feefb3084	commit	fix: hide desktop.ini (and Thumbs.db) by default (#160)	hidden-name rule	desktop.ini,Thumbs.db,hidden	SHARED-BACKEND	SHARED	-	listing-backend
 C:304b53b65	commit	fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150)	terminal cd command string	terminal,cd,Windows,Ctrl+U	RULE	FEATURE-NOT-PORTED	-	terminal
-C:f57df1adb	commit	fix: plugin enable/disable race leaving a disabled plugin active (#151)	serialize enable/disable, latest request wins	plugin, enable, disable, race, stale	RULE	FEATURE-NOT-PORTED	-	plugins
-C:434b54306	commit	fix: don't resurrect a cleared Gemini API key (#153)	cleared setting not rewritten by stale async save	api key, cleared, resurrected, plugin	RULE	FEATURE-NOT-PORTED	-	ai
+C:f57df1adb	commit	fix: plugin enable/disable race leaving a disabled plugin active (#151)	serialize enable/disable, latest request wins	plugin, enable, disable, race, stale	RULE	HONOURED-UNTESTED	-	plugins
+C:434b54306	commit	fix: don't resurrect a cleared Gemini API key (#153)	cleared setting not rewritten by stale async save	api key, cleared, resurrected, plugin	RULE	HONOURED-TESTED	-	ai
 C:57613bf34	commit	fix: no panics on poisoned mutexes (#110)	recover from poison or map to error	panic, poisoned, mutex, crash	RULE	HONOURED-UNTESTED	-	other
 C:86e4ea339	commit	fix: align git status types with backend enum (#111)	TS union matched to serialized Rust enum	git status, enum, type mismatch, blank letter	N/A-WEBVIEW	-	-	git-status
 C:2b1b7bd73	commit	fix: remove screenshot-writing E2E specs (#121)	delete specs that write screenshots	e2e, screenshot, spec	N/A-INFRA	-	-	other
@@ -1528,7 +1528,7 @@ R:comp-14	rule	Details image metadata (#994): A virtual cursor jump can unmount 
 R:comp-15	rule	Details image metadata (#994): Details Length and Resolution are independent keyed columns. Keep header, row, 	keyed columns, ordered defaults	column order,hide column,defaults	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-16	rule	Overlays, menus and dialogs: - A full-window overlay mounted under `.main-content` (a dialog, or a menu's dism	use:windowOverlay z-order; avoid :has()	overlay,title bar clicks,stacking	N/A-WEBVIEW	-	-	window-chrome
 R:comp-17	rule	Overlays, menus and dialogs: - Fixed overlays under root CSS zoom are engine-specific: `fixedFromClient` and `	per-engine division of client coords	menu position,zoom,offset	N/A-WEBVIEW	-	-	themes-zoom
-R:comp-18	rule	Overlays, menus and dialogs: - Plugin context-menu actions that invoke an AI service carry `group: "ai"`; `Con	group ai rendered in shared submenu	plugin action,ai submenu,context menu	RULE	FEATURE-NOT-PORTED	-	plugins
+R:comp-18	rule	Overlays, menus and dialogs: - Plugin context-menu actions that invoke an AI service carry `group: "ai"`; `Con	group ai rendered in shared submenu	plugin action,ai submenu,context menu	RULE	HONOURED-TESTED	-	plugins
 R:comp-19	rule	Overlays, menus and dialogs: - The Theme from Image context-menu action also belongs in that shared AI submenu	keeps single real-image predicate	theme from image,context menu	RULE	FEATURE-NOT-PORTED	-	ai
 R:comp-20	rule	Overlays, menus and dialogs: - Shortcut hints in command-owned UI must come from `getCommandShortcut(commandId	hints read persisted overrides, not defaults	shortcut hint,override,unbound	RULE	HONOURED-UNTESTED	-	keybindings
 R:comp-21	rule	Overlays, menus and dialogs: - Progress toasts must bypass the generic opacity entrance animation so accepted 	WebKit strands animation at zero opacity	toast,progress,invisible	N/A-WEBVIEW	-	-	file-ops

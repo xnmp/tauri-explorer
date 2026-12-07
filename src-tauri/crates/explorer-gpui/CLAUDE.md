@@ -32,6 +32,19 @@ there in a `dev` PR (#2023). Do not write a private `std::fs` version here.
 The audit traced the shell's worst defects to exactly such reimplementations
 in `model/fs_ops.rs`.
 
+## Plugins and AI (ADR 0033)
+
+The shell hosts plugins as data: contributions go through
+`domain::contributions` and are drawn natively; package JavaScript is never
+run and no web view is embedded. AI features call the host text service
+through `AppState::ai` (`model::ai::TextService`), never a provider or the
+Gemini CLI directly. Every AI request names its window's caller and an
+owner check that trips when that window closes. API keys travel only as
+`model::ai::Secret` from their masked field to the service: never store,
+log or render one. Tests use `tests/common/ai.rs`'s scripted service and
+`model::plugins::Memory`; nothing may touch the user's plugin profile or
+keyring.
+
 ## Visual polish
 
 Match the WebView's look as well as its behaviour. `docs/gpui-polish-spec.md`

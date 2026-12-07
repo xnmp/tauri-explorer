@@ -74,10 +74,13 @@ Native hosts of web-based plugin UI take one of three routes:
    (#1270). A handler that fails reports a toast naming its plugin and never
    reaches another plugin's contributions (#782, #890).
 2. **First-party plugins are native.** The AI filter, AI rename (with its
-   rename-box suggestions), AI organize and AI-generated Details columns are
-   ported as native contributions over the shared text service
-   (`explorer-platform::ai`), registered through the same registry an
-   installed package's declarative contributions would use. Language Models
+   rename-box suggestion) and AI organize are ported as native contributions
+   over the shared text service (`explorer-platform::ai`), registered
+   through the same registry an installed package's declarative
+   contributions would use; AI-generated Details columns follow once the
+   folder-agent service and a Details column kind are wired. AI Rename and
+   AI Organize ask the default text profile, not the WebView built-ins'
+   Gemini CLI key, so one connection serves every AI feature. Language Models
    settings drive the service's configuration and write-only credentials.
    Keys go from the field to `ai_connection_set_credential` and are never
    kept, logged or echoed by the shell.
@@ -104,7 +107,7 @@ Native hosts of web-based plugin UI take one of three routes:
 
 - Installed packages whose value is their web UI (Trace Explorer's views and
   dialogs) still need the WebView app; the parity ledger marks those specs
-  "N/A (data-only host)" with this ADR as the reason, not Gap. Their services,
+  N/A (WebView), citing this ADR, rather than Gap. Their services,
   jobs and AI operations work in both shells.
 - The image-generation built-ins (Nano Banana, Upscale) are not ported: their
   provider adapters (`src-tauri/src/nano_banana.rs`, `upscale.rs`, `fal.rs`)

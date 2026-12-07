@@ -1,6 +1,6 @@
 # GPUI shell parity ledger (#2022)
 
-This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F), 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history) and 2026-12-07 (content parity: previews, SCM, graph, peek, cheatsheet, sidebar).
+This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F), 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history) 2026-12-07 (content parity: previews, SCM, graph, peek, cheatsheet, sidebar) and 2026-12-07 (plugins and AI over the shared backend, ADR 0033: package web UI is N/A (WebView) by design).
 
 Statuses: **Ported** (behaviour exists; GPUI headless test named where one covers it), **Partial** (core exists, spec checks details the shell lacks), **Gap** (not implemented), **N/A (WebView)** (exists only because of the WebView/DOM/CSS architecture; no meaning in a native shell). Spec-level judgement: a spec with several cases takes the status of its weakest significant case. "Unverified" in a note means the behaviour may exist but no GPUI test covers it.
 
@@ -8,8 +8,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 75 | 131 | 77 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 13 | 30 | 18 | 4 |
+| Browser (`e2e/`) | 320 | 82 | 139 | 56 | 43 |
+| Native (`e2e-tauri/specs/`) | 65 | 13 | 30 | 16 | 6 |
 
 ## Verified outside the spec triage
 
@@ -25,11 +25,11 @@ Gap specs grouped by feature area (grouped by keyword in the notes column; the r
 Browser specs:
 
 - Other (breadcrumb drop, file picker, legacy tab-title settings, etc.): 3 specs
-- Plugins: 16 specs
+- Plugins: 1 spec (plugin icons and Details columns). Plugin web UI (file views, tiles, drop targets, Preview targets, job Retry) is N/A (WebView) under ADR 0033
 - Folder Peek: 2 specs (spring-open during drags; lineage guides)
 - Git graph (PR features and avatars out of scope; merge-base, header zoom/columns, gutter resize, network cancellation, branch-status badges): 13 specs
 - Bug/crash reports and diagnostics: 3 specs (slow-load diagnostics and the rest of the diagnostics family)
-- AI features: 9 specs
+- AI features: 5 specs (AI-generated columns; Nano Banana, Upscale and image-job progress, whose providers are still in the Tauri crate; AI operations presentation)
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
 - Image editor and clipboard images: 4 specs
@@ -45,7 +45,7 @@ Native specs:
 - Multiple windows and window chrome: 3 specs (warm windows, tab transfer)
 - Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 2 specs
 - Previews (PDF, video): 4 specs
-- Plugins: 3 specs
+- Plugins: 1 spec (external job timeout; the package specs are N/A (WebView) under ADR 0033)
 - Git graph: 3 specs
 - Image editor and clipboard images: 1 spec
 - Git status, palette and badges: 1 spec
@@ -55,10 +55,11 @@ Native specs:
 The file list's menu offers `ContextMenu.svelte`'s whole item set in its
 order (`ui/menus.rs`). These items stand for features the shell has not
 ported, so they are drawn disabled (tertiary text, inert) rather than left
-out: Open in Terminal (background menu) and the AI submenu row (content
-parity, 2026-12-07). Set as Desktop Background, Hide/Unhide, Extract Here,
+out: Open in Terminal (background menu). The `AI ›` row now opens the AI
+plugins' submenu, and shows only when an AI action applies (ADR 0033;
+before, it was drawn disabled). Set as Desktop Background, Hide/Unhide, Extract Here,
 Extract to Folder, Compress to ZIP and Create Symlink are ported (second
-parity run, 2026-12-07; polish spec item 49). Not offered at all: plugin items, file
+parity run, 2026-12-07; polish spec item 49). Built-in plugins' ungrouped actions follow after a divider. Not offered at all: file
 views (Git graph) in the View section,
 lineage options, and the List Columns / Tiles Icon Size submenus.
 
@@ -70,11 +71,11 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
 | `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
-| `ai-context-menu.spec.ts` | Gap | The `AI ›` row is present but disabled (`a_file_offers_the_webview_items_in_order_with_unported_ones_disabled`); no AI plugin actions |
-| `ai-filter.spec.ts` | Gap | No AI filter |
-| `ai-generated-column.spec.ts` | Gap | No AI columns |
-| `ai-organize.spec.ts` | Gap | No AI destination suggestions |
-| `ai-rename.spec.ts` | Gap | No AI rename plugin |
+| `ai-context-menu.spec.ts` | Partial | The `AI ›` row opens a submenu (hover, click, Right; Left/Escape close it) holding Suggest rename… and Suggest destination…, none at the top level, closed on reopen (ui_plugins::ai_actions_share_one_submenu_and_none_sit_at_the_top_level, the_ai_submenu_opens_and_runs_from_the_keyboard); the image items (Create Theme from Image, Edit with Nano Banana, Upscale Image) are not ported |
+| `ai-filter.spec.ts` | Ported | Alt+Enter over the default text profile, invented names dropped, first match selected, Escape restores; editing returns to the substring filter; a pending request shows the folder and Escape cancels it; empty request and no matches toast; no model explains and sends nothing (ui_ai_filter::*). The listing is the pane's, so all three views show it; List/Tiles are not asserted separately |
+| `ai-generated-column.spec.ts` | Gap | No AI columns: the folder-agent service (`ai_agent_run`) is not wired and the Details view has no plugin column provider |
+| `ai-organize.spec.ts` | Ported | Over the default text profile instead of a Gemini key (ADR 0033): candidates are the pane's folders then bookmarks; a choice moves the file through the transfer path; a failed move stays with Retry; no model points to Settings (ui_plugins::a_suggested_destination_moves_the_file, a_failed_move_stays_visible_with_retry, without_a_model_the_dialog_points_to_settings) |
+| `ai-rename.spec.ts` | Ported | Over the default text profile instead of a Gemini key (ADR 0033): suggestions from the platform's `clean_suggestions`, a choice renames through the entry plan, no model points to Settings, switching AI Rename off removes its item (ui_plugins::choosing_a_suggested_name_renames_the_file, without_a_model_the_dialog_points_to_settings; ui_plugins_dialog::built_in_switches_and_ai_rename_settings_persist) |
 | `audit-frontend-batch.spec.ts` | Partial | Context-menu hints come from the live keymap, which rebinding regenerates (unverified by a test); the failed-unstage toast and SCM hover checks are absent |
 | `auto-update.spec.ts` | Gap | No updater |
 | `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
@@ -83,7 +84,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
 | `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
 | `code-preview-font.spec.ts` | Partial | Code previews and Markdown fences are syntax-highlighted (syntect grammars in the hljs GitHub palettes; `PreviewContent::Code` for highlight.js's registered languages under 50,000 characters) and wrap like `.preview-text` (`code_and_text_wrap_inside_the_preview_and_code_is_highlighted`); grammars syntect lacks (Kotlin, Swift, SCSS, INI/TOML) render plain in the base colour |
-| `command-palette-late-registration.spec.ts` | Gap | No late plugin command registration |
+| `command-palette-late-registration.spec.ts` | Ported | The open palette re-lists on a registry change (ui_plugins::a_plugin_command_appears_in_and_then_leaves_an_already_open_palette) |
 | `compress-refresh.spec.ts` | Partial | Compress and extract refresh the listing through the published affected folders (ui_workspace::compress_and_extract_run_over_the_platform_archive_engine); no cross-window refresh check |
 | `conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison |
 | `content-search.spec.ts` | Ported | tests/ui_search.rs: typing_searches_file_contents_after_the_pause, the_filter_narrows_received_results, match_case_narrows_the_results, arrows_move_the_highlight_and_wrap, enter_opens_the_highlighted_match_at_its_line_and_closes, escape_closes_and_stops_the_search, a_busy_file_collapses_behind_a_more_row_that_expands; regex via an_invalid_regex_reports_its_error and the model tests |
@@ -180,7 +181,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
 | `image-crop.spec.ts` | Gap | No image editor |
 | `image-editor.spec.ts` | Gap | No image editor |
-| `image-generation-progress.spec.ts` | Gap | No AI features |
+| `image-generation-progress.spec.ts` | Gap | No image jobs: Nano Banana and Upscale's providers are still in the Tauri crate |
 | `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
 | `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
@@ -195,7 +196,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `keybindings-settings.spec.ts` | Ported | Dedicated editor from the palette, grouped commands, search and no-results, click to record, Escape and Cancel end recording, conflicts block until Override, per-row Reset and Reset All, customized rows offer Reset, persistence across restart (`ui_settings.rs`: a_rebound_key_runs_the_command_and_the_old_key_no_longer_does, a_conflict_is_reported_and_override_displaces_the_other_command, escape_cancels_recording_and_reset_restores_defaults, the_editor_search_filters_and_reports_no_results) |
 | `keyboard.spec.ts` | Partial | Ctrl+A/C/X/V, F2, Delete, Ctrl+Alt+Left Back, F5 Refresh bound identically; no Ctrl+Z undo |
 | `keyboard-traversal.spec.ts` | N/A (WebView) | DOM Tab order across regions |
-| `language-models-settings.spec.ts` | Gap | No AI settings |
+| `language-models-settings.spec.ts` | Partial | Add/edit/delete profiles, protocol, API root, environment credential, default, save with revision and conflict, check and test generation, write-only key replace/clear (ui_language_models::*). Choices are segmented controls, not selects; the 320px keyboard pass and field-level validation messages (the service's are shown) are not ported |
 | `layout-themes.spec.ts` | Gap | No layout themes or Switch Layout...; Compact density also unported |
 | `lazy-dialog-failure.spec.ts` | N/A (WebView) | Lazy JS chunk load failure |
 | `lazy-dialog-lifetime.spec.ts` | N/A (WebView) | Lazy JS chunk dialog teardown |
@@ -230,8 +231,8 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect |
 | `modal-opening.spec.ts` | N/A (WebView) | Composited CSS entrance animations |
 | `multi-item-dnd-undo.spec.ts` | Ported | ui_history::one_undo_reverts_a_multi_item_drop ("Moved 4 items to alpha", one Ctrl+Z restores all) |
-| `nano-banana.spec.ts` | Gap | No plugins or AI |
-| `native-ai-presentation.spec.ts` | Gap | No AI or jobs |
+| `nano-banana.spec.ts` | Gap | Not ported: its provider (`src-tauri/src/nano_banana.rs`) is not in `explorer-platform` |
+| `native-ai-presentation.spec.ts` | Gap | The AI operations queue is not presented (no image jobs) |
 | `navigation.spec.ts` | Ported | type_ahead_enter_and_up_round_trip; Back/Forward/Up; F5 Refresh bound (untested) |
 | `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
 | `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test |
@@ -263,18 +264,18 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
-| `plugin-failure-isolation.spec.ts` | Gap | No plugins |
-| `plugin-file-drop.spec.ts` | Gap | No plugins |
-| `plugin-file-icons-columns.spec.ts` | Gap | No plugins |
-| `plugin-file-tile.spec.ts` | Gap | No plugins |
-| `plugin-file-tiles.spec.ts` | Gap | No plugins |
-| `plugin-file-view-eligibility.spec.ts` | Gap | No plugins |
-| `plugin-file-views.spec.ts` | Gap | No plugins |
-| `plugin-job-retry.spec.ts` | Gap | No plugins |
-| `plugin-preview-target-fullscreen.spec.ts` | Gap | No plugins |
-| `plugin-system.spec.ts` | Gap | No plugins |
-| `plugins-installed-packages.spec.ts` | Gap | No plugins |
-| `plugins-settings-menu.spec.ts` | Gap | No plugins |
+| `plugin-failure-isolation.spec.ts` | Ported | A failing contribution toasts `<Plugin>: <message>` and another plugin still runs (ui_plugins::a_failing_plugin_action_is_reported_under_its_name_and_others_still_work); Theme from Image itself is not ported |
+| `plugin-file-drop.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (file drop targets are package Svelte components) |
+| `plugin-file-icons-columns.spec.ts` | Gap | The contribution registry has no icon or Details-column kinds yet; the demo's `demo://` provider is not ported |
+| `plugin-file-tile.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (an SDK Svelte component) |
+| `plugin-file-tiles.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (an SDK Svelte component) |
+| `plugin-file-view-eligibility.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (plugin file views); a saved package view shows the listing |
+| `plugin-file-views.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (file views, Preview-info sections and targets are package UI) |
+| `plugin-job-retry.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Retry is the package frontend's `jobRetry` callback) |
+| `plugin-preview-target-fullscreen.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Preview targets are package UI) |
+| `plugin-system.spec.ts` | Partial | Enabling the demo offers Demo: Hello and Demo: Greet Selection, disabling removes them (ui_plugins::enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them); Install Plugin… opens the picker (ui_plugins_dialog::install_plugin_picks_a_package_file_and_lists_it), but a picker failure shows in the dialog, not a toast; the `demo://` folder is not ported |
+| `plugins-installed-packages.spec.ts` | Ported | Rows with name, description, "Version x", a switch and Remove; enable, disable and remove reach the shared lifecycle; the empty state; a start failure on its row (ui_plugins_dialog::*). Every row says its interface runs in the WebView app (ADR 0033) |
+| `plugins-settings-menu.spec.ts` | Partial | Settings → Open Plugins, the palette's Plugins, Escape, the filter, rows inside the dialog at 480-1600px (ui_plugins_dialog::settings_opens_plugins_and_escape_closes_it, the_dialog_keeps_its_rows_inside_it_at_any_width); no Gemini API key rows (the AI built-ins use the default text profile) |
 | `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
 | `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
 | `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |
@@ -298,7 +299,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `recycle-bin-feedback.spec.ts` | Partial | Recycle Bin opens trash dir; no distinct icon or launcher-failure toast |
 | `recycle-bin-sidebar.spec.ts` | Ported | Recycle Bin sidebar entry opens XDG trash |
 | `redo.spec.ts` | Ported | ui_history::ctrl_z_reverts_a_rename_and_ctrl_y_reapplies_it (Ctrl+Y and Ctrl+Shift+Z, on disk and listed, "Undo: Renamed …" toast) |
-| `rename-ai-autocomplete.spec.ts` | Gap | No AI rename |
+| `rename-ai-autocomplete.spec.ts` | Ported | Tab takes the suggestion, Enter renames; a click fills without committing; no model or the setting off: no suggestion (ui_plugins::tab_takes_the_rename_suggestion_and_enter_renames, clicking_the_suggestion_fills_the_field_without_committing, no_model_or_the_setting_off_means_no_suggestion_and_rename_still_works) |
 | `rename-click-away.spec.ts` | Ported | In-window blur commits a changed name; app switch keeps the editor (inline_edits_survive_the_window_losing_focus) |
 | `rename-per-pane.spec.ts` | Partial | f2_renames_selecting_only_the_stem; same-folder-two-pane ownership unverified |
 | `report-fallback-opacity.spec.ts` | Partial | Toasts are painted on the solid window background (`ui/workspace/notices.rs`), so the fallback toast is opaque by construction; pixel check pending |
@@ -367,7 +368,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `trash-view.spec.ts` | Partial | In-pane Recycle Bin with origins, restore, refusal and confirmed purge (tests/ui_trash.rs); Details only (no List/Tiles), no Enter explanation for trashed folders |
 | `update-notice.spec.ts` | Gap | No updater |
 | `update-notice-theme.spec.ts` | Gap | No updater |
-| `upscale.spec.ts` | Gap | No plugins or AI |
+| `upscale.spec.ts` | Gap | Not ported: its fal.ai provider (`src-tauri/src/upscale.rs`, `fal.rs`) is not in `explorer-platform` |
 | `user-report-draft-persistence.spec.ts` | Partial | A pending report is sent once and a newer draft survives it, on disk (ui_report::a_pending_report_is_sent_once_and_a_newer_draft_survives_it), text survives a restart until sent (the_text_survives_a_restart_until_it_is_sent), failures keep text and attachments (a_video_survives_a_failed_report_and_is_sent_on_retry); the draft store's races are unit-tested (model::user_report). Submit disabled while reads run across close/reopen is unit-tested only; text drag into the description is unverified |
 | `user-report-small-window.spec.ts` | Ported | Header and footer stay inside a 480×360 window at 125% and only the body scrolls (ui_report::the_dialog_fits_a_small_window); pixel check pending |
 | `user-report-video.spec.ts` | Partial | A picked video survives close and a failed report and is sent on retry (ui_report::a_video_survives_a_failed_report_and_is_sent_on_retry); size limits explained locally (domain::user_report tests). A copied video attaches through the platform's clipboard routing (ui_report::a_copied_video_attaches_from_the_clipboard_and_is_sent) |
@@ -403,7 +404,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `directory-watch-lifetime.spec.ts` | Partial | Directory watcher exists; lease reclamation across windows not applicable |
 | `directory-watch-recovery.spec.ts` | Partial | Watcher refresh exists; recreated-directory reattach unverified |
 | `empty-folder-move.spec.ts` | Partial | Empty-folder dimming exists; move cue refresh unverified |
-| `external-job-timeout.spec.ts` | Gap | No plugins or external jobs |
+| `external-job-timeout.spec.ts` | Gap | No external job runner: the timed jobs are Nano Banana's and Upscale's, whose providers are in the Tauri crate |
 | `file-batch-outcome.spec.ts` | Partial | Delete undo/redo through the platform (ui_history::undo_restores_a_trashed_file_and_redo_trashes_it_again); partial-failure batches and restores through missing parents are platform behaviour without a shell test |
 | `file-drag.spec.ts` | Partial | Drag to folders/panes and Miller entries/columns; no peek drop targets in the spec sense, no cancel-retry coverage |
 | `file-forward-history.spec.ts` | Partial | Forward operations reserve history and settle on the platform runtime even if their window closes (`model/mutations.rs`); ui_history::a_new_operation_discards_redo. Renderer-publication cases are N/A |
@@ -422,7 +423,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `helpers.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
 | `hostile-filenames.spec.ts` | Partial | Non-UTF-8 identity covered; quoted/emoji/URL-hostile names untested |
 | `image-crop.spec.ts` | Gap | No image editor |
-| `installed-plugin-file-view.spec.ts` | Gap | No plugins |
+| `installed-plugin-file-view.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Trace Explorer's view is package UI; its backend and jobs would run) |
 | `linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered |
 | `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |
 | `local-mutation-lifetime.spec.ts` | Partial | Create/watch exist; navigation-lifetime of mutation unverified |
@@ -438,7 +439,7 @@ lineage options, and the List Columns / Tiles Icon Size submenus.
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
 | `search-watch-isolation.spec.ts` | Partial | Quick Open now covers its last searched root with `explorer_platform::files::search_watch::SearchCacheWatch` and releases it when another root is searched (`model::quick_open` coverage tests: an external change invalidates the cached listing; a retarget releases the old root); isolation from the directory watches under load is unverified |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |
-| `shared-ai-services.spec.ts` | Gap | No AI or plugins |
+| `shared-ai-services.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (the spec drives Trace Explorer's and Image Generation's web UI); the text service itself is exercised by tests/platform_ai_plugins.rs |
 | `smoke.spec.ts` | Partial | Palette opens (command_palette_runs_the_chosen_command); no chrome check |
 | `terminal-input-order.spec.ts` | Ported | Real PTY: typed key bursts and pastes reach the shell in order through the platform's sequencer (ui_terminal::typed_keys_run_in_the_shell_and_its_output_is_painted, ctrl_v_pastes_clipboard_text_into_the_shell_not_files) |
 | `terminal-key-ownership.spec.ts` | Ported | Ctrl+Q and other Explorer keys go to the terminal application (domain::terminal_keys only_core_navigation_leaves_a_focused_terminal; ui_terminal::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation) |

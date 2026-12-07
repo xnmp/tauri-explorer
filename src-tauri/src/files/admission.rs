@@ -5,9 +5,9 @@
 //! runtime here.
 use crate::error::AppError;
 
-pub(crate) use explorer_platform::files::admission::{
-    admitted_execute, changed, unretired_warning, Plan, Runtime, Settle,
-};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use explorer_platform::files::admission::admitted_execute;
+pub(crate) use explorer_platform::files::admission::{changed, Runtime};
 
 /// The application's runtime, managed once its storage path is known.
 pub(crate) fn runtime(window: &tauri::Window) -> Result<Runtime, AppError> {

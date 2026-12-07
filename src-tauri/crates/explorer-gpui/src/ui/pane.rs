@@ -320,6 +320,11 @@ pub struct PaneView {
     /// pixels, as of the last render.
     zoom: f32,
     gutter: f32,
+    /// Active layout tokens captured at the start of `PaneView::render`.
+    layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
+    /// The workspace draws this pane's Miller columns in its left island
+    /// (set each frame by `hoisted_miller`).
+    miller_hoisted: bool,
     column_widths: [f32; COLUMN_COUNT],
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
@@ -476,6 +481,8 @@ impl PaneView {
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).t.scrollbar().gutter,
+            layout: None,
+            miller_hoisted: false,
             column_widths: Column::ALL.map(Column::default_width),
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -2244,6 +2251,16 @@ impl PaneView {
 
     // ── Layout metrics ────────────────────────────────────────────────────
 
+    /// `--layout-row-height` of the layout this pane last rendered with
+    /// (Default's 32px before the first frame).
+    pub(super) fn layout_row_height(&self) -> f32 {
+        self.layout
+            .as_ref()
+            .map_or(crate::domain::row_thumbnails::DETAILS_ROW, |lt| {
+                lt.row_height
+            })
+    }
+
     /// The list's last painted size in design pixels (zoom divided out),
     /// the unit every layout model here works in.
     fn design_viewport(&self) -> (f32, f32) {
@@ -2508,6 +2525,7 @@ impl PaneView {
             caret,
             bold,
             trailing,
+            fg_override,
         } = deco;
         let mut cell = div()
             .flex()
@@ -2576,7 +2594,7 @@ impl PaneView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .text_color(name_color(texts, tk))
+                    .text_color(fg_override.unwrap_or_else(|| name_color(texts, tk)))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(texts.name.clone().test_text(texts.name.clone())),
             )
@@ -2688,25 +2706,75 @@ impl PaneView {
         let hover = tk.c(|t| t.hover);
         let pressed = tk.c(|t| t.pressed);
         // `.file-item.selected`: accent 8% with a 3px accent bar and square
-        // left corners; at rest every corner is rounded.
+        // left corners (overridden by `LayoutTokens::row_style` for Soft Cards
+        // and Hairline Ledger); at rest every corner takes `row_style.radius`.
         let ring = self.ring_row.as_deref() == Some(path.as_str());
+        let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
+        let row_rule = self
+            .layout
+            .as_ref()
+            .filter(|_| self.state.view != ViewMode::Tiles)
+            .and_then(|lt| lt.row_style.rule);
+        let sel_style = self.layout.as_ref().map(|lt| {
+            if self.state.view == ViewMode::Details {
+                &lt.row_style.details_selected
+            } else {
+                &lt.row_style.other_selected
+            }
+        });
+        let draw_bar = sel_style.is_none_or(|s| s.bar);
+        let sel_bg = sel_style
+            .and_then(|s| s.bg)
+            .map(hsla)
+            .unwrap_or_else(|| tk.c(|t| t.selection()));
+        let sel_hover = sel_style
+            .and_then(|s| s.hover_bg)
+            .map(hsla)
+            .unwrap_or(pressed);
+        let sel_ring = sel_style.and_then(|s| s.ring);
         el = if selected {
-            el.bg(tk.c(|t| t.selection()))
+            el.bg(sel_bg)
                 .border_l(tk.px(SELECTION_BAR))
                 // Under the ring the bar's strip joins it
                 // (`border-left-color: var(--focus-stroke-outer)`).
-                .border_color(if ring {
+                .border_color(if !draw_bar {
+                    transparent_black()
+                } else if ring {
                     tk.c(|t| t.focus_stroke)
                 } else {
                     tk.c(|t| t.accent)
                 })
-                .rounded_r(px(8.))
-                .when(!marquee, |el| el.hover(move |s| s.bg(pressed)))
+                .map(|d| {
+                    if draw_bar {
+                        d.rounded_r(tk.px(row_radius))
+                    } else {
+                        d.rounded(tk.px(row_radius))
+                    }
+                })
+                .when(!marquee, |el| el.hover(move |s| s.bg(sel_hover)))
+                .when_some(sel_ring, |el, c| {
+                    el.shadow(vec![BoxShadow {
+                        color: hsla(c),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                        inset: true,
+                    }])
+                })
         } else {
             el.border_l(tk.px(SELECTION_BAR))
                 .border_color(transparent_black())
-                .rounded(px(8.))
+                .rounded(tk.px(row_radius))
                 .when(!marquee, |el| el.hover(move |s| s.bg(hover)))
+                .when_some(row_rule, |el, c| {
+                    el.shadow(vec![BoxShadow {
+                        color: hsla(c),
+                        offset: point(px(0.), px(-1.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    }])
+                })
         };
         if ring {
             el = el.child(self.focus_ring(selected, tk));
@@ -2835,6 +2903,7 @@ impl PaneView {
                 && !editing
                 && self.peek.hovered.as_deref() == Some(path))
             .then(|| self.open_action(path, tk, cx)),
+            fg_override: None,
         }
     }
 
@@ -2885,7 +2954,7 @@ impl PaneView {
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
                 let ring = self.ring_row.as_deref() == Some(texts.path.as_str());
-                let deco = self.peek_deco(
+                let mut deco = self.peek_deco(
                     &texts.path,
                     depth,
                     expanded,
@@ -2894,6 +2963,17 @@ impl PaneView {
                     &tk,
                     cx,
                 );
+                let row_style = self.layout.as_ref().map(|lt| &lt.row_style);
+                let sel_fg = selected
+                    .then(|| row_style.and_then(|rs| rs.details_selected.fg).map(hsla))
+                    .flatten();
+                let draw_bar = row_style.is_none_or(|rs| rs.details_selected.bar);
+                let row_inset = row_style.map_or(0.0, |rs| rs.inset);
+                let name_size = row_style.map_or(13.0, |rs| rs.details_font_size);
+                let cell_size = row_style.map_or(11.0, |rs| rs.cell_font_size);
+                let cell_mono = row_style.is_some_and(|rs| rs.cell_mono);
+                let mono = cell_mono.then(|| crate::ui::theme::mono_font(cx));
+                deco.fg_override = sel_fg;
                 let indent = deco.indent;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
@@ -2903,9 +2983,8 @@ impl PaneView {
                 };
                 let row = self
                     .row_shell(pos, selected, &tk, cx)
-                    // `.file-item`: the whole list width, 32px (58px with
-                    // row thumbnails), 16px insets after the 3px selection
-                    // border.
+                    // `.file-item`: the whole list width, `row_h` (32px, 28px
+                    // Ledger, 22px Compact, 58px with row thumbnails).
                     .w_full()
                     .h(tk.px(row_h))
                     .flex()
@@ -2916,7 +2995,7 @@ impl PaneView {
                     // the keyboard ring the row's own edge still takes the
                     // ring's colour (`FileList.svelte` outranks
                     // `.peek-row:where(.selected)`).
-                    .when(peek && selected, |s| {
+                    .when(peek && selected && draw_bar, |s| {
                         s.when(!ring, |s| s.border_color(transparent_black())).child(
                             div()
                                 .absolute()
@@ -2929,13 +3008,12 @@ impl PaneView {
                     })
                     .children(guides)
                     .child(
-                        // `.name-details`: 13px regular (`EntryNameLabel.svelte`),
-                        // not the 14px body size.
+                        // `.name-details`: 13px regular (12px Compact), Inter.
                         div()
                             .w(tk.px(widths[0]))
                             .flex_none()
                             .overflow_hidden()
-                            .text_size(tk.px(13.))
+                            .text_size(tk.px(name_size))
                             .child(name),
                     );
                 let lazy = LazyCells {
@@ -2951,13 +3029,27 @@ impl PaneView {
                         .then(|| self.opened_of(&texts, now_ms, cx))
                         .flatten(),
                 };
-                shown
-                    .iter()
-                    .skip(1)
-                    .fold(row, |row, &(i, col)| {
-                        row.child(detail_cell(col, &texts, &lazy, widths[i], &tk))
-                    })
-                    .into_any_element()
+                let row = shown.iter().skip(1).fold(row, |row, &(i, col)| {
+                    row.child(detail_cell(
+                        col,
+                        &texts,
+                        &lazy,
+                        widths[i],
+                        cell_size,
+                        mono.as_ref(),
+                        sel_fg,
+                        &tk,
+                    ))
+                });
+                if row_inset > 0.0 {
+                    div()
+                        .w_full()
+                        .px(tk.px(row_inset))
+                        .child(row)
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             })
             .collect()
     }
@@ -3046,10 +3138,28 @@ impl PaneView {
     fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let sort = self.state.sort();
         let meta = self.state.meta_sort();
-        // `.column-headers`: 6px/16px padding on the solid background over a
-        // divider; each header is 11px semibold uppercase tertiary text.
+        // `.column-headers`: 6px/(16px + --layout-row-inset) padding on the
+        // layout's header fill over a hairline; overridden for Compact / Ledger.
         let header = self.marquee.header.clone();
         let header_h = self.details_header_h.clone();
+        let ch = self.layout.as_ref().map(|lt| &lt.column_header);
+        let row_inset = self.layout.as_ref().map_or(0.0, |lt| lt.row_style.inset);
+        let min_h = ch.map_or(0.0, |c| c.min_height);
+        let pad_y = ch.map_or(6.0, |c| c.pad_y);
+        let btn_pad_y = ch.map_or(4.0, |c| c.button_pad_y);
+        let btn_radius = ch.map_or(3.0, |c| c.button_radius);
+        let btn_bold = ch.is_none_or(|c| c.bold);
+        let hdr_mono = ch
+            .is_some_and(|c| c.mono)
+            .then(|| crate::ui::theme::mono_font(cx));
+        let hdr_bg = ch
+            .and_then(|c| c.fill)
+            .map(hsla)
+            .unwrap_or_else(|| tk.c(|t| t.background));
+        let hdr_rule = ch
+            .and_then(|c| c.rule)
+            .map(hsla)
+            .unwrap_or_else(|| tk.c(|t| t.divider.over(t.background)));
         div()
             .id("details-header")
             .test_support()
@@ -3064,11 +3174,12 @@ impl PaneView {
             .flex()
             .flex_none()
             .items_center()
-            .py(tk.px(6.))
-            .px(tk.px(DETAILS_INSET))
-            .bg(tk.c(|t| t.background))
+            .when(min_h > 0.0, |d| d.min_h(tk.px(min_h)))
+            .py(tk.px(pad_y))
+            .px(tk.px(DETAILS_INSET + row_inset))
+            .bg(hdr_bg)
             .border_b_1()
-            .border_color(tk.c(|t| t.divider.over(t.background)))
+            .border_color(hdr_rule)
             // A right-click anywhere on the header opens the column menu,
             // not the folder's menu.
             .on_mouse_down(
@@ -3097,13 +3208,18 @@ impl PaneView {
                     .items_center()
                     .gap(tk.px(6.))
                     .px(tk.px(8.))
-                    .py(tk.px(4.))
-                    .rounded(px(3.))
+                    .py(tk.px(btn_pad_y))
+                    .rounded(tk.px(btn_radius))
                     .text_size(tk.px(11.))
+                    .when_some(hdr_mono.clone(), |d, f| d.font_family(f))
                     // The body's 1.5 (the WebView header measures 52px at
                     // 140%: 6 + 4 + 16.5 + 4 + 6 + the 1px rule).
                     .line_height(relative(1.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(if btn_bold {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
                     .text_color(if active {
                         primary
                     } else {
@@ -3403,11 +3519,15 @@ impl PaneView {
 /// As in `FileItem.svelte`, a folder's Size is the dash at 30%
 /// (`.empty-cell`), Length is blank without media metadata, and Resolution
 /// reads "—" until an image's size is known (`formatImageResolution`).
+#[allow(clippy::too_many_arguments)]
 fn detail_cell(
     col: Column,
     texts: &RowTexts,
     lazy: &LazyCells,
     width: f32,
+    font_size: f32,
+    mono: Option<&SharedString>,
+    fg_override: Option<Hsla>,
     tk: &Tokens,
 ) -> AnyElement {
     let (shown, faded) = match col {
@@ -3429,6 +3549,10 @@ fn detail_cell(
         ),
         Column::Name => (String::new(), false),
     };
+    let use_mono = matches!(
+        col,
+        Column::Date | Column::Size | Column::Length | Column::Resolution
+    );
     let cell = div()
         .w(tk.px(width))
         .flex_none()
@@ -3436,8 +3560,11 @@ fn detail_cell(
         .items_center()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(tk.px(11.))
-        .text_color(tk.c(|t| t.text_tertiary))
+        .text_size(tk.px(font_size))
+        .when(use_mono, |d| {
+            d.when_some(mono.cloned(), |d, f| d.font_family(f))
+        })
+        .text_color(fg_override.unwrap_or_else(|| tk.c(|t| t.text_tertiary)))
         .when(col.right_aligned(), |d| d.justify_end().pr(tk.px(8.)))
         .child(
             div()
@@ -3515,6 +3642,8 @@ struct NameDeco {
     bold: bool,
     /// The caret-less hover Open action.
     trailing: Option<AnyElement>,
+    /// Foreground colour override for inverted selected rows (Hairline Ledger).
+    fg_override: Option<Hsla>,
 }
 
 pub struct RowTexts {
@@ -3660,6 +3789,17 @@ impl Render for PaneView {
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
         let tk = Tokens::get(cx);
+        // `--layout-row-height` and Compact density set the rows' pitch
+        // (`layoutStore.detailsRowHeight`, #1878).
+        let lt = crate::ui::layout::tokens(window, cx);
+        self.layout = Some(lt);
+        let metrics = AppState::get(cx)
+            .settings
+            .row_metrics_for(self.layout_row_height());
+        if metrics != self.state.row_metrics {
+            self.state.row_metrics = metrics;
+            self.reveal_cursor();
+        }
         self.zoom = tk.scale;
         self.gutter = tk.t.scrollbar().gutter;
         let viewport = self.viewport.clone();
@@ -3884,8 +4024,12 @@ impl Render for PaneView {
                 .into_any_element(),
             None => list.into_any_element(),
         };
-        // Miller columns, then the SCM panel, then the list (#227).
-        let miller = self.render_miller(&tk, cx);
+        // Miller columns, then the SCM panel, then the list (#227); hoisted
+        // to the workspace's left island, the columns are drawn there.
+        let miller = match self.layout.clone() {
+            Some(lt) if !self.miller_hoisted => self.render_miller(&tk, &lt, cx),
+            _ => None,
+        };
         div()
             .size_full()
             .flex()

@@ -43,8 +43,8 @@ pub struct BuiltIn {
 }
 
 /// The built-in plugins, in the WebView's plugin-list order
-/// (`plugins/registry.svelte.ts`) minus those not ported (AI Columns,
-/// Theme from Image). Their list position orders menus (#782).
+/// (`plugins/registry.svelte.ts`) minus those not ported (AI Columns).
+/// Their list position orders menus (#782).
 pub fn built_ins() -> Vec<BuiltIn> {
     vec![
         BuiltIn {
@@ -76,6 +76,13 @@ pub fn built_ins() -> Vec<BuiltIn> {
                 "Suggests a destination folder for a file with the default language model.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
+        },
+        BuiltIn {
+            id: "theme-from-image",
+            name: "Theme from Image",
+            description: "Generate an app theme from any image's dominant colors",
+            enabled_by_default: true,
+            activate: activate_theme_from_image,
         },
         BuiltIn {
             id: "upscale",
@@ -288,4 +295,118 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
         Applies::AnySelection,
         greet,
     ));
+}
+
+/// Theme from Image plugin (`src/lib/plugins/theme-from-image/index.ts`, #203,
+/// #791, #992): extracts dominant colors through
+/// `explorer_platform::palette::extract_palette`, generates a WCAG AA theme
+/// stylesheet via `domain::theme_from_palette`, writes it to `<config>/themes/`,
+/// reloads the theme catalog, and applies it.
+fn activate_theme_from_image(r: &mut Registry<Handler>, owner: &str) {
+    let owner_id = owner.to_string();
+    let create_owner = owner_id.clone();
+    let create: Handler = Rc::new(move |inv, window, cx| {
+        let Some((path, false)) = inv.selection.first() else {
+            return Err("Select an image first".into());
+        };
+        if inv.selection.len() != 1 {
+            return Err("Select a single image".into());
+        }
+        start_theme_from_image(path.clone(), create_owner.clone(), window, cx);
+        Ok(())
+    });
+
+    let wall_owner = owner_id;
+    let from_wallpaper: Handler = Rc::new(move |_, window, cx| {
+        let wallpaper = AppState::get(cx).settings.background_image.clone();
+        if wallpaper.trim().is_empty() {
+            toast(
+                window,
+                cx,
+                "No wallpaper set \u{2014} choose a background image in Settings first".into(),
+            );
+            return Ok(());
+        }
+        start_theme_from_image(wallpaper, wall_owner.clone(), window, cx);
+        Ok(())
+    });
+
+    let _ = r.register(menu_action(
+        owner,
+        "theme-from-image.create",
+        "Create Theme from Image",
+        MenuGroup::Ai,
+        Applies::OneImage,
+        create,
+    ));
+    let _ = r.register(command(
+        owner,
+        "theme-from-image.fromWallpaper",
+        "Create Theme from Wallpaper",
+        from_wallpaper,
+    ));
+}
+
+fn start_theme_from_image(image_path: String, owner: String, window: &mut Window, cx: &mut App) {
+    let blocking = AppState::get(cx).blocking;
+    let themes_dir = AppState::get(cx).themes_dir.clone();
+    let name = crate::domain::wire::display(crate::domain::paths::basename(&image_path));
+    let id = crate::domain::theme_from_palette::theme_id_from_name(&name);
+    let display_name = match name.rfind('.') {
+        Some(i) if i > 0 => name[..i].to_string(),
+        _ => name.clone(),
+    };
+    let task = blocking.spawn(cx.background_executor(), move || {
+        let colors = futures::executor::block_on(crate::model::platform::spawn(
+            explorer_platform::palette::extract_palette(image_path, 6),
+        ))
+        .map_err(|e| e.to_string())?;
+        let Some(theme) =
+            crate::domain::theme_from_palette::build_theme(&colors, &id, &display_name)
+        else {
+            return Ok(None);
+        };
+        if let Some(dir) = themes_dir {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join(format!("{}.css", theme.id)), &theme.css)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok::<_, String>(Some(theme))
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| match result {
+                Err(error) => report_failure(&owner, &error, window, cx),
+                Ok(None) => {
+                    window.dispatch_action(
+                        Box::new(ShowToast(
+                            ToastKind::Error,
+                            "Could not derive a palette from this image".into(),
+                        )),
+                        cx,
+                    );
+                }
+                Ok(Some(theme)) => {
+                    let id = theme.id.clone();
+                    let label = theme.name.clone();
+                    let state = cx.global_mut::<AppState>();
+                    if state.themes_dir.is_some() {
+                        state.load_user_themes_now();
+                    } else {
+                        state.themes = crate::domain::theme::ThemeCatalog::new(&[(
+                            format!("{id}.css"),
+                            theme.css,
+                        )]);
+                    }
+                    state.themes_revision += 1;
+                    AppState::update_settings(cx, |s| s.theme = id.clone());
+                    let settings = AppState::get(cx).settings.clone();
+                    crate::ui::theme::apply_settings(&settings, window, cx);
+                    cx.refresh_windows();
+                    toast(window, cx, format!("Theme \"{label}\" created and applied"));
+                }
+            });
+        })
+        .detach();
 }

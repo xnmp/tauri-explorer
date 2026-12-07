@@ -99,6 +99,7 @@ fn a_failing_plugin_action_is_reported_under_its_name_and_others_still_work(
 ) {
     let fx = notes(cx, Scripted::available());
     set_enabled(cx, &fx, "demo", true);
+    set_enabled(cx, &fx, "theme-from-image", false);
     cx.update(|cx| {
         let r = &mut cx.global_mut::<AppState>().plugins.registry;
         r.add_owner(Owner {

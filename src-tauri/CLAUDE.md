@@ -219,6 +219,17 @@ real-platform tests a private config root, since `dirs::config_dir` ignores
 reader resolve through `config_paths::config_root`. `OpenWithApplication`
 has `id()` and `name()` accessors.
 
+Additional GPUI shared seams moved too (#2079): `github_remote`
+(`parse_github_remote`, `selected_remote`, `remote_url`,
+`git_issues_url_for_root`; `src/github.rs` re-exports them), crop capture
+and `SavePlan` execution in `files::image_crop` (behind `native-codecs`,
+keeping `SourceRevision` and `verify_source` ungated for recovery;
+`src/files/image_crop.rs` keeps `capture_image_crop`), the
+`ImageJobRegistry`/`ImageJobGuard`/`cancel_image_job` cancellation registry
+in `plugin_job` wired into `start_nano_banana_job` and `start_upscale_job`
+(with the `cancel_image_job` Tauri command), and `nano_banana::redact_cli_stderr`
+redacting secrets, tokens and paths from Gemini CLI exit errors.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

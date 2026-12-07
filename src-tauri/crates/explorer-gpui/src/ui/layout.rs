@@ -15,6 +15,7 @@ use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleStat
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::backdrop;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
     Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle, Shadow, SplitDivider,
@@ -32,6 +33,9 @@ struct Key {
     premium: bool,
     compact: bool,
     status_bar: bool,
+    material: Option<explorer_platform::translucency::Material>,
+    translucency_opacity: u32,
+    reduced_transparency: bool,
     layouts: u64,
     themes: u64,
     dppx: u32,
@@ -41,11 +45,50 @@ struct Key {
 #[derive(Default)]
 pub struct ActiveLayout {
     cached: RefCell<Option<(Key, Rc<LayoutTokens>)>>,
+    /// Per-window native material fixed at window creation (`translucency`
+    /// toggles apply only to new windows, #1757).
+    window_materials:
+        RefCell<std::collections::HashMap<u64, Option<explorer_platform::translucency::Material>>>,
     /// Switch Layout…'s live preview (Escape restores the setting).
     pub preview: Option<String>,
 }
 
 impl Global for ActiveLayout {}
+
+/// Records the native material `window_id` was built with.
+pub fn set_window_material(
+    window_id: u64,
+    material: Option<explorer_platform::translucency::Material>,
+    cx: &mut App,
+) {
+    if cx.try_global::<ActiveLayout>().is_none() {
+        cx.set_global(ActiveLayout::default());
+    }
+    cx.global::<ActiveLayout>()
+        .window_materials
+        .borrow_mut()
+        .insert(window_id, material);
+}
+
+/// The native material `window` was built with (captured at creation so
+/// toggling `translucency` only takes effect on new windows).
+pub fn window_material(
+    window: &Window,
+    cx: &App,
+) -> Option<explorer_platform::translucency::Material> {
+    let id = window.window_handle().window_id().as_u64();
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        if let Some(&mat) = active.window_materials.borrow().get(&id) {
+            return mat;
+        }
+    }
+    let state = AppState::get(cx);
+    state
+        .settings
+        .translucency
+        .then_some(state.platform_material)
+        .flatten()
+}
 
 /// The layout the window draws now: the picker's preview, else the setting.
 pub fn requested(cx: &App) -> String {
@@ -72,12 +115,16 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         .try_global::<ActiveTheme>()
         .map(|t| t.id.clone())
         .unwrap_or_else(|| settings.theme.clone());
+    let material = window_material(window, cx);
     let key = Key {
         layout: requested(cx),
         theme: theme_id.clone(),
         premium: settings.premium_theme,
         compact: settings.compact,
         status_bar: settings.show_status_bar,
+        material,
+        translucency_opacity: settings.translucency_opacity,
+        reduced_transparency: state.reduced_transparency,
         layouts: state.layouts_revision,
         themes: state.themes_revision,
         dppx: (window.scale_factor() * 100.0).round() as u32,
@@ -107,6 +154,9 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
             compact: settings.compact,
             dppx: window.scale_factor(),
             status_bar: settings.show_status_bar,
+            material,
+            translucency_opacity: settings.translucency_opacity,
+            reduced_transparency: state.reduced_transparency,
         },
     ));
     if let Some(active) = cx.try_global::<ActiveLayout>() {
@@ -147,19 +197,48 @@ pub fn shadows(tk: &Tokens, list: &[Shadow]) -> Vec<BoxShadow> {
 /// before the panel's content as CSS paints them before its children.
 pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Tokens) -> E {
     let radius = len(tk, p.radius);
-    let mut el = el
-        .bg(hsla(crate::domain::layout::over_any(p.fill, under)))
-        .rounded(radius);
-    let (inset, outer): (Vec<Shadow>, Vec<Shadow>) =
+    // Over an opaque window body, composite `p.fill` over `under`; over a
+    // translucent native-material body (`under.3 < 255`), paint `p.fill` with
+    // its own alpha so the window material shows through.
+    let fill = if under.3 < 255 {
+        p.fill
+    } else {
+        crate::domain::layout::over_any(p.fill, under)
+    };
+    let mut el = el.bg(hsla(fill)).rounded(radius);
+    let (mut inset, outer): (Vec<Shadow>, Vec<Shadow>) =
         p.shadows.iter().cloned().partition(|s| s.inset);
+    if let Some(hi) = p.top_highlight {
+        inset.push(Shadow {
+            inset: true,
+            x: 0.0,
+            y: 1.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: hi,
+        });
+    }
     let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
     if let Some(b) = p.border {
-        el = el.border(border).border_color(hsla(b.color));
+        // GPUI blends a border over its quad's own fill. Where a child
+        // paints the card inside the border (`Panel::edge_fill`), the
+        // WebView's edge lies over the container's fill instead: give the
+        // border that composite, opaque, over an opaque body.
+        let color = match p.edge_fill {
+            Some(edge) if under.3 == 255 => {
+                use crate::domain::layout::over_any;
+                over_any(b.color, over_any(edge, under))
+            }
+            _ => b.color,
+        };
+        el = el.border(border).border_color(hsla(color));
     }
     let own = if border > px(0.0) {
         outer
     } else {
-        p.shadows.clone()
+        let mut all = outer;
+        all.extend(inset.iter().cloned());
+        all
     };
     if !own.is_empty() {
         el = el.shadow(shadows(tk, &own));
@@ -322,6 +401,7 @@ thread_local! {
 enum RasterKey {
     Body(Background, u32, u32),
     Seam(SeamKey),
+    SeamLeft(island_seam::LeftKey),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -347,41 +427,69 @@ fn raster(
     key: RasterKey,
     build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
 ) -> Option<Arc<RenderImage>> {
+    raster_kept(window, slot, key, 1, build)
+}
+
+/// [`raster`] keeping the `keep` most recently used keys for `slot`, for a
+/// raster whose key comes back (the seam's left piece across layouts and
+/// zooms).
+fn raster_kept(
+    window: &mut Window,
+    slot: &'static str,
+    key: RasterKey,
+    keep: usize,
+    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+) -> Option<Arc<RenderImage>> {
     let id = window.window_handle().window_id().as_u64();
     let cached = RASTERS.with(|r| {
-        r.borrow()
+        let mut r = r.borrow_mut();
+        let i = r
             .iter()
-            .find(|(w, s, k, _)| *w == id && *s == slot && *k == key)
-            .map(|(_, _, _, img)| img.clone())
+            .position(|(w, s, k, _)| *w == id && *s == slot && *k == key)?;
+        // Most recently used last.
+        let hit = r.remove(i);
+        let image = hit.3.clone();
+        r.push(hit);
+        Some(image)
     });
     if cached.is_some() {
         return cached;
     }
     let (w, h, rgba) = build()?;
     let image = render_image(w, h, rgba)?;
-    let old = RASTERS.with(|r| {
+    let evicted = RASTERS.with(|r| {
         let mut r = r.borrow_mut();
-        let old = r
-            .iter()
-            .position(|(w, s, _, _)| *w == id && *s == slot)
-            .map(|i| r.remove(i).3);
         r.push((id, slot, key, image.clone()));
-        old
+        let mut evicted = Vec::new();
+        while r.iter().filter(|(w, s, ..)| *w == id && *s == slot).count() > keep.max(1) {
+            let oldest = r
+                .iter()
+                .position(|(w, s, ..)| *w == id && *s == slot)
+                .expect("counted above");
+            evicted.push(r.remove(oldest).3);
+        }
+        evicted
     });
-    if let Some(old) = old {
+    for old in evicted {
         let _ = window.drop_image(old);
     }
     Some(image)
 }
 
-/// Forgets a closed window's rasters.
-pub fn forget_window(id: u64) {
+/// Forgets a closed window's rasters and material.
+pub fn forget_window(id: u64, cx: &mut App) {
     RASTERS.with(|r| r.borrow_mut().retain(|(w, ..)| *w != id));
+    if let Some(active) = cx.try_global::<ActiveLayout>() {
+        active.window_materials.borrow_mut().remove(&id);
+    }
 }
 
 /// The window body (`[data-region="app"]`): a flat colour is the root's
-/// background; gradient layers paint from a raster at half the device
-/// resolution (they are smooth, and the sampler filters linearly).
+/// background; gradient layers paint from a raster (they are smooth, and
+/// the sampler filters linearly): one square stretched over the window
+/// when the layers scale with it (`backdrop::scale_free`), else one at half
+/// the device resolution per window size, coarser past
+/// `backdrop::BODY_TEXELS`.
 pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
     if t.app.is_flat() {
         return None;
@@ -393,10 +501,26 @@ pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
             move |bounds, _, window, _| {
                 let scale = window.scale_factor();
                 let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
-                let image = raster(window, "body", key, || {
-                    Some(crate::domain::backdrop::rasterize(&bg, w, h, scale, 2))
-                });
+                // A body that is one picture at every size rasters once
+                // and stretches; another rasters again at each size, within
+                // a texel budget.
+                let image = if backdrop::scale_free(&bg) {
+                    let key = RasterKey::Body(bg.clone(), 0, 0);
+                    raster(window, "body", key, || {
+                        Some(backdrop::rasterize_scale_free(&bg))
+                    })
+                } else {
+                    let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
+                    raster(window, "body", key, || {
+                        Some(backdrop::rasterize(
+                            &bg,
+                            w,
+                            h,
+                            scale,
+                            backdrop::body_step(w, h, scale),
+                        ))
+                    })
+                };
                 if let Some(image) = image {
                     let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
                 }
@@ -429,18 +553,13 @@ pub fn seam(
             let scale = zoom * device;
             // One device pixel, as the WebView's marks paint it.
             let stroke = 1.0 / scale;
-            let key = RasterKey::Seam(SeamKey {
-                seam: seam.clone(),
-                scale: (scale * 1000.0).round() as u32,
-            });
-            let image = raster(window, "seam", key, || {
-                let p = seam.rasterize(scale, stroke);
-                (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
-            });
-            if let Some(image) = image {
+            let full = (seam.width * scale).ceil().max(0.0) as usize;
+            let device_px = |x: usize| px(x as f32 / device);
+            let paint = |window: &mut Window, image: Option<Arc<RenderImage>>, x: usize| {
+                let Some(image) = image else { return };
                 let size = image.size(0);
                 let image_bounds = Bounds::new(
-                    bounds.origin,
+                    point(bounds.origin.x + device_px(x), bounds.origin.y),
                     gpui_kit::size(
                         px(size.width.0 as f32 / device),
                         px(size.height.0 as f32 / device),
@@ -454,6 +573,51 @@ pub fn seam(
                     0,
                     false,
                 );
+            };
+            let pixels = |p: island_seam::Pixels| {
+                (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
+            };
+            let full_key = RasterKey::Seam(SeamKey {
+                seam: seam.clone(),
+                scale: (scale * 1000.0).round() as u32,
+            });
+            // A strip with a plain middle draws in three: the left piece
+            // (corner, tab, shadows) keyed without the strip's width, so a
+            // resize keeps it; the middle as quads of its one column; the
+            // small right corner. Rasterising the whole strip again at
+            // every window size cost a debug build seconds a resize (#2022).
+            let Some(pieces) = seam.pieces(scale) else {
+                let image = raster(window, "seam", full_key, || {
+                    pixels(seam.rasterize(scale, stroke))
+                });
+                paint(window, image, 0);
+                return;
+            };
+            let left_key = RasterKey::SeamLeft(seam.left_key(scale, stroke, pieces.left));
+            let left = raster_kept(window, "seam-left", left_key, 4, || {
+                pixels(seam.raster_columns(scale, stroke, 0, pieces.left))
+            });
+            paint(window, left, 0);
+            let right = raster(window, "seam-right", full_key, || {
+                pixels(seam.raster_columns(scale, stroke, pieces.right, full))
+            });
+            paint(window, right, pieces.right);
+            let column = seam.raster_columns(scale, stroke, pieces.left, pieces.left + 1);
+            let (x0, x1) = (device_px(pieces.left), device_px(pieces.right));
+            let rows: &[[u8; 4]] = column.rgba.as_chunks::<4>().0;
+            let mut y = 0;
+            while y < rows.len() {
+                let run = rows[y..].iter().take_while(|p| **p == rows[y]).count();
+                let p = rows[y];
+                if p[3] > 0 {
+                    let top = bounds.origin.y + device_px(y);
+                    let quad = Bounds::from_corners(
+                        point(bounds.origin.x + x0, top),
+                        point(bounds.origin.x + x1, top + device_px(run)),
+                    );
+                    window.paint_quad(fill(quad, hsla(Rgba(p[0], p[1], p[2], p[3]))));
+                }
+                y += run;
             }
         },
     )
@@ -466,13 +630,28 @@ pub fn seam(
 }
 
 /// The tab strip's lead before the first tab (`tabStripPadding`), so the
-/// first tab's foot clears the surface's rounded corner.
+/// first tab's foot clears the surface's rounded corner, or the layout's
+/// explicit `[data-region="tab-strip"]` `padding-left` (Soft Cards: 6px,
+/// Hairline Ledger: 0px).
 pub fn strip_lead(t: &LayoutTokens) -> f32 {
-    island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
+    // A layout's own `padding-left` is injected after `.tab-area.aligned`
+    // at equal specificity, so it wins over the aligned start.
+    t.tab.strip_padding_left.unwrap_or_else(|| {
+        if t.tab.owns_window {
+            island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
+        } else {
+            island_seam::TAB_STRIP_PADDING
+        }
+    })
 }
 
-/// Whether the seam needs the raster: rounded surface corners or tab
-/// shadows, which quads cannot draw. A flat seam keeps its quads.
+/// Whether the seam needs the raster: rounded surface corners, tab shadows,
+/// or a fillet-less cutout strip (Hairline Ledger). A flat filleted seam
+/// keeps its quads, and standalone card tabs (Soft Cards) draw none.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
-    t.tab.surface_radius > 0.0 || t.tab.lift.is_some() || t.tab.key.is_some()
+    t.tab.owns_window
+        && (t.tab.surface_radius > 0.0
+            || t.tab.lift.is_some()
+            || t.tab.key.is_some()
+            || (t.tab.shade.3 > 0 && !t.tab.fillets))
 }

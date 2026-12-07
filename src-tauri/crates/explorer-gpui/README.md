@@ -72,11 +72,11 @@ In short:
 
 Not ported yet:
 
-- **Developer tools:** the terminal's text selection and copy, its line-editing shortcut settings, the external terminal app (Terminal Here with the panel turned off) and dropping files onto it. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI), and Open GitHub Issues (waiting on extracting `github.rs` URL resolution to `explorer-platform`).
+- **Developer tools:** the terminal's text selection and copy, its line-editing shortcut settings, the external terminal app (Terminal Here with the panel turned off) and dropping files onto it. In the git graph: GitHub PR features and network avatars, pull/push and remote branch delete (with their Cancel UI).
 - **SCM:** discard and remove (the safety logic is shared in `explorer_platform::git_discard`; the shell has no UI for it yet), hunk staging and the diff view's actions, commit diffs from the graph, Initialize Repository, archive / Trash / ignore actions, Abort / Continue for a merge, and row keyboard selection.
-- **Content views:** video frames as thumbnails, the folder previews' tilted photos and emblems, the per-folder thumbnail size, the context menu and keyboard focus on Miller column entries, and Miller island hoisting. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip's keyboard separator, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), and no math rendering.
+- **Content views:** video frames as thumbnails, the folder previews' tilted photos and emblems, the per-folder thumbnail size, the context menu and keyboard focus on Miller column entries. Folder Peek lacks spring-open peeks during a drag, lineage peeks, the Tiles band grip's keyboard separator, panel motion, stacked panels' ribbons and Tiles panel fade masks, and the List Columns submenu / Set List View Column Count command. The preview pane has no PDF, video or audio viewer (`explorer-platform` now has the PDF byte transport and video codec sniffing, but the shell has no PDF renderer or video decoder), and no math rendering.
 - **Selection and history:** undo for archive operations (the shell has none). Every sort is session-only, and `osRecentSources` has a Settings row but no palette toggle. The marquee does not auto-scroll at the list's edge (neither does the WebView's).
-- **Extensions and integrations:** package web UI (file views, tiles, dialogs, Preview targets, drop targets: N/A by ADR 0033), plugin file icons and Details columns, AI-generated Details columns (the folder-agent service is not wired), Nano Banana, Upscale and Theme from Image (their providers are still in the Tauri crate), image-job progress and the AI operations panel, package jobs in the jobs panel, Soft Cards' and Hairline Ledger's component restyles and Compact's heights (§ Layout themes), theme from image (the palette extraction lives in the Tauri crate, not the platform), icon packs.
+- **Extensions and integrations:** package web UI (file views, tiles, dialogs, Preview targets, drop targets: N/A by ADR 0033), plugin file icons and Details columns, AI-generated Details columns (the folder-agent service is not wired), Nano Banana and Upscale providers, image-job progress and the AI operations panel, package jobs in the jobs panel, icon packs.
 - **Settings and shortcuts:** Settings rows for unported features (columns, translucency and so on); the Theme row offers light, dark and system (the picker offers every theme); keybinding export/import, the recorder's timeout and outside-click cancel, and a Reset All Settings button. Choice rows are segmented controls rather than dropdowns, and the preview font size is a stepper rather than a slider.
 - **Windowing:** tab tear-off and tab transfer between windows (#2007), reopening a closed window, warm windows, and restoring a session's windows.
 - **Reports:** Attach from clipboard and copied videos (the routing is the Tauri crate's `clipboard/report.rs`), the recent-actions section (its trail is the Tauri crate's `recent_actions.rs`), slow-load diagnostics (no watchdog or formatter), the GitHub-token route, Open Logs Folder, image thumbnails in the attachment list, and a clickable issue link in the success toast.
@@ -150,9 +150,13 @@ branches on a layout's id.
   `panel` (a bordered panel's inset shadows go on a padding-box layer,
   since GPUI insets from the border box), `edge_handle` and
   `split_handle` (what the preview's, the terminal's and the split's resize
-  handles paint, in place of the kit's hairline), `body` (the gradient body as a
-  half-resolution raster) and `seam` (the island tab seam as a 4x4
-  supersampled raster, `domain::island_seam`). CSS blur is GPUI sigma x 2.
+  handles paint, in place of the kit's hairline), `body` (the gradient body
+  as one 512-texel square stretched over the window when its layers scale
+  with the box, else a half-resolution raster per window size) and `seam`
+  (the island tab seam as a 4x4 supersampled raster, `domain::island_seam`:
+  a wide strip draws as a left piece cached without the strip's width,
+  quads for its plain middle and a small right corner, so a resize does
+  not raster the tab again). CSS blur is GPUI sigma x 2.
   GPUI cannot clip children to an island's rounded corners, so a child
   takes its fill from the island (the preview body) or rounds itself to
   the island's inner radius (the terminal). The terminal counter-zooms as
@@ -177,11 +181,14 @@ run the harness with `compare.py --geometry`. A user layout needs no code:
 drop `name.css` in the layouts folder with an `@extends` base; its id
 and `data-layout` value is `name.css`.
 
-Limits: Soft Cards' and Hairline Ledger's component restyles (their tab
-shapes, the ledger's monospace font, toolbar and row rules) and Compact's
-row and chrome heights are not drawn yet (`docs/gpui-parity-backlog.md`);
-their panels, gaps, insets, rules and seam colours are. A split shows one
-navigation bar above the panes, where the WebView gives each pane its own.
+Soft Cards' and Hairline Ledger's component restyles (tab shapes, the
+ledger's monospace font, toolbar and row rules, row insets, sidebar
+markers) and Compact's row and chrome heights come from `LayoutTokens`
+too. Each split pane has its own navigation bar, and without the sidebar
+Floating Islands hoists the active pane's Miller columns into a left
+island. A panel whose card a child paints inside its border
+(`Panel::edge_fill`, Soft Cards) gets its border composited over the
+container's own fill, since GPUI blends a border over its quad's fill.
 
 ## Layout invariants
 
@@ -230,8 +237,14 @@ Miller, each with and without a Folder Peek, at pane widths 280-1920, zoom
 images, an empty folder and a deep nest, in every built-in layout
 (Default, Floating Islands, Hairline Ledger, Soft Cards). It runs every
 width for one window and a rotating sample elsewhere, the layout rotating
-per group (528 configurations, about 25 s); `LAYOUT_SWEEP=full` runs every
-configuration in every layout.
+per group (528 configurations, about 35 s in a debug build);
+`LAYOUT_SWEEP=full` runs every configuration, each window in one layout
+per group so every configuration meets every layout across the four
+windows (2688, about 85 s), and `LAYOUT_SWEEP=all` every configuration in every layout
+in every window (10752). The sweep fails past an average of
+`CASE_BUDGET_SECS` per configuration: paint work that grows with the
+window (a raster keyed by its size) shows up there first
+(`docs/lessons/2022-gpui-layout-sweep-raster-cost.md`).
 
 ## Test it
 

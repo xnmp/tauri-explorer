@@ -468,4 +468,43 @@ impl PaneView {
         })
         .detach();
     }
+
+    /// `git.openIssues`: open the GitHub issues page of the pane's
+    /// repository (origin first) through `AppState::url_opener`. Outside a
+    /// repository, or without a github.com remote, it toasts and opens
+    /// nothing.
+    pub fn git_open_issues(&mut self, cx: &mut Context<Self>) {
+        let path = self.state.path().to_string();
+        let job = cx.background_executor().spawn(async move {
+            let repo = scope(&path)?;
+            explorer_platform::github_remote::git_issues_url_for_root(&repo.root)
+                .map_err(|e| e.to_string())
+                .transpose()
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |_, cx| {
+                let url = match result {
+                    Some(Ok(url)) => url,
+                    Some(Err(e)) => {
+                        cx.emit(PaneEvent::Toast(ToastKind::Error, e));
+                        return;
+                    }
+                    None => {
+                        cx.emit(PaneEvent::Toast(
+                            ToastKind::Info,
+                            "No GitHub remote found for this folder".into(),
+                        ));
+                        return;
+                    }
+                };
+                let open = AppState::get(cx).url_opener.clone();
+                if let Err(e) = open(&url, cx) {
+                    cx.emit(PaneEvent::Toast(ToastKind::Error, e));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 }

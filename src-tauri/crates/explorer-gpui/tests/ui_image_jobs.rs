@@ -38,6 +38,10 @@ struct JobsInner {
     /// Publishes this outcome before the start reply returns.
     early: bool,
     next: u64,
+    /// Job ids the platform would still accept a cancel for.
+    cancellable: Vec<u64>,
+    /// Every cancel asked for, accepted or not.
+    cancels: Vec<u64>,
 }
 
 impl ImageJobs for Jobs {
@@ -59,7 +63,30 @@ impl ImageJobs for Jobs {
         }
         inner.started.push((request, key.expose()));
         inner.sinks.push(sink);
+        inner.cancellable.push(id);
         Box::pin(async move { Ok(id) })
+    }
+
+    /// As the platform: an accepted cancel makes the job report its
+    /// "Plugin job cancelled" error, once.
+    fn cancel(&self, job_id: u64) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        inner.cancels.push(job_id);
+        let Some(at) = inner.cancellable.iter().position(|id| *id == job_id) else {
+            return false;
+        };
+        inner.cancellable.remove(at);
+        let kind = inner.started.last().map(|(r, _)| r.kind()).unwrap();
+        let _ = inner
+            .sinks
+            .last()
+            .unwrap()
+            .unbounded_send(JobEvent::Failed {
+                kind,
+                job_id,
+                error: "Plugin job cancelled".into(),
+            });
+        true
     }
 }
 
@@ -564,6 +591,76 @@ fn closing_the_window_stops_its_outcomes_and_keeps_other_windows_clean(cx: &mut 
             warning: None,
         })
         .is_err());
+}
+
+#[gpui_kit::test]
+fn cancel_stops_a_running_image_job_and_reports_it_cancelled(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    let r = rows(cx, fx);
+    assert_eq!(r[0].cancel, Some(true), "a running job offers Cancel");
+    assert!(fx
+        .texts_in(cx, "jobs-panel")
+        .contains(&"Cancel".to_string()));
+    click(cx, fx, ("job-row-cancel", 0usize));
+    assert_eq!(f.jobs.0.lock().unwrap().cancels, [101]);
+    let r = rows(cx, fx);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].status, "Cancelled");
+    assert!(r[0].progress.is_none(), "no longer running");
+    assert_eq!(r[0].cancel, None);
+    assert_eq!(r[0].retry, None);
+    assert_eq!(r[0].dismiss, Some(true));
+    assert!(
+        !fx.toasts(cx).iter().any(|(k, _)| *k == ToastKind::Error),
+        "a cancel is not a failure: {:?}",
+        fx.toasts(cx)
+    );
+}
+
+#[gpui_kit::test]
+fn cancelling_a_finished_job_does_nothing(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    let r = rows(cx, fx);
+    assert_eq!(r[0].cancel, None, "no Cancel on a finished job");
+    fx.ws.update(cx, |ws, cx| {
+        explorer_gpui::ui::background_jobs::cancel_built_in(ws, ImageKind::NanoBanana, 101, cx)
+    });
+    fx.settle(cx);
+    assert!(f.jobs.0.lock().unwrap().cancels.is_empty(), "never asked");
+    let r = rows(cx, fx);
+    assert_eq!(r[0].status, "Complete");
+}
+
+#[gpui_kit::test]
+fn a_cancel_the_platform_refuses_gives_the_button_back(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    // Past the point of cancelling (the output is being published).
+    f.jobs.0.lock().unwrap().cancellable.clear();
+    click(cx, fx, ("job-row-cancel", 0usize));
+    let r = rows(cx, fx);
+    assert_eq!(r[0].cancel, Some(true), "still running and cancellable");
+    assert!(!r[0].cancel_requested);
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    assert_eq!(rows(cx, fx)[0].status, "Complete");
 }
 
 #[gpui_kit::test]

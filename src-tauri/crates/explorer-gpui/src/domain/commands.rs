@@ -68,6 +68,7 @@ pub enum CommandId {
     // Git graph
     GitShowGraph,
     GitFetch,
+    GitOpenIssues,
     ToggleF5SyncsLocalBranches,
     GitGraphRefresh,
     GitGraphSelectOlderOnLine,
@@ -83,6 +84,7 @@ pub enum CommandId {
     SwitchLayout,
     ToggleFloatingIslands,
     ToggleCompact,
+    ToggleTranslucency,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -574,6 +576,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        GitOpenIssues,
+        "git.openIssues",
+        "Git: Open Issues in Browser",
+        General,
+        None,
+        []
+    ),
+    cmd!(
         ToggleF5SyncsLocalBranches,
         "view.toggleF5SyncsLocalBranches",
         "Toggle Git Graph F5 Syncs Local Branches",
@@ -696,6 +706,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         []
+    ),
+    cmd!(
+        ToggleTranslucency,
+        "setting.toggle.translucency",
+        "Toggle Translucency",
+        View,
+        None,
+        ["vibrancy", "acrylic", "mica", "backdrop", "transparency"]
     ),
     cmd!(
         ToggleMillerHideEmpty,
@@ -1068,6 +1086,8 @@ pub struct Availability {
     /// The active pane's selection is one image the crop encoder keeps
     /// (`selectedCropImage`).
     pub crop_target: bool,
+    /// Native window translucency is offered on this platform (macOS/Windows 11).
+    pub translucency_available: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1084,6 +1104,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         !ctx.graph_active
     } else if id == CommandId::GitShowGraph {
         ctx.git_graph_enabled
+    } else if id == CommandId::ToggleTranslucency {
+        ctx.translucency_available
     } else if matches!(
         id,
         CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal

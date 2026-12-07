@@ -1241,3 +1241,29 @@ fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
         "the column spans the card inside 24px padding and the 1px stroke: {columns:?}"
     );
 }
+
+/// A layout that cannot load says why and that Default stands in; "Reset to
+/// Default" saves Default (`LayoutThemeSetting.svelte`, layout-themes.spec).
+#[gpui_kit::test]
+fn a_missing_layout_explains_its_fallback_and_resets_to_default(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"layoutTheme": "gone.css"}"#));
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "layout");
+    let row = bounds(cx, &fx, "setting-layout").expect("the Layout row");
+    let text = texts_in(cx, &fx, "setting-layout").join(" ");
+    assert!(
+        text.contains("Using Default") && text.contains("gone.css"),
+        "the fallback reason: {text}"
+    );
+    let reset = bounds(cx, &fx, "setting-layout-reset").expect("Reset to Default");
+    assert!(
+        reset.left() >= row.left() && reset.right() <= row.right(),
+        "the button stays in its row: {reset:?} in {row:?}"
+    );
+    click(cx, &fx, "setting-layout-reset");
+    assert_eq!(settings_file(&fx)["layoutTheme"], Value::from("default"));
+    assert!(
+        !exists(cx, &fx, "setting-layout-reset"),
+        "nothing left to reset"
+    );
+}

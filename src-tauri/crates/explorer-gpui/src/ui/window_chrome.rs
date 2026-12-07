@@ -67,6 +67,8 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
         return None;
     }
     let maximized = window.is_maximized();
+    let lt = crate::ui::layout::tokens(window, cx);
+    let ctrl_h = lt.tab.tab_height.min(CONTROL_HEIGHT);
     let button = |control: Control| {
         let glyph = match control {
             Control::Minimize => "win-minimize",
@@ -94,7 +96,7 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .relative()
             .flex_none()
             .w(tk.px(CONTROL_WIDTH))
-            .h(tk.px(CONTROL_HEIGHT))
+            .h(tk.px(ctrl_h))
             .flex()
             .items_center()
             .justify_center()

@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::settings::{
-    visible_sections, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
+    visible_sections_for, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
     THEME_OPTIONS,
 };
 use crate::ui::actions::Run;
@@ -257,8 +257,26 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn set(&mut self, key: SettingKey, value: SettingValue, cx: &mut Context<Self>) {
+    fn set(
+        &mut self,
+        key: SettingKey,
+        value: SettingValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_translucency = AppState::get(cx).settings.translucency;
         AppState::update_settings(cx, |s| *s = s.with(key, value));
+        if key == SettingKey::Translucency
+            && AppState::get(cx).settings.translucency != was_translucency
+        {
+            window.dispatch_action(
+                Box::new(crate::ui::workspace::ShowToast(
+                    crate::domain::toast::ToastKind::Info,
+                    "Translucency changes apply to new windows.".into(),
+                )),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -304,11 +322,9 @@ impl SettingsView {
             (Control::Toggle, SettingValue::Bool(on)) => {
                 toggle(SharedString::from(format!("setting-toggle-{id}")), on, tk)
                     .test_support()
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.set(key, SettingValue::Bool(!on), cx)
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set(key, SettingValue::Bool(!on), window, cx)
+                    }))
                     .into_any_element()
             }
             (Control::Select(options), SettingValue::Choice(current)) => {
@@ -344,8 +360,8 @@ impl SettingsView {
                                 d.text_color(tk.c(|t| t.text_primary))
                                     .hover(move |s| s.bg(hover))
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set(key, SettingValue::Choice(value.clone()), cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set(key, SettingValue::Choice(value.clone()), window, cx)
                             }))
                             .child(label.test_text(*label))
                     }))
@@ -374,8 +390,8 @@ impl SettingsView {
                         .text_color(tk.c(|t| t.text_secondary))
                         .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                         .when(!enabled, |d| d.opacity(0.4))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set(key, SettingValue::Number(n + delta), cx)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set(key, SettingValue::Number(n + delta), window, cx)
                         }))
                         .child(Icon::new(glyph).with_size(tk.px(14.)))
                 };
@@ -426,13 +442,17 @@ impl SettingsView {
             }
         }
         // A user layout (from the layouts folder) is chosen by Switch
-        // Layout...; the row names it, and says why a broken one falls back.
+        // Layout...; the row names it, and says why a broken one falls back,
+        // offering "Reset to Default" (`LayoutThemeSetting.svelte`; the
+        // segmented control already resets a working layout).
+        let mut layout_fallback = false;
         if row.key == SettingKey::Layout {
             let state = AppState::get(cx);
             let layout = state.settings.layout_theme.clone();
             if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == layout) {
                 if let Some(why) = state.layouts.fallback_reason(&layout) {
-                    description = format!("{description} ({why}; using Default)");
+                    description = format!("{description} (Using Default: {why}.)");
+                    layout_fallback = true;
                 } else {
                     let name = state.layouts.resolve(&layout).name.clone();
                     description = format!("{description} (current: \u{201c}{name}\u{201d})");
@@ -442,6 +462,12 @@ impl SettingsView {
         if row.key == SettingKey::PreviewFontSize {
             let size = AppState::get(cx).settings.preview_font_size;
             description = format!("{description} ({size}px)");
+        }
+        if row.key == SettingKey::TranslucencyOpacity {
+            let pct = AppState::get(cx).settings.translucency_opacity;
+            description = format!(
+                "How much of the frosted-glass material the panels hide ({pct}%, lower = more see-through)"
+            );
         }
         let id = row.id();
         setting_row(
@@ -459,8 +485,27 @@ impl SettingsView {
                 .w(tk.px(CONTROL_WIDTH))
                 .flex_none()
                 .flex()
-                .justify_end()
-                .child(self.render_control(row, tk, cx)),
+                // `.layout-theme-setting`: the control, then its actions
+                // under it, right-aligned.
+                .when(layout_fallback, |d| d.flex_col().items_end().gap(tk.px(6.)))
+                .when(!layout_fallback, |d| d.items_center().justify_end())
+                .child(self.render_control(row, tk, cx))
+                .when(layout_fallback, |d| {
+                    d.child(
+                        text_button("setting-layout-reset", "Reset to Default", tk)
+                            .test_support()
+                            .px(tk.px(8.))
+                            .py(tk.px(4.))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.set(
+                                    SettingKey::Layout,
+                                    SettingValue::Choice(crate::domain::layout::DEFAULT_ID.into()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                }),
         )
         .into_any_element()
     }
@@ -591,7 +636,10 @@ pub(crate) fn setting_row(
                     div()
                         .text_size(tk.px(12.))
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .child(description),
+                        .child({
+                            let description = SharedString::from(description);
+                            description.clone().test_text(description)
+                        }),
                 ),
         )
 }
@@ -655,8 +703,13 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let sections = visible_sections(&self.query);
-        let error = AppState::get(cx).settings_error.clone();
+        let state = AppState::get(cx);
+        let sections = visible_sections_for(
+            &self.query,
+            state.platform_material.is_some(),
+            state.settings.translucency,
+        );
+        let error = state.settings_error.clone();
         let n = sections.len();
         let body: Vec<AnyElement> = sections
             .iter()

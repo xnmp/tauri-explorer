@@ -19,14 +19,15 @@
 //!   (`Mutations::forward`): a saved copy is one Undo-able Copy entry, a
 //!   replacement clears Redo.
 //!
-//! Retire-when: the save plan moves into `explorer-platform` (backlog
-//! section 5, prerequisite 17). Until then this is the app's `SavePlan`
-//! without its Trace provenance recording (a package SDK surface, ADR 0033).
+//! The save plan itself (validation, staging, publication, replacement) is
+//! `explorer_platform::files::image_crop::SavePlan`, shared with the app;
+//! this shell does not record its Trace provenance (a package SDK surface,
+//! ADR 0033).
 
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use std::future::Future;
-use std::io::{Cursor, Write as _};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -35,10 +36,11 @@ use explorer_platform::error::AppError;
 use explorer_platform::file_history::model::ForwardEffect;
 use explorer_platform::file_history::MutationOutcome;
 use explorer_platform::file_mutation;
-use explorer_platform::files::image_crop::{read_source, verify_source, MAX_CAPTURE_BYTES};
+use explorer_platform::files::admission;
+use explorer_platform::files::image_crop::{
+    self as platform, read_source, SavePlan, MAX_CAPTURE_BYTES,
+};
 use explorer_platform::files::mutation::FileMutationReceipt;
-use explorer_platform::files::publication::StagedEntry;
-use explorer_platform::files::{admission, entry_plan, replacement, run_blocking_context};
 use explorer_platform::image_crop::{self, SvgViewport};
 
 pub use explorer_platform::files::image_crop::SourceRevision;
@@ -116,7 +118,7 @@ impl ImageCrop for Native {
         client: ClientId,
         request: SaveRequest,
     ) -> Pin<Box<dyn Future<Output = Forward<FileMutationReceipt>> + Send>> {
-        let plan = match SavePlan::new(request) {
+        let plan = match plan(request) {
             Ok(plan) => plan,
             Err(error) => {
                 return Box::pin(std::future::ready(Forward {
@@ -127,9 +129,9 @@ impl ImageCrop for Native {
             }
         };
         let runtime = mutations.runtime().clone();
-        let potential = plan.affected_dirs();
+        let potential = wire_dirs(plan.affected_dirs());
         Box::pin(mutations.forward(client, false, potential, async move {
-            let outcome = execute(plan, &runtime).await;
+            let outcome = platform::execute(plan, &runtime).await;
             let completion = outcome.completion;
             let effect = match &completion.result {
                 Ok(receipt) => ForwardEffect::Changed(file_mutation::copy_inverse(receipt)),
@@ -137,7 +139,7 @@ impl ImageCrop for Native {
                 Err(_) => ForwardEffect::Unchanged,
             };
             let affected = if matches!(effect, ForwardEffect::Changed(_)) {
-                outcome.affected
+                wire_dirs(outcome.affected)
             } else {
                 Vec::new()
             };
@@ -296,195 +298,29 @@ fn svg_size(bytes: &[u8]) -> Result<PixelSize, AppError> {
     })
 }
 
-/// The app's `SavePlan`: a validated request bound to its source and
-/// target.
-struct SavePlan {
-    source: PathBuf,
-    target: PathBuf,
-    request: SaveRequest,
+/// The platform's plan for a shell save request (its validation: absolute
+/// source, viewport and crop bounds, revision shape, copy name and
+/// extension).
+fn plan(request: SaveRequest) -> Result<SavePlan, AppError> {
+    SavePlan::new(platform::SaveRequest {
+        path: request.path,
+        revision: request.revision,
+        rect: platform_rect(request.rect),
+        viewport: SvgViewport {
+            width: request.viewport.width,
+            height: request.viewport.height,
+        },
+        destination: match request.destination {
+            Destination::Copy(name) => platform::Destination::Copy { name },
+            Destination::Replace => platform::Destination::Replace,
+        },
+    })
 }
 
-impl SavePlan {
-    fn new(mut request: SaveRequest) -> Result<Self, AppError> {
-        request.path = explorer_platform::wire_path::native_text(&request.path)?.into_owned();
-        if let Destination::Copy(name) = &mut request.destination {
-            *name = explorer_platform::wire_path::native_text(name)?.into_owned();
-        }
-        let source = PathBuf::from(&request.path);
-        if !source.is_absolute() {
-            return Err(AppError::InvalidPath(
-                "Crop requires an absolute source path".into(),
-            ));
-        }
-        image_crop::dimensions(request.viewport.width, request.viewport.height)?;
-        platform_rect(request.rect).validate(request.viewport.width, request.viewport.height)?;
-        let revision = &request.revision;
-        if revision.digest.len() != 64
-            || !revision.digest.bytes().all(|b| b.is_ascii_hexdigit())
-            || revision.identity.len() > 128
-            || revision.size > MAX_CAPTURE_BYTES
-            || revision.modified_nanos >= 1_000_000_000
-        {
-            return Err(AppError::Other("Invalid captured image revision".into()));
-        }
-        let target = match &request.destination {
-            Destination::Replace => source.clone(),
-            Destination::Copy(name) => {
-                entry_plan::validate_entry_name(name)?;
-                let ext = |p: &Path| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                if !ext(&source).eq_ignore_ascii_case(&ext(Path::new(name))) {
-                    return Err(AppError::Other(
-                        "Keep the original image extension when saving a crop".into(),
-                    ));
-                }
-                let target = source
-                    .parent()
-                    .ok_or_else(|| AppError::InvalidPath("Image has no parent directory".into()))?
-                    .join(name);
-                if target == source {
-                    return Err(AppError::Other(
-                        "Choose a separate copy filename, or confirm replacement of the original"
-                            .into(),
-                    ));
-                }
-                target
-            }
-        };
-        Ok(Self {
-            source,
-            target,
-            request,
-        })
-    }
-
-    fn affected_dirs(&self) -> Vec<String> {
-        self.target
-            .parent()
-            .map(wire::to_wire)
-            .into_iter()
-            .collect()
-    }
-
-    fn replacing(&self) -> bool {
-        matches!(self.request.destination, Destination::Replace)
-    }
-
-    fn execute(self, runtime: &admission::Runtime) -> Result<FileMutationReceipt, AppError> {
-        let revision = &self.request.revision;
-        let (bytes, permissions) = verify_source(&self.source, revision)?;
-        let encoded = image_crop::encode_with_viewport(
-            &bytes,
-            platform_rect(self.request.rect),
-            Some(SvgViewport {
-                width: self.request.viewport.width,
-                height: self.request.viewport.height,
-            }),
-        )?;
-        // Unsupported codecs and invalid crops fail before any effect.
-        drop(bytes);
-        verify_source(&self.source, revision)?;
-        let parent = self
-            .target
-            .parent()
-            .ok_or_else(|| AppError::InvalidPath("Crop destination has no parent".into()))?;
-        #[cfg(target_os = "linux")]
-        let parent_identity = explorer_platform::files::file_identity::of_file(
-            &explorer_platform::files::native_directory::Directory::open(parent)?.file,
-        )?;
-        let stage = StagedEntry::prepare(parent, |path| {
-            let mut writer = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(path)?;
-            writer.write_all(&encoded)?;
-            writer.set_permissions(permissions)?;
-            writer.sync_all()?;
-            Ok(())
-        })?;
-        verify_source(&self.source, revision)?;
-        #[cfg(target_os = "linux")]
-        if self.replacing() && explorer_platform::files::recovery::Runtime::DURABLE {
-            // The output digest only labels a Trace run, which the shell
-            // does not record.
-            return runtime.replace_generated(stage.payload(), &self.target, revision, None, "");
-        }
-        let _ = runtime;
-        let target = self.target.clone();
-        let publish = move || -> Result<FileMutationReceipt, AppError> {
-            #[cfg(target_os = "linux")]
-            {
-                let publication = stage.publish_observed_in(&target, Some(&parent_identity))?;
-                let mut receipt = FileMutationReceipt::committed(&publication.path);
-                receipt.publication = Some(publication.into());
-                Ok(receipt)
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                stage.publish(&target)?;
-                Ok(FileMutationReceipt::committed(&target))
-            }
-        };
-        if !self.replacing() {
-            return publish();
-        }
-        let (mut receipt, displaced) = replacement::replace_verified(
-            &self.target,
-            |held| verify_source(held, revision).map(|_| ()),
-            publish,
-        )?;
-        // A transient replacement keeps no undo authority: a Copy inverse
-        // would delete the replacement.
-        receipt.publication = None;
-        displaced.discard();
-        Ok(receipt)
-    }
+/// The platform lists native paths; the shell's history keeps wire paths.
+fn wire_dirs(dirs: Vec<String>) -> Vec<String> {
+    dirs.iter().map(|d| wire::to_wire(Path::new(d))).collect()
 }
-
-#[cfg(target_os = "linux")]
-impl admission::Plan for SavePlan {
-    fn resources(&self) -> Vec<explorer_platform::files::recovery::resources::Request> {
-        use explorer_platform::files::recovery::resources::{Access, Request, Scope};
-        vec![
-            Request {
-                path: self.target.clone(),
-                access: Access::Write,
-                scope: Scope::Subtree,
-            },
-            Request {
-                path: self.source.clone(),
-                access: Access::Read,
-                scope: Scope::Entry,
-            },
-        ]
-    }
-
-    fn resolve(mut self, paths: impl Iterator<Item = PathBuf>) -> Result<Self, AppError> {
-        let [target, source]: [_; 2] = paths
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(|_| AppError::Other("Invalid crop admission bindings".into()))?;
-        if source.parent() != target.parent()
-            || source.file_name() != self.source.file_name()
-            || target.file_name() != self.target.file_name()
-            || (self.replacing() && source != target)
-        {
-            return Err(AppError::Other(
-                "Image crop paths changed during admission".into(),
-            ));
-        }
-        self.source = source;
-        self.target = target;
-        Ok(self)
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-impl admission::Plan for SavePlan {}
 
 fn platform_rect(rect: CropRect) -> image_crop::CropRect {
     image_crop::CropRect {
@@ -493,61 +329,6 @@ fn platform_rect(rect: CropRect) -> image_crop::CropRect {
         right: rect.right,
         bottom: rect.bottom,
     }
-}
-
-struct Outcome {
-    completion: explorer_platform::files::WorkerCompletion<FileMutationReceipt>,
-    affected: Vec<String>,
-}
-
-impl admission::Settle for Outcome {
-    fn refused(error: AppError) -> Self {
-        Self {
-            completion: explorer_platform::files::WorkerCompletion {
-                result: Err(error),
-                warning: None,
-            },
-            affected: Vec::new(),
-        }
-    }
-
-    fn unretired(&mut self, error: AppError) {
-        let warning = admission::unretired_warning("Image crop", &error);
-        self.completion.warning = Some(match self.completion.warning.take() {
-            Some(previous) => format!("{previous}\n{warning}"),
-            None => warning,
-        });
-    }
-}
-
-async fn execute(plan: SavePlan, runtime: &admission::Runtime) -> Outcome {
-    let worker_runtime = runtime.clone();
-    #[cfg(target_os = "linux")]
-    if explorer_platform::files::recovery::Runtime::DURABLE && plan.replacing() {
-        // Durable replacement reserves its own source, target and artifact
-        // claims; an outer reservation would conflict with them.
-        let affected = plan.affected_dirs();
-        let completion = run_blocking_context((Some(plan), worker_runtime), |work| {
-            work.0.take().expect("crop executes once").execute(&work.1)
-        })
-        .await;
-        return Outcome {
-            completion,
-            affected,
-        };
-    }
-    admission::admitted_execute(plan, runtime, move |plan, owner| async move {
-        let affected = plan.affected_dirs();
-        let completion = run_blocking_context((Some(plan), worker_runtime, owner), |work| {
-            work.0.take().expect("crop executes once").execute(&work.1)
-        })
-        .await;
-        Outcome {
-            completion,
-            affected,
-        }
-    })
-    .await
 }
 
 #[cfg(test)]
@@ -631,7 +412,7 @@ mod tests {
             viewport: c.size,
             destination,
         };
-        let err = |d| SavePlan::new(request(d)).err().map(|e| e.to_string());
+        let err = |d| plan(request(d)).err().map(|e| e.to_string());
         assert!(err(Destination::Copy("a.jpg".into()))
             .unwrap()
             .contains("Keep the original image extension"));
@@ -643,6 +424,6 @@ mod tests {
         assert!(err(Destination::Replace).is_none());
         let mut bad = request(Destination::Replace);
         bad.rect.right = 9;
-        assert!(SavePlan::new(bad).is_err(), "outside the viewport");
+        assert!(plan(bad).is_err(), "outside the viewport");
     }
 }

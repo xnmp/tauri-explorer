@@ -396,60 +396,206 @@ fn clamp_u8(v: f32) -> u8 {
 }
 
 /// Resolves CSS colour `value` under `lookup` (a custom property's raw
-/// value) and the colour scheme: hex, `rgb()`/`rgba()` (comma or space
-/// syntax), `transparent`/`black`/`white`, `var()` with fallback,
-/// `light-dark()` and `color-mix(in srgb, …)`. Gradients, images and
-/// anything else are `None`.
+/// value) and the colour scheme: hex, `rgb()`/`rgba()` (comma, space or
+/// relative `rgb(from <color> r g b / <alpha>)` syntax),
+/// `transparent`/`black`/`white`, `var()` with fallback, `light-dark()` and
+/// `color-mix(in srgb, …)`. Gradients, images and anything else are `None`.
 pub fn color(value: &str, lookup: &dyn Fn(&str) -> Option<String>, dark: bool) -> Option<Rgba> {
-    resolve(value, lookup, dark, 0)
+    let [r, g, b, a] = resolve_f32(value, lookup, dark, 0)?;
+    Some(Rgba(
+        clamp_u8(r),
+        clamp_u8(g),
+        clamp_u8(b),
+        clamp_u8(a.clamp(0.0, 1.0) * 255.0),
+    ))
 }
 
-fn resolve(
+fn eval_alpha_expr(expr: &str, origin_alpha: f32) -> Option<f32> {
+    let mut s = expr.trim();
+    while s.starts_with('(') && s.ends_with(')') {
+        // Only strip outer parens if they match each other.
+        let mut depth = 0i32;
+        let mut wraps_all = true;
+        for (i, c) in s.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && i + 1 < s.len() {
+                        wraps_all = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if wraps_all {
+            s = s[1..s.len() - 1].trim();
+        } else {
+            break;
+        }
+    }
+    if let Some(inner) = function(s, "calc") {
+        return eval_alpha_expr(inner, origin_alpha);
+    }
+    if let Some(inner) = function(s, "min") {
+        let vals: Option<Vec<f32>> = args(inner)
+            .into_iter()
+            .map(|a| eval_alpha_expr(a, origin_alpha))
+            .collect();
+        return vals?.into_iter().reduce(f32::min);
+    }
+    if let Some(inner) = function(s, "max") {
+        let vals: Option<Vec<f32>> = args(inner)
+            .into_iter()
+            .map(|a| eval_alpha_expr(a, origin_alpha))
+            .collect();
+        return vals?.into_iter().reduce(f32::max);
+    }
+    // Split on lowest-precedence `+` / `-` at depth 0 (rightmost binary op).
+    let find_op = |ops: &[u8]| -> Option<(usize, u8)> {
+        let bytes = s.as_bytes();
+        let mut depth = 0i32;
+        for i in (0..bytes.len()).rev() {
+            match bytes[i] {
+                b')' => depth += 1,
+                b'(' => depth -= 1,
+                b if depth == 0 && ops.contains(&b) => {
+                    // Ensure binary operator (not unary sign after operator/start).
+                    let prev = s[..i].trim_end();
+                    if prev.is_empty()
+                        || prev.ends_with('+')
+                        || prev.ends_with('-')
+                        || prev.ends_with('*')
+                        || prev.ends_with('/')
+                        || prev.ends_with('e')
+                        || prev.ends_with('E')
+                    {
+                        continue;
+                    }
+                    return Some((i, b));
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    if let Some((i, op)) = find_op(b"+-") {
+        let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
+        let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
+        return Some(if op == b'+' { lhs + rhs } else { lhs - rhs });
+    }
+    if let Some((i, op)) = find_op(b"*/") {
+        let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
+        let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
+        return if op == b'*' {
+            Some(lhs * rhs)
+        } else if rhs == 0.0 {
+            None
+        } else {
+            Some(lhs / rhs)
+        };
+    }
+    if s == "alpha" {
+        return Some(origin_alpha);
+    }
+    alpha(s)
+}
+
+/// Splits `from <origin> r g b [/ <alpha>]` at top-level depth 0.
+fn parse_relative_rgb(inner: &str) -> Option<(&str, Option<&str>)> {
+    let rest = inner.trim().strip_prefix("from")?.trim_start();
+    // Walk top-level tokens to find `r g b` outside parentheses.
+    let mut depth = 0i32;
+    let mut tokens: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => {
+                depth += 1;
+                start.get_or_insert(i);
+            }
+            ')' => depth -= 1,
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(s) = start.take() {
+                    tokens.push((s, i));
+                }
+            }
+            '/' if depth == 0 => {
+                if let Some(s) = start.take() {
+                    tokens.push((s, i));
+                }
+                tokens.push((i, i + 1));
+            }
+            _ => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(s) = start {
+        tokens.push((s, rest.len()));
+    }
+    for i in 0..tokens.len().saturating_sub(2) {
+        if &rest[tokens[i].0..tokens[i].1] == "r"
+            && &rest[tokens[i + 1].0..tokens[i + 1].1] == "g"
+            && &rest[tokens[i + 2].0..tokens[i + 2].1] == "b"
+        {
+            let origin = rest[..tokens[i].0].trim();
+            let after = rest[tokens[i + 2].1..].trim();
+            let alpha_expr = after.strip_prefix('/').map(str::trim);
+            return (!origin.is_empty()).then_some((origin, alpha_expr));
+        }
+    }
+    None
+}
+
+fn resolve_f32(
     value: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     dark: bool,
     depth: u8,
-) -> Option<Rgba> {
+) -> Option<[f32; 4]> {
     if depth > 16 {
         return None; // a var() cycle
     }
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
     match lower.as_str() {
-        "transparent" => return Some(Rgba(0, 0, 0, 0)),
-        "black" => return Some(Rgba(0, 0, 0, 255)),
-        "white" => return Some(Rgba(255, 255, 255, 255)),
+        "transparent" => return Some([0.0, 0.0, 0.0, 0.0]),
+        "black" => return Some([0.0, 0.0, 0.0, 1.0]),
+        "white" => return Some([255.0, 255.0, 255.0, 1.0]),
         _ => {}
     }
     if let Some(digits) = v.strip_prefix('#') {
-        return hex(digits);
+        let c = hex(digits)?;
+        return Some([c.0 as f32, c.1 as f32, c.2 as f32, c.3 as f32 / 255.0]);
     }
     if let Some(inner) = function(&lower, "var") {
         let parts = args(inner);
         let name = parts.first()?.strip_prefix("--")?;
         let fallback = (parts.len() > 1).then(|| parts[1..].join(","));
         return match lookup(name) {
-            Some(raw) => resolve(&raw, lookup, dark, depth + 1),
-            None => resolve(&fallback?, lookup, dark, depth + 1),
+            Some(raw) => resolve_f32(&raw, lookup, dark, depth + 1),
+            None => resolve_f32(&fallback?, lookup, dark, depth + 1),
         };
     }
     if let Some(inner) = function(&lower, "light-dark") {
         let parts = args(inner);
         let pick = if dark { parts.get(1)? } else { parts.first()? };
-        return resolve(pick, lookup, dark, depth + 1);
+        return resolve_f32(pick, lookup, dark, depth + 1);
     }
     if let Some(inner) = function(&lower, "color-mix") {
         let parts = args(inner);
         if parts.len() != 3 || parts[0].replace(' ', "") != "insrgb" {
             return None;
         }
-        let side = |s: &str| -> Option<(Rgba, Option<f32>)> {
+        let side = |s: &str| -> Option<([f32; 4], Option<f32>)> {
             let s = s.trim();
             match s.rsplit_once(' ') {
                 Some((c, p)) if p.ends_with('%') => {
-                    Some((resolve(c, lookup, dark, depth + 1)?, alpha(p)))
+                    Some((resolve_f32(c, lookup, dark, depth + 1)?, alpha(p)))
                 }
-                _ => Some((resolve(s, lookup, dark, depth + 1)?, None)),
+                _ => Some((resolve_f32(s, lookup, dark, depth + 1)?, None)),
             }
         };
         let (a, pa) = side(parts[1])?;
@@ -457,21 +603,22 @@ fn resolve(
         let wa = pa.or(pb.map(|p| 1.0 - p)).unwrap_or(0.5).clamp(0.0, 1.0);
         let wb = 1.0 - wa;
         // Premultiplied interpolation, as CSS mixes colours with alpha.
-        let alpha_out = a.3 as f32 * wa + b.3 as f32 * wb;
+        let alpha_out = a[3] * wa + b[3] * wb;
         if alpha_out <= 0.0 {
-            return Some(Rgba(0, 0, 0, 0));
+            return Some([0.0, 0.0, 0.0, 0.0]);
         }
-        let ch = |x: u8, y: u8| {
-            clamp_u8((x as f32 * a.3 as f32 * wa + y as f32 * b.3 as f32 * wb) / alpha_out)
-        };
-        return Some(Rgba(
-            ch(a.0, b.0),
-            ch(a.1, b.1),
-            ch(a.2, b.2),
-            clamp_u8(alpha_out),
-        ));
+        let ch = |i: usize| (a[i] * a[3] * wa + b[i] * b[3] * wb) / alpha_out;
+        return Some([ch(0), ch(1), ch(2), alpha_out.clamp(0.0, 1.0)]);
     }
     let inner = function(&lower, "rgba").or_else(|| function(&lower, "rgb"))?;
+    if let Some((origin, alpha_expr)) = parse_relative_rgb(inner) {
+        let base = resolve_f32(origin, lookup, dark, depth + 1)?;
+        let out_a = match alpha_expr {
+            Some(expr) => eval_alpha_expr(expr, base[3])?.clamp(0.0, 1.0),
+            None => base[3],
+        };
+        return Some([base[0], base[1], base[2], out_a]);
+    }
     let (rgb, a) = match inner.split_once('/') {
         Some((rgb, a)) => (rgb.to_string(), Some(a.to_string())),
         None => (inner.to_string(), None),
@@ -487,12 +634,12 @@ fn resolve(
         ([r, g, b, a], None) => (*r, *g, *b, a.to_string()),
         _ => return None,
     };
-    Some(Rgba(
-        clamp_u8(channel(r)?),
-        clamp_u8(channel(g)?),
-        clamp_u8(channel(b)?),
-        clamp_u8(alpha(&a)?.clamp(0.0, 1.0) * 255.0),
-    ))
+    Some([
+        channel(r)?,
+        channel(g)?,
+        channel(b)?,
+        alpha(&a)?.clamp(0.0, 1.0),
+    ])
 }
 
 #[cfg(test)]

@@ -83,7 +83,11 @@ fn open(cx: &mut TestAppContext, fx: &Fixture) {
 fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
     let fx = with_packages(cx, catalogue());
     fx.keys(cx, "ctrl-,");
-    cx.simulate_input(fx.handle, "plugins");
+    // Settings search is fuzzy like the WebView's (`matchesSettingsQuery`), so
+    // a bare "plugins" also lists rows whose long descriptions hold those
+    // letters in order and pushes the link below the fold; the section's own
+    // terms ("hotkeys" + "plugins") narrow it to the link.
+    cx.simulate_input(fx.handle, "hotkeys plugins");
     fx.settle(cx);
     click(cx, &fx, "settings-open-plugins");
     assert!(dialog(cx, &fx).is_some());

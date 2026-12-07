@@ -19,8 +19,10 @@ pub const DETAILS_ROW: f32 = 32.0;
 /// the 1px borders.
 pub const DETAILS_THUMBNAIL_ROW: f32 = ROW_THUMBNAIL_SIZE + 10.0;
 /// A List slot with thumbnails (classic and column flow): a 58px entry in a
-/// 62px slot. Without them, a 26px entry in a 30px slot.
+/// 62px slot. Without them, a 26px entry in a 30px slot (22px in 26px under
+/// Compact density, #1878).
 pub const LIST_THUMBNAIL_SLOT: f32 = ROW_THUMBNAIL_SIZE + 14.0;
+pub const COMPACT_LIST_SLOT: f32 = 26.0;
 /// The vertical space round a List entry inside its slot (2px each side).
 pub const LIST_ENTRY_INSET: f32 = 4.0;
 /// The icon box of a row without thumbnails (`.icon`: 22px, a 16px glyph).
@@ -49,17 +51,27 @@ pub struct RowMetrics {
 impl RowMetrics {
     /// `detailsRowHeight` and `listRowHeight` at the default layout.
     pub const fn new(thumbnails: bool) -> Self {
+        Self::for_layout(thumbnails, DETAILS_ROW, false)
+    }
+
+    /// `detailsRowHeight` and `listRowHeight` for the active layout's
+    /// `--layout-row-height` and Compact density (`layoutStore`, #1878).
+    pub const fn for_layout(thumbnails: bool, row_height: f32, compact: bool) -> Self {
         let list_slot = if thumbnails {
             LIST_THUMBNAIL_SLOT
+        } else if compact {
+            COMPACT_LIST_SLOT
         } else {
             list_flow::SLOT
         };
         Self {
             thumbnails,
-            details_row: if thumbnails {
+            // A taller layout row stays when thumbnails need less
+            // (`detailsRowHeight`).
+            details_row: if thumbnails && row_height < DETAILS_THUMBNAIL_ROW {
                 DETAILS_THUMBNAIL_ROW
             } else {
-                DETAILS_ROW
+                row_height
             },
             list_slot,
             list_entry: list_slot - LIST_ENTRY_INSET,

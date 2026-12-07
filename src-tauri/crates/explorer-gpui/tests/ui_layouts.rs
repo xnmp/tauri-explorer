@@ -23,7 +23,7 @@ use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point, Quad,
-    TestAppContext, WindowBounds, WindowOptions,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -36,6 +36,16 @@ struct Fixture {
 /// A `width` x 720 window in `layout`, without window controls (so one tab
 /// hides the title row, as in the parity scenes).
 fn fixture(cx: &mut TestAppContext, width: f32, layout: &str) -> Fixture {
+    fixture_with(cx, width, layout, |_| {})
+}
+
+/// [`fixture`] with more settings.
+fn fixture_with(
+    cx: &mut TestAppContext,
+    width: f32,
+    layout: &str,
+    more: impl FnOnce(&mut explorer_gpui::domain::settings::Settings) + 'static,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Pictures"] {
@@ -54,6 +64,7 @@ fn fixture(cx: &mut TestAppContext, width: f32, layout: &str) -> Fixture {
         state.settings.layout_theme = layout;
         state.settings.show_window_controls = false;
         state.settings.show_status_bar = true;
+        more(&mut state.settings);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -572,4 +583,835 @@ fn a_user_layout_applies_its_own_tokens(cx: &mut TestAppContext) {
         panes.left() - sidebar.right()
     );
     assert!(near(sidebar.left(), 6.0), "its base's insets: {sidebar:?}");
+}
+
+/// `e2e/translucency-opacity.spec.ts`: on Linux (no platform material)
+/// neither Translucency row shows; on macOS/Windows both show when enabled,
+/// changing opacity updates island alpha live, and toggling Translucency
+/// leaves the live window alone, saying so on Windows only.
+#[gpui_kit::test]
+fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut TestAppContext) {
+    use explorer_platform::translucency::Material;
+
+    // Linux (no material): Settings hides both translucency rows.
+    let linux = fixture(cx, 1200., FLOATING_ISLANDS_ID);
+    cx.update(|cx| cx.global_mut::<AppState>().platform_material = None);
+    run(cx, &linux, CommandId::OpenSettings);
+    assert!(find(cx, &linux, "setting-translucency").is_none());
+    assert!(find(cx, &linux, "setting-translucency-opacity").is_none());
+
+    // macOS vibrancy with translucency on: build a fresh window with material.
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.platform_material = Some(Material::Vibrancy);
+        state.settings.layout_theme = FLOATING_ISLANDS_ID.into();
+        state.settings.theme = "dark".into();
+        state.settings.translucency = true;
+        state.settings.translucency_opacity = 55;
+        state.settings.show_window_controls = false;
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(720.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+
+    let island_alpha = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            let lt = ui::layout::tokens(w, cx);
+            let a_body = lt.app.color.3 as f64 / 255.0;
+            let a_panel = lt.panes.fill.3 as f64 / 255.0;
+            1.0 - (1.0 - a_body) * (1.0 - a_panel)
+        })
+        .unwrap()
+    };
+    let a55 = island_alpha(cx);
+    assert!((a55 - 0.545).abs() <= 0.02, "default 55%: {a55:.3}");
+
+    // Settings shows both Translucency and Translucency Opacity.
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(find(cx, &fx, "setting-translucency").is_some());
+    assert!(find(cx, &fx, "setting-translucency-opacity").is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+
+    // Changing opacity updates live.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.translucency_opacity = 20));
+    settle(cx, &fx);
+    let a20 = island_alpha(cx);
+    assert!((a20 - 0.20).abs() <= 0.02, "20%: {a20:.3}");
+
+    cx.update(|cx| AppState::update_settings(cx, |s| s.translucency_opacity = 100));
+    settle(cx, &fx);
+    let a100 = island_alpha(cx);
+    assert!(a100 >= 0.99, "100% solid: {a100:.3}");
+
+    // Toggling Translucency from the command palette explains that it applies
+    // to new windows, hides the opacity row in Settings, and keeps the live
+    // window's built material unchanged.
+    run(cx, &fx, CommandId::ToggleTranslucency);
+    assert!(!cx.read(|cx| AppState::get(cx).settings.translucency));
+    assert_eq!(
+        cx.update_window(fx.handle, |_, w, cx| ui::layout::window_material(w, cx))
+            .unwrap(),
+        Some(Material::Vibrancy),
+        "live window keeps its built material"
+    );
+    let toasts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    // `toggleTranslucency` explains it on Windows only.
+    assert!(
+        !toasts
+            .iter()
+            .any(|t| t.contains("Translucency changes apply to new windows.")),
+        "no toast for macOS vibrancy: {toasts:?}"
+    );
+    cx.update(|cx| cx.global_mut::<AppState>().platform_material = Some(Material::Acrylic));
+    run(cx, &fx, CommandId::ToggleTranslucency);
+    let toasts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.contains("Translucency changes apply to new windows.")),
+        "the Windows toast: {toasts:?}"
+    );
+    run(cx, &fx, CommandId::ToggleTranslucency);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(find(cx, &fx, "setting-translucency").is_some());
+    assert!(
+        find(cx, &fx, "setting-translucency-opacity").is_none(),
+        "opacity row hidden when translucency is off"
+    );
+}
+
+fn entry(fx: &Fixture, name: &str) -> String {
+    let root = fs::canonicalize(fx._dir.path()).unwrap();
+    format!(
+        "entry-{}",
+        explorer_gpui::domain::wire::to_wire(&root.join(name))
+    )
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// The topmost painted fill exactly at `b` (window pixels).
+fn fill_of(quads: &[Quad], scale: f32, b: Bounds<Pixels>) -> Option<Quad> {
+    let device = |v: Pixels| (f32::from(v) * scale).round();
+    quads
+        .iter()
+        .rev()
+        .find(|q| {
+            q.bounds.origin.x.0.round() == device(b.origin.x)
+                && q.bounds.origin.y.0.round() == device(b.origin.y)
+                && q.bounds.size.width.0.round() == device(b.size.width)
+                && q.bounds.size.height.0.round() == device(b.size.height)
+                && !q.background.is_transparent()
+        })
+        .cloned()
+}
+
+fn solid(q: &Quad) -> gpui_kit::Hsla {
+    match common::paint::paint_at(
+        q,
+        1.0,
+        Point::new(
+            q.bounds.origin.x.0 + q.bounds.size.width.0 / 2.,
+            q.bounds.origin.y.0 + q.bounds.size.height.0 / 2.,
+        ),
+    ) {
+        Some(common::paint::Paint::Solid(c)) => c,
+        other => panic!("not a solid fill: {other:?}"),
+    }
+}
+
+fn height(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> f32 {
+    let id = id.into();
+    let name = format!("{id:?}");
+    f32::from(
+        find(cx, fx, id)
+            .unwrap_or_else(|| panic!("{name} drawn"))
+            .size
+            .height,
+    )
+}
+
+/// `compact-density.css` (#1878): Compact shrinks every chrome height of
+/// the applied layout (30px title bar, 26px tabs, 32px toolbar with 24px
+/// buttons and a 24px address field, 22px sidebar entries, column header
+/// and Details rows, 20px status bar), and only those.
+#[gpui_kit::test]
+fn compact_density_draws_every_chrome_height(cx: &mut TestAppContext) {
+    for (compact, want) in [
+        (false, [38., 30., 40., 28., 30., 34., 32., 28.]),
+        (true, [30., 26., 32., 24., 24., 22., 22., 20.]),
+    ] {
+        let fx = fixture_with(cx, 1200., DEFAULT_ID, move |s| {
+            s.compact = compact;
+            s.show_window_controls = true;
+            s.zoom_level = 100;
+        });
+        let row = entry(&fx, "notes.md");
+        let got = [
+            height(cx, &fx, "title-bar"),
+            height(cx, &fx, ("tab", 0usize)),
+            height(cx, &fx, "nav-bar"),
+            height(cx, &fx, "back"),
+            height(cx, &fx, "breadcrumbs"),
+            height(cx, &fx, "side-Bookmarks-0"),
+            height(cx, &fx, SharedString::from(row)),
+            height(cx, &fx, "status-bar"),
+        ];
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            assert!(
+                (g - w).abs() <= 0.5,
+                "compact {compact}: height {i} is {g}, want {w} ({got:?})"
+            );
+        }
+        let header = height(cx, &fx, "details-header");
+        assert!(
+            if compact {
+                (22.0..23.5).contains(&header)
+            } else {
+                header > 30.0
+            },
+            "compact {compact}: column header {header}"
+        );
+    }
+}
+
+/// `hairline-ledger.css`: square ruled tabs and buttons, square colour
+/// markers for the sidebar's icons, 28px rows, and a selected Details row
+/// that inverts ink and background; a selected List entry is ruled in the
+/// accent instead.
+#[gpui_kit::test]
+fn hairline_ledger_draws_its_ruled_square_components(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "hairline-ledger", |s| {
+        s.show_window_controls = true;
+        s.zoom_level = 100;
+        s.theme = "light".into();
+    });
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    assert!((height(cx, &fx, ("tab", 0usize)) - 34.).abs() <= 0.5);
+    assert!((height(cx, &fx, "nav-bar") - 36.).abs() <= 0.5);
+    assert!((height(cx, &fx, "status-bar") - 24.).abs() <= 0.5);
+    let marker = get(cx, &fx, "side-marker-Bookmarks-0");
+    assert!(near(marker.size.width, 8.) && near(marker.size.height, 8.));
+    let row = entry(&fx, "notes.md");
+    assert!((height(cx, &fx, SharedString::from(row.clone())) - 28.).abs() <= 0.5);
+    let (painted, scale) = quads(cx, &fx);
+    // A square 1px rule: GPUI paints a square border as its four edges,
+    // each the button's quad masked to a 1px strip.
+    let b = get(cx, &fx, "back");
+    let edges: Vec<&Quad> = painted
+        .iter()
+        .filter(|q| {
+            (q.bounds.origin.x.0 - f32::from(b.origin.x) * scale).abs() < 0.5
+                && (q.bounds.origin.y.0 - f32::from(b.origin.y) * scale).abs() < 0.5
+                && !q.background.is_transparent()
+                && (q.content_mask.bounds.size.width.0 - scale).abs() < 0.01
+        })
+        .collect();
+    assert_eq!(edges.len(), 2, "the back button's left and right rules");
+    assert!(
+        edges.iter().all(|q| q.corner_radii.top_left.0 == 0.0),
+        "square nav buttons"
+    );
+    click(cx, &fx, SharedString::from(row.clone()));
+    let (painted, scale) = quads(cx, &fx);
+    let sel = fill_of(&painted, scale, get_id(cx, &fx, &row)).expect("the selected row's fill");
+    assert!(
+        common::paint::same(solid(&sel), explorer_gpui::ui::theme::hsla(t.text_primary)),
+        "a selected Details row inverts: {:?}",
+        sel.background
+    );
+    assert_eq!(sel.corner_radii.top_left.0, 0.0, "square rows");
+    assert!(
+        sel.border_widths.left.0 == 0.0 || sel.border_color.is_transparent(),
+        "no accent bar"
+    );
+}
+
+fn get_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<Pixels> {
+    find(cx, fx, SharedString::from(id.to_string())).unwrap_or_else(|| panic!("{id} drawn"))
+}
+
+/// `soft-cards.css`: the tabs float on the backdrop as small 28px cards in
+/// a 34px bar, 6px in from the window's left; a selected row is a 4px
+/// accent wash without the side bar.
+#[gpui_kit::test]
+fn soft_cards_draws_card_tabs_and_washed_rows(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "soft-cards", |s| {
+        s.show_window_controls = true;
+        s.zoom_level = 100;
+        s.theme = "dark".into();
+    });
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    assert!((height(cx, &fx, "title-bar") - 34.).abs() <= 0.5);
+    let tab = get_tab(cx, &fx, 0);
+    assert!((f32::from(tab.size.height) - 28.).abs() <= 0.5, "{tab:?}");
+    assert!(
+        near(tab.left(), 6.0),
+        "the first tab lines up with the cards: {tab:?}"
+    );
+    let (painted, scale) = quads(cx, &fx);
+    let card = fill_of(&painted, scale, tab).expect("the active tab is a card");
+    assert!((card.corner_radii.bottom_left.0 / scale - 6.0).abs() < 0.01);
+    // `.tab.active`'s 2px top outranks Soft Cards' 1px tab border; its
+    // colour is the card edge's, not the accent. Read what paints down the
+    // tab's middle and in from its left side.
+    use common::paint::{same, top_paint, Paint};
+    let lt = cx
+        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+        .unwrap();
+    let edge = ui::theme::hsla(lt.tab.active_border.expect("a card border").color);
+    let is_edge = |p: Point<f32>| matches!(top_paint(&painted, scale, p), Some(Paint::Solid(c)) if same(c, edge));
+    let (x, y) = (f32::from(tab.center().x), f32::from(tab.top()));
+    assert!(
+        is_edge(Point::new(x, y + 0.5)) && is_edge(Point::new(x, y + 1.5)),
+        "a 2px top in the edge colour"
+    );
+    assert!(!is_edge(Point::new(x, y + 2.5)), "and no more");
+    let (lx, my) = (f32::from(tab.left()), f32::from(tab.center().y));
+    assert!(
+        is_edge(Point::new(lx + 0.5, my)) && !is_edge(Point::new(lx + 1.5, my)),
+        "1px sides"
+    );
+    assert!(!same(edge, ui::theme::hsla(t.accent)), "not the accent");
+    let row = entry(&fx, "notes.md");
+    click(cx, &fx, SharedString::from(row.clone()));
+    let (painted, scale) = quads(cx, &fx);
+    let sel = fill_of(&painted, scale, get_id(cx, &fx, &row)).expect("the selected row's fill");
+    assert!((sel.corner_radii.top_left.0 / scale - 4.0).abs() < 0.01);
+    assert!(
+        sel.border_widths.left.0 == 0.0 || sel.border_color.is_transparent(),
+        "no side bar"
+    );
+}
+
+/// Premium Theme Effects: the crumbs are 12px accent-tinted pills, 3px
+/// apart (`light.css`); without it they are transparent.
+#[gpui_kit::test]
+fn premium_breadcrumbs_draw_as_accent_pills(cx: &mut TestAppContext) {
+    for premium in [true, false] {
+        let fx = fixture_with(cx, 1200., DEFAULT_ID, move |s| {
+            s.zoom_level = 100;
+            s.theme = "light".into();
+            s.premium_theme = premium;
+        });
+        let (painted, scale) = quads(cx, &fx);
+        let anchor = get(cx, &fx, "crumb-anchor");
+        let pill = fill_of(&painted, scale, anchor);
+        let centre = Point::new(
+            f32::from(anchor.origin.x + anchor.size.width / 2.),
+            f32::from(anchor.origin.y + anchor.size.height / 2.),
+        );
+        if premium {
+            let pill = pill.expect("the anchor crumb paints its pill");
+            // 12px, clamped to half the crumb's height as CSS does.
+            let want = 12.0f32.min(f32::from(anchor.size.height) / 2.0);
+            let got = pill.corner_radii.top_left.0 / scale;
+            assert!((got - want).abs() < 0.01, "radius {got}, want {want}");
+            // A rounded clip splits the quad into masked pieces: read the
+            // colour on top at the crumb's centre.
+            let c = match common::paint::top_paint(&painted, scale, centre) {
+                Some(common::paint::Paint::Solid(c)) => c.to_rgb(),
+                other => panic!("the pill's fill: {other:?}"),
+            };
+            assert!((c.a - 0.05).abs() < 0.01 && c.b > 0.7, "{c:?}");
+        } else {
+            assert!(pill.is_none(), "flat crumbs paint nothing: {pill:?}");
+        }
+    }
+}
+
+fn frame_bars(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    frame: &str,
+    id: &'static str,
+) -> Vec<Bounds<Pixels>> {
+    let frame = SharedString::from(frame.to_string());
+    cx.update_window(fx.handle, |_, w, _| {
+        w.within(frame)
+            .find_all(id)
+            .iter()
+            .map(|e| e.bounds())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// `ExplorerPane.svelte` holds its own `NavigationBar`: in a split, each
+/// pane's bar sits inside its own island, shows its own folder, and a
+/// press on another pane's bar makes that pane the active one.
+#[gpui_kit::test]
+fn split_panes_each_have_their_own_navigation_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., FLOATING_ISLANDS_ID);
+    set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::SplitRight);
+    let all = cx
+        .update_window(fx.handle, |_, w, _| w.find_all("nav-bar").len())
+        .unwrap();
+    assert_eq!(all, 2, "one bar per pane");
+    for frame in ["pane-frame-1", "pane-frame-2"] {
+        let island = get_id(cx, &fx, frame);
+        let bars = frame_bars(cx, &fx, frame, "nav-bar");
+        assert_eq!(bars.len(), 1, "{frame} has its own bar");
+        let bar = bars[0];
+        assert!(
+            bar.left() >= island.left()
+                && bar.right() <= island.right()
+                && near(bar.top(), f32::from(island.top()) + 1.0),
+            "{frame}'s bar heads its island: {bar:?} in {island:?}"
+        );
+    }
+    // Pane 2 (the active one) goes into Documents: only its bar follows.
+    let root = fs::canonicalize(fx._dir.path()).unwrap();
+    let docs = explorer_gpui::domain::wire::to_wire(&root.join("Documents"));
+    cx.update(|cx| {
+        let pane = fx.ws.read(cx).active_pane();
+        pane.update(cx, |p, cx| p.navigate(&docs, cx));
+    });
+    settle(cx, &fx);
+    let crumbs = |cx: &mut TestAppContext, frame: &str| {
+        let frame = SharedString::from(frame.to_string());
+        cx.update_window(fx.handle, |_, w, _| {
+            (0..64)
+                .filter(|i| {
+                    w.within(frame.clone())
+                        .try_find(SharedString::from(format!("crumb-{i}")))
+                        .is_some()
+                })
+                .count()
+        })
+        .unwrap()
+    };
+    let (one, two) = (crumbs(cx, "pane-frame-1"), crumbs(cx, "pane-frame-2"));
+    assert_eq!(two, one + 1, "pane 2's bar shows Documents, pane 1's not");
+    // A press on pane 1's bar activates pane 1.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within(SharedString::from("pane-frame-1"))
+            .click("crumb-anchor", cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let active = cx.read(|cx| fx.ws.read(cx).workspace().active_pane());
+    assert_eq!(active, 1, "the pressed bar's pane is active");
+    // A button on the other pane's bar hands that pane the keyboard too:
+    // list keys go to the pane the toolbar now acts on.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within(SharedString::from("pane-frame-2")).click("up", cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let (active, focused) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            let ws = fx.ws.read(cx);
+            let id = ws.workspace().active_pane();
+            let pane = ws.pane(id).expect("the active pane").read(cx);
+            (id, pane.focus_handle_ref().is_focused(w))
+        })
+        .unwrap();
+    assert_eq!(active, 2, "the pressed button's pane is active");
+    assert!(focused, "and holds the keyboard");
+    // So does a press on the bar's empty space (its left padding).
+    use gpui_kit::test::ClickOptions;
+    let bar = frame_bars(cx, &fx, "pane-frame-1", "nav-bar")[0];
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_with_options(
+            "pane-frame-1",
+            ClickOptions::new()
+                .with_offset(gpui_kit::point(px(3.), px(f32::from(bar.size.height) / 2.))),
+            cx,
+        )
+    })
+    .ok();
+    settle(cx, &fx);
+    let active = cx.read(|cx| fx.ws.read(cx).workspace().active_pane());
+    assert_eq!(active, 1, "a press on the bar's empty space");
+}
+
+/// Floating Islands without the sidebar hoists a lone pane's Miller
+/// columns into their own island on the left (`millerHoistedToIsland`,
+/// #434); a split keeps them inline in each pane (#1699), and so does a
+/// flat layout.
+#[gpui_kit::test]
+fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| {
+        s.show_sidebar = false;
+        s.miller_layers = 1;
+        s.zoom_level = 100;
+    });
+    let island = find(cx, &fx, "miller-island").expect("the Miller island");
+    let panes = get(cx, &fx, "pane-column");
+    assert!(
+        near(island.left(), 6.0),
+        "where the sidebar stood: {island:?}"
+    );
+    assert!(
+        near(panes.left() - island.right(), 8.0),
+        "the gap: {island:?} {panes:?}"
+    );
+    let columns = get(cx, &fx, "miller-1");
+    assert!(
+        columns.left() >= island.left() && columns.right() <= island.right(),
+        "the columns are inside the island"
+    );
+    let (painted, scale) = quads(cx, &fx);
+    // `floating-islands.css`: rounded and shadowed, without a border.
+    let (r, _, _) = island_box(&painted, scale, island).expect("the island paints its box");
+    assert!((r - 14.0).abs() < 0.01, "radius {r}");
+    // Its four corners are clear: nothing inside paints into them.
+    let d = px(1.5);
+    for (corner, inside, outside) in [
+        (
+            "top-left",
+            (island.left() + d, island.top() + d),
+            (island.left() - d, island.top() + d),
+        ),
+        (
+            "top-right",
+            (island.right() - d, island.top() + d),
+            (island.right() + d, island.top() + d),
+        ),
+        (
+            "bottom-left",
+            (island.left() + d, island.bottom() - d),
+            (island.left() - d, island.bottom() - d),
+        ),
+        (
+            "bottom-right",
+            (island.right() - d, island.bottom() - d),
+            (island.right() + d, island.bottom() - d),
+        ),
+    ] {
+        let at = |p: (Pixels, Pixels)| {
+            seen_at(
+                &painted,
+                scale,
+                gpui_kit::point(f32::from(p.0), f32::from(p.1)),
+            )
+        };
+        let (a, b) = (at(inside), at(outside));
+        assert!(
+            a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 0.01),
+            "the Miller island's {corner} corner is clear: {a:?} vs {b:?}"
+        );
+    }
+    // Drawn once: not inline in the pane too.
+    let inline = cx
+        .update_window(fx.handle, |_, w, _| w.find_all("miller-1").len())
+        .unwrap();
+    assert_eq!(inline, 1);
+    // A split puts the columns back in each pane.
+    run(cx, &fx, CommandId::SplitRight);
+    assert!(
+        find(cx, &fx, "miller-island").is_none(),
+        "no island in a split"
+    );
+    let frame = get_id(cx, &fx, "pane-frame-1");
+    let back = get(cx, &fx, "miller-1");
+    assert!(back.left() >= frame.left() && back.right() <= frame.right());
+    // The sidebar shown, or a flat layout: inline.
+    let fx = fixture_with(cx, 1200., DEFAULT_ID, |s| {
+        s.show_sidebar = false;
+        s.miller_layers = 1;
+    });
+    assert!(
+        find(cx, &fx, "miller-island").is_none(),
+        "Default stays inline"
+    );
+    let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| s.miller_layers = 1);
+    assert!(
+        find(cx, &fx, "miller-island").is_none(),
+        "the sidebar shown: inline"
+    );
+}
+
+/// `context-menu-island-position.spec.ts` (#1734, #1785): with three tabs
+/// over Floating Islands and the preview island beside the panes, a row's
+/// menu opens at the pointer and paints above the later preview island,
+/// opaque.
+#[gpui_kit::test]
+fn the_context_menu_opens_at_the_pointer_above_later_islands(cx: &mut TestAppContext) {
+    use gpui_kit::test::ClickOptions;
+    use gpui_kit::{point, MouseButton};
+    let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| {
+        s.zoom_level = 100;
+        s.show_preview_pane = true;
+        s.preview_pane_position = "right".into();
+    });
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::NewTab);
+    let panes = get(cx, &fx, "pane-column");
+    let preview = get(cx, &fx, "preview-dock");
+    let row_id = entry(&fx, "notes.md");
+    let row = get_id(cx, &fx, &row_id);
+    let at = point(panes.right() - px(60.), row.center().y);
+    let offset = point(at.x - row.left(), at.y - row.top());
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_with_options(
+            SharedString::from(row_id.clone()),
+            ClickOptions::new()
+                .with_button(MouseButton::Right)
+                .with_offset(offset),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let menu = find(cx, &fx, "popup-menu").expect("the row's menu opened");
+    let off = (menu.left() - at.x).abs().max((menu.top() - at.y).abs());
+    assert!(off <= px(2.), "at the pointer: {menu:?} vs {at:?}");
+    assert!(
+        menu.right() > preview.left() + px(20.),
+        "the menu overhangs the preview island: {menu:?} {preview:?}"
+    );
+    let (painted, scale) = quads(cx, &fx);
+    let probe = Point::new(f32::from(preview.left()) + 10., f32::from(menu.center().y));
+    let on_top = common::paint::top_paint(&painted, scale, probe);
+    // The menu's own surface there (a rounded box paints as masked pieces).
+    let device = |v: Pixels| (f32::from(v) * scale).round();
+    let menu_fill = painted
+        .iter()
+        .rev()
+        .filter(|q| {
+            q.bounds.origin.x.0.round() == device(menu.origin.x)
+                && q.bounds.origin.y.0.round() == device(menu.origin.y)
+        })
+        .find_map(|q| common::paint::paint_at(q, scale, probe));
+    assert!(
+        matches!(menu_fill, Some(common::paint::Paint::Solid(c)) if c.a > 0.999),
+        "the menu is opaque: {menu_fill:?}"
+    );
+    assert_eq!(
+        on_top, menu_fill,
+        "the menu, not the preview, is on top there"
+    );
+}
+
+/// `tab-outline-matrix-islands.spec.ts` (`atRestAndHover`): hovering an
+/// inactive tab, or the selected one, changes nothing outside that tab:
+/// not the selected tab's outline, the seam it cuts into the island, the
+/// strip's shade nor any island's shadow. Each frame's quads outside the
+/// hovered tab must equal the frame at rest, in light and dark themes and
+/// at 100% and 140% zoom.
+#[gpui_kit::test]
+fn hovering_a_tab_leaves_the_island_seam_and_outline_unchanged(cx: &mut TestAppContext) {
+    for (theme, zoom) in [("dark", 100), ("light", 140)] {
+        let fx = fixture(cx, 1200., FLOATING_ISLANDS_ID);
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        set_zoom(cx, &fx, zoom);
+        run(cx, &fx, CommandId::NewTab);
+        run(cx, &fx, CommandId::NewTab);
+        cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        let outside = |quads: Vec<Quad>, scale: f32, tab: Bounds<Pixels>| -> Vec<String> {
+            let tab = common::paint::f32_bounds(tab);
+            quads
+                .into_iter()
+                .filter(|q| {
+                    let b = q.bounds;
+                    let (l, t) = (b.origin.x.0 / scale, b.origin.y.0 / scale);
+                    let (r, bt) = (l + b.size.width.0 / scale, t + b.size.height.0 / scale);
+                    !(l >= tab.left() - 0.5
+                        && r <= tab.right() + 0.5
+                        && t >= tab.top() - 0.5
+                        && bt <= tab.bottom() + 0.5)
+                })
+                .map(|q| format!("{q:?}"))
+                .collect()
+        };
+        let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds());
+        assert!(seam.is_some(), "{theme} {zoom}%: the seam is cut");
+        for hovered in [0usize, 1, 2] {
+            let tab = get_tab(cx, &fx, hovered);
+            // At rest: the pointer away from the strip.
+            cx.update_window(fx.handle, |_, w, cx| w.hover("status-bar", cx))
+                .unwrap();
+            settle(cx, &fx);
+            let (q, scale) = quads(cx, &fx);
+            let rest_all = q.len();
+            let rest = outside(q, scale, tab);
+            cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", hovered), cx))
+                .unwrap();
+            settle(cx, &fx);
+            let (q, scale) = quads(cx, &fx);
+            let hover_all = q.len();
+            let hover = outside(q, scale, tab);
+            let case = format!("{theme} {zoom}%: hovering tab {hovered}");
+            // The hover took: an inactive tab gains its pill.
+            if hovered != 1 {
+                assert!(hover_all > rest_all, "{case}: no hover pill");
+            }
+            assert_eq!(rest.len(), hover.len(), "{case}: quads outside the tab");
+            if let Some(i) = (0..rest.len()).find(|&i| rest[i] != hover[i]) {
+                panic!(
+                    "{case}: changed outside the tab:\n{}\n{}",
+                    rest[i], hover[i]
+                );
+            }
+            assert_eq!(
+                cx.read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds()),
+                seam,
+                "{case}: the seam moved"
+            );
+        }
+    }
+}
+
+/// `atRestAndHover` with 12 tabs: when the strip overflows, the selected
+/// tab scrolls into the viewport and the seam records its box there (the
+/// bounds the raster cuts the hole at; the raster itself is
+/// `domain::island_seam`'s, tested there).
+#[gpui_kit::test]
+fn an_overflowing_strip_keeps_the_seam_under_the_selected_tab(cx: &mut TestAppContext) {
+    // Shrinking tabs fit 12 in the shell (the WebView's 12 overflow), so
+    // open enough to overflow, then select one from the middle.
+    let fx = fixture(cx, 680., FLOATING_ISLANDS_ID);
+    for _ in 0..39 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    let viewport = get(cx, &fx, "tab-viewport");
+    assert!(
+        get_tab(cx, &fx, 0).right() <= viewport.left(),
+        "the strip overflows"
+    );
+    for _ in 0..12 {
+        run(cx, &fx, CommandId::PrevTab);
+    }
+    settle(cx, &fx);
+    let tab = get_tab(cx, &fx, 27);
+    assert!(
+        tab.left() >= viewport.left() && tab.right() <= viewport.right(),
+        "the selected tab is scrolled into view: {tab:?} in {viewport:?}"
+    );
+    let seam = cx
+        .read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds())
+        .expect("the seam records the selected tab");
+    assert_eq!(
+        (seam.left(), seam.right(), seam.bottom()),
+        (tab.left(), tab.right(), tab.bottom())
+    );
+}
+
+/// Soft Cards' cards are painted by their children (`sidebar-body`, the
+/// pane) inside a border on a region with no background of its own, so the
+/// WebView's 1px edge lies over the window body. GPUI blends a border over
+/// its quad's fill, which read 13 levels brighter (parity `softcards-main`).
+#[gpui_kit::test]
+fn soft_cards_card_edges_lie_over_the_window_body(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    use explorer_gpui::domain::layout::over_any;
+    let fx = fixture_with(cx, 1200., "soft-cards", |s| {
+        s.zoom_level = 100;
+        s.theme = "dark".into();
+    });
+    let lt = cx
+        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+        .unwrap();
+    let (painted, scale) = quads(cx, &fx);
+    for (name, panel, b) in [
+        ("sidebar", &lt.sidebar, get(cx, &fx, "sidebar-container")),
+        ("pane", &lt.panes, get(cx, &fx, "pane-column")),
+    ] {
+        let border = panel.border.expect("a card has a border").color;
+        let edge = panel.edge_fill.expect("a child paints the card");
+        let want = ui::theme::hsla(over_any(border, over_any(edge, lt.app.color)));
+        let at = Point::new(f32::from(b.left()) + 0.5, f32::from(b.center().y));
+        match top_paint(&painted, scale, at) {
+            Some(Paint::Solid(c)) => assert!(same(c, want), "{name} edge {c:?}, want {want:?}"),
+            other => panic!("{name}: edge paints {other:?}"),
+        }
+    }
+}
+
+/// Hairline Ledger hides `[data-region="tab"]::before`, which is the hover
+/// pill: hovering an inactive tab paints nothing more there. Default's
+/// pill shows, with `--radius-sm` corners.
+#[gpui_kit::test]
+fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
+    for (layout, pill) in [("hairline-ledger", false), (DEFAULT_ID, true)] {
+        let fx = fixture_with(cx, 1200., layout, |s| s.zoom_level = 100);
+        run(cx, &fx, CommandId::NewTab);
+        let tab = common::paint::f32_bounds(get_tab(cx, &fx, 0));
+        let inside = |cx: &mut TestAppContext| {
+            let (q, scale) = quads(cx, &fx);
+            q.into_iter()
+                .filter(|q| {
+                    let b = q.bounds;
+                    let mid = gpui_kit::point(
+                        (b.origin.x.0 + b.size.width.0 / 2.) / scale,
+                        (b.origin.y.0 + b.size.height.0 / 2.) / scale,
+                    );
+                    // Solid fills only: a hovered title's fade recolours.
+                    tab.contains(&mid)
+                        && b.size.height.0 / scale > 12.0
+                        && q.background.as_solid().is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+        cx.update_window(fx.handle, |_, w, cx| w.hover("status-bar", cx))
+            .unwrap();
+        settle(cx, &fx);
+        let rest: Vec<String> = inside(cx).iter().map(|q| format!("{q:?}")).collect();
+        cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        let added: Vec<Quad> = inside(cx)
+            .into_iter()
+            .filter(|q| !rest.contains(&format!("{q:?}")))
+            .collect();
+        assert_eq!(!added.is_empty(), pill, "{layout}: a hover pill {added:?}");
+        if pill {
+            let scale = quads(cx, &fx).1;
+            let radii: Vec<f32> = added
+                .iter()
+                .map(|q| q.corner_radii.top_left.0 / scale)
+                .collect();
+            assert!(
+                radii.iter().any(|r| (r - 8.0).abs() < 0.01),
+                "{layout}: --radius-sm corners, {radii:?}"
+            );
+        }
+    }
 }

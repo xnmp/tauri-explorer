@@ -11,18 +11,23 @@
 //! loaded base sheet (Hairline Ledger, Soft Cards: plain `:root` rules), then
 //! the user's file, then `compact-density.css` while Compact is on. The root
 //! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
-//! and `data-density`. This shell has no native window material, so
-//! `[data-material]`/`[data-native-backdrop]` never match (the opaque
-//! branch of every layout applies) and reduced transparency is off.
+//! and `data-density`, plus `data-material`/`data-native-backdrop` when the
+//! window has a native material (`Context::material`: macOS vibrancy,
+//! Windows acrylic or mica; never on Linux) and the reduced-transparency
+//! media query when the system asks for it (`Context::reduced_transparency`).
 //!
 //! The native rules (component CSS the layouts override, cited per field)
 //! are the only hand-written values: [`Component`].
 
 use std::collections::HashMap;
 
+use explorer_platform::translucency::Material;
+
 use crate::domain::layout_css::{self, Cascade, Env, Invalid, Num};
+use crate::domain::material_compensation;
 use crate::domain::theme::Rgba;
 use crate::domain::theme_css;
+use crate::domain::vibrancy_opacity::{self, TRANSLUCENCY_OPACITY_DEFAULT};
 
 /// The built-in layout every unknown or broken id falls back to.
 pub const DEFAULT_ID: &str = "default";
@@ -297,6 +302,27 @@ pub struct Context {
     /// zoom is CSS `zoom` in the WebView, which leaves it alone).
     pub dppx: f32,
     pub status_bar: bool,
+    /// The native window material this window was built with (`None` on Linux
+    /// or when translucency was off at window creation).
+    pub material: Option<Material>,
+    /// `translucencyOpacity` (20–100%, default 55): drives the coverage vars
+    /// when `material` is `Some`.
+    pub translucency_opacity: u32,
+    /// `prefers-reduced-transparency: reduce`: makes translucent surfaces solid.
+    pub reduced_transparency: bool,
+}
+
+impl Context {
+    pub const fn opaque(compact: bool, dppx: f32, status_bar: bool) -> Self {
+        Self {
+            compact,
+            dppx,
+            status_bar,
+            material: None,
+            translucency_opacity: TRANSLUCENCY_OPACITY_DEFAULT,
+            reduced_transparency: false,
+        }
+    }
 }
 
 /// One box shadow (CSS pixels).
@@ -359,11 +385,29 @@ pub struct Panel {
     pub radius: f32,
     pub border: Option<Stroke>,
     pub shadows: Vec<Shadow>,
+    /// A 1px top inset catch-light overlay painted above the panel's children
+    /// (Soft Cards' `::after { box-shadow: inset 0 1px 0 var(--soft-cards-highlight) }`).
+    pub top_highlight: Option<Rgba>,
+    /// The container's own fill, which its border composites over, when a
+    /// child paints `fill` inside the border (Soft Cards' cards: the
+    /// region has no background of its own and `sidebar-body` or the pane
+    /// paints the card, so the 1px edge lies over the window body, not over
+    /// the card). `None`: `fill` is the container's own.
+    pub edge_fill: Option<Rgba>,
     /// The whole panel's opacity (an inactive split pane fades, #1699).
     pub opacity: f32,
 }
 
 impl Panel {
+    /// A child paints `body` inside the border, over the container's own
+    /// fill: the card shows both, the border only the container's.
+    fn paint_body(&mut self, body: Rgba) {
+        if body.3 > 0 {
+            self.edge_fill = Some(self.fill);
+            self.fill = over_any(body, self.fill);
+        }
+    }
+
     /// Whether it reads as an island: rounded, outlined or lifted.
     pub fn is_island(&self) -> bool {
         self.radius > 0.0 || self.border.is_some() || self.shadows.iter().any(|s| !s.inset)
@@ -403,19 +447,56 @@ impl Panel {
 /// The title row's tab seam (the active tab owns the window, #1785).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabSeam {
+    /// The title bar's height (`[data-region="titlebar"]`, 38 / Soft Cards 34 / Compact 30).
+    pub titlebar_height: f32,
+    /// One tab's height (`[data-region="tab"]`, 30 / HL 34 / SC 28 / Compact 26 / SC+Compact 24).
+    pub tab_height: f32,
+    /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
+    /// (Soft Cards: 6px; Hairline Ledger: 0px; None: default lead / surface-radius clearance).
+    pub strip_padding_left: Option<f32>,
     /// The strip around the tabs.
     pub shade: Rgba,
     /// The title bar's own fill, under the shade (None: the window body).
     pub titlebar: Option<Rgba>,
     /// The outline round the tab and along the surface's top edge.
     pub edge: Rgba,
-    /// The surface's top corners (`--islands-surface-radius`).
+    /// The surface's top corners (`--islands-surface-radius`; 0 where the
+    /// tab does not own the window).
     pub surface_radius: f32,
+    /// The active tab owns the window: the title bar draws its seam
+    /// (`tabOwnsWindow`: Default, Floating Islands and Hairline Ledger; a
+    /// base fact, not CSS). Soft Cards' tabs are cards on the backdrop.
+    pub owns_window: bool,
     /// The active tab's even lift and right-falling key shadow.
     pub lift: Option<Rgba>,
     pub key: Option<Rgba>,
     /// The tab's top corners before narrowing to half its width.
     pub tab_radius: f32,
+    /// An inactive tab's hover pill (`.tab:hover:not(.active)::before`),
+    /// unless a layout hides `[data-region="tab"]::before` (Hairline Ledger).
+    pub hover_pill: bool,
+    /// The pill's corners: `var(--radius-sm)` whatever the tab's own.
+    pub pill_radius: f32,
+    /// The tab's bottom corners (0 for attached tabs; 6px for Soft Cards' floating card tabs).
+    pub bottom_radius: f32,
+    /// The active tab's own background fill when it draws as a standalone card (Soft Cards).
+    pub active_fill: Option<Rgba>,
+    /// The active tab's border when it draws as a standalone card (Soft Cards).
+    pub active_border: Option<Stroke>,
+    /// The active card tab's top border width, where `window-tab-bar.css`'s
+    /// `.tab-area .tab.active { border-top: 2px … }` (0,3,0) outranks a
+    /// layout's `[data-region="tab"] { border }` (0,2,0) and only an
+    /// `[aria-selected]` rule's colour wins (Soft Cards: a 2px top in the
+    /// card's edge colour). `None`: the top is `active_border`'s width.
+    pub active_top_width: Option<f32>,
+    /// The active tab's shadows (Soft Cards' inset top highlight).
+    pub active_shadows: Vec<Shadow>,
+    /// Whether the active tab draws the 2px `--accent` top bar (Default / Floating Islands).
+    pub active_accent_bar: bool,
+    /// Full-height right hairline between inactive tabs (Hairline Ledger).
+    pub right_rule: Option<Rgba>,
+    /// Whether inactive tabs draw the half-height `::after` separator.
+    pub show_separator: bool,
     /// The concave feet flare the tab into its surface.
     pub fillets: bool,
     /// Inactive tab titles, when the layout dims them.
@@ -441,6 +522,7 @@ pub struct LayoutTokens {
     pub sidebar: Panel,
     /// The sidebar's rule beside the file pane (an inset or outer 1px line).
     pub sidebar_rule: Option<Shadow>,
+    pub sidebar_style: SidebarStyle,
     /// A lone pane's container (`[data-region="panes"]`).
     pub panes: Panel,
     /// Each pane of a split, and the focused one's border and glow.
@@ -448,6 +530,17 @@ pub struct LayoutTokens {
     pub split_active: Panel,
     pub preview: Panel,
     pub miller: Panel,
+    /// The Miller columns' own fill (`[data-region="miller"]`:
+    /// `--miller-bg`, card-secondary; transparent in Floating Islands, where
+    /// the island or pane shows through).
+    pub miller_fill: Rgba,
+    /// The islands arrangement (`layout-theme.ts`: the base, not the CSS,
+    /// owns it): a single-pane tab without the sidebar hoists its Miller
+    /// columns into their own left island (`millerHoistedToIsland`, #434).
+    pub hoists_miller: bool,
+    pub scm: Panel,
+    /// `[data-region="scm"]`'s margin: top, right, bottom, left.
+    pub scm_margin: [f32; 4],
     pub terminal: Panel,
     /// The terminal island's margin: top, right, bottom, left.
     pub terminal_margin: [f32; 4],
@@ -456,6 +549,9 @@ pub struct LayoutTokens {
     pub terminal_rule: Option<Rgba>,
     pub status_bar: StatusBar,
     pub toolbar: Toolbar,
+    pub address_bar: AddressBar,
+    pub column_header: ColumnHeader,
+    pub row_style: RowStyle,
     pub tab: TabSeam,
     /// The preview body's divider on its docked edge, if drawn.
     pub preview_rule: Option<Rgba>,
@@ -465,14 +561,101 @@ pub struct LayoutTokens {
     pub split_divider: SplitDivider,
     /// `--layout-row-height` (Details rows), clamped to 20–64.
     pub row_height: f32,
+    /// Whether `body` uses a monospace typeface (Hairline Ledger chrome).
+    pub chrome_mono: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusBar {
     pub height: f32,
+    pub pad_x: f32,
+    pub font_size: f32,
+    pub mono: bool,
     pub fill: Rgba,
     /// The hairline above it (`box-shadow: 0 -1px 0 …`), if any.
     pub rule: Option<Rgba>,
+}
+
+/// Sidebar item & section header styling resolved from `[data-region="sidebar-*"]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidebarStyle {
+    pub item_min_height: f32,
+    pub item_pad_x: f32,
+    pub item_pad_y: f32,
+    pub item_radius: f32,
+    pub item_font_size: f32,
+    pub section_pad_top: f32,
+    pub section_pad_bottom: f32,
+    /// `.section-header`'s side padding (8px; Hairline Ledger 14px).
+    pub section_pad_x: f32,
+    pub section_radius: f32,
+    pub section_font_size: f32,
+    pub section_bold: bool,
+    /// Hairline Ledger replaces sidebar icons with 8×8 colour squares (#1871).
+    pub square_markers: bool,
+    pub mono: bool,
+}
+
+/// Address bar & breadcrumb styling (`NavigationBar.svelte`, `--breadcrumb-*`,
+/// `[data-region="address-bar"]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddressBar {
+    pub height: f32,
+    pub radius: f32,
+    pub pad_x: f32,
+    pub fill: Option<Rgba>,
+    pub border: Option<Stroke>,
+    pub crumb_bg: Option<Rgba>,
+    pub crumb_hover_bg: Option<Rgba>,
+    pub crumb_active_bg: Option<Rgba>,
+    pub crumb_text: Option<Rgba>,
+    pub crumb_separator: Option<Rgba>,
+    pub crumb_radius: f32,
+    pub crumb_gap: f32,
+    pub crumb_font_size: f32,
+    pub mono: bool,
+}
+
+/// Details column header styling (`[data-region="column-header"]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnHeader {
+    pub min_height: f32,
+    pub pad_y: f32,
+    pub button_pad_y: f32,
+    pub button_radius: f32,
+    pub bold: bool,
+    pub mono: bool,
+    pub fill: Option<Rgba>,
+    pub rule: Option<Rgba>,
+}
+
+/// Selected row presentation in Details vs List/Tiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowSelection {
+    /// Custom selected background (`None` uses the theme's `selection()`).
+    pub bg: Option<Rgba>,
+    /// Custom selected-row hover background (`None` uses `bg` or `pressed`).
+    pub hover_bg: Option<Rgba>,
+    /// Custom foreground text colour (Hairline Ledger Details inverts to `--background-solid`).
+    pub fg: Option<Rgba>,
+    /// 1px inset ring colour (Soft Cards: accent 55%; Hairline Ledger List/Tiles: accent).
+    pub ring: Option<Rgba>,
+    /// Whether the 3px accent side/bottom bar draws (`false` when the layout clears border-color).
+    pub bar: bool,
+}
+
+/// File list row geometry and decoration (`--layout-row-inset`, `[data-region="row"]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowStyle {
+    pub inset: f32,
+    pub radius: f32,
+    /// Bottom hairline rule between rows in Details and List (Hairline Ledger).
+    pub rule: Option<Rgba>,
+    pub details_font_size: f32,
+    pub cell_font_size: f32,
+    pub cell_mono: bool,
+    pub details_selected: RowSelection,
+    pub other_selected: RowSelection,
 }
 
 /// A panel's resize handle (`ResizeHandle.svelte`): a strip reaching
@@ -533,6 +716,12 @@ pub struct SplitGrip {
 pub struct Toolbar {
     pub fill: Rgba,
     pub rule: Option<Rgba>,
+    pub height: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub button_size: f32,
+    pub button_radius: f32,
+    pub button_border: Option<Stroke>,
 }
 
 /// The component stylesheets the layouts override (the native rules).
@@ -678,6 +867,11 @@ const COMPONENT: &[Component] = &[
         "transparent",
     ),
     c("[data-region=\"miller-island\"]", "box-shadow", "none"),
+    c(
+        "[data-region=\"miller\"]",
+        "background",
+        "var(--miller-bg, var(--background-card-secondary))",
+    ),
     // TerminalPanel.svelte (`.terminal-panel`)
     c("[data-region=\"terminal\"]", "margin", "0"),
     c(
@@ -707,6 +901,8 @@ const COMPONENT: &[Component] = &[
     c(SPLIT_GRIP, "background", "var(--text-tertiary)"),
     // StatusBar.svelte
     c("[data-region=\"status-bar\"]", "height", "28px"),
+    c("[data-region=\"status-bar\"]", "padding", "0 16px"),
+    c("[data-region=\"status-bar\"]", "font-size", "11px"),
     c(
         "[data-region=\"status-bar\"]",
         "background",
@@ -717,7 +913,34 @@ const COMPONENT: &[Component] = &[
         "box-shadow",
         "0 -1px 0 var(--layout-hairline, var(--divider))",
     ),
+    // Sidebar.svelte: section headers & items
+    c(
+        "[data-region=\"sidebar-section-header\"]",
+        "padding",
+        "6px 8px",
+    ),
+    c(
+        "[data-region=\"sidebar-section-header\"]",
+        "border-radius",
+        "4px",
+    ),
+    c(
+        "[data-region=\"sidebar-section-header\"]",
+        "font-size",
+        "11px",
+    ),
+    c(
+        "[data-region=\"sidebar-section-header\"]",
+        "font-weight",
+        "600",
+    ),
+    c("[data-region=\"sidebar-item\"]", "min-height", "34px"),
+    c("[data-region=\"sidebar-item\"]", "padding", "7px 12px"),
+    c("[data-region=\"sidebar-item\"]", "border-radius", "8px"),
+    c("[data-region=\"sidebar-item\"]", "font-size", "13px"),
     // NavigationBar.svelte
+    c("[data-region=\"toolbar\"]", "height", "40px"),
+    c("[data-region=\"toolbar\"]", "padding", "4px 10px"),
     c(
         "[data-region=\"toolbar\"]",
         "background",
@@ -728,13 +951,74 @@ const COMPONENT: &[Component] = &[
         "border-bottom-color",
         "var(--layout-hairline, var(--divider))",
     ),
+    c("[data-region=\"toolbar\"] button", "border-radius", "8px"),
+    c(
+        "[data-region=\"toolbar\"]>div:not([data-region])>button",
+        "width",
+        "28px",
+    ),
+    c("[data-region=\"address-bar\"]", "height", "30px"),
+    c("[data-region=\"address-bar\"]", "padding", "0 10px"),
+    c("[data-region=\"address-bar\"]", "border-radius", "9999px"),
+    c("[data-region=\"address-bar\"] button", "font-size", "13px"),
+    // DetailsView.svelte & FileItem.svelte
+    c("[data-region=\"column-header\"]", "min-height", "0px"),
+    c("[data-region=\"column-header\"]", "padding", "6px 16px"),
+    c(
+        "[data-region=\"column-header\"]",
+        "background",
+        "var(--layout-chrome-surface, var(--column-header-surface))",
+    ),
+    c(
+        "[data-region=\"column-header\"]",
+        "border-bottom-color",
+        "var(--layout-hairline, var(--divider))",
+    ),
+    c(
+        "[data-region=\"column-header\"] button",
+        "padding",
+        "4px 8px",
+    ),
+    c(
+        "[data-region=\"column-header\"] button",
+        "border-radius",
+        "3px",
+    ),
+    c(
+        "[data-region=\"column-header\"] button",
+        "font-weight",
+        "600",
+    ),
+    c("[data-region=\"row\"]", "border-radius", "8px"),
+    c(
+        "[data-region=\"file-list\"]:not([data-view=\"tiles\"])",
+        "font-size",
+        "13px",
+    ),
+    // ScmSidebarView.svelte
+    c("[data-region=\"scm\"]", "margin", "0"),
+    c("[data-region=\"scm\"]", "border", "none"),
+    c("[data-region=\"scm\"]", "border-radius", "0"),
+    c(
+        "[data-region=\"scm\"]",
+        "background",
+        "var(--background-card-secondary)",
+    ),
+    c("[data-region=\"scm\"]", "box-shadow", "none"),
     // TitleBar.svelte: .titlebar, .tab; tab seam marks (no layout: no seam)
+    c("[data-region=\"titlebar\"]", "height", "38px"),
     c(
         "[data-region=\"titlebar\"]",
         "background",
         "var(--layout-chrome-surface, var(--titlebar-surface))",
     ),
+    c("[data-region=\"tab\"]", "height", "30px"),
     c("[data-region=\"tab\"]", "border-radius", "8px 8px 0 0"),
+    c(
+        "[data-region=\"tab\"][aria-selected=\"true\"]",
+        "border-top",
+        "2px solid var(--accent)",
+    ),
 ];
 
 const RESIZE: &str = "[data-region=\"resize-handle\"]";
@@ -743,6 +1027,7 @@ const SPLIT_LINE_HOT: &str = "[data-region=\"split-divider\"]:is(:hover, :focus-
 const SPLIT_GRIP: &str = "[data-region=\"split-grip\"]";
 const SPLIT_GRIP_HOT: &str =
     "[data-region=\"split-divider\"]:is(:hover, :focus-visible) [data-region=\"split-grip\"]";
+const SPLIT_GRIP_HOT_ALL: &str = "[data-region=\"split-divider\"]:is(:hover, :focus-visible, [data-dragging]) [data-region=\"split-grip\"]";
 const SPLIT_GRIP_DRAG: &str =
     "[data-region=\"split-divider\"][data-dragging] [data-region=\"split-grip\"]";
 /// `.divider-handle` in a row split (`PaneLayoutView.svelte`): 3 × 24px,
@@ -767,11 +1052,18 @@ struct Resolver<'a> {
     cascade: Cascade,
     env: Env,
     theme: &'a ThemeVars<'a>,
+    /// Inline root custom properties (`document.documentElement.style`),
+    /// which outrank every stylesheet rule (Translucency Opacity coverage).
+    inline_vars: HashMap<String, String>,
 }
 
 impl Resolver<'_> {
-    /// A root custom property, the layout's over the theme's.
+    /// A root custom property: inline overrides first, then the layout's
+    /// cascade, then the theme's.
     fn var(&self, name: &str) -> Option<String> {
+        if let Some(v) = self.inline_vars.get(name) {
+            return Some(v.clone());
+        }
         self.cascade
             .get(&self.env, "", &format!("--{name}"))
             .map(str::to_string)
@@ -884,12 +1176,83 @@ impl Resolver<'_> {
             radius: self.radius(chain),
             border: self.border(chain),
             shadows: self.shadows(chain),
+            top_highlight: None,
+            edge_fill: None,
             opacity: self
                 .value(chain, "opacity")
                 .and_then(|v| layout_css::number(&v))
                 .map(|n| n.value())
                 .unwrap_or(1.0),
         }
+    }
+
+    fn top_highlight(&self, after_targets: &[&str]) -> Option<Rgba> {
+        self.shadows(after_targets)
+            .into_iter()
+            .find(|s| s.inset && s.y > 0.0 && s.blur == 0.0 && s.color.3 > 0)
+            .map(|s| s.color)
+    }
+
+    /// Whether the winning `font-weight` is semibold or heavier. The
+    /// `--font-weight-*` scale is the app root's (`+page.svelte`), not a
+    /// theme's, so it is read here; no weight at all means the component's
+    /// own semibold.
+    fn semibold(&self, chain: &[&str]) -> bool {
+        let Some(raw) = self.raw(chain, "font-weight") else {
+            return true;
+        };
+        let raw = raw.trim();
+        let weight = match raw {
+            "normal" => 400.0,
+            "bold" => 700.0,
+            _ if raw.starts_with("var(--font-weight-normal") => 400.0,
+            _ if raw.starts_with("var(--font-weight-medium") => 500.0,
+            _ if raw.starts_with("var(--font-weight-semibold") => 600.0,
+            _ if raw.starts_with("var(--font-weight-bold") => 700.0,
+            _ => raw.parse().unwrap_or(600.0),
+        };
+        weight >= 600.0
+    }
+
+    fn is_mono(&self, chain: &[&str]) -> bool {
+        self.value(chain, "font-family")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("mono"))
+    }
+
+    fn padding(&self, chain: &[&str], default: [f32; 4]) -> [f32; 4] {
+        let mut out = self
+            .value(chain, "padding")
+            .and_then(|v| edges(&v))
+            .unwrap_or(default);
+        if let Some(v) = self.value(chain, "padding-top").and_then(|v| px(&v)) {
+            out[0] = v;
+        }
+        if let Some(v) = self.value(chain, "padding-right").and_then(|v| px(&v)) {
+            out[1] = v;
+        }
+        if let Some(v) = self.value(chain, "padding-bottom").and_then(|v| px(&v)) {
+            out[2] = v;
+        }
+        if let Some(v) = self.value(chain, "padding-left").and_then(|v| px(&v)) {
+            out[3] = v;
+        }
+        out
+    }
+
+    /// Reads the `i`th px corner of a 1–4 value `border-radius` (top-left,
+    /// top-right, bottom-right, bottom-left).
+    fn radius_corner(&self, chain: &[&str], index: usize) -> Option<f32> {
+        let raw = self.value(chain, "border-radius")?;
+        let vals: Option<Vec<f32>> = words(&raw).into_iter().map(px).collect();
+        let vals = vals?;
+        let corners = match vals.as_slice() {
+            [a] => [*a, *a, *a, *a],
+            [a, b] => [*a, *b, *a, *b],
+            [a, b, c2] => [*a, *b, *c2, *b],
+            [a, b, c2, d] => [*a, *b, *c2, *d],
+            _ => return None,
+        };
+        Some(corners[index])
     }
 }
 
@@ -1164,17 +1527,36 @@ impl LayoutTokens {
         let mut env = Env::new(ctx.dppx)
             .with("data-layout-base", def.base.id())
             .with("data-layout", &def.id)
-            .with("data-theme", theme.id);
+            .with("data-theme", theme.id)
+            .with_reduced_transparency(ctx.reduced_transparency);
         if theme.premium {
             env = env.with("data-premium", "true");
         }
         if ctx.compact {
             env = env.with("data-density", "compact");
         }
+        let mut inline_vars = HashMap::new();
+        let opaque_env = env.clone();
+        if let Some(mat) = ctx.material {
+            let mat_attr = match mat {
+                Material::Vibrancy => "vibrancy",
+                Material::Acrylic => "acrylic",
+                Material::Mica => "mica",
+            };
+            env = env
+                .with("data-material", mat_attr)
+                .with("data-native-backdrop", "");
+            inline_vars =
+                vibrancy_opacity::vibrancy_coverage_variables(ctx.translucency_opacity as f64);
+            if ctx.reduced_transparency {
+                inline_vars.insert("material-surface-coverage".into(), "1".into());
+            }
+        }
         let r = Resolver {
             cascade: catalog.cascade(def, ctx.compact),
             env,
             theme,
+            inline_vars,
         };
         const APP: &str = "[data-region=\"app\"]";
         const MAIN: &str = "[data-region=\"main\"]";
@@ -1183,7 +1565,34 @@ impl LayoutTokens {
         let base_color = r
             .var_color("background-solid")
             .unwrap_or(Rgba(255, 255, 255, 255));
-        let app = {
+        // A layout rule written for the material (`:root[data-native-backdrop]
+        // [data-region="app"]`, Soft Cards) ties `+page.svelte`'s
+        // `[data-material] .explorer` and comes later, so it wins.
+        let material_app = r
+            .cascade
+            .get(&r.env, APP, "background")
+            .filter(|v| r.cascade.get(&opaque_env, APP, "background") != Some(*v))
+            .and_then(|v| r.expand(&[APP], v))
+            .and_then(|v| background(&v, r.theme.dark));
+        let mut app = if ctx.material.is_some() {
+            if ctx.reduced_transparency {
+                Background::solid(base_color)
+            } else if let Some(bg) = material_app {
+                bg
+            } else if def.base == Base::Default && r.var("layout-app-surface").is_none() {
+                // `+page.svelte`: flat layout under material leaves the body
+                // transparent because every surface paints its own coverage.
+                Background::solid(Rgba(0, 0, 0, 0))
+            } else {
+                // `+page.svelte`: `--material-window-fill`.
+                let fill_expr = "var(--layout-app-surface, var(--vibrancy-tint, light-dark(color-mix(in srgb, var(--background-solid) calc(var(--material-window-coverage, 0.15) * 100%), transparent), color-mix(in srgb, var(--background-solid) calc(var(--material-window-coverage-dark, 0.55) * 100%), transparent))))";
+                let fill = r
+                    .expand(&[""], fill_expr)
+                    .and_then(|v| r.color_of(&v))
+                    .unwrap_or(Rgba(0, 0, 0, 0));
+                Background::solid(fill)
+            }
+        } else {
             let mut bg = r.background(&[APP]);
             let body = flatten(&r.background(&["body"]));
             bg.color = over_any(bg.color, body).over(base_color);
@@ -1206,9 +1615,10 @@ impl LayoutTokens {
             }
         }
         // The sidebar: its container's box, painted by its body.
-        let sidebar = {
+        let mut sidebar = {
             let mut p = r.panel(&["[data-region=\"sidebar\"]"]);
-            p.fill = over_any(r.fill(&["[data-region=\"sidebar-body\"]"]), p.fill);
+            p.paint_body(r.fill(&["[data-region=\"sidebar-body\"]"]));
+            p.top_highlight = r.top_highlight(&["[data-region=\"sidebar\"]::after"]);
             p
         };
         let sidebar_rule = r
@@ -1217,30 +1627,76 @@ impl LayoutTokens {
             .find(|s| s.blur == 0.0 && s.spread == 0.0 && s.x.abs() > 0.0);
         // A lone pane: the container's box, painted by the pane (whose own
         // box a layout may clear, as Floating Islands does).
-        let panes = {
+        let mut panes = {
             let mut p = r.panel(&["[data-region=\"panes\"]"]);
             let lone = "[data-region=\"panes\"]:not([data-split]) [data-region=\"pane\"]";
-            p.fill = over_any(r.fill(&[PANE, lone]), p.fill);
+            p.paint_body(r.fill(&[PANE, lone]));
+            p.top_highlight =
+                r.top_highlight(&["[data-region=\"panes\"]:not([data-split])::after"]);
             p
         };
-        let split_pane = r.panel(&[PANE, "[data-region=\"pane\"]:not([data-active])", SPLIT]);
-        let split_active = r.panel(&[
+        let mut split_pane = r.panel(&[PANE, "[data-region=\"pane\"]:not([data-active])", SPLIT]);
+        split_pane.top_highlight =
+            r.top_highlight(&["[data-region=\"panes\"][data-split] [data-region=\"pane\"]::after"]);
+        let mut split_active = r.panel(&[
             PANE,
             "[data-region=\"pane\"][data-active]",
             SPLIT,
             "[data-region=\"panes\"][data-split] [data-region=\"pane\"][data-active]",
         ]);
-        let preview = {
+        split_active.top_highlight = split_pane.top_highlight;
+        let mut preview = {
             let mut p = r.panel(&["[data-region=\"preview\"]"]);
             let body = r.fill(&[
                 "[data-region=\"preview-body\"]",
                 "[data-region=\"preview-body\"]:not([data-fullscreen])",
             ]);
-            p.fill = over_any(body, p.fill);
+            p.paint_body(body);
+            p.top_highlight = r.top_highlight(&["[data-region=\"preview\"]::after"]);
             p
         };
-        let miller = r.panel(&["[data-region=\"miller-island\"]"]);
-        let terminal = r.panel(&["[data-region=\"terminal\"]"]);
+        let mut miller = r.panel(&["[data-region=\"miller-island\"]"]);
+        let miller_fill = r.fill(&["[data-region=\"miller\"]"]);
+        let mut scm = r.panel(&["[data-region=\"scm\"]"]);
+        scm.top_highlight = r.top_highlight(&["[data-region=\"scm\"]::after"]);
+        let scm_margin = r
+            .value(&["[data-region=\"scm\"]"], "margin")
+            .and_then(|v| edges(&v))
+            .unwrap_or([0.0; 4]);
+        // Flat layout under material (`window-surfaces.css` § @supports): the
+        // pane's surface moves to `--pane-frame-surface` while `--pane-surface`
+        // turns transparent.
+        if ctx.material.is_some() && def.base == Base::Default {
+            if let Some(frame) = r.var_color("pane-frame-surface") {
+                panes.fill = over_any(panes.fill, frame);
+                split_pane.fill = over_any(split_pane.fill, frame);
+                split_active.fill = over_any(split_active.fill, frame);
+            }
+        }
+        // Windows 11 acrylic grey-floor compensation (#1966): dark themes only.
+        if ctx.material == Some(Material::Acrylic) && theme.dark && !ctx.reduced_transparency {
+            let island_fill = (def.base == Base::FloatingIslands).then_some(panes.fill);
+            let structural_fill = (def.base == Base::FloatingIslands).then_some(sidebar.fill);
+            let (c_app, c_island, c_struct) = material_compensation::compensate_acrylic(
+                true,
+                app.color,
+                island_fill,
+                structural_fill,
+            );
+            app.color = c_app;
+            if let Some(ci) = c_island {
+                panes.fill = ci;
+                split_pane.fill = ci;
+                split_active.fill = ci;
+                preview.fill = ci;
+                miller.fill = ci;
+            }
+            if let Some(cs) = c_struct {
+                sidebar.fill = cs;
+            }
+        }
+        let mut terminal = r.panel(&["[data-region=\"terminal\"]"]);
+        terminal.top_highlight = r.top_highlight(&["[data-region=\"terminal\"]::after"]);
         let terminal_margin = r
             .value(&["[data-region=\"terminal\"]"], "margin")
             .and_then(|v| edges(&v))
@@ -1255,6 +1711,7 @@ impl LayoutTokens {
                     .map(|b| b.color),
                 _ => None,
             };
+        let chrome_mono = r.is_mono(&["body"]);
         let status_bar = {
             let t = &["[data-region=\"status-bar\"]"][..];
             let rule = r
@@ -1262,21 +1719,256 @@ impl LayoutTokens {
                 .into_iter()
                 .find(|s| !s.inset && s.y < 0.0 && s.blur == 0.0)
                 .map(|s| s.color);
+            let pad = r.padding(t, [0.0, 16.0, 0.0, 16.0]);
             StatusBar {
                 height: r.value(t, "height").and_then(|v| px(&v)).unwrap_or(28.0),
+                pad_x: pad[1],
+                font_size: r.value(t, "font-size").and_then(|v| px(&v)).unwrap_or(11.0),
+                mono: chrome_mono || r.is_mono(t),
                 fill: r.fill(t),
                 rule,
             }
         };
+        let sidebar_style = {
+            let item = &["[data-region=\"sidebar-item\"]"][..];
+            let section = &["[data-region=\"sidebar-section-header\"]"][..];
+            let item_pad = r.padding(item, [7.0, 12.0, 7.0, 12.0]);
+            let sec_pad = r.padding(section, [6.0, 8.0, 6.0, 8.0]);
+            let section_bold = r.semibold(section);
+            let square_markers = r
+                .value(&["[data-region=\"sidebar-icon\"]>*"], "display")
+                .as_deref()
+                == Some("none");
+            SidebarStyle {
+                item_min_height: r
+                    .value(item, "min-height")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(34.0),
+                item_pad_x: item_pad[1],
+                item_pad_y: item_pad[0],
+                item_radius: r.radius(item),
+                item_font_size: r
+                    .value(item, "font-size")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(13.0),
+                section_pad_top: sec_pad[0],
+                section_pad_bottom: sec_pad[2],
+                section_pad_x: sec_pad[1],
+                section_radius: r.radius(section),
+                section_font_size: r
+                    .value(section, "font-size")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(11.0),
+                section_bold,
+                square_markers,
+                mono: chrome_mono || r.is_mono(section),
+            }
+        };
         let toolbar = {
             let t = &["[data-region=\"toolbar\"]"][..];
+            let btn = &["[data-region=\"toolbar\"] button"][..];
+            let nav_btn = &["[data-region=\"toolbar\"]>div:not([data-region])>button"][..];
+            let pad = r.padding(t, [4.0, 10.0, 4.0, 10.0]);
             Toolbar {
                 fill: r.fill(t),
                 rule: r
                     .value(t, "border-bottom-color")
                     .and_then(|v| r.color_of(&v)),
+                height: r.value(t, "height").and_then(|v| px(&v)).unwrap_or(40.0),
+                pad_x: pad[1],
+                pad_y: pad[0],
+                button_size: r
+                    .value(nav_btn, "width")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(30.0),
+                button_radius: r.radius(btn),
+                button_border: r.border(nav_btn),
             }
         };
+        let address_bar = {
+            let bar = &["[data-region=\"address-bar\"]"][..];
+            let btn = &["[data-region=\"address-bar\"] button"][..];
+            let pad = r.padding(bar, [0.0, 10.0, 0.0, 10.0]);
+            let fill = r
+                .cascade
+                .get(&r.env, bar[0], "background")
+                .and_then(|v| r.expand(bar, v))
+                .and_then(|v| r.color_of(&v));
+            let border = r
+                .cascade
+                .get(&r.env, bar[0], "border")
+                .and_then(|v| r.expand(bar, v))
+                .and_then(|v| border(&v, r.theme.dark));
+            let var_color_or = |expr: &str| {
+                r.expand(bar, expr)
+                    .and_then(|v| r.color_of(&v))
+                    .filter(|c| c.3 > 0)
+            };
+            let crumb_bg =
+                var_color_or("var(--breadcrumb-bg, var(--breadcrumb-segment-bg, transparent))");
+            let crumb_hover_bg = var_color_or(
+                "var(--breadcrumb-hover-bg, var(--breadcrumb-segment-bg-hover, transparent))",
+            );
+            let crumb_active_bg =
+                var_color_or("var(--breadcrumb-active-bg, var(--breadcrumb-bg, transparent))");
+            let crumb_text = r.var_color("breadcrumb-text").filter(|c| c.3 > 0);
+            let crumb_separator = r
+                .var_color("breadcrumb-separator-color")
+                .filter(|c| c.3 > 0);
+            // A crumb is a `<button>` in the toolbar: a layout's `[data-region=
+            // "address-bar"] button` or `[data-region="toolbar"] button` radius
+            // (0,2,1) outranks `.crumb`'s `--breadcrumb-radius` (0,2,0), so
+            // Soft Cards' crumbs are 5px, not its 4px variable, and the
+            // ledger's square. Only layout sheets count: the nav buttons'
+            // component radius is not a crumb's.
+            let crumb_radius = r
+                .cascade
+                .get(&r.env, btn[0], "border-radius")
+                .or_else(|| {
+                    r.cascade
+                        .get(&r.env, "[data-region=\"toolbar\"] button", "border-radius")
+                })
+                .and_then(|v| r.expand(bar, v))
+                .and_then(|v| px(&v))
+                .or_else(|| {
+                    r.expand(bar, "var(--breadcrumb-radius, 8px)")
+                        .and_then(|v| px(&v))
+                })
+                .unwrap_or(8.0);
+            let crumb_gap = r.var_px("breadcrumb-gap").unwrap_or(0.0);
+            AddressBar {
+                height: r.value(bar, "height").and_then(|v| px(&v)).unwrap_or(30.0),
+                radius: r.radius(bar),
+                pad_x: pad[1],
+                fill,
+                border,
+                crumb_bg,
+                crumb_hover_bg,
+                crumb_active_bg,
+                crumb_text,
+                crumb_separator,
+                crumb_radius,
+                crumb_gap,
+                crumb_font_size: r
+                    .value(btn, "font-size")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(13.0),
+                mono: chrome_mono || r.is_mono(bar),
+            }
+        };
+        let column_header = {
+            let hdr = &["[data-region=\"column-header\"]"][..];
+            let btn = &["[data-region=\"column-header\"] button"][..];
+            let pad = r.padding(hdr, [6.0, 16.0, 6.0, 16.0]);
+            let btn_pad = r.padding(btn, [4.0, 8.0, 4.0, 8.0]);
+            let bold = r.semibold(btn);
+            let fill = r
+                .value(hdr, "background")
+                .and_then(|v| background(&v, r.theme.dark))
+                // Transparent is a value: under a material the header is
+                // the pane's surface (`--column-header-surface`).
+                .map(|b| flatten(&b));
+            let rule = r
+                .value(hdr, "border-bottom-color")
+                .and_then(|v| r.color_of(&v));
+            ColumnHeader {
+                min_height: r
+                    .value(hdr, "min-height")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(0.0),
+                pad_y: pad[0],
+                button_pad_y: btn_pad[0],
+                button_radius: r.radius(btn),
+                bold,
+                mono: chrome_mono || r.is_mono(btn),
+                fill,
+                rule,
+            }
+        };
+        let row_style = {
+            const ROW: &str = "[data-region=\"row\"]";
+            const ROW_LIST: &str = "[data-region=\"file-list\"] [data-region=\"row\"]";
+            const ROW_NON_TILES: &str =
+                "[data-region=\"file-list\"]:not([data-view=\"tiles\"]) [data-region=\"row\"]";
+            const SEL_ANY: &str =
+                "[data-region=\"file-list\"] [data-region=\"row\"][aria-selected=\"true\"]";
+            const SEL_ANY_HOVER: &str =
+                "[data-region=\"file-list\"] [data-region=\"row\"][aria-selected=\"true\"]:hover";
+            const SEL_DETAILS: &str = "[data-region=\"file-list\"][data-view=\"details\"] [data-region=\"row\"][aria-selected=\"true\"]";
+            const SEL_DETAILS_HOVER: &str = "[data-region=\"file-list\"][data-view=\"details\"] [data-region=\"row\"][aria-selected=\"true\"]:hover";
+            const SEL_OTHER: &str = "[data-region=\"file-list\"]:not([data-view=\"details\"]) [data-region=\"row\"][aria-selected=\"true\"]";
+            const SEL_OTHER_HOVER: &str = "[data-region=\"file-list\"]:not([data-view=\"details\"]) [data-region=\"row\"][aria-selected=\"true\"]:hover";
+            let sel = |chain: &[&str], hover_chain: &[&str]| {
+                let bg = r
+                    .value(chain, "background")
+                    .and_then(|v| r.color_of(&v))
+                    .filter(|c| c.3 > 0);
+                let hover_bg = r
+                    .value(hover_chain, "background")
+                    .and_then(|v| r.color_of(&v))
+                    .filter(|c| c.3 > 0)
+                    .or(bg);
+                let fg = r
+                    .value(chain, "color")
+                    .and_then(|v| r.color_of(&v))
+                    .filter(|c| c.3 > 0);
+                let ring = r
+                    .shadows(chain)
+                    .into_iter()
+                    .find(|s| s.inset && s.blur == 0.0 && s.spread > 0.0 && s.color.3 > 0)
+                    .map(|s| s.color);
+                // If the layout clears `border-color: transparent` on selected rows,
+                // it replaces the 3px accent side/bottom bar with its own highlight.
+                let cleared_border = r
+                    .value(chain, "border-color")
+                    .and_then(|v| r.color_of(&v))
+                    .is_some_and(|c| c.3 == 0);
+                RowSelection {
+                    bg,
+                    hover_bg,
+                    fg,
+                    ring,
+                    bar: !cleared_border,
+                }
+            };
+            let rule = r
+                .shadows(&[ROW_NON_TILES])
+                .into_iter()
+                .find(|s| s.inset && s.y < 0.0 && s.blur == 0.0 && s.color.3 > 0)
+                .map(|s| s.color);
+            let details_font_size = r
+                .value(
+                    &["[data-region=\"file-list\"]:not([data-view=\"tiles\"])"],
+                    "font-size",
+                )
+                .and_then(|v| px(&v))
+                .unwrap_or(13.0);
+            let cell_chain = &[
+                "[data-region=\"row\"] [data-cell=\"date\"]",
+                "[data-region=\"file-list\"]:not([data-view=\"tiles\"]) [data-region=\"row\"] [data-cell]",
+            ];
+            let cell_font_size = r
+                .value(cell_chain, "font-size")
+                .and_then(|v| px(&v))
+                .unwrap_or(11.0);
+            RowStyle {
+                inset: r.var_px("layout-row-inset").unwrap_or(0.0),
+                radius: r.radius(&[ROW, ROW_LIST]),
+                rule,
+                details_font_size,
+                cell_font_size,
+                cell_mono: r.is_mono(&["[data-region=\"row\"] [data-cell=\"date\"]"]),
+                details_selected: sel(
+                    &[SEL_ANY, SEL_DETAILS],
+                    &[SEL_ANY, SEL_ANY_HOVER, SEL_DETAILS, SEL_DETAILS_HOVER],
+                ),
+                other_selected: sel(
+                    &[SEL_ANY, SEL_OTHER],
+                    &[SEL_ANY, SEL_ANY_HOVER, SEL_OTHER, SEL_OTHER_HOVER],
+                ),
+            }
+        };
+        let owns_window = def.base != Base::SoftCards;
         let tab = {
             const SHADE: &str = "[data-region=\"tab-key-shadow\"]";
             let shade = r
@@ -1308,22 +2000,88 @@ impl LayoutTokens {
             let titlebar = r.background(&["[data-region=\"titlebar\"]"]);
             let titlebar =
                 (!(titlebar.is_flat() && titlebar.color.3 == 0)).then(|| flatten(&titlebar));
+            let tab_sel = &["[data-region=\"tab\"]"][..];
+            let active_sel = &[
+                "[data-region=\"tab\"][aria-selected=\"true\"]",
+                "[data-region=\"tab\"][aria-selected=\"true\"]:not(.drop-target, .file-drop-target)",
+            ];
+            let active_box_chain = &[
+                "[data-region=\"tab\"]",
+                "[data-region=\"tab\"][aria-selected=\"true\"]",
+            ];
             // A tab's radius never exceeds half its width; the seam narrows
             // it, so read it at a tab wide enough not to.
-            let tab_radius = r
-                .value(&["[data-region=\"tab\"]"], "border-radius")
-                .and_then(|v| words(&v).first().and_then(|w| px(w)))
-                .unwrap_or(8.0);
+            let tab_radius = r.radius_corner(tab_sel, 0).unwrap_or(8.0);
+            let bottom_radius = r.radius_corner(tab_sel, 2).unwrap_or(0.0);
             let fillets = !hidden("[data-region=\"tab-fillet\"]");
             let inactive = "[data-region=\"tab\"]:not([aria-selected=\"true\"])";
+            let active_fill = {
+                let c = r.fill(active_sel);
+                (c.3 > 0).then_some(c)
+            };
+            let active_border = r.border(active_box_chain).filter(|b| b.color.3 > 0);
+            let active_shadows = r.shadows(active_sel);
+            // Only a layout rule as specific as `.tab.active` replaces its
+            // 2px top: one on `[aria-selected="true"]`, not on every tab.
+            // (The COMPONENT row stands for `.tab.active`'s own `border-top`.)
+            let active_top_width = match r.winner(active_sel, &["border", "border-top"]) {
+                Some((p, v)) if p == "border-top" && active_border.is_some() => {
+                    border(&v, r.theme.dark).map(|b| b.width)
+                }
+                _ => None,
+            };
+            // The 2px accent top bar draws unless the layout replaces `[data-region="tab"]`'s
+            // border (Soft Cards) or clears `[aria-selected="true"]`'s `border-top` (Hairline Ledger).
+            let active_accent_bar = match r.winner(active_box_chain, &["border", "border-top"]) {
+                Some((prop, val)) if prop == "border-top" => val.trim() != "none",
+                Some((prop, _)) if prop == "border" => false,
+                _ => true,
+            };
+            let right_rule = r
+                .value(tab_sel, "border-right")
+                .and_then(|v| border(&v, r.theme.dark))
+                .map(|b| b.color);
+            let show_separator = !hidden("[data-region=\"tab\"]::after") && right_rule.is_none();
+            let hover_pill = !hidden("[data-region=\"tab\"]::before");
+            let pill_radius = r.var_px("radius-sm").unwrap_or(8.0);
             TabSeam {
+                titlebar_height: r
+                    .value(&["[data-region=\"titlebar\"]"], "height")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(38.0),
+                tab_height: r
+                    .value(tab_sel, "height")
+                    .and_then(|v| px(&v))
+                    .unwrap_or(30.0),
+                strip_padding_left: r
+                    .cascade
+                    .get(&r.env, "[data-region=\"tab-strip\"]", "padding-left")
+                    .and_then(|v| r.expand(&["[data-region=\"tab-strip\"]"], v))
+                    .and_then(|v| px(&v)),
                 shade,
                 titlebar,
                 edge,
-                surface_radius: r.var_px("islands-surface-radius").unwrap_or(0.0),
+                // Registered with a 14px initial value (`floating-islands.css`
+                // `@property`), which only a seam reads.
+                surface_radius: if owns_window {
+                    r.var_px("islands-surface-radius").unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+                owns_window,
                 lift: shadow_colour("tab-lift"),
                 key: shadow_colour("tab-key"),
                 tab_radius,
+                hover_pill,
+                pill_radius,
+                bottom_radius,
+                active_fill,
+                active_border,
+                active_top_width,
+                active_shadows,
+                active_accent_bar,
+                right_rule,
+                show_separator,
                 fillets,
                 inactive_text: r.value(&[inactive], "color").and_then(|v| r.color_of(&v)),
                 base_row: r
@@ -1404,8 +2162,13 @@ impl LayoutTokens {
                 active_width: r.var_px("resize-active-width").unwrap_or(3.0),
                 grip: shown(&[SPLIT_GRIP]).then(|| SplitGrip {
                     rest: grip_in(&[SPLIT_GRIP]),
-                    hot: grip_in(&[SPLIT_GRIP, SPLIT_GRIP_HOT]),
-                    dragging: grip_in(&[SPLIT_GRIP, SPLIT_GRIP_HOT, SPLIT_GRIP_DRAG]),
+                    hot: grip_in(&[SPLIT_GRIP, SPLIT_GRIP_HOT, SPLIT_GRIP_HOT_ALL]),
+                    dragging: grip_in(&[
+                        SPLIT_GRIP,
+                        SPLIT_GRIP_HOT,
+                        SPLIT_GRIP_HOT_ALL,
+                        SPLIT_GRIP_DRAG,
+                    ]),
                     girth,
                     len,
                     drag_len,
@@ -1420,6 +2183,7 @@ impl LayoutTokens {
         }
         .unwrap_or(32.0)
         .clamp(20.0, 64.0);
+        let hoists_miller = def.base == Base::FloatingIslands;
         LayoutTokens {
             id: def.id.clone(),
             base: def.base,
@@ -1429,21 +2193,30 @@ impl LayoutTokens {
             app,
             sidebar,
             sidebar_rule,
+            sidebar_style,
             panes,
             split_pane,
             split_active,
             preview,
             miller,
+            miller_fill,
+            hoists_miller,
+            scm,
+            scm_margin,
             terminal,
             terminal_margin,
             terminal_rule,
             status_bar,
             toolbar,
+            address_bar,
+            column_header,
+            row_style,
             tab,
             preview_rule,
             resize,
             split_divider,
             row_height,
+            chrome_mono,
         }
     }
 }
@@ -1466,11 +2239,7 @@ mod tests {
         LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx)
     }
 
-    const CTX: Context = Context {
-        compact: false,
-        dppx: 1.0,
-        status_bar: true,
-    };
+    const CTX: Context = Context::opaque(false, 1.0, true);
 
     fn shadow(inset: bool, x: f32, y: f32, blur: f32, color: Rgba) -> Shadow {
         Shadow {
@@ -1697,5 +2466,423 @@ mod tests {
         assert_eq!(catalog.resolve("compact").id, DEFAULT_ID);
         assert_eq!(catalog.fallback_reason("compact"), None);
         assert_eq!(tokens("nope", "light", CTX).base, Base::Default);
+    }
+
+    /// `e2e/translucency-opacity.spec.ts`: translucency coverage under macOS
+    /// vibrancy and Windows acrylic, dark & light themes, 100% solid, reduced
+    /// transparency, and acrylic dark compensation.
+    #[test]
+    fn material_windows_follow_the_layouts_material_rules() {
+        let vib = Context {
+            material: Some(Material::Vibrancy),
+            ..CTX
+        };
+        // `soft-cards.css`: `:root[data-native-backdrop] [data-region="app"]
+        // { background: transparent }` outranks `+page.svelte`'s fill.
+        assert_eq!(tokens("soft-cards", "dark", vib).app.color.3, 0);
+        // Hairline Ledger's `:root [data-region="app"]` does not.
+        assert!(tokens("hairline-ledger", "dark", vib).app.color.3 > 0);
+        // `window-surfaces.css`: under a material the column header is the
+        // pane's surface (`--column-header-surface: transparent`).
+        for id in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+            let fill = tokens(id, "dark", vib).column_header.fill;
+            assert_eq!(fill.map(|c| c.3), Some(0), "{id} under vibrancy");
+            let opaque = tokens(id, "dark", CTX).column_header.fill;
+            assert_eq!(opaque.map(|c| c.3), Some(255), "{id} opaque");
+        }
+    }
+
+    #[test]
+    fn translucency_opacity_drives_material_coverage_and_acrylic_compensation() {
+        let total_alpha = |t: &LayoutTokens, p: Rgba| {
+            let a_body = t.app.color.3 as f64 / 255.0;
+            let a_panel = p.3 as f64 / 255.0;
+            1.0 - (1.0 - a_body) * (1.0 - a_panel)
+        };
+        for (pct, want_island, want_sidebar) in [
+            (20, 0.20, 0.176),
+            (55, 0.545, 0.48),
+            (81, 0.808, 0.712),
+            (100, 1.0, 1.0),
+        ] {
+            let t = tokens(
+                FLOATING_ISLANDS_ID,
+                "dark",
+                Context {
+                    material: Some(Material::Vibrancy),
+                    translucency_opacity: pct,
+                    ..CTX
+                },
+            );
+            let got_island = total_alpha(&t, t.panes.fill);
+            let got_sidebar = total_alpha(&t, t.sidebar.fill);
+            assert!(
+                (got_island - want_island).abs() <= 0.015,
+                "dark {pct}% island alpha {got_island:.3} vs {want_island}"
+            );
+            assert!(
+                (got_sidebar - want_sidebar).abs() <= 0.015,
+                "dark {pct}% sidebar alpha {got_sidebar:.3} vs {want_sidebar}"
+            );
+        }
+
+        let light_55 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 55,
+                ..CTX
+            },
+        );
+        let light_20 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 20,
+                ..CTX
+            },
+        );
+        let light_100 = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 100,
+                ..CTX
+            },
+        );
+        assert!((total_alpha(&light_55, light_55.panes.fill) - 0.396).abs() <= 0.02);
+        assert!(
+            total_alpha(&light_20, light_20.panes.fill)
+                < total_alpha(&light_55, light_55.panes.fill)
+        );
+        assert!(total_alpha(&light_100, light_100.app.color) >= 0.99);
+
+        let vib_dark = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        let acr_dark = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        assert!(acr_dark.app.color.0 < vib_dark.app.color.0);
+        assert_ne!(acr_dark.panes.fill, vib_dark.panes.fill);
+        let acr_light = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        let vib_light = tokens(
+            FLOATING_ISLANDS_ID,
+            "light",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 80,
+                ..CTX
+            },
+        );
+        assert_eq!(acr_light.app.color, vib_light.app.color);
+        assert_eq!(acr_light.panes.fill, vib_light.panes.fill);
+
+        let reduced = tokens(
+            FLOATING_ISLANDS_ID,
+            "dark",
+            Context {
+                material: Some(Material::Acrylic),
+                translucency_opacity: 55,
+                reduced_transparency: true,
+                ..CTX
+            },
+        );
+        assert_eq!(reduced.app.color.3, 255);
+        assert_eq!(reduced.panes.fill.3, 255);
+
+        let flat = tokens(
+            DEFAULT_ID,
+            "dark",
+            Context {
+                material: Some(Material::Vibrancy),
+                translucency_opacity: 55,
+                ..CTX
+            },
+        );
+        assert!((flat.panes.fill.3 as f64 / 255.0 - 0.82).abs() <= 0.02);
+        assert!((flat.sidebar.fill.3 as f64 / 255.0 - 0.82).abs() <= 0.02);
+    }
+
+    fn tokens_premium(layout: &str, theme: &str, premium: bool) -> LayoutTokens {
+        let themes = ThemeCatalog::default();
+        let def = themes.resolve(theme, false);
+        let lookup = |n: &str| themes.lookup_for(def, n, premium);
+        let vars = ThemeVars {
+            id: &def.id,
+            dark: def.dark,
+            premium,
+            lookup: &lookup,
+        };
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, CTX)
+    }
+
+    /// `compact-density.css` (#1878): only the vertical dimension changes,
+    /// for whichever layout is applied.
+    #[test]
+    fn compact_density_tightens_every_chrome_height() {
+        let roomy = tokens(DEFAULT_ID, "light", CTX);
+        assert_eq!(
+            (roomy.tab.titlebar_height, roomy.tab.tab_height),
+            (38.0, 30.0)
+        );
+        assert_eq!(
+            (
+                roomy.toolbar.height,
+                roomy.toolbar.pad_y,
+                roomy.toolbar.button_size
+            ),
+            (40.0, 4.0, 28.0)
+        );
+        assert_eq!(
+            (roomy.address_bar.height, roomy.address_bar.crumb_font_size),
+            (30.0, 13.0)
+        );
+        assert_eq!(roomy.address_bar.pad_x, 10.0);
+        let side = &roomy.sidebar_style;
+        assert_eq!(
+            (side.item_min_height, side.item_pad_y, side.item_font_size),
+            (34.0, 7.0, 13.0)
+        );
+        assert_eq!(roomy.column_header.pad_y, 6.0);
+        assert_eq!(roomy.row_style.details_font_size, 13.0);
+        assert_eq!((roomy.status_bar.height, roomy.row_height), (28.0, 32.0));
+
+        let c = tokens(DEFAULT_ID, "light", Context::opaque(true, 1.0, true));
+        assert_eq!((c.tab.titlebar_height, c.tab.tab_height), (30.0, 26.0));
+        assert_eq!(
+            (c.toolbar.height, c.toolbar.pad_y, c.toolbar.button_size),
+            (32.0, 2.0, 24.0)
+        );
+        // Horizontal padding stays the layout's own.
+        assert_eq!(c.toolbar.pad_x, 10.0);
+        assert_eq!(
+            (c.address_bar.height, c.address_bar.crumb_font_size),
+            (24.0, 12.0)
+        );
+        let side = &c.sidebar_style;
+        assert_eq!(
+            (side.item_min_height, side.item_pad_y, side.item_font_size),
+            (22.0, 0.0, 12.0)
+        );
+        assert_eq!(
+            (
+                side.section_pad_top,
+                side.section_pad_bottom,
+                side.section_font_size
+            ),
+            (8.0, 2.0, 10.5)
+        );
+        let h = &c.column_header;
+        assert_eq!((h.min_height, h.pad_y, h.button_pad_y), (22.0, 0.0, 2.0));
+        assert_eq!(c.row_style.details_font_size, 12.0);
+        assert_eq!(c.row_style.cell_font_size, 12.0);
+        assert_eq!((c.status_bar.height, c.row_height), (20.0, 22.0));
+        // A layout tunes its compact sizes: Soft Cards' 24px tab keeps it
+        // 6px below the 30px bar's top.
+        let soft = tokens("soft-cards", "light", Context::opaque(true, 1.0, true));
+        assert_eq!(
+            (soft.tab.titlebar_height, soft.tab.tab_height),
+            (30.0, 24.0)
+        );
+    }
+
+    /// `hairline-ledger.css`: square, ruled, monospaced chrome; a selected
+    /// Details row inverts, List and Tiles entries are ruled instead.
+    #[test]
+    fn hairline_ledger_restyles_its_components() {
+        let themes = ThemeCatalog::default();
+        let theme = themes.tokens("light", false);
+        let t = tokens("hairline-ledger", "light", CTX);
+        let hairline = theme.text_primary.mix_transparent(16.0);
+        assert!(t.chrome_mono && t.status_bar.mono && t.address_bar.mono);
+        assert!(t.sidebar_style.mono && t.column_header.mono);
+        // Tabs: 34px, square, flat, ruled on the right, no accent bar.
+        assert_eq!(
+            (t.tab.tab_height, t.tab.tab_radius, t.tab.bottom_radius),
+            (34.0, 0.0, 0.0)
+        );
+        assert!(!t.tab.active_accent_bar && !t.tab.fillets && !t.tab.show_separator);
+        assert_eq!(t.tab.right_rule, Some(hairline));
+        assert_eq!(t.tab.strip_padding_left, Some(0.0));
+        // Sidebar: dense square items with colour markers.
+        let side = &t.sidebar_style;
+        assert!(side.square_markers && !side.section_bold);
+        assert_eq!(
+            (
+                side.item_min_height,
+                side.item_pad_x,
+                side.item_pad_y,
+                side.item_radius
+            ),
+            (26.0, 14.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            (
+                side.section_pad_top,
+                side.section_pad_bottom,
+                side.section_pad_x
+            ),
+            (12.0, 4.0, 14.0)
+        );
+        // Toolbar and address bar: one ruled line.
+        assert_eq!(
+            (t.toolbar.height, t.toolbar.pad_x, t.toolbar.pad_y),
+            (36.0, 14.0, 0.0)
+        );
+        assert_eq!(
+            (t.toolbar.button_size, t.toolbar.button_radius),
+            (24.0, 0.0)
+        );
+        assert_eq!(t.toolbar.button_border.map(|b| b.color), Some(hairline));
+        let ab = &t.address_bar;
+        assert_eq!(
+            (ab.height, ab.radius, ab.pad_x, ab.crumb_radius),
+            (24.0, 0.0, 4.0, 0.0)
+        );
+        assert_eq!(ab.border.map(|b| b.color), Some(hairline));
+        assert_eq!(ab.fill, Some(theme.background));
+        // Column header and rows.
+        let h = &t.column_header;
+        assert_eq!((h.min_height, h.pad_y, h.bold), (28.0, 0.0, false));
+        let rows = &t.row_style;
+        assert_eq!(rows.radius, 0.0);
+        assert_eq!(rows.rule, Some(theme.text_primary.mix_transparent(6.0)));
+        assert!(rows.cell_mono);
+        assert_eq!(rows.cell_font_size, 12.0);
+        assert_eq!(t.row_height, 28.0);
+        let d = &rows.details_selected;
+        assert_eq!(
+            (d.bg, d.fg, d.bar),
+            (Some(theme.text_primary), Some(theme.background), false)
+        );
+        let o = &rows.other_selected;
+        assert_eq!(o.ring, Some(theme.accent));
+        assert_eq!(o.bg, Some(theme.accent.mix_transparent(14.0)));
+        assert!(!o.bar);
+        // Status bar: one ruled monospaced line.
+        assert_eq!((t.status_bar.height, t.status_bar.pad_x), (24.0, 14.0));
+    }
+
+    /// `soft-cards.css`: quiet rounded cards; tabs float as small cards on
+    /// the backdrop; selection is an accent wash with a thin ring.
+    #[test]
+    fn soft_cards_restyles_its_components() {
+        let themes = ThemeCatalog::default();
+        let theme = themes.tokens("dark", false);
+        let t = tokens("soft-cards", "dark", CTX);
+        assert!(!t.chrome_mono);
+        // The cards are painted by children inside their borders.
+        assert!(t.sidebar.edge_fill.is_some() && t.panes.edge_fill.is_some());
+        let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
+        assert_eq!((fi.sidebar.edge_fill, fi.panes.edge_fill), (None, None));
+        assert_eq!((t.tab.titlebar_height, t.tab.tab_height), (34.0, 28.0));
+        assert_eq!((t.tab.tab_radius, t.tab.bottom_radius), (6.0, 6.0));
+        assert_eq!(t.tab.active_top_width, Some(2.0), ".tab.active's 2px top");
+        assert_eq!((t.tab.hover_pill, t.tab.pill_radius), (true, 8.0));
+        let ledger = tokens("hairline-ledger", "dark", CTX);
+        assert!(!ledger.tab.hover_pill, "the ledger hides ::before");
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "hairline-ledger"] {
+            assert_eq!(
+                tokens(other, "dark", CTX).tab.active_top_width,
+                None,
+                "{other}"
+            );
+        }
+        assert!(!t.tab.active_accent_bar && !t.tab.fillets);
+        assert!(t.tab.active_fill.is_some());
+        let edge = theme.text_primary.mix_transparent(10.0);
+        assert_eq!(t.tab.active_border.map(|b| b.color), Some(edge));
+        assert_eq!(t.tab.strip_padding_left, Some(6.0));
+        assert_eq!(t.tab.surface_radius, 0.0);
+        // The cards' top catch-light (dark themes only).
+        let catch = Some(Rgba(255, 255, 255, 13));
+        assert_eq!(t.sidebar.top_highlight, catch);
+        assert_eq!(t.panes.top_highlight, catch);
+        assert_eq!(t.split_pane.top_highlight, catch);
+        assert_eq!(
+            tokens("soft-cards", "light", CTX).sidebar.top_highlight,
+            None
+        );
+        // Controls: 4px rows and sidebar items, a 5px field, and 5px
+        // crumbs (the toolbar's button rule outranks `--breadcrumb-radius`).
+        assert_eq!(t.sidebar_style.item_radius, 4.0);
+        assert_eq!(
+            (t.address_bar.radius, t.address_bar.crumb_radius),
+            (5.0, 5.0)
+        );
+        assert_eq!(t.toolbar.button_radius, 5.0);
+        let rows = &t.row_style;
+        assert_eq!((rows.radius, rows.inset), (4.0, 3.0));
+        for sel in [&rows.details_selected, &rows.other_selected] {
+            assert_eq!(sel.bg, Some(theme.accent.mix_transparent(16.0)));
+            assert_eq!(sel.hover_bg, Some(theme.accent.mix_transparent(22.0)));
+            assert_eq!(sel.ring, Some(theme.accent.mix_transparent(55.0)));
+            assert!(!sel.bar);
+        }
+        // The source control card, inset in the pane.
+        assert!(t.scm.is_island());
+        assert_eq!(t.scm_margin, [6.0, 0.0, 6.0, 6.0]);
+        // Default keeps the accent bar, Default rows and its plain panel.
+        assert!(!t.hoists_miller, "Soft Cards' arrangement is flat");
+        let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
+        assert!(fi.hoists_miller);
+        assert!(fi.miller.is_island(), "{:?}", fi.miller);
+        assert_eq!((fi.miller.radius, fi.miller.border), (14.0, None));
+        assert!(!fi.miller.shadows.is_empty());
+        assert_eq!(tokens(FLOATING_ISLANDS_ID, "dark", CTX).miller_fill.3, 0);
+        assert!(
+            tokens(DEFAULT_ID, "dark", CTX).miller_fill.3 > 0,
+            "--miller-bg"
+        );
+        let d = tokens(DEFAULT_ID, "dark", CTX);
+        assert!(d.tab.active_accent_bar && d.row_style.details_selected.bar);
+        assert_eq!((d.row_style.radius, d.row_style.inset), (8.0, 0.0));
+        assert!(!d.scm.is_island() && d.sidebar.top_highlight.is_none());
+    }
+
+    /// Premium Theme Effects turns the crumbs into 12px accent-tinted pills
+    /// (`light.css` `--breadcrumb-*`); flat themes reset them (`initial`)
+    /// and the crumbs fall back to transparent 8px ones.
+    #[test]
+    fn premium_breadcrumbs_are_accent_pills() {
+        let premium = tokens_premium(DEFAULT_ID, "light", true).address_bar;
+        assert_eq!(premium.crumb_bg, Some(Rgba(0, 102, 204, 13)));
+        assert_eq!(premium.crumb_hover_bg, Some(Rgba(0, 102, 204, 26)));
+        assert_eq!(premium.crumb_active_bg, Some(Rgba(0, 102, 204, 38)));
+        assert_eq!((premium.crumb_radius, premium.crumb_gap), (12.0, 3.0));
+        let flat = tokens_premium(DEFAULT_ID, "light", false).address_bar;
+        assert_eq!(
+            (flat.crumb_bg, flat.crumb_hover_bg, flat.crumb_active_bg),
+            (None, None, None)
+        );
+        assert_eq!((flat.crumb_radius, flat.crumb_gap), (8.0, 0.0));
+        // A layout's button radius still wins over the pill's.
+        let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
+        assert_eq!(ledger.crumb_radius, 0.0);
+        assert_eq!(ledger.crumb_bg, Some(Rgba(0, 102, 204, 13)));
     }
 }

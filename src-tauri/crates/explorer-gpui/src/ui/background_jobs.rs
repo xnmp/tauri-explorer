@@ -5,9 +5,8 @@
 //! `model::background_jobs::BackgroundJobs`, one per window.
 //!
 //! Outcomes reach the window through its own channel. When the window
-//! closes the channel closes: a job still running keeps going (the
-//! platform offers no cancel for the built-in jobs, as under the WebView)
-//! and its late outcome is dropped instead of reaching another window.
+//! closes the channel closes: a job still running keeps going (only Cancel
+//! stops a built-in job) and its late outcome is dropped instead of reaching another window.
 
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Subscription, WeakEntity, Window};
@@ -209,6 +208,25 @@ pub fn retry(
         .ok();
     })
     .detach();
+}
+
+/// Cancel on a running built-in job (K-3): asks the platform to stop it;
+/// the outcome event that follows settles the row as Cancelled. A finished
+/// job does nothing; a platform that no longer accepts the cancel (the
+/// output is already being published) gives the button back.
+pub fn cancel_built_in(
+    ws: &mut WorkspaceView,
+    kind: ImageKind,
+    job_id: u64,
+    cx: &mut Context<WorkspaceView>,
+) {
+    if !ws.jobs.model.begin_cancel(kind, job_id) {
+        return;
+    }
+    if !AppState::get(cx).image_jobs.cancel(job_id) {
+        ws.jobs.model.end_cancel_refused(kind, job_id);
+    }
+    cx.notify();
 }
 
 /// Removes a settled entry (its × button). A package job is dismissed

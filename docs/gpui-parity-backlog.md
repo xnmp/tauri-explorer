@@ -1334,3 +1334,14 @@ These ledger rows are in other batches but carry "headless-verified; pixel check
 - Ledger open rows: Browser 52 Gap + 141 Partial = 193; Native 15 Gap + 30 Partial = 45; total 238. Rows listed in section 3 with an `LB:`/`LN:` id: 238.
 - Scar open rows: 455 = 270 in feature batches + 185 in T batches.
 - Every item id is unique within section 3 (checked when this file was generated; sections 5-9 only cross-reference ids).
+
+## Added after batch K (2026-12-07)
+
+Batch PL takes these. They come from batch K's leftovers and are not covered above.
+
+| Id | Item | Done when |
+|---|---|---|
+| K-1 | Migrate the legacy `geminiApiKey` setting into the shared plugin key storage, as the WebView does | T |
+| K-2 | Validate native jobs like the WebView's `validNativeJob`: reject `ownershipEpoch: null`, and validate `runId` and `sourceRevision` | T |
+| K-3 | Add a shared cancel entry point for `start_nano_banana_job`/`start_upscale_job` (a job-id registry over `JobControl`) and wire Cancel in the jobs panel. Shared prerequisite, dev PR first | T |
+| K-4 | Redact the gemini CLI stderr in Nano Banana error text. Optional shared change | T |

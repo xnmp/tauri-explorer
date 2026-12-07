@@ -2,7 +2,9 @@
 //! settings sections "AI / Nano Banana" and "AI / Upscale", `type:
 //! "password"` rows). A key goes from its masked field to the shared plugin
 //! storage (`model::image_jobs::PluginKeys`) and the field is cleared; the
-//! row only says whether a key is stored, never what it is.
+//! row only says whether a key is stored, never what it is. The field is
+//! write-only, so Save with it empty changes nothing; Clear removes a
+//! stored key (the WebView's field shows the stored value instead).
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -44,7 +46,7 @@ impl PluginKeysView {
                 ImageKind::Upscale,
                 "AI / Upscale",
                 "fal.ai API Key",
-                "Required for SeedVR2 upscaling (right-click images). Falls back to the FAL_KEY environment variable.",
+                "Required for SeedVR2 upscaling (right-click images).",
             ),
         ];
         let rows = spec
@@ -93,7 +95,8 @@ impl PluginKeysView {
     }
 
     /// Save: the field's text goes to the plugin storage and the field is
-    /// cleared. An empty field clears the stored key.
+    /// cleared. An empty field saves nothing: it never shows the stored key,
+    /// so an untouched Save must not erase it.
     pub fn save(&mut self, kind: ImageKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self
             .rows
@@ -104,7 +107,19 @@ impl PluginKeysView {
             return;
         };
         let key = Secret::new(input.read(cx).value().to_string());
+        if key.is_blank() {
+            return;
+        }
         input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.store(kind, key, cx);
+    }
+
+    /// Clear: removes the stored key.
+    pub fn clear(&mut self, kind: ImageKind, cx: &mut Context<Self>) {
+        self.store(kind, Secret::new(String::new()), cx);
+    }
+
+    fn store(&mut self, kind: ImageKind, key: Secret, cx: &mut Context<Self>) {
         let saved = AppState::get(cx).plugin_keys.set_key(kind, key);
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let result = saved.await;
@@ -146,42 +161,28 @@ impl Render for PluginKeysView {
                 )
                 .child(
                     div()
+                        .text_size(tk.px(13.))
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(r.label.test_text(r.label)),
+                )
+                .child(
+                    div()
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(r.description.test_text(r.description)),
+                )
+                .child(
+                    div()
+                        .w_full()
                         .flex()
                         .items_center()
                         .gap(tk.px(8.))
                         .child(
                             div()
+                                .id(SharedString::from(format!("plugin-key-field-{id}")))
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(tk.px(13.))
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child(r.label.test_text(r.label)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(tk.px(12.))
-                                        .text_color(tk.c(|t| t.text_tertiary))
-                                        .child(r.description.test_text(r.description)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("plugin-key-state-{id}")))
-                                .flex_none()
-                                .text_size(tk.px(12.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child(state.test_text(state))
-                                .test_support(),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("plugin-key-field-{id}")))
-                                .flex_none()
-                                .w(tk.px(200.))
+                                .max_w(tk.px(280.))
                                 .child(Input::new(&r.input).small())
                                 .test_support(),
                         )
@@ -193,6 +194,24 @@ impl Render for PluginKeysView {
                             )
                             .on_click(cx.listener(move |this, _, w, cx| this.save(kind, w, cx)))
                             .test_support(),
+                        )
+                        .children((r.stored == Some(true)).then(|| {
+                            text_button(
+                                SharedString::from(format!("plugin-key-clear-{id}")),
+                                "Clear",
+                                &tk,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.clear(kind, cx)))
+                            .test_support()
+                        }))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("plugin-key-state-{id}")))
+                                .flex_none()
+                                .text_size(tk.px(12.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(state.test_text(state))
+                                .test_support(),
                         ),
                 )
                 .test_support()

@@ -776,3 +776,33 @@ fn manually_hidden_entries_stay_out_of_peeked_levels(cx: &mut TestAppContext) {
         rows(cx, &fx)
     );
 }
+
+/// The filter's kept folders come from what the pane shows: a folder whose
+/// only match below it is manually hidden is not kept, so the filter does
+/// not reveal the hidden entry (`peek-filter.svelte.ts`, `visibleEntriesFor`).
+#[gpui_kit::test]
+fn the_filter_keeps_no_folder_for_a_manually_hidden_match(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&fx.root.join("alpha/inner")), ["deep.txt"]);
+        cx.global_mut::<AppState>().manual_hidden = Arc::new(hidden);
+        cx.refresh_windows();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    keys(cx, &fx, "ctrl-f");
+    cx.simulate_input(fx.handle, "deep");
+    settle(cx, &fx);
+    assert!(
+        !rows(cx, &fx).contains(&"alpha".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = true));
+    settle(cx, &fx);
+    assert!(
+        rows(cx, &fx).contains(&"alpha".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+}

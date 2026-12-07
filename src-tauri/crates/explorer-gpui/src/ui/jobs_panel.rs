@@ -132,7 +132,7 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
         b
     };
     div()
-        .id(("job-row", r.job_id as usize))
+        .id(("job-row", ix))
         .test_support()
         .w_full()
         .flex()

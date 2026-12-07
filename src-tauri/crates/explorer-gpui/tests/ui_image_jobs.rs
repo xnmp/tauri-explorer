@@ -280,6 +280,51 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
             .collect::<Vec<_>>()
     });
     assert!(!all.iter().any(|t| t.contains("typed-secret-key")));
+    // The field never shows the key: Save with it untouched keeps it.
+    click(cx, fx, "plugin-key-save-nano-banana");
+    assert_eq!(
+        f.keys
+            .0
+            .lock()
+            .unwrap()
+            .get(&ImageKind::NanoBanana)
+            .cloned(),
+        Some("typed-secret-key".to_string()),
+        "an untouched Save erases nothing"
+    );
+    // A narrow window keeps the row readable: the controls sit under the
+    // help text, inside the dialog.
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(480.), gpui_kit::px(800.)));
+    fx.settle(cx);
+    let (body, row, field) = fx.with_window(cx, |w, _| {
+        (
+            w.find("settings-body").bounds(),
+            w.find("plugin-key-nano-banana").bounds(),
+            w.find("plugin-key-field-nano-banana").bounds(),
+        )
+    });
+    assert!(row.size.height < gpui_kit::px(200.), "{row:?}");
+    assert!(
+        field.right() <= body.right() && field.size.width >= gpui_kit::px(60.),
+        "{field:?} in {body:?}"
+    );
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.)));
+    fx.settle(cx);
+    click(cx, fx, "plugin-key-clear-nano-banana");
+    assert_eq!(
+        f.keys
+            .0
+            .lock()
+            .unwrap()
+            .get(&ImageKind::NanoBanana)
+            .cloned(),
+        Some(String::new()),
+        "Clear removes it"
+    );
+    assert!(fx
+        .texts_in(cx, "plugin-keys")
+        .contains(&"Not set".to_string()));
     assert!(!fx
         .toasts(cx)
         .iter()
@@ -335,6 +380,10 @@ fn generate_starts_the_job_with_the_stored_key_and_shows_its_progress(cx: &mut T
     assert!(fx
         .texts_in(cx, "jobs-panel")
         .contains(&"1m 1s elapsed".to_string()));
+    // The platform publishes the file, then the outcome; no watcher fires
+    // here (ManualWatcher), so the listing shows it only if the outcome
+    // refreshes its folder.
+    std::fs::write(fx.root.join("image_edit_2.png"), b"png").unwrap();
     f.jobs.send(JobEvent::Complete {
         kind: ImageKind::NanoBanana,
         job_id: 101,
@@ -342,6 +391,13 @@ fn generate_starts_the_job_with_the_stored_key_and_shows_its_progress(cx: &mut T
         warning: None,
     });
     fx.settle(cx);
+    let entry = format!("entry-{}", fx.path("image_edit_2.png"));
+    assert!(
+        fx.with_window(cx, |w, _| w
+            .try_find(gpui_kit::SharedString::from(entry))
+            .is_some()),
+        "the published image is listed"
+    );
     assert!(fx.toasts(cx).contains(&(
         ToastKind::Success,
         "Nano Banana complete: image_edit_2.png".into()

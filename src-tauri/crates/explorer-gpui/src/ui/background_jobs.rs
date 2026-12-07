@@ -35,6 +35,13 @@ impl WindowJobs {
             while let Some(event) = events.next().await {
                 let alive = this.update(cx, |ws, cx| {
                     if ws.jobs.sink.is_some() {
+                        // A published image lands in its folder: list it
+                        // again at once (`plugin-jobs.ts` refreshes too).
+                        if let JobEvent::Complete { output_path, .. } = &event {
+                            if let Some(folder) = crate::domain::paths::parent(output_path) {
+                                AppState::dirs_changed(cx, vec![folder]);
+                            }
+                        }
                         let now = AppState::clock_ms(cx);
                         let toast = ws.jobs.model.outcome(event, now);
                         announce(ws, toast, cx);

@@ -435,14 +435,30 @@ pub fn build_tree_in(
         (true, Some(listings)) => {
             let arena = root.arena();
             let all = arena.filter_indices(show_hidden, "");
+            let name_of =
+                |path: &str| crate::domain::wire::display(crate::domain::paths::basename(path));
+            // The listings the pane shows (`visibleEntriesFor`): a folder
+            // whose only match is manually hidden is not kept.
             let top: Vec<(String, bool)> = all
                 .iter()
                 .map(|&i| {
                     let r = arena.row_unchecked(i);
                     (r.path_wire(), r.is_dir())
                 })
+                .filter(|(p, _)| !hidden(&root_path, &name_of(p)))
                 .collect();
-            let lookup = |p: &str| listings.get(p).map(Vec::as_slice);
+            let shown: HashMap<&str, Vec<ScanEntry>> = listings
+                .iter()
+                .map(|(folder, entries)| {
+                    let kept = entries
+                        .iter()
+                        .filter(|e| !hidden(folder, &name_of(&e.path)))
+                        .cloned()
+                        .collect();
+                    (folder.as_str(), kept)
+                })
+                .collect();
+            let lookup = |p: &str| shown.get(p).map(Vec::as_slice);
             folder_peek::filter_keeps(
                 top.iter().map(|(p, d)| (p.as_str(), *d)),
                 &lookup,

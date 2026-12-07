@@ -252,6 +252,12 @@ impl PaneView {
                 .child(texts.name.clone().test_text(texts.name.clone()))
                 .into_any_element()
         };
+        let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
+        let draw_bar = self
+            .layout
+            .as_ref()
+            .is_none_or(|lt| lt.row_style.other_selected.bar);
+        let tile_radius = if draw_bar { 12.0 } else { row_radius };
         Some(
             self.row_shell(pos, selected, tk, cx)
                 .flex()
@@ -263,13 +269,16 @@ impl PaneView {
                 .gap(tk.px(4.))
                 // `.tile-item`: the selected edge is an underline, with the
                 // bottom corners nearly square; a tab is square and open on
-                // its panel's side, with no underline there.
+                // its panel's side, with no underline there. Soft Cards and
+                // Hairline Ledger clear the bar and use their own ring/radius.
                 .border_l(px(0.))
-                .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
-                // `--radius-md` corners; selected, 12/12/2/2 over the
-                // accent underline (`TileSurface.svelte`).
-                .rounded(tk.px(12.))
-                .when(selected, |d| d.rounded_b(tk.px(2.)))
+                .border_b(if draw_bar {
+                    tk.px(thumbnails::TILE_SELECTION_BAR)
+                } else {
+                    px(0.)
+                })
+                .rounded(tk.px(tile_radius))
+                .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))
                 .map(|d| match tab {
                     Some(BandSide::Above) => d.rounded_t(px(0.)),
                     Some(_) => d.rounded_b(px(0.)).border_color(transparent_black()),

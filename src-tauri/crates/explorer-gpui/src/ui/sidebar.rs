@@ -225,6 +225,8 @@ pub fn render(
     // `.sidebar`: painted by the container below (the layout's sidebar
     // box: Default's pane surface, Floating Islands' structural island),
     // so a rounded island's corners are not squared by this scroller.
+    let style = &lt.sidebar_style;
+    let mono = style.mono.then(|| crate::ui::theme::mono_font(cx));
     let body = div()
         .id("sidebar")
         .test_support()
@@ -270,12 +272,18 @@ pub fn render(
                                 .flex()
                                 .items_center()
                                 .gap(tk.px(6.))
-                                .px(tk.px(8.))
-                                .py(tk.px(6.))
-                                .rounded(px(4.))
-                                .text_size(tk.px(11.))
+                                .px(tk.px(style.section_pad_x))
+                                .pt(tk.px(style.section_pad_top))
+                                .pb(tk.px(style.section_pad_bottom))
+                                .rounded(tk.px(style.section_radius))
+                                .text_size(tk.px(style.section_font_size))
+                                .when_some(mono.clone(), |d, f| d.font_family(f))
                                 .line_height(relative(1.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(if style.section_bold {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
                                 .text_color(tertiary)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
@@ -339,7 +347,18 @@ pub fn render(
                                     .gap(tk.px(1.))
                                     .pl(tk.px(4.))
                                     .children(section.rows.into_iter().enumerate().map(
-                                        |(i, row)| render_row(title, i, row, tk, hover, pressed),
+                                        |(i, row)| {
+                                            render_row(
+                                                title,
+                                                i,
+                                                row,
+                                                tk,
+                                                style,
+                                                mono.clone(),
+                                                hover,
+                                                pressed,
+                                            )
+                                        },
                                     )),
                             )
                         }),
@@ -395,12 +414,16 @@ pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
         .over(t.card.over(t.background))
 }
 
-/// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text.
+/// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
+/// (overridden by `LayoutTokens::sidebar_style` for Compact / Ledger / Soft Cards).
+#[allow(clippy::too_many_arguments)]
 fn render_row(
     section: &'static str,
     i: usize,
     row: Row,
     tk: &Tokens,
+    style: &crate::domain::layout::SidebarStyle,
+    mono: Option<SharedString>,
     hover: Hsla,
     pressed: Hsla,
 ) -> AnyElement {
@@ -412,17 +435,29 @@ fn render_row(
         Some(_) => format!("Mount {}", row.label).into(),
         None => wire::display(&row.path).into(),
     };
+    let icon_el: AnyElement = if style.square_markers {
+        div()
+            .id(SharedString::from(format!("side-marker-{section}-{i}")))
+            .test_support()
+            .flex_none()
+            .size(tk.px(8.))
+            .bg(crate::ui::theme::hsla(color))
+            .into_any_element()
+    } else {
+        artwork_image(glyph(row.glyph, color), f32::from(tk.px(16.))).into_any_element()
+    };
     let row_el = div()
         .id(id)
         .test_support()
         .flex()
         .items_center()
         .gap(tk.px(10.))
-        .min_h(tk.px(34.))
-        .px(tk.px(12.))
-        .py(tk.px(7.))
-        .rounded(px(8.))
-        .text_size(tk.px(13.))
+        .min_h(tk.px(style.item_min_height))
+        .px(tk.px(style.item_pad_x))
+        .py(tk.px(style.item_pad_y))
+        .rounded(tk.px(style.item_radius))
+        .text_size(tk.px(style.item_font_size))
+        .when_some(mono, |d, f| d.font_family(f))
         .line_height(relative(1.5))
         .text_color(tk.c(|t| t.text_primary))
         .cursor_pointer()
@@ -435,10 +470,7 @@ fn render_row(
             }
             None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
         })
-        .child(artwork_image(
-            glyph(row.glyph, color),
-            f32::from(tk.px(16.)),
-        ))
+        .child(icon_el)
         .child(
             div()
                 .flex_1()

@@ -14,7 +14,7 @@ use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 use crate::domain::row_thumbnails::RowMetrics;
-use crate::domain::thumbnails::{tile_layout, ThumbnailSize, TileLayout};
+use crate::domain::thumbnails::{ThumbnailSize, TileLayout};
 
 /// `navBarButtons`: which navigation buttons the address bar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +62,9 @@ pub struct Settings {
     /// or Mica. Read through `explorer_platform::translucency`, which also
     /// honours the pre-#1757 keys. Linux and Windows 10 have none.
     pub translucency: bool,
+    /// How much of the window material translucent surfaces hide (20–100%,
+    /// default 55, #1735).
+    pub translucency_opacity: u32,
     /// Expand carets beside folders; off, a plain click toggles a peek.
     pub folder_peek_carets: bool,
     /// Date opened also reads the OS's own recent-files record (#1526).
@@ -79,6 +82,9 @@ pub struct Settings {
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
+    /// Configured wallpaper image path (`backgroundImage`, read by Theme from
+    /// Wallpaper).
+    pub background_image: String,
     /// The layout theme (#1306, `domain::layout`): a built-in id
     /// (`default`, `floating-islands`, `hairline-ledger`, `soft-cards`) or a
     /// `<config>/layouts/*.css` file's name, `.css` included, as the
@@ -157,6 +163,7 @@ impl Default for Settings {
             show_hidden: false,
             show_manually_hidden: false,
             translucency: false,
+            translucency_opacity: crate::domain::vibrancy_opacity::TRANSLUCENCY_OPACITY_DEFAULT,
             confirm_delete: true,
             view_mode: "details".into(),
             show_sidebar: true,
@@ -174,6 +181,7 @@ impl Default for Settings {
             row_thumbnails: false,
             zoom_level: 100,
             theme: "light".into(),
+            background_image: String::new(),
             layout_theme: crate::domain::layout::DEFAULT_ID.into(),
             floating_islands: false,
             compact: false,
@@ -209,6 +217,7 @@ impl Default for Settings {
 
 /// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
+pub const TRANSLUCENCY_OPACITY_RANGE: (i64, i64) = (20, 100);
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
@@ -257,6 +266,8 @@ impl Settings {
 
     pub fn sanitize(&mut self) {
         self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
+        self.translucency_opacity =
+            crate::domain::vibrancy_opacity::clamp_opacity_u32(self.translucency_opacity);
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
         self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
         self.list_view_columns = self.list_view_columns.min(6);
@@ -328,12 +339,17 @@ impl Settings {
 
     /// The Tiles geometry these settings lay out with.
     pub fn tile_layout(&self) -> TileLayout {
-        tile_layout(self.thumbnail_size())
+        crate::domain::thumbnails::tile_layout_with_density(self.thumbnail_size(), self.compact)
     }
 
     /// The Details and List row geometry these settings lay out with.
     pub fn row_metrics(&self) -> RowMetrics {
-        RowMetrics::new(self.row_thumbnails)
+        self.row_metrics_for(crate::domain::row_thumbnails::DETAILS_ROW)
+    }
+
+    /// Row geometry for the active layout's `--layout-row-height`.
+    pub fn row_metrics_for(&self, row_height: f32) -> RowMetrics {
+        RowMetrics::for_layout(self.row_thumbnails, row_height, self.compact)
     }
 
     pub fn dock_mode(&self) -> DockMode {
@@ -348,6 +364,8 @@ impl Settings {
             Theme => Choice(self.theme.clone()),
             Layout => Choice(self.layout_theme.clone()),
             Compact => Bool(self.compact),
+            Translucency => Bool(self.translucency),
+            TranslucencyOpacity => Number(self.translucency_opacity as i64),
             PremiumTheme => Bool(self.premium_theme),
             Zoom => Number(self.zoom_level as i64),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
@@ -394,6 +412,7 @@ impl Settings {
                 let slot = match key {
                     RowThumbnails => &mut next.row_thumbnails,
                     Compact => &mut next.compact,
+                    Translucency => &mut next.translucency,
                     PremiumTheme => &mut next.premium_theme,
                     ShowSidebar => &mut next.show_sidebar,
                     ShowAddressBar => &mut next.show_address_bar,
@@ -440,6 +459,7 @@ impl Settings {
                 let n = (n.clamp(min, max) - min) / step * step + min;
                 match key {
                     Zoom => next.zoom_level = n as u32,
+                    TranslucencyOpacity => next.translucency_opacity = n as u32,
                     RecentItems => next.recent_items_count = n as usize,
                     PreviewFontSize => next.preview_font_size = n as f32,
                     _ => {}
@@ -457,6 +477,8 @@ pub enum SettingKey {
     Theme,
     Layout,
     Compact,
+    Translucency,
+    TranslucencyOpacity,
     PremiumTheme,
     Zoom,
     ThumbnailSize,
@@ -580,6 +602,8 @@ impl SettingRow {
             Theme => "theme",
             Layout => "layout",
             Compact => "compact",
+            Translucency => "translucency",
+            TranslucencyOpacity => "translucency-opacity",
             PremiumTheme => "premium-theme",
             Zoom => "zoom",
             ThumbnailSize => "thumbnail-size",
@@ -653,41 +677,331 @@ const TOGGLE: Control = Control::Toggle;
 /// (`SETTINGS_ROWS`); Zoom, Default View and Preview Pane Position are this
 /// shell's own rows for preferences the WebView sets only by command.
 pub const ROWS: &[SettingRow] = &[
-    row!(Theme, Appearance, "Theme", "Choose the color theme for the app", ["dark mode", "light mode", "appearance"], Control::Select(THEME_OPTIONS)),
-    row!(Layout, Appearance, "Layout", "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder", ["floating islands", "hairline ledger", "island", "css", "custom"], Control::Select(LAYOUT_OPTIONS)),
-    row!(Compact, Appearance, "Compact", "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout", ["density", "dense", "small", "row height", "spacing"], TOGGLE),
-    row!(Zoom, Appearance, "Zoom", "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)", ["scale", "font size", "magnify"], Control::Number { min: ZOOM_RANGE.0, max: ZOOM_RANGE.1, step: 10 }),
-    row!(ThumbnailSize, Appearance, "Thumbnail Size", "Size of image thumbnails in tiles view", [], Control::Select(THUMBNAIL_SIZE_OPTIONS)),
-    row!(RowThumbnails, Appearance, "Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", ["preview", "image", "video", "row height"], TOGGLE),
-    row!(ShowSidebar, Appearance, "Show Sidebar", "Display bookmarks and quick access panel", [], TOGGLE),
-    row!(ShowWindowControls, Appearance, "Show Window Controls", "Display minimize, maximize and close buttons", [], TOGGLE),
-    row!(PremiumTheme, Appearance, "Premium Theme Effects", "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look", ["aurora", "glow", "gradient", "glass"], TOGGLE),
-    row!(ShowAddressBar, Appearance, "Show Address Bar", "Display the breadcrumb/path bar above the file list", [], TOGGLE),
-    row!(ShowStatusBar, Appearance, "Show Status Bar", "Display file info bar at the bottom (Alt+M U)", [], TOGGLE),
-    row!(NavBack, NavBar, "Back", "Show the back navigation button", [], TOGGLE),
-    row!(NavForward, NavBar, "Forward", "Show the forward navigation button", [], TOGGLE),
-    row!(NavUp, NavBar, "Up", "Show the go-up-one-level button", [], TOGGLE),
-    row!(NavRefresh, NavBar, "Refresh", "Show the refresh/reload button", [], TOGGLE),
-    row!(ShowHidden, Behavior, "Show Hidden Files", "Show files and folders starting with a dot (Ctrl+H)", [], TOGGLE),
-    row!(MillerHideEmpty, Behavior, "Hide Empty Folders in Miller View", "Don't show folders that have no visible entries in miller columns", [], TOGGLE),
-    row!(YaziNavigation, Behavior, "Yazi-style Navigation", "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)", [], TOGGLE),
-    row!(FolderPeek, Behavior, "Folder Peek", "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views", [], TOGGLE),
-    row!(FolderPeekCarets, Behavior, "Show Folder Peek Carets", "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it", [], TOGGLE),
-    row!(OsRecentSources, Behavior, "Use OS Recent Files for Date Opened", "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer", [], TOGGLE),
-    row!(TabTitleGitRoot, Behavior, "Git Repo Root in Tab Title", "When the folder is inside a git repository, show the repo's root folder name in the tab title", [], TOGGLE),
-    row!(DefaultView, Behavior, "Default View", "View mode for new panes and tabs", ["details", "list", "tiles", "layout"], Control::Select(VIEW_OPTIONS)),
-    row!(GitStatus, Behavior, "Git Status Indicators", "Show modified/untracked indicators for files in git repositories", [], TOGGLE),
+    row!(
+        Theme,
+        Appearance,
+        "Theme",
+        "Choose the color theme for the app",
+        ["dark mode", "light mode", "appearance"],
+        Control::Select(THEME_OPTIONS)
+    ),
+    row!(
+        Layout,
+        Appearance,
+        "Layout",
+        "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder",
+        [
+            "floating islands",
+            "hairline ledger",
+            "island",
+            "css",
+            "custom"
+        ],
+        Control::Select(LAYOUT_OPTIONS)
+    ),
+    row!(
+        Compact,
+        Appearance,
+        "Compact",
+        "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout",
+        ["density", "dense", "small", "row height", "spacing"],
+        TOGGLE
+    ),
+    row!(
+        Translucency,
+        Appearance,
+        "Translucency",
+        "Frosted-glass window background (applies to new windows)",
+        [
+            "vibrancy",
+            "acrylic",
+            "mica",
+            "backdrop",
+            "transparency",
+            "blur"
+        ],
+        TOGGLE
+    ),
+    row!(
+        TranslucencyOpacity,
+        Appearance,
+        "Translucency Opacity",
+        "How much of the frosted-glass material the panels hide (lower = more see-through)",
+        [
+            "vibrancy",
+            "transparency",
+            "blur",
+            "acrylic",
+            "mica",
+            "backdrop"
+        ],
+        Control::Number {
+            min: TRANSLUCENCY_OPACITY_RANGE.0,
+            max: TRANSLUCENCY_OPACITY_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
+        Zoom,
+        Appearance,
+        "Zoom",
+        "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
+        ["scale", "font size", "magnify"],
+        Control::Number {
+            min: ZOOM_RANGE.0,
+            max: ZOOM_RANGE.1,
+            step: 10
+        }
+    ),
+    row!(
+        ThumbnailSize,
+        Appearance,
+        "Thumbnail Size",
+        "Size of image thumbnails in tiles view",
+        [],
+        Control::Select(THUMBNAIL_SIZE_OPTIONS)
+    ),
+    row!(
+        RowThumbnails,
+        Appearance,
+        "Thumbnails in Details and List",
+        "Show image and video thumbnails in taller Details and List rows",
+        ["preview", "image", "video", "row height"],
+        TOGGLE
+    ),
+    row!(
+        ShowSidebar,
+        Appearance,
+        "Show Sidebar",
+        "Display bookmarks and quick access panel",
+        [],
+        TOGGLE
+    ),
+    row!(
+        ShowWindowControls,
+        Appearance,
+        "Show Window Controls",
+        "Display minimize, maximize and close buttons",
+        [],
+        TOGGLE
+    ),
+    row!(
+        PremiumTheme,
+        Appearance,
+        "Premium Theme Effects",
+        "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look",
+        ["aurora", "glow", "gradient", "glass"],
+        TOGGLE
+    ),
+    row!(
+        ShowAddressBar,
+        Appearance,
+        "Show Address Bar",
+        "Display the breadcrumb/path bar above the file list",
+        [],
+        TOGGLE
+    ),
+    row!(
+        ShowStatusBar,
+        Appearance,
+        "Show Status Bar",
+        "Display file info bar at the bottom (Alt+M U)",
+        [],
+        TOGGLE
+    ),
+    row!(
+        NavBack,
+        NavBar,
+        "Back",
+        "Show the back navigation button",
+        [],
+        TOGGLE
+    ),
+    row!(
+        NavForward,
+        NavBar,
+        "Forward",
+        "Show the forward navigation button",
+        [],
+        TOGGLE
+    ),
+    row!(
+        NavUp,
+        NavBar,
+        "Up",
+        "Show the go-up-one-level button",
+        [],
+        TOGGLE
+    ),
+    row!(
+        NavRefresh,
+        NavBar,
+        "Refresh",
+        "Show the refresh/reload button",
+        [],
+        TOGGLE
+    ),
+    row!(
+        ShowHidden,
+        Behavior,
+        "Show Hidden Files",
+        "Show files and folders starting with a dot (Ctrl+H)",
+        [],
+        TOGGLE
+    ),
+    row!(
+        MillerHideEmpty,
+        Behavior,
+        "Hide Empty Folders in Miller View",
+        "Don't show folders that have no visible entries in miller columns",
+        [],
+        TOGGLE
+    ),
+    row!(
+        YaziNavigation,
+        Behavior,
+        "Yazi-style Navigation",
+        "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)",
+        [],
+        TOGGLE
+    ),
+    row!(
+        FolderPeek,
+        Behavior,
+        "Folder Peek",
+        "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views",
+        [],
+        TOGGLE
+    ),
+    row!(
+        FolderPeekCarets,
+        Behavior,
+        "Show Folder Peek Carets",
+        "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it",
+        [],
+        TOGGLE
+    ),
+    row!(
+        OsRecentSources,
+        Behavior,
+        "Use OS Recent Files for Date Opened",
+        "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer",
+        [],
+        TOGGLE
+    ),
+    row!(
+        TabTitleGitRoot,
+        Behavior,
+        "Git Repo Root in Tab Title",
+        "When the folder is inside a git repository, show the repo's root folder name in the tab title",
+        [],
+        TOGGLE
+    ),
+    row!(
+        DefaultView,
+        Behavior,
+        "Default View",
+        "View mode for new panes and tabs",
+        ["details", "list", "tiles", "layout"],
+        Control::Select(VIEW_OPTIONS)
+    ),
+    row!(
+        GitStatus,
+        Behavior,
+        "Git Status Indicators",
+        "Show modified/untracked indicators for files in git repositories",
+        [],
+        TOGGLE
+    ),
     row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
-    row!(RecentItems, Behavior, "Recent Items in Sidebar", "Number of recent locations to show (0 to hide)", [], Control::Number { min: RECENT_ITEMS_RANGE.0, max: RECENT_ITEMS_RANGE.1, step: 1 }),
-    row!(RecycleBin, Behavior, "Recycle Bin in Sidebar", "Show a shortcut to the system recycle bin below Bookmarks", [], TOGGLE),
-    row!(ConfirmDelete, Behavior, "Confirm before deleting", "Show confirmation dialog when moving files to trash", [], TOGGLE),
-    row!(PreviewFontSize, Behavior, "Preview Font Size", "Font size for text, code and markdown previews", [], Control::Number { min: PREVIEW_FONT_RANGE.0, max: PREVIEW_FONT_RANGE.1, step: 1 }),
-    row!(ShowPreviewInfo, Behavior, "Preview Info", "Show the file name, type badge, size and modified date in the preview pane (off = content only)", ["preview", "metadata", "auxiliary", "minimal"], TOGGLE),
-    row!(PreviewPosition, Behavior, "Preview Pane Position", "Where the preview pane docks (Auto picks the edge from the window's shape)", ["preview", "dock", "right", "bottom", "top"], Control::Select(DOCK_OPTIONS)),
-    row!(TerminalFollowsExplorer, Terminal, "Terminal Follows Explorer", "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)", ["terminal", "cwd", "sync"], TOGGLE),
-    row!(ExplorerFollowsTerminal, Terminal, "Explorer Follows Terminal", "Navigate the active pane when the terminal's shell changes directory (OSC 7)", ["terminal", "cwd", "sync"], TOGGLE),
-    row!(EnableTerminal, Experimental, "Integrated Terminal", "Feature flag: the embedded terminal panel and its Alt+M T shortcut", ["experimental", "feature flag"], TOGGLE),
-    row!(EnableGitGraph, Experimental, "Git Commit Graph", "Feature flag: the git graph tab and its palette command", ["experimental", "feature flag", "git graph"], TOGGLE),
+    row!(
+        RecentItems,
+        Behavior,
+        "Recent Items in Sidebar",
+        "Number of recent locations to show (0 to hide)",
+        [],
+        Control::Number {
+            min: RECENT_ITEMS_RANGE.0,
+            max: RECENT_ITEMS_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
+        RecycleBin,
+        Behavior,
+        "Recycle Bin in Sidebar",
+        "Show a shortcut to the system recycle bin below Bookmarks",
+        [],
+        TOGGLE
+    ),
+    row!(
+        ConfirmDelete,
+        Behavior,
+        "Confirm before deleting",
+        "Show confirmation dialog when moving files to trash",
+        [],
+        TOGGLE
+    ),
+    row!(
+        PreviewFontSize,
+        Behavior,
+        "Preview Font Size",
+        "Font size for text, code and markdown previews",
+        [],
+        Control::Number {
+            min: PREVIEW_FONT_RANGE.0,
+            max: PREVIEW_FONT_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
+        ShowPreviewInfo,
+        Behavior,
+        "Preview Info",
+        "Show the file name, type badge, size and modified date in the preview pane (off = content only)",
+        ["preview", "metadata", "auxiliary", "minimal"],
+        TOGGLE
+    ),
+    row!(
+        PreviewPosition,
+        Behavior,
+        "Preview Pane Position",
+        "Where the preview pane docks (Auto picks the edge from the window's shape)",
+        ["preview", "dock", "right", "bottom", "top"],
+        Control::Select(DOCK_OPTIONS)
+    ),
+    row!(
+        TerminalFollowsExplorer,
+        Terminal,
+        "Terminal Follows Explorer",
+        "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)",
+        ["terminal", "cwd", "sync"],
+        TOGGLE
+    ),
+    row!(
+        ExplorerFollowsTerminal,
+        Terminal,
+        "Explorer Follows Terminal",
+        "Navigate the active pane when the terminal's shell changes directory (OSC 7)",
+        ["terminal", "cwd", "sync"],
+        TOGGLE
+    ),
+    row!(
+        EnableTerminal,
+        Experimental,
+        "Integrated Terminal",
+        "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
+        ["experimental", "feature flag"],
+        TOGGLE
+    ),
+    row!(
+        EnableGitGraph,
+        Experimental,
+        "Git Commit Graph",
+        "Feature flag: the git graph tab and its palette command",
+        ["experimental", "feature flag", "git graph"],
+        TOGGLE
+    ),
 ];
 
 /// `TEXT_SETTINGS_SEARCH_TERMS` (`text-connections.ts`): what finds the AI
@@ -757,12 +1071,38 @@ pub fn row_matches(row: &SettingRow, query: &str) -> bool {
 /// those rows. The Keyboard Shortcuts section has no setting rows; it shows
 /// when [`SHORTCUTS_TERMS`] match.
 pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)> {
+    visible_sections_for(
+        query,
+        explorer_platform::translucency::platform_material().is_some(),
+        false,
+    )
+}
+
+/// [`visible_sections`] with explicit platform translucency availability and
+/// state (`e2e/translucency-opacity.spec.ts`: Linux shows neither row; with
+/// translucency off, the opacity row is hidden).
+pub fn visible_sections_for(
+    query: &str,
+    translucency_available: bool,
+    translucency_on: bool,
+) -> Vec<(Section, Vec<&'static SettingRow>)> {
     Section::ALL
         .into_iter()
         .filter_map(|section| {
             let rows: Vec<&SettingRow> = ROWS
                 .iter()
-                .filter(|r| r.section == section && on_platform(r) && row_matches(r, query))
+                .filter(|r| {
+                    r.section == section
+                        && on_platform(r)
+                        && match r.key {
+                            SettingKey::Translucency => translucency_available,
+                            SettingKey::TranslucencyOpacity => {
+                                translucency_available && translucency_on
+                            }
+                            _ => true,
+                        }
+                        && row_matches(r, query)
+                })
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)

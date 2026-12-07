@@ -157,6 +157,11 @@ pub struct AppState {
     /// Bumped when the layout catalog changes.
     pub layouts_revision: u64,
     layouts_generation: u64,
+    /// The native window material offered on this platform (macOS vibrancy,
+    /// Windows 11 acrylic/Mica, `None` on Linux). Overridable in tests.
+    pub platform_material: Option<explorer_platform::translucency::Material>,
+    /// `prefers-reduced-transparency: reduce` (tests may toggle it).
+    pub reduced_transparency: bool,
     /// The host text service (`model::ai`): the platform's in the app
     /// (`ui::run`), one that refuses everything otherwise, so no test can
     /// reach a provider or the OS keyring unless it installs a fake.
@@ -396,6 +401,8 @@ impl AppState {
             layouts_dir,
             layouts_revision: 0,
             layouts_generation: 0,
+            platform_material: explorer_platform::translucency::platform_material(),
+            reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),
             packages: Arc::new(crate::model::plugins::Memory::default()),

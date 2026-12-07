@@ -998,20 +998,36 @@ fn action_key(action: RowAction) -> &'static str {
 }
 
 impl Render for ScmPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let root = div()
+        let lt = crate::ui::layout::tokens(window, cx);
+        let base = div()
             .id("scm-panel")
             .test_support()
+            .relative()
             .w(tk.px(SCM_PANEL_WIDTH))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(tk.c(|t| t.divider))
-            .bg(tk.c(|t| t.card_secondary))
             .text_color(tk.c(|t| t.text_primary));
+        let root = if lt.scm.is_island() {
+            let [mt, mr, mb, ml] = lt.scm_margin;
+            crate::ui::layout::panel(
+                base.mt(tk.px(mt))
+                    .mr(tk.px(mr))
+                    .mb(tk.px(mb))
+                    .ml(tk.px(ml))
+                    .overflow_hidden(),
+                &lt.scm,
+                lt.app.color,
+                &tk,
+            )
+        } else {
+            base.border_r_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(tk.c(|t| t.card_secondary))
+        };
         let note = |title: &str, hint: Option<&str>| {
             let title = title.to_string();
             div()

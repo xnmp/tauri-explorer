@@ -738,12 +738,18 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
                 find(window, &scope, "details-scroll"),
             ) {
                 s.sideways = grid.width() > port.width() + TOLERANCE;
-                // Every row spans the grid.
+                // Every row spans the grid, less the layout's row inset
+                // (`DetailsView.svelte`: `.details-row { margin-inline:
+                // var(--layout-row-inset, 0px) }`; Soft Cards sets 3px).
+                let inset = explorer_gpui::ui::layout::tokens(window, cx)
+                    .row_style
+                    .inset
+                    * tk.scale;
                 let rows = top_level.iter().map(|&i| s.nodes[i].rect).collect();
                 s.spans.push(Span {
                     name: "details rows".into(),
-                    x0: grid.x0,
-                    x1: grid.x1,
+                    x0: grid.x0 + inset,
+                    x1: grid.x1 - inset,
                     rows,
                 });
             }

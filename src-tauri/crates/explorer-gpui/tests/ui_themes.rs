@@ -400,3 +400,280 @@ fn a_theme_reload_during_a_preview_keeps_the_preview_and_the_saved_theme(cx: &mu
     keys(cx, &fx, "escape");
     assert_eq!(cx.read(|cx| Tokens::get(cx).t), saved, "and reverts");
 }
+
+/// `e2e/interaction-theme-controls.spec.ts`: custom theme controls remain
+/// keyboard-operable in a narrow 480x640 window, and the selected picker row
+/// draws in the previewed theme's `--accent` background and `--text-on-accent`
+/// foreground.
+#[gpui_kit::test]
+fn custom_theme_controls_stay_keyboard_operable_in_a_narrow_window(cx: &mut TestAppContext) {
+    const CUSTOM: &str = r#"
+[data-theme="keyboard-custom"] {
+  color-scheme: dark;
+  --theme-name: "Keyboard Custom";
+  --theme-description: "Interaction test";
+  --background-solid: #17141f;
+  --divider: #312943;
+  --text-primary: #f7efff;
+  --text-secondary: #d7c8e8;
+  --text-tertiary: #aa96bf;
+  --text-on-accent: #160f1d;
+  --accent: #e4a8ff;
+  --surface-stroke: #57466b;
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("files");
+    let config = base.join("config");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(config.join("themes")).unwrap();
+    fs::write(config.join("themes/keyboard-custom.css"), CUSTOM).unwrap();
+    let start = s(&root);
+    let config_watch = ManualConfigWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.config_watcher = Rc::new(config_watch.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(480.), px(640.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        config,
+        handle,
+        ws,
+        config_watch,
+    };
+    settle(cx, &fx);
+
+    open_picker(cx, &fx);
+    let dialog_bounds = cx
+        .update_window(fx.handle, |_, w, _| w.find("theme-picker").bounds())
+        .unwrap();
+    assert!(f32::from(dialog_bounds.left()) >= 0.0);
+    assert!(f32::from(dialog_bounds.right()) <= 480.0);
+
+    type_text(cx, &fx, "Keyboard Custom");
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx).as_deref(), Some("keyboard-custom"));
+
+    // Tokens reflect the live previewed custom theme.
+    let tk = cx.read(|cx| Tokens::get(cx).t);
+    assert_eq!(tk.accent, Rgba(0xe4, 0xa8, 0xff, 255));
+    assert_eq!(tk.text_on_accent, Rgba(0x16, 0x0f, 0x1d, 255));
+
+    // The selected option row paints in --accent (not the 8% selection wash).
+    let row_bounds = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.find("theme-option-selected").bounds()
+        })
+        .unwrap();
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let painted_bg = quads
+        .into_iter()
+        .rev()
+        .find(|q| {
+            let qb = q.bounds;
+            (qb.origin.x.0 / scale - f32::from(row_bounds.left())).abs() < 1.0
+                && (qb.origin.y.0 / scale - f32::from(row_bounds.top())).abs() < 1.0
+                && (qb.size.width.0 / scale - f32::from(row_bounds.size.width)).abs() < 1.0
+                && q.background.as_solid().is_some_and(|c| c.a > 0.01)
+        })
+        .and_then(|q| q.background.as_solid())
+        .map(|c| {
+            let rgba = c.to_rgb();
+            Rgba(
+                (rgba.r * 255.0).round() as u8,
+                (rgba.g * 255.0).round() as u8,
+                (rgba.b * 255.0).round() as u8,
+                (rgba.a * 255.0).round() as u8,
+            )
+        });
+    assert!(f32::from(row_bounds.right()) <= 480.0);
+    assert_eq!(
+        painted_bg,
+        Some(Rgba(0xe4, 0xa8, 0xff, 255)),
+        "selected row paints --accent"
+    );
+
+    keys(cx, &fx, "enter");
+    assert!(!picker_open(cx, &fx));
+    assert_eq!(saved_theme(&fx).as_deref(), Some("keyboard-custom"));
+}
+
+/// `C:cbd66be53`: ThemePicker scroll follows keyboard selection so the
+/// highlighted row stays within the list's visible viewport.
+#[gpui_kit::test]
+fn theme_picker_scroll_follows_keyboard_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker(cx, &fx);
+    // Navigate down to the bottom of the 12 built-in themes (past the 400px max_h).
+    for _ in 0..11 {
+        keys(cx, &fx, "down");
+    }
+    assert_eq!(selected(cx, &fx).as_deref(), Some("gruvbox"));
+    let (list_bounds, row_bounds) = cx
+        .update_window(fx.handle, |_, w, _| {
+            (
+                w.find("theme-picker-list").bounds(),
+                w.find("theme-option-selected").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        f32::from(row_bounds.top()) >= f32::from(list_bounds.top()) - 1.0
+            && f32::from(row_bounds.bottom()) <= f32::from(list_bounds.bottom()) + 1.0,
+        "selected row {row_bounds:?} must be inside visible list {list_bounds:?}"
+    );
+    // And opening on a bottom theme scrolls to it right away.
+    keys(cx, &fx, "enter");
+    open_picker(cx, &fx);
+    assert_eq!(selected(cx, &fx).as_deref(), Some("gruvbox"));
+    let (list_bounds, row_bounds) = cx
+        .update_window(fx.handle, |_, w, _| {
+            (
+                w.find("theme-picker-list").bounds(),
+                w.find("theme-option-selected").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        f32::from(row_bounds.top()) >= f32::from(list_bounds.top()) - 1.0
+            && f32::from(row_bounds.bottom()) <= f32::from(list_bounds.bottom()) + 1.0,
+        "initial selection {row_bounds:?} must scroll into visible list {list_bounds:?}"
+    );
+}
+
+/// `e2e/theme-from-image.spec.ts` + `RM-36`: right-clicking a single image
+/// offers "Create Theme from Image" in the AI submenu, runs the platform's
+/// median-cut palette extractor, writes `<themes_dir>/img-<name>.css`,
+/// applies the generated theme live, and "Create Theme from Wallpaper"
+/// explains when no wallpaper is configured.
+#[gpui_kit::test]
+fn theme_from_image_generates_writes_and_applies_a_theme(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let img_path = fx.config.parent().unwrap().join("files/sunset.png");
+    let mut buf = image::RgbImage::new(32, 32);
+    for (x, y, px) in buf.enumerate_pixels_mut() {
+        *px = if x < 8 && y < 8 {
+            image::Rgb([0xd9, 0x85, 0x00])
+        } else {
+            image::Rgb([0x1a, 0x22, 0x33])
+        };
+    }
+    buf.save(&img_path).unwrap();
+    let img_wire = s(&img_path);
+
+    let ai_items = cx.read(|cx| {
+        AppState::get(cx).plugins.menu_actions(
+            explorer_gpui::domain::contributions::MenuGroup::Ai,
+            &[(img_wire.clone(), false)],
+        )
+    });
+    assert!(
+        ai_items.iter().any(|(_, l)| l == "Create Theme from Image"),
+        "AI submenu must offer Create Theme from Image: {ai_items:?}"
+    );
+
+    let inv = ui::plugins::Invocation {
+        folder: s(&fx.config.parent().unwrap().join("files")),
+        selection: vec![(img_wire.clone(), false)],
+        workspace: fx.ws.downgrade(),
+    };
+    let ok = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::plugins::run("theme-from-image.create", &inv, w, cx)
+        })
+        .unwrap();
+    assert!(ok);
+    settle(cx, &fx);
+
+    assert_eq!(saved_theme(&fx).as_deref(), Some("img-sunset"));
+    assert!(fx.config.join("themes/img-sunset.css").is_file());
+    let applied = cx.read(|cx| Tokens::get(cx).t);
+    assert!(applied.dark, "dominant dark navy produces a dark theme");
+    // Vibrant orange block drives the accent (high R, medium G, low B).
+    assert!(
+        applied.accent.0 > 180 && applied.accent.1 > 90 && applied.accent.2 < 60,
+        "expected orange accent from image, got {:?}",
+        applied.accent
+    );
+    let all_texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        all_texts
+            .iter()
+            .any(|t| t.contains("Theme \"sunset\" created and applied")),
+        "toast shown: {all_texts:?}"
+    );
+
+    // Create Theme from Wallpaper without a configured wallpaper explains itself.
+    let ok = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::plugins::run("theme-from-image.fromWallpaper", &inv, w, cx)
+        })
+        .unwrap();
+    assert!(ok);
+    settle(cx, &fx);
+    let all_texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        all_texts.iter().any(|t| t.contains("No wallpaper set")),
+        "wallpaper toast shown: {all_texts:?}"
+    );
+}
+
+/// `e2e/theme-from-image-selection.spec.ts`: hides "Create Theme from Image"
+/// for non-images, directories, multi-selection, and virtual images.
+#[gpui_kit::test]
+fn theme_from_image_is_hidden_for_non_images_multi_selection_and_virtual_paths(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::domain::contributions::MenuGroup;
+    let _fx = fixture(cx);
+    let offered = |sel: &[(String, bool)]| {
+        cx.read(|cx| {
+            AppState::get(cx)
+                .plugins
+                .menu_actions(MenuGroup::Ai, sel)
+                .into_iter()
+                .any(|(_, label)| label == "Create Theme from Image")
+        })
+    };
+    assert!(!offered(&[("/home/user/Documents/notes.md".into(), false)]));
+    assert!(!offered(&[("/home/user/Pictures".into(), true)]));
+    assert!(!offered(&[
+        ("/home/user/Pictures/photo1.jpg".into(), false),
+        ("/home/user/Pictures/photo2.jpg".into(), false),
+    ]));
+    assert!(!offered(&[("demo://theme-source.png".into(), false)]));
+    assert!(!offered(&[("trash://deleted.png".into(), false)]));
+    assert!(offered(&[("/home/user/Pictures/photo1.jpg".into(), false)]));
+}

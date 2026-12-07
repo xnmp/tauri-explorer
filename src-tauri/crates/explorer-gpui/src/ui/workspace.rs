@@ -53,6 +53,25 @@ const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
 /// Address-bar autocomplete trailing debounce (`BreadcrumbAutocomplete`).
 const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 
+/// One navigation bar's measured widths, in design pixels.
+#[derive(Clone)]
+struct NavMeasure {
+    /// The breadcrumb strip (truncation input).
+    crumbs: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The whole bar: its buttons hide in a narrow one
+    /// (`paths::nav_controls_fit`, a container query per bar).
+    nav: std::rc::Rc<std::cell::Cell<f32>>,
+}
+
+impl Default for NavMeasure {
+    fn default() -> Self {
+        Self {
+            crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+        }
+    }
+}
+
 /// The subfolder names of `dir`, symlinked folders included (A:127).
 /// Unreadable folders give none. Runs on the background executor.
 fn subfolder_names(dir: &std::path::Path) -> Vec<String> {
@@ -173,11 +192,9 @@ pub struct WorkspaceView {
     /// The pane the filter bar (and its AI filter) belongs to.
     filter_pane: Option<PaneId>,
     picker: Option<(Entity<Picker>, Subscription)>,
-    /// Measured breadcrumb strip width (truncation input).
-    crumb_width: std::rc::Rc<std::cell::Cell<f32>>,
-    /// The navigation bar's measured width in design pixels: its buttons
-    /// hide in a narrow bar (`paths::nav_controls_fit`).
-    nav_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Each pane's navigation bar measurements (a split gives every pane
+    /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
+    nav_measures: HashMap<PaneId, NavMeasure>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -241,10 +258,19 @@ impl WorkspaceView {
         cx.on_release(move |_, cx| crate::ui::mutations::retire(client, cx))
             .detach();
         let window_id = window.window_handle().window_id();
+        let initial_material = {
+            let st = AppState::get(cx);
+            st.settings
+                .translucency
+                .then_some(st.platform_material)
+                .flatten()
+        };
+        layout::set_window_material(window_id.as_u64(), initial_material, cx);
         let retire_on_close = cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
                 crate::ui::mutations::retire(client, cx);
                 crate::ui::pane::FocusRing::forget(client, cx);
+                layout::forget_window(closed.as_u64(), cx);
             }
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
@@ -297,8 +323,7 @@ impl WorkspaceView {
             filter: None,
             filter_pane: None,
             picker: None,
-            crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
-            nav_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            nav_measures: HashMap::new(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -695,6 +720,7 @@ impl WorkspaceView {
         for id in ids {
             self.panes.remove(id);
             self._pane_subs.remove(id);
+            self.nav_measures.remove(id);
         }
     }
 
@@ -940,6 +966,27 @@ impl WorkspaceView {
                 .into()
             }),
             ToggleCompact => AppState::update_settings(cx, |s| s.compact = !s.compact),
+            ToggleTranslucency => {
+                let material = AppState::get(cx).platform_material;
+                if material.is_some() {
+                    AppState::update_settings(cx, |s| s.translucency = !s.translucency);
+                }
+                // Every window keeps the material it was built with; the
+                // WebView says so on Windows only (`toggleTranslucency`).
+                if matches!(
+                    material,
+                    Some(
+                        explorer_platform::translucency::Material::Acrylic
+                            | explorer_platform::translucency::Material::Mica
+                    )
+                ) {
+                    self.show_toast(
+                        crate::domain::toast::ToastKind::Info,
+                        "Translucency changes apply to new windows.".into(),
+                        cx,
+                    );
+                }
+            }
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
@@ -1054,6 +1101,7 @@ impl WorkspaceView {
             can_restore_tab: !self.closed.is_empty(),
             split: self.model.active_tab().panes().len() > 1,
             crop_target: self.crop_target(cx).is_some(),
+            translucency_available: AppState::get(cx).platform_material.is_some(),
         }
     }
 
@@ -1629,6 +1677,7 @@ impl WorkspaceView {
         tk: &Tokens,
         lt: &LayoutTokens,
         split: bool,
+        navs: &mut HashMap<PaneId, AnyElement>,
     ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
@@ -1655,7 +1704,18 @@ impl WorkspaceView {
                 } else {
                     frame
                 };
-                frame.overflow_hidden().child(pane).into_any_element()
+                // A split pane's own navigation bar, inside its box
+                // (`ExplorerPane.svelte`); a lone pane's is the column's.
+                match navs.remove(id) {
+                    Some(nav) => frame
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(nav)
+                        .child(div().flex_1().min_h_0().min_w_0().child(pane))
+                        .into_any_element(),
+                    None => frame.overflow_hidden().child(pane).into_any_element(),
+                }
             }
             Node::Split {
                 axis,
@@ -1672,12 +1732,12 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true));
+                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, navs));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true));
+                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, navs));
                 let total = 1000.0;
                 let group = match axis {
                     Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
@@ -1696,8 +1756,35 @@ impl WorkspaceView {
         }
     }
 
-    fn render_nav_bar(&self, tk: &Tokens, lt: &LayoutTokens, cx: &mut Context<Self>) -> AnyElement {
-        let pane = self.active_pane();
+    /// Makes `id` the active pane (as a press inside it does), then gives
+    /// it the keyboard.
+    fn activate_pane(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.active_pane() != id && self.panes.contains_key(&id) {
+            self.close_filter(cx);
+            self.end_address_edit(window, cx);
+            self.model.focus_pane(id);
+            // The pane the toolbar now acts on takes the keyboard too
+            // (`focus_active` syncs the preview); an address press then
+            // moves it on to the input.
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Pane `id`'s navigation bar. Only the active pane's bar holds the
+    /// address editor or the filter; another pane's bar shows its own
+    /// folder, and a press on it activates that pane first.
+    fn render_nav_bar(
+        &self,
+        id: PaneId,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pane_id = id;
+        let pane = self.panes[&id].clone();
+        let active = id == self.model.active_pane();
+        let measure = self.nav_measures.get(&id).cloned().unwrap_or_default();
         let (path, can_back, can_fwd, can_up) = {
             let s = &pane.read(cx).state;
             (
@@ -1709,6 +1796,9 @@ impl WorkspaceView {
         };
         let home = AppState::get(cx).home.clone();
         let hover = tk.c(|t| t.hover);
+        let btn_size = lt.toolbar.button_size;
+        let btn_radius = lt.toolbar.button_radius;
+        let btn_border = lt.toolbar.button_border;
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
@@ -1716,16 +1806,20 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
-            // `.nav-btn`: 28px square, 8px radius.
+            // `.nav-btn`: 28px square, 8px radius (Compact / Ledger: 24px).
             div()
                 .id(id)
                 .test_support()
                 .flex_none()
-                .size(tk.px(28.))
+                .size(tk.px(btn_size))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(tk.px(btn_radius))
+                .when_some(btn_border, |d, b| {
+                    d.border(layout::len(tk, b.width))
+                        .border_color(theme::hsla(b.color))
+                })
                 .text_color(tk.c(|t| t.text_primary))
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
@@ -1734,6 +1828,7 @@ impl WorkspaceView {
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     if enabled {
+                        this.activate_pane(pane_id, w, cx);
                         this.run(cmd, w, cx);
                     }
                 }))
@@ -1752,7 +1847,9 @@ impl WorkspaceView {
         let up_tip = tip("Up", CommandId::GoUp, cx);
         let refresh_tip = tip("Refresh", CommandId::Refresh, cx);
         let shown = AppState::get(cx).settings.nav_bar_buttons;
-        let center: AnyElement = if let Some((input, _)) = &self.filter {
+        let filter = self.filter.as_ref().filter(|_| active);
+        let address = self.address.as_ref().filter(|_| active);
+        let center: AnyElement = if let Some((input, _)) = filter {
             div()
                 .flex_1()
                 .flex()
@@ -1794,7 +1891,7 @@ impl WorkspaceView {
                         .child(line.clone().test_text(line))
                 }))
                 .into_any_element()
-        } else if let Some((input, _)) = &self.address {
+        } else if let Some((input, _)) = address {
             div()
                 .flex_1()
                 .relative()
@@ -1842,11 +1939,24 @@ impl WorkspaceView {
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
                 .collect();
             // Reserve the anchor icon; the rest is the measured strip.
-            let shown = paths::truncate_crumbs(&widths, self.crumb_width.get() - 40.0);
-            let measured = self.crumb_width.clone();
-            let hover = tk.c(|t| t.hover);
-            // `.breadcrumb-item`: 13px medium, 3px/8px, 8px radius; the
-            // current folder semibold in the accent.
+            let shown = paths::truncate_crumbs(&widths, measure.crumbs.get() - 40.0);
+            let measured = measure.crumbs.clone();
+            let ab = &lt.address_bar;
+            let hover = ab
+                .crumb_hover_bg
+                .map(theme::hsla)
+                .unwrap_or_else(|| tk.c(|t| t.hover));
+            let crumb_bg = ab.crumb_bg.map(theme::hsla);
+            let crumb_active_bg = ab.crumb_active_bg.map(theme::hsla);
+            let crumb_text = ab.crumb_text.map(theme::hsla);
+            let crumb_radius = ab.crumb_radius;
+            let crumb_sep = ab
+                .crumb_separator
+                .map(theme::hsla)
+                .unwrap_or_else(|| tk.c(|t| t.text_tertiary));
+            // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
+            // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
+            // Hairline Ledger); the current folder semibold in the accent.
             let crumb = |id: String,
                          label: String,
                          target: String,
@@ -1857,20 +1967,24 @@ impl WorkspaceView {
                     .test_support()
                     .px(tk.px(8.))
                     .py(tk.px(3.))
-                    .rounded(px(8.))
+                    .rounded(tk.px(crumb_radius))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .map(|d| {
                         if current {
-                            d.font_weight(FontWeight::SEMIBOLD)
+                            d.when_some(crumb_active_bg, |d, c| d.bg(c))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tk.c(|t| t.accent))
                         } else {
-                            d.font_weight(FontWeight::MEDIUM)
+                            d.when_some(crumb_bg, |d, c| d.bg(c))
+                                .when_some(crumb_text, |d, c| d.text_color(c))
+                                .font_weight(FontWeight::MEDIUM)
                         }
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
+                        this.activate_pane(pane_id, w, cx);
                         this.navigate_active(&target, cx);
                         this.focus_active(w, cx);
                     }))
@@ -1884,25 +1998,42 @@ impl WorkspaceView {
             };
             let anchor_target = anchor.path.clone();
             let last = crumbs.len().saturating_sub(1);
-            // `.breadcrumbs-container`: a 30px pill with the address-bar
-            // fill, stroke and inset top highlight.
+            // `.breadcrumbs-container`: a 30px pill (24px Compact / Ledger,
+            // 5px radius Soft Cards, 0px Hairline Ledger).
             let pill_hover = tk.c(|t| t.address_bar_hover);
             let stroke_hover = tk.c(|t| t.address_bar_stroke_hover);
+            let bar_bg = ab
+                .fill
+                .map(theme::hsla)
+                .unwrap_or_else(|| tk.c(|t| t.address_bar));
+            let bar_stroke = ab
+                .border
+                .map(|b| theme::hsla(b.color))
+                .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
+            let bar_mono = ab.mono.then(|| theme::mono_font(cx));
             div()
                 .id("breadcrumbs")
                 .test_support()
                 .flex_1()
                 .min_w_0()
-                .h(tk.px(30.))
-                .px(tk.px(6.))
-                .rounded_full()
-                .bg(tk.c(|t| t.address_bar))
+                .h(tk.px(ab.height))
+                .px(tk.px(ab.pad_x))
+                .map(|d| {
+                    if ab.radius >= 999.0 {
+                        d.rounded_full()
+                    } else {
+                        d.rounded(tk.px(ab.radius))
+                    }
+                })
+                .bg(bar_bg)
                 .border_1()
-                .border_color(tk.c(|t| t.address_bar_stroke))
+                .border_color(bar_stroke)
                 .hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
                 .flex()
                 .items_center()
-                .text_size(tk.px(13.))
+                .gap(tk.px(ab.crumb_gap))
+                .text_size(tk.px(ab.crumb_font_size))
+                .when_some(bar_mono, |d, f| d.font_family(f))
                 .text_color(tk.c(|t| t.text_primary))
                 .overflow_hidden()
                 .cursor_text()
@@ -1921,7 +2052,10 @@ impl WorkspaceView {
                     .absolute()
                     .size_full(),
                 )
-                .on_click(cx.listener(|this, _, w, cx| this.begin_address_edit(w, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.activate_pane(pane_id, w, cx);
+                    this.begin_address_edit(w, cx)
+                }))
                 .child(
                     div()
                         .id("crumb-anchor")
@@ -1929,11 +2063,13 @@ impl WorkspaceView {
                         .flex_none()
                         .px(tk.px(4.))
                         .py(tk.px(3.))
-                        .rounded(px(8.))
+                        .rounded(tk.px(crumb_radius))
+                        .when_some(crumb_bg, |d, c| d.bg(c))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
+                            this.activate_pane(pane_id, w, cx);
                             this.navigate_active(&anchor_target, cx);
                             this.focus_active(w, cx);
                         }))
@@ -1948,11 +2084,12 @@ impl WorkspaceView {
                         Some(i) => div()
                             .flex()
                             .items_center()
+                            .gap(tk.px(ab.crumb_gap))
                             .child(
                                 div().px(tk.px(2.)).py(tk.px(4.)).child(
                                     Icon::new(IconName::ChevronRight)
                                         .with_size(tk.px(12.))
-                                        .text_color(tk.c(|t| t.text_tertiary)),
+                                        .text_color(crumb_sep),
                                 ),
                             )
                             .child(crumb(
@@ -1967,12 +2104,16 @@ impl WorkspaceView {
                 }))
                 .into_any_element()
         };
-        let measured = self.nav_width.clone();
+        let nav_width = measure.nav.get();
+        let measured = measure.nav.clone();
         let scale = tk.scale;
         div()
             .id("nav-bar")
             .test_support()
             .relative()
+            // A press anywhere on another pane's bar makes it the active
+            // pane, as a press on that pane does.
+            .on_click(cx.listener(move |this, _, w, cx| this.activate_pane(pane_id, w, cx)))
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -1990,21 +2131,18 @@ impl WorkspaceView {
             .flex()
             .flex_none()
             .items_center()
-            // `.navigation-bar`: 40px, 4px/10px padding, 6px gap, a divider
-            // under it. Its fill and rule are the layout's toolbar, drawn
-            // over the pane island (Floating Islands: transparent, so the
-            // island's rounded corners show).
+            // `.navigation-bar`: 40px (Hairline Ledger 36px, Compact 32px).
             .gap(tk.px(6.))
-            .h(tk.px(40.))
-            .px(tk.px(10.))
-            .py(tk.px(4.))
+            .h(tk.px(lt.toolbar.height))
+            .px(tk.px(lt.toolbar.pad_x))
+            .py(tk.px(lt.toolbar.pad_y))
             .bg(theme::hsla(lt.toolbar.fill))
             .when_some(lt.toolbar.rule, |d, rule| {
                 d.border_b_1().border_color(theme::hsla(rule))
             })
             // `.nav-controls`: the buttons 2px apart, hidden while the bar's
             // content box is 400px or narrower (a container query).
-            .when(paths::nav_controls_fit(self.nav_width.get()), |d| {
+            .when(paths::nav_controls_fit(nav_width), |d| {
                 d.child(
                     div()
                         .id("nav-controls")
@@ -2066,6 +2204,7 @@ impl WorkspaceView {
         let path = s.path().to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let caution = tk.c(|t| t.caution);
+        let status_mono = lt.status_bar.mono.then(|| theme::mono_font(cx));
         div()
             .id("status-bar")
             .test_support()
@@ -2073,12 +2212,12 @@ impl WorkspaceView {
             .flex_none()
             .items_center()
             .justify_between()
-            // `.status-bar`: 28px (the layout's height: Floating Islands'
-            // 18px), 16px insets, 11px secondary text.
+            // `.status-bar`: 28px (Floating Islands 18px, Ledger 24px, Compact 20px/16px).
             .h(tk.px(lt.status_bar.height))
-            .px(tk.px(16.))
+            .px(tk.px(lt.status_bar.pad_x))
             .gap(tk.px(16.))
-            .text_size(tk.px(11.))
+            .text_size(tk.px(lt.status_bar.font_size))
+            .when_some(status_mono, |d, f| d.font_family(f))
             .text_color(tk.c(|t| t.text_secondary))
             .relative()
             // Over the window body as the browser paints it: Floating
@@ -2259,16 +2398,56 @@ impl Render for WorkspaceView {
         let lt = layout::tokens(window, cx);
         let settings = AppState::get(cx).settings.clone();
         let tab = self.model.active_tab().clone();
-        let split = tab.panes().len() > 1;
-        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split);
+        let pane_ids = tab.panes();
+        let split = pane_ids.len() > 1;
+        let active_id = self.model.active_pane();
+        for id in &pane_ids {
+            self.nav_measures.entry(*id).or_default();
+        }
+        // Every pane has its own navigation bar (`ExplorerPane.svelte`),
+        // which shows the commit graph in place of the bar, not under it.
+        let mut navs: HashMap<PaneId, AnyElement> = HashMap::new();
+        if settings.show_address_bar {
+            for id in &pane_ids {
+                let graph_shown = self.panes[id].read(cx).graph().is_some();
+                if !graph_shown {
+                    let bar = self.render_nav_bar(*id, &tk, &lt, cx);
+                    navs.insert(*id, bar);
+                }
+            }
+        }
+        // A lone pane's bar heads the pane column; a split's sit in their panes.
+        let nav = if split { None } else { navs.remove(&active_id) };
+        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut navs);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
-        // `ExplorerPane.svelte` shows the commit graph in place of the
-        // navigation bar, not under it.
-        let graph_shown = self.active_pane().read(cx).graph().is_some();
-        let nav =
-            (settings.show_address_bar && !graph_shown).then(|| self.render_nav_bar(&tk, &lt, cx));
+        // Floating Islands without the sidebar hoists a lone pane's Miller
+        // columns into their own left island (`millerHoistedToIsland`,
+        // #434); a split keeps them inline in each pane (#1699).
+        let hoist = lt.hoists_miller && !settings.show_sidebar && !split;
+        let mut hoisted = None;
+        for id in &pane_ids {
+            let pane = self.panes[id].clone();
+            let el = pane.update(cx, |p, cx| {
+                p.hoisted_miller(hoist && *id == active_id, &tk, &lt, cx)
+            });
+            if *id == active_id {
+                hoisted = el;
+            }
+        }
+        let miller_island = hoisted.map(|columns| {
+            let island = div()
+                .id("miller-island")
+                .test_support()
+                .flex()
+                .flex_none()
+                .h_full()
+                .overflow_hidden();
+            layout::panel(island, &lt.miller, lt.app.color, &tk)
+                .child(columns)
+                .into_any_element()
+        });
         let status = settings
             .show_status_bar
             .then(|| self.render_status(&tk, &lt, cx));
@@ -2417,6 +2596,7 @@ impl Render for WorkspaceView {
                             .pl(tk.px(lt.inset[3]))
                             .gap(tk.px(lt.gap))
                             .children(sidebar_el)
+                            .children(miller_island)
                             .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
                     ),
             )

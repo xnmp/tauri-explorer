@@ -31,6 +31,7 @@ pub struct ThemePicker {
     kind: Kind,
     list: ThemeList,
     scroll: ScrollHandle,
+    scroll_pending: bool,
     closed: bool,
     _sub: Subscription,
 }
@@ -97,11 +98,17 @@ impl ThemePicker {
                 _ => {}
             },
         );
+        let list = ThemeList::new(choices, &saved);
+        let scroll = ScrollHandle::new();
+        if let Some(i) = list.selected_index() {
+            scroll.scroll_to_item(i);
+        }
         Self {
             input,
             kind,
-            list: ThemeList::new(choices, &saved),
-            scroll: ScrollHandle::new(),
+            list,
+            scroll,
+            scroll_pending: true,
             closed: false,
             _sub: sub,
         }
@@ -182,6 +189,12 @@ impl ThemePicker {
 
 impl Render for ThemePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.scroll_pending {
+            self.scroll_pending = false;
+            if let Some(i) = self.list.selected_index() {
+                self.scroll.scroll_to_item(i);
+            }
+        }
         let tk = Tokens::get(cx);
         let catalog = AppState::get(cx).themes.clone();
         let top = window.viewport_size().height * 0.15;
@@ -200,8 +213,20 @@ impl Render for ThemePicker {
                 });
                 let id = choice.id.clone();
                 let name = choice.name.clone();
+                let row_id = if is_selected {
+                    ElementId::Name("theme-option-selected".into())
+                } else {
+                    ElementId::NamedInteger("theme-option".into(), i as u64)
+                };
+                let on_accent = tk.c(|t| t.text_on_accent);
+                let desc_color = if is_selected {
+                    on_accent.opacity(0.8)
+                } else {
+                    tk.c(|t| t.text_tertiary)
+                };
                 div()
-                    .id(("theme-option", i))
+                    .id(row_id)
+                    .test_support()
                     .flex()
                     .items_center()
                     .gap(tk.px(12.))
@@ -209,8 +234,13 @@ impl Render for ThemePicker {
                     .py(tk.px(10.))
                     .rounded(tk.px(8.))
                     .cursor_pointer()
-                    .when(is_selected, |d| d.bg(tk.c(|t| t.selection())))
-                    .hover(|s| s.bg(tk.c(|t| t.hover)))
+                    .when(is_selected, |d| {
+                        d.bg(tk.c(|t| t.accent)).text_color(on_accent)
+                    })
+                    .when(!is_selected, |d| {
+                        d.text_color(tk.c(|t| t.text_primary))
+                            .hover(|s| s.bg(tk.c(|t| t.hover)))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(i) = this.list.visible().iter().position(|c| c.id == id) {
                             this.list.hover(i);
@@ -225,7 +255,7 @@ impl Render for ThemePicker {
                             .size(tk.px(20.))
                             .rounded_full()
                             .bg(hsla(t.accent))
-                            .border_2()
+                            .border_1()
                             .border_color(hsla(t.divider.over(t.background)))
                     }))
                     .child(
@@ -236,6 +266,7 @@ impl Render for ThemePicker {
                             .child(
                                 div()
                                     .flex()
+                                    .items_center()
                                     .gap(tk.px(6.))
                                     .text_size(tk.px(14.))
                                     .font_weight(FontWeight::MEDIUM)
@@ -243,16 +274,28 @@ impl Render for ThemePicker {
                                     .when(choice.id == original, |d| {
                                         d.child(
                                             div()
-                                                .text_size(tk.px(11.))
-                                                .text_color(tk.c(|t| t.text_tertiary))
-                                                .child("current".test_text("current")),
+                                                .px(tk.px(6.))
+                                                .py(tk.px(2.))
+                                                .rounded(tk.px(4.))
+                                                .text_size(tk.px(10.))
+                                                .bg(if is_selected {
+                                                    white().opacity(0.2)
+                                                } else {
+                                                    tk.c(|t| t.hover)
+                                                })
+                                                .text_color(if is_selected {
+                                                    on_accent
+                                                } else {
+                                                    tk.c(|t| t.text_tertiary)
+                                                })
+                                                .child("CURRENT".test_text("current")),
                                         )
                                     }),
                             )
                             .child(
                                 div()
                                     .text_size(tk.px(12.))
-                                    .text_color(tk.c(|t| t.text_secondary))
+                                    .text_color(desc_color)
                                     .child(choice.description.clone()),
                             ),
                     )

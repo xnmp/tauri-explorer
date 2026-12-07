@@ -14,6 +14,7 @@ use gpui_kit::*;
 
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
+use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::preview::{DockMode, DockPosition};
@@ -107,6 +108,32 @@ impl Overlay {
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct NavigateTo(pub String);
+
+/// How focus comes back to the active pane (`domain::focus_ring`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusReturn {
+    /// Script focus: the ring follows the last input.
+    Ordinary,
+    /// A new tab's or pane's first focus: the ring stays as it was.
+    Restore,
+}
+
+/// Commands whose new row's focus is a restore (#1729: a new tab, split
+/// or restored tab).
+fn restores_row_focus(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(
+        id,
+        NewTab
+            | RestoreClosedTab
+            | NewPane
+            | SplitLeft
+            | SplitRight
+            | SplitUp
+            | SplitDown
+            | ToggleDualPane
+    )
+}
 
 pub struct WorkspaceView {
     model: Workspace,
@@ -491,13 +518,27 @@ impl WorkspaceView {
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_active_as(FocusReturn::Ordinary, window, cx);
+    }
+
+    /// Gives the active pane the keyboard. Focus coming in from outside
+    /// every pane (an overlay, the address bar) is ordinary script focus
+    /// for the row's ring unless it is a restore (`domain::focus_ring`).
+    fn focus_active_as(&self, how: FocusReturn, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_preview(cx);
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
         if self.overlay.is_none() && self.picker.is_none() && self.theme_picker.is_none() {
+            let from_outside = !self
+                .panes
+                .values()
+                .any(|p| p.read(cx).holds_focus(window, cx));
             // The pane's graph when it shows one: its list is not rendered then.
             pane.update(cx, |p, cx| p.focus(window, cx));
+            if from_outside && how == FocusReturn::Ordinary {
+                crate::ui::pane::FocusRing::apply(RowFocusRing::focus_returned, cx);
+            }
         }
         let path = pane.read(cx).state.path().to_string();
         window.set_window_title(&wire::display(&paths::window_title(
@@ -1290,7 +1331,14 @@ impl WorkspaceView {
             match ev {
                 PickerEvent::Dismissed => this.focus_active(window, cx),
                 PickerEvent::RunCommand(id) => {
-                    this.focus_active(window, cx);
+                    // A command that opens a tab or a pane restores its new
+                    // row's ring (#1729); the palette's keys do not light it.
+                    let how = if restores_row_focus(*id) {
+                        FocusReturn::Restore
+                    } else {
+                        FocusReturn::Ordinary
+                    };
+                    this.focus_active_as(how, window, cx);
                     window.dispatch_action(Box::new(Run(*id)), cx);
                 }
                 PickerEvent::RunGitTarget(action) => {
@@ -1982,9 +2030,15 @@ impl Render for WorkspaceView {
             .line_height(relative(1.5))
             // `:focus-visible` modality for the file rows' focus ring: a
             // key press shows it, a pointer press hides it.
-            .capture_key_down(|_, window, cx| crate::ui::pane::FocusRing::input(true, window, cx))
-            .capture_any_mouse_down(|_, window, cx| {
-                crate::ui::pane::FocusRing::input(false, window, cx)
+            .capture_key_down(|_, _, cx| {
+                crate::ui::pane::FocusRing::apply(RowFocusRing::key_press, cx)
+            })
+            // A right press is the row's own (`PaneView::row_mouse_down`):
+            // on the row that already has focus it moves no focus.
+            .capture_any_mouse_down(|e: &MouseDownEvent, _, cx| {
+                if e.button != MouseButton::Right {
+                    crate::ui::pane::FocusRing::apply(RowFocusRing::pointer_press, cx)
+                }
             })
             // No button held: no drag of ours is still in flight.
             .on_mouse_move(|e: &MouseMoveEvent, _, cx| {

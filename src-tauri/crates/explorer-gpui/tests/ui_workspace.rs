@@ -908,8 +908,8 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
     }
     for item in &items {
         assert!(
-            near(item.size.height, px(37.5), 1.0),
-            "9px padding around 13px/1.5 text: {item:?}"
+            near(item.size.height, px(34.), 0.5),
+            "9px padding around the 16px glyph (a button's normal line height): {item:?}"
         );
         assert!(
             near(item.left(), menu.left() + px(7.), 0.5)
@@ -934,6 +934,52 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
             "{texts:?}"
         );
     }
+}
+
+/// `ContextMenu.svelte` focuses its first enabled item however it opened;
+/// `.menu-item:focus-visible` draws the 2px ring only when that focus is
+/// visible: from the keyboard, or from the pointer after the keyboard put
+/// the row's ring up (WebKit's script focus after a key press). A hover
+/// lights the row's fill and moves no focus.
+#[gpui_kit::test]
+fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = entry_id(&fx.root.join("notes.txt"));
+    let ring_on = |cx: &mut TestAppContext| -> Option<Bounds<Pixels>> {
+        with_window(cx, &fx, |w, _| {
+            w.try_find("menu-focus-ring").map(|e| e.bounds())
+        })
+    };
+    let first_item = |cx: &mut TestAppContext| -> Bounds<Pixels> {
+        with_window(cx, &fx, |w, _| w.within("popup-menu").find(0usize).bounds())
+    };
+    // From the keyboard: the ring, on Open.
+    select(cx, &fx, "no");
+    keys(cx, &fx, "shift-f10");
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "Shift+F10 rings Open");
+    press(cx, &fx, "escape");
+
+    // From the pointer on the row the keyboard focused: the same ring.
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "after type-ahead");
+    // A hover moves no focus.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(4usize, cx));
+    settle(cx, &fx);
+    assert_eq!(ring_on(cx), Some(first_item(cx)), "hover leaves focus");
+    press(cx, &fx, "escape");
+
+    // After a click, a right-click focuses Open without the ring; Down
+    // shows it on the next item (Open with…).
+    with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, &fx);
+    assert!(ring_on(cx).is_none(), "no visible focus after a click");
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx), ["notes.txt"], "the menu has the keys");
+    let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(1usize).bounds());
+    assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
 }
 
 /// Items whose feature is not ported are shown disabled: a click runs

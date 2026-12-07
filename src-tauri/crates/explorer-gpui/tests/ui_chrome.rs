@@ -655,12 +655,13 @@ fn row_of(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
 }
 
 /// `explorer.svelte.ts`: a folder that just listed selects its first entry
-/// ("1 selected" in the status bar), and the focused pane's cursor row
-/// draws the 2px `--focus-stroke-outer` ring at `-2px` (`FileList.svelte`)
-/// until a pointer press; the next key press brings it back. The selected
-/// row's bar is the 3px `--selection-indicator-width` at the zoom.
+/// ("1 selected" in the status bar). The keyboard focus ring
+/// (`FileList.svelte`: 2px `--focus-stroke-outer` at `-2px`) is
+/// `:focus-visible`: a fresh window's row has none, the keyboard moving the
+/// cursor shows it, a pointer press hides it (`domain::focus_ring`). The
+/// selected row's bar is the 3px `--selection-indicator-width` at the zoom.
 #[gpui_kit::test]
-fn the_first_entry_starts_selected_with_the_keyboard_focus_ring(cx: &mut TestAppContext) {
+fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut TestAppContext) {
     // The user's settings: Folder Peek off, so the bar is the row's edge.
     let fx = fixture(cx, 1200., |s| {
         s.view_mode = "details".into();
@@ -674,8 +675,26 @@ fn the_first_entry_starts_selected_with_the_keyboard_focus_ring(cx: &mut TestApp
         "{:?}",
         texts_in(cx, &fx, "status-bar")
     );
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "a fresh window's first row is selected without the ring"
+    );
     let row = row_of(cx, &fx, "Documents");
-    let ring = find(cx, &fx, "focus-ring").expect("the ring on the first row");
+    let y = f32::from(row.center().y);
+    let bar = top(cx, &fx, point(f32::from(row.left()) + 3.5, y));
+    assert!(
+        is(bar.first(), c(t.accent)),
+        "accent bar: {}",
+        describe(&bar)
+    );
+
+    // The keyboard moves the cursor: the ring, on the new cursor.
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let cursor = selected(cx, &fx)[0].clone();
+    let row = row_of(cx, &fx, &cursor);
+    let ring = find(cx, &fx, "focus-ring").expect("ring after a key");
     assert_eq!(ring, row, "the ring covers the row's outer edge");
     let mid = f32::from(row.center().x);
     let paints = top(cx, &fx, point(mid, f32::from(row.top()) + 1.5));
@@ -711,14 +730,66 @@ fn the_first_entry_starts_selected_with_the_keyboard_focus_ring(cx: &mut TestApp
         "4px bar: {}",
         describe(&past)
     );
+}
 
-    // A key press brings it back, on the new cursor.
+/// Focus coming back from the palette follows the keys that closed it
+/// (the parity capture `main-details`); a view switch leaves no ring until
+/// the keyboard moves the cursor (`main-list`, `main-tiles`, `peek-list`),
+/// and a new tab restores the ring as it was (`tabs-3`, #1729).
+#[gpui_kit::test]
+fn the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    let palette = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-shift-p", cx))
+            .unwrap();
+        settle(cx, &fx);
+        cx.simulate_input(fx.handle, label);
+        settle(cx, &fx);
+        cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+            .unwrap();
+        settle(cx, &fx);
+    };
+    // Already in Details: focus comes back after keys, with the ring.
+    palette(cx, "Details View");
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "the palette's keys light the row focus returns to"
+    );
+    // A real switch: no ring, and a later palette command does not bring it.
+    palette(cx, "List View");
+    assert!(find(cx, &fx, "focus-ring").is_none(), "List after a switch");
+    palette(cx, "Toggle Hidden Files");
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "no row has focus after the switch"
+    );
     cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
         .unwrap();
     settle(cx, &fx);
-    let ring = find(cx, &fx, "focus-ring").expect("ring after a key");
-    let cursor = selected(cx, &fx)[0].clone();
-    assert_eq!(ring, row_of(cx, &fx, &cursor));
+    assert!(find(cx, &fx, "focus-ring").is_some(), "back with a key");
+
+    // A new tab restores what the last row showed: here the ring...
+    cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-t", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_some(), "kept across Ctrl+T");
+    // ...and after a click, none, though Ctrl+T is a key.
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-t", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "Ctrl+T after a click restores no ring"
+    );
 }
 
 // ── Command palette and Quick Open ─────────────────────────────────────────

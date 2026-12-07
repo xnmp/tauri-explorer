@@ -9,6 +9,7 @@ pub mod details_columns;
 pub mod diff;
 pub mod file_icons;
 pub mod file_types;
+pub mod focus_ring;
 pub mod folder_peek;
 pub mod folder_preview;
 pub mod format;

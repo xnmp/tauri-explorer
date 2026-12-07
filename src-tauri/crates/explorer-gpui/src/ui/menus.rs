@@ -269,7 +269,10 @@ pub enum MenuStyle {
 pub struct FileMenu {
     entries: Vec<MenuEntry<MenuCommand>>,
     style: MenuStyle,
+    /// The item with keyboard focus.
     selected: Option<usize>,
+    /// Whether that item draws the focus ring (`.menu-item:focus-visible`).
+    ring: bool,
     focus: FocusHandle,
     target: FocusHandle,
 }
@@ -286,13 +289,27 @@ impl Focusable for FileMenu {
 const MENU_CONTEXT: &str = "PopupMenu";
 
 impl FileMenu {
+    /// The file list's menu. Like `ContextMenu.svelte`, it focuses its
+    /// first enabled item however it opened; `ring` says whether that focus
+    /// is visible: from the keyboard always, from the pointer as the row's
+    /// ring was (WebKit's script focus after a key press, #1729).
     pub fn new(
         entries: Vec<MenuEntry<MenuCommand>>,
         target: FocusHandle,
-        from_keyboard: bool,
+        ring: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::styled(entries, MenuStyle::Context, target, from_keyboard, cx)
+        let selected = menu::step(&entries, None, 1);
+        Self {
+            ring,
+            ..Self::styled(entries, MenuStyle::Context, target, false, cx)
+        }
+        .with_selected(selected)
+    }
+
+    fn with_selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
     }
 
     pub fn styled(
@@ -310,6 +327,7 @@ impl FileMenu {
             entries,
             style,
             selected,
+            ring: from_keyboard,
             focus: cx.focus_handle(),
             target,
         }
@@ -334,6 +352,7 @@ impl FileMenu {
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         self.selected = menu::step(&self.entries, self.selected, by);
+        self.ring = true;
         cx.notify();
     }
 }
@@ -363,7 +382,9 @@ impl MenuStyle {
                 item_py: 9.,
                 gap: 12.,
                 text: 13.,
-                line_height: 1.5,
+                // A `<button>`'s `line-height: normal` (Inter: 1.21), so
+                // the 16px glyph sets the row: 34px with its 9px padding.
+                line_height: 1.2,
                 separator_mx: 8.,
             },
             // `.column-menu` / `.column-menu-item`: body text.
@@ -451,6 +472,9 @@ impl Render for FileMenu {
                     }
                     MenuEntry::Item(item) => {
                         let selected = self.selected == Some(ix);
+                        // The context menu shows focus as a ring and only
+                        // when visible; the column chooser lights its row.
+                        let ring = selected && self.ring && !columns;
                         let checked = item.checked == Some(true);
                         let (text, glyph_color) = item_colors(item, &tk.t);
                         let label = item.label.clone();
@@ -466,7 +490,24 @@ impl Render for FileMenu {
                             .text_color(tk.c(|_| text))
                             // `.menu-item.selected`: a checked View choice
                             // rests on the pressed fill.
-                            .when(selected || (checked && !columns), |d| d.bg(lit))
+                            .relative()
+                            .when((selected && columns) || (checked && !columns), |d| {
+                                d.bg(lit)
+                            })
+                            // `.menu-item:focus-visible`: a 2px
+                            // `--focus-stroke-outer` outline at `-2px`.
+                            .when(ring, |d| {
+                                d.child(
+                                    div()
+                                        .id("menu-focus-ring")
+                                        .test_support()
+                                        .absolute()
+                                        .inset_0()
+                                        .rounded(tk.px(8.))
+                                        .border(tk.px(2.))
+                                        .border_color(tk.c(|t| t.focus_stroke)),
+                                )
+                            })
                             .when_some(item.reason.clone(), |d, reason| {
                                 d.tooltip(move |w, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(reason.clone())
@@ -476,12 +517,17 @@ impl Render for FileMenu {
                             .when(!item.disabled, |d| {
                                 d.cursor_pointer()
                                     .hover(move |s| s.bg(hover))
-                                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                        if this.selected != Some(ix) {
-                                            this.selected = Some(ix);
-                                            cx.notify();
-                                        }
-                                    }))
+                                    // The column chooser lights the row under
+                                    // the pointer; a context-menu hover moves
+                                    // no focus (a `<button>`'s `:hover`).
+                                    .when(columns, |d| {
+                                        d.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                            if this.selected != Some(ix) {
+                                                this.selected = Some(ix);
+                                                cx.notify();
+                                            }
+                                        }))
+                                    })
                                     .on_click(
                                         cx.listener(move |this, _, w, cx| this.run(ix, w, cx)),
                                     )

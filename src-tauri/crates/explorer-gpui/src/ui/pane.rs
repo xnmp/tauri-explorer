@@ -20,6 +20,7 @@ use gpui_kit::*;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::OptionalColumn;
+use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
 use crate::domain::git::Presentation;
@@ -180,33 +181,33 @@ pub const DETAILS_INSET: f32 = 16.0;
 pub const SELECTION_BAR: f32 = 3.0;
 
 /// Whether a focused pane's cursor row shows the keyboard focus ring
-/// (`:focus-visible`, `row-focus-ring.ts`, #1729): window-wide, on until a
-/// pointer press and back with the next key press, as the browser's
-/// heuristic has it. The window's first focus is not a pointer's, so a
-/// fresh window shows it. The workspace updates it from its capture
-/// listeners ([`FocusRing::input`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FocusRing(pub bool);
-
-impl Default for FocusRing {
-    fn default() -> Self {
-        FocusRing(true)
-    }
-}
+/// (`:focus-visible`, `row-focus-ring.ts`, #1729, #1351): the window-wide
+/// [`RowFocusRing`] state, fed by the workspace's capture listeners (any
+/// key, any pointer press), the panes (keyboard cursor moves, view
+/// switches) and the workspace's focus hand-backs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FocusRing(pub RowFocusRing);
 
 impl Global for FocusRing {}
 
 impl FocusRing {
-    pub fn shown(cx: &App) -> bool {
+    pub fn get(cx: &App) -> RowFocusRing {
         cx.try_global::<FocusRing>().copied().unwrap_or_default().0
     }
 
-    /// A key press shows the ring, a pointer press hides it. Redraws only
-    /// when that changes.
-    pub fn input(keyboard: bool, window: &mut Window, cx: &mut App) {
-        if Self::shown(cx) != keyboard {
-            cx.set_global(FocusRing(keyboard));
-            window.refresh();
+    pub fn shown(cx: &App) -> bool {
+        Self::get(cx).shown()
+    }
+
+    /// Applies `event`; redraws only when what the ring shows changes.
+    pub fn apply(event: impl FnOnce(RowFocusRing) -> RowFocusRing, cx: &mut App) {
+        let before = Self::get(cx);
+        let after = event(before);
+        if after != before {
+            cx.set_global(FocusRing(after));
+            if after.shown() != before.shown() {
+                cx.refresh_windows();
+            }
         }
     }
 }
@@ -465,6 +466,15 @@ impl PaneView {
     }
 
     /// Focuses the pane's commit graph when it shows one, else its list.
+    /// Whether keyboard focus is in this pane (its list, an editor in it,
+    /// or its graph).
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+            || self
+                .graph()
+                .is_some_and(|g| g.read(cx).focus_handle(cx).contains_focused(window, cx))
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         match self.graph() {
             Some(graph) => graph.read(cx).focus_handle(cx).focus(window, cx),
@@ -780,6 +790,9 @@ impl PaneView {
     }
 
     fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+        if view != self.state.view {
+            FocusRing::apply(RowFocusRing::view_switched, cx);
+        }
         self.state.view = view;
         AppState::update_settings(cx, |s| s.set_view_mode(view));
         self.sync_peek(cx);
@@ -1569,6 +1582,14 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         self.press_claimed = true;
+        // A right press on the row that already has focus moves no focus,
+        // so the ring stays as it was (and the menu's first item follows
+        // it); any other press is a pointer focus (#1351).
+        let focused_cursor =
+            self.focus.is_focused(window) && self.state.selection.cursor() == Some(path);
+        if e.button != MouseButton::Right || !focused_cursor {
+            FocusRing::apply(RowFocusRing::pointer_press, cx);
+        }
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
         let Some(pos) = self.state.position_of(path) else {
@@ -1663,7 +1684,8 @@ impl PaneView {
     ) {
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
-        let menu = cx.new(|cx| FileMenu::new(entries, target, from_keyboard, cx));
+        let ring = from_keyboard || FocusRing::shown(cx);
+        let menu = cx.new(|cx| FileMenu::new(entries, target, ring, cx));
         self.show_menu(menu, at, window, cx);
     }
 
@@ -1709,6 +1731,9 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         let claimed = std::mem::take(&mut self.press_claimed);
+        if !claimed {
+            FocusRing::apply(RowFocusRing::pointer_press, cx);
+        }
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
         if claimed {
@@ -1768,6 +1793,7 @@ impl PaneView {
         };
         if self.in_bin() {
             if key.is_some_and(|key| self.bin_nav(key, mods.shift)) {
+                FocusRing::apply(RowFocusRing::keyboard_move, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -1775,6 +1801,7 @@ impl PaneView {
         }
         if let Some(key) = key {
             if self.handle_nav(key, mods, cx) {
+                FocusRing::apply(RowFocusRing::keyboard_move, cx);
                 cx.stop_propagation();
             }
             return;
@@ -1797,6 +1824,7 @@ impl PaneView {
                 .type_ahead(ch, cx.background_executor().now())
                 .is_some()
             {
+                FocusRing::apply(RowFocusRing::keyboard_move, cx);
                 self.reveal_cursor();
                 cx.notify();
             }
@@ -3337,12 +3365,16 @@ impl Render for PaneView {
             .relative()
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::background_mouse_down))
-            // After the row (or background) has settled the selection.
+            // The menu opens after the row or background has settled the
+            // selection, and keeps the focus it takes: without
+            // `prevent_default`, GPUI's own focus-on-press for this tracked
+            // element runs next and hands the keys back to the list.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
-                    this.open_file_menu(e.position, false, w, cx)
+                    this.background_mouse_down(e, w, cx);
+                    this.open_file_menu(e.position, false, w, cx);
+                    w.prevent_default();
                 }),
             )
             .on_action(cx.listener(|this, _: &ShowContextMenu, w, cx| {

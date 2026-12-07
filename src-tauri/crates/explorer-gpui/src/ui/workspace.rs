@@ -570,8 +570,10 @@ impl WorkspaceView {
         match ev {
             PaneEvent::Activated => {
                 if self.model.active_pane() != id {
-                    self.model.focus_pane(id);
+                    // The filter bar (and an AI filter or its request)
+                    // belongs to the pane being left: end it there first.
                     self.close_filter(cx);
+                    self.model.focus_pane(id);
                     self.sync_preview(cx);
                 }
             }

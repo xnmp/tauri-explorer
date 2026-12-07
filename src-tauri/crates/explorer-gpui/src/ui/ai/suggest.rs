@@ -530,7 +530,10 @@ mod tests {
         let path = dir.path().join("big.txt");
         std::fs::write(&path, "x".repeat(1 << 20)).unwrap();
         let head = super::read_head(&crate::domain::wire::to_wire(&path)).unwrap();
-        assert_eq!(head.len() as u64, crate::domain::ai_suggest::HINT_READ_BYTES);
+        assert_eq!(
+            head.len() as u64,
+            crate::domain::ai_suggest::HINT_READ_BYTES
+        );
         assert!(super::read_head(&crate::domain::wire::to_wire(dir.path())).is_none());
     }
 }

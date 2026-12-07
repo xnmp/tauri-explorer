@@ -282,3 +282,44 @@ fn closing_the_window_cancels_its_requests_and_trips_their_owner_check(cx: &mut 
     assert!(owner(), "the owner check reports the closed window");
     assert!(fx.ai.lock().cancelled_callers.contains(&caller));
 }
+
+#[gpui_kit::test]
+fn activating_another_pane_ends_the_ai_filter_of_the_pane_it_leaves(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    use explorer_gpui::ui::pane::PaneEvent;
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = fixture(cx, ai);
+    let first = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        fx.ws
+            .update(cx, |ws, cx| ws.run(CommandId::SplitRight, w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    first.update(cx, |_, cx| cx.emit(PaneEvent::Activated));
+    settle(cx, &fx);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "alt-enter");
+    let id = fx.ai.generated()[0].request.request_id.clone();
+    let second = fx.ws.read_with(cx, |ws, _| {
+        let first_id = first.entity_id();
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .into_iter()
+            .filter_map(|id| ws.pane(id).cloned())
+            .find(|p| p.entity_id() != first_id)
+            .unwrap()
+    });
+    second.update(cx, |_, cx| cx.emit(PaneEvent::Activated));
+    settle(cx, &fx);
+    assert!(
+        fx.ai.lock().cancelled.iter().any(|(_, r)| *r == id),
+        "the left pane's request is cancelled"
+    );
+    fx.ai.release(Ok(r#"["holiday.jpg"]"#.into()));
+    settle(cx, &fx);
+    let left = first.read_with(cx, |p, _| p.state.len());
+    assert_eq!(left, 6, "the pane it left shows its whole folder");
+}

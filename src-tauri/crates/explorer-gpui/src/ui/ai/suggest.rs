@@ -521,3 +521,16 @@ impl Render for SuggestView {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_hint_read_stops_at_its_budget_instead_of_refusing_a_large_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.txt");
+        std::fs::write(&path, "x".repeat(1 << 20)).unwrap();
+        let head = super::read_head(&crate::domain::wire::to_wire(&path)).unwrap();
+        assert_eq!(head.len() as u64, crate::domain::ai_suggest::HINT_READ_BYTES);
+        assert!(super::read_head(&crate::domain::wire::to_wire(dir.path())).is_none());
+    }
+}

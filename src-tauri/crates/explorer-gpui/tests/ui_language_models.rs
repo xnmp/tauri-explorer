@@ -131,6 +131,13 @@ fn an_api_key_is_write_only_and_cleared_from_its_field(cx: &mut TestAppContext) 
     );
     click(cx, &fx, "lm-clear-key");
     assert!(fx.ai.lock().credentials.is_empty());
+    // A later save never brings the cleared key back (#153).
+    fill(cx, &fx, &lm, Field::Name, "Renamed");
+    click(cx, &fx, "lm-save");
+    assert_eq!(
+        fx.ai.lock().saves.last().unwrap()["profiles"][0]["credential"]["kind"],
+        "none"
+    );
     assert!(fx
         .texts_in(cx, "language-models")
         .iter()

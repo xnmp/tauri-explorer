@@ -698,3 +698,38 @@ fn closing_a_window_retires_its_session_while_its_view_is_still_held(cx: &mut Te
     assert!(fx.ws.read_with(cx, |_, _| true), "the view is still alive");
     assert!(!owner.active(), "the closed window's session retired");
 }
+
+/// The keyboard focus ring's modality is each window's own, as each
+/// WebView window keeps its own `:focus-visible` state: moving the cursor
+/// from the keyboard in one window shows the ring there, not in the other.
+#[gpui_kit::test]
+fn a_key_press_shows_the_focus_ring_only_in_its_own_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    settle(cx, child);
+    let ring = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, _| w.try_find("focus-ring").is_some())
+            .unwrap()
+    };
+    // A pointer press in each leaves both without a ring.
+    let notes = |root: &Path| -> gpui_kit::SharedString {
+        format!("entry-{}", s(&root.join("notes.txt"))).into()
+    };
+    for h in [fx.handle, child] {
+        cx.update_window(h, |_, w, cx| w.click(notes(&fx.root), cx))
+            .unwrap();
+        settle(cx, h);
+    }
+    assert!(!ring(cx, fx.handle) && !ring(cx, child));
+    press(cx, child, "down");
+    settle(cx, child);
+    settle(cx, fx.handle);
+    assert!(ring(cx, child), "the keyboard moved the child's cursor");
+    assert!(
+        !ring(cx, fx.handle),
+        "the other window keeps its own modality"
+    );
+}

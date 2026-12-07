@@ -237,6 +237,7 @@ impl WorkspaceView {
         let retire_on_close = cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
                 crate::ui::mutations::retire(client, cx);
+                crate::ui::pane::FocusRing::forget(client, cx);
             }
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
@@ -581,7 +582,7 @@ impl WorkspaceView {
             // The pane's graph when it shows one: its list is not rendered then.
             pane.update(cx, |p, cx| p.focus(window, cx));
             if from_outside && how == FocusReturn::Ordinary {
-                crate::ui::pane::FocusRing::apply(RowFocusRing::focus_returned, cx);
+                crate::ui::pane::FocusRing::apply(self.ai.client, RowFocusRing::focus_returned, cx);
             }
         }
         let path = pane.read(cx).state.path().to_string();
@@ -2247,9 +2248,10 @@ impl Render for WorkspaceView {
             // pointer press hides it (key presses: `ui::init`).
             // A right press is the row's own (`PaneView::row_mouse_down`):
             // on the row that already has focus it moves no focus.
-            .capture_any_mouse_down(|e: &MouseDownEvent, _, cx| {
+            .capture_any_mouse_down(|e: &MouseDownEvent, window, cx| {
                 if e.button != MouseButton::Right {
-                    crate::ui::pane::FocusRing::apply(RowFocusRing::pointer_press, cx)
+                    let client = window.window_handle().window_id().as_u64();
+                    crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
                 }
             })
             // No button held: no drag of ours is still in flight.

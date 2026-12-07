@@ -188,28 +188,48 @@ pub const SELECTION_BAR: f32 = 3.0;
 /// [`RowFocusRing`] state, fed by the workspace's capture listeners (any
 /// key, any pointer press), the panes (keyboard cursor moves, view
 /// switches) and the workspace's focus hand-backs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct FocusRing(pub RowFocusRing);
+///
+/// One state per window, keyed by its history client (the window id), as
+/// each WebView window keeps its own `:focus-visible` modality: a key press
+/// in one window never shows the ring in another.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FocusRing(pub std::collections::HashMap<mutations::ClientId, RowFocusRing>);
 
 impl Global for FocusRing {}
 
 impl FocusRing {
-    pub fn get(cx: &App) -> RowFocusRing {
-        cx.try_global::<FocusRing>().copied().unwrap_or_default().0
+    pub fn get(client: mutations::ClientId, cx: &App) -> RowFocusRing {
+        cx.try_global::<FocusRing>()
+            .and_then(|r| r.0.get(&client).copied())
+            .unwrap_or_default()
     }
 
-    pub fn shown(cx: &App) -> bool {
-        Self::get(cx).shown()
+    pub fn shown(client: mutations::ClientId, cx: &App) -> bool {
+        Self::get(client, cx).shown()
     }
 
-    /// Applies `event`; redraws only when what the ring shows changes.
-    pub fn apply(event: impl FnOnce(RowFocusRing) -> RowFocusRing, cx: &mut App) {
-        let before = Self::get(cx);
+    /// Applies `event` to `client`'s window; redraws only when what the
+    /// ring shows changes.
+    pub fn apply(
+        client: mutations::ClientId,
+        event: impl FnOnce(RowFocusRing) -> RowFocusRing,
+        cx: &mut App,
+    ) {
+        let before = Self::get(client, cx);
         let after = event(before);
         if after != before {
-            cx.set_global(FocusRing(after));
+            cx.default_global::<FocusRing>().0.insert(client, after);
             if after.shown() != before.shown() {
                 cx.refresh_windows();
+            }
+        }
+    }
+
+    /// The window closed: its state goes.
+    pub fn forget(client: mutations::ClientId, cx: &mut App) {
+        if let Some(r) = cx.try_global::<FocusRing>() {
+            if r.0.contains_key(&client) {
+                cx.global_mut::<FocusRing>().0.remove(&client);
             }
         }
     }
@@ -581,7 +601,7 @@ impl PaneView {
                 }
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
                     explorer_platform::recent_actions::record("nav:parent-fallback");
-                    FocusRing::apply(RowFocusRing::row_refocused, cx);
+                    FocusRing::apply(this.client, RowFocusRing::row_refocused, cx);
                     cx.emit(PaneEvent::Navigated(request.path.clone()));
                     this.load(request, LoadOrigin::Navigate, cx);
                     return;
@@ -671,7 +691,7 @@ impl PaneView {
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
         // The kind of navigation, never its path (#1688).
         explorer_platform::recent_actions::record("nav:navigate");
-        FocusRing::apply(RowFocusRing::row_refocused, cx);
+        FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
         self.cancel_edit();
         let request = self.state.navigate(path);
         cx.emit(PaneEvent::Navigated(path.to_string()));
@@ -682,7 +702,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.back() {
             explorer_platform::recent_actions::record("nav:history");
-            FocusRing::apply(RowFocusRing::row_refocused, cx);
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -692,7 +712,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
             explorer_platform::recent_actions::record("nav:history");
-            FocusRing::apply(RowFocusRing::row_refocused, cx);
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
             self.load(r, LoadOrigin::History, cx);
         }
@@ -703,7 +723,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(r) = self.state.up() {
             explorer_platform::recent_actions::record("nav:navigate");
-            FocusRing::apply(RowFocusRing::row_refocused, cx);
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             // Going up selects the folder we came from.
             self.pending_select = vec![from];
             cx.emit(PaneEvent::Navigated(r.path.clone()));
@@ -825,7 +845,7 @@ impl PaneView {
 
     fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         if view != self.state.view {
-            FocusRing::apply(RowFocusRing::view_switched, cx);
+            FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
         }
         self.state.view = view;
         AppState::update_settings(cx, |s| s.set_view_mode(view));
@@ -1816,7 +1836,7 @@ impl PaneView {
         self.cancel_edit();
         if let Some(path) = created {
             // The list takes focus back on the new or renamed row.
-            FocusRing::apply(RowFocusRing::row_refocused, cx);
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             let path = wire::to_wire(&path);
             AppState::dirs_changed(cx, crate::domain::paths::parent(&path));
             self.state.selection.select_only(path.clone());
@@ -1857,7 +1877,7 @@ impl PaneView {
         let focused_cursor =
             self.focus.is_focused(window) && self.state.selection.cursor() == Some(path);
         if e.button != MouseButton::Right || !focused_cursor {
-            FocusRing::apply(RowFocusRing::pointer_press, cx);
+            FocusRing::apply(self.client, RowFocusRing::pointer_press, cx);
         }
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
@@ -1953,7 +1973,7 @@ impl PaneView {
     ) {
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
-        let ring = from_keyboard || FocusRing::shown(cx);
+        let ring = from_keyboard || FocusRing::shown(self.client, cx);
         let menu = cx.new(|cx| FileMenu::new(entries, target, ring, cx));
         self.show_menu(menu, at, window, cx);
     }
@@ -2001,7 +2021,7 @@ impl PaneView {
     ) {
         let claimed = std::mem::take(&mut self.press_claimed);
         if !claimed {
-            FocusRing::apply(RowFocusRing::pointer_press, cx);
+            FocusRing::apply(self.client, RowFocusRing::pointer_press, cx);
         }
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
@@ -2062,7 +2082,7 @@ impl PaneView {
         };
         if self.in_bin() {
             if key.is_some_and(|key| self.bin_nav(key, mods.shift)) {
-                FocusRing::apply(RowFocusRing::keyboard_move, cx);
+                FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -2070,7 +2090,7 @@ impl PaneView {
         }
         if let Some(key) = key {
             if self.handle_nav(key, mods, cx) {
-                FocusRing::apply(RowFocusRing::keyboard_move, cx);
+                FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
                 cx.stop_propagation();
             }
             return;
@@ -2093,7 +2113,7 @@ impl PaneView {
                 .type_ahead(ch, cx.background_executor().now())
                 .is_some()
             {
-                FocusRing::apply(RowFocusRing::keyboard_move, cx);
+                FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
                 self.reveal_cursor();
                 cx.notify();
             }
@@ -3617,7 +3637,7 @@ impl Render for PaneView {
         // out of view leaves none. Likewise every painted entry and the
         // Details header, for the marquee.
         self.cursor_row.set(None);
-        self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(cx))
+        self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(self.client, cx))
             .then(|| self.state.selection.cursor().map(str::to_string))
             .flatten();
         self.marquee.hits.borrow_mut().clear();

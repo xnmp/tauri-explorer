@@ -1,6 +1,6 @@
 # GPUI shell parity ledger (#2022)
 
-This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F), 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history) 2026-12-07 (content parity: previews, SCM, graph, peek, cheatsheet, sidebar) 2026-12-07 (plugins and AI over the shared backend, ADR 0033: package web UI is N/A (WebView) by design) and 2026-12-07 (batch H: image jobs, the job surfaces and durable package jobs, Open in Terminal, manual-hide in peek and Miller, per-window focus ring; ADR 0033 accepted).
+This ledger triages every browser Playwright spec in `e2e/` (320 files) and every file in `e2e-tauri/specs/` (65 files) against what the native GPUI shell (`src-tauri/crates/explorer-gpui/`) implements today. The GPUI shell lives on branch `feat/gpui-migration` for user testing only; it is not merged to `dev` and not released. Statuses are judged from the spec titles and the shell's feature inventory, not from running the specs; every Ported row was re-checked against its spec's test titles. Date: 2026-12-05; statuses updated 2026-12-07 (batch F), 2026-12-07 (batch G: windows, Report Issue, SCM filter/diff/history) 2026-12-07 (content parity: previews, SCM, graph, peek, cheatsheet, sidebar) 2026-12-07 (plugins and AI over the shared backend, ADR 0033: package web UI is N/A (WebView) by design) and 2026-12-07 (batch H: image jobs, the job surfaces and durable package jobs, Open in Terminal, manual-hide in peek and Miller, per-window focus ring; ADR 0033 accepted) and 2026-12-07 (batch IE: the image editor and clipboard-image progress).
 
 Every open row below (Gap or Partial) is tracked to zero in [gpui-parity-backlog.md](gpui-parity-backlog.md); update both in the same commit.
 
@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 85 | 141 | 52 | 42 |
-| Native (`e2e-tauri/specs/`) | 65 | 14 | 30 | 15 | 6 |
+| Browser (`e2e/`) | 320 | 88 | 141 | 49 | 42 |
+| Native (`e2e-tauri/specs/`) | 65 | 15 | 31 | 13 | 6 |
 
 ## Verified outside the spec triage
 
@@ -34,7 +34,6 @@ Browser specs:
 - AI features: 1 spec (AI-generated Details columns: the folder-agent service `ai_agent_run` and a Details column provider are not wired)
 - Git status, palette and badges: 4 specs
 - Previews (PDF, video, syntax highlighting, math): 8 specs
-- Image editor and clipboard images: 4 specs
 - Themes and layouts: 6 specs (layout themes, theme from image, interaction theme controls)
 - Undo/redo and recovery: 1 spec (an edited durable move record, which needs the opt-in `durable-recovery` feature)
 - Multiple windows and window chrome: 3 specs (tab transfer, warm windows, macOS controls)
@@ -48,7 +47,6 @@ Native specs:
 - Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 2 specs
 - Previews (PDF, video): 4 specs
 - Git graph: 3 specs
-- Image editor and clipboard images: 1 spec
 - Git status, palette and badges: 1 spec
 
 ## Context menu items shown disabled (batch D)
@@ -83,7 +81,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
 | `breadcrumb-truncation.spec.ts` | Ported | Truncates to the measured strip width with home anchor (verified in release binary) |
 | `bug-report.spec.ts` | Partial | Report Issue (Alt+I, palette) over the platform `user_report` with this shell's version, through a recording sender in tests (tests/ui_report.rs): bug/feature, title-only reports, optimistic close with the "Submitting report…" progress toast that other toasts never replace and that retires before the outcome (a_report_closes_at_once_announces_itself_and_names_the_issue, other_toasts_never_replace_the_in_flight_indicator), uncertain submissions keep the draft and open nothing, definite failures open GitHub's form with the draft and never a truncated one (a_definite_failure_opens_github_with_the_draft, a_draft_github_cannot_take_is_kept_for_a_retry), picked images with names, removal, type/empty/size/total/magic limits without draft loss, attachments forwarded (picked_images_are_listed_checked_and_sent), attachment-failure toasts. Attach from clipboard over the platform's `clipboard::report` (a_copied_video_attaches_from_the_clipboard_and_is_sent, the_clipboard_button_is_inert_when_empty_and_shows_a_refusal, a_refused_clipboard_read_shows_its_message). Not ported: image thumbnails in the list (a placeholder square), the clickable issue link (the toast names the issue), the themed-button pixel checks, Open Logs Folder |
-| `clipboard-image-progress.spec.ts` | Gap | Image paste exists without its progress UI |
+| `clipboard-image-progress.spec.ts` | Partial | Batch IE (`9e1100211`): Paste and Paste Image show the pending card from before the clipboard probe until the write settles, then refresh the captured destination and toast; probe and read failures are reported apart from an empty clipboard (ui_clipboard::a_clipboard_image_paste_shows_progress_until_it_is_saved, the_image_paste_card_fits_a_narrow_window, paste_image_reports_what_went_wrong, a_failed_image_probe_is_reported_and_ends_the_progress); pixel check pending (the harness cannot hold a clipboard read) |
 | `clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file |
 | `code-preview-font.spec.ts` | Partial | Code previews and Markdown fences are syntax-highlighted (syntect grammars in the hljs GitHub palettes; `PreviewContent::Code` for highlight.js's registered languages under 50,000 characters) and wrap like `.preview-text` (`code_and_text_wrap_inside_the_preview_and_code_is_highlighted`); grammars syntect lacks (Kotlin, Swift, SCSS, INI/TOML) render plain in the base colour |
 | `command-palette-late-registration.spec.ts` | Ported | The open palette re-lists on a registry change (ui_plugins::a_plugin_command_appears_in_and_then_leaves_an_already_open_palette) |
@@ -181,9 +179,9 @@ and the List Columns / Tiles Icon Size submenus.
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
 | `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
 | `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
-| `image-crop.spec.ts` | Gap | No image editor |
-| `image-editor.spec.ts` | Gap | No image editor |
-| `image-generation-progress.spec.ts` | Partial | The progress panel ("Image generation", "Background Operations" beside file jobs) shows each image job with "Nm Ns elapsed", a bar and "Estimate · ~Ns remaining" / "longer than usual" capped at 95% (keyed cohort median, then the kind's, then 2 min), freezes the elapsed time at Complete and drops the bar; Ctrl+J lists the same job (ui_image_jobs::generate_starts_the_job_with_the_stored_key_and_shows_its_progress; domain::native_jobs::the_estimate_uses_the_matching_cohort_and_stays_overdue_until_a_result). The trace pane, title-generator storage, directory observers, plugin file selection and plugin chord cases are package SDK surfaces: N/A (WebView) under ADR 0033 |
+| `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): Crop Image… opens the editor; drags, keys, pixel fields, zoom and pan, Reset, Save copy and confirmed Replace save exactly the selected pixels (tests/ui_image_crop.rs; parity scenes crop-editor, crop-editor-narrow) |
+| `image-editor.spec.ts` | Ported | Batch IE: the core editor without packages saves the captured crop (ui_image_crop::dragged_edges_save_exactly_the_selected_pixels); the plugin-editor cases mount a package's Svelte tool: N/A (WebView) under ADR 0033 |
+| `image-generation-progress.spec.ts` | Partial | Batch IE also asserts the estimate text, the panel's bottom-right placement, the Ctrl+J listing and the bar-less Complete row; pixel check pending (a job needs a provider; the harness has no network or keys). The progress panel ("Image generation", "Background Operations" beside file jobs) shows each image job with "Nm Ns elapsed", a bar and "Estimate · ~Ns remaining" / "longer than usual" capped at 95% (keyed cohort median, then the kind's, then 2 min), freezes the elapsed time at Complete and drops the bar; Ctrl+J lists the same job (ui_image_jobs::generate_starts_the_job_with_the_stored_key_and_shows_its_progress; domain::native_jobs::the_estimate_uses_the_matching_cohort_and_stays_overdue_until_a_result). The trace pane, title-generator storage, directory observers, plugin file selection and plugin chord cases are package SDK surfaces: N/A (WebView) under ADR 0033 |
 | `image-preview-fit.spec.ts` | Ported | images_show_with_their_pixel_size (contained in right and bottom docks, aspect kept) |
 | `image-preview-fullscreen.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files, a_fullscreen_image_zooms_and_pans (zoom, pan, the press never reaches the list); checkerboard-click and opaque-surface cases unverified |
 | `image-preview-pan-performance.spec.ts` | N/A (WebView) | Compositor-backed CSS transform pan |
@@ -356,7 +354,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `themed-scrollbars.spec.ts` | Partial | The thin pill scrollbar (`ui/scrollbar.rs`, spec § 12) sits on the file lists, palette, Quick Open, Search in Files, Settings, keybinding editor and cheatsheet (`every_scroller_carries_the_thin_scrollbar`, headless-verified; pixel check pending); peek cards and panels, Miller columns, the sidebar and the preview have none; no "hover of the scroller" thumb state (gpui-base only distinguishes bar and thumb hover) |
 | `thumbnail-cache.spec.ts` | Partial | Tiles thumbnails come from an app-global cache keyed by path and (mtime, size), so a preview toggle or a new tab redraws cached bitmaps; no flash/fade test |
 | `thumbnail-content-refresh.spec.ts` | Ported | tests/ui_thumbnails.rs an_edited_image_gets_a_fresh_thumbnail |
-| `thumbnail-crop-refresh.spec.ts` | Partial | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); no image editor to crop with |
+| `thumbnail-crop-refresh.spec.ts` | Ported | A replaced file gets a fresh thumbnail (an_edited_image_gets_a_fresh_thumbnail); a confirmed crop Replace redraws the tile and the preview without a watcher event (ui_image_crop::replacing_asks_first_and_refreshes_what_shows_the_image, batch IE) |
 | `thumbnail-loads.spec.ts` | Partial | A queued key is requested once, waiters leave with keys that fail or drop out of the queue, and on-screen bitmaps are never evicted past capacity (domain::thumbnails tests); Folder Peek panels and scroll-away are not exercised |
 | `thumbnail-size.spec.ts` | Ported | thumbnailSize Small/Medium/Large/Extra Large drives icon size, column width and columns per row, saved and kept across a restart; Large/Extra Large draw 192/256px thumbnails; a thumbnail landing during a press keeps the selection and preview (tests/ui_thumbnail_size.rs); the per-folder size override is not ported |
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
@@ -395,7 +393,7 @@ and the List Columns / Tiles Icon Size submenus.
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
 | `clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) |
-| `clipboard-image-progress.spec.ts` | Gap | No clipboard image paste |
+| `clipboard-image-progress.spec.ts` | Partial | Batch IE (`9e1100211`): the platform's clipboard image paste behind the pending card, tested over the clipboard double; a real OS clipboard holding an image (R) and the pixel check are pending |
 | `config-autoreload.spec.ts` | Ported | settings.json through the platform's `config_watch` (tests/ui_settings.rs a_symlinked_settings_json_reloads_when_its_target_changes, only_a_settings_json_change_reloads_settings); theme and bookmark files are not read by this shell |
 | `content-search.spec.ts` | Ported | tests/ui_search.rs runs real ripgrep over temp files: typing_searches_file_contents_after_the_pause (recursive), a_busy_file_collapses_behind_a_more_row_that_expands, enter_reruns_a_changed_query_instead_of_opening_a_stale_result |
 | `context-clipboard.spec.ts` | Ported | tests/ui_clipboard.rs (on the in-process clipboard double): a_cut_dims_its_items_and_one_paste_moves_them, files_another_program_copied_paste_as_a_copy, a_replaced_cut_is_never_moved; tests/clipboard_interop.rs drives the real worker on a private X11 clipboard |
@@ -424,7 +422,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `git-watch-window-lifetime.spec.ts` | Ported | Closing a window releases its folder and repository watches and the other window keeps listing and watching (ui_windows::closing_a_window_releases_its_watches_and_the_other_keeps_working); the renderer-reload case is N/A |
 | `helpers.ts` | N/A (WebView) | Shared WebDriver helper, no tests |
 | `hostile-filenames.spec.ts` | Partial | Non-UTF-8 identity covered; quoted/emoji/URL-hostile names untested |
-| `image-crop.spec.ts` | Gap | No image editor |
+| `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): the platform crop encoder and save on the spec's fixtures: exact pixels per format, ICO/ICNS/SVG/AVIF kept, EXIF orientation, verified Replace, changed-source and bad-name refusal (tests/platform_image_crop.rs) behind the editor (tests/ui_image_crop.rs) |
 | `installed-plugin-file-view.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Trace Explorer's view is package UI; its backend and jobs would run) |
 | `linux-trash-opener.spec.ts` | Partial | Recycle Bin opens trash dir; opener fallbacks not covered |
 | `listener-races.spec.ts` | Partial | Large listing and Quick Open stream exist; IPC listener race n/a |

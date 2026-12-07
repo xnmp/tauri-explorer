@@ -752,7 +752,8 @@ fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestApp
         run(cx, fx.handle, mode_cmd);
         run(cx, fx.handle, CommandId::NewPane);
         assert_eq!(
-            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
             2,
             "{mode:?}: split created two panes"
         );
@@ -766,7 +767,8 @@ fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestApp
             "{mode:?}: tab stays open"
         );
         assert_eq!(
-            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
             1,
             "{mode:?}: split pane closed"
         );
@@ -778,7 +780,8 @@ fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestApp
             "{mode:?}: pane restored into the same tab, not a new tab"
         );
         assert_eq!(
-            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
             2,
             "{mode:?}: split restored to two panes"
         );
@@ -789,4 +792,473 @@ fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestApp
         run(cx, fx.handle, CommandId::GoUp);
         assert_eq!(path_of(cx, &fx.ws), s(&fx.root));
     }
+}
+
+/// `pane-session-lifecycle.spec.ts` "restored inactive tab loads its saved
+/// path on first activation": a restored inactive tab stays deferred until
+/// clicked, then loads its saved directory and keeps navigation across tab
+/// switches in every view mode.
+#[gpui_kit::test]
+fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedTab, SavedWindow};
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let docs = root.join("Documents");
+        let project = docs.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(root.join("readme.txt"), "home").unwrap();
+        fs::write(docs.join("report.pdf"), "pdf").unwrap();
+        fs::write(project.join("package.json"), "{}").unwrap();
+        let watcher = ManualWatcher::default();
+        cx.executor().allow_parking();
+        let opened = cx.update(|cx| {
+            let mut state = AppState::new(None);
+            state.blocking = BlockingPool::Executor;
+            state.home = s(&root);
+            state.watcher = Rc::new(watcher.clone());
+            state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+            state.store.session = vec![SavedWindow {
+                tabs: vec![
+                    SavedTab::single(s(&root), None),
+                    SavedTab::single(s(&docs), None),
+                ],
+                active_tab: 0,
+            }];
+            ui::init(state, cx);
+            cx.set_reduce_motion(true);
+            ui::open_session_windows(None, cx)
+        });
+        assert_eq!(opened.len(), 1);
+        let (handle, ws) = opened.into_iter().next().unwrap();
+        settle(cx, handle);
+
+        assert_eq!(names_in(cx, &ws), ["Documents", "readme.txt"]);
+        let inactive_pane = ws.read_with(cx, |ws, _| ws.workspace().tabs()[1].active);
+        let loaded_before = ws.read_with(cx, |ws, cx| {
+            ws.pane(inactive_pane).unwrap().read(cx).is_loaded()
+        });
+        assert!(
+            !loaded_before,
+            "{mode:?}: restored inactive tab stays deferred before first activation"
+        );
+        assert_eq!(
+            watcher.live(&docs),
+            0,
+            "{mode:?}: deferred tab acquires no directory watch before activation"
+        );
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        let mode_cmd = match mode {
+            ViewMode::Details => CommandId::ViewDetails,
+            ViewMode::List => CommandId::ViewList,
+            ViewMode::Tiles => CommandId::ViewTiles,
+        };
+        run(cx, handle, mode_cmd);
+        assert_eq!(view_of(cx, &ws), mode);
+        assert_eq!(path_of(cx, &ws), s(&docs));
+        assert_eq!(names_in(cx, &ws), ["project", "report.pdf"]);
+        assert!(
+            watcher.live(&docs) >= 1,
+            "{mode:?}: watch starts on activation"
+        );
+
+        navigate(cx, handle, &ws, &project);
+        assert_eq!(names_in(cx, &ws), ["package.json"]);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(names_in(cx, &ws), ["Documents", "readme.txt"]);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(path_of(cx, &ws), s(&project));
+        assert_eq!(names_in(cx, &ws), ["package.json"]);
+    }
+}
+
+/// `pane-session-lifecycle.spec.ts` "restored split tab loads both panes and
+/// survives tab remount": an inactive restored split tab loads both panes on
+/// activation, focuses its saved active leaf, and keeps both across switches.
+#[gpui_kit::test]
+fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedAxis, SavedNode, SavedTab, SavedWindow};
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let docs = root.join("Documents");
+        let downloads = root.join("Downloads");
+        fs::create_dir(&docs).unwrap();
+        fs::create_dir(&downloads).unwrap();
+        fs::write(root.join("readme.txt"), "home").unwrap();
+        fs::write(docs.join("report.pdf"), "pdf").unwrap();
+        fs::write(downloads.join("archive.zip"), "zip").unwrap();
+        let watcher = ManualWatcher::default();
+        cx.executor().allow_parking();
+        let opened = cx.update(|cx| {
+            let mut state = AppState::new(None);
+            state.blocking = BlockingPool::Executor;
+            state.home = s(&root);
+            state.watcher = Rc::new(watcher.clone());
+            state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+            state.settings.set_view_mode(mode);
+            state.store.session = vec![SavedWindow {
+                tabs: vec![
+                    SavedTab::single(s(&root), Some(mode)),
+                    SavedTab {
+                        layout: SavedNode::Split {
+                            axis: SavedAxis::Row,
+                            ratio: 0.5,
+                            first: Box::new(SavedNode::Leaf {
+                                path: s(&docs),
+                                view: Some(mode),
+                                git_graph: None,
+                            }),
+                            second: Box::new(SavedNode::Leaf {
+                                path: s(&downloads),
+                                view: Some(mode),
+                                git_graph: None,
+                            }),
+                        },
+                        active_leaf: 1,
+                    },
+                ],
+                active_tab: 0,
+            }];
+            ui::init(state, cx);
+            cx.set_reduce_motion(true);
+            ui::open_session_windows(None, cx)
+        });
+        let (handle, ws) = opened.into_iter().next().unwrap();
+        settle(cx, handle);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+
+        let check_split = |cx: &mut TestAppContext| {
+            let panes = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+            assert_eq!(panes.len(), 2, "{mode:?}: two split panes");
+            assert_eq!(
+                path_of(cx, &ws),
+                s(&downloads),
+                "{mode:?}: saved active leaf"
+            );
+            let listed: Vec<Vec<String>> = panes
+                .iter()
+                .map(|id| {
+                    ws.read_with(cx, |ws, cx| {
+                        let st = &ws.pane(*id).unwrap().read(cx).state;
+                        (0..st.len())
+                            .map(|i| {
+                                explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string()
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            assert_eq!(listed[0], ["report.pdf"], "{mode:?}: left pane loaded");
+            assert_eq!(listed[1], ["archive.zip"], "{mode:?}: right pane loaded");
+        };
+        check_split(cx);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(path_of(cx, &ws), s(&root));
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        check_split(cx);
+    }
+}
+
+/// `RM-30`, `A:164`, `0e3484c02`: live windows persist to `gpui-state.json`,
+/// cold start restores every saved window, CLI path overrides the primary
+/// window's active pane, and Ctrl+N child/grandchild windows skip saved-state
+/// restoration and open at their opener's folder.
+#[gpui_kit::test]
+fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let alpha = root.join("alpha");
+    let beta = root.join("beta");
+    let gamma = root.join("gamma");
+    for d in [&alpha, &beta, &gamma] {
+        fs::create_dir(d).unwrap();
+    }
+    let store_path = root.join("gpui-state.json");
+    cx.executor().allow_parking();
+
+    // Session 1: open main window with 2 tabs (root, alpha), plus child window at beta.
+    let (win1, ws1) = cx.update(|cx| {
+        let mut state = AppState::new(Some(store_path.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+            .into_iter()
+            .next()
+            .unwrap()
+    });
+    settle(cx, win1);
+    run(cx, win1, CommandId::NewTab);
+    navigate(cx, win1, &ws1, &alpha);
+    keys(cx, win1, "ctrl-n");
+    let (win2, ws2) = new_window(cx, &[win1]);
+    settle(cx, win2);
+    press(cx, win2, "escape");
+    navigate(cx, win2, &ws2, &beta);
+
+    let saved = explorer_gpui::model::store::Store::load(&store_path);
+    assert_eq!(saved.session.len(), 2, "both live windows persisted");
+    assert_eq!(saved.session[0].tabs.len(), 2);
+    assert_eq!(saved.session[0].active_path(), s(&alpha));
+    assert_eq!(saved.session[1].tabs.len(), 1);
+    assert_eq!(saved.session[1].active_path(), s(&beta));
+
+    // Snapshot the file before tearing down test windows (simulating app quit
+    // while both windows were open, vs closing window 1 individually first).
+    let quit_store = root.join("gpui-state-quit.json");
+    let cli_store = root.join("gpui-state-cli.json");
+    fs::copy(&store_path, &quit_store).unwrap();
+    fs::copy(&store_path, &cli_store).unwrap();
+    for h in [win1, win2] {
+        let _ = cx.update_window(h, |_, w, _| w.remove_window());
+    }
+    drop((ws1, ws2));
+    cx.run_until_parked();
+    // Closing win1 while win2 was open updated store_path to only [win2], and
+    // closing the last window (win2) preserved [win2] instead of wiping it.
+    let after_close_one = explorer_gpui::model::store::Store::load(&store_path);
+    assert_eq!(after_close_one.session.len(), 1);
+    assert_eq!(after_close_one.session[0].active_path(), s(&beta));
+
+    let restored = cx.update(|cx| {
+        let mut state = AppState::new(Some(quit_store.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+    });
+    assert_eq!(
+        restored.len(),
+        2,
+        "cold start restored both session windows"
+    );
+    let (r1, rws1) = &restored[0];
+    let (r2, rws2) = &restored[1];
+    settle(cx, *r1);
+    settle(cx, *r2);
+    assert_eq!(rws1.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(path_of(cx, rws1), s(&alpha));
+    assert_eq!(rws2.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+    assert_eq!(path_of(cx, rws2), s(&beta));
+
+    // Ctrl+N child window skips saved-state restore and opens at r2's folder (beta),
+    // and grandchild from that child inherits its navigated folder (gamma) (A:164, 0e3484c02).
+    keys(cx, *r2, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[*r1, *r2]);
+    settle(cx, child);
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &child_ws), s(&beta));
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &gamma);
+    keys(cx, child, "ctrl-n");
+    let (grandchild, grandchild_ws) = new_window(cx, &[*r1, *r2, child]);
+    settle(cx, grandchild);
+    assert_eq!(
+        grandchild_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &grandchild_ws), s(&gamma));
+
+    // CLI path overrides only the primary window's active pane on restore.
+    let cli_restored = cx.update(|cx| {
+        let mut state = AppState::new(Some(cli_store.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(Some(s(&gamma)), cx)
+    });
+    assert_eq!(cli_restored.len(), 2);
+    settle(cx, cli_restored[0].0);
+    assert_eq!(path_of(cx, &cli_restored[0].1), s(&gamma));
+    assert_eq!(
+        cli_restored[0]
+            .1
+            .read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+}
+
+/// `A:122`: closing a tab in window A is immediately visible and restorable
+/// via Ctrl+Shift+T in window B, preserving its split layout.
+#[gpui_kit::test]
+fn closing_a_tab_in_one_window_is_restorable_in_another(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (child, child_ws) = two_windows(cx, &fx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+
+    // In main window, open a 2nd tab, navigate to alpha, split right into beta, then close the tab.
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    run(cx, fx.handle, CommandId::SplitRight);
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    run(cx, fx.handle, CommandId::CloseTab);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+
+    // Child window restores the tab closed in main window with both split panes intact.
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    keys(cx, child, "ctrl-shift-t");
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "other window restored main's closed tab"
+    );
+    let panes = child_ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    assert_eq!(panes.len(), 2, "restored split layout intact");
+    let paths: Vec<String> = panes
+        .iter()
+        .map(|id| {
+            child_ws.read_with(cx, |ws, cx| {
+                ws.pane(*id).unwrap().read(cx).state.path().to_string()
+            })
+        })
+        .collect();
+    assert_eq!(paths, [s(&alpha), s(&beta)]);
+}
+
+/// `RM-29`, `d9c8e661a`, `new-window-address-selection.spec.ts` ("the actual
+/// closed-window restore shortcut selects the recovered window path"):
+/// closing a window (either via Ctrl+W on its last tab or via window close on
+/// a multi-tab window) and pressing Ctrl+Shift+T in another window reopens it
+/// as a new window with its path selected in a focused address bar.
+#[gpui_kit::test]
+fn ctrl_shift_t_reopens_a_closed_window_with_address_selected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("alpha.txt"), "a").unwrap();
+
+    // Case 1: close a single-tab child window with Ctrl+W -> Ctrl+Shift+T reopens a new window.
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &alpha);
+    cx.simulate_keystrokes(child, "ctrl-w");
+    drop(child_ws);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(child, cx)).is_none());
+
+    let before_tabs = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    keys(cx, fx.handle, "ctrl-shift-t");
+    let (reopened, reopened_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, reopened);
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        before_tabs,
+        "reopened as a new window, not a tab in the opener"
+    );
+    let want = s(&alpha);
+    assert_eq!(path_of(cx, &reopened_ws), want);
+    assert_eq!(names_in(cx, &reopened_ws), ["alpha.txt"]);
+    assert_eq!(
+        address(cx, reopened, &reopened_ws),
+        Some((want.clone(), 0..want.len(), true)),
+        "recovered window selects its path in a focused address bar"
+    );
+
+    // Case 2: close a multi-tab window via native/titlebar window close -> Ctrl+Shift+T restores all tabs.
+    press(cx, reopened, "escape");
+    run(cx, reopened, CommandId::NewTab);
+    navigate(cx, reopened, &reopened_ws, &beta);
+    assert_eq!(
+        reopened_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    cx.update_window(reopened, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(reopened_ws);
+    settle(cx, fx.handle);
+
+    keys(cx, fx.handle, "ctrl-shift-t");
+    let (reopened2, reopened2_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, reopened2);
+    assert_eq!(
+        reopened2_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "multi-tab closed window restored both tabs"
+    );
+    let want_beta = s(&beta);
+    assert_eq!(path_of(cx, &reopened2_ws), want_beta);
+    assert_eq!(
+        address(cx, reopened2, &reopened2_ws),
+        Some((want_beta.clone(), 0..want_beta.len(), true))
+    );
+}
+
+/// `window-tab-close-lifetime.spec.ts`: closing the active tab publishes the
+/// remaining directory immediately (synchronously on click), and a rapid
+/// Ctrl+Shift+T restores it without any delayed cleanup retiring the restored
+/// tab.
+#[gpui_kit::test]
+fn closing_the_active_tab_publishes_remaining_directory_and_rapid_undo_survives(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("inside.txt"), "x").unwrap();
+
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+
+    // Click close on tab 1 and observe synchronous state publication before any timer advance.
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab-close", 1usize), cx))
+        .unwrap();
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "tab count updated synchronously"
+    );
+    assert_eq!(
+        path_of(cx, &fx.ws),
+        s(&fx.root),
+        "remaining tab's directory published synchronously"
+    );
+    assert!(
+        names_in(cx, &fx.ws).contains(&"notes.txt".to_string())
+            && !names_in(cx, &fx.ws).contains(&"inside.txt".to_string()),
+        "remaining directory entries visible immediately"
+    );
+
+    // Rapid Ctrl+Shift+T immediately restores the closed tab and survives later clock ticks.
+    keys(cx, fx.handle, "ctrl-shift-t");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx.handle);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(path_of(cx, &fx.ws), s(&alpha));
+    assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
 }

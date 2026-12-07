@@ -1191,7 +1191,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:119 | git badges render in every view. | RULE | HONOURED-TESTED | tests/ui_git.rs:191 badges_show_status_letters_and_folder_rollup_in_every_view. |
 | A:120 | chore/pin-dolt-port: Dolt Port Race Condition | N/A-INFRA | - | Agent tooling. |
 | A:121 | chore/add-unit-test-hook: Pre-Commit Unit Tests | N/A-INFRA | - | Dev workflow hook. |
-| A:122 | restore-closed-tab must see other windows' closes. | RULE | FEATURE-NOT-PORTED | GPUI has no multi-window session sharing (README); same-window reopen tested at ui_workspace.rs:596. |
+| A:122 | restore-closed-tab must see other windows' closes. | RULE | HONOURED-TESTED | batch W: app-wide `AppState::closed_tabs` (`domain::window_session::ClosedTabStack`), shared across all windows and persisted in `Store.closed_tabs`; `ui_windows::closing_a_tab_in_one_window_is_restorable_in_another`. |
 | A:123 | dragging a selected row drags the whole selection. | RULE | HONOURED-UNTESTED | ui/pane.rs:1159 `drag_paths = if selected { self.selected_paths() }`; drop iterates all. No test. |
 | A:124 | fix/addressbar-responsive-icons: Responsive Nav Icons | RULE | HONOURED-TESTED | Ported 2026-12-07: `paths::nav_controls_fit` (the 400px container query on the measured bar); `tests/ui_chrome.rs` `a_narrow_navigation_bar_drops_its_buttons`. |
 | A:125 | fix/terminal-shortcut-garbage + fix/revert-chord-prefix: Alt Chord Shortcuts | N/A-WEBVIEW | - | WebKitGTK compose-character quirk; GPUI has own key handling (Alt+M G chord exists). |
@@ -2132,7 +2132,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `5157bea49` | fix: show house icon in address bar breadcrumb for home directory | N/A-WEBVIEW | - | visual only |
 | `4422cd756` | marquee may start anywhere in empty list area. | RULE | HONOURED-UNTESTED | List and Tiles have no floor (the container's top); only Details stops at its header (ui/pane/marquee.rs begin_marquee). |
 | `b6a94a912` | file changes propagate to other windows. | RULE | HONOURED-TESTED | batch G: `ui::mutations::publish` re-reads every window's affected listings; ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it (both windows' listings after the drop and the undo). |
-| `d9c8e661a` | reopen-closed restores window. | RULE | FEATURE-NOT-PORTED | No multi-window in GPUI. |
+| `d9c8e661a` | reopen-closed restores window. | RULE | HONOURED-TESTED | batch W: `ClosedTabRecord.from_closed_window` opens a new window with recovered tab(s) and address bar selected; `ui_windows::ctrl_shift_t_reopens_a_closed_window_with_address_selected`. |
 | `7bd3e2c2a` | fix: make details view column headers opaque when scrolling | N/A-WEBVIEW | - | CSS styling |
 | `28d24f858` | fix: resolve list/tiles view CSS bugs (icon shift, spacing, selection) | N/A-WEBVIEW | - | CSS layout |
 | `a49730bbe` | missing dir falls back to parent. | RULE | HONOURED-TESTED | Fixed in `08681afca` (2026-12-06). Guarded by `tests/ui_workspace.rs::a_deleted_open_folder_falls_back_to_its_nearest_existing_ancestor`, `tests/ui_workspace.rs::history_to_a_deleted_folder_lands_on_its_nearest_ancestor`; each fails with the fix reverted. Review follow-up `9f83913fa`: a fallback during an inline edit returns the keyboard to the list and a failed in-flight rename still reports (`tests/ui_workspace.rs::a_folder_vanishing_under_an_inline_edit_keeps_the_keyboard`). |

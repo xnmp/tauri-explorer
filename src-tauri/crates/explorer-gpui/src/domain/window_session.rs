@@ -336,9 +336,7 @@ impl ClosedTabRecord {
     pub fn normalize(self) -> Option<Self> {
         let mut budget = MAX_TOTAL_LAYOUT_NODES;
         let tab = self.tab.normalize(&mut budget)?;
-        let window_tabs = self
-            .window_tabs
-            .and_then(|w| w.normalize(&mut budget));
+        let window_tabs = self.window_tabs.and_then(|w| w.normalize(&mut budget));
         Some(Self {
             tab,
             closed_at: self.closed_at,
@@ -588,7 +586,10 @@ mod tests {
         }
         assert_eq!(stack.len(), MAX_CLOSED_TABS);
         let (top, peeks) = stack.pop().unwrap();
-        assert_eq!(top.tab.active_path(), format!("/dir-{}", MAX_CLOSED_TABS + 4));
+        assert_eq!(
+            top.tab.active_path(),
+            format!("/dir-{}", MAX_CLOSED_TABS + 4)
+        );
         assert_eq!(peeks.len(), 1);
     }
 }

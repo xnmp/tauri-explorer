@@ -123,8 +123,8 @@ Tab tear-off and transfer between windows (#2007), warm windows, reopen closed w
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
 | `LB:new-window-address-bar-focus` | `e2e/new-window-address-bar-focus.spec.ts` | Partial | New Window opens with its address bar focused and the path selected, typing replaces it (ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected, typing_over_the_selection_navigates_only_the_new_window), a late first listing keeps the typing (a_late_first_listing_keeps_what_was_typed); the URL-parameter launch and … (full note in ledger) | Gaps in note Ported; T+R |
-| `LB:pane-session-lifecycle` | `e2e/pane-session-lifecycle.spec.ts` | Partial | Persisted store; per-tab restore of split panes unverified | Gaps in note Ported; T+R |
-| `LB:window-tab-close-lifetime` | `e2e/window-tab-close-lifetime.spec.ts` | Partial | tabs_open_close_and_reopen; remaining-directory publication unverified | Gaps in note Ported; T+R |
+| `LB:pane-session-lifecycle` | `e2e/pane-session-lifecycle.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_windows::restored_inactive_tab_loads_on_first_activation_across_views`, `restored_split_tab_loads_both_panes_and_survives_tab_switch`, `pane_close_and_restore_rejoins_split_with_working_navigation`) | Persisted session store (`domain::window_session`, `Store.session`), deferred loading of restored inactive/split tabs on first activation (`PaneView::new_deferred`), and split-pane close/reinsert into the same tab (#229) across Details, List and Tiles | Gaps in note Ported; T+R |
+| `LB:window-tab-close-lifetime` | `e2e/window-tab-close-lifetime.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_windows::closing_the_active_tab_publishes_remaining_directory_and_rapid_undo_survives`) | Closing the active tab publishes the remaining directory synchronously and rapid Ctrl+Shift+T restores it without delayed cleanup removing the restored tab | Gaps in note Ported; T+R |
 | `LN:clipboard-cross-window` | `e2e-tauri/specs/clipboard-cross-window.spec.ts` | Partial | One window only; the Cut lease and external-Copy precedence are the platform worker's (a_cut_another_paste_holds_is_not_moved_twice, a_replaced_cut_is_never_moved) | Gaps in note Ported; T+R |
 | `LN:file-history-lifetime` | `e2e-tauri/specs/file-history-lifetime.spec.ts` | Partial | Per-window histories (ui_history::each_window_undoes_only_its_own_operations), retired with the window; work started in a closed window still settles and refreshes the others (closing_the_window_mid_transfer_still_refreshes_and_ends_the_job, closing_the_window_right_after_a_delete_still_refreshes); a drag between windows is a … (full note in ledger) | Gaps in note Ported; T+R |
 | `LN:new-window-address-selection` | `e2e-tauri/specs/new-window-address-selection.spec.ts` | Partial | Ctrl+N and the palette's New Window select the inherited path in a focused field of a window at the opener's size offset 30 px (ui_windows tests, headless platform windows); warm windows and the held-listing gate are N/A; tab tear-off and closed-window restore are not ported | Gaps in note Ported; T+R |
@@ -132,23 +132,23 @@ Tab tear-off and transfer between windows (#2007), warm windows, reopen closed w
 | `LN:warm-window` | `e2e-tauri/specs/warm-window.spec.ts` | Gap | No warm window pool | Ported; T+R |
 | `LN:window-transfer-lifetime` | `e2e-tauri/specs/window-transfer-lifetime.spec.ts` | Gap | No tab detach or window transfer | Ported; T+R |
 | `LN:window-transfer-rejection` | `e2e-tauri/specs/window-transfer-rejection.spec.ts` | Gap | No tab detach or window transfer | Ported; T+R |
-| `RM-29` | Windowing (README not-ported) | Open | Reopening a closed window. | T+R |
-| `RM-30` | Windowing (README not-ported) | Open | Restoring a session's windows. | T+R |
+| `RM-29` | Windowing (README not-ported) | Partial (real-compositor check pending: coordinator; T: `ui_windows::ctrl_shift_t_reopens_a_closed_window_with_address_selected`) | Reopening a closed window (single-tab Ctrl+W and multi-tab window close) via Ctrl+Shift+T in another window, selecting the recovered path in a focused address bar (`AppState::closed_tabs`, `from_closed_window`). | T+R |
+| `RM-30` | Windowing (README not-ported) | Partial (real-compositor check pending: coordinator; T: `ui_windows::session_restores_multiple_windows_and_child_windows_skip_restore`) | Persisting live windows to `gpui-state.json` (`Store.session`) and restoring all saved windows on cold launch (`ui::open_session_windows`, CLI path override, child windows skip restore). | T+R |
 
 Scar rows (13):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `A:122` | FEATURE-NOT-PORTED | multi-window | fix/undo-window-close: Cross-Window Tab Restore |
-| `A:164` | FEATURE-NOT-PORTED | multi-window | tauri-8gpm: New Window Inherits from Last Focused Window |
+| `A:122` | HONOURED-TESTED (batch W: `ui_windows::closing_a_tab_in_one_window_is_restorable_in_another`) | multi-window | fix/undo-window-close: Cross-Window Tab Restore |
+| `A:164` | HONOURED-TESTED (batch W: `ui_windows::ctrl_n_opens_this_folder_and_view_with_the_path_selected`, `session_restores_multiple_windows_and_child_windows_skip_restore`) | multi-window | tauri-8gpm: New Window Inherits from Last Focused Window |
 | `A:182` | FEATURE-NOT-PORTED | multi-window | 2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool |
 | `C:f39b21d6f` | FEATURE-NOT-PORTED | multi-window | fix: focus address bar in new windows (#622) |
 | `C:b4eaa1212` | FEATURE-NOT-PORTED | multi-window | fix: spawn new window at parent size, offset 30px to bottom-right |
-| `C:0e3484c02` | FEATURE-NOT-PORTED | multi-window | fix: child windows skip saved-state restoration, use URL path |
+| `C:0e3484c02` | HONOURED-TESTED (batch W: `ui_windows::session_restores_multiple_windows_and_child_windows_skip_restore`) | multi-window | fix: child windows skip saved-state restoration, use URL path |
 | `C:52d0022ae` | FEATURE-NOT-PORTED | multi-window | fix: new windows inherit path/viewMode from last focused window |
 | `C:7880e21fc` | FEATURE-NOT-PORTED | multi-window | fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0) |
 | `C:b6a94a912` | FEATURE-NOT-PORTED | multi-window | fix: cross-window file change notifications via BroadcastChannel |
-| `C:d9c8e661a` | FEATURE-NOT-PORTED | multi-window | fix: Ctrl+Shift+T opens new window when restoring from closed window |
+| `C:d9c8e661a` | HONOURED-TESTED (batch W: `ui_windows::ctrl_shift_t_reopens_a_closed_window_with_address_selected`) | multi-window | fix: Ctrl+Shift+T opens new window when restoring from closed window |
 | `C:6c9d750f5` | FEATURE-NOT-PORTED | multi-window | fix: refresh source pane after cross-window drag-and-drop |
 | `C:0687569f4` | FEATURE-NOT-PORTED | multi-window | fix: make clipboard app-global via Tauri inter-window events |
 | `R:state-12` | FEATURE-NOT-PORTED | multi-window | Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c |

@@ -542,10 +542,20 @@ impl WorkspaceView {
         match node {
             Node::Leaf(id) => {
                 let (path, view, peeks) = self.panes.get(id).map_or_else(
-                    || (AppState::get(cx).home.clone(), None, ExpandedPaths::default()),
+                    || {
+                        (
+                            AppState::get(cx).home.clone(),
+                            None,
+                            ExpandedPaths::default(),
+                        )
+                    },
                     |p| {
                         let st = &p.read(cx).state;
-                        (st.path().to_string(), Some(st.view), st.peek.expanded.clone())
+                        (
+                            st.path().to_string(),
+                            Some(st.view),
+                            st.peek.expanded.clone(),
+                        )
                     },
                 );
                 (
@@ -592,7 +602,13 @@ impl WorkspaceView {
             .iter()
             .position(|&p| p == tab.active)
             .unwrap_or(0);
-        Some((SavedTab { layout, active_leaf }, peeks))
+        Some((
+            SavedTab {
+                layout,
+                active_leaf,
+            },
+            peeks,
+        ))
     }
 
     /// Captures this whole window's tabs and split layouts for persistence.
@@ -1088,10 +1104,13 @@ impl WorkspaceView {
                     SavedSide::Up => Side::Up,
                     SavedSide::Down => Side::Down,
                 };
-                if self
-                    .model
-                    .reinsert_pane(record.tab_id, &record.sibling_leaves, id, side, record.ratio)
-                {
+                if self.model.reinsert_pane(
+                    record.tab_id,
+                    &record.sibling_leaves,
+                    id,
+                    side,
+                    record.ratio,
+                ) {
                     self.focus_active(window, cx);
                     self.persist_session(cx);
                 } else {

@@ -353,12 +353,12 @@ impl LanguageModelsView {
     /// Replace API key: the masked field's text goes to the service's
     /// credential store, and the field is cleared whatever the outcome.
     pub fn replace_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = Secret::new(self.key.read(cx).value().to_string());
+        self.key.update(cx, |st, cx| st.set_value("", window, cx));
         if self.dirty() {
             self.error = Some(tc::SAVE_FIRST.into());
             return cx.notify();
         }
-        let key = Secret::new(self.key.read(cx).value().to_string());
-        self.key.update(cx, |st, cx| st.set_value("", window, cx));
         if key.is_blank() {
             self.error = Some(tc::EMPTY_KEY.into());
             return cx.notify();

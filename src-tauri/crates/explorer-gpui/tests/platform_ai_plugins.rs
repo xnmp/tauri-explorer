@@ -4,6 +4,10 @@
 //! network, no credential, never the OS keyring), and
 //! `model::plugins::Platform` listing an installed-package index. The
 //! profile is process-wide, so one test drives every case in order.
+//!
+//! Linux only: elsewhere `dirs::config_dir` ignores `XDG_CONFIG_HOME`, so
+//! the services would read and write the user's real profile.
+#![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

@@ -1364,9 +1364,14 @@ impl PaneView {
         let service = state.ai.clone();
         let session = crate::ui::mutations::session(window, cx);
         let caller = crate::model::ai::window_caller(session.client);
-        let owner: crate::model::ai::OwnerCheck = {
-            let alive = session.owner.clone();
-            std::sync::Arc::new(move || !alive.active())
+        // The window's AI lifetime: it trips when the window closes, not
+        // only when its views are released.
+        let owner = match AppState::get(cx).ai_owners.get(&session.client) {
+            Some(window) => window.check(),
+            None => {
+                let alive = session.owner.clone();
+                std::sync::Arc::new(move || !alive.active())
+            }
         };
         let hint_wanted = crate::domain::ai_suggest::can_send_hint(&name, false);
         let head_path = path.clone();

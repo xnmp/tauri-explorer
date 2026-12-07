@@ -163,7 +163,7 @@ window and a rotating sample elsewhere (528 configurations, about 20 s);
 ## Test it
 
 ```sh
-cargo test                                   # 618 unit + 490 headless UI tests
+cargo test                                   # 618 unit + 492 headless UI tests
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -254,6 +254,6 @@ GPUI facts that cost time:
 - Pointer gestures on the release build: `cargo build --release --example capture_pointer`, then run it with `CAPTURE_POINTER="wait:2500;down:900,500;drag:600,255"` (window-logical pixels). The script plays through GPUI's own dispatch, so captures on the hidden output never move the real cursor. `key:ctrl-p` and `type:text` steps go through `Window::dispatch_keystroke`, so keyboard flows need no compositor input either. Let the screenshot wait longer than the script: a capture taken while steps are still pending shows the state before them. Thumbnail and rendition tests and captures need a private `XDG_CACHE_HOME`, or they write to the user's thumbnail cache.
 - A window whose last input was a key ignores file drops: GPUI switches its input modality to the mouse on mouse events but not on `FileDrop` events, and `on_drop` hit-tests only under mouse modality. A test that drops after pressing keys moves the pointer in that window first (`tests/ui_windows.rs`). In the app this means an OS drop right after typing, before the pointer moved in the window, is ignored (upstream GPUI; not worked around).
 - File pickers: `cx.prompt_for_paths` queues on the test platform; answer with `TestAppContext::simulate_path_prompt_response` (`tests/ui_report.rs::pick`). A window's title is `VisualTestContext::from_window(handle, cx).window_title()` (`Window::window_title` is macOS-only). The test platform refuses to hand a drag to the OS, so an OS-promoted drag is simulated by a `FileDrop(Exited)` in the source window before the drop.
-- A view's release is not its window's close: anything holding a strong `Entity` (a test fixture, a spawned task) keeps it alive. Work owned by a window (AI requests) ends on `cx.on_window_closed` as well as `on_release` (`ui::workspace::ai_filter::WindowAi`; `docs/lessons/2022-gpui-window-close-vs-release.md`).
+- A view's release is not its window's close: anything holding a strong `Entity` (a test fixture, a spawned task) keeps it alive. Work owned by a window (AI requests, the rename box's suggestion through `AppState::ai_owners`) ends on `cx.on_window_closed` as well as `on_release` (`ui::workspace::ai_filter::WindowAi`; `docs/lessons/2022-gpui-window-close-vs-release.md`).
 - gpui-component binds Tab (focus traversal) and, in the `PopupMenu` context, Left/Right (`SelectLeft`/`SelectRight`), so `capture_key_down` never sees them: the rename box takes Tab for its suggestion through `cx.intercept_keystrokes`, and the file menu's submenu opens and closes on those actions. A handler that updates the workspace cannot run inside the workspace's own update; plugin contributions run from `window.defer`.
 - Advance the fake clock with `cx.executor().advance_clock(..)` to pass debounces (`SUGGEST_DEBOUNCE`, `SEARCH_DEBOUNCE`, the refresh cadence); `background_executor().now()` is that clock, so `Instant` arithmetic in the model stays deterministic.

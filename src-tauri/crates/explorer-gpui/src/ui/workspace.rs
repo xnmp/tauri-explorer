@@ -161,6 +161,8 @@ pub struct WorkspaceView {
     suggest_want: Option<String>,
     suggest_gen: u64,
     filter: Option<(Entity<InputState>, Subscription)>,
+    /// The pane the filter bar (and its AI filter) belongs to.
+    filter_pane: Option<PaneId>,
     picker: Option<(Entity<Picker>, Subscription)>,
     /// Measured breadcrumb strip width (truncation input).
     crumb_width: std::rc::Rc<std::cell::Cell<f32>>,
@@ -265,6 +267,7 @@ impl WorkspaceView {
             suggest_want: None,
             suggest_gen: 0,
             filter: None,
+            filter_pane: None,
             picker: None,
             crumb_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             nav_width: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
@@ -530,14 +533,22 @@ impl WorkspaceView {
         });
     }
 
-    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_active_as(FocusReturn::Ordinary, window, cx);
     }
 
     /// Gives the active pane the keyboard. Focus coming in from outside
     /// every pane (an overlay, the address bar) is ordinary script focus
     /// for the row's ring unless it is a restore (`domain::focus_ring`).
-    fn focus_active_as(&self, how: FocusReturn, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_active_as(&mut self, how: FocusReturn, window: &mut Window, cx: &mut Context<Self>) {
+        // Every pane or tab switch lands here: the filter bar, and an AI
+        // filter or its request, end with the pane they belong to.
+        if self
+            .filter_pane
+            .is_some_and(|p| p != self.model.active_pane())
+        {
+            self.close_filter(cx);
+        }
         self.sync_preview(cx);
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
@@ -1379,19 +1390,32 @@ impl WorkspaceView {
         self.active_pane()
             .update(cx, |p, _| p.state.filter_open = true);
         self.filter = Some((input, sub));
+        self.filter_pane = Some(self.model.active_pane());
         self.refresh_ai_availability(cx);
         cx.notify();
+    }
+
+    /// The pane the filter bar belongs to (it may no longer be active),
+    /// if it is still open.
+    fn filter_owner(&self) -> Option<Entity<PaneView>> {
+        self.filter_pane
+            .and_then(|id| self.panes.get(&id).cloned())
+            .or_else(|| self.filter.is_some().then(|| self.active_pane()))
     }
 
     fn close_filter(&mut self, cx: &mut Context<Self>) {
         if self.filter.is_some() {
             self.clear_ai_filter(cx);
         }
+        let owner = self.filter_owner();
+        self.filter_pane = None;
         if self.filter.take().is_some() {
-            self.active_pane().update(cx, |p, cx| {
-                p.state.close_filter();
-                cx.notify();
-            });
+            if let Some(pane) = owner {
+                pane.update(cx, |p, cx| {
+                    p.state.close_filter();
+                    cx.notify();
+                });
+            }
         }
     }
 

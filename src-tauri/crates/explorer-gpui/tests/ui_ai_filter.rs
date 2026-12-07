@@ -323,3 +323,30 @@ fn activating_another_pane_ends_the_ai_filter_of_the_pane_it_leaves(cx: &mut Tes
     let left = first.read_with(cx, |p, _| p.state.len());
     assert_eq!(left, 6, "the pane it left shows its whole folder");
 }
+
+#[gpui_kit::test]
+fn a_keyboard_pane_switch_ends_the_ai_filter_of_the_pane_it_leaves(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = fixture(cx, ai);
+    let run = |cx: &mut TestAppContext, id: CommandId| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            fx.ws.update(cx, |ws, cx| ws.run(id, w, cx))
+        })
+        .unwrap();
+        settle(cx, &fx);
+    };
+    run(cx, CommandId::SplitRight);
+    run(cx, CommandId::FocusPaneLeft);
+    let left = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    filter(cx, &fx, "pictures");
+    keys(cx, &fx, "alt-enter");
+    let id = fx.ai.generated()[0].request.request_id.clone();
+    run(cx, CommandId::FocusPaneRight);
+    assert!(fx.ai.lock().cancelled.iter().any(|(_, r)| *r == id));
+    fx.ai.release(Ok(r#"["holiday.jpg"]"#.into()));
+    settle(cx, &fx);
+    assert_eq!(left.read_with(cx, |p, _| p.state.len()), 6);
+    assert!(status(cx, &fx).is_empty(), "the bar closed with its pane");
+}

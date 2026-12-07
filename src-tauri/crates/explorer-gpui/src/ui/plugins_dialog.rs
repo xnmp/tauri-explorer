@@ -39,6 +39,8 @@ pub struct PluginsView {
     /// package is on (its start failed: a row failure) or off (refused: the
     /// dialog's error).
     pending_failure: Option<(String, String)>,
+    /// The newest listing asked for; an older one landing late is dropped.
+    listing: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -75,6 +77,7 @@ impl PluginsView {
             busy: false,
             listed_revision: 0,
             pending_failure: None,
+            listing: 0,
             _subs: vec![typed, changed],
         };
         view.refresh(cx);
@@ -96,10 +99,15 @@ impl PluginsView {
     /// Lists the packages; failures of packages no longer enabled go.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.listed_revision = AppState::get(cx).packages_revision;
+        self.listing += 1;
+        let listing = self.listing;
         let list = AppState::get(cx).packages.list();
         cx.spawn(async move |this, cx| {
             let result = list.await;
             this.update(cx, |this, cx| {
+                if this.listing != listing {
+                    return;
+                }
                 match result {
                     Ok(list) => {
                         if let Some((id, e)) = this.pending_failure.take() {
@@ -196,6 +204,10 @@ impl PluginsView {
 
     /// Installs the package file at `path`.
     pub fn install_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if self.busy {
+            self.error = Some("Another plugin action is still running; try again.".into());
+            return cx.notify();
+        }
         let install = AppState::get(cx)
             .packages
             .install(crate::domain::wire::to_wire(&path));

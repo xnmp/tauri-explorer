@@ -18,7 +18,15 @@ closes the window while the fixture still holds the view.
 test generation cancelled when Settings closes) must drop its own handle
 to the dialog first, or it observes the test's reference, not the app's.
 `ui::mutations::retire` (file-history sessions) still follows `on_release`
-only.
+only, so the rename box's suggestion takes the window's AI owner
+(`AppState::ai_owners`) instead of the session's: the review found its
+check never tripped on close (`ui_plugins::the_rename_suggestion_request_stops_when_its_window_closes`).
+
+**Same shape, different trigger.** The filter bar's AI filter ended only
+when a pane was activated by the mouse; keyboard pane and tab switches
+(`FocusPane*`, `NextTab`) changed the model first, and the old pane kept a
+filter with no bar. The bar now records its pane and every switch that
+returns focus closes it there (`ui_ai_filter::a_keyboard_pane_switch_ends_the_ai_filter_of_the_pane_it_leaves`).
 
 **Rule.** Tie a resource to the lifetime you mean. Entity release is "no
 one references this any more"; a window's close is an event. Lifetimes the

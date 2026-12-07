@@ -1705,7 +1705,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `4ec00e9d7` | fix: macOS clipboard image paste (#162) | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `703ec8222` | native drag-out URIs percent-encoded. | RULE | FEATURE-NOT-PORTED | GPUI has in-app EntryDrag only, no drag-out. |
 | `044673a8f` | fix: terminal/plugin hardening batch (#154) | RULE | FEATURE-NOT-PORTED | No terminal or plugins in GPUI. |
-| `56e630899` | fix: guard virtual scheme:// paths out of real-fs operations (#152) | RULE | HONOURED-TESTED | 2026-12-07: AI Organize never offers a `scheme://` location (domain::ai_suggest candidates_skip_the_files_folder_duplicates_and_virtual_locations) and plugin menu actions are not offered in the Recycle Bin (ui::menus::MenuModel::of). |
+| `56e630899` | fix: guard virtual scheme:// paths out of real-fs operations (#152) | RULE | HONOURED-TESTED | 2026-12-07: AI Organize never offers a `scheme://` location (domain::ai_suggest candidates_skip_the_files_folder_duplicates_and_virtual_locations). Plugin menu actions are also left out of the Recycle Bin (ui::menus::MenuModel::of), a half no test covers. |
 | `9d3e44b35` | fix: list-view marquee E2E used the wrong background point (#130) | N/A-INFRA | - | Test only. |
 | `a970be650` | fix: multi-item drag-and-drop is one undoable operation (#163) | RULE | HONOURED-TESTED | batch E (2026-12-07): ui_history::one_undo_reverts_a_multi_item_drop. |
 | `9a92b0bf7` | fix: mock-invoke coverage for 8 unmocked commands (#117) | N/A-WEBVIEW | - | mock-invoke only. |

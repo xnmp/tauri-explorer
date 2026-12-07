@@ -350,3 +350,19 @@ fn no_model_or_the_setting_off_means_no_suggestion_and_rename_still_works(cx: &m
     rename(cx, &off, "a.md");
     assert!(off.ai.generated().is_empty(), "the inline setting is off");
 }
+
+#[gpui_kit::test]
+fn the_rename_suggestion_request_stops_when_its_window_closes(cx: &mut TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = notes(cx, ai);
+    rename(cx, &fx, "notes.md");
+    let owner = fx.ai.generated()[0].owner.clone();
+    assert!(!owner());
+    // The fixture still holds the view: only the window's close can trip it.
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(owner(), "the window's close trips the hint's owner check");
+}

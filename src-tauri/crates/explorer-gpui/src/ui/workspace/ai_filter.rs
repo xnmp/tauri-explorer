@@ -29,9 +29,13 @@ impl WindowAi {
     /// enough: anything still holding the view would keep it alive.
     pub fn new(client: u64, window: &gpui_kit::Window, cx: &mut Context<WorkspaceView>) -> Self {
         let owner = WindowOwner::default();
+        cx.global_mut::<AppState>()
+            .ai_owners
+            .insert(client, owner.clone());
         let end = {
             let owner = owner.clone();
             move |cx: &mut App| {
+                cx.global_mut::<AppState>().ai_owners.remove(&client);
                 if !owner.is_closed() {
                     owner.close();
                     AppState::get(cx)
@@ -104,7 +108,10 @@ impl WorkspaceView {
 
     /// Ends the active pane's AI filter, cancelling a request in flight.
     pub(super) fn clear_ai_filter(&mut self, cx: &mut Context<Self>) {
-        let pending = self.active_pane().update(cx, |p, cx| {
+        let Some(pane) = self.filter_owner() else {
+            return;
+        };
+        let pending = pane.update(cx, |p, cx| {
             let id = p.state.clear_ai_filter();
             cx.notify();
             id

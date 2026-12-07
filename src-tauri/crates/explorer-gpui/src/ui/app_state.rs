@@ -160,6 +160,9 @@ pub struct AppState {
     /// drains them.
     pub(crate) plugin_events:
         Option<futures::channel::mpsc::UnboundedReceiver<(String, serde_json::Value)>>,
+    /// Each window's AI lifetime (`WindowAi`), by its session client, so
+    /// views inside a window (the rename box) take the same owner check.
+    pub(crate) ai_owners: std::collections::HashMap<u64, crate::model::ai::WindowOwner>,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -359,6 +362,7 @@ impl AppState {
             packages_revision: 0,
             package_failures: Default::default(),
             plugin_events: None,
+            ai_owners: Default::default(),
         }
     }
 

@@ -86,6 +86,16 @@ pub struct AppState {
     /// Live explorer window ids in creation order, for deterministic session
     /// persistence (`RM-30`).
     pub(crate) window_order: Vec<u64>,
+    /// Live window registry (`A:182`, #2007): both explorer windows and
+    /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
+    /// admission.
+    pub(crate) windows: std::collections::HashMap<u64, WindowEntry>,
+    /// Process-wide 3-stage atomic tab transfer registry (#2007).
+    pub(crate) transfer_registry: crate::domain::tab_transfer::TransferRegistry,
+    /// Test seam: one-shot hook fired on the destination after it claims a
+    /// tab transfer and before it adopts (simulates closing on receipt).
+    pub(crate) on_transfer_claim:
+        std::collections::HashMap<u64, Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>>,
     /// Latest persisted-shape snapshot of each live explorer window, updated
     /// on tab/pane/navigation changes without re-entering entity borrows.
     pub(crate) live_sessions:
@@ -213,6 +223,16 @@ pub struct AppState {
     /// The wall clock at the executor instant it was read: job times are
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+}
+
+/// Entry in the live window registry (`A:182`, #2007), keyed by window id.
+/// Tracks both explorer windows and non-explorer windows (e.g. pickers) so
+/// tab drop hit-testing and transfer admission use live registry state.
+pub struct WindowEntry {
+    pub handle: gpui_kit::AnyWindowHandle,
+    pub visible: bool,
+    pub accepts_transfers: bool,
+    pub closing: bool,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -398,6 +418,9 @@ impl AppState {
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),
+            windows: Default::default(),
+            transfer_registry: Default::default(),
+            on_transfer_claim: Default::default(),
             live_sessions: Default::default(),
             close_recorded: Default::default(),
             close_by_transfer: Default::default(),
@@ -698,6 +721,122 @@ impl AppState {
         }
     }
 
+    /// Registers a live explorer window in the process window registry (`A:182`, #2007).
+    pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
+        cx.global_mut::<AppState>().windows.insert(
+            client,
+            WindowEntry {
+                handle,
+                visible: true,
+                accepts_transfers: true,
+                closing: false,
+            },
+        );
+    }
+
+    /// Registers a non-explorer window (such as a picker or unready native
+    /// window) so drop hit-testing sees it when visible and rejects transfers
+    /// cleanly instead of tearing off a new window over it.
+    pub fn register_non_explorer_window(
+        client: u64,
+        handle: gpui_kit::AnyWindowHandle,
+        visible: bool,
+        cx: &mut App,
+    ) {
+        cx.global_mut::<AppState>().windows.insert(
+            client,
+            WindowEntry {
+                handle,
+                visible,
+                accepts_transfers: false,
+                closing: false,
+            },
+        );
+    }
+
+    /// Updates a registered window's visibility and transfer readiness (for
+    /// hidden, unready, or non-explorer target checks).
+    pub fn set_window_transfer_state(
+        client: u64,
+        visible: bool,
+        accepts_transfers: bool,
+        cx: &mut App,
+    ) {
+        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
+            entry.visible = visible;
+            entry.accepts_transfers = accepts_transfers;
+        }
+    }
+
+    /// Marks a window as closing before `window.remove_window()` finishes
+    /// asynchronously, fencing out any in-flight tab transfer admission.
+    pub fn mark_window_closing(client: u64, cx: &mut App) {
+        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
+            entry.closing = true;
+            entry.accepts_transfers = false;
+        }
+    }
+
+    /// Installs a one-shot hook fired on `client` immediately after it claims
+    /// an incoming tab transfer and before it adopts (test seam for closing on
+    /// receipt).
+    pub fn arm_transfer_claim_hook(
+        client: u64,
+        hook: impl FnOnce(&mut gpui_kit::Window, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        cx.global_mut::<AppState>()
+            .on_transfer_claim
+            .insert(client, Box::new(hook));
+    }
+
+    /// Returns the topmost visible registered window containing screen point
+    /// `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing windows.
+    /// Pass `current` when called from inside a window callback so that
+    /// window's bounds are read without re-entering `handle.update`.
+    pub fn window_at_screen_pos(
+        sx: f32,
+        sy: f32,
+        current: Option<(u64, gpui_kit::Bounds<gpui_kit::Pixels>)>,
+        cx: &mut App,
+    ) -> Option<u64> {
+        let candidates: Vec<(u64, gpui_kit::AnyWindowHandle, bool)> = {
+            let state = AppState::get(cx);
+            let mut order: Vec<u64> = state.window_order.iter().copied().rev().collect();
+            for &id in state.windows.keys() {
+                if !order.contains(&id) {
+                    order.push(id);
+                }
+            }
+            order
+                .into_iter()
+                .filter_map(|id| {
+                    let e = state.windows.get(&id)?;
+                    (!e.closing).then_some((id, e.handle, e.visible))
+                })
+                .collect()
+        };
+        let mut rects = Vec::with_capacity(candidates.len());
+        for (id, handle, visible) in candidates {
+            let b = match current {
+                Some((cur_id, cur_bounds)) if cur_id == id => cur_bounds,
+                _ => match handle.update(cx, |_, w, _| w.bounds()) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                },
+            };
+            rects.push(crate::domain::tab_transfer::WindowRect {
+                id,
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                w: f32::from(b.size.width),
+                h: f32::from(b.size.height),
+                visible,
+            });
+        }
+        crate::domain::tab_transfer::window_at_screen_pos(&rects, sx, sy)
+    }
+
     /// Retires window `client` from the live session registry when it closes.
     /// Pushes a closed-window snapshot unless already recorded or closed due
     /// to a last-tab transfer. Preserves `store.session` when the last window
@@ -708,6 +847,8 @@ impl AppState {
         }
         let (snapshot, should_record, remaining_session) = {
             let state = cx.global_mut::<AppState>();
+            state.windows.remove(&client);
+            state.on_transfer_claim.remove(&client);
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);

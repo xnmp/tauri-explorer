@@ -1262,3 +1262,662 @@ fn closing_the_active_tab_publishes_remaining_directory_and_rapid_undo_survives(
     assert_eq!(path_of(cx, &fx.ws), s(&alpha));
     assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
 }
+
+/// `new-window-address-selection.spec.ts` ("the actual vertical/desktop tab
+/// tear-off selects the moved path and preserves the other tab"): dragging a
+/// tab past 36 px vertically below the strip detaches it into a new window
+/// with its path selected in a focused address bar, and dragging horizontally
+/// onto the desktop and releasing does the same.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn vertical_and_desktop_tab_tear_off_gestures_select_moved_path(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    for gesture in ["vertical", "desktop"] {
+        let fx = fixture(cx);
+        let alpha = fx.root.join("alpha");
+        fs::write(alpha.join("moved.txt"), "m").unwrap();
+        run(cx, fx.handle, CommandId::NewTab);
+        navigate(cx, fx.handle, &fx.ws, &alpha);
+        assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+
+        let tab_pos = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.find(("tab", 1usize)).bounds().center()
+            })
+            .unwrap();
+        let target = if gesture == "vertical" {
+            point(tab_pos.x + px(15.), tab_pos.y + px(100.))
+        } else {
+            // Outside the 1000px-wide window horizontally onto the desktop.
+            point(px(1400.), tab_pos.y)
+        };
+        let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+            cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+                .unwrap();
+            settle(cx, fx.handle);
+        };
+        dispatch(
+            cx,
+            MouseMoveEvent {
+                position: tab_pos,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+        dispatch(
+            cx,
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: tab_pos,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        );
+        for step in 1..=6 {
+            let f = step as f32 / 6.0;
+            let p = point(
+                tab_pos.x + (target.x - tab_pos.x) * f,
+                tab_pos.y + (target.y - tab_pos.y) * f,
+            );
+            dispatch(
+                cx,
+                MouseMoveEvent {
+                    position: p,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+            );
+        }
+        if gesture == "vertical" {
+            // Vertical detach happens during the drag before release.
+            assert_eq!(
+                fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+                1,
+                "vertical tear-off detached before mouseup"
+            );
+        }
+        dispatch(
+            cx,
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: target,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+        );
+
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{gesture}: source window kept the other tab"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&fx.root));
+
+        let (child, child_ws) = new_window(cx, &[fx.handle]);
+        settle(cx, child);
+        let want = s(&alpha);
+        assert_eq!(path_of(cx, &child_ws), want, "{gesture}: moved path");
+        assert_eq!(names_in(cx, &child_ws), ["moved.txt"]);
+        assert_eq!(
+            address(cx, child, &child_ws),
+            Some((want.clone(), 0..want.len(), true)),
+            "{gesture}: torn-off window selected its moved path"
+        );
+        for h in [fx.handle, child] {
+            let _ = cx.update_window(h, |_, w, _| w.remove_window());
+        }
+        drop((fx, child_ws));
+        cx.run_until_parked();
+    }
+}
+
+/// `window-transfer-lifetime.spec.ts` ("concurrent same-path children each
+/// become functional and keep independent navigation").
+#[gpui_kit::test]
+fn concurrent_same_path_windows_stay_independent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("destination.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    // Open two concurrent children pointing at the same source path.
+    let opened = cx.update(|cx| {
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            out.push(
+                ui::open_workspace_window(
+                    ui::WindowRequest {
+                        path: s(&alpha),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+                .unwrap(),
+            );
+        }
+        out
+    });
+    assert_eq!(opened.len(), 2);
+    assert_ne!(opened[0].0.window_id(), opened[1].0.window_id());
+    for (h, ws) in &opened {
+        settle(cx, *h);
+        assert_eq!(names_in(cx, ws), ["source.txt"]);
+    }
+
+    // Navigate child 0 to beta; child 1 and main remain independently on alpha.
+    navigate(cx, opened[0].0, &opened[0].1, &beta);
+    assert_eq!(names_in(cx, &opened[0].1), ["destination.txt"]);
+    assert_eq!(names_in(cx, &opened[1].1), ["source.txt"]);
+    assert_eq!(names_in(cx, &fx.ws), ["source.txt"]);
+}
+
+/// `window-transfer-lifetime.spec.ts` ("a last-tab transfer closes its source
+/// only after the other window adopts it" + live watcher after adoption, and
+/// unrelated windows stay untouched; transferred last tab does not pollute
+/// `closed_tabs`).
+#[gpui_kit::test]
+fn last_tab_transfer_closes_source_after_adoption_and_preserves_watchers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("destination.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    let (source_h, source_ws) = two_windows(cx, &fx);
+    navigate(cx, source_h, &source_ws, &beta);
+    let (unrelated_h, unrelated_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&alpha),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, unrelated_h);
+
+    let main_tabs_before = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    let main_client = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let moved = cx
+        .update_window(source_h, |_, w, cx| {
+            ui::transfer_tab(source_ws.clone(), 0, main_client, w, cx)
+        })
+        .unwrap();
+    assert!(moved, "last-tab transfer succeeded");
+    drop(source_ws);
+    settle(cx, fx.handle);
+    assert!(
+        cx.update(|cx| ui::workspace_of(source_h, cx)).is_none(),
+        "source window closed after target confirmed adoption"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        main_tabs_before + 1
+    );
+    assert_eq!(path_of(cx, &fx.ws), s(&beta));
+    assert_eq!(names_in(cx, &fx.ws), ["destination.txt"]);
+
+    // Live watcher on the adopted tab's folder refreshes the destination.
+    fs::write(beta.join("after-transfer.txt"), "native watcher").unwrap();
+    fx.watcher.changed(&beta);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"after-transfer.txt".to_string()));
+
+    // Unrelated third window is untouched.
+    assert_eq!(
+        unrelated_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(names_in(cx, &unrelated_ws), ["source.txt"]);
+
+    // Transferred last tab must NOT enter `closed_tabs`.
+    assert!(
+        cx.update(|cx| AppState::get(cx).closed_tabs.is_empty()),
+        "transferred tab must not be pushed onto closed_tabs"
+    );
+}
+
+/// `window-transfer-lifetime.spec.ts` ("tear-off adoption preserves a split tab
+/// while leaving the original window usable" + "restores every pane and watcher
+/// in a large transferred active layout" — 8 panes).
+#[gpui_kit::test]
+fn tear_off_preserves_split_and_eight_pane_layouts_and_watchers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dirs: Vec<PathBuf> = (0..8)
+        .map(|i| {
+            let d = fx.root.join(format!("large-pane-{i}"));
+            fs::create_dir(&d).unwrap();
+            fs::write(d.join(format!("pane-{i}.txt")), format!("pane {i}")).unwrap();
+            d
+        })
+        .collect();
+
+    // Open a new tab and build an 8-pane split layout, leaving pane 7 active.
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &dirs[0]);
+    for d in &dirs[1..] {
+        run(cx, fx.handle, CommandId::SplitRight);
+        navigate(cx, fx.handle, &fx.ws, d);
+    }
+    assert_eq!(
+        fx.ws
+            .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+        8
+    );
+    let tabs_before = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+
+    // Tear off the 8-pane tab into a new window.
+    let (torn_h, torn_ws) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::tear_off_tab(fx.ws.clone(), 1, None, w, cx)
+        })
+        .unwrap()
+        .expect("tear-off opened a new window");
+    settle(cx, fx.handle);
+    settle(cx, torn_h);
+
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        tabs_before - 1,
+        "source stripped the transferred tab"
+    );
+    assert_eq!(path_of(cx, &fx.ws), s(&fx.root), "source stays usable");
+
+    let panes = torn_ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    assert_eq!(panes.len(), 8, "all 8 split panes preserved");
+    assert_eq!(
+        path_of(cx, &torn_ws),
+        s(&dirs[7]),
+        "final pane remained active"
+    );
+    let mut all_entries = Vec::new();
+    for id in &panes {
+        let entries: Vec<String> = torn_ws.read_with(cx, |ws, cx| {
+            let st = &ws.pane(*id).unwrap().read(cx).state;
+            (0..st.len())
+                .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+                .collect()
+        });
+        all_entries.extend(entries);
+    }
+    for i in 0..8 {
+        assert!(
+            all_entries.contains(&format!("pane-{i}.txt")),
+            "pane {i} listing restored"
+        );
+    }
+
+    // Live watcher on pane 0 refreshes after transfer.
+    fs::write(dirs[0].join("after-large-transfer.txt"), "watcher").unwrap();
+    fx.watcher.changed(&dirs[0]);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, torn_h);
+    let p0_entries: Vec<String> = torn_ws.read_with(cx, |ws, cx| {
+        let st = &ws.pane(panes[0]).unwrap().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    });
+    assert!(
+        p0_entries.contains(&"after-large-transfer.txt".to_string()),
+        "watcher on non-active transferred pane remained live"
+    );
+}
+
+/// Pointer drag of a tab outside the strip onto another visible window's
+/// screen bounds transfers the tab via `window_at_screen_pos` + `transfer_tab`,
+/// closing the source when it was its last tab.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn tab_drag_to_another_window_transfers_tab_and_closes_last_tab_source(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("dragged.txt"), "d").unwrap();
+
+    // Open a second window positioned to the right of fx (at x=1150, y=50).
+    let (target_h, target_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&fx.root),
+                origin: Some(point(px(1150.), px(50.))),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, target_h);
+
+    // Open a single-tab source window at (100, 50) -> navigate to alpha.
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    let tab_pos = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(("tab", 0usize)).bounds().center()
+        })
+        .unwrap();
+    // Window fx has origin (100, 50), so local x = 1200 => screen x = 1300 (inside target_h at 1150..2350).
+    let over_target = point(px(1200.), tab_pos.y);
+    let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+    };
+    dispatch(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    dispatch(
+        cx,
+        MouseMoveEvent {
+            position: over_target,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+    dispatch(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: over_target,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    drop(fx.ws);
+    settle(cx, target_h);
+
+    assert!(
+        cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none(),
+        "last-tab source window closed after cross-window tab drop"
+    );
+    assert_eq!(
+        target_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "target adopted the dropped tab"
+    );
+    assert_eq!(path_of(cx, &target_ws), s(&alpha));
+    assert_eq!(names_in(cx, &target_ws), ["dragged.txt"]);
+}
+
+/// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
+/// hidden, non-explorer picker, unready destination, closing on receipt, self
+/// transfer) retain the source tab with its split layout and live watchers
+/// untouched, and never disturb surviving targets.
+#[gpui_kit::test]
+fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    let warm = fx.root.join("warm");
+    fs::create_dir(&warm).unwrap();
+    fs::write(alpha.join("left.txt"), "l").unwrap();
+    fs::write(beta.join("right.txt"), "r").unwrap();
+    fs::write(warm.join("warm.txt"), "w").unwrap();
+
+    // Build a 2-pane split tab in source (alpha | beta, beta active).
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    run(cx, fx.handle, CommandId::SplitRight);
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    let source_tab_id = fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().id);
+    let source_client = fx.ws.read_with(cx, |ws, _| ws.client_id());
+
+    let verify_source_owns = |cx: &mut TestAppContext, marker: &str| {
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().id),
+            source_tab_id,
+            "{marker}: source tab id unchanged"
+        );
+        assert_eq!(
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{marker}: split layout intact"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&beta));
+        fs::write(beta.join(marker), marker).unwrap();
+        fx.watcher.changed(&beta);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx, fx.handle);
+        assert!(
+            names_in(cx, &fx.ws).contains(&marker.to_string()),
+            "{marker}: source watcher remained live"
+        );
+    };
+
+    // 1. Missing target & self-transfer.
+    let moved_missing = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, 999_999, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_missing);
+    let moved_self = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, source_client, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_self);
+    verify_source_owns(cx, "after-missing.txt");
+
+    // 2. Destroyed target.
+    let (destroyed_h, destroyed_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, destroyed_h);
+    let destroyed_id = destroyed_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update_window(destroyed_h, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(destroyed_ws);
+    settle(cx, fx.handle);
+    let moved_destroyed = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, destroyed_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_destroyed);
+    verify_source_owns(cx, "after-destroyed.txt");
+
+    // 3. Hidden target (e.g. parked window): rejected and untouched.
+    let (hidden_h, hidden_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, hidden_h);
+    let hidden_id = hidden_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| AppState::set_window_transfer_state(hidden_id, false, true, cx));
+    let moved_hidden = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, hidden_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_hidden);
+    assert_eq!(
+        hidden_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "hidden target did not adopt"
+    );
+    verify_source_owns(cx, "after-hidden.txt");
+
+    // 4. Non-explorer (picker) target: visible to hit-test, rejects transfer.
+    let picker_h = cx.update(|cx| {
+        let h = gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: point(px(1400.), px(50.)),
+                    size: size(px(500.), px(400.)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| cx.new(|_| gpui_kit::Empty),
+        )
+        .unwrap()
+        .0;
+        AppState::register_non_explorer_window(h.window_id().as_u64(), h, true, cx);
+        h
+    });
+    let picker_id = picker_h.window_id().as_u64();
+    assert_eq!(
+        cx.update(|cx| AppState::window_at_screen_pos(1500.0, 100.0, None, cx)),
+        Some(picker_id),
+        "visible picker still intercepts screen hit-test so drops reject instead of tearing off"
+    );
+    let moved_picker = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, picker_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_picker);
+    verify_source_owns(cx, "after-picker.txt");
+
+    // 5. Unready destination (`accepts_transfers = false`): rejected and untouched.
+    let (unready_h, unready_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, unready_h);
+    let unready_id = unready_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| AppState::set_window_transfer_state(unready_id, true, false, cx));
+    let moved_unready = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, unready_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_unready);
+    assert_eq!(
+        unready_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &unready_ws), s(&warm));
+    verify_source_owns(cx, "after-unready.txt");
+
+    // 6. Destination closes after claiming the native handoff: claim rolls back,
+    // source retains the tab, destination closes.
+    let (closing_h, closing_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, closing_h);
+    let closing_id = closing_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| {
+        AppState::arm_transfer_claim_hook(
+            closing_id,
+            move |target_window, cx| {
+                AppState::mark_window_closing(closing_id, cx);
+                target_window.remove_window();
+            },
+            cx,
+        );
+    });
+    let moved_closing = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, closing_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_closing, "closing on receipt must roll back transfer");
+    drop(closing_ws);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(closing_h, cx)).is_none());
+    verify_source_owns(cx, "after-receipt-close.txt");
+}
+
+/// `window-transfer-lifetime.spec.ts` ("titlebar close retires only its
+/// requested window" + "native close retires only its requested window").
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn titlebar_and_native_close_retire_only_the_requested_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("dest.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    let (c1, ws1) = two_windows(cx, &fx);
+    let (c2, ws2) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&beta),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, c2);
+
+    // 1. Titlebar Close button retires only c1.
+    cx.update_window(c1, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("window-close", cx);
+    })
+    .unwrap();
+    drop(ws1);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(c1, cx)).is_none());
+    assert!(cx.update(|cx| ui::workspace_of(c2, cx)).is_some());
+    fs::write(alpha.join("survived-titlebar.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"survived-titlebar.txt".to_string()));
+
+    // 2. Native close retires only c2.
+    cx.update_window(c2, |_, w, _| w.remove_window()).unwrap();
+    drop(ws2);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(c2, cx)).is_none());
+    fs::write(alpha.join("survived-native.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"survived-native.txt".to_string()));
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    assert_eq!(names_in(cx, &fx.ws), ["dest.txt"]);
+}

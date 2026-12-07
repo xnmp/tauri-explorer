@@ -339,6 +339,138 @@ pub fn open_workspace_window(
     }
 }
 
+/// Atomically transfers `tab_index` from `source` to the explorer window
+/// `target_client` using the 3-stage `TransferRegistry` (#2007).
+/// Returns `true` iff the target adopted and confirmed ownership; otherwise
+/// `source` retains the tab untouched.
+pub fn transfer_tab(
+    source: Entity<WorkspaceView>,
+    tab_index: usize,
+    target_client: u64,
+    source_window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let source_client = source.read(cx).client_id();
+    if source_client == target_client {
+        return false;
+    }
+    let Some((saved, peeks)) = source.read(cx).capture_tab(tab_index, cx) else {
+        return false;
+    };
+    let (target_handle, target_ws) = {
+        let state = AppState::get(cx);
+        let Some(entry) = state.windows.get(&target_client) else {
+            return false;
+        };
+        if !entry.visible || !entry.accepts_transfers || entry.closing {
+            return false;
+        }
+        let Some(ws) = state
+            .workspaces
+            .get(&target_client)
+            .and_then(|w| w.upgrade())
+        else {
+            return false;
+        };
+        (entry.handle, ws)
+    };
+    let now = std::time::Instant::now();
+    let req_id = {
+        let reg = &mut cx.global_mut::<AppState>().transfer_registry;
+        let id = reg.alloc_id();
+        if !reg.begin(id.clone(), source_client, target_client, now) {
+            return false;
+        }
+        id
+    };
+    let claimed = cx.global_mut::<AppState>().transfer_registry.claim(
+        &req_id,
+        target_client,
+        std::time::Instant::now(),
+    );
+    if !claimed {
+        cx.global_mut::<AppState>().transfer_registry.cancel(
+            &req_id,
+            source_client,
+            std::time::Instant::now(),
+        );
+        return false;
+    }
+    let hook = cx
+        .global_mut::<AppState>()
+        .on_transfer_claim
+        .remove(&target_client);
+    let adopted = target_handle
+        .update(cx, |_, target_window, cx| {
+            if let Some(hook) = hook {
+                hook(target_window, cx);
+            }
+            let still_ready = AppState::get(cx)
+                .windows
+                .get(&target_client)
+                .is_some_and(|e| e.visible && e.accepts_transfers && !e.closing);
+            if !still_ready {
+                return false;
+            }
+            target_ws.update(cx, |ws, cx| {
+                ws.adopt_tab(saved, peeks, target_window, cx);
+            });
+            true
+        })
+        .unwrap_or(false);
+    if !adopted {
+        cx.global_mut::<AppState>().transfer_registry.release_claim(
+            &req_id,
+            target_client,
+            std::time::Instant::now(),
+        );
+        return false;
+    }
+    let confirmed = cx.global_mut::<AppState>().transfer_registry.confirm(
+        &req_id,
+        target_client,
+        std::time::Instant::now(),
+    );
+    if !confirmed {
+        return false;
+    }
+    source.update(cx, |ws, cx| {
+        ws.remove_transferred_tab(tab_index, source_window, cx);
+    });
+    true
+}
+
+/// Tears off `tab_index` from `source` into a brand-new explorer window
+/// (preserving split layouts, view modes, and transient Folder Peek state)
+/// and selects the moved path in the new window's address bar.
+/// Source removes the tab ONLY after the new window opens.
+pub fn tear_off_tab(
+    source: Entity<WorkspaceView>,
+    tab_index: usize,
+    origin: Option<Point<Pixels>>,
+    source_window: &mut Window,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let (saved, peeks) = source.read(cx).capture_tab(tab_index, cx)?;
+    let path = saved.active_path().to_string();
+    let parent = Some(source_window.bounds());
+    let opened = open_workspace_window(
+        WindowRequest {
+            path,
+            parent,
+            origin,
+            focus_address: true,
+            tab_seed: Some((saved, peeks)),
+            ..Default::default()
+        },
+        cx,
+    )?;
+    source.update(cx, |ws, cx| {
+        ws.remove_transferred_tab(tab_index, source_window, cx);
+    });
+    Some(opened)
+}
+
 /// Entry point for the binary.
 pub fn run(start: Option<String>) {
     gpui_kit::application()

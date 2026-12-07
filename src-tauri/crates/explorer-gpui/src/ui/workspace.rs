@@ -261,6 +261,7 @@ impl WorkspaceView {
         let client = crate::ui::mutations::session(window, cx).client;
         let me = cx.entity().downgrade();
         cx.global_mut::<AppState>().workspaces.insert(client, me);
+        AppState::register_window(client, window.window_handle(), cx);
         // Whichever comes first: the window closing, or the view's release
         // (a strong handle elsewhere keeps a closed window's view alive;
         // docs/lessons/2022-gpui-window-close-vs-release.md).
@@ -940,6 +941,61 @@ impl WorkspaceView {
             .any(|p| self.model.tab_by_id(p.tab_id).is_some())
     }
 
+    /// This window's session / registry client id (`window_id().as_u64()`).
+    pub fn client_id(&self) -> u64 {
+        self.client
+    }
+
+    /// Adopts a tab transferred from another window (#2007), materializing its
+    /// full split layout and Folder Peek state with fresh pane IDs and live
+    /// watchers, then activates it.
+    pub fn adopt_tab(
+        &mut self,
+        saved: SavedTab,
+        peeks: Vec<ExpandedPaths>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_address_edit(window, cx);
+        let (root, active) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
+        let idx = self.model.tabs().len();
+        self.model.insert_tab_at(idx, root, active);
+        self.tabs.clear_reveal();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Removes a tab whose ownership has already been confirmed by another
+    /// window (#2007). Does NOT push onto `closed_tabs`. If it was the last
+    /// tab, marks `close_by_transfer` and closes this window.
+    pub fn remove_transferred_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= self.model.tabs().len() {
+            return;
+        }
+        if self.model.tabs().len() <= 1 {
+            AppState::mark_window_closing(self.client, cx);
+            cx.global_mut::<AppState>()
+                .close_by_transfer
+                .insert(self.client);
+            window.remove_window();
+            return;
+        }
+        self.end_address_edit(window, cx);
+        if let Closed::Panes(ids) = self.model.close_tab(index) {
+            self.remove_pane_entities(&ids);
+        }
+        self.prune_closed_panes();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
     /// Snapshots and closes tab `index`; closes the window when it was the
     /// last tab, marking the record `from_closed_window = true` (`d9c8e661a`).
     fn close_tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -960,6 +1016,7 @@ impl WorkspaceView {
             cx,
         );
         if is_last {
+            AppState::mark_window_closing(self.client, cx);
             cx.global_mut::<AppState>()
                 .close_recorded
                 .insert(self.client);

@@ -118,7 +118,13 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
                     match control {
                         Control::Minimize => window.minimize_window(),
                         Control::Maximize => window.zoom_window(),
-                        Control::Close => window.remove_window(),
+                        Control::Close => {
+                            crate::ui::app_state::AppState::mark_window_closing(
+                                window.window_handle().window_id().as_u64(),
+                                cx,
+                            );
+                            window.remove_window();
+                        }
                     }
                 })
             })

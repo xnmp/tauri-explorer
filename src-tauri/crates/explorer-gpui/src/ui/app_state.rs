@@ -118,6 +118,14 @@ pub struct AppState {
     private_storage: Option<PrivateStorage>,
     /// Running file operations (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
+    /// Manually hidden entries (`domain::manual_hidden`), replaced whole on
+    /// each change so panes notice by pointer.
+    pub manual_hidden: Arc<crate::domain::manual_hidden::ManualHidden>,
+    /// `manual-hidden.json`, the WebView's file; `None` keeps it in memory.
+    pub manual_hidden_file: Option<PathBuf>,
+    /// Sets the desktop wallpaper (the platform's backends in the app; a
+    /// recording double in tests, never the real desktop).
+    pub wallpaper: crate::ui::file_actions::WallpaperSetter,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
     /// The colour themes: the bundled ones and the user's
@@ -312,6 +320,9 @@ impl AppState {
             changed_dirs: changed,
             private_storage: Some(private_storage),
             jobs: Default::default(),
+            manual_hidden: Default::default(),
+            manual_hidden_file: None,
+            wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             job_controls: Default::default(),
             jobs_ticking: false,
             themes: Default::default(),
@@ -420,6 +431,27 @@ impl AppState {
 
     pub fn get(cx: &App) -> &AppState {
         cx.global::<AppState>()
+    }
+
+    /// Hides or shows entries by hand, and saves `manual-hidden.json`.
+    pub fn update_manual_hidden(
+        cx: &mut App,
+        f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
+    ) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = (*state.manual_hidden).clone();
+        if !f(&mut next) {
+            return;
+        }
+        let json = next.to_json();
+        state.manual_hidden = Arc::new(next);
+        // Written in place, in order, like the store: a few hundred bytes.
+        if let Some(path) = &state.manual_hidden_file {
+            if let Err(e) = crate::model::user_report::write(path, &json) {
+                log::warn!("manual-hidden.json not saved: {e}");
+            }
+        }
+        cx.refresh_windows();
     }
 
     /// Mutates and persists the store.

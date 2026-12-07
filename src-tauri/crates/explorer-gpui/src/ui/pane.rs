@@ -39,7 +39,10 @@ use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
-use crate::ui::menus::{self, CopyPath, FileMenu, MenuModel, ToggleBookmark, ToggleColumn};
+use crate::ui::menus::{
+    self, CompressSelection, CopyPath, CreateSymlink, ExtractArchive, FileMenu, HideSelection,
+    MenuModel, SetWallpaper, ToggleBookmark, ToggleColumn,
+};
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
 
@@ -397,6 +400,15 @@ fn drop_mode(window: &Window) -> mutations::TransferMode {
         mutations::TransferMode::Copy
     } else {
         mutations::TransferMode::Move
+    }
+}
+
+/// `recordActioned` (`ContextMenu.svelte`): a file action from the menu
+/// marks its folder as worked in, for the Recent ranking.
+fn record_actioned(selected: &[String], cx: &mut App) {
+    if let Some(first) = selected.first() {
+        let now = AppState::now_ms();
+        AppState::update_store(cx, |s| s.record_file_action(first, now));
     }
 }
 
@@ -2009,7 +2021,10 @@ impl PaneView {
             } else {
                 format_size(row.size())
             },
-            hidden: explorer_core::is_hidden_name(row.name_bytes()),
+            // Dotfiles, and entries hidden by hand while shown anyway.
+            hidden: explorer_core::is_hidden_name(row.name_bytes())
+                || paths::parent(&row.path_wire())
+                    .is_some_and(|folder| self.state.is_manually_hidden(&folder, &name)),
             // Listings carry no emptiness (#129): views ask for it lazily
             // ([`Self::ask_empty`]) and read the answer here.
             empty_dir: is_dir
@@ -3326,6 +3341,14 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_meta_order(cx);
+        {
+            let state = AppState::get(cx);
+            let (hidden, show) = (
+                state.manual_hidden.clone(),
+                state.settings.show_manually_hidden,
+            );
+            self.state.set_manual_hidden(&hidden, show);
+        }
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
         let tk = Tokens::get(cx);
@@ -3444,6 +3467,54 @@ impl Render for PaneView {
                         ToastKind::Clipboard { cut: false },
                         "Copied path".into(),
                     ));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CompressSelection, w, cx| {
+                let roots = this.state.operation_roots();
+                if !roots.is_empty() {
+                    record_actioned(&roots, cx);
+                    crate::ui::file_actions::run_archive(
+                        crate::ui::file_actions::ArchiveOp::Compress(roots),
+                        w,
+                        cx,
+                    );
+                }
+            }))
+            .on_action(cx.listener(|this, a: &ExtractArchive, w, cx| {
+                if let [(archive, false)] = this.state.selected_entries().as_slice() {
+                    record_actioned(std::slice::from_ref(archive), cx);
+                    crate::ui::file_actions::run_archive(
+                        crate::ui::file_actions::ArchiveOp::Extract {
+                            archive: archive.clone(),
+                            here: a.0,
+                        },
+                        w,
+                        cx,
+                    );
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CreateSymlink, w, cx| {
+                if let [(target, _)] = this.state.selected_entries().as_slice() {
+                    record_actioned(std::slice::from_ref(target), cx);
+                    let folder = this.state.path().to_string();
+                    crate::ui::file_actions::create_symlink(target.clone(), folder, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|_, a: &SetWallpaper, w, cx| {
+                record_actioned(std::slice::from_ref(&a.0), cx);
+                crate::ui::file_actions::set_wallpaper(a.0.clone(), w, cx);
+            }))
+            .on_action(cx.listener(|this, a: &HideSelection, _, cx| {
+                let paths: Vec<String> = this
+                    .state
+                    .selected_entries()
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect();
+                if !paths.is_empty() {
+                    record_actioned(&paths, cx);
+                    crate::ui::file_actions::set_hidden(&paths, a.0, cx);
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {

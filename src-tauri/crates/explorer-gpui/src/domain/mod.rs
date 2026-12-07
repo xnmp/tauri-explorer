@@ -23,6 +23,7 @@ pub mod image_zoom;
 pub mod keybindings;
 pub mod lazy_cache;
 pub mod list_flow;
+pub mod manual_hidden;
 pub mod marquee;
 pub mod media_length;
 pub mod menu;

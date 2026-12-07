@@ -279,6 +279,29 @@ impl Mutations {
         })
     }
 
+    /// Compress to ZIP or extract one (`explorer_platform::archive::run`),
+    /// settled as one forward history entry like the app's `archive.rs`:
+    /// it holds the history while it runs, and its effect (no inverse)
+    /// clears Redo. `job_id` keys progress and `archive::cancel_*`;
+    /// `owner`'s retirement cancels it.
+    pub fn archive(
+        self: &Arc<Self>,
+        client: ClientId,
+        owner: explorer_platform::lifetime::Owner,
+        events: Option<explorer_platform::archive::ProgressEvents>,
+        job_id: u64,
+        job: explorer_platform::archive::Job,
+        potential: Vec<String>,
+    ) -> impl Future<Output = Forward<String>> + Send + 'static {
+        let runtime = self.runtime.clone();
+        self.forward(
+            client,
+            false,
+            potential,
+            explorer_platform::archive::run(owner, runtime, events, Some(job_id), job),
+        )
+    }
+
     /// Move to trash, or delete permanently.
     pub fn delete(
         self: &Arc<Self>,

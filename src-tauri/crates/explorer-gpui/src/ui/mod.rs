@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod content_search;
 pub mod dialogs;
 pub mod drives;
+pub mod file_actions;
 pub mod git_graph;
 pub mod icons;
 pub mod jobs;
@@ -240,6 +241,17 @@ pub fn run(start: Option<String>) {
             state.report_sender = report::app_sender();
             state.url_opener = report::app_opener();
             state.recent_errors = report::app_errors();
+            state.wallpaper = file_actions::app_wallpaper();
+            state.manual_hidden_file = crate::model::store::Store::default_path()
+                .and_then(|p| p.parent().map(|d| d.join("manual-hidden.json")));
+            state.manual_hidden = std::sync::Arc::new(
+                state
+                    .manual_hidden_file
+                    .as_deref()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json))
+                    .unwrap_or_default(),
+            );
             state.report_draft_file = crate::model::store::Store::default_path()
                 .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
             state.report =

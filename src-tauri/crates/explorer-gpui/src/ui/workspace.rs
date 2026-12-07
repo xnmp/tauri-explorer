@@ -781,6 +781,9 @@ impl WorkspaceView {
                 crate::ui::open_workspace_window(request, cx);
             }
             ToggleHidden => AppState::update_settings(cx, |s| s.show_hidden = !s.show_hidden),
+            ToggleManuallyHidden => {
+                AppState::update_settings(cx, |s| s.show_manually_hidden = !s.show_manually_hidden)
+            }
             ToggleSidebar => AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar),
             ToggleAddressBar => {
                 AppState::update_settings(cx, |s| s.show_address_bar = !s.show_address_bar)

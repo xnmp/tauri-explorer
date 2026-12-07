@@ -42,6 +42,8 @@ impl Default for NavBarButtons {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub show_hidden: bool,
+    /// Reveal manually hidden entries, ghosted (`domain::manual_hidden`).
+    pub show_manually_hidden: bool,
     pub confirm_delete: bool,
     /// Default view for new panes: `details`, `list` or `tiles`.
     pub view_mode: String,
@@ -130,6 +132,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             show_hidden: false,
+            show_manually_hidden: false,
             translucency: false,
             confirm_delete: true,
             view_mode: "details".into(),

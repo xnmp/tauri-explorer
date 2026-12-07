@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::{shortcut_label, CommandId};
 use crate::domain::details_columns::OptionalColumn;
+use crate::domain::manual_hidden::HideChoice;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
 use crate::domain::theme::{Rgba, ThemeTokens};
@@ -42,6 +43,31 @@ pub struct ToggleColumn(pub OptionalColumn);
 #[action(namespace = explorer, no_json)]
 pub struct OpenWith(pub String);
 
+/// Compresses the selection's operation roots into a ZIP beside them.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct CompressSelection;
+
+/// Extracts the selected archive: beside it (`true`) or into a new folder.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ExtractArchive(pub bool);
+
+/// Links the selected entry as "<name> - Link" in the listed folder.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct CreateSymlink;
+
+/// Sets one image (wire path) as the desktop wallpaper.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct SetWallpaper(pub String);
+
+/// Hides (`true`) or unhides the selection by hand.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct HideSelection(pub bool);
+
 /// What a file-menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
@@ -50,6 +76,13 @@ pub enum MenuCommand {
     ToggleBookmark(String),
     ToggleColumn(OptionalColumn),
     OpenWith(String),
+    Compress,
+    Extract {
+        here: bool,
+    },
+    CreateSymlink,
+    SetWallpaper(String),
+    Hide(bool),
     /// A disabled item whose feature is not ported; never runs.
     Unported,
 }
@@ -62,6 +95,11 @@ impl MenuCommand {
             MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
             MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
             MenuCommand::OpenWith(p) => Box::new(OpenWith(p.clone())),
+            MenuCommand::Compress => Box::new(CompressSelection),
+            MenuCommand::Extract { here } => Box::new(ExtractArchive(*here)),
+            MenuCommand::CreateSymlink => Box::new(CreateSymlink),
+            MenuCommand::SetWallpaper(p) => Box::new(SetWallpaper(p.clone())),
+            MenuCommand::Hide(hide) => Box::new(HideSelection(*hide)),
             MenuCommand::Unported => Box::new(NoAction),
         }
     }
@@ -75,6 +113,8 @@ pub struct MenuModel {
     pub show_hidden: bool,
     pub bookmarked: bool,
     pub can_paste: bool,
+    /// Hide, Unhide or neither, for the selection.
+    pub hide: crate::domain::manual_hidden::HideChoice,
 }
 
 impl MenuModel {
@@ -84,6 +124,20 @@ impl MenuModel {
         let bookmarked = selected
             .first()
             .is_some_and(|(p, _)| state.store.is_bookmarked(p));
+        let entries: Vec<(String, String)> = selected
+            .iter()
+            .filter_map(|(p, _)| {
+                let parent = crate::domain::paths::parent(p)?;
+                Some((
+                    parent,
+                    crate::domain::wire::display(crate::domain::paths::basename(p)),
+                ))
+            })
+            .collect();
+        let hide = crate::domain::manual_hidden::hide_choice(
+            &state.manual_hidden,
+            entries.iter().map(|(f, n)| (f.as_str(), n.as_str())),
+        );
         Self {
             selected,
             view: pane.state.view,
@@ -93,6 +147,7 @@ impl MenuModel {
             // only a read can tell: Paste is always offered, as in the
             // WebView, and reports when there is nothing to paste.
             can_paste: true,
+            hide,
         }
     }
 }
@@ -183,10 +238,13 @@ pub fn file_menu_entries(
     ));
     if let Some(path) = file {
         if is_image(path) {
-            out.push(Item(unported(
-                "Set as Desktop Background",
-                "menu-wallpaper",
-            )));
+            out.push(Item(
+                MenuItem::new(
+                    "Set as Desktop Background",
+                    MenuCommand::SetWallpaper(path.to_string()),
+                )
+                .icon("menu-wallpaper"),
+            ));
         }
         out.push(Separator);
     }
@@ -201,10 +259,17 @@ pub fn file_menu_entries(
         Separator,
         Item(cmd("Rename", CommandId::Rename, "menu-rename")),
         Item(cmd("Delete", CommandId::Delete, "menu-delete").danger()),
-        // Manual hiding (`manualHiddenStore`) is not ported, so nothing is
-        // ever manually hidden and the WebView would offer Hide.
-        Item(unported("Hide", "menu-hide")),
     ]);
+    // Unhide when every selected entry is hidden, Hide when none is.
+    match model.hide {
+        HideChoice::Hide => out.push(Item(
+            MenuItem::new("Hide", MenuCommand::Hide(true)).icon("menu-hide"),
+        )),
+        HideChoice::Unhide => out.push(Item(
+            MenuItem::new("Unhide", MenuCommand::Hide(false)).icon("menu-eye"),
+        )),
+        HideChoice::Neither => {}
+    }
     if let Some(path) = folder {
         let (label, icon) = if model.bookmarked {
             ("Remove Bookmark", "menu-bookmark-remove")
@@ -219,16 +284,24 @@ pub fn file_menu_entries(
     if file.is_some_and(is_archive) {
         out.extend([
             Separator,
-            Item(unported("Extract Here", "menu-extract")),
-            Item(unported("Extract to Folder", "menu-extract")),
+            Item(
+                MenuItem::new("Extract Here", MenuCommand::Extract { here: true })
+                    .icon("menu-extract"),
+            ),
+            Item(
+                MenuItem::new("Extract to Folder", MenuCommand::Extract { here: false })
+                    .icon("menu-extract"),
+            ),
         ]);
     }
     out.extend([
         Separator,
-        Item(unported("Compress to ZIP", "menu-compress")),
+        Item(MenuItem::new("Compress to ZIP", MenuCommand::Compress).icon("menu-compress")),
     ]);
     if single.is_some() {
-        out.push(Item(unported("Create Symlink", "menu-symlink")));
+        out.push(Item(
+            MenuItem::new("Create Symlink", MenuCommand::CreateSymlink).icon("menu-symlink"),
+        ));
     }
     // `ContextMenu.svelte`'s "AI ›" submenu of plugin language actions.
     // Plugins and language models are not ported: the row is in place,
@@ -612,6 +685,7 @@ pub fn hint(cx: &App) -> impl Fn(CommandId) -> Option<String> + '_ {
 mod tests {
     use super::{file_menu_entries, MenuCommand, MenuModel};
     use crate::domain::commands::CommandId;
+    use crate::domain::manual_hidden::HideChoice;
     use crate::domain::menu::{MenuEntry, MenuItem};
     use crate::domain::navigation::ViewMode;
 
@@ -622,6 +696,7 @@ mod tests {
             show_hidden: false,
             bookmarked: false,
             can_paste: false,
+            hide: HideChoice::Hide,
         }
     }
 
@@ -648,7 +723,7 @@ mod tests {
 
     /// `ContextMenu.svelte`'s order for one file: Open, Open with…, then
     /// the clipboard, Rename / Delete / Hide, and Compress / Create
-    /// Symlink. Unported features are present but disabled.
+    /// Symlink. Only the AI submenu is not ported: present, disabled.
     #[test]
     fn a_file_offers_the_webview_items_in_order_with_unported_ones_disabled() {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), |id| {
@@ -689,12 +764,27 @@ mod tests {
             !cfg!(target_os = "linux"),
             "offered for one regular file"
         );
-        for unported in ["Hide", "Compress to ZIP", "Create Symlink", "AI"] {
-            let it = item(&entries, unported);
-            assert!(it.disabled, "{unported} is disabled");
-            assert_eq!(it.command, MenuCommand::Unported);
-        }
-        for ported in ["Open", "Cut", "Copy", "Copy Path", "Rename", "Delete"] {
+        assert_eq!(item(&entries, "AI").command, MenuCommand::Unported);
+        assert_eq!(item(&entries, "Hide").command, MenuCommand::Hide(true));
+        assert_eq!(
+            item(&entries, "Compress to ZIP").command,
+            MenuCommand::Compress
+        );
+        assert_eq!(
+            item(&entries, "Create Symlink").command,
+            MenuCommand::CreateSymlink
+        );
+        for ported in [
+            "Open",
+            "Cut",
+            "Copy",
+            "Copy Path",
+            "Rename",
+            "Delete",
+            "Hide",
+            "Compress to ZIP",
+            "Create Symlink",
+        ] {
             assert!(!item(&entries, ported).disabled, "{ported} is live");
         }
         // Every item carries its 16px glyph.
@@ -712,10 +802,41 @@ mod tests {
     #[test]
     fn images_archives_and_multiple_selections_follow_the_webview_predicates() {
         let image = file_menu_entries(&model(&[("/a/p.PNG", false)]), |_| None);
-        assert!(item(&image, "Set as Desktop Background").disabled);
+        assert_eq!(
+            item(&image, "Set as Desktop Background").command,
+            MenuCommand::SetWallpaper("/a/p.PNG".into())
+        );
         let zip = file_menu_entries(&model(&[("/a/b.zip", false)]), |_| None);
-        assert!(item(&zip, "Extract Here").disabled);
-        assert!(item(&zip, "Extract to Folder").disabled);
+        assert_eq!(
+            item(&zip, "Extract Here").command,
+            MenuCommand::Extract { here: true }
+        );
+        assert_eq!(
+            item(&zip, "Extract to Folder").command,
+            MenuCommand::Extract { here: false }
+        );
+        let text = file_menu_entries(&model(&[("/a/x.txt", false)]), |_| None);
+        assert!(
+            !labels(&text).contains(&"Set as Desktop Background".to_string()),
+            "only images"
+        );
+        let hidden = file_menu_entries(
+            &MenuModel {
+                hide: HideChoice::Unhide,
+                ..model(&[("/a/x.txt", false)])
+            },
+            |_| None,
+        );
+        assert_eq!(item(&hidden, "Unhide").command, MenuCommand::Hide(false));
+        assert!(!labels(&hidden).contains(&"Hide".to_string()));
+        let mixed = file_menu_entries(
+            &MenuModel {
+                hide: HideChoice::Neither,
+                ..model(&[("/a/x", false), ("/a/y", false)])
+            },
+            |_| None,
+        );
+        assert!(!labels(&mixed).iter().any(|l| l == "Hide" || l == "Unhide"));
         assert!(
             !labels(&image).contains(&"Extract Here".to_string()),
             "only archives extract"

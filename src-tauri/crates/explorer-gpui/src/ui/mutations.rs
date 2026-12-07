@@ -288,7 +288,10 @@ pub fn run_transfer(
                     kind,
                     label,
                     Some(dest_name),
-                    Some((control.clone(), session.owner.clone())),
+                    Some(crate::ui::jobs::session_canceller(
+                        control.clone(),
+                        session.owner.clone(),
+                    )),
                     cx,
                 )
             })

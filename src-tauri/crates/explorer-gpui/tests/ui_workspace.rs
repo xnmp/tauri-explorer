@@ -990,8 +990,8 @@ fn an_unported_menu_item_is_inert(cx: &mut TestAppContext) {
     let id = entry_id(&fx.root.join("notes.txt"));
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
     settle(cx, &fx);
-    // Hide.
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(9usize, cx));
+    // AI ›.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(14usize, cx));
     settle(cx, &fx);
     assert!(
         with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some()),
@@ -999,6 +999,196 @@ fn an_unported_menu_item_is_inert(cx: &mut TestAppContext) {
     );
     assert!(fx.root.join("notes.txt").exists());
     assert_eq!(selected(cx, &fx), ["notes.txt"]);
+}
+
+/// Right-clicks `name` and clicks menu item `index`.
+fn menu_item(cx: &mut TestAppContext, fx: &Fixture, name: &str, index: usize) {
+    let id = entry_id(&fx.root.join(name));
+    with_window(cx, fx, |w, cx| w.right_click(id.clone(), cx));
+    settle(cx, fx);
+    with_window(cx, fx, |w, cx| w.within("popup-menu").click(index, cx));
+}
+
+fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
+    fx.ws.read_with(cx, |ws, _| ws.toasts())
+}
+
+fn zip_names(path: &Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .collect()
+}
+
+/// `ContextMenu.svelte` → `pane-mutations.ts`: Compress to ZIP writes
+/// "<name>.zip" beside the selection; Extract to Folder unpacks into a new
+/// folder named after the archive; Extract Here refuses to overwrite and
+/// says so. The listing shows each result without a watcher event.
+#[gpui_kit::test]
+fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
+    // ─, Compress to ZIP.
+    menu_item(cx, &fx, "notes.txt", 11);
+    let zip = fx.root.join("notes.zip");
+    wait_for(cx, &fx, "the archive", |cx, fx| {
+        names(cx, fx).contains(&"notes.zip".to_string())
+    });
+    assert_eq!(zip_names(&zip), ["notes.txt"]);
+
+    // A ZIP adds ─, Extract Here, Extract to Folder after Hide.
+    menu_item(cx, &fx, "notes.zip", 12);
+    wait_for(cx, &fx, "the extracted folder", |cx, fx| {
+        names(cx, fx).contains(&"notes".to_string())
+    });
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes/notes.txt")).unwrap(),
+        "notes"
+    );
+
+    fs::write(fx.root.join("notes.txt"), "kept").unwrap();
+    menu_item(cx, &fx, "notes.zip", 11);
+    wait_for(cx, &fx, "the refusal", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.starts_with("Extract failed: "))
+    });
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "kept",
+        "Extract Here never overwrites"
+    );
+    let jobs = cx.read(|cx| AppState::get(cx).jobs.all().to_vec());
+    assert!(
+        jobs.iter()
+            .any(|j| j.kind == explorer_gpui::model::jobs::JobKind::Compress
+                && j.label == "notes.txt"),
+        "the jobs panel lists the compression by its item: {jobs:?}"
+    );
+}
+
+/// The jobs panel's Cancel stops an archive job: the platform removes the
+/// partial output, the job leaves without "Complete" and an info toast says
+/// so (`runArchiveJob`).
+#[gpui_kit::test]
+fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    menu_item(cx, &fx, "notes.txt", 11);
+    // Before the worker runs: the registry keeps an early cancel.
+    cx.update(|cx| {
+        let id = AppState::get(cx).jobs.all()[0].id;
+        explorer_gpui::ui::jobs::cancel(id, cx);
+    });
+    wait_for(cx, &fx, "the cancel toast", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Info && m == "Compression cancelled")
+    });
+    assert!(!fx.root.join("notes.zip").exists());
+    assert!(cx.read(|cx| AppState::get(cx).jobs.is_empty()));
+}
+
+/// Create Symlink links the entry as "<name> - Link" in the listed folder,
+/// through the platform's entry plan, and the listing shows it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn create_symlink_links_the_entry_beside_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // … ─, Compress to ZIP, Create Symlink.
+    menu_item(cx, &fx, "notes.txt", 12);
+    wait_for(cx, &fx, "the link", |cx, fx| {
+        names(cx, fx).contains(&"notes.txt - Link".to_string())
+    });
+    let link = fx.root.join("notes.txt - Link");
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(fs::read_to_string(&link).unwrap(), "notes");
+}
+
+/// Set as Desktop Background is offered for images only and goes through
+/// the wallpaper seam (never the real desktop here): a partial change
+/// gives the backend's notice, a failure says why.
+#[gpui_kit::test]
+fn set_as_desktop_background_goes_through_the_wallpaper_backend(cx: &mut TestAppContext) {
+    let asked: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let log = asked.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.wallpaper = Rc::new(move |path: String| {
+            log.borrow_mut().push(path.clone());
+            Box::pin(async move {
+                if path.ends_with("bad.png") {
+                    Err("no wallpaper tool".to_string())
+                } else {
+                    Ok(Some(
+                        "Could only change wallpaper on some displays".to_string(),
+                    ))
+                }
+            })
+        });
+    });
+    fs::write(fx.root.join("photo.png"), b"\x89PNG").unwrap();
+    fs::write(fx.root.join("bad.png"), b"\x89PNG").unwrap();
+    cx.update(|cx| AppState::dirs_changed(cx, vec![s(&fx.root)]));
+    wait_for(cx, &fx, "the images", |cx, fx| {
+        names(cx, fx).contains(&"photo.png".to_string())
+    });
+    // Open, Open with…, Set as Desktop Background.
+    menu_item(cx, &fx, "photo.png", 2);
+    wait_for(cx, &fx, "the notice", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(_, m)| m == "Could only change wallpaper on some displays")
+    });
+    menu_item(cx, &fx, "bad.png", 2);
+    wait_for(cx, &fx, "the failure", |cx, fx| {
+        toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m == "Set wallpaper failed: no wallpaper tool")
+    });
+    assert_eq!(
+        *asked.borrow(),
+        [s(&fx.root.join("photo.png")), s(&fx.root.join("bad.png"))]
+    );
+}
+
+/// Hide takes an entry out of the listing and records it in
+/// `manual-hidden.json`, the WebView's file and format; "Show manually
+/// hidden" brings it back ghosted, with Unhide in its menu.
+#[gpui_kit::test]
+fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
+    let config = tempfile::tempdir().unwrap();
+    let file = config.path().join("manual-hidden.json");
+    let target = file.clone();
+    let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide.
+    menu_item(cx, &fx, "notes.txt", 9);
+    settle(cx, &fx);
+    assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ s(&fx.root): ["notes.txt"] }));
+
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = true));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
+    let ghost = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .ghost(&s(&fx.root.join("notes.txt")), cx)
+    });
+    assert!(
+        ghost.is_some_and(|g| g.quiet_name && g.icon_opacity < 1.0),
+        "shown ghosted: {ghost:?}"
+    );
+    // The same slot now reads Unhide.
+    menu_item(cx, &fx, "notes.txt", 9);
+    settle(cx, &fx);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_manually_hidden = false));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
 }
 
 // ── Workspace: tabs, panes, overlays ──────────────────────────────────────

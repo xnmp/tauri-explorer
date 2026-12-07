@@ -16,6 +16,8 @@ pub enum JobKind {
     Copy,
     Move,
     Delete,
+    Compress,
+    Extract,
 }
 
 impl JobKind {
@@ -25,6 +27,8 @@ impl JobKind {
             JobKind::Copy => "Copying",
             JobKind::Move => "Moving",
             JobKind::Delete => "Deleting",
+            JobKind::Compress => "Compressing",
+            JobKind::Extract => "Extracting",
         }
     }
 }
@@ -156,6 +160,11 @@ impl Jobs {
 
     pub fn is_empty(&self) -> bool {
         self.jobs.is_empty()
+    }
+
+    /// Every job, shown or not, oldest first.
+    pub fn all(&self) -> &[Job] {
+        &self.jobs
     }
 
     /// Hides the panel (its close button) without touching running jobs.

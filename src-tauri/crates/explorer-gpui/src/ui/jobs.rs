@@ -15,16 +15,30 @@ use crate::model::mutations::Control;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
-/// The sessions behind cancellable jobs.
+/// How a running job is cancelled: a transfer retires its session's
+/// `Control`, an archive job cancels its platform registration.
+pub type Canceller = Box<dyn Fn()>;
+
+/// The cancellers of cancellable jobs.
 #[derive(Default)]
-pub struct Controls(HashMap<u64, (Arc<Control>, explorer_platform::lifetime::Owner)>);
+pub struct Controls(HashMap<u64, Canceller>);
+
+/// A transfer session's cancel: what already moved stays undoable.
+pub fn session_canceller(
+    control: Arc<Control>,
+    owner: explorer_platform::lifetime::Owner,
+) -> Canceller {
+    Box::new(move || {
+        let _ = control.cancel(&owner);
+    })
+}
 
 /// Starts a job and keeps the panel's clock running while any job exists.
 pub fn start(
     kind: JobKind,
     label: String,
     destination: Option<String>,
-    control: Option<(Arc<Control>, explorer_platform::lifetime::Owner)>,
+    control: Option<Canceller>,
     cx: &mut App,
 ) -> u64 {
     let now = cx.background_executor().now();
@@ -68,11 +82,11 @@ pub fn finish(id: u64, outcome: Result<(), String>, cancelled: bool, cx: &mut Ap
     cx.refresh_windows();
 }
 
-/// Cancels a running copy or move; its session stops before the next item
-/// (or inside the current file), and what already moved stays undoable.
+/// Cancels a running job: a copy or move stops before the next item (or
+/// inside the current file), an archive job removes its partial output.
 pub fn cancel(id: u64, cx: &mut App) {
-    if let Some((control, owner)) = AppState::get(cx).job_controls.0.get(&id) {
-        let _ = control.cancel(owner);
+    if let Some(cancel) = AppState::get(cx).job_controls.0.get(&id) {
+        cancel();
     }
 }
 

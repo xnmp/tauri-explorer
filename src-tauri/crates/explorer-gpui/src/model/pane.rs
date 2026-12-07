@@ -13,6 +13,7 @@ use explorer_core::{
 
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
+use crate::domain::manual_hidden::ManualHidden;
 use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
@@ -108,6 +109,13 @@ pub struct PaneState {
     /// The listing's indices in that order, once the pane supplied the
     /// values ([`Self::set_meta_values`]); `None` shows the listing's own.
     meta_order: Option<Vec<u32>>,
+    /// Manually hidden names (`domain::manual_hidden`), and whether they
+    /// are shown (ghosted) anyway.
+    manual_hidden: Arc<ManualHidden>,
+    show_manually_hidden: bool,
+    /// The shown order with this folder's manually hidden entries left
+    /// out; `None` when none is hidden here.
+    shown: Option<Vec<u32>>,
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
@@ -149,6 +157,9 @@ impl PaneState {
             sort_by_dir: HashMap::new(),
             meta_sort_by_dir: HashMap::new(),
             meta_order: None,
+            manual_hidden: Arc::default(),
+            show_manually_hidden: false,
+            shown: None,
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
@@ -348,6 +359,9 @@ impl PaneState {
 
     /// The listing's shown indices in display order.
     fn order(&self) -> &[u32] {
+        if let Some(shown) = &self.shown {
+            return shown;
+        }
         match (&self.meta_order, &self.listing) {
             (Some(order), _) => order,
             (None, Some(listing)) => listing.visible_order(),
@@ -366,12 +380,31 @@ impl PaneState {
                 self.meta_order = None;
             }
         }
+        self.shown = None;
         if let Some(listing) = &self.listing {
             let arena = listing.arena();
             let order = match &self.meta_order {
                 Some(order) => order.as_slice(),
                 None => listing.visible_order(),
             };
+            let hidden = (!self.show_manually_hidden)
+                .then(|| self.manual_hidden.names_in(listing.path_wire()))
+                .flatten()
+                .filter(|names| !names.is_empty());
+            if let Some(names) = hidden {
+                self.shown = Some(
+                    order
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            !names.contains(&crate::domain::wire::display(
+                                &arena.row_unchecked(i).name_wire(),
+                            ))
+                        })
+                        .collect(),
+                );
+            }
+            let order = self.shown.as_deref().unwrap_or(order);
             self.positions.reserve(order.len());
             for (pos, &idx) in order.iter().enumerate() {
                 self.positions.insert(
@@ -477,6 +510,27 @@ impl PaneState {
         true
     }
 
+    /// The manually hidden names and whether they show. Re-projects only
+    /// when either changed.
+    pub fn set_manual_hidden(&mut self, hidden: &Arc<ManualHidden>, show: bool) {
+        if Arc::ptr_eq(&self.manual_hidden, hidden) && self.show_manually_hidden == show {
+            return;
+        }
+        self.manual_hidden = Arc::clone(hidden);
+        self.show_manually_hidden = show;
+        self.rebuild_positions();
+        self.rebuild_tree();
+        let rows = self.rows();
+        let mut sel = self.selection.clone();
+        sel.retain_listed(&rows);
+        self.selection = sel;
+    }
+
+    /// Whether `name` in `folder` is manually hidden (shown ghosted).
+    pub fn is_manually_hidden(&self, folder: &str, name: &str) -> bool {
+        self.manual_hidden.is_hidden(folder, name)
+    }
+
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
     }
@@ -550,7 +604,7 @@ impl PaneState {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 Some(peek::build_tree_in(
                     listing,
-                    self.meta_order.as_deref(),
+                    self.shown.as_deref().or(self.meta_order.as_deref()),
                     &self.peek,
                     self.capability,
                     self.sort(),

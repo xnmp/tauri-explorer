@@ -42,6 +42,7 @@ pub enum CommandId {
     SortByType,
     SortByLength,
     ToggleHidden,
+    ToggleManuallyHidden,
     ToggleSidebar,
     ToggleAddressBar,
     ToggleStatusBar,
@@ -382,6 +383,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Toggle Hidden Files",
         View,
         Some("ctrl-h"),
+        []
+    ),
+    cmd!(
+        ToggleManuallyHidden,
+        "view.toggleManuallyHidden",
+        "Toggle Manually Hidden Files",
+        View,
+        None,
         []
     ),
     cmd!(

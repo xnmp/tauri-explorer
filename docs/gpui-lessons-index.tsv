@@ -23,7 +23,7 @@ L:1062-context-menu-double-open	lesson	1062 — context menu appeared to load tw
 L:1078-preview-image-click-target	lesson	1078: Preview image click enters fullscreen from the checkerboard	Handler on padded container instead of img	preview,click,fullscreen,padding	RULE	HONOURED-TESTED	-	preview
 L:1079-renderer-env-leak	lesson	1079: app-set WebKitGTK renderer variables leaked to children	Child processes inherit WEBKIT_* env	env,child process,terminal,xdg-open	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1080-shared-modal-flash	lesson	1080 — shared modal entrances flashed through to the file listing	backdrop-filter animation drops a frame in WebKitGTK	modal,flash,animation,dialog	N/A-WEBVIEW	-	-	other
-L:1081-trunk-aware-branch-status	lesson	#1081 — trunk-aware branch status (merged / squashed / stale)	Patch-id squash detection, trunk resolution, bounded search	git graph,branch,merged,squashed	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:1081-trunk-aware-branch-status	lesson	#1081 — trunk-aware branch status (merged / squashed / stale)	Patch-id squash detection, trunk resolution, bounded search	git graph,branch,merged,squashed	RULE	HONOURED-TESTED	-	git-graph
 L:1082-pr-action-verification	lesson	#1082: PR mutation verification and suite contention	Hostname-bound PR confirmations; vitest project ordering	pull request,mutation,timeout,vitest	RULE	FEATURE-NOT-PORTED	-	git-graph
 L:1099-preview-actions-pane-admission	lesson	1099: shared Preview actions must be admitted against the owning pane	Window-global preview bypassed pane dialog blocking	preview,stage,discard,dialog open	RULE	FEATURE-NOT-PORTED	-	preview
 L:1100-wayland-drag-intent	lesson	GNOME Wayland drag intent needs a fresh source snapshot	Separate wl_keyboard for Ctrl modifier state during native drag	drag,ctrl,copy,wayland	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -67,7 +67,7 @@ L:1267-thumbnail-cache-key-shape	lesson	#1267: thumbnail-cache invalidation neve
 L:1269-spring-load-gesture-identity	lesson	#1269: spring-load follow-ups	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
 L:1270-command-palette-late-registrations	lesson	1270: command palette misses commands registered after it opens	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
 L:1275-tiles-motion-test-clock	lesson	Tiles motion sampling must use controlled time	rAF-throttled animation probe flaky	flaky,animation,webkit,height samples	N/A-INFRA	-	-	folder-peek
-L:1281-merge-base-jump-filter-reload-race	lesson	1281: a debounced path-filter reload retired the merge-base jump	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:1281-merge-base-jump-filter-reload-race	lesson	1281: a debounced path-filter reload retired the merge-base jump	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	HONOURED-TESTED	-	git-graph
 L:1292-spring-peek-hit-test-readiness	lesson	Spring peek state is earlier than hit-test readiness	Synthetic drag test raced opening motion	flaky,spring peek,hit test,list	N/A-INFRA	-	-	folder-peek
 L:1294-tiles-peek-tab-and-tile-size	lesson	#1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1298-caretless-dblclick-toast	lesson	#1298 — caret-less Folder Peek refuses folder double-click	Single predicate for click toggle and refused dblclick	double click,peek flicker,toast	RULE	HONOURED-TESTED	-	folder-peek
@@ -136,7 +136,7 @@ L:1582-file-recovery-retire-loading	lesson	#1582 — reclaiming retained space c
 L:1583-pdf-preview-controls-wrap	lesson	#1583 — PDF preview controls wrapped in a narrow preview pane	flex-wrap and CSS container query zoom	pdf,toolbar wrap,narrow preview	N/A-WEBVIEW	-	-	preview
 L:1588-save-copy-same-file	lesson	save_file_copy must compare file identity, not path text (#1588)	fs::copy truncates dest before reading source	copy onto self,empty file,symlink,data loss	RULE	HONOURED-TESTED	-	file-ops
 L:1589-git-pathspec-glob-literal-paths	lesson	Git: user-selected file names are not pathspecs (#1589)	libgit2 pathspec parses brackets/globs	glob filename,discard wrong file,stage,f[1].txt	SHARED-BACKEND	SHARED	-	scm
-L:1590-sync-branches-linked-worktree	lesson	Branch sync must not move a branch any worktree is using (#1590)	update-ref on branch checked out in worktree	sync branches,worktree,rebase,cannot lock ref	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:1590-sync-branches-linked-worktree	lesson	Branch sync must not move a branch any worktree is using (#1590)	update-ref on branch checked out in worktree	sync branches,worktree,rebase,cannot lock ref	RULE	HONOURED-TESTED	-	git-graph
 L:1591-gitignore-entry-escaping	lesson	.gitignore entries must be escaped and anchored (#1591)	add-to-gitignore wrote raw path; needs / anchor and escaping	gitignore,comment,glob,negation,anchor	RULE	FEATURE-NOT-PORTED	-	scm
 L:1592-non-utf8-filenames	lesson	Non-UTF-8 file names (#1592)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
 L:1593-watcher-debounce-starvation	lesson	Watcher debounce needs a maximum wait (#1593)	trailing debounce starved by continuous writes	stale listing,continuous writes,debounce,never refreshes	RULE	HONOURED-UNTESTED	-	watcher-refresh
@@ -750,7 +750,7 @@ C:924a928e7	commit	fix: restore tab peeks and reduce repeated double-click advic
 C:186ea0486	commit	fix: solid selected tint on an open Tiles folder so axe can measure it (#1304) (#1305)	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
 C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296)	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek
 C:8926fb8a6	commit	fix: route post-dragend native drops to their captured target (#1283) (#1287)	post-dragend native drop to captured target	drop,dragend,native,webview	N/A-WEBVIEW	-	-	dnd
-C:afe5cc888	commit	fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286)	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	FEATURE-NOT-PORTED	-	git-graph
+C:afe5cc888	commit	fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286)	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	HONOURED-TESTED	-	git-graph
 C:af653188c	commit	fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282)	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
 C:7d4fb2285	commit	fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276)	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	SHARED-BACKEND	SHARED	-	thumbnails
 C:3b787b13c	commit	fix: open command palette tracks late plugin command registrations (#1270) (#1271)	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
@@ -956,7 +956,7 @@ C:938a54c58	commit	fix: fullscreen preview stays opaque in island/Mica mode (#39
 C:b6064b392	commit	fix: sidebar SCM diffs reach the preview pane (#386)	SCM diff routing to preview	scm,diff,preview,windows	RULE	FEATURE-NOT-PORTED	-	scm
 C:0bda1c4b4	commit	fix: Quick Open always finds the cwd's own entries (#385)	cwd entries merged client-side	quick open,cwd,missing folder	RULE	HONOURED-TESTED	-	quick-open
 C:baaf15ef9	commit	fix: SCM panel live updates — watcher key symmetry + polling for UNC repos (#387)	repo watcher key and poll fallback	scm,live update,unc,watcher	RULE	HONOURED-TESTED	-	watcher-refresh
-C:87aa3b6f4	commit	fix: stretched merge edges cross out of the child dot immediately (#390)	edge geometry under inline expansion	git graph,merge edge,expansion,line	RULE	FEATURE-NOT-PORTED	-	git-graph
+C:87aa3b6f4	commit	fix: stretched merge edges cross out of the child dot immediately (#390)	edge geometry under inline expansion	git graph,merge edge,expansion,line	RULE	HONOURED-TESTED	-	git-graph
 C:8156aee6c	commit	fix: let Windows Mica/Acrylic show through the islands (#382)	window backdrop CSS	mica,acrylic,windows	N/A-WEBVIEW	-	-	window-chrome
 C:a2907cad6	commit	fix: fullscreen preview clipped to the preview island on Windows (#379)	CSS stacking	fullscreen,clipped,windows	N/A-WEBVIEW	-	-	preview
 C:8ab1d9886	commit	fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378)	terminal spawn path for WSL folders	terminal,WSL,spawn,Windows	RULE	FEATURE-NOT-PORTED	-	terminal
@@ -1024,7 +1024,7 @@ C:376db103f	commit	fix: git graph edges stay parallel and cross at the destinati
 C:b514d3089	commit	fix: website download links, larger preview, guided feature tour (#230)	website	website,download	N/A-INFRA	-	-	other
 C:e916e7e64	commit	fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229)	pane/tab chrome and workspace picker	titlebar tabs,workspace,miller,pane	RULE	HONOURED-TESTED	-	tabs-panes
 C:7c908162e	commit	fix: git graph VSCode layout, engine-correct zoom menus, diff highlighting, SCM placement (#227)	CSS zoom and layout	graph,layout,zoom,menu	N/A-WEBVIEW	-	-	git-graph
-C:ae0bf3c5b	commit	fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221)	inline diffs and fuzzy scoring	graph,diff,commit details	RULE	FEATURE-NOT-PORTED	-	git-graph
+C:ae0bf3c5b	commit	fix: git graph polish — zoomed menus, inline commit details + file diffs, Ctrl+Alt+G (#221)	inline diffs and fuzzy scoring	graph,diff,commit details	RULE	HONOURED-TESTED	-	git-graph
 C:316e8d8b8	commit	fix: mobile preview overlay covered all but one explorer row (#218)	website CSS	website,mobile	N/A-INFRA	-	-	other
 C:377cdd833	commit	fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209)	AI plugin arg injection, asset scope	nano-banana,injection,asset protocol	RULE	HONOURED-UNTESTED	-	ai
 C:9e0a71f9c	commit	fix: security audit Tier 1 — decode limits, selection contract, hardening (#208)	image decode limits, 0600 reports	decode,PNG bomb,memory,preview	RULE	UNCLEAR	-	preview
@@ -1545,7 +1545,7 @@ R:comp-30	rule	Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s p
 R:comp-31	rule	Previews: CSV previews must parse the complete bounded read before applying their record limit: splitting phys	parse quoted newlines before record cap	csv,quoted newline,row limit	RULE	HONOURED-TESTED	-	preview
 R:comp-32	rule	Previews: HTML previews use a sandboxed `srcdoc` iframe in `HtmlPreview.svelte`, with no script or same-origin	sandbox srcdoc CSP; no source highlighting truncation	html preview,script,remote assets	RULE	HONOURED-UNTESTED	-	preview
 R:gg-01	rule	Git graph rules: These cover the whole feature: `GitGraphView.svelte`, `GitAuthorAvatar.svelte` and this direc	scope paragraph pointing at refresh split	git graph,refresh,scope	N/A-INFRA	-	-	git-graph
-R:gg-02	rule	History and lineage: - Git-graph fork-point lookup uses exact `refs/heads/` or `refs/remotes/` identities in `	git_merge_base with full ref names	fork point,merge base,branch filter	RULE	FEATURE-NOT-PORTED	-	git-graph
+R:gg-02	rule	History and lineage: - Git-graph fork-point lookup uses exact `refs/heads/` or `refs/remotes/` identities in `	git_merge_base with full ref names	fork point,merge base,branch filter	RULE	HONOURED-TESTED	-	git-graph
 R:gg-03	rule	History and lineage: - Git graph lineage is first-parent topology plus the branch paths from `assignLayout`, n	classified rows and path segments in domain layer	lineage,trace,lane,colour recycle	RULE	HONOURED-TESTED	-	git-graph
 R:gg-04	rule	History and lineage: - Base-update merge muting follows an open PR's first-parent chain and checks each non-fi	PR base ref and remote in IPC shape	merge muting,pr,base ref	RULE	FEATURE-NOT-PORTED	-	git-graph
 R:gg-05	rule	History and lineage: - Graph reference disclosures capture the scroller's actual position when opened. A nativ	compare scroll positions, not every scroll event	ref popover,scroll dismiss	N/A-WEBVIEW	-	-	git-graph

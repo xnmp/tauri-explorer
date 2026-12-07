@@ -136,6 +136,19 @@ scene("scm", "Source Control panel", path="explorer-demo-repo",
       steps=palette("Toggle Source Control Panel") + [("wait", 2.0)])
 scene("git-graph", "Git graph", path="explorer-demo-repo",
       steps=palette("Git: Toggle Commit Graph") + [("wait", 2.5)])
+GG_OPEN = palette("Git: Toggle Commit Graph") + [("wait", 2.5)]
+scene("git-graph-uncommitted", "Git graph: uncommitted commit panel", path="explorer-demo-repo",
+      settings={"enableGitGraph": True},
+      steps=GG_OPEN + [("key", "Down"), ("wait", 1.5)],
+      notes="Inline commit panel on Uncommitted Changes: message box, Commit (1), Staged/Changes/Untracked groups.")
+scene("git-graph-detail", "Git graph: inline commit detail", path="explorer-demo-repo",
+      settings={"enableGitGraph": True},
+      steps=GG_OPEN + [("key", "Down"), ("wait", 0.6), ("key", "Down"), ("wait", 1.5)],
+      notes="Expanded inline commit detail on merge commit: stretched lanes, app-font changed files, branch status badge.")
+scene("git-graph-narrow", "Git graph, narrow window", size=NARROW, path="explorer-demo-repo",
+      settings={"enableGitGraph": True},
+      steps=GG_OPEN + [("key", "Down"), ("wait", 0.6), ("key", "Down"), ("wait", 1.5)],
+      notes="Narrow 900x700 layout: header alignment, horizontal scroll, single-line changed-file names.")
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
 
 

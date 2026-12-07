@@ -1,0 +1,773 @@
+//! Anchored overlay menus for the commit graph (`GitGraphCommitMenu.svelte`,
+//! `GitGraphColumnMenu.svelte`, `use-git-graph-menu.svelte.ts`, #263, #372,
+//! #402, #405, #432, #458, #527, #1082):
+//! - Row-scoped and chip-scoped commit action menus
+//! - Scroll-anchored "Show all references" (`···`) disclosure that transitions
+//!   into ref-scoped actions while inheriting its scroll anchor
+//! - Header right-click column visibility & layout preferences menu.
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::scroll::ScrollbarHandle as _;
+use gpui_kit::*;
+
+use crate::domain::git_graph::{
+    graph_viewport_moved, GraphCommit, GraphViewportPosition, RefChips, RemoteChip,
+};
+use crate::ui::app_state::AppState;
+use crate::ui::theme::Tokens;
+
+use super::{GitGraphView, MenuCmd};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum MenuScope {
+    Row,
+    Branch(String),
+    Remote(RemoteChip),
+    Tag(String),
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum OverlayMenu {
+    CommitActions {
+        commit: GraphCommit,
+        chips: RefChips,
+        scope: MenuScope,
+        pos: Point<Pixels>,
+        /// Captured scroller position when transitioned from an anchored
+        /// references disclosure (#1082).
+        anchor_viewport: Option<GraphViewportPosition>,
+    },
+    References {
+        commit: GraphCommit,
+        chips: RefChips,
+        pos: Point<Pixels>,
+        anchor_viewport: GraphViewportPosition,
+    },
+    ColumnMenu {
+        pos: Point<Pixels>,
+    },
+}
+
+enum BuiltItem {
+    Action {
+        id: Option<String>,
+        label: String,
+        cmd: MenuCmd,
+    },
+    Separator,
+}
+
+impl GitGraphView {
+    pub(super) fn current_viewport_position(&self) -> GraphViewportPosition {
+        // Vertical offset from ListState's scrollbar offset; horizontal offset
+        // from the horizontal table scroller.
+        let top = -f32::from(self.list.offset().y);
+        let left = -f32::from(self.hscroll.offset().x);
+        GraphViewportPosition { top, left }
+    }
+
+    /// Dismisses an anchored menu only when the scroller actually moved from
+    /// its captured position (`graphViewportMoved`, #1082). A duplicate scroll
+    /// delivery at the same position preserves the menu.
+    pub fn notify_scroll_position(&mut self, cx: &mut Context<Self>) {
+        let current = self.current_viewport_position();
+        let moved = match &self.overlay_menu {
+            Some(OverlayMenu::References {
+                anchor_viewport, ..
+            }) => graph_viewport_moved(*anchor_viewport, current),
+            Some(OverlayMenu::CommitActions {
+                anchor_viewport: Some(anchor),
+                ..
+            }) => graph_viewport_moved(*anchor, current),
+            _ => false,
+        };
+        if moved {
+            self.overlay_menu = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn dismiss_overlay_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.overlay_menu.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn open_commit_menu(
+        &mut self,
+        commit: GraphCommit,
+        chips: RefChips,
+        scope: MenuScope,
+        pos: Point<Pixels>,
+        inherit_anchor: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor_viewport = if inherit_anchor {
+            match &self.overlay_menu {
+                Some(OverlayMenu::References {
+                    anchor_viewport, ..
+                }) => Some(*anchor_viewport),
+                Some(OverlayMenu::CommitActions {
+                    anchor_viewport, ..
+                }) => *anchor_viewport,
+                _ => None,
+            }
+        } else {
+            None
+        };
+        self.modal = None;
+        self.overlay_menu = Some(OverlayMenu::CommitActions {
+            commit,
+            chips,
+            scope,
+            pos,
+            anchor_viewport,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_references_menu(
+        &mut self,
+        commit: GraphCommit,
+        chips: RefChips,
+        pos: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal = None;
+        self.overlay_menu = Some(OverlayMenu::References {
+            commit,
+            chips,
+            pos,
+            anchor_viewport: self.current_viewport_position(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_column_menu(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        self.modal = None;
+        self.overlay_menu = Some(OverlayMenu::ColumnMenu { pos });
+        cx.notify();
+    }
+
+    pub(super) fn render_overlay_menu(
+        &self,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self.overlay_menu.as_ref()?;
+        let root_origin = self.root_origin;
+        let max_w = (self.pane_width - 16.0).max(240.0);
+        let clamp_pos = |pos: Point<Pixels>, est_w: f32, est_h: f32| -> (Pixels, Pixels) {
+            let rel_x = (f32::from(pos.x) - f32::from(root_origin.x)).max(8.0);
+            let rel_y = (f32::from(pos.y) - f32::from(root_origin.y)).max(8.0);
+            let avail_w = (self.pane_width - 8.0).max(est_w + 8.0);
+            let avail_h = (self.pane_height - 8.0).max(est_h + 8.0);
+            let x = if rel_x + est_w > avail_w {
+                (avail_w - est_w).max(8.0)
+            } else {
+                rel_x
+            };
+            let y = if rel_y + est_h > avail_h {
+                (avail_h - est_h).max(8.0)
+            } else {
+                rel_y
+            };
+            (px(x), px(y))
+        };
+
+        let bg = tk.c(|t| t.card.over(t.background));
+        let border = tk.c(|t| t.divider);
+        let hover = tk.c(|t| t.accent).opacity(0.16);
+        let text_primary = tk.c(|t| t.text_primary);
+        let accent = tk.c(|t| t.accent);
+
+        let content: AnyElement = match menu {
+            OverlayMenu::ColumnMenu { pos } => {
+                let prefs = AppState::get(cx).store.git_graph.clone();
+                let (x, y) = clamp_pos(*pos, 240.0, 280.0);
+                let toggle_row = |id: &'static str,
+                                  label: &'static str,
+                                  checked: bool,
+                                  on_toggle: fn(&mut crate::model::store::GitGraphPrefs)|
+                 -> AnyElement {
+                    div()
+                        .id(id)
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .px(tk.px(10.))
+                        .py(tk.px(5.))
+                        .rounded(tk.px(5.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            AppState::update_store(cx, |s| on_toggle(&mut s.git_graph));
+                            this.clamp_hscroll_after_layout_change();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(tk.px(12.))
+                                .text_color(accent)
+                                .child(if checked { "\u{2713}" } else { "" }),
+                        )
+                        .child(label.test_text(label))
+                        .into_any_element()
+                };
+                let sep = || div().h(px(1.)).mx(tk.px(6.)).my(tk.px(4.)).bg(border);
+                div()
+                    .id("graph-column-menu")
+                    .test_support()
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .min_w(tk.px(232.))
+                    .p(tk.px(4.))
+                    .rounded(tk.px(8.))
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .text_size(tk.px(12.))
+                    .text_color(text_primary)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(toggle_row(
+                        "graph-col-author",
+                        "Author",
+                        prefs.show_author,
+                        |p| p.show_author = !p.show_author,
+                    ))
+                    .child(toggle_row("graph-col-date", "Date", prefs.show_date, |p| {
+                        p.show_date = !p.show_date
+                    }))
+                    .child(toggle_row(
+                        "graph-col-commit",
+                        "Commit",
+                        prefs.show_commit,
+                        |p| p.show_commit = !p.show_commit,
+                    ))
+                    .child(toggle_row(
+                        "graph-col-parent",
+                        "Parent",
+                        prefs.show_parent,
+                        |p| p.show_parent = !p.show_parent,
+                    ))
+                    .child(sep())
+                    .child(toggle_row(
+                        "graph-toggle-detail-meta",
+                        "Details metadata",
+                        prefs.show_detail_meta,
+                        |p| p.show_detail_meta = !p.show_detail_meta,
+                    ))
+                    .child(toggle_row(
+                        "graph-toggle-mute-merges",
+                        "Mute merge commits",
+                        prefs.mute_merges,
+                        |p| p.mute_merges = !p.mute_merges,
+                    ))
+                    .child(toggle_row(
+                        "graph-toggle-mute-base-update-merges",
+                        "Mute base-update merges",
+                        prefs.mute_base_update_merges,
+                        |p| p.mute_base_update_merges = !p.mute_base_update_merges,
+                    ))
+                    .child(toggle_row(
+                        "graph-toggle-branch-tracing",
+                        "Trace branches",
+                        prefs.branch_tracing,
+                        |p| p.branch_tracing = !p.branch_tracing,
+                    ))
+                    .into_any_element()
+            }
+            OverlayMenu::References {
+                commit, chips, pos, ..
+            } => {
+                let (x, y) = clamp_pos(*pos, 260.0, 260.0);
+                let mut rows: Vec<AnyElement> = Vec::new();
+                let mut idx: usize = 0;
+                if let Some(stash) = &commit.stash {
+                    let label = format!("Stash: {stash}");
+                    let c = commit.clone();
+                    let ch = chips.clone();
+                    let p = *pos;
+                    rows.push(
+                        div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(5.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_commit_menu(
+                                    c.clone(),
+                                    ch.clone(),
+                                    MenuScope::Row,
+                                    p,
+                                    true,
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "graph-refs-item-stash-{stash}"
+                                    )))
+                                    .test_support()
+                                    .child(label.clone().test_text(label)),
+                            )
+                            .into_any_element(),
+                    );
+                    idx += 1;
+                }
+                for head in &chips.heads {
+                    let remotes = if head.remotes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({})",
+                            head.remotes
+                                .iter()
+                                .map(|r| format!("{r}/{}", head.name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    let label = format!("Branch: {}{remotes}", head.name);
+                    let c = commit.clone();
+                    let ch = chips.clone();
+                    let branch_name = head.name.clone();
+                    let p = *pos;
+                    rows.push(
+                        div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(5.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_commit_menu(
+                                    c.clone(),
+                                    ch.clone(),
+                                    MenuScope::Branch(branch_name.clone()),
+                                    p,
+                                    true,
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "graph-refs-item-branch-{}",
+                                        head.name
+                                    )))
+                                    .test_support()
+                                    .child(label.clone().test_text(label)),
+                            )
+                            .into_any_element(),
+                    );
+                    idx += 1;
+                }
+                for remote in &chips.remotes {
+                    let label = format!("Remote: {}", remote.name);
+                    let c = commit.clone();
+                    let ch = chips.clone();
+                    let rem = remote.clone();
+                    let p = *pos;
+                    rows.push(
+                        div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(5.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_commit_menu(
+                                    c.clone(),
+                                    ch.clone(),
+                                    MenuScope::Remote(rem.clone()),
+                                    p,
+                                    true,
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "graph-refs-item-remote-{}",
+                                        remote.name
+                                    )))
+                                    .test_support()
+                                    .child(label.clone().test_text(label)),
+                            )
+                            .into_any_element(),
+                    );
+                    idx += 1;
+                }
+                for tag in &chips.tags {
+                    let label = format!("Tag: {tag}");
+                    let c = commit.clone();
+                    let ch = chips.clone();
+                    let tag_name = tag.clone();
+                    let p = *pos;
+                    rows.push(
+                        div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(5.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_commit_menu(
+                                    c.clone(),
+                                    ch.clone(),
+                                    MenuScope::Tag(tag_name.clone()),
+                                    p,
+                                    true,
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("graph-refs-item-tag-{tag}")))
+                                    .test_support()
+                                    .child(label.clone().test_text(label)),
+                            )
+                            .into_any_element(),
+                    );
+                    idx += 1;
+                }
+                div()
+                    .id("popup-menu")
+                    .test_support()
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .min_w(tk.px(232.))
+                    .max_w(px(max_w.min(420.0)))
+                    .max_h(tk.px(360.))
+                    .overflow_y_scroll()
+                    .p(tk.px(4.))
+                    .rounded(tk.px(8.))
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .text_size(tk.px(12.))
+                    .text_color(text_primary)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .children(rows)
+                    .into_any_element()
+            }
+            OverlayMenu::CommitActions {
+                commit,
+                chips,
+                scope,
+                pos,
+                ..
+            } => {
+                let items = build_commit_menu_items(commit, chips, scope);
+                let est_h = (items.len() as f32 * 24.0 + 16.0).min(420.0);
+                let (x, y) = clamp_pos(*pos, 260.0, est_h);
+                let rows: Vec<AnyElement> = items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, entry)| match entry {
+                        BuiltItem::Separator => div()
+                            .id(idx)
+                            .test_support()
+                            .h(px(1.))
+                            .mx(tk.px(6.))
+                            .my(tk.px(4.))
+                            .bg(border)
+                            .into_any_element(),
+                        BuiltItem::Action { id, label, cmd } => {
+                            let base = div()
+                                .id(idx)
+                                .test_support()
+                                .px(tk.px(10.))
+                                .py(tk.px(5.))
+                                .rounded(tk.px(5.))
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                                    this.overlay_menu = None;
+                                    this.on_menu(&cmd, w, cx);
+                                }));
+                            let inner = div().child(label.clone().test_text(label));
+                            let inner = match id {
+                                Some(named) => inner
+                                    .id(SharedString::from(named))
+                                    .test_support()
+                                    .into_any_element(),
+                                None => inner.into_any_element(),
+                            };
+                            base.child(inner).into_any_element()
+                        }
+                    })
+                    .collect();
+                div()
+                    .id("popup-menu")
+                    .test_support()
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .min_w(tk.px(232.))
+                    .max_h(tk.px(420.))
+                    .overflow_y_scroll()
+                    .p(tk.px(4.))
+                    .rounded(tk.px(8.))
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .text_size(tk.px(12.))
+                    .text_color(text_primary)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .children(rows)
+                    .into_any_element()
+            }
+        };
+
+        Some(
+            div()
+                .id("graph-menu-backdrop")
+                .test_support()
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                        this.overlay_menu = None;
+                        this.focus(w, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        // One-click backdrop right-click (#263): if the pointer
+                        // is over a different commit row, switch directly to its
+                        // menu instead of merely dismissing the previous one.
+                        if !this.open_menu_at_point(ev.position, cx) {
+                            this.overlay_menu = None;
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(content)
+                .into_any_element(),
+        )
+    }
+}
+
+/// Builds the commit action menu items. For [`MenuScope::Row`], preserves the
+/// exact slot ordering (including separators) asserted by `tests/ui_git_graph.rs`.
+/// For chip-scoped menus (`Branch`/`Remote`/`Tag`), scopes Checkout, Rename,
+/// Tracking Checkout, and Delete entries strictly to the clicked ref (#405, #432, #1082).
+fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope) -> Vec<BuiltItem> {
+    let oid = c.oid.clone();
+    if let Some(stash) = &c.stash {
+        return vec![
+            BuiltItem::Action {
+                id: None,
+                label: format!("Apply Stash {stash}"),
+                cmd: MenuCmd::StashApply(stash.clone()),
+            },
+            BuiltItem::Action {
+                id: None,
+                label: format!("Pop Stash {stash}"),
+                cmd: MenuCmd::StashPop(stash.clone()),
+            },
+            BuiltItem::Separator,
+            BuiltItem::Action {
+                id: None,
+                label: "Copy Commit Hash".into(),
+                cmd: MenuCmd::CopyHash(oid),
+            },
+        ];
+    }
+
+    let checkout_branch = match scope {
+        MenuScope::Branch(b) => Some(b.clone()),
+        _ => chips.heads.first().map(|h| h.name.clone()),
+    };
+
+    let mut out = vec![
+        BuiltItem::Action {
+            id: None,
+            label: "Create Branch\u{2026}".into(),
+            cmd: MenuCmd::CreateBranch(oid.clone()),
+        },
+        BuiltItem::Action {
+            id: None,
+            label: "Create Tag\u{2026}".into(),
+            cmd: MenuCmd::CreateTag(oid.clone()),
+        },
+        BuiltItem::Separator,
+    ];
+
+    match scope {
+        MenuScope::Remote(remote) => {
+            out.push(BuiltItem::Action {
+                id: Some("graph-menu-checkout-tracking".into()),
+                label: format!("Checkout {} (tracking {})", remote.branch, remote.name),
+                cmd: MenuCmd::CheckoutTracking {
+                    remote: remote.remote.clone(),
+                    branch: remote.branch.clone(),
+                },
+            });
+        }
+        MenuScope::Row => {
+            for remote in &chips.remotes {
+                out.push(BuiltItem::Action {
+                    id: Some("graph-menu-checkout-tracking".into()),
+                    label: format!("Checkout {} (tracking {})", remote.branch, remote.name),
+                    cmd: MenuCmd::CheckoutTracking {
+                        remote: remote.remote.clone(),
+                        branch: remote.branch.clone(),
+                    },
+                });
+            }
+        }
+        MenuScope::Branch(_) | MenuScope::Tag(_) => {}
+    }
+
+    let checkout_label = match &checkout_branch {
+        Some(b) => format!("Checkout {b}"),
+        None => "Checkout (detached)".into(),
+    };
+    out.push(BuiltItem::Action {
+        id: None,
+        label: checkout_label,
+        cmd: MenuCmd::Checkout {
+            branch: checkout_branch.clone(),
+            oid: oid.clone(),
+        },
+    });
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Cherry-pick".into(),
+        cmd: MenuCmd::CherryPick(oid.clone()),
+    });
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Revert".into(),
+        cmd: MenuCmd::Revert(oid.clone()),
+    });
+    out.push(BuiltItem::Separator);
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Merge into current branch".into(),
+        cmd: MenuCmd::Merge(checkout_branch.unwrap_or_else(|| oid.clone())),
+    });
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Rebase current branch on this Commit".into(),
+        cmd: MenuCmd::Rebase(oid.clone()),
+    });
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Reset current branch to this Commit\u{2026}".into(),
+        cmd: MenuCmd::Reset {
+            oid: oid.clone(),
+            summary: c.summary.clone(),
+        },
+    });
+
+    match scope {
+        MenuScope::Branch(b) => {
+            out.push(BuiltItem::Action {
+                id: None,
+                label: format!("Rename Branch '{b}'\u{2026}"),
+                cmd: MenuCmd::Rename(b.clone()),
+            });
+        }
+        MenuScope::Row => {
+            for head in &chips.heads {
+                out.push(BuiltItem::Action {
+                    id: None,
+                    label: format!("Rename Branch '{}'\u{2026}", head.name),
+                    cmd: MenuCmd::Rename(head.name.clone()),
+                });
+            }
+        }
+        MenuScope::Remote(_) | MenuScope::Tag(_) => {}
+    }
+
+    let deletable_branches: Vec<String> = match scope {
+        MenuScope::Branch(b) => chips
+            .heads
+            .iter()
+            .filter(|h| !h.active && &h.name == b)
+            .map(|h| h.name.clone())
+            .collect(),
+        MenuScope::Row => chips
+            .heads
+            .iter()
+            .filter(|h| !h.active)
+            .map(|h| h.name.clone())
+            .collect(),
+        MenuScope::Remote(_) | MenuScope::Tag(_) => Vec::new(),
+    };
+    let deletable_tags: Vec<String> = match scope {
+        MenuScope::Tag(t) => vec![t.clone()],
+        MenuScope::Row => chips.tags.clone(),
+        MenuScope::Branch(_) | MenuScope::Remote(_) => Vec::new(),
+    };
+
+    if !deletable_branches.is_empty() || !deletable_tags.is_empty() {
+        out.push(BuiltItem::Separator);
+        for name in deletable_branches {
+            out.push(BuiltItem::Action {
+                id: None,
+                label: format!("Delete Branch '{name}'\u{2026}"),
+                cmd: MenuCmd::DeleteBranch(name),
+            });
+        }
+        for tag in deletable_tags {
+            out.push(BuiltItem::Action {
+                id: None,
+                label: format!("Delete Tag '{tag}'\u{2026}"),
+                cmd: MenuCmd::DeleteTag(tag),
+            });
+        }
+    }
+
+    out.push(BuiltItem::Separator);
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Copy Commit Hash".into(),
+        cmd: MenuCmd::CopyHash(oid),
+    });
+    out.push(BuiltItem::Action {
+        id: None,
+        label: "Copy Commit Subject".into(),
+        cmd: MenuCmd::CopySubject(c.summary.clone()),
+    });
+    out
+}

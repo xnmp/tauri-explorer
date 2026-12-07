@@ -181,7 +181,7 @@ pub fn list_archive_contents_sync(archive_path: &str) -> Result<ArchiveListing, 
         let b_dir = matches!(b.kind, FileKind::Directory);
         b_dir
             .cmp(&a_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| explorer_core::cmp_wire_names(&a.name, &b.name))
     });
 
     Ok(ArchiveListing {

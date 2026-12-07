@@ -3,6 +3,8 @@
 //!
 //!   sort_entries/10k_entries   time: [1.4000 ms 1.4019 ms 1.4039 ms]
 //!
+//! #2073 (collation order, 24-thread box): 2.36 ms on dev before, 1.72 ms after.
+//!
 //! Re-run `cargo bench` after touching `sort_entries` (src/files/dir_listing.rs)
 //! and compare against this baseline.
 

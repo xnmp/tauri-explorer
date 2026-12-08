@@ -7,7 +7,7 @@ consult Git history for the later landing state.
 
 ## State
 
-- Checkout: `/home/chong/Repos/tauri-explorer`.
+- Checkout: `/home/user/Repos/tauri-explorer`.
 - Branch: `fix/arch-installer-speed`, from dev `bde6081d304890e7a3080bd17466543f41862328`.
 - Issue: <https://github.com/xnmp/tauri-explorer/issues/989>; evidence/results updated, still open until landing on dev.
 - Implementation and verification complete, but changes are **uncommitted**. No PR or merge requested/performed.

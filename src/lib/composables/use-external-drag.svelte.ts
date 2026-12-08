@@ -24,7 +24,7 @@ export function isUncPath(path: string): boolean {
 }
 
 // ILCreateFromPathW silently misbehaves on mixed-separator drive paths like
-// `C:\Users\chonw/Downloads\image.jpg` — the call appears to succeed but the
+// `C:\Users\user/Downloads\image.jpg` — the call appears to succeed but the
 // OLE drag never properly initiates, so the cursor stays a cancel icon and no
 // ghost renders. The mix arises because sidebar quick-links join the home dir
 // (backslashes) with `"/Downloads"` etc.; normalize at the boundary.

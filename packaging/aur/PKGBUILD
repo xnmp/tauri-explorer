@@ -1,4 +1,4 @@
-# Maintainer: xnmp <chonw89@gmail.com>
+# Maintainer: xnmp <12470190+xnmp@users.noreply.github.com>
 # Binary package repacking the official .deb release. For a source build,
 # see the PKGBUILD at the repo root. arch_install.sh repackages the latest
 # release from a staged copy, replacing pkgver and the checksums below.

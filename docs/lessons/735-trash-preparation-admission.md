@@ -32,7 +32,7 @@ supervisor. Cleanup errors preserve confirmed receipts and exact Undo rather
 than turning a completed deletion into a replayable ordinary failure.
 
 Native test profiles must put XDG data on the same filesystem as their fixture
-files. On this Arch host `/tmp` is tmpfs while `/home/chong` is a separate mount;
+files. On this Arch host `/tmp` is tmpfs while `/home/user` is a separate mount;
 using a `/tmp` data profile with home-file fixtures forces mounted-trash fallback
 and can fail for permissions unrelated to admission. Keep the profile isolated
 on the fixture volume and retain the worktree cwd for generated screenshots.

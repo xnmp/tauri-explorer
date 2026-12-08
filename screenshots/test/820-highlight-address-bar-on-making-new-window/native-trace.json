@@ -5,12 +5,12 @@
       "id": "0x40003c",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "warm",
@@ -18,12 +18,12 @@
       "id": "0x4000ca",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "ctrl-n",
@@ -31,12 +31,12 @@
       "id": "0x400146",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"origin - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
     "selectedRange": [
       0,
       71
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "palette",
@@ -44,12 +44,12 @@
       "id": "0x4001d4",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"origin - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
     "selectedRange": [
       0,
       71
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "fresh-first-response",
@@ -57,12 +57,12 @@
       "id": "0x400250",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "fresh-late-validation",
@@ -70,12 +70,12 @@
       "id": "0x4002ed",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"origin - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/origin",
     "selectedRange": [
       0,
       71
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "warm-held-navigation",
@@ -83,12 +83,12 @@
       "id": "0x40037e",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "tear-off-vertical",
@@ -96,12 +96,12 @@
       "id": "0x400429",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "tear-off-desktop",
@@ -109,12 +109,12 @@
       "id": "0x4004f6",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   },
   {
     "name": "closed-window-restore",
@@ -122,11 +122,11 @@
       "id": "0x4005b2",
       "title": "_NET_WM_NAME(UTF8_STRING) = \"requested - Tauri Explorer\"\n"
     },
-    "initial": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
+    "initial": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/requested",
     "selectedRange": [
       0,
       74
     ],
-    "replacement": "/home/chong/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
+    "replacement": "/home/user/tauri-native-cleanup-pj5Bya/address-selection-v1GhzZ/replacement"
   }
 ]

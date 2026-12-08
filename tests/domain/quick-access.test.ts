@@ -36,12 +36,12 @@ describe("buildQuickAccessFolders", () => {
   });
 
   it("keeps a Windows home all-backslash", () => {
-    expect(buildQuickAccessFolders("C:\\Users\\chong").map((f) => f.path)).toEqual([
-      "C:\\Users\\chong\\Downloads",
-      "C:\\Users\\chong\\Documents",
-      "C:\\Users\\chong\\Pictures",
-      "C:\\Users\\chong\\Videos",
-      "C:\\Users\\chong\\Music",
+    expect(buildQuickAccessFolders("C:\\Users\\user").map((f) => f.path)).toEqual([
+      "C:\\Users\\user\\Downloads",
+      "C:\\Users\\user\\Documents",
+      "C:\\Users\\user\\Pictures",
+      "C:\\Users\\user\\Videos",
+      "C:\\Users\\user\\Music",
     ]);
   });
 

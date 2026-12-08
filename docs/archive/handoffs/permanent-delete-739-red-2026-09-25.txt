@@ -1,8 +1,8 @@
-   Compiling drag v2.1.1 (/home/chong/Repos/tauri-explorer/.claude/worktrees/permanent-739/src-tauri/vendor/drag)
-   Compiling tauri-explorer v1.9.1 (/home/chong/Repos/tauri-explorer/.claude/worktrees/permanent-739/src-tauri)
+   Compiling drag v2.1.1 (/home/user/Repos/tauri-explorer/.claude/worktrees/permanent-739/src-tauri/vendor/drag)
+   Compiling tauri-explorer v1.9.1 (/home/user/Repos/tauri-explorer/.claude/worktrees/permanent-739/src-tauri)
    Compiling tauri-plugin-drag v2.1.1
     Finished `test` profile [unoptimized + debuginfo] target(s) in 36.68s
-     Running unittests src/lib.rs (/home/chong/Repos/tauri-explorer/src-tauri/target/debug/deps/tauri_explorer_lib-666fb25eab77a30b)
+     Running unittests src/lib.rs (/home/user/Repos/tauri-explorer/src-tauri/target/debug/deps/tauri_explorer_lib-666fb25eab77a30b)
 
 running 2 tests
 

@@ -1585,7 +1585,7 @@ function renderGraphDetail() {
   d.innerHTML = `
     <div class="hash-line"><span>${c.h}</span><button id="gg-copy">copy</button></div>
     <div class="dmsg">${esc(c.m)}</div>
-    <div class="dmeta">${c.you ? "you · just now" : "chong · " + date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${(c.p || []).length > 1 ? "merge commit" : "commit"}</div>
+    <div class="dmeta">${c.you ? "you · just now" : "xnmp · " + date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${(c.p || []).length > 1 ? "merge commit" : "commit"}</div>
     <ul class="gg-files">${ggFiles(c).map((f) =>
       `<li><span>${esc(f.n)}</span><span><span class="plus">+${f.a}</span> <span class="minus">−${f.d}</span></span></li>`).join("")}</ul>
     <div class="gg-actions">

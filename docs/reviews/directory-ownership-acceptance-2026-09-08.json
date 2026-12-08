@@ -34,10 +34,10 @@
       "cycle": 1,
       "application": {
         "pid": 215663,
-        "executable": "/home/chong/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
+        "executable": "/home/user/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
         "startTime": "518941"
       },
-      "directory": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/child-1",
+      "directory": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/child-1",
       "acquired": [
         {
           "fd": 15,
@@ -53,10 +53,10 @@
       "cycle": 2,
       "application": {
         "pid": 215663,
-        "executable": "/home/chong/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
+        "executable": "/home/user/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
         "startTime": "518941"
       },
-      "directory": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/child-2",
+      "directory": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/child-2",
       "acquired": [
         {
           "fd": 15,
@@ -72,10 +72,10 @@
       "cycle": 3,
       "application": {
         "pid": 215663,
-        "executable": "/home/chong/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
+        "executable": "/home/user/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
         "startTime": "518941"
       },
-      "directory": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/child-3",
+      "directory": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/child-3",
       "acquired": [
         {
           "fd": 15,
@@ -90,12 +90,12 @@
       "case": "directory-watch-renderer-reload",
       "application": {
         "pid": 215663,
-        "executable": "/home/chong/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
+        "executable": "/home/user/Repos/tauri-explorer/src-tauri/target/debug/tauri-explorer",
         "startTime": "518941"
       },
-      "directory": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
+      "directory": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
       "oldLease": {
-        "path": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
+        "path": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
         "id": "11"
       },
       "oldWatches": [
@@ -105,7 +105,7 @@
         }
       ],
       "newLease": {
-        "path": "/home/chong/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
+        "path": "/home/user/.tauri-explorer-e2e-directory-owner-o5P9CS/reload-raw-watch",
         "id": "15"
       },
       "newWatches": [

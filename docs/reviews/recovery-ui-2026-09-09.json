@@ -40,7 +40,7 @@
     },
     "webkit": {
       "command": "ALL_VIEW_MODES=1 WEBKIT=1 PW_WORKERS=1 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true LD_PRELOAD=<staged compatible shared-library files> bunx playwright test e2e/file-recovery.spec.ts --project=webkit --output=/tmp/recovery-ui-webkit-results --reporter=line",
-      "preload_source": "/home/chong/.cache/pw-webkit-sysdeps/usr/lib/x86_64-linux-gnu/*.so.* (regular non-symlink files, sorted and colon-joined)",
+      "preload_source": "/home/user/.cache/pw-webkit-sysdeps/usr/lib/x86_64-linux-gnu/*.so.* (regular non-symlink files, sorted and colon-joined)",
       "log": "/tmp/recovery-ui-webkit-acceptance.log",
       "exit_code": 0,
       "passed": 13,

@@ -38,8 +38,8 @@
         "held": {
           "status": "held",
           "heldAt": 1788826789107,
-          "targetPath": "/home/chong/.tauri-explorer-forward-history-T7RNUK/held-0efc1e22.txt",
-          "resultPath": "/home/chong/.tauri-explorer-forward-history-T7RNUK/held-0efc1e22-renamed.txt",
+          "targetPath": "/home/user/.tauri-explorer-forward-history-T7RNUK/held-0efc1e22.txt",
+          "resultPath": "/home/user/.tauri-explorer-forward-history-T7RNUK/held-0efc1e22-renamed.txt",
           "token": "rename-held-e687e2c6-50f6-4fb5-92c2-ed2164431451",
           "command": "rename_entry"
         },
@@ -91,8 +91,8 @@
           "token": "95fca076-866a-40da-9d7b-1a345dbf37d6"
         },
         "deleted": [
-          "/home/chong/.tauri-explorer-forward-history-T7RNUK/child-batch-a-476a0ced.txt",
-          "/home/chong/.tauri-explorer-forward-history-T7RNUK/child-batch-b-476a0ced.txt"
+          "/home/user/.tauri-explorer-forward-history-T7RNUK/child-batch-a-476a0ced.txt",
+          "/home/user/.tauri-explorer-forward-history-T7RNUK/child-batch-b-476a0ced.txt"
         ],
         "survivorEntries": [
           "held-0efc1e22.txt",
@@ -114,8 +114,8 @@
           "pid": 1588324,
           "token": "6d8ff0c5-a762-4e99-aecc-19645d7b6a76"
         },
-        "original": "/home/chong/.tauri-explorer-forward-history-T7RNUK/child-4f620b43.txt",
-        "renamed": "/home/chong/.tauri-explorer-forward-history-T7RNUK/child-4f620b43-renamed.txt",
+        "original": "/home/user/.tauri-explorer-forward-history-T7RNUK/child-4f620b43.txt",
+        "renamed": "/home/user/.tauri-explorer-forward-history-T7RNUK/child-4f620b43-renamed.txt",
         "survivorEntries": [
           "child-4f620b43-renamed.txt",
           "held-0efc1e22.txt",

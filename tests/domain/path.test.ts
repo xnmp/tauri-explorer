@@ -300,10 +300,10 @@ describe("toNativeSeparators", () => {
 
 describe("directoryKey", () => {
   it("collapses separator variants to one key (the Ctrl+P duplicate bug)", () => {
-    const a = directoryKey("C:\\Users\\chonw\\Pictures");
-    expect(directoryKey("C:\\Users\\chonw/Pictures")).toBe(a); // mixed
-    expect(directoryKey("C:/Users/chonw/Pictures")).toBe(a);   // forward
-    expect(directoryKey("C:\\Users\\chonw\\Pictures\\")).toBe(a); // trailing
+    const a = directoryKey("C:\\Users\\user\\Pictures");
+    expect(directoryKey("C:\\Users\\user/Pictures")).toBe(a); // mixed
+    expect(directoryKey("C:/Users/user/Pictures")).toBe(a);   // forward
+    expect(directoryKey("C:\\Users\\user\\Pictures\\")).toBe(a); // trailing
   });
 
   it("case-folds Windows-style paths (case-insensitive filesystem)", () => {

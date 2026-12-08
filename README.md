@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fxnmp%2Ftauri-explorer%2Freleases%2Fdownload%2Fupdate-channel%2Flatest-alpha.json&query=%24.version&prefix=v&label=release)](https://github.com/xnmp/tauri-explorer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A file manager with Ctrl+P, Ctrl+Shift+F, and a command palette.** Linux, Windows and macOS. No telemetry.
+**A file manager with Ctrl+P, Ctrl+Shift+F, and a command palette.** Linux, Windows and macOS. No telemetry ([privacy policy](docs/code-signing-policy.md#privacy-policy)).
 
 ### → [Try it in your browser: tauri-explorer.vercel.app](https://tauri-explorer.vercel.app)
 

@@ -146,7 +146,7 @@ describe("external drag-out", () => {
     // (which broke folder/tab/breadcrumb drops). So: no native drag, and no
     // preventDefault on dragstart (that would cancel the HTML5 drag).
     platformState.isWindows = true;
-    const entry = makeEntry("C:\\Users\\chonw\\Downloads\\image.jpg", "image.jpg");
+    const entry = makeEntry("C:\\Users\\user\\Downloads\\image.jpg", "image.jpg");
     const interactions = useItemInteractions({
       getExplorer: () => makeExplorer([entry]),
       refreshPanes: undefined,
@@ -158,11 +158,11 @@ describe("external drag-out", () => {
     expect(startDragMock).not.toHaveBeenCalled();
     expect(preventDefault).not.toHaveBeenCalled();
     // The HTML5 payload is still populated so in-app drop targets can read it.
-    expect(dt.getData("application/x-explorer-path")).toBe("C:\\Users\\chonw\\Downloads\\image.jpg");
+    expect(dt.getData("application/x-explorer-path")).toBe("C:\\Users\\user\\Downloads\\image.jpg");
   });
 
   it("still invokes native drag for UNC paths (the vendored plugin returns an error instead of panicking, so HTML5 fallback can run)", () => {
-    const entry = makeEntry("\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong\\file.txt", "file.txt");
+    const entry = makeEntry("\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\file.txt", "file.txt");
     const interactions = useItemInteractions({
       getExplorer: () => makeExplorer([entry]),
       refreshPanes: undefined,
@@ -172,7 +172,7 @@ describe("external drag-out", () => {
 
     expect(startDragMock).toHaveBeenCalledTimes(1);
     expect(startDragMock.mock.calls[0][0].item).toEqual([
-      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong\\file.txt",
+      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\file.txt",
     ]);
   });
 

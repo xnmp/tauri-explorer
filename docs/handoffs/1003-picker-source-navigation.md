@@ -81,4 +81,4 @@ cause duplicated dynamic module state/HMR failures; freeze them first. Broader t
 rewrite tracked evidence/screenshots; restore only those generated files outside
 screenshots/feat/picker-source-navigation before committing. Current source changes
 are task-owned, worktree had been clean before latest prune fix. Root target reused
-at /home/chong/Repos/tauri-explorer/src-tauri/target; cargo builds need CARGO_TARGET_DIR.
+at /home/user/Repos/tauri-explorer/src-tauri/target; cargo builds need CARGO_TARGET_DIR.

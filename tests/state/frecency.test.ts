@@ -131,9 +131,9 @@ describe("frecencyStore.penalize (downvote + recovery)", () => {
   });
 
   it("matches the downvote key regardless of separator/case", () => {
-    frecencyStore.recordAccess("C:\\Users\\chonw\\Pictures");
-    frecencyStore.recordAccess("C:\\Users\\chonw\\Pictures");
-    frecencyStore.penalize("c:/users/chonw/pictures");
+    frecencyStore.recordAccess("C:\\Users\\user\\Pictures");
+    frecencyStore.recordAccess("C:\\Users\\user\\Pictures");
+    frecencyStore.penalize("c:/users/user/pictures");
     // Two accesses → penalize keeps one → entry survives with lower score.
     expect(frecencyStore.entries).toHaveLength(1);
     expect(frecencyStore.entries[0].accesses).toHaveLength(1);
@@ -150,21 +150,21 @@ describe("frecencyStore separator/case dedup", () => {
   beforeEach(() => frecencyStore.clear());
 
   it("treats slash/case variants of a Windows path as one entry (the Ctrl+P bug)", () => {
-    frecencyStore.recordAccess("C:\\Users\\chonw\\Pictures");
-    frecencyStore.recordAccess("C:\\Users\\chonw/Pictures"); // mixed slash
-    frecencyStore.recordAccess("c:/users/chonw/pictures");   // forward + lowercase
+    frecencyStore.recordAccess("C:\\Users\\user\\Pictures");
+    frecencyStore.recordAccess("C:\\Users\\user/Pictures"); // mixed slash
+    frecencyStore.recordAccess("c:/users/user/pictures");   // forward + lowercase
     expect(frecencyStore.entries).toHaveLength(1);
   });
 
   it("looks up score by canonical key regardless of input separator/case", () => {
-    frecencyStore.recordAccess("C:\\Users\\chonw\\Pictures");
-    expect(frecencyStore.getScore("c:/users/chonw/pictures")).toBeGreaterThan(0);
-    expect(frecencyStore.getScoreMap().get("c:/users/chonw/pictures")).toBeGreaterThan(0);
+    frecencyStore.recordAccess("C:\\Users\\user\\Pictures");
+    expect(frecencyStore.getScore("c:/users/user/pictures")).toBeGreaterThan(0);
+    expect(frecencyStore.getScoreMap().get("c:/users/user/pictures")).toBeGreaterThan(0);
   });
 
   it("removes an entry regardless of the separator style used", () => {
-    frecencyStore.recordAccess("C:\\Users\\chonw\\Pictures");
-    frecencyStore.remove("c:/users/chonw/pictures");
+    frecencyStore.recordAccess("C:\\Users\\user\\Pictures");
+    frecencyStore.remove("c:/users/user/pictures");
     expect(frecencyStore.entries).toHaveLength(0);
   });
 });

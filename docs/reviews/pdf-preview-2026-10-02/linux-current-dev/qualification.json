@@ -18,7 +18,7 @@
     ],
     "startedAt": "2026-10-02T19:01:00.877679+00:00",
     "completedAt": "2026-10-02T19:01:59.487563+00:00",
-    "binary": "/home/chong/Repos/tauri-explorer/.claude/worktrees/issue17-native-cache/debug/tauri-explorer",
+    "binary": "/home/user/Repos/tauri-explorer/.claude/worktrees/issue17-native-cache/debug/tauri-explorer",
     "binarySha256": "6252574db7d01540c94cb9c8e5e04f0d9182ce7f2081728e9abe9578eee1270a",
     "binaryBytes": 712634128,
     "binaryModifiedAt": "2026-10-02T19:01:17.548466+00:00"
@@ -131,7 +131,7 @@
         "url": "tauri://localhost/_app/immutable/assets/pdf.worker.min.BmVo14Nb.mjs",
         "phase": "created",
         "at": 1925,
-        "path": "/home/chong/tauri-native-cleanup-vaVmOW/native-pdf-proof-ekqjds/0-landmarks.pdf",
+        "path": "/home/user/tauri-native-cleanup-vaVmOW/native-pdf-proof-ekqjds/0-landmarks.pdf",
         "id": "dcf656a8-1136-4460-9dc0-ee910c03a9f4"
       },
       {
@@ -139,7 +139,7 @@
         "url": "tauri://localhost/_app/immutable/assets/pdf.worker.min.BmVo14Nb.mjs",
         "phase": "ready",
         "at": 1987,
-        "path": "/home/chong/tauri-native-cleanup-vaVmOW/native-pdf-proof-ekqjds/0-landmarks.pdf",
+        "path": "/home/user/tauri-native-cleanup-vaVmOW/native-pdf-proof-ekqjds/0-landmarks.pdf",
         "id": "dcf656a8-1136-4460-9dc0-ee910c03a9f4"
       }
     ],
@@ -157,8 +157,8 @@
   "profileOutsideViteRoot": true,
   "cleanup": {
     "namespace": "host, escalated diagnostic",
-    "ownedProfile": "/home/chong/Repos/tauri-explorer/.claude/issue17-pdf-native-final-profile/p.THk3Dh",
-    "ownedRuntime": "/home/chong/Repos/tauri-explorer/.claude/pdfr.UrjIzd",
+    "ownedProfile": "/home/user/Repos/tauri-explorer/.claude/issue17-pdf-native-final-profile/p.THk3Dh",
+    "ownedRuntime": "/home/user/Repos/tauri-explorer/.claude/pdfr.UrjIzd",
     "survivors": [],
     "ownedPortListeners": [],
     "procEntries": 537

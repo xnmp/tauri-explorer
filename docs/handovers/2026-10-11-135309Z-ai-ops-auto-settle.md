@@ -16,7 +16,7 @@ Hard rules: never replay Unknown, never settle/discard active work, never discar
 
 ## Repository and checkpoint
 
-- Worktree: `/var/tmp/te-wt2/hops`, host tauri-explorer. No `/home/chong/Repos/*` checkout was touched.
+- Worktree: `/var/tmp/te-wt2/hops`, host tauri-explorer. No `/home/user/Repos/*` checkout was touched.
 - Branch: `feat/ai-ops-auto-settle`.
 - HEAD remains `0c741fa2140bbeccbe9c6ec6613ae40bd2e8ab0c` (the original automatic-settlement commit).
 - Starting dev/base: `0c7bd95fc14172a03b264f494df7734f48ae7bfe`.

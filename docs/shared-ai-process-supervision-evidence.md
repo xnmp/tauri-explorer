@@ -26,8 +26,8 @@ This is native process-group supervision, not an OS sandbox against a program de
 The standalone fixture compiles this exact production module with a small IO-error shim, never initializes Tauri, and runs only its own fake CLI. Its runner uses an isolated test-only Linux subreaper to collect its terminated descendants. Production supervision does not change global subreaper policy.
 
 ```sh
-CARGO_TARGET_DIR=/home/chong/Repos/tauri-explorer/src-tauri/target cargo build --offline --locked --manifest-path src-tauri/test_support/process_supervisor_fixture/Cargo.toml
-python3 src-tauri/test_support/process_supervisor.py /home/chong/Repos/tauri-explorer/src-tauri/target/debug/te-process-supervisor-fixture
+CARGO_TARGET_DIR=/home/user/Repos/tauri-explorer/src-tauri/target cargo build --offline --locked --manifest-path src-tauri/test_support/process_supervisor_fixture/Cargo.toml
+python3 src-tauri/test_support/process_supervisor.py /home/user/Repos/tauri-explorer/src-tauri/target/debug/te-process-supervisor-fixture
 ```
 
 14 outcome fixtures passed on 2026-10-10 (19 since bounded stdin, below):

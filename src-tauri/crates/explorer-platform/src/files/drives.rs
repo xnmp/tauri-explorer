@@ -903,13 +903,13 @@ mod linux_tests {
 
     #[test]
     fn parses_google_drive_rclone_mount() {
-        let mountinfo = "123 45 0:99 / /home/chong/GDrive rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000";
+        let mountinfo = "123 45 0:99 / /home/user/GDrive rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000";
 
         let drives = parse_linux_rclone_mounts(mountinfo);
 
         assert_eq!(drives.len(), 1);
         assert_eq!(drives[0].name, "Google Drive");
-        assert_eq!(drives[0].path.as_deref(), Some("/home/chong/GDrive"));
+        assert_eq!(drives[0].path.as_deref(), Some("/home/user/GDrive"));
         assert_eq!(drives[0].detail.as_deref(), Some("gdrive"));
         assert_eq!(drives[0].provider, Some(CloudProvider::GoogleDrive));
         assert!(matches!(drives[0].kind, DriveKind::Cloud));

@@ -40,7 +40,7 @@
       "exit_code": 0,
       "log": "/tmp/recovery-file-lock-windows-final.log",
       "manifest": "[package]\nname = \"recovery-file-lock-check\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[dependencies]\nlog = \"0.4\"\ntempfile = \"3\"\nwindows = { version = \"=0.61.3\", features = [\"Win32_Foundation\", \"Win32_Security\", \"Win32_Storage_FileSystem\", \"Win32_System_IO\", \"Win32_System_Threading\"] }\nwindows-core = \"=0.61.2\"\n[workspace]\n",
-      "lib_rs": "#[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/recovery/file_lock.rs\"]\nmod file_lock;\n",
+      "lib_rs": "#[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/recovery/file_lock.rs\"]\nmod file_lock;\n",
       "limitations": "Compiles the actual lock facade, Windows backend, common subprocess tests and Windows async tests. No Windows tests were executed; not a full application build or runtime acceptance."
     },
     "maps": {

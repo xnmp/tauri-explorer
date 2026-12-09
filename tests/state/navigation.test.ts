@@ -38,11 +38,11 @@ describe("parseBreadcrumbs", () => {
 
   it("parses UNC paths with server+share as the root breadcrumb", () => {
     expect(
-      parseBreadcrumbs("\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong")
+      parseBreadcrumbs("\\\\wsl.localhost\\Ubuntu-24.04\\home\\user")
     ).toEqual([
       { name: "\\\\wsl.localhost\\Ubuntu-24.04", path: "\\\\wsl.localhost\\Ubuntu-24.04" },
       { name: "home", path: "\\\\wsl.localhost\\Ubuntu-24.04\\home" },
-      { name: "chong", path: "\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong" },
+      { name: "user", path: "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user" },
     ]);
   });
 
@@ -80,7 +80,7 @@ describe("getParentPath", () => {
   });
 
   it("returns parent breadcrumb path for UNC paths", () => {
-    const bc = parseBreadcrumbs("\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong");
+    const bc = parseBreadcrumbs("\\\\wsl.localhost\\Ubuntu-24.04\\home\\user");
     expect(getParentPath(bc)).toBe("\\\\wsl.localhost\\Ubuntu-24.04\\home");
   });
 

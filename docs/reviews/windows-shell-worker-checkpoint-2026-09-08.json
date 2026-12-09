@@ -38,8 +38,8 @@
         "held": {
           "status": "held",
           "heldAt": 1788831294658,
-          "targetPath": "/home/chong/.tauri-explorer-forward-history-uSVCVO/held-493db31d.txt",
-          "resultPath": "/home/chong/.tauri-explorer-forward-history-uSVCVO/held-493db31d-renamed.txt",
+          "targetPath": "/home/user/.tauri-explorer-forward-history-uSVCVO/held-493db31d.txt",
+          "resultPath": "/home/user/.tauri-explorer-forward-history-uSVCVO/held-493db31d-renamed.txt",
           "token": "rename-held-2f675a5f-364f-4e99-a460-d96488819634",
           "command": "rename_entry"
         },
@@ -91,8 +91,8 @@
           "token": "d2d14c11-81f2-4ece-8d18-f3886775a209"
         },
         "deleted": [
-          "/home/chong/.tauri-explorer-forward-history-uSVCVO/child-batch-a-f6b002e6.txt",
-          "/home/chong/.tauri-explorer-forward-history-uSVCVO/child-batch-b-f6b002e6.txt"
+          "/home/user/.tauri-explorer-forward-history-uSVCVO/child-batch-a-f6b002e6.txt",
+          "/home/user/.tauri-explorer-forward-history-uSVCVO/child-batch-b-f6b002e6.txt"
         ],
         "survivorEntries": [
           "held-493db31d.txt",
@@ -114,8 +114,8 @@
           "pid": 1741982,
           "token": "376d70a7-cb03-4d5b-8c2c-09d2327505da"
         },
-        "original": "/home/chong/.tauri-explorer-forward-history-uSVCVO/child-52f3e768.txt",
-        "renamed": "/home/chong/.tauri-explorer-forward-history-uSVCVO/child-52f3e768-renamed.txt",
+        "original": "/home/user/.tauri-explorer-forward-history-uSVCVO/child-52f3e768.txt",
+        "renamed": "/home/user/.tauri-explorer-forward-history-uSVCVO/child-52f3e768-renamed.txt",
         "survivorEntries": [
           "child-52f3e768-renamed.txt",
           "held-493db31d.txt",
@@ -159,7 +159,7 @@
     "clippyExitCode": 0,
     "clippyLog": "/tmp/windows-shell-cross-clippy.log",
     "manifest": "[package]\nname = \"windows-restore-check\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nlog = \"0.4\"\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\ntempfile = \"3\"\nthiserror = \"2\"\ntokio = { version = \"1\", features = [\"rt\", \"sync\"] }\ntrash = \"=5.2.6\"\nwindows = { version = \"=0.61.3\", features = [\"Win32_Foundation\", \"Win32_Globalization\", \"Win32_System_Com\", \"Win32_UI_Shell\", \"Win32_UI_Shell_PropertiesSystem\"] }\nwindows-core = \"=0.61.2\"\n\n[workspace]\n",
-    "harness": "//! Cross-target compile harness for the actual Windows restore integration.\n//!\n//! The shims below replace unrelated Tauri application infrastructure only;\n//! batch, trash, error, adapter, policy, and their source-included tests are\n//! imported directly from the repository files.\n\nextern crate self as tauri;\n\n#[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/error.rs\"]\npub mod error;\n\npub mod async_runtime {\n    use std::future::Future;\n\n    pub fn spawn_blocking<F, R>(function: F) -> tokio::task::JoinHandle<R>\n    where\n        F: FnOnce() -> R + Send + 'static,\n        R: Send + 'static,\n    {\n        tokio::task::spawn_blocking(function)\n    }\n\n    pub fn block_on<F: Future>(future: F) -> F::Output {\n        tokio::runtime::Builder::new_current_thread()\n            .enable_all()\n            .build()\n            .expect(\"build shim runtime\")\n            .block_on(future)\n    }\n}\n\npub mod files {\n    use crate::error::AppError;\n    use std::path::Path;\n\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/batch/mod.rs\"]\n    pub mod batch;\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/restore_outcome.rs\"]\n    pub mod restore_outcome;\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/trash.rs\"]\n    pub mod trash;\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/windows_restore.rs\"]\n    pub mod windows_restore;\n\n    // Explicit shims for unrelated file infrastructure referenced by trash.rs.\n    pub(crate) fn is_network_share(_path: &Path) -> bool {\n        false\n    }\n\n    // Retained as an explicit shim for source compatibility with files/mod.rs;\n    // current Windows trash paths use the dedicated worker directly.\n    #[allow(dead_code)]\n    pub(crate) async fn run_blocking<T, F>(function: F) -> Result<T, AppError>\n    where\n        T: Send + 'static,\n        F: FnOnce() -> Result<T, AppError> + Send + 'static,\n    {\n        match crate::async_runtime::spawn_blocking(function).await {\n            Ok(result) => result,\n            Err(error) => Err(AppError::WorkerFailed(error.to_string())),\n        }\n    }\n\n    pub mod file_ops {\n        use crate::error::AppError;\n        use std::{fs, path::Path};\n\n        pub(crate) fn remove_entry_at(path: &Path) -> Result<(), AppError> {\n            let metadata = fs::symlink_metadata(path)?;\n            if metadata.is_dir() {\n                fs::remove_dir_all(path)?;\n            } else if metadata.file_type().is_symlink() {\n                fs::remove_file(path).or_else(|_| fs::remove_dir(path))?;\n            } else {\n                fs::remove_file(path)?;\n            }\n            Ok(())\n        }\n    }\n}\n",
+    "harness": "//! Cross-target compile harness for the actual Windows restore integration.\n//!\n//! The shims below replace unrelated Tauri application infrastructure only;\n//! batch, trash, error, adapter, policy, and their source-included tests are\n//! imported directly from the repository files.\n\nextern crate self as tauri;\n\n#[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/error.rs\"]\npub mod error;\n\npub mod async_runtime {\n    use std::future::Future;\n\n    pub fn spawn_blocking<F, R>(function: F) -> tokio::task::JoinHandle<R>\n    where\n        F: FnOnce() -> R + Send + 'static,\n        R: Send + 'static,\n    {\n        tokio::task::spawn_blocking(function)\n    }\n\n    pub fn block_on<F: Future>(future: F) -> F::Output {\n        tokio::runtime::Builder::new_current_thread()\n            .enable_all()\n            .build()\n            .expect(\"build shim runtime\")\n            .block_on(future)\n    }\n}\n\npub mod files {\n    use crate::error::AppError;\n    use std::path::Path;\n\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/batch/mod.rs\"]\n    pub mod batch;\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/restore_outcome.rs\"]\n    pub mod restore_outcome;\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/trash.rs\"]\n    pub mod trash;\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/windows_restore.rs\"]\n    pub mod windows_restore;\n\n    // Explicit shims for unrelated file infrastructure referenced by trash.rs.\n    pub(crate) fn is_network_share(_path: &Path) -> bool {\n        false\n    }\n\n    // Retained as an explicit shim for source compatibility with files/mod.rs;\n    // current Windows trash paths use the dedicated worker directly.\n    #[allow(dead_code)]\n    pub(crate) async fn run_blocking<T, F>(function: F) -> Result<T, AppError>\n    where\n        T: Send + 'static,\n        F: FnOnce() -> Result<T, AppError> + Send + 'static,\n    {\n        match crate::async_runtime::spawn_blocking(function).await {\n            Ok(result) => result,\n            Err(error) => Err(AppError::WorkerFailed(error.to_string())),\n        }\n    }\n\n    pub mod file_ops {\n        use crate::error::AppError;\n        use std::{fs, path::Path};\n\n        pub(crate) fn remove_entry_at(path: &Path) -> Result<(), AppError> {\n            let metadata = fs::symlink_metadata(path)?;\n            if metadata.is_dir() {\n                fs::remove_dir_all(path)?;\n            } else if metadata.file_type().is_symlink() {\n                fs::remove_file(path).or_else(|_| fs::remove_dir(path))?;\n            } else {\n                fs::remove_file(path)?;\n            }\n            Ok(())\n        }\n    }\n}\n",
     "scope": "Actual error, batch, trash/index, adapter/policy and included test sources. Explicit shims for unrelated Tauri runtime/file helpers. This is compilation, not test execution or a full Windows application build.",
     "windowsRuntimeTestsExecuted": 0
   },

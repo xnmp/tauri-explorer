@@ -166,3 +166,5 @@ plist = "1.8"
 tokio = { version = "1", features = ["macros", "time"] }
 proptest = "1.11"
 tempfile = "3"
+# A bound, never-listening loopback socket: a port that stays refused (#2067).
+socket2 = "0.6"

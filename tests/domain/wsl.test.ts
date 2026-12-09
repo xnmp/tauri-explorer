@@ -32,7 +32,7 @@ describe("isWslDistroRoot", () => {
 
 describe("isWslHome", () => {
   it("matches a user's home directory inside a distro", () => {
-    expect(isWslHome("\\\\wsl.localhost\\Ubuntu-24.04\\home\\chong")).toBe(true);
+    expect(isWslHome("\\\\wsl.localhost\\Ubuntu-24.04\\home\\user")).toBe(true);
     expect(isWslHome("//wsl.localhost/ubuntu/home/myuser")).toBe(true);
   });
 

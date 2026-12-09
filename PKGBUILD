@@ -1,4 +1,4 @@
-# Maintainer: xnmp <chonw89@gmail.com>
+# Maintainer: xnmp <12470190+xnmp@users.noreply.github.com>
 pkgname=tauri-explorer
 # Single source of truth: derive the version from package.json so the
 # package never drifts from the app (it sat at 0.2.7 while the app was

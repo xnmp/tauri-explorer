@@ -19,7 +19,7 @@
     ],
     "startedAt": "2026-10-02T17:52:43.000Z",
     "completedAt": "2026-10-02T17:53:31.765Z",
-    "binary": "/home/chong/Repos/tauri-explorer/.claude/worktrees/issue17-native-cache/debug/tauri-explorer",
+    "binary": "/home/user/Repos/tauri-explorer/.claude/worktrees/issue17-native-cache/debug/tauri-explorer",
     "binarySha256": "f1eea1f198cf0e8776f4495a763c0c83663178d5ea30e35a340756ea14a1fb3c",
     "binaryBytes": 690203440,
     "binaryModifiedAt": "2026-10-02T17:53:31.620Z"

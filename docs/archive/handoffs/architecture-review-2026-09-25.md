@@ -70,8 +70,8 @@ does not indicate a running Claude agent or autonomous service. Old worktree
 registrations are not evidence that their branches still need merging; inspect
 their PRs and actual changes before deciding whether to retain or remove them.
 
-- Repository: `/home/chong/Repos/tauri-explorer`.
-- Active continuation worktree: `/home/chong/Repos/tauri-explorer/.claude/worktrees/permanent-739`.
+- Repository: `/home/user/Repos/tauri-explorer`.
+- Active continuation worktree: `/home/user/Repos/tauri-explorer/.claude/worktrees/permanent-739`.
 - Branch: `fix/permanent-delete-identity`.
 - WIP commit: **`b68b12cb`**, `wip: reproduce permanent-delete namespace replacement (#739)`.
 - Its parent: **`5f968137`**, the native rename-inverse admission implementation (PR #751).
@@ -83,7 +83,7 @@ their PRs and actual changes before deciding whether to retain or remove them.
 
 The small #739 extraction and two tests were reconstructed from conversation context, then rerun successfully as a *reproduction of failure*. No missing fix was invented. Committed performance evidence, including embedded runner source, survives in the published branches. Old `/tmp` paths in those documents are historical, not currently usable. The shared Cargo target survived, but its current binary must not be assumed to match any previous benchmark build.
 
-Use the explicit author `xnmp <chonw89@gmail.com>` for commits. Git currently reports a stale hooks path, `/home/claudeuser/tauri-explorer/.git/hooks`; it was not changed or bypassed. The current user-supplied AGENTS instructions govern this task; old branch-local Beads instructions are not a reason to abandon GitHub tracking.
+Use the explicit author `xnmp <12470190+xnmp@users.noreply.github.com>` for commits. Git currently reports a stale hooks path, `/home/claudeuser/tauri-explorer/.git/hooks`; it was not changed or bypassed. The current user-supplied AGENTS instructions govern this task; old branch-local Beads instructions are not a reason to abandon GitHub tracking.
 
 ## Exact state of #739
 
@@ -99,7 +99,7 @@ Both tests fail at the assertion that the replacement bytes remain: actual `None
 Reproduction from this worktree:
 
 ```sh
-CARGO_TARGET_DIR=/home/chong/Repos/tauri-explorer/src-tauri/target \
+CARGO_TARGET_DIR=/home/user/Repos/tauri-explorer/src-tauri/target \
   cargo test --manifest-path src-tauri/Cargo.toml --lib permanent_delete::tests -- --nocapture
 ```
 

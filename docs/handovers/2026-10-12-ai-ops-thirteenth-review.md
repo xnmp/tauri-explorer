@@ -2,7 +2,7 @@
 
 Branch `feat/ai-ops-auto-settle`, base HEAD `ab5e4417`, repository `/var/tmp/te-wt2/hops`.
 Review 12 was read in full from
-`/tmp/claude-1000/-home-chong-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops12.out`.
+`/tmp/claude-1000/-home-user-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops12.out`.
 No commit or merge. Findings 2 and 3 are addressed; finding 1's behavior is unchanged.
 
 ## Durable delivery classification (finding 2)
@@ -163,7 +163,7 @@ runtime qualification. All changes remain in the working tree.
 ## Fourteenth review: acquisition/discard precedence and native preparation identity
 
 Starting HEAD `4bd263b5`. Review 13 was read in full from
-`/tmp/claude-1000/-home-chong-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops13.out`.
+`/tmp/claude-1000/-home-user-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops13.out`.
 No commit or merge.
 
 The shared terminal classifier now recognizes a committed provider discarded
@@ -321,7 +321,7 @@ other documented model/platform limits in the thirteenth review remain unchanged
 
 Starting HEAD `9c5a7daa`, branch `feat/ai-ops-auto-settle`. Review 14 was read
 in full from
-`/tmp/claude-1000/-home-chong-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops14.out`.
+`/tmp/claude-1000/-home-user-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops14.out`.
 No commit or merge. Both findings are addressed.
 
 Completion takes the verified receipt returned by the shared terminal classifier,
@@ -613,7 +613,7 @@ remain unchanged. No commit, merge, issue close, deployment or user-desktop acti
 ## Sixteenth review: released preparation presentation settlement
 
 Starting HEAD `55501430`, branch `feat/ai-ops-auto-settle`. Read review 15 in full
-from `/tmp/claude-1000/-home-chong-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops15.out`.
+from `/tmp/claude-1000/-home-user-Repos-TraceExplorer/f4f074e8-00dc-47d2-b20d-ae1d367e1c92/scratchpad/revhops15.out`.
 No commit or merge.
 
 The P1 regression was reproduced before changing production: Accepting job →

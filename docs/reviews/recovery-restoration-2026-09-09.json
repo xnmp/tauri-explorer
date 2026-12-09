@@ -83,7 +83,7 @@
       "exit_code": 0,
       "scope": "Actual native_directory/Unix/permission source and tests plus actual error/trash_mounts dependencies; no ARM runtime, restoration coordinator or full-app compile",
       "manifest": "[package]\nname = \"recovery-permission-arm-check\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nlibc = \"0.2.183\"\nlinux-raw-sys = { version = \"0.12.1\", default-features = false, features = [\"general\", \"no_std\"] }\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\nthiserror = \"2\"\n[dev-dependencies]\ntempfile = \"3\"\n",
-      "lib": "#[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/error.rs\"]\nmod error;\npub mod files {\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/trash_mounts.rs\"]\n    mod trash_mounts;\n    #[path = \"/home/chong/Repos/tauri-explorer/src-tauri/src/files/native_directory.rs\"]\n    pub mod native_directory;\n}\n"
+      "lib": "#[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/error.rs\"]\nmod error;\npub mod files {\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/trash_mounts.rs\"]\n    mod trash_mounts;\n    #[path = \"/home/user/Repos/tauri-explorer/src-tauri/src/files/native_directory.rs\"]\n    pub mod native_directory;\n}\n"
     },
     "windows": {
       "command": "cargo check --offline --manifest-path /tmp/recovery-private-storage-check/Cargo.toml --target x86_64-pc-windows-gnu --tests",

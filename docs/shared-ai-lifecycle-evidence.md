@@ -128,7 +128,7 @@ the `committed-*` pair ran on the committed (formatted) source.
 
 ```sh
 cd /tmp/te-shared-ai-host
-export TE_LIFECYCLE_NATIVE_FIXTURE=1 CARGO_TARGET_DIR=/home/chong/Repos/tauri-explorer/src-tauri/target
+export TE_LIFECYCLE_NATIVE_FIXTURE=1 CARGO_TARGET_DIR=/home/user/Repos/tauri-explorer/src-tauri/target
 for test in \
   installed_plugins::backend::native_tests::native_private_preflight_retirement_and_shutdown \
   installed_plugins::backend::native_recovery_tests::native_startup_recovery_holds_readiness_and_shutdown_for_actual_io
@@ -162,8 +162,8 @@ its log is `/tmp/te-lifecycle-full-host-native-short-temp.log`. These broad runs
 have not yet established a fully passing library suite. The intermediate command was:
 
 ```sh
-mkdir -p /home/chong/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target/host-suite-temp
-TMPDIR=/home/chong/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target/host-suite-temp CARGO_TARGET_DIR=/home/chong/Repos/tauri-explorer/src-tauri/target cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=4
+mkdir -p /home/user/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target/host-suite-temp
+TMPDIR=/home/user/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target/host-suite-temp CARGO_TARGET_DIR=/home/user/Repos/tauri-explorer/src-tauri/target cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=4
 ```
 
 Do not substitute a partial checkpoint's tests or this broker fixture for final

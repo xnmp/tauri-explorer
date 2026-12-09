@@ -29,12 +29,12 @@ it("dismissal survives a new store loaded from persisted history", async () => {
   expect(reloaded.recentEntries.map(entry => entry.path)).toEqual([target]);
 });
 it("canonical Windows aliases share dismissal and qualifying-use recovery", () => {
-  seed("C:/Users/Chong/Work");
-  frecencyStore.dismissRecent("c:\\users\\chong\\work\\");
+  seed("C:/Users/User/Work");
+  frecencyStore.dismissRecent("c:\\users\\user\\work\\");
   expect(frecencyStore.recentEntries).toHaveLength(0);
-  const reduced = frecencyStore.getScore("C:/Users/Chong/Work");
-  frecencyStore.recordFileAction("C:\\Users\\CHONG\\Work\\again.txt");
-  expect(frecencyStore.getScore("c:/users/chong/work")).toBeGreaterThan(reduced);
+  const reduced = frecencyStore.getScore("C:/Users/User/Work");
+  frecencyStore.recordFileAction("C:\\Users\\USER\\Work\\again.txt");
+  expect(frecencyStore.getScore("c:/users/user/work")).toBeGreaterThan(reduced);
   expect(frecencyStore.recentEntries).toHaveLength(1);
 });
 it("repeated downvotes safely reach zero without changing another score", () => {

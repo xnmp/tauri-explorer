@@ -9,8 +9,8 @@ is not overwritten. It reuses the existing Trace Cargo cache.
 
 ```sh
 python3 src-tauri/test_support/legacy_trace_preflight.py \
-  --trace-checkout /home/chong/Repos/TraceExplorer/.worktrees/shared-ai-services \
-  --target-dir /home/chong/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target \
+  --trace-checkout /home/user/Repos/TraceExplorer/.worktrees/shared-ai-services \
+  --target-dir /home/user/Repos/TraceExplorer/.worktrees/shared-ai-services/src-tauri/target \
   --evidence /tmp/te-legacy-sdk2-preflight-evidence-2
 ```
 

@@ -684,6 +684,13 @@ impl WorkspaceView {
         &self.suggestions
     }
 
+    /// Whether a modal surface is open (`dialogStore.hasModalOpen` over
+    /// `OVERLAY_IDS`): a dialog, Quick Open, the command palette or the
+    /// theme picker. Fullscreen preview is not one.
+    pub fn modal_open(&self) -> bool {
+        self.overlay.is_some() || self.picker.is_some() || self.theme_picker.is_some()
+    }
+
     pub fn picker(&self) -> Option<Entity<Picker>> {
         self.picker.as_ref().map(|(p, _)| p.clone())
     }
@@ -920,7 +927,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
-        if self.overlay.is_none() && self.picker.is_none() && self.theme_picker.is_none() {
+        if !self.modal_open() {
             let from_outside = !self
                 .panes
                 .values()
@@ -3128,19 +3135,19 @@ impl Render for WorkspaceView {
             // WebView id only, wherever in the window it is handled; like
             // `executeCommand`, only one whose `when` admits it.
             .capture_action(cx.listener(|this, a: &Run, _, cx| {
-                if this.overlay.is_none() && available(a.0, this.availability(cx)) {
+                if !this.modal_open() && available(a.0, this.availability(cx)) {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )
                 }
             }))
-            // An open dialog owns the keyboard (`admitsCommandDestination`,
-            // `resolveWindowKey`'s modal "pass"): no window command runs,
-            // the palette's key included, until it closes. A dialog's own
-            // use of a command (Settings' Filter key) is handled before it
-            // bubbles here.
+            // An open dialog or picker owns the keyboard
+            // (`admitsCommandDestination`, `resolveWindowKey`'s modal
+            // "pass"): no window command runs, the palette's key included,
+            // until it closes. A dialog's own use of a command (Settings'
+            // Filter key) is handled before it bubbles here.
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                if this.overlay.is_none() {
+                if !this.modal_open() {
                     this.run(a.0, w, cx)
                 }
             }))

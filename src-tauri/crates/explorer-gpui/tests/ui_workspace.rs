@@ -3546,3 +3546,28 @@ fn the_downvote_button_leaves_the_keyboard_in_quick_open(cx: &mut TestAppContext
         "Escape closes"
     );
 }
+
+/// `OVERLAY_IDS`: Quick Open, the command palette and the theme picker are
+/// modal like the dialogs, so a window command (Ctrl+T) pressed in one
+/// opens no tab behind it; each still works once it closes.
+#[gpui_kit::test]
+fn pickers_own_the_keyboard_like_dialogs(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let tabs = tab_count(cx, &fx);
+    for open in ["ctrl-p", "ctrl-shift-p", "theme"] {
+        if open == "theme" {
+            run(cx, &fx, CommandId::SwitchTheme);
+            assert!(fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_some()));
+        } else {
+            keys(cx, &fx, open);
+            assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_some()), "{open}");
+        }
+        keys(cx, &fx, "ctrl-t");
+        assert_eq!(tab_count(cx, &fx), tabs, "no tab behind {open}");
+        keys(cx, &fx, "escape");
+        assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_none()
+            && ws.theme_picker().is_none()));
+    }
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 1);
+}

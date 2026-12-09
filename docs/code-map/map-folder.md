@@ -118,6 +118,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `CommandPalette.svelte` — Ctrl+Shift+P command palette UI.
 - `QuickOpen.svelte` — Ctrl+P fuzzy file finder: rendering, keyboard handling and store wiring over `state/quick-open-session` (#1577).
 - `PickerQuickOpen.svelte` — Quick Open for the portal file-picker window (#190).
+- `PickerPane.svelte` — single-pane Explorer surface for the portal file picker (reuses `NavigationBar`, 1-layer `MillerColumns`, and `FileList`; #2087).
 - `ContentSearchDialog.svelte` — Ctrl+Shift+F grep-across-files dialog + streamed results.
 - `OptionPicker.svelte` — generic secondary list picker.
 - `ContextMenu.svelte` — right-click menu renderer (items from context-menu stores).

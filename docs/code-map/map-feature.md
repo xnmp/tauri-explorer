@@ -130,7 +130,7 @@ backend for E2E/browser).
 
 ## System file picker
 
-- `components/FilePicker.svelte`, `composables/use-type-ahead.svelte.ts` — lightweight Miller-column selection, type-to-select and Enter folder navigation, Ctrl+F active-column filtering; text fields and Quick Open retain keyboard ownership.
+- `components/FilePicker.svelte`, `components/PickerPane.svelte`, `composables/use-type-ahead.svelte.ts` — ephemeral single-pane Explorer session (`windowTabsManager.initEphemeral`, `explorer.setEntryFilter`) reusing `Sidebar` (bookmarks/quick access/recent/drives), `NavigationBar` (`BreadcrumbAutocomplete` + `FilterBar`), 1-layer `MillerColumns`, and `FileList`, with no Explorer status bar (#2087). Type-to-select, Enter folder navigation/confirmation, Ctrl+L address bar autocomplete, and Ctrl+F folder filtering; text fields and Quick Open retain keyboard ownership.
 - `domain/search.ts` — pure fuzzy-search result contract shared by API and ranking.
 - `components/PickerQuickOpen.svelte`, `domain/picker-search.ts`, `state/picker-search.ts` — Ctrl+P starts with refreshed recents/frequent folders, merges debounced recursive results and limits rendering to 20; input/closure revoke stale responses.
 - `domain/history.ts`, `api/history.ts`, `state/shared-history.ts`, `state/recent-files.svelte.ts`, `state/frecency.svelte.ts` — bounded validated local mirrors and native granular IPC writes; refresh canonical shared history before Quick Open and flush accepted writes before picker response.

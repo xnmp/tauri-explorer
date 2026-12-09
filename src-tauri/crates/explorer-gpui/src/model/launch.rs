@@ -27,7 +27,8 @@ pub struct Process {
     pub appdir: Option<PathBuf>,
     /// `$OWD`, the folder an AppImage was started from: AppRun changes
     /// into `$APPDIR/usr` first, so a relative path argument is this
-    /// folder's. Only read when `$APPIMAGE` is set too.
+    /// folder's. Read when `$APPIMAGE` is set too, and trusted only when
+    /// this executable is inside `$APPDIR` ([`Self::relative_base`]).
     pub owd: Option<PathBuf>,
     pub home: Option<PathBuf>,
 }
@@ -50,9 +51,26 @@ impl Process {
     }
 
     /// The folder a relative path argument is relative to: where the user
-    /// started the AppImage, else the working directory.
+    /// started the AppImage, else the working directory. Children inherit
+    /// `$APPIMAGE`, `$APPDIR` and `$OWD`, so a shell started from the
+    /// AppImage instance's terminal sees them too: `$OWD` counts only for
+    /// the executable the AppImage itself runs, inside `$APPDIR`.
     fn relative_base(&self) -> Option<&Path> {
-        self.owd.as_deref().or(self.cwd.as_deref())
+        self.owd
+            .as_deref()
+            .filter(|_| self.runs_inside_appdir())
+            .or(self.cwd.as_deref())
+    }
+
+    /// Whether the executable lives inside `$APPDIR` (the mounted image).
+    fn runs_inside_appdir(&self) -> bool {
+        let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        match (self.exe_dir.as_deref(), self.appdir.as_deref()) {
+            (Some(exe_dir), Some(appdir)) if appdir.is_absolute() && appdir != Path::new("/") => {
+                canonical(exe_dir).starts_with(canonical(appdir))
+            }
+            _ => false,
+        }
     }
 
     /// A path argument (wire text) made absolute against
@@ -296,6 +314,7 @@ mod tests {
         std::fs::create_dir(mount.join("usr/sub")).unwrap();
         let process = Process {
             cwd: Some(mount.join("usr")),
+            exe_dir: Some(mount.join("usr/bin")),
             appdir: Some(mount.clone()),
             owd: Some(work.path().to_path_buf()),
             ..Default::default()
@@ -307,6 +326,45 @@ mod tests {
         assert_eq!(
             forwarded_request(["sub"], &process).path,
             crate::domain::wire::to_wire(&work.path().join("sub"))
+        );
+    }
+
+    /// A shell started from the AppImage instance's terminal inherits
+    /// `$APPIMAGE`, `$APPDIR` and `$OWD`, but is not the image's: its
+    /// relative argument is its own working directory's, not the folder
+    /// the AppImage was once started from.
+    #[test]
+    fn an_inherited_owd_does_not_move_another_executables_argument() {
+        let (_dir, mount) = appimage();
+        let stale = tempfile::tempdir().unwrap();
+        let here = tempfile::tempdir().unwrap();
+        let installed = tempfile::tempdir().unwrap();
+        for dir in [stale.path(), here.path()] {
+            std::fs::create_dir(dir.join("sub")).unwrap();
+        }
+        let process = Process {
+            cwd: Some(here.path().to_path_buf()),
+            exe_dir: Some(installed.path().to_path_buf()),
+            appdir: Some(mount.clone()),
+            owd: Some(stale.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert_eq!(
+            launch_dir(["sub"], &process),
+            Some(wire(&here.path().join("sub")))
+        );
+        assert_eq!(
+            forwarded_request(["sub"], &process).path,
+            crate::domain::wire::to_wire(&here.path().join("sub"))
+        );
+        let unknown_exe = Process {
+            exe_dir: None,
+            ..process
+        };
+        assert_eq!(
+            launch_dir(["sub"], &unknown_exe),
+            Some(wire(&here.path().join("sub"))),
+            "an executable of unknown place is not the image's"
         );
     }
 

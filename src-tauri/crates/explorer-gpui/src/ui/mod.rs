@@ -721,6 +721,7 @@ pub fn run(launch: Launch) {
             })
             .detach();
             init(state, cx);
+            preview::video::follow_ffmpeg_setting(cx);
             drives::start(cx);
             #[cfg(target_os = "linux")]
             if let Some(owner) = owner {

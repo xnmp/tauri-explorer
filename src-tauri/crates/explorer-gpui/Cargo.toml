@@ -80,6 +80,10 @@ katex-native = "=0.1.1"
 # The Markdown preview's math delimiters are found on the mdast the
 # TextView parses with (already in the graph through gpui-component).
 markdown = "1"
+# Video previews' sound (`model::video::speaker`): the default output
+# device, one stream per playing video. Apache-2.0. On Linux it links ALSA,
+# so building needs its headers (`alsa-lib`; `libasound2-dev` on Debian and
+# Ubuntu).
 cpal = "=0.18.2"
 
 [target.'cfg(unix)'.dependencies]

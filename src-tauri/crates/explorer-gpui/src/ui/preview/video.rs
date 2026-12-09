@@ -1553,6 +1553,24 @@ impl VideoPlayer {
     }
 }
 
+/// The FFmpeg-path setting (`ffmpegPath`, `a284dfade`): handed to the
+/// platform at start and whenever it changes, so video previews, frames and
+/// cover art use the binary it names (empty: PATH, then the install
+/// locations the platform knows, winget's included).
+pub fn follow_ffmpeg_setting(cx: &mut App) {
+    let mut applied: Option<String> = None;
+    let mut apply = move |cx: &mut App| {
+        let wanted = AppState::get(cx).settings.ffmpeg_path.clone();
+        if applied.as_ref() != Some(&wanted) {
+            applied = Some(wanted.clone());
+            // It only swaps the platform's override; nothing to wait for.
+            futures::executor::block_on(explorer_platform::thumbnails::set_ffmpeg_path(wanted));
+        }
+    };
+    apply(cx);
+    cx.observe_global::<AppState>(apply).detach();
+}
+
 /// `--background-solid`: the theme background, opaque.
 fn solid(tk: &Tokens) -> Hsla {
     tk.c(|t| {

@@ -1004,3 +1004,33 @@ fn a_video_is_contained_with_reachable_controls_in_every_dock(cx: &mut TestAppCo
         }
     }
 }
+
+/// The FFmpeg-path setting reaches the platform the decoder asks
+/// (`a284dfade`): a binary named there is the one used, and clearing it
+/// goes back to finding one.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_ffmpeg_path_setting_names_the_decoder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // A binary that runs (`-version` succeeds) without being ffmpeg.
+    let Some(stand_in) = ["/usr/bin/true", "/bin/true"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+    else {
+        return;
+    };
+    let named = fx.root.join("my-ffmpeg");
+    std::os::unix::fs::symlink(&stand_in, &named).unwrap();
+    cx.update(video::follow_ffmpeg_setting);
+    let wire = named.to_string_lossy().into_owned();
+    update_settings(cx, &fx, |s| s.ffmpeg_path = wire);
+    let found = explorer_platform::thumbnails::ffmpeg_path();
+    update_settings(cx, &fx, |s| s.ffmpeg_path = String::new());
+    assert_eq!(found, Some(named.clone()), "the named binary");
+    assert_ne!(
+        explorer_platform::thumbnails::ffmpeg_path(),
+        Some(named),
+        "cleared, the platform finds its own"
+    );
+}

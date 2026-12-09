@@ -664,17 +664,18 @@ pub fn strip_lead(t: &LayoutTokens, area_left: f32) -> StripLead {
 }
 
 /// Whether the seam needs the raster: rounded surface corners, tab shadows,
-/// a fillet-less cutout strip (Hairline Ledger), or a shaded strip on a
-/// translucent title bar. A flat filleted seam on an opaque bar keeps its
+/// a fillet-less cutout strip (Hairline Ledger), or a shaded strip over a
+/// window material. A flat filleted seam on an opaque window keeps its
 /// quads, and standalone card tabs (Soft Cards) draw none. Under a window
-/// material the active tab is a hole in the shade showing the bar's
-/// surface (`window-surfaces.css`, #1789): a tab painted over the shade
-/// would stack two translucent layers and hide more of the material.
+/// material (the window body lets it through) the active tab is a hole in
+/// the shade showing the bar's surface (`window-surfaces.css`, #1789): a
+/// tab painted over the shade would stack two translucent layers and hide
+/// more of the material.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
-    let translucent_bar = t.tab.titlebar.is_some_and(|c| c.3 < 255);
+    let over_material = t.app.color.3 < 255;
     t.tab.owns_window
         && (t.tab.surface_radius > 0.0
             || t.tab.lift.is_some()
             || t.tab.key.is_some()
-            || (t.tab.shade.3 > 0 && (!t.tab.fillets || translucent_bar)))
+            || (t.tab.shade.3 > 0 && (!t.tab.fillets || over_material)))
 }

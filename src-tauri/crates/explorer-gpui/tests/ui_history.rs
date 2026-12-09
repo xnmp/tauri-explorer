@@ -699,6 +699,41 @@ fn closing_the_window_right_after_a_delete_still_refreshes(cx: &mut TestAppConte
     );
 }
 
+/// `file-history-lifetime.spec.ts` ("settles an accepted Undo after its
+/// window closes"): Undo is admitted when it is invoked, not when its work
+/// first runs, so a window that closes in the same turn, before the work is
+/// ever polled and while its history is retired, still undoes the rename,
+/// and the other window lists the original name again.
+#[gpui_kit::test]
+fn an_undo_invoked_as_its_window_closes_is_still_carried_out(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    assert!(fx.root.join("renamed.txt").is_file());
+    let (other, other_ws) = open_workspace(cx, s(&fx.root));
+    common::settle(cx, other, 3);
+    assert!(names_in(cx, &other_ws).contains(&"renamed.txt".to_string()));
+
+    cx.update_window(fx.handle, |_, w, cx| {
+        explorer_gpui::ui::mutations::run_history(
+            explorer_gpui::model::mutations::Direction::Undo,
+            w,
+            cx,
+        );
+        w.remove_window();
+    })
+    .unwrap();
+    common::settle(cx, other, 3);
+    assert!(cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none());
+
+    assert!(fx.root.join("notes.txt").is_file(), "the undo ran");
+    assert!(!fx.root.join("renamed.txt").exists());
+    let listed = names_in(cx, &other_ws);
+    assert!(
+        listed.contains(&"notes.txt".to_string()) && !listed.contains(&"renamed.txt".to_string()),
+        "{listed:?}"
+    );
+}
+
 /// Undo refused while a transfer waits on its conflict prompt (from the
 /// palette's handler, as a key would be swallowed by the modal prompt)
 /// still says why, though the prompt has focus.

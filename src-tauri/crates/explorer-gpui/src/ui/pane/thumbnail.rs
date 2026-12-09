@@ -23,7 +23,7 @@ use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
 
 /// Most folder previews watched at once per pane. `NotifyWatcher` makes one
-/// watcher (an inotify instance and a thread) per folder, and Linux allows
+/// watcher (an inotify instance and two threads) per folder, and Linux allows
 /// 128 instances per user by default, so this stays small until the watches
 /// share one watcher; a folder past the cap refreshes with its listing.
 const MAX_PREVIEW_WATCHES: usize = 12;

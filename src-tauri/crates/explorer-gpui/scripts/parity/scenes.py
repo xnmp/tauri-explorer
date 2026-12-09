@@ -213,6 +213,15 @@ scene("git-graph-narrow", "Git graph, narrow window", size=NARROW, path="explore
       settings={"enableGitGraph": True},
       steps=GG_OPEN + gg_click(450, 95),
       notes="Narrow 900x700 layout: header alignment, horizontal scroll, single-line changed-file names.")
+# Batch GG2: the header's column menu with Avatars and the separate "Use
+# Gravatar" consent row and its caption. Offline: the fixture's author is
+# parity@example.invalid and Gravatar stays off, so neither app looks anything
+# up. The header centre sits one row pitch (38px) above the first row's (56).
+scene("git-graph-column-menu", "Git graph: column menu with avatar and Gravatar options",
+      path="explorer-demo-repo", settings={"enableGitGraph": True},
+      steps=GG_OPEN + [("pointer", "move", 480, 20, "click", "right"), ("wait", 1.0)],
+      notes="Column menu: Author/Date/Commit/Parent, Avatars (checked), Use Gravatar (unchecked) with its 11px "
+            "tertiary caption, then the detail/merge-muting/tracing toggles (PS-43a, R:gg-12).")
 # Batch SC2: status chips and tinted names in the demo repository, and the
 # repository folder (Git colour, branch glyph knocked out in the window
 # background) beside ordinary folders, in every view. Carets are on in the

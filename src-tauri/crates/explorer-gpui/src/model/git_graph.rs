@@ -118,6 +118,17 @@ pub struct Snapshot {
 #[derive(Debug, Default)]
 pub struct GraphSnapshotCache {
     entries: Vec<(CacheKey, Snapshot)>,
+    /// When each repository was last invalidated, on [`Self::clock`]. A
+    /// load records [`Self::stamp`] before reading and publishes only if
+    /// its repository was not invalidated since, so a change seen during
+    /// the read never leaves a stale snapshot behind. Bounded by
+    /// [`INVALIDATIONS_MAX`]: a dropped entry raises `floor`.
+    invalidated: std::collections::HashMap<String, u64>,
+    clock: u64,
+    /// The latest dropped invalidation: a repository without an entry
+    /// counts as invalidated then, so dropping never lets a load that
+    /// started before it publish.
+    floor: u64,
     /// Count of backend `load_history` invocations (test probe for #505).
     pub log_loads: u64,
 }
@@ -153,7 +164,27 @@ impl GraphSnapshotCache {
         Some(snap)
     }
 
-    pub fn put(&mut self, root: &str, filter: &GraphFilter, snapshot: Snapshot) {
+    /// The moment a load starts reading, to pass to [`Self::put`].
+    pub fn stamp(&self) -> u64 {
+        self.clock
+    }
+
+    fn invalidated_at(&self, root: &str) -> u64 {
+        self.invalidated.get(root).copied().unwrap_or(self.floor)
+    }
+
+    /// Keeps `snapshot`, whose read started at [`Self::stamp`] `read_at`,
+    /// unless `root` was invalidated since. Returns whether it was kept.
+    pub fn put(
+        &mut self,
+        root: &str,
+        filter: &GraphFilter,
+        snapshot: Snapshot,
+        read_at: u64,
+    ) -> bool {
+        if self.invalidated_at(root) > read_at {
+            return false;
+        }
         let key = CacheKey::new(root, filter);
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             self.entries.remove(pos);
@@ -163,11 +194,85 @@ impl GraphSnapshotCache {
             let excess = self.entries.len() - GRAPH_CACHE_MAX;
             self.entries.drain(..excess);
         }
+        true
     }
 
     /// Drops every cached variant of `root` (all filters and local-only modes).
     pub fn evict_repo(&mut self, root: &str) {
+        self.clock += 1;
+        self.invalidated.insert(root.to_string(), self.clock);
+        if self.invalidated.len() > INVALIDATIONS_MAX {
+            let oldest = self
+                .invalidated
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(r, at)| (r.clone(), *at));
+            if let Some((r, at)) = oldest {
+                self.invalidated.remove(&r);
+                self.floor = self.floor.max(at);
+            }
+        }
         self.entries.retain(|(k, _)| k.root != root);
+    }
+
+    /// How many repositories' invalidations are remembered.
+    pub fn invalidations_held(&self) -> usize {
+        self.invalidated.len()
+    }
+
+    /// The repositories with a cached snapshot.
+    pub fn roots(&self) -> HashSet<String> {
+        self.entries.iter().map(|(k, _)| k.root.clone()).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Repositories whose last invalidation [`GraphSnapshotCache`] remembers.
+pub const INVALIDATIONS_MAX: usize = 256;
+
+/// Entries the commit-file cache keeps (`git-commit-files-cache.ts`, #431).
+pub const COMMIT_FILES_MAX: usize = 50;
+
+/// The changed files of commits already opened, by repository and OID
+/// (#431, A:203): a commit's files never change, so reopening one needs no
+/// second read. The Uncommitted Changes row is never cached here.
+#[derive(Debug, Default)]
+pub struct CommitFilesCache {
+    entries: Vec<((String, String), Vec<ChangedFile>)>,
+    /// Reads that went to git (test probe).
+    pub loads: u64,
+}
+
+impl CommitFilesCache {
+    pub fn get(&mut self, root: &str, oid: &str) -> Option<Vec<ChangedFile>> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|((r, o), _)| r == root && o == oid)?;
+        let entry = self.entries.remove(pos);
+        let files = entry.1.clone();
+        self.entries.push(entry);
+        Some(files)
+    }
+
+    pub fn put(&mut self, root: &str, oid: &str, files: Vec<ChangedFile>) {
+        if oid == UNCOMMITTED_OID {
+            return;
+        }
+        self.entries.retain(|((r, o), _)| !(r == root && o == oid));
+        self.entries
+            .push(((root.to_string(), oid.to_string()), files));
+        if self.entries.len() > COMMIT_FILES_MAX {
+            let excess = self.entries.len() - COMMIT_FILES_MAX;
+            self.entries.drain(..excess);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -283,6 +388,24 @@ pub fn load_working(root: &str) -> Vec<ChangedFile> {
     let Ok(summary) = git_scm::collect_status(&repo) else {
         return Vec::new();
     };
+    working_files(&summary)
+}
+
+/// Blocking: [`load_working`] through the scan it shares with the Source
+/// Control panel (A:203): a scan that started at or after `floor`.
+pub fn load_working_shared(
+    scans: &crate::model::status_scan::StatusScans,
+    root: &str,
+    floor: std::time::Instant,
+) -> Vec<ChangedFile> {
+    match scans.scan(root, floor).as_ref() {
+        Ok(summary) => working_files(summary),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The Uncommitted Changes row's files, from a status summary.
+pub fn working_files(summary: &git_scm::GitStatusSummary) -> Vec<ChangedFile> {
     let mut out = Vec::new();
     for (section, list) in [
         (WorkingSection::Staged, &summary.staged),
@@ -1713,19 +1836,60 @@ mod tests {
             local_only: true,
             ..Default::default()
         };
-        cache.put(&root, &default_filter, snap.clone());
-        cache.put(&root, &local_filter, snap.clone());
+        cache.put(&root, &default_filter, snap.clone(), 0);
+        cache.put(&root, &local_filter, snap.clone(), 0);
         assert!(cache.get(&root, &default_filter).is_some());
         cache.evict_repo(&root);
         assert!(cache.get(&root, &default_filter).is_none());
         assert!(cache.get(&root, &local_filter).is_none());
 
         for i in 0..(GRAPH_CACHE_MAX + 4) {
-            cache.put(&format!("/repo/{i}"), &default_filter, snap.clone());
+            cache.put(&format!("/repo/{i}"), &default_filter, snap.clone(), 0);
         }
         assert_eq!(cache.len(), GRAPH_CACHE_MAX);
         assert!(cache.get("/repo/0", &default_filter).is_none());
         assert!(cache.get("/repo/4", &default_filter).is_some());
+    }
+
+    /// A snapshot read before an invalidation is not kept: the change may
+    /// postdate the read.
+    #[test]
+    fn a_snapshot_read_before_an_invalidation_is_not_kept() {
+        let (_d, root) = repo();
+        let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
+        let mut cache = GraphSnapshotCache::default();
+        let filter = GraphFilter::default();
+        let read_at = cache.stamp();
+        cache.evict_repo(&root); // a change lands during the read
+        assert!(!cache.put(&root, &filter, snap.clone(), read_at));
+        assert!(cache.get(&root, &filter).is_none());
+        // Another repository's change during a read does not matter.
+        let read_at = cache.stamp();
+        cache.evict_repo("/elsewhere");
+        assert!(cache.put(&root, &filter, snap, read_at));
+        assert!(cache.get(&root, &filter).is_some());
+    }
+
+    #[test]
+    fn remembered_invalidations_are_bounded_and_forgetting_one_never_admits_a_stale_read() {
+        let (_d, root) = repo();
+        let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
+        let filter = GraphFilter::default();
+        let mut cache = GraphSnapshotCache::default();
+        let read_at = cache.stamp();
+        cache.evict_repo(&root); // during the read
+        for i in 0..INVALIDATIONS_MAX * 4 {
+            cache.evict_repo(&format!("/other/{i}"));
+            assert!(cache.invalidations_held() <= INVALIDATIONS_MAX);
+        }
+        assert!(
+            !cache.put(&root, &filter, snap.clone(), read_at),
+            "its invalidation was forgotten, the read is still refused"
+        );
+        assert!(
+            cache.put(&root, &filter, snap, cache.stamp()),
+            "a fresh read is kept"
+        );
     }
 
     #[test]

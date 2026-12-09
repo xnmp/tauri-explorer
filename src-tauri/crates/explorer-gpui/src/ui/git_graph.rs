@@ -15,6 +15,7 @@
 mod detail;
 mod filter;
 mod menus;
+mod pr;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -31,6 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::git_avatar::AvatarKey;
 use crate::domain::git_graph::{
     auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
     group_ref_chips, minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state,
@@ -39,15 +41,18 @@ use crate::domain::git_graph::{
     RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
     DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
+use crate::domain::git_network::{is_cancellation, pull_offer_text};
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
 use crate::model::git_graph::{
     self as model, GraphFilter, GraphState, MergeBaseState, MoreOutcome,
 };
 use crate::model::git_graph_ops::{self as ops, undo_description, GitUndoAction, GraphOp, Reset};
+use crate::model::mutations::ClientId;
 use crate::model::watch::WatchGuard;
 use crate::ui::actions::GIT_GRAPH;
 use crate::ui::app_state::{AppState, BlockingPool};
+use crate::ui::git_network::{self, NetJob};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
 
@@ -62,6 +67,79 @@ const PREFETCH_ROWS: usize = 60;
 const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Default file-path filter debounce in production (`#1281`).
 const PATH_DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// Waits out a repository-change burst that began with an event just
+/// received, calling `heard` for that event and for each later one as it
+/// arrives, and returns the floor the refresh's status scan must postdate
+/// (`model::status_scan`, A:203): the first event's arrival, or the end of
+/// the wait when more changes came during it.
+///
+/// `heard` is where a watcher invalidates the graph snapshot cache: on
+/// arrival, never after the wait, so one change invalidates before any
+/// reload stamps its read, and no debounce ending later can
+/// refuse a snapshot read after the change (L:505).
+pub async fn change_floor(
+    rx: &mut crate::model::watch::Changes,
+    cx: &mut AsyncApp,
+    mut heard: impl FnMut(&mut AsyncApp),
+) -> std::time::Instant {
+    use futures::FutureExt as _;
+    let seen = std::time::Instant::now();
+    heard(cx);
+    let mut more = false;
+    let mut wait = cx.background_executor().timer(REPO_DEBOUNCE).fuse();
+    loop {
+        futures::select_biased! {
+            event = rx.next() => match event {
+                Some(()) => {
+                    more = true;
+                    heard(cx);
+                }
+                None => break,
+            },
+            () = wait => break,
+        }
+    }
+    if more {
+        std::time::Instant::now()
+    } else {
+        seen
+    }
+}
+
+/// Keeps one repository watch per root the snapshot cache holds and lets
+/// go of the others (#505, `git-cache-lifetime`): a cached graph owns its
+/// invalidation, so a remount may paint it without reloading. A change
+/// evicts every snapshot of that repository.
+pub fn lease_cached_repos(cx: &mut App) {
+    let roots = AppState::get(cx).git_graph_cache.roots();
+    let watcher = AppState::get(cx).watcher.clone();
+    let leases = &mut cx.global_mut::<AppState>().git_graph_leases;
+    leases.retain(|root, _| roots.contains(root));
+    let missing: Vec<String> = roots
+        .into_iter()
+        .filter(|root| !leases.contains_key(root))
+        .collect();
+    for root in missing {
+        let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+            continue;
+        };
+        let watched = root.clone();
+        let task = cx.spawn(async move |cx| {
+            if rx.next().await.is_some() {
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>()
+                        .git_graph_cache
+                        .evict_repo(&watched);
+                    cx.defer(lease_cached_repos);
+                });
+            }
+        });
+        cx.global_mut::<AppState>()
+            .git_graph_leases
+            .insert(root, (guard, task));
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum GraphEvent {
@@ -102,8 +180,20 @@ pub enum MenuCmd {
         summary: String,
     },
     Rename(String),
-    DeleteBranch(String),
+    /// Delete a local branch; `remotes` track a branch of the same name
+    /// ("Delete + remote", #371).
+    DeleteBranch {
+        name: String,
+        remotes: Vec<String>,
+    },
+    /// `git push <remote> --delete <branch>` for a remote chip (#371).
+    DeleteRemoteBranch {
+        remote: String,
+        branch: String,
+    },
     DeleteTag(String),
+    /// "Create pull request…" for a local branch (#1847).
+    CreatePr(String),
     StashApply(String),
     StashPop(String),
     CopyHash(String),
@@ -113,6 +203,13 @@ pub enum MenuCmd {
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct GraphMenu(pub MenuCmd);
+
+/// What a graph mutation does once it succeeded.
+enum AfterOp {
+    Nothing,
+    /// Offer a pull when `branch`'s upstream is ahead (#377).
+    OfferPull(String),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum PromptKind {
@@ -131,9 +228,18 @@ enum Modal {
         oid: String,
         summary: String,
     },
-    DeleteBranch(String),
+    DeleteBranch {
+        name: String,
+        remotes: Vec<String>,
+    },
     DeleteTag(String),
     Undo(GitUndoAction),
+    /// After checking out `branch` whose upstream is `behind` commits ahead
+    /// (#377).
+    PullOffer {
+        branch: String,
+        behind: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +316,21 @@ pub struct GitGraphView {
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     fetching: bool,
+    /// The window whose toasts report an operation that outlives this view
+    /// (hidden before it ended), as the WebView's window-level toasts do.
+    toast_client: Option<ClientId>,
     _watch: Option<(WatchGuard, Task<()>)>,
+    /// Redraws the network-operation banner (`ui::git_network`).
+    _network: Subscription,
+    /// GitHub PR badges, dropdown and dialog (`pr.rs`).
+    pr: pr::PrPanel,
+    /// Follows the repository's PR mutations (`ui::git_pr`).
+    _prs: Subscription,
+    /// The avatar preferences (shown, Gravatar consent) the rows last drew
+    /// with: when they change, this view's waiting lookups are cancelled.
+    avatar_prefs: (bool, bool),
+    /// Cancels this view's waiting avatar lookups when it goes away.
+    _avatars: Subscription,
     modal: Option<Modal>,
     overlay_menu: Option<OverlayMenu>,
     filter_open: bool,
@@ -229,6 +349,9 @@ pub struct GitGraphView {
     commit_grip: Option<(f32, f32)>,
     hovered_oid: Option<String>,
     hydrated_from_cache: bool,
+    /// The floor of the next reload's status scan (A:203): when its
+    /// repository change was seen. `None`: the reload's own request time.
+    change_floor: Option<std::time::Instant>,
     resize_drag: Option<ResizeDrag>,
     handle_focus: [FocusHandle; 3],
 }
@@ -238,6 +361,31 @@ impl EventEmitter<GraphEvent> for GitGraphView {}
 impl Focusable for GitGraphView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// Shows an operation's outcome through the graph while it is shown, and
+/// through window `client`'s toasts once it is gone, so "Pull done" or an
+/// error still reaches the user who hid the graph meanwhile.
+fn report(
+    this: &WeakEntity<GitGraphView>,
+    client: Option<ClientId>,
+    toasts: Vec<(ToastKind, String)>,
+    cx: &mut AsyncApp,
+) {
+    let shown = this
+        .update(cx, |_, cx| {
+            for (kind, text) in &toasts {
+                cx.emit(GraphEvent::Toast(*kind, text.clone()));
+            }
+        })
+        .is_ok();
+    if let (false, Some(client)) = (shown, client) {
+        cx.update(|cx| {
+            for (kind, text) in toasts {
+                crate::ui::mutations::toast(client, kind, text, cx);
+            }
+        });
     }
 }
 
@@ -307,7 +455,21 @@ impl GitGraphView {
             merge_base_latency: Duration::ZERO,
             ops: Rc::default(),
             fetching: false,
+            toast_client: None,
             _watch: None,
+            _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
+            pr: pr::PrPanel::new(root, cx),
+            _prs: cx.observe_global::<crate::ui::git_pr::GitPrs>(|this, cx| this.sync_pr_repo(cx)),
+            avatar_prefs: (false, false),
+            _avatars: {
+                let viewer = cx.entity_id();
+                crate::ui::git_pr::show(root, cx);
+                let shown = root.to_string();
+                cx.on_release(move |_, cx| {
+                    crate::ui::avatars::forget(viewer, cx);
+                    crate::ui::git_pr::hide(&shown, cx);
+                })
+            },
             modal: None,
             overlay_menu: None,
             filter_open: false,
@@ -324,17 +486,22 @@ impl GitGraphView {
             commit_grip: None,
             hovered_oid: None,
             hydrated_from_cache: hydrated,
+            change_floor: None,
             resize_drag: None,
             handle_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
         };
         view.watch(cx);
         view.load_branch_statuses(cx);
         view.load_branch_authors(cx);
-        // Stale-while-revalidate (#505, git-cache-lifetime): when hydrated from
-        // cache, frame 0 paints cached history immediately without a loading
-        // placeholder AND a background reload always runs so external or SCM
-        // commits made while the graph was hidden are never missed.
-        view.reload(cx);
+        // A valid cached snapshot paints frame 0 and needs no reload (#505):
+        // its repository's watch lease evicted it on any change while no
+        // graph showed it, and every mutation evicts it too.
+        let leased = AppState::get(cx).git_graph_leases.contains_key(root);
+        if !hydrated || !leased {
+            view.reload(cx);
+        } else {
+            view.reload_pr_badges(cx);
+        }
         view
     }
 
@@ -571,6 +738,13 @@ impl GitGraphView {
         self.graph.sync_trace(target.as_deref(), enabled);
     }
 
+    /// Reports this graph's operation outcomes to window `client` once
+    /// the graph is gone.
+    pub fn with_toast_client(mut self, client: ClientId) -> Self {
+        self.toast_client = Some(client);
+        self
+    }
+
     // ── Loading ───────────────────────────────────────────────────────────
 
     fn watch(&mut self, cx: &mut Context<Self>) {
@@ -580,11 +754,23 @@ impl GitGraphView {
         };
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                cx.background_executor().timer(REPO_DEBOUNCE).await;
-                while rx.try_recv().is_ok() {}
+                // Each change invalidates as it is heard (see
+                // `change_floor`): a load in flight must not cache what it
+                // read before it, even if the graph is hidden before the
+                // reload.
+                let root = this.update(cx, |this, _| this.graph.root().to_string());
+                let Ok(root) = root else { break };
+                let seen = change_floor(&mut rx, cx, |cx| {
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_graph_cache
+                            .evict_repo(&root)
+                    })
+                })
+                .await;
                 if this
                     .update(cx, |this, cx| {
-                        this.evict_repo_cache(cx);
+                        this.change_floor = Some(seen);
                         this.reload(cx);
                     })
                     .is_err()
@@ -632,11 +818,19 @@ impl GitGraphView {
         if let Some(flag) = self.cancel.take() {
             flag.store(true, Ordering::Relaxed);
         }
+        self.reload_pr_badges(cx);
         self.more_task = None;
         let (ticket, limit) = self.graph.request_reload();
+        let floor = self
+            .change_floor
+            .take()
+            .unwrap_or_else(std::time::Instant::now);
         let root = self.graph.root().to_string();
         let filter = self.graph.filter.clone();
         cx.global_mut::<AppState>().git_graph_cache.log_loads += 1;
+        // Before the read: a change seen while it runs means its snapshot
+        // must not be cached.
+        let read_at = AppState::get(cx).git_graph_cache.stamp();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancelled.clone());
         let job = cx
@@ -650,7 +844,7 @@ impl GitGraphView {
                     this.cancel = None;
                     let new_len = this.graph.rows().len();
                     this.list.splice(0..prev_len, new_len);
-                    this.load_working(ticket, cx);
+                    this.load_working(ticket, floor, read_at, cx);
                     this.load_branch_statuses(cx);
                     this.load_branch_authors(cx);
                     if let Some((t, oid)) = this.graph.reload_detail() {
@@ -668,11 +862,19 @@ impl GitGraphView {
     /// The status scan for the uncommitted row, after the history painted
     /// (A:013). A newer reload drops it. Once landed, publishes the complete
     /// snapshot into `AppState::git_graph_cache` (#505).
-    fn load_working(&mut self, ticket: u64, cx: &mut Context<Self>) {
+    fn load_working(
+        &mut self,
+        ticket: u64,
+        floor: std::time::Instant,
+        read_at: u64,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.graph.root().to_string();
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load_working(&root) });
+        let state = AppState::get(cx);
+        let scans = state.status_scans.clone();
+        let job = state.blocking.spawn(cx.background_executor(), move || {
+            model::load_working_shared(&scans, &root, floor)
+        });
         self.working_task = Some(cx.spawn(async move |this, cx| {
             let files = job.await;
             this.update(cx, |this, cx| {
@@ -689,7 +891,8 @@ impl GitGraphView {
                         let filter = this.graph.filter.clone();
                         cx.global_mut::<AppState>()
                             .git_graph_cache
-                            .put(&root, &filter, snap);
+                            .put(&root, &filter, snap, read_at);
+                        lease_cached_repos(cx);
                     }
                     cx.emit(GraphEvent::TargetsChanged);
                     cx.notify();
@@ -732,12 +935,39 @@ impl GitGraphView {
 
     fn load_detail(&mut self, ticket: u64, oid: String, cx: &mut Context<Self>) {
         let root = self.graph.root().to_string();
+        let cached = cx
+            .global_mut::<AppState>()
+            .git_commit_files
+            .get(&root, &oid);
+        if let Some(files) = cached {
+            self.detail_task = None;
+            if self.graph.apply_detail(ticket, &oid, Ok(files)) {
+                if let Some(row) = self.graph.position_of(&oid) {
+                    self.invalidate_row_height(row);
+                    if self.graph.selected_row() == Some(row) {
+                        self.reveal_row(row);
+                    }
+                }
+                cx.notify();
+            }
+            return;
+        }
+        cx.global_mut::<AppState>().git_commit_files.loads += 1;
         let job_oid = oid.clone();
+        let job_root = root.clone();
         let job = cx
             .background_executor()
-            .spawn(async move { model::load_commit_files(&root, &job_oid) });
+            .spawn(async move { model::load_commit_files(&job_root, &job_oid) });
         self.detail_task = Some(cx.spawn(async move |this, cx| {
             let files = job.await;
+            if let Ok(files) = &files {
+                let files = files.clone();
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>()
+                        .git_commit_files
+                        .put(&root, &oid, files)
+                });
+            }
             this.update(cx, |this, cx| {
                 if this.graph.apply_detail(ticket, &oid, files) {
                     if let Some(row) = this.graph.position_of(&oid) {
@@ -765,6 +995,7 @@ impl GitGraphView {
         oid: &str,
         cx: &mut Context<Self>,
     ) {
+        self.close_pr_detail();
         let prev_row = self.graph.selected_row();
         if let Some(ticket) = self.graph.select(oid) {
             self.load_detail(ticket, oid.to_string(), cx);
@@ -781,6 +1012,7 @@ impl GitGraphView {
 
     pub fn toggle_select(&mut self, oid: &str, cx: &mut Context<Self>) {
         self.graph.cancel_merge_base();
+        self.close_pr_detail();
         let prev_row = self.graph.selected_row();
         let (opened, ticket) = self.graph.toggle_select(oid);
         if let Some(prev) = prev_row {
@@ -1018,21 +1250,25 @@ impl GitGraphView {
     /// graph and announces the change (always: a conflicting operation still
     /// mutates the repository).
     pub fn run_op(&mut self, op: GraphOp, cx: &mut Context<Self>) {
+        self.run_op_then(op, AfterOp::Nothing, cx);
+    }
+
+    /// [`Self::run_op`], then `after` once it succeeded.
+    fn run_op_then(&mut self, op: GraphOp, after: AfterOp, cx: &mut Context<Self>) {
         self.modal = None;
         self.overlay_menu = None;
         self.graph.cancel_merge_base();
         self.evict_repo_cache(cx);
         let root = self.graph.root().to_string();
+        let client = self.toast_client;
         let ops_lock = self.ops.clone();
         let background = cx.background_executor().clone();
-        let sync_branches =
-            op == GraphOp::Fetch && AppState::get(cx).settings.f5_syncs_local_branches;
         cx.spawn(async move |this, cx| {
             let _turn = ops_lock.lock().await;
             let job_op = op.clone();
             let job_root = root.clone();
             let result = background
-                .spawn(async move { ops::run(&job_root, &job_op, &AtomicBool::new(false)) })
+                .spawn(async move { ops::run(&job_root, &job_op) })
                 .await;
             // The repository changed whether or not the graph is still shown,
             // so the receipt goes to the app-wide ledger regardless.
@@ -1040,58 +1276,34 @@ impl GitGraphView {
                 let receipt = receipt.clone();
                 cx.update(|cx| cx.global_mut::<AppState>().git_undo.record(&root, receipt));
             }
-            // Optional F5 local-branch sync (#432, #1590): fast-forward every
-            // free local branch strictly behind its upstream without touching
-            // branches checked out/rebased/bisected in any worktree.
-            let sync_result = if sync_branches && result.is_ok() {
-                let sync_root = root.clone();
-                Some(
+            // A pull acts on the current branch, so it is offered only after
+            // a successful branch checkout (#377).
+            let behind = match (&result, after) {
+                (Ok(_), AfterOp::OfferPull(branch)) => {
+                    let job_root = root.clone();
+                    let job_branch = branch.clone();
                     background
-                        .spawn(async move { ops::sync_local_branches(&sync_root) })
-                        .await,
-                )
-            } else {
-                None
-            };
-            this.update(cx, |this, cx| {
-                match (&result, sync_result) {
-                    (Ok(_), Some(Ok(sync))) => {
-                        if !sync.diverged.is_empty() {
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Error,
-                                format!("Diverged (not synced): {}", sync.diverged.join(", ")),
-                            ));
-                        }
-                        if !sync.fast_forwarded.is_empty() {
-                            let n = sync.fast_forwarded.len();
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Success,
-                                format!(
-                                    "Fast-forwarded {n} branch{}",
-                                    if n == 1 { "" } else { "es" }
-                                ),
-                            ));
-                        } else {
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Success,
-                                "Fetched from remotes".into(),
-                            ));
-                        }
-                    }
-                    (Ok(_), Some(Err(e))) => {
-                        cx.emit(GraphEvent::Toast(ToastKind::Error, e));
-                    }
-                    (Ok(_), None) => {
-                        let kind = match op {
-                            GraphOp::Undo(_) => ToastKind::Info,
-                            _ => ToastKind::Success,
-                        };
-                        cx.emit(GraphEvent::Toast(kind, op.success_message()));
-                    }
-                    (Err(e), _) => cx.emit(GraphEvent::Toast(ToastKind::Error, e.clone())),
+                        .spawn(async move { ops::behind_upstream(&job_root, &job_branch) })
+                        .await
+                        .filter(|n| *n > 0)
+                        .map(|n| (branch, n))
                 }
-                if op == GraphOp::Fetch {
-                    this.fetching = false;
+                _ => None,
+            };
+            let toast = match &result {
+                Ok(_) => {
+                    let kind = match op {
+                        GraphOp::Undo(_) => ToastKind::Info,
+                        _ => ToastKind::Success,
+                    };
+                    (kind, op.success_message())
+                }
+                Err(e) => (ToastKind::Error, e.clone()),
+            };
+            report(&this, client, vec![toast], cx);
+            this.update(cx, |this, cx| {
+                if let Some((branch, behind)) = behind {
+                    this.modal = Some(Modal::PullOffer { branch, behind });
                 }
                 this.evict_repo_cache(cx);
                 cx.emit(GraphEvent::RepoChanged);
@@ -1103,19 +1315,191 @@ impl GitGraphView {
         cx.notify();
     }
 
-    /// F5 (#370, #417, #432, #1590): fetch from every remote (and sync local
-    /// branches when `f5SyncsLocalBranches` is on), then reload. Guarded
-    /// against overlap; failures toast git's message and still reload.
+    /// F5 (#370, #417, #432, #1590, #528): fetch from every remote as the
+    /// cancellable network operation (and sync local branches when
+    /// `f5SyncsLocalBranches` is on and the fetch completed), then reload.
+    /// Guarded against overlap; failures toast git's message, a cancel toasts
+    /// "Git fetch cancelled", and both still reload.
     pub fn refresh_with_fetch(&mut self, cx: &mut Context<Self>) {
         if self.fetching {
             return;
         }
         self.fetching = true;
+        self.modal = None;
+        self.overlay_menu = None;
+        self.graph.cancel_merge_base();
         cx.emit(GraphEvent::Toast(
             ToastKind::Info,
             "Refreshing graph\u{2026}".into(),
         ));
-        self.run_op(GraphOp::Fetch, cx);
+        let root = self.graph.root().to_string();
+        let background = cx.background_executor().clone();
+        let sync_branches = AppState::get(cx).settings.f5_syncs_local_branches;
+        let client = self.toast_client;
+        cx.spawn(async move |this, cx| {
+            let result = git_network::run_job(root.clone(), NetJob::Fetch, cx).await;
+            // Optional F5 local-branch sync (#432, #1590): fast-forward every
+            // free local branch strictly behind its upstream without touching
+            // branches checked out/rebased/bisected in any worktree. Skipped
+            // after a failed or cancelled fetch.
+            let sync = if sync_branches && result.is_ok() {
+                let sync_root = root.clone();
+                let work = background.spawn(async move { ops::sync_local_branches(&sync_root) });
+                Some(work.await)
+            } else {
+                None
+            };
+            let toasts: Vec<(ToastKind, String)> = match (result, sync) {
+                (Ok(_), Some(Ok(sync))) => {
+                    let mut toasts = Vec::new();
+                    if !sync.diverged.is_empty() {
+                        toasts.push((
+                            ToastKind::Error,
+                            format!("Diverged (not synced): {}", sync.diverged.join(", ")),
+                        ));
+                    }
+                    let n = sync.fast_forwarded.len();
+                    toasts.push(if n > 0 {
+                        (
+                            ToastKind::Success,
+                            format!(
+                                "Fast-forwarded {n} branch{}",
+                                if n == 1 { "" } else { "es" }
+                            ),
+                        )
+                    } else {
+                        (ToastKind::Success, "Fetched from remotes".into())
+                    });
+                    toasts
+                }
+                (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
+                (Ok(_), None) => vec![(ToastKind::Success, "Fetched from remotes".into())],
+                (Err(e), _) if is_cancellation(&e) => {
+                    vec![(ToastKind::Info, "Git fetch cancelled".into())]
+                }
+                (Err(e), _) => vec![(ToastKind::Error, e)],
+            };
+            report(&this, client, toasts, cx);
+            this.update(cx, |this, cx| {
+                this.fetching = false;
+                this.evict_repo_cache(cx);
+                cx.emit(GraphEvent::RepoChanged);
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Pull" of the post-checkout offer (#377, #528): a fast-forward pull
+    /// of the checked-out branch as the cancellable network operation; its
+    /// undo receipt is recorded even when a cancel came too late to stop it.
+    fn pull(&mut self, cx: &mut Context<Self>) {
+        self.network_mutation(
+            "Pull done".into(),
+            |root, mut cx| async move { git_network::run_job(root, NetJob::Pull, &mut cx).await },
+            cx,
+        );
+    }
+
+    /// "Delete Remote Branch '{remote}/{branch}'" (#371, #528).
+    fn delete_remote_branch(&mut self, remote: String, branch: String, cx: &mut Context<Self>) {
+        let done = format!("Delete {remote}/{branch} done");
+        self.network_mutation(
+            done,
+            |root, mut cx| async move {
+                let job = NetJob::DeleteRemote { remote, branch };
+                git_network::run_job(root, job, &mut cx).await
+            },
+            cx,
+        );
+    }
+
+    /// "Delete + remote" (#371): deletes the local branch (recording its undo
+    /// receipt before any push, so a failed push never strands it), then the
+    /// branch of the same name on each remote, one cancellable push at a time.
+    fn delete_branch_and_remotes(
+        &mut self,
+        name: String,
+        remotes: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let done = format!("Delete branch '{name}' done");
+        let ops_lock = self.ops.clone();
+        let background = cx.background_executor().clone();
+        self.network_mutation(
+            done,
+            move |root, mut cx| async move {
+                let local = {
+                    let _turn = ops_lock.lock().await;
+                    let (job_root, op) = (
+                        root.clone(),
+                        GraphOp::DeleteBranch {
+                            name: name.clone(),
+                            force: false,
+                        },
+                    );
+                    background
+                        .spawn(async move { ops::run(&job_root, &op) })
+                        .await?
+                };
+                if let Some(receipt) = local {
+                    let ledger_root = root.clone();
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_undo
+                            .record(&ledger_root, receipt)
+                    });
+                }
+                for remote in remotes {
+                    let job = NetJob::DeleteRemote {
+                        remote,
+                        branch: name.clone(),
+                    };
+                    git_network::run_job(root.clone(), job, &mut cx).await?;
+                }
+                Ok(None)
+            },
+            cx,
+        );
+    }
+
+    /// Runs `work` (a network mutation of this repository) the way the
+    /// WebView's `run(label)` does: records its undo receipt, toasts `done`
+    /// on success, a cancellation as information and anything else as an
+    /// error, then reloads whatever the outcome.
+    fn network_mutation<F, Fut>(&mut self, done: String, work: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(String, AsyncApp) -> Fut + 'static,
+        Fut: std::future::Future<Output = Result<Option<GitUndoAction>, String>>,
+    {
+        self.modal = None;
+        self.overlay_menu = None;
+        self.graph.cancel_merge_base();
+        let root = self.graph.root().to_string();
+        let client = self.toast_client;
+        cx.spawn(async move |this, cx| {
+            let result = work(root.clone(), cx.clone()).await;
+            if let Ok(Some(receipt)) = &result {
+                let receipt = receipt.clone();
+                cx.update(|cx| cx.global_mut::<AppState>().git_undo.record(&root, receipt));
+            }
+            let toast = match result {
+                Ok(_) => (ToastKind::Success, done),
+                Err(e) if is_cancellation(&e) => (ToastKind::Info, e),
+                Err(e) => (ToastKind::Error, e),
+            };
+            report(&this, client, vec![toast], cx);
+            this.update(cx, |this, cx| {
+                this.evict_repo_cache(cx);
+                cx.emit(GraphEvent::RepoChanged);
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// `gitGraph.undo` (#513): confirm the newest receipt of this repository.
@@ -1216,9 +1600,14 @@ impl GitGraphView {
             MenuCmd::CreateBranch(oid) => self.open_prompt(PromptKind::Branch { oid }, window, cx),
             MenuCmd::CreateTag(oid) => self.open_prompt(PromptKind::Tag { oid }, window, cx),
             MenuCmd::Rename(old) => self.open_prompt(PromptKind::Rename { old }, window, cx),
-            MenuCmd::Checkout { branch, oid } => {
-                self.run_op(GraphOp::Checkout(branch.unwrap_or(oid)), cx)
-            }
+            MenuCmd::Checkout { branch, oid } => match branch {
+                Some(branch) => self.run_op_then(
+                    GraphOp::Checkout(branch.clone()),
+                    AfterOp::OfferPull(branch),
+                    cx,
+                ),
+                None => self.run_op(GraphOp::Checkout(oid), cx),
+            },
             MenuCmd::CheckoutTracking { remote, branch } => {
                 self.run_op(GraphOp::CheckoutTracking { remote, branch }, cx)
             }
@@ -1229,8 +1618,14 @@ impl GitGraphView {
             MenuCmd::StashApply(s) => self.run_op(GraphOp::StashApply(s), cx),
             MenuCmd::StashPop(s) => self.run_op(GraphOp::StashPop(s), cx),
             MenuCmd::Reset { oid, summary } => self.modal = Some(Modal::Reset { oid, summary }),
-            MenuCmd::DeleteBranch(name) => self.modal = Some(Modal::DeleteBranch(name)),
+            MenuCmd::DeleteBranch { name, remotes } => {
+                self.modal = Some(Modal::DeleteBranch { name, remotes })
+            }
+            MenuCmd::DeleteRemoteBranch { remote, branch } => {
+                self.delete_remote_branch(remote, branch, cx)
+            }
             MenuCmd::DeleteTag(name) => self.modal = Some(Modal::DeleteTag(name)),
+            MenuCmd::CreatePr(branch) => self.open_create_pr(branch, window, cx),
             MenuCmd::CopyHash(oid) => {
                 copy(&oid, cx);
                 cx.emit(GraphEvent::Toast(
@@ -1371,14 +1766,17 @@ impl GitGraphView {
             .unwrap_or(Vertex { lane: 0, color: 0 });
         let geometry = self.graph.geometry(ix).cloned().unwrap_or_default();
         let selected = self.graph.selected() == Some(commit.oid.as_str());
-        let expanded = self.graph.detail().is_some_and(|d| d.oid == commit.oid);
+        // One inline expansion at a time: commit details or a PR dropdown.
+        let expanded_oid = self
+            .graph
+            .detail()
+            .map(|d| d.oid.clone())
+            .or_else(|| self.pr.detail_oid().map(str::to_string));
+        let expanded = expanded_oid.as_deref() == Some(commit.oid.as_str());
         let prev_expanded = ix > 0
-            && self.graph.detail().is_some_and(|d| {
-                self.graph
-                    .rows()
-                    .get(ix - 1)
-                    .is_some_and(|p| p.oid == d.oid)
-            });
+            && expanded_oid
+                .as_deref()
+                .is_some_and(|open| self.graph.rows().get(ix - 1).is_some_and(|p| p.oid == open));
         let synthetic = commit.oid == UNCOMMITTED_OID;
         let chips = group_ref_chips(
             self.graph.decorations(&commit.oid),
@@ -1595,6 +1993,14 @@ impl GitGraphView {
             .when(prefs.show_avatars && !synthetic, |d| {
                 let avatar = avatar_fallback(&commit.author_name, &commit.author_email);
                 let initial = avatar.initial.clone();
+                // The resolved image (ADR 0027) replaces the initials; until
+                // it lands, and whenever the lookup fails, the row keeps
+                // its deterministic fallback.
+                let image = crate::ui::avatars::request(
+                    &AvatarKey::new(&commit.author_email, prefs.gravatar_enabled),
+                    cx.entity_id(),
+                    cx,
+                );
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-avatar-{}", commit.oid)))
@@ -1602,7 +2008,8 @@ impl GitGraphView {
                         .flex_none()
                         .size(tk.px(20.))
                         .rounded_full()
-                        .bg(rgb(avatar.color))
+                        .overflow_hidden()
+                        .when(image.is_none(), |d| d.bg(rgb(avatar.color)))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1620,7 +2027,19 @@ impl GitGraphView {
                                 gpui_kit::component::tooltip::Tooltip::new(who.clone()).build(w, cx)
                             }
                         })
-                        .child(initial.clone().test_text(initial)),
+                        .child(match image {
+                            Some(image) => img(ImageSource::Render(image))
+                                .size(tk.px(20.))
+                                .rounded_full()
+                                .object_fit(ObjectFit::Cover)
+                                .id(SharedString::from(format!(
+                                    "graph-avatar-image-{}",
+                                    commit.oid
+                                )))
+                                .test_support()
+                                .into_any_element(),
+                            None => initial.clone().test_text(initial).into_any_element(),
+                        }),
                 )
             })
             .when(prefs.show_author && !synthetic, |d| {
@@ -1693,7 +2112,10 @@ impl GitGraphView {
 
         // Inline commit detail directly below the expanded commit row (#221),
         // with stretched lane lines in the left gutter honoring #390.
-        let inline_detail = self.render_inline_detail(&commit, tk, window, cx);
+        let inline_detail = match self.render_pr_detail(&commit.oid, tk, cx) {
+            Some(pr_detail) => Some(pr_detail),
+            None => self.render_inline_detail(&commit, tk, window, cx),
+        };
         let stretch_lanes = expanded_lanes_canvas(ix, geometry, self.graph.cached_trace(), *tk);
         div()
             .w_full()
@@ -1804,6 +2226,7 @@ impl GitGraphView {
             if let Some(badge) = self.graph.status_badge(&head.name) {
                 out.push(render_status_badge(&head.name, badge, tk));
             }
+            out.extend(self.render_pr_badges_for_head(&commit.oid, &head.name, tk, cx));
         }
         for remote in &chips.remotes {
             let c = commit.clone();
@@ -1838,6 +2261,7 @@ impl GitGraphView {
             if let Some(badge) = self.graph.status_badge(&remote.name) {
                 out.push(render_status_badge(&remote.name, badge, tk));
             }
+            out.extend(self.render_pr_badge_for_remote(&commit.oid, &remote.branch, chips, tk, cx));
         }
         for tag in &chips.tags {
             let c = commit.clone();
@@ -2178,15 +2602,76 @@ impl GitGraphView {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(danger, |d| d.text_color(tk.c(|t| t.critical)))
-                    .child(title),
+                    .child(title.test_text(title)),
             )
             .children(desc.map(|d| {
                 div()
                     .text_size(tk.px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
-                    .child(d)
+                    .child(d.clone().test_text(d))
             }))
             .into_any_element()
+    }
+
+    /// The running network operation of this repository
+    /// (`GitGraphBanners.svelte` `.network-operation-banner`, #528): its
+    /// progress text and, while it can still be stopped, Cancel.
+    fn render_network_banner(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let op = git_network::active(cx).filter(|op| op.repo == self.graph.root())?;
+        let banner = op.banner();
+        let card = tk.c(|t| t.card.over(t.background));
+        let accent = tk.c(|t| t.accent);
+        let button = op.shows_cancel().then(|| {
+            let caption = op.cancel_caption();
+            let cancelling = op.cancelling;
+            div()
+                .id("graph-network-cancel")
+                .test_support()
+                .relative()
+                .min_w(tk.px(64.))
+                .min_h(tk.px(28.))
+                .px(tk.px(10.))
+                .py(tk.px(3.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(tk.px(4.))
+                .border_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(card)
+                .text_color(tk.c(|t| t.text_primary))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(cancelling, |d| d.opacity(0.65))
+                .when(!cancelling, |d| {
+                    d.cursor_pointer()
+                        .hover(move |s| s.border_color(accent))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            git_network::cancel_active(cx);
+                        }))
+                })
+                .child(caption.test_text(caption))
+                .into_any_element()
+        });
+        Some(
+            div()
+                .id("graph-network-banner")
+                .test_support()
+                .flex_none()
+                .w_full()
+                .min_h(tk.px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(tk.px(12.))
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .bg(tk.c(|t| t.accent.mix(t.card.over(t.background), 9.0)))
+                .border_b_1()
+                .border_color(tk.c(|t| t.accent.mix(t.divider.over(t.background), 32.0)))
+                .child(div().child(banner.clone().test_text(banner)))
+                .children(button)
+                .into_any_element(),
+        )
     }
 
     fn render_modal(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2194,7 +2679,11 @@ impl GitGraphView {
         let cancel = self.modal_button(
             ModalButton {
                 id: "graph-modal-cancel",
-                title: "Cancel",
+                title: if matches!(modal, Modal::PullOffer { .. }) {
+                    "Not now"
+                } else {
+                    "Cancel"
+                },
                 desc: None,
                 danger: false,
             },
@@ -2279,50 +2768,79 @@ impl GitGraphView {
                     body,
                 )
             }
-            Modal::DeleteBranch(name) => {
+            Modal::DeleteBranch { name, remotes } => {
                 let (a, b) = (name.clone(), name.clone());
+                let mut body = vec![
+                    self.modal_button(
+                        ModalButton {
+                            id: "graph-delete-branch",
+                            title: "Delete",
+                            desc: Some("refuse if unmerged".into()),
+                            danger: false,
+                        },
+                        tk,
+                        move |this, _, cx| {
+                            this.run_op(
+                                GraphOp::DeleteBranch {
+                                    name: a.clone(),
+                                    force: false,
+                                },
+                                cx,
+                            )
+                        },
+                        cx,
+                    ),
+                    self.modal_button(
+                        ModalButton {
+                            id: "graph-force-delete-branch",
+                            title: "Force delete",
+                            desc: Some("even if unmerged".into()),
+                            danger: true,
+                        },
+                        tk,
+                        move |this, _, cx| {
+                            this.run_op(
+                                GraphOp::DeleteBranch {
+                                    name: b.clone(),
+                                    force: true,
+                                },
+                                cx,
+                            )
+                        },
+                        cx,
+                    ),
+                ];
+                if !remotes.is_empty() {
+                    let (n, r) = (name.clone(), remotes.clone());
+                    body.push(self.modal_button(
+                        ModalButton {
+                            id: "graph-delete-branch-and-remote",
+                            title: "Delete + remote",
+                            desc: Some(remotes.join(", ")),
+                            danger: true,
+                        },
+                        tk,
+                        move |this, _, cx| this.delete_branch_and_remotes(n.clone(), r.clone(), cx),
+                        cx,
+                    ));
+                }
+                (format!("Delete branch '{name}'"), body)
+            }
+            Modal::PullOffer { branch, behind } => {
+                let text = pull_offer_text(branch, *behind);
                 (
-                    format!("Delete branch '{name}'"),
-                    vec![
-                        self.modal_button(
-                            ModalButton {
-                                id: "graph-delete-branch",
-                                title: "Delete",
-                                desc: Some("refuse if unmerged".into()),
-                                danger: false,
-                            },
-                            tk,
-                            move |this, _, cx| {
-                                this.run_op(
-                                    GraphOp::DeleteBranch {
-                                        name: a.clone(),
-                                        force: false,
-                                    },
-                                    cx,
-                                )
-                            },
-                            cx,
-                        ),
-                        self.modal_button(
-                            ModalButton {
-                                id: "graph-force-delete-branch",
-                                title: "Force delete",
-                                desc: Some("even if unmerged".into()),
-                                danger: true,
-                            },
-                            tk,
-                            move |this, _, cx| {
-                                this.run_op(
-                                    GraphOp::DeleteBranch {
-                                        name: b.clone(),
-                                        force: true,
-                                    },
-                                    cx,
-                                )
-                            },
-                            cx,
-                        ),
-                    ],
+                    text,
+                    vec![self.modal_button(
+                        ModalButton {
+                            id: "graph-pull-confirm",
+                            title: "Pull",
+                            desc: None,
+                            danger: false,
+                        },
+                        tk,
+                        |this, _, cx| this.pull(cx),
+                        cx,
+                    )],
                 )
             }
             Modal::DeleteTag(name) => {
@@ -2767,6 +3285,17 @@ impl Render for GitGraphView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
+        let graph_prefs = &AppState::get(cx).store.git_graph;
+        let avatar_prefs = (graph_prefs.show_avatars, graph_prefs.gravatar_enabled);
+        if avatar_prefs != self.avatar_prefs {
+            // Hidden avatars start no lookups; a consent change asks again
+            // under the new key.
+            self.avatar_prefs = avatar_prefs;
+            crate::ui::avatars::forget(cx.entity_id(), cx);
+        }
+        if avatar_prefs.0 {
+            crate::ui::avatars::begin_frame(cx.entity_id(), cx);
+        }
         self.sync_cached_trace(cx);
         // Check scroll-anchored menu dismissal on every render (#1082).
         let current_vp = self.current_viewport_position();
@@ -2887,6 +3416,8 @@ impl Render for GitGraphView {
                 this.notify_scroll_position(cx);
             }))
             .child(measure)
+            .children(self.render_pr_status(&tk, cx))
+            .children(self.render_network_banner(&tk, cx))
             .child(
                 div()
                     .relative()
@@ -2948,6 +3479,7 @@ impl Render for GitGraphView {
             }))
             .children(self.render_overlay_menu(&tk, cx))
             .children(self.render_modal(&tk, cx))
+            .children(self.render_pr_dialog(&tk, cx))
     }
 }
 

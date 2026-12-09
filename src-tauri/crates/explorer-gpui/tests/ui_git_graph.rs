@@ -803,7 +803,10 @@ fn create_branch_and_tag_from_a_row(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
     let toasts = record_toasts(cx, &fx);
     menu(cx, &fx, &o.init, M_CREATE_BRANCH);
-    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New branch name"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["New branch name", "Create branch", "Cancel"]
+    );
     answer_prompt(cx, &fx, "topic");
     assert!(!exists(cx, &fx, "graph-modal"));
     assert_eq!(rev(&fx.root, "topic"), o.init);
@@ -812,7 +815,10 @@ fn create_branch_and_tag_from_a_row(cx: &mut TestAppContext) {
     assert!(has_toast(&toasts, ToastKind::Success, "Create branch done"));
 
     menu(cx, &fx, &o.second, M_CREATE_TAG);
-    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New tag name"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["New tag name", "Create tag", "Cancel"]
+    );
     answer_prompt(cx, &fx, "v2");
     assert_eq!(rev(&fx.root, "v2^{commit}"), o.second);
     assert!(exists(cx, &fx, "graph-ref-tag-v2"));
@@ -834,7 +840,7 @@ fn rename_a_branch_from_its_row(cx: &mut TestAppContext) {
     menu(cx, &fx, &o.feature, M_RENAME);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Rename branch 'feature'"]
+        ["Rename branch 'feature'", "Rename", "Cancel"]
     );
     answer_prompt(cx, &fx, "renamed");
     assert!(!ref_exists(&fx.root, "refs/heads/feature"));
@@ -892,7 +898,16 @@ fn reset_asks_for_a_mode(cx: &mut TestAppContext) {
     menu(cx, &fx, &o.init, M_RESET);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Reset current branch to \u{201c}init\u{201d}"]
+        [
+            "Reset current branch to \u{201c}init\u{201d}",
+            "Soft",
+            "keep changes & index",
+            "Mixed",
+            "keep changes, reset index",
+            "Hard",
+            "discard all changes",
+            "Cancel"
+        ]
     );
     click(cx, &fx, "graph-reset-soft");
     assert_eq!(rev(&fx.root, "main"), o.init);
@@ -929,7 +944,14 @@ fn deleting_an_unmerged_branch_needs_force_and_can_be_undone(cx: &mut TestAppCon
     menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Delete branch 'feature'"]
+        [
+            "Delete branch 'feature'",
+            "Delete",
+            "refuse if unmerged",
+            "Force delete",
+            "even if unmerged",
+            "Cancel"
+        ]
     );
     click(cx, &fx, "graph-delete-branch");
     assert_eq!(rev(&fx.root, "feature"), o.feature, "unmerged: refused");
@@ -2415,8 +2437,8 @@ fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
     assert_eq!(loads_initial, 1);
 
     // Close and reopen: frame 0 hydrates synchronously from the snapshot cache
-    // (no loading placeholder, rows immediately present) while stale-while-revalidate
-    // refreshes in the background (#505, git-cache-lifetime).
+    // (no loading placeholder, rows immediately present) and, with nothing
+    // changed since, starts no history read (#505, L:505).
     run(cx, &fx, CommandId::GitShowGraph);
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(!exists(cx, &fx, "graph-loading"));
@@ -2426,9 +2448,9 @@ fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
         "remount hydrated synchronously from GraphSnapshotCache (#505)"
     );
     let loads_after_remount = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
-    assert!(
-        loads_after_remount > loads_initial,
-        "stale-while-revalidate triggered background refresh on remount"
+    assert_eq!(
+        loads_after_remount, loads_initial,
+        "a valid cached remount skips the reload (L:505)"
     );
 
     // Cached partial history still paginates all the way to the oldest commit.
@@ -2669,17 +2691,24 @@ fn git_graph_layout_invariants_are_clean(cx: &mut TestAppContext) {
 fn reopening_a_hidden_graph_includes_external_and_scm_commits(cx: &mut TestAppContext) {
     let (fx, _) = shown(cx);
 
-    // 1. Hide the graph, make a real external git commit WITHOUT delivering any
-    //    watcher notification, then reopen the graph: stale-while-revalidate must
-    //    surface the new commit instead of sticking to the cached snapshot.
+    // 1. Hide the graph, make a real external git commit and let the
+    //    repository watch report it while no graph is shown: the cache's own
+    //    watch lease evicts the snapshot (git-cache-lifetime), so reopening
+    //    shows the new commit.
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(!exists(cx, &fx, "git-graph"));
+    assert!(cx.update(|cx| !AppState::get(cx).git_graph_cache.is_empty()));
     let external_oid = commit(
         &fx.root,
         "external.txt",
         "from outside\n",
         "external while hidden",
         T0 + 500,
+    );
+    repo_changed(cx, &fx);
+    assert!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.is_empty()),
+        "the hidden graph's lease evicted its snapshot"
     );
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(exists(cx, &fx, "git-graph"));
@@ -3374,4 +3403,317 @@ fn author_avatars_draw_the_local_initial_and_borrow_from_the_message(cx: &mut Te
         "avatars never widen the table"
     );
     assert_eq!(author_on.left(), author_off.left(), "Author stays put");
+}
+
+// ── Shared status scans and the commit-file cache (#431, A:203) ────────────
+
+fn scm_untracked(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let scm = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).scm_panel(cx))
+        .expect("scm panel open");
+    scm.read_with(cx, |s, _| {
+        s.state()
+            .rows(explorer_gpui::domain::git::Section::Untracked)
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect()
+    })
+}
+
+/// One repository change costs one working-tree status scan, shared by the
+/// graph's Uncommitted Changes row and the Source Control panel, and both
+/// show the change (`git-summary-cache.ts`, #431).
+#[gpui_kit::test]
+fn one_repository_change_scans_the_status_once_for_graph_and_scm(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(exists(cx, &fx, "scm-panel"));
+    let runs = |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).status_scans.runs());
+
+    for round in 0..2 {
+        let name = format!("fresh-{round}.txt");
+        fs::write(fx.root.join(&name), "new\n").unwrap();
+        let before = runs(cx);
+        repo_changed(cx, &fx);
+        assert_eq!(
+            runs(cx) - before,
+            1,
+            "round {round}: the graph and the SCM panel shared one scan"
+        );
+        assert!(
+            scm_untracked(cx, &fx).contains(&name),
+            "round {round}: the SCM panel shows the new file"
+        );
+        assert_eq!(row_oids(cx, &fx)[0], "*");
+        click(cx, &fx, &row("*"));
+        assert!(
+            texts_in(cx, &fx, "graph-detail")
+                .iter()
+                .any(|t| t.contains(&name)),
+            "round {round}: the graph's uncommitted row shows the new file"
+        );
+        click(cx, &fx, &row("*"));
+    }
+}
+
+/// Every watch that hears a repository change invalidates the snapshot
+/// cache when it hears it, never after its debounce: a graph read after
+/// the change was heard stays cached, so the next remount paints from the
+/// cache (L:505). The order is driven, not left to timers: the change is
+/// heard, the graph is reopened (a fresh read), and only then do the
+/// debounces of the pane's, the graph's and the cache's watches expire.
+#[gpui_kit::test]
+fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    let cached = |cx: &mut TestAppContext, fx: &Fixture| {
+        cx.update(|cx| {
+            AppState::get(cx)
+                .git_graph_cache
+                .roots()
+                .contains(&s(&fx.root))
+        })
+    };
+    assert!(cached(cx, &fx));
+
+    fs::write(fx.root.join("late.txt"), "late\n").unwrap();
+    assert!(
+        fx.watcher.changed(&fx.root) >= 3,
+        "pane, graph and cache watch it"
+    );
+    settle(cx, &fx); // heard everywhere; no debounce has expired
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert!(cached(cx, &fx), "the reopened graph's read is cached");
+
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(
+        cached(cx, &fx),
+        "a debounce ending after the read does not discard it"
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()));
+
+    // The review's case: the graph stays shown through the change, its own
+    // debounced reload re-caches it, and the remount paints from that.
+    fs::write(fx.root.join("later.txt"), "later\n").unwrap();
+    assert!(fx.watcher.changed(&fx.root) >= 3);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(cached(cx, &fx), "re-cached after the change");
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()));
+}
+
+/// A change the pane's watch saw while Source Control was hidden does not
+/// linger as the floor of a later refresh: a reload after the panel is
+/// shown scans afresh instead of reusing a scan from before a newer change.
+#[gpui_kit::test]
+fn a_change_seen_while_scm_was_hidden_does_not_weaken_a_later_refresh(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "scm-panel"));
+    fs::write(fx.root.join("early.txt"), "early\n").unwrap();
+    repo_changed(cx, &fx);
+
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(scm_untracked(cx, &fx).contains(&"early.txt".to_string()));
+    // A newer change, still inside its debounce, then a plain reload.
+    fs::write(fx.root.join("late.txt"), "late\n").unwrap();
+    assert!(fx.watcher.changed(&fx.root) > 0);
+    run(cx, &fx, CommandId::Refresh);
+    assert!(
+        scm_untracked(cx, &fx).contains(&"late.txt".to_string()),
+        "{:?}",
+        scm_untracked(cx, &fx)
+    );
+}
+
+/// Reopening a commit's details reuses its changed files: a commit never
+/// changes, so the second open reads nothing (#431).
+#[gpui_kit::test]
+fn reopening_a_commits_details_reads_its_files_once(cx: &mut TestAppContext) {
+    let (fx, oids) = shown(cx);
+    let loads = |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).git_commit_files.loads);
+    let before = loads(cx);
+    click(cx, &fx, &row(&oids.second));
+    assert!(texts_in(cx, &fx, "graph-detail")
+        .iter()
+        .any(|t| t.contains("b.txt")));
+    click(cx, &fx, &row(&oids.second));
+    click(cx, &fx, &row(&oids.feature));
+    click(cx, &fx, &row(&oids.second));
+    assert!(texts_in(cx, &fx, "graph-detail")
+        .iter()
+        .any(|t| t.contains("b.txt")));
+    assert_eq!(loads(cx) - before, 2, "second and feature read once each");
+}
+
+/// The snapshot cache covers the supported graph fan-out: twelve repositories'
+/// graphs hidden and shown again all paint from the cache with no history
+/// read, and each keeps a watch that evicts it on change (#505, L:505).
+#[gpui_kit::test]
+fn twelve_hidden_graphs_remount_from_cache_without_reloading(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    let mut roots = Vec::new();
+    let mut keep = Vec::new();
+    for i in 0..12 {
+        let (dir, root, _) = repo();
+        commit(
+            &root,
+            "own.txt",
+            &format!("{i}\n"),
+            &format!("repo {i}"),
+            T0 + 900,
+        );
+        roots.push(root);
+        keep.push(dir);
+    }
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let show = |cx: &mut TestAppContext, root: &Path| {
+        pane.update(cx, |p, cx| p.restore_graph(&s(root), cx));
+        settle(cx, &fx);
+    };
+    for root in &roots {
+        show(cx, root);
+    }
+    let loads =
+        |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    let before = loads(cx);
+    for (i, root) in roots.iter().enumerate() {
+        show(cx, root);
+        assert!(graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()));
+        assert_eq!(subject(root, "HEAD"), format!("repo {i}"));
+        assert_eq!(row_oids(cx, &fx)[0], rev(root, "HEAD"));
+    }
+    assert_eq!(loads(cx), before, "no graph read its history again");
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_leases.len()),
+        12,
+        "each cached repository keeps its watch"
+    );
+    // A change in a repository whose graph is not shown evicts only its own.
+    let first = &roots[0];
+    let fresh = commit(first, "late.txt", "late\n", "late change", T0 + 2000);
+    assert!(fx.watcher.changed(first) > 0);
+    settle(cx, &fx);
+    assert!(!cx.update(|cx| AppState::get(cx)
+        .git_graph_cache
+        .roots()
+        .contains(&s(first))));
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.roots().len()),
+        11
+    );
+    show(cx, first);
+    assert_eq!(row_oids(cx, &fx)[0], fresh);
+}
+
+/// GG2 review: a change seen while the first load of a graph runs must
+/// not leave that load's snapshot cached. The graph's own watch used to
+/// invalidate only after its 300 ms debounce, and the cache's watch is
+/// taken only once a snapshot is kept, so hiding the graph inside that
+/// window kept a snapshot from before the change and reopening trusted it.
+#[gpui_kit::test]
+fn a_change_during_the_first_load_keeps_its_snapshot_out_of_the_cache(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    // Show the graph and report a change in one step, before any of the
+    // load's work has run.
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let (watcher, root) = (fx.watcher.clone(), fx.root.clone());
+    let heard = pane.update(cx, |p, cx| {
+        p.restore_graph(&s(&root), cx);
+        watcher.changed(&root)
+    });
+    assert!(
+        heard > 0,
+        "the change reaches the graph's watch while its load runs"
+    );
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.roots().len()),
+        0,
+        "nothing cached yet"
+    );
+    // The load (history and status scan) finishes; the debounce has not,
+    // since the test clock does not advance.
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "git-graph"));
+    // Hidden inside the debounce window: its reload never runs.
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| p.toggle_graph(w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(
+        cx.update(|cx| !AppState::get(cx)
+            .git_graph_cache
+            .roots()
+            .contains(&s(&fx.root))),
+        "nothing read before the change is cached"
+    );
+    let loads = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads),
+        loads + 1,
+        "reopening reads the history again"
+    );
+}
+
+/// The staged and unstaged diffs of one file open independently, one at a
+/// time, and unstaging retires the stale working-tree patch
+/// (`e2e-tauri/specs/git-cache-lifetime.spec.ts`).
+#[gpui_kit::test]
+fn staged_and_unstaged_diffs_of_one_file_open_independently(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    commit(
+        &root,
+        "partial.txt",
+        "base content\n",
+        "partial file base",
+        T0 + 300,
+    );
+    fs::write(root.join("partial.txt"), "staged content\n").unwrap();
+    git(&root, &["add", "partial.txt"]);
+    fs::write(root.join("partial.txt"), "working content\n").unwrap();
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row("*"));
+    let diff = |cx: &mut TestAppContext| texts_in(cx, &fx, "graph-file-diff-lines").join("\n");
+
+    click(cx, &fx, "graph-file-staged-partial.txt");
+    let staged = diff(cx);
+    assert!(staged.contains("staged content") && staged.contains("base content"));
+    assert!(!staged.contains("working content"), "{staged}");
+
+    click(cx, &fx, "graph-file-partial.txt");
+    let unstaged = diff(cx);
+    assert!(unstaged.contains("working content") && unstaged.contains("staged content"));
+    assert!(!unstaged.contains("base content"), "{unstaged}");
+    assert_eq!(
+        cx.update_window(fx.handle, |_, w, _| w.find_all("graph-file-diff").len())
+            .unwrap(),
+        1,
+        "one diff at a time"
+    );
+
+    // Unstaging changes what the still-listed working row means: its patch
+    // closes, and reopening it diffs against the commit.
+    click(cx, &fx, "graph-stage-all-staged");
+    assert!(!exists(cx, &fx, "graph-file-diff"));
+    click(cx, &fx, "graph-file-partial.txt");
+    let reopened = diff(cx);
+    assert!(reopened.contains("working content") && reopened.contains("base content"));
+    assert!(!reopened.contains("staged content"), "{reopened}");
 }

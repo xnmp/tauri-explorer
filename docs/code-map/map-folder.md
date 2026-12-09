@@ -1527,6 +1527,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/lib.rs` — crate root; layers `domain` (pure) → `model` (GPUI-free state) → `ui` (views).
 - `src/domain/folder_views.rs` — per-folder view overrides (`folder-views.json`, the WebView file and format): `FolderViews` parse/serialise keeping unknown fields, a folder's tile size over the global `thumbnailSize` (RM-16).
 - `src/domain/mod.rs` — pure rules ported from `src/lib/domain`.
+- `src/domain/button_keys.rs` — how a focused `<button>` takes Enter (press on each press and repeat) and Space (arm on press, press once on release): `ButtonKeys` remembers the armed button for the navigation buttons, the HTML/PDF preview bars and the crop editor.
 - `src/domain/coalesce.rs` — `Coalesce`: one blocking probe in flight, requests made meanwhile share one follow-up run (history prune, address-bar listing).
 - `src/domain/diff.rs` — unified-diff parsing for the SCM diff view (`diff.ts`): line kinds with old/new numbers, added/deleted/renamed/binary, the visible lines and the badge.
 - `src/domain/clipboard.rs` — OS file clipboard rules (port of `selectPasteSource` and the clipboard store): `Op`, `Snapshot` of the platform worker, `select_paste_source` (internal entries while the OS clipboard mirrors them, else external paths as a Copy), publish notices, `cut_complete`, and the `Mirror` the UI dims Cut rows from.

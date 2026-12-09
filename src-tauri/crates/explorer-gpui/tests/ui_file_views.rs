@@ -130,6 +130,25 @@ fn with_window<R>(
     cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
 }
 
+/// One raw key press (`down`, `held` for an auto-repeat) or release, as
+/// the platform sends them; `keys` only presses.
+fn key_event(cx: &mut TestAppContext, fx: &Fixture, down: bool, key: &'static str, held: bool) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    with_window(cx, fx, move |w, cx| {
+        let event = if down {
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     cx.simulate_keystrokes(fx.handle, keystrokes);
     settle(cx, fx);
@@ -537,12 +556,14 @@ fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
 /// The navigation bar's buttons are `<button>`s (`NavigationBar.svelte`):
 /// Tab reaches them, they draw the `:focus-visible` ring, and Enter and
 /// Space press them; a pointer press leaves the keyboard on the list.
+/// Enter presses on each press and auto-repeat, Space once on its release
+/// (`HTMLButtonElement`), so a held Space never repeats.
 #[gpui_kit::test]
 fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut TestAppContext) {
     let fx = fixture_with(
         cx,
         |root| {
-            fs::create_dir(root.join("sub")).unwrap();
+            fs::create_dir_all(root.join("sub/deeper/deepest")).unwrap();
             fs::write(root.join("sub/in.txt"), "x").unwrap();
         },
         (1100., 700.),
@@ -552,6 +573,8 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
     let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
     let root = s(&fx.root);
     let sub = s(&fx.root.join("sub"));
+    let deeper = s(&fx.root.join("sub/deeper"));
+    let deepest = s(&fx.root.join("sub/deeper/deepest"));
     p.update(cx, |p, cx| p.navigate(&sub, cx));
     settle(cx, &fx);
     assert_eq!(at(cx), sub);
@@ -572,13 +595,50 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
         find(cx, &fx, "nav-focus-ring").is_some(),
         "the keyboard ring"
     );
+    // `:focus-visible` holds until a pointer press, not a pointer move.
+    with_window(cx, &fx, |w, cx| w.hover("up", cx));
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "nav-focus-ring").is_some(),
+        "a pointer move keeps the ring"
+    );
     keys(cx, &fx, "enter");
     assert_eq!(at(cx), root, "Enter pressed Back");
     assert!(on(cx, 0), "the button keeps the keyboard");
     keys(cx, &fx, "tab");
     assert!(on(cx, 1));
-    keys(cx, &fx, "space");
-    assert_eq!(at(cx), sub, "Space pressed Forward");
+    key_event(cx, &fx, true, "space", false);
+    assert_eq!(at(cx), root, "Space's press only arms Forward");
+    key_event(cx, &fx, true, "space", true);
+    key_event(cx, &fx, true, "space", true);
+    assert_eq!(at(cx), root, "a held Space does not repeat");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "Space's release pressed Forward");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "a release with no press does nothing");
+
+    // A held Enter presses again with each repeat, and its release presses
+    // nothing: Back twice, not three times.
+    for dir in [&deeper, &deepest] {
+        p.update(cx, |p, cx| p.navigate(dir, cx));
+        settle(cx, &fx);
+    }
+    keys(cx, &fx, "shift-tab");
+    assert!(on(cx, 0));
+    key_event(cx, &fx, true, "enter", false);
+    assert_eq!(at(cx), deeper);
+    key_event(cx, &fx, true, "enter", true);
+    assert_eq!(at(cx), sub, "Enter's repeat pressed Back again");
+    key_event(cx, &fx, false, "enter", false);
+    assert_eq!(at(cx), sub, "Enter's release pressed nothing");
+    // Space presses once: Forward one step, not two.
+    keys(cx, &fx, "tab");
+    assert!(on(cx, 1));
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), deeper, "Space pressed Forward once");
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
 
     // A press runs the button and leaves the keyboard on the list.
     keys(cx, &fx, "shift-tab");

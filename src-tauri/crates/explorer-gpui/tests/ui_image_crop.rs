@@ -202,6 +202,26 @@ fn pump(cx: &mut TestAppContext, fx: &Fixture) {
     }
 }
 
+/// One raw key press (`down`, `held` for an auto-repeat) or release, as
+/// the platform sends them; `keys` only presses.
+fn key_event(cx: &mut TestAppContext, fx: &Fixture, down: bool, key: &'static str, held: bool) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    cx.update_window(fx.handle, move |_, w, cx| {
+        let event = if down {
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     cx.simulate_keystrokes(fx.handle, keystrokes);
     settle(cx, fx);
@@ -1231,4 +1251,29 @@ fn a_zoomed_and_panned_view_maps_pointer_pixels(cx: &mut TestAppContext) {
     let fitted = bounds(cx, &fx, name("crop-image")).unwrap();
     let stage = bounds(cx, &fx, name("crop-stage")).unwrap();
     assert!(fitted.origin.x >= stage.origin.x && fitted.right() <= stage.right());
+}
+
+/// The editor's buttons take Enter and Space as `<button>`s do
+/// (`domain::button_keys`): Enter presses on its press and each repeat,
+/// never again on its release; Space presses once, on its release.
+#[gpui_kit::test]
+fn the_editor_buttons_press_on_enter_and_on_spaces_release(cx: &mut TestAppContext) {
+    let fx = fixture_sized(cx, 640., 480.);
+    open(cx, &fx);
+    let zoom = |cx: &mut TestAppContext| read(cx, &fx, |v| v.view_zoom());
+    let start = zoom(cx);
+    focus_on(cx, &fx, Target::ZoomIn);
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, true, "space", true);
+    assert_eq!(zoom(cx), start, "Space's press only arms it");
+    key_event(cx, &fx, false, "space", false);
+    let once = zoom(cx);
+    assert!(once > start, "Space's release pressed it");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(zoom(cx), once, "once");
+    key_event(cx, &fx, true, "enter", false);
+    let twice = zoom(cx);
+    assert!(twice > once, "Enter's press pressed it");
+    key_event(cx, &fx, false, "enter", false);
+    assert_eq!(zoom(cx), twice, "Enter's release pressed nothing");
 }

@@ -4,6 +4,7 @@
 pub mod ai_filter;
 pub mod ai_suggest;
 pub mod backdrop;
+pub mod button_keys;
 pub mod clipboard;
 pub mod coalesce;
 pub mod commands;

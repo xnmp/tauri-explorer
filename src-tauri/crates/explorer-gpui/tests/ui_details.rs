@@ -1006,3 +1006,38 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     want.push(Stop::List);
     assert_eq!(back, want, "Shift+Tab: back through them to the rows");
 }
+
+/// A separator's ring is `:focus-visible`: Tab shows it, a pointer move
+/// keeps it, and a pointer press hides it even when the separator keeps
+/// focus; the next key brings it back.
+#[gpui_kit::test]
+fn the_separator_ring_follows_the_keyboard_not_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    for _ in 0..8 {
+        keys(cx, &fx, "tab");
+        if stop(cx, &fx) == Stop::Separator(0) {
+            break;
+        }
+    }
+    assert_eq!(stop(cx, &fx), Stop::Separator(0));
+    let ring = |cx: &mut TestAppContext| find(cx, &fx, ("col-sep-ring", 0usize)).is_some();
+    let at = find(cx, &fx, id("resize-0")).unwrap().center();
+    let list = list_bounds(cx, &fx).center();
+    let hover = gpui_kit::MouseMoveEvent {
+        position: list,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    mouse(cx, &fx, hover.to_platform_input());
+    assert!(ring(cx), "a pointer move keeps the ring");
+    mouse(cx, &fx, down_at(at));
+    mouse(cx, &fx, up_at(at));
+    assert!(!ring(cx), "a pointer press hides it");
+    let w = width_of(cx, &fx, 0);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), w + 10., "the separator kept focus");
+    assert!(ring(cx), "a key brings the ring back");
+}

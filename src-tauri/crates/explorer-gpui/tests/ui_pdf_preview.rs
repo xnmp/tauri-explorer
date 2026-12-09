@@ -151,6 +151,25 @@ fn with_window<R>(
     cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
 }
 
+/// One raw key press (`down`, `held` for an auto-repeat) or release, as
+/// the platform sends them; `keys` only presses.
+fn key_event(cx: &mut TestAppContext, fx: &Fixture, down: bool, key: &'static str, held: bool) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    with_window(cx, fx, move |w, cx| {
+        let event = if down {
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     cx.simulate_keystrokes(fx.handle, keystrokes);
     settle(cx, fx);
@@ -692,6 +711,13 @@ fn fullscreen_arrows_leave_a_focused_link_or_button_alone(cx: &mut TestAppContex
     expect_page(cx, &fx, 1, true, "a focused button keeps Right");
     keys(cx, &fx, "enter");
     expect_page(cx, &fx, 2, true, "Enter presses it");
+    key_event(cx, &fx, false, "enter", false);
+    expect_page(cx, &fx, 2, true, "Enter's release presses nothing");
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, true, "space", true);
+    expect_page(cx, &fx, 2, true, "Space's press only arms it");
+    key_event(cx, &fx, false, "space", false);
+    expect_page(cx, &fx, 3, true, "Space's release presses it once");
     keys(cx, &fx, "escape");
     assert!(!fullscreen(cx, &fx), "Escape still leaves");
 }

@@ -229,6 +229,15 @@ impl FocusRing {
         Self::get(client, cx).shown()
     }
 
+    /// Whether `handle` matches `:focus-visible`: it holds focus and the
+    /// window's last key press came after its last pointer press. The one
+    /// rule for every keyboard ring outside the rows (navigation buttons,
+    /// separators).
+    pub fn focus_visible(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+        let client = window.window_handle().window_id().as_u64();
+        handle.is_focused(window) && Self::get(client, cx).keyboard_modality()
+    }
+
     /// Applies `event` to `client`'s window; redraws only when what the
     /// ring shows changes.
     pub fn apply(
@@ -240,7 +249,9 @@ impl FocusRing {
         let after = event(before);
         if after != before {
             cx.default_global::<FocusRing>().0.insert(client, after);
-            if after.shown() != before.shown() {
+            if after.shown() != before.shown()
+                || after.keyboard_modality() != before.keyboard_modality()
+            {
                 cx.refresh_windows();
             }
         }
@@ -375,7 +386,7 @@ pub struct PaneView {
     /// The focus regions watched for focus arriving (`focus_regions`).
     focus_watch: Vec<(FocusHandle, Subscription)>,
     /// The separator drawing its keyboard ring (`:focus-visible`), set each
-    /// frame. A press never focuses a separator, so only keys show it.
+    /// frame.
     separator_ring: Option<usize>,
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
@@ -4363,7 +4374,10 @@ impl Render for PaneView {
         // Details header, for the marquee.
         self.cursor_row.set(None);
         self.listen_for_focus(window, cx);
-        self.separator_ring = self.column_focus.iter().position(|h| h.is_focused(window));
+        self.separator_ring = self
+            .column_focus
+            .iter()
+            .position(|h| FocusRing::focus_visible(h, window, cx));
         // A folder's own Icon Size applies once the pane lists it.
         let tiles = self.wanted_tile_layout(cx);
         if tiles != self.state.tile_layout {

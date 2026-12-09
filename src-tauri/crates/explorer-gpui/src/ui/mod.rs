@@ -215,6 +215,14 @@ fn watch_settings(cx: &mut App) {
 ///
 /// The window's material is fixed here, from the platform's material and
 /// the setting now (#1757): a window keeps the material it was built with.
+/// Whether a click came from the pointer (or a tap). GPUI also clicks a
+/// focused element on an Enter or Space release; a button that takes its
+/// keys through `domain::button_keys`, as a `<button>` does, ignores those,
+/// or Enter would press it twice and Space before its release.
+pub fn pointer_click(e: &ClickEvent) -> bool {
+    !matches!(e, ClickEvent::Keyboard(_))
+}
+
 pub fn window_options(cx: &App) -> WindowOptions {
     let state = AppState::get(cx);
     let base = WindowOptions {

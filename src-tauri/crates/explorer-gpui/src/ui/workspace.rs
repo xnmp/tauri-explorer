@@ -12,6 +12,7 @@ use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizab
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
@@ -202,6 +203,8 @@ pub struct WorkspaceView {
     /// Each pane's navigation bar measurements (a split gives every pane
     /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
     nav_measures: HashMap<PaneId, NavMeasure>,
+    /// The navigation buttons' Enter and Space (`domain::button_keys`).
+    nav_keys: ButtonKeys<FocusHandle>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -361,6 +364,7 @@ impl WorkspaceView {
             filter_pane: None,
             picker: None,
             nav_measures: HashMap::new(),
+            nav_keys: ButtonKeys::default(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -2471,6 +2475,42 @@ impl WorkspaceView {
         }
     }
 
+    /// A navigation button's key outcome: the button's keys stop here.
+    fn nav_key(
+        &mut self,
+        outcome: KeyOutcome,
+        enabled: bool,
+        pane: PaneId,
+        cmd: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            KeyOutcome::Press => {
+                cx.stop_propagation();
+                self.press_nav(enabled, pane, cmd, window, cx);
+            }
+            KeyOutcome::Consume => cx.stop_propagation(),
+            KeyOutcome::Pass => {}
+        }
+    }
+
+    /// A navigation button pressed (pointer, Enter, Space's release): a
+    /// disabled one does nothing.
+    fn press_nav(
+        &mut self,
+        enabled: bool,
+        pane: PaneId,
+        cmd: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if enabled {
+            self.activate_pane(pane, window, cx);
+            self.run(cmd, window, cx);
+        }
+    }
+
     /// Pane `id`'s navigation bar. Only the active pane's bar holds the
     /// address editor or the filter; another pane's bar shows its own
     /// folder, and a press on it activates that pane first.
@@ -2505,7 +2545,6 @@ impl WorkspaceView {
         let stops: Vec<FocusHandle> = (0..crate::ui::pane::NAV_BUTTONS)
             .map(|i| pane.read(cx).nav_focus(i).clone())
             .collect();
-        let keyboard = window.last_input_was_keyboard();
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
@@ -2521,7 +2560,7 @@ impl WorkspaceView {
             }];
             // `.nav-btn:focus-visible`: a 2px `--focus-stroke-outer`
             // outline 1px outside the button.
-            let ring = (keyboard && stop.is_focused(window)).then(|| {
+            let ring = crate::ui::pane::FocusRing::focus_visible(stop, window, cx).then(|| {
                 div()
                     .id("nav-focus-ring")
                     .test_support()
@@ -2543,16 +2582,30 @@ impl WorkspaceView {
                 // A press keeps the keyboard where it was (the list): the
                 // page's pane click hands focus back to it.
                 .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-                    let k = &e.keystroke;
-                    if (k.key == "enter" || k.key == "space") && !k.modifiers.modified() {
-                        cx.stop_propagation();
-                        if enabled {
-                            this.activate_pane(pane_id, w, cx);
-                            this.run(cmd, w, cx);
-                        }
-                    }
-                }))
+                .on_key_down({
+                    let stop = stop.clone();
+                    cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                        let k = &e.keystroke;
+                        let modified = k.modifiers.modified();
+                        let (keys, outcome) = std::mem::take(&mut this.nav_keys).key_down(
+                            stop.clone(),
+                            &k.key,
+                            modified,
+                            e.is_held,
+                        );
+                        this.nav_keys = keys;
+                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
+                    })
+                })
+                .on_key_up({
+                    let stop = stop.clone();
+                    cx.listener(move |this, e: &KeyUpEvent, w, cx| {
+                        let (keys, outcome) = std::mem::take(&mut this.nav_keys)
+                            .key_up(stop.clone(), &e.keystroke.key);
+                        this.nav_keys = keys;
+                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
+                    })
+                })
                 .children(ring)
                 .flex_none()
                 .size(tk.px(btn_size))
@@ -2570,10 +2623,9 @@ impl WorkspaceView {
                 })
                 .opacity(if enabled { 1.0 } else { 0.4 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if enabled {
-                        this.activate_pane(pane_id, w, cx);
-                        this.run(cmd, w, cx);
+                .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                    if crate::ui::pointer_click(e) {
+                        this.press_nav(enabled, pane_id, cmd, w, cx)
                     }
                 }))
                 .child(crate::ui::icons::artwork_image(

@@ -154,6 +154,16 @@ Scar rows (13):
 | `C:0687569f4` | HONOURED-TESTED (batch W: `ui_windows::cross_window_overlapping_copy_publishes_latest_to_both_windows`, `cross_window_cut_moves_only_latest_and_external_copy_wins`, `settled_copy_publishes_after_originating_window_closes`; these prove the windows share one app-wide clipboard state, but against the test fake's FIFO: the production clipboard code was unchanged by batch W) | multi-window | fix: make clipboard app-global via Tauri inter-window events |
 | `R:state-12` | HONOURED-TESTED (batch G/W: `ui_windows::a_late_first_listing_keeps_what_was_typed`, `opening_a_tab_during_slow_new_window_startup_cancels_address_selection`, `new_window_address_selection_survives_settings_change_during_slow_load`) | multi-window | Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c |
 
+Residuals from the batch W re-review (2026-12-09), not yet ported:
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `W-R1` | single instance and store writes (`model/store.rs` `write_atomic`/`load`) | Open | Medium. GPUI has no single-instance guard (the WebView uses Tauri's single-instance plugin, forwarding to the running app), and every write uses one fixed `gpui-state.json.tmp`. Two shell processes can rename each other's half-written temp file; `Store::load` then silently falls back to `Store::default()`, losing bookmarks, recents, session and closed tabs | Single instance like the WebView (second launch forwards its path), unique temp names, and a corrupt store kept aside instead of silently reset; T |
+| `W-R2` | macOS last window (`QuitMode`, `on_reopen`) | Open | Low, latent. GPUI's default on macOS keeps running after the last window closes and the shell has no `on_reopen`, so the Dock icon opens nothing. Whoever adds reopen must reopen the session's window (or push it on the closed stack) or that window is lost | Matches the WebView's macOS reopen; T+R on macOS |
+| `W-R3` | window-by-window close requests (logout flows) | Open | Low. If every window gets a close request before the process quits, only the last restores automatically; the others come back once through Ctrl+Shift+T | Decide from the WebView's behaviour; T |
+| `W-R4` | graph dropped while `enable_git_graph` is off | Open | Low. A restored tab whose graph was skipped because the setting is off is persisted without it, so turning the setting back on does not bring it back | Keep the graph in the persisted node while hidden; T |
+| `W-R5` | failed deferred session write | Open | Low. Not retried until the next change (`session_dirty` already cleared); the UI thread can wait on the `Writer` mutex during an in-flight background write | Retry or keep dirty on failure; T |
+
 ### Batch W2: Window chrome, title bar and platform materials
 
 Integrated title bar, macOS controls and vibrancy, window material, Windows caption path, startup. Items: 5 ledger, 2 polish/README/other, 11 scar. Default proof: **T+R**.

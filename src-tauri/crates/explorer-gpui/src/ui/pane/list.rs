@@ -102,13 +102,15 @@ impl PaneView {
     /// to its row (`cardRevealTop`).
     pub(super) fn reveal_list_entry(&mut self, pos: usize) {
         let Some(model) = self.list_model() else {
-            self.reveal_flow_column(pos / self.flow_rows());
+            let rows = self.flow_rows();
+            self.reveal_flow_slot(pos / rows, pos % rows);
             return;
         };
         let Some(item) = model.entry_item.get(pos).copied().flatten() else {
             return;
         };
-        self.reveal_flow_column(model.layout.by_index[item].column);
+        let at = model.layout.by_index[item];
+        self.reveal_flow_slot(at.column, at.row);
         if let (Some(card), Some(offset)) = (&model.items[item].card, model.entry_offset[pos]) {
             let top = list_flow::card_reveal_top(
                 offset,
@@ -142,24 +144,20 @@ impl PaneView {
             Some(model) => self.render_list_cards(&model, tk, cx),
             None => self.render_list_plain(tk, cx),
         };
+        let short = self.flow_short();
+        let slot = self.state.row_metrics.list_slot;
+        let content_h = 2.0 * PADDING_Y + self.flow_rows() as f32 * slot;
         let flow = div()
             .id("list-flow")
             .test_support()
-            .size_full()
-            .overflow_x_scroll()
+            // A short pane scrolls down to its 4-row floor too
+            // (`.list-scroller.short`, DV-PR1-1). The wheel's vertical to
+            // sideways mapping is the canvas's own (below); natively a
+            // vertical wheel moves only a vertical scroller.
+            .when(short, |d| d.overflow_scroll())
+            .when(!short, |d| d.overflow_x_scroll())
+            .restrict_scroll_to_axis()
             .track_scroll(&self.flow_scroll)
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
-                // Vertical wheel scrolls the column flow horizontally.
-                let delta = e.delta.pixel_delta(w.line_height());
-                if delta.y != px(0.) && delta.x == px(0.) {
-                    let off = this.flow_scroll.offset();
-                    let max = this.flow_scroll.max_offset().x;
-                    let x = (off.x + delta.y).clamp(-max, px(0.));
-                    this.flow_scroll.set_offset(point(x, off.y));
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
             // A grip drag ends on release, wherever the pointer is.
             .on_mouse_up(
                 MouseButton::Left,
@@ -194,12 +192,107 @@ impl PaneView {
             ))
             .child(
                 div()
+                    .id("list-canvas")
+                    .test_support()
                     .relative()
-                    .h_full()
+                    .when(short, |d| d.h(tk.px(content_h)))
+                    .when(!short, |d| d.h_full())
                     .w(tk.px(2.0 * PADDING_X + width))
+                    // The canvas's listener runs before the flow's native
+                    // scroll (children's bubble first), so a wheel it maps
+                    // sideways is applied once (`listWheelStep`).
+                    .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                        this.flow_wheel(e, short, cx)
+                    }))
                     .children(children),
             );
-        crate::ui::scrollbar::with_horizontal(flow, "list-hbar", &self.flow_scroll, tk)
+        if !short {
+            return crate::ui::scrollbar::with_horizontal(
+                flow.size_full(),
+                "list-hbar",
+                &self.flow_scroll,
+                tk,
+            );
+        }
+        // Short: both bars, each in a gutter the flow's viewport leaves
+        // (`::-webkit-scrollbar`), so rows scrolled past an edge never paint
+        // under a bar.
+        let area = self.list_bounds.get().size;
+        let gutter = tk.t.scrollbar().gutter;
+        let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
+            (
+                (2.0 * PADDING_X + width) * tk.scale,
+                content_h * tk.scale,
+            ),
+            (f32::from(area.width), f32::from(area.height)),
+            gutter * tk.scale,
+        );
+        let right = if v_gutter { tk.px(gutter) } else { px(0.) };
+        let bottom = if h_gutter { tk.px(gutter) } else { px(0.) };
+        div()
+            .relative()
+            .size_full()
+            .child(flow.absolute().top_0().left_0().right(right).bottom(bottom))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom(bottom)
+                    .child(crate::ui::scrollbar::vertical(
+                        "list-vbar",
+                        &self.flow_scroll,
+                        tk,
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(crate::ui::scrollbar::horizontal(
+                        "list-hbar",
+                        &self.flow_scroll,
+                        tk,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// A wheel over the column flow (`use-list-columns` `wheel`): a
+    /// vertical-dominant wheel scrolls sideways in whole pixels; in a short
+    /// pane it scrolls the flow down instead, natively.
+    fn flow_wheel(&mut self, e: &ScrollEvent, short: bool, cx: &mut Context<Self>) {
+        // GPUI's deltas are positive up/left; the DOM's down/right.
+        let (dx, dy, lines) = match e.delta {
+            ScrollDelta::Pixels(p) => (-f32::from(p.x), -f32::from(p.y), false),
+            ScrollDelta::Lines(p) => (-p.x, -p.y, true),
+        };
+        if short && dy.abs() > dx.abs() {
+            return;
+        }
+        let scale = Tokens::get(cx).scale;
+        let off = self.flow_scroll.offset();
+        let max = f32::from(self.flow_scroll.max_offset().x);
+        let step = list_flow::wheel_step(
+            list_flow::Wheel {
+                dx,
+                dy,
+                lines,
+                ctrl: e.modifiers.control,
+            },
+            self.peek.wheel_carry,
+            -f32::from(off.x),
+            max,
+            self.state.row_metrics.list_slot * scale,
+        );
+        self.peek.wheel_carry = step.carry;
+        if step.consume {
+            let x = (-f32::from(off.x) + step.apply).clamp(0.0, max);
+            self.flow_scroll.set_offset(point(px(-x), off.y));
+            cx.notify();
+            cx.stop_propagation();
+        }
     }
 
     fn end_grip(&mut self, cx: &mut Context<Self>) {

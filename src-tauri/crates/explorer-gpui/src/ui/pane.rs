@@ -1622,6 +1622,13 @@ impl PaneView {
         cx.notify();
     }
 
+    /// The open inline editor's text, if one is open.
+    pub fn edit_draft(&self, cx: &App) -> Option<String> {
+        self.edit_input
+            .as_ref()
+            .map(|(i, _)| i.read(cx).value().to_string())
+    }
+
     fn draft(&self, cx: &App) -> String {
         self.edit_input
             .as_ref()
@@ -2303,20 +2310,44 @@ impl PaneView {
         rows_for_height(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
     }
 
-    fn reveal_flow_column(&mut self, col: usize) {
+    /// Whether the column flow is shorter than its 4-row floor, so it also
+    /// scrolls vertically (DV-PR1-1, `.list-scroller.short`).
+    fn flow_short(&self) -> bool {
+        use crate::domain::list_flow::{is_short, PADDING_Y};
+        let height = self.design_viewport().1;
+        is_short(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+    }
+
+    /// Scrolls the column flow to show slot (`col`, `row`): sideways to its
+    /// column and, in a short pane, down to its row.
+    fn reveal_flow_slot(&mut self, col: usize, row: usize) {
         let x = col as f32 * (LIST_COLUMN + LIST_GAP);
-        let width = self.design_viewport().0;
+        let (width, height) = self.design_viewport();
         let zoom = self.zoom.max(0.01);
-        let current = -(self.flow_scroll.offset().x.to_f64() as f32) / zoom;
-        let target = if x < current {
+        let offset = self.flow_scroll.offset();
+        let current = -(offset.x.to_f64() as f32) / zoom;
+        let target_x = if x < current {
             x
         } else if x + LIST_COLUMN > current + width {
             x + LIST_COLUMN - width + LIST_GAP
         } else {
-            return;
+            current
         };
-        self.flow_scroll
-            .set_offset(point(px(-target.max(0.0) * zoom), px(0.)));
+        let target_y = if self.flow_short() {
+            let current_y = -(offset.y.to_f64() as f32) / zoom;
+            crate::domain::list_flow::short_reveal_top(
+                row,
+                height,
+                current_y,
+                self.state.row_metrics.list_slot,
+            )
+        } else {
+            0.0
+        };
+        self.flow_scroll.set_offset(point(
+            px(-target_x.max(0.0) * zoom),
+            px(-target_y.max(0.0) * zoom),
+        ));
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────

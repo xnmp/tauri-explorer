@@ -164,8 +164,10 @@ pub struct Surface {
     /// The scroller's box, its scrollbar strip included.
     pub content: Rect,
     pub scroll: Axis,
-    /// Items may run past the content sideways (a horizontal scroller on
-    /// a vertically scrolling surface: Details wider than its pane).
+    /// Items may run past the content across the scroll axis: sideways on
+    /// a vertically scrolling surface (Details wider than its pane), or
+    /// downward on a sideways one (a List flow shorter than its 4-row
+    /// floor, which scrolls down too).
     pub sideways: bool,
     /// The strips of the scrollbars that show.
     pub bars: Vec<Rect>,
@@ -295,7 +297,7 @@ pub fn check(s: &Surface) -> Vec<Violation> {
             None => {
                 let ok = match s.scroll {
                     Axis::Y => s.sideways || n.rect.within_x(&s.content),
-                    Axis::X => n.rect.within_y(&s.content),
+                    Axis::X => s.sideways || n.rect.within_y(&s.content),
                 };
                 if !ok {
                     push(
@@ -742,7 +744,7 @@ pub fn pane_role(id: &str) -> Option<Role> {
         Some(Role::Image)
     } else if id == "create-row" || ITEMS.iter().any(|p| id.starts_with(p)) {
         Some(Role::Item)
-    } else if id == "details-scroll" || id == "details-rows-port" {
+    } else if id == "details-scroll" || id == "details-rows-port" || id == "list-flow" {
         Some(Role::Clip)
     } else if (id.starts_with("tile-panel-")
         && !id.starts_with("tile-panel-close-")
@@ -787,6 +789,9 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
         scroll,
         pane_role,
     );
+    // A List flow shorter than its 4-row floor scrolls down too
+    // (DV-PR1-1): its rows may run past the content's bottom.
+    s.sideways = flow && find(window, &scope, "list-vbar").is_some();
     // Miller columns sit beside the list: their own surface.
     if let Some(m) = find(window, &miller, &miller) {
         let columns = collect(window, "miller", &[&miller], m, Axis::Y, pane_role);

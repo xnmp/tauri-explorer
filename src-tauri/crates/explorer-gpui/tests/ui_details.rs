@@ -637,6 +637,37 @@ fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext
     }
 }
 
+/// Polish #35: with the grid wider than the pane, the horizontal bar takes
+/// its own gutter, so the last row, scrolled fully into view, ends above
+/// the bar instead of half under it, at each zoom.
+#[gpui_kit::test]
+fn the_last_row_ends_above_the_horizontal_scrollbar(cx: &mut TestAppContext) {
+    for zoom in [100., 130., 150.] {
+        let fx = fixture(cx, |s| s.zoom_level = zoom);
+        assert!(
+            scroll_right(cx, &fx) > 0.0,
+            "{zoom}%: the grid is wider than the pane"
+        );
+        keys(cx, &fx, "ctrl-end");
+        let bar = with_window(cx, &fx, |w, _| {
+            w.within("details-hbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds())
+        })
+        .expect("the horizontal bar's strip");
+        let last = find(cx, &fx, entry(&fx, "z299.txt")).expect("the last row drawn");
+        assert!(
+            last.bottom() <= bar.top() + px(0.5),
+            "{zoom}%: the last row {last:?} ends above the bar {bar:?}"
+        );
+        let port = find(cx, &fx, "details-rows-port").unwrap();
+        assert!(
+            port.bottom() <= bar.top() + px(0.5),
+            "{zoom}%: rows clip above the bar"
+        );
+    }
+}
+
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,
 /// rows stop short of the vertical bar, so a press at a row's right end
 /// selects it instead of landing on the bar.

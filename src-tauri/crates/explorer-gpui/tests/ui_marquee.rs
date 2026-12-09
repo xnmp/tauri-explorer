@@ -277,7 +277,26 @@ fn overlapped(
 /// `marquee-selection-acceptance`: from the background under the last
 /// row, up into the last row's first two entries.
 fn acceptance(cx: &mut TestAppContext, view: CommandId, zoom: u32, reverse: bool) {
+    acceptance_at(cx, None, view, zoom, reverse)
+}
+
+/// [`acceptance`] on a monitor of `scale` (the test window's own is 2).
+fn acceptance_at(
+    cx: &mut TestAppContext,
+    scale: Option<f32>,
+    view: CommandId,
+    zoom: u32,
+    reverse: bool,
+) {
     let fx = fixture(cx);
+    if let Some(scale) = scale {
+        cx.simulate_window_scale_factor_change(fx.handle, scale);
+        settle(cx, &fx);
+        let now = cx
+            .update_window(fx.handle, |_, w, _| w.scale_factor())
+            .unwrap();
+        assert_eq!(now, scale, "the window moved to the scaled monitor");
+    }
     run(cx, &fx, view);
     settings(cx, &fx, |s| s.zoom_level = zoom as f64);
     let items = drawn(cx, &fx);
@@ -767,8 +786,8 @@ fn scrolling_under_a_still_band_reselects(cx: &mut TestAppContext) {
 /// zooms (125 and 150%) and at 200%, in every view and both directions,
 /// the band frames the drag and selects exactly the entries it overlaps.
 /// Hit testing reads the painted window-pixel bounds, so the zoom needs no
-/// conversion; a monitor scale multiplies the same bounds and is not
-/// reproducible headless.
+/// conversion; a monitor scale multiplies the same bounds
+/// ([`the_band_selects_exact_entries_on_fractional_monitor_scales`]).
 #[gpui_kit::test]
 fn the_band_selects_exact_entries_at_fractional_and_double_zoom(cx: &mut TestAppContext) {
     for view in [
@@ -779,6 +798,28 @@ fn the_band_selects_exact_entries_at_fractional_and_double_zoom(cx: &mut TestApp
         for zoom in [125, 150, 200] {
             for reverse in [false, true] {
                 acceptance(cx, view, zoom, reverse);
+            }
+        }
+    }
+}
+
+/// `scaled-marquee.spec`'s monitors (DV-SM-1): at an output scale of 1,
+/// 1.25 and 1.5, times 100 and 130% app zoom, in every view and both
+/// directions, the band frames the drag and selects exactly what it
+/// overlaps. Only a compositor's own rounding of a fractional scale is
+/// left to a native run.
+#[gpui_kit::test]
+fn the_band_selects_exact_entries_on_fractional_monitor_scales(cx: &mut TestAppContext) {
+    for scale in [1.0, 1.25, 1.5] {
+        for zoom in [100, 130] {
+            for view in [
+                CommandId::ViewDetails,
+                CommandId::ViewList,
+                CommandId::ViewTiles,
+            ] {
+                for reverse in [false, true] {
+                    acceptance_at(cx, Some(scale), view, zoom, reverse);
+                }
             }
         }
     }

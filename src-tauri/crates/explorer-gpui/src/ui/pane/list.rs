@@ -103,8 +103,7 @@ impl PaneView {
     pub(super) fn reveal_list_entry(&mut self, pos: usize) {
         let Some(model) = self.list_model() else {
             let rows = self.flow_rows();
-            let slot = pos + usize::from(self.is_creating());
-            self.reveal_flow_slot(slot / rows, slot % rows);
+            self.reveal_flow_slot(pos / rows, pos % rows);
             return;
         };
         let Some(item) = model.entry_item.get(pos).copied().flatten() else {

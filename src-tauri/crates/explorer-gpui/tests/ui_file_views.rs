@@ -1790,7 +1790,13 @@ fn fractional_wheel_steps_scroll_the_flow_back_to_where_they_began(cx: &mut Test
         wheel_px(cx, &fx, 0., 10.5);
     }
     let there = flow_offset(cx, &fx);
-    assert!(there > start, "forward steps scroll");
+    // The fractions carry from step to step: 7 x 10.5 moves 73px, not the
+    // 70 that dropping each half pixel would.
+    assert!(
+        (there - start - 73.0).abs() < 0.6,
+        "moved {} from {start}",
+        there - start
+    );
     for _ in 0..7 {
         wheel_px(cx, &fx, 0., -10.5);
     }

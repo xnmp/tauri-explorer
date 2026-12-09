@@ -173,9 +173,8 @@ impl PaneView {
     /// Scrolls the grid (and a panel) so entry `pos` shows.
     pub(super) fn reveal_tile(&mut self, pos: usize) {
         let Some(model) = self.tile_model() else {
-            let slot = pos + usize::from(self.is_creating());
             self.rows_scroll
-                .scroll_to_item(slot / self.tile_columns().max(1), ScrollStrategy::Nearest);
+                .scroll_to_item(pos / self.tile_columns().max(1), ScrollStrategy::Nearest);
             return;
         };
         let (y0, y1) = match model.location.get(&pos) {

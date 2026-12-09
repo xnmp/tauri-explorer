@@ -1000,16 +1000,15 @@ impl PaneView {
                 .tree()
                 .and_then(|t| t.rows.entry_rows.get(c).copied())
                 .unwrap_or(c);
-            let creating = usize::from(self.is_creating());
             match self.state.view {
                 ViewMode::Details => self
                     .rows_scroll
-                    .scroll_to_item(row + creating, ScrollStrategy::Nearest),
+                    .scroll_to_item(row, ScrollStrategy::Nearest),
                 ViewMode::Tiles => self.reveal_tile(c),
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
                         .rows_scroll
-                        .scroll_to_item((c + creating) / columns.max(1), ScrollStrategy::Nearest),
+                        .scroll_to_item(c / columns.max(1), ScrollStrategy::Nearest),
                     None => self.reveal_list_entry(c),
                 },
             }

@@ -24,6 +24,17 @@ pub struct AppState {
     pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
+    /// Writes `store` to `store_path` in snapshot order, from any thread.
+    store_writer: crate::model::store::Writer,
+    /// The generation of the newest snapshot handed to `store_writer`.
+    store_generation: u64,
+    /// `store.session` changed since the file last got it: a deferred write
+    /// is scheduled ([`AppState::record_window_session`]).
+    session_dirty: bool,
+    /// The app is quitting (`App::shutdown` ran the quit observers): the
+    /// windows it now releases are not closed by the user, so they stay in
+    /// the session and none enters the closed-window stack.
+    pub(crate) quitting: bool,
     pub home: String,
     /// The file clipboard as last observed (`ui::clipboard` keeps it).
     pub clipboard: crate::domain::clipboard::Mirror,
@@ -83,6 +94,31 @@ pub struct AppState {
     /// has focus (`ui::mutations::toast`).
     pub(crate) workspaces:
         std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// Live explorer window ids in creation order, for deterministic session
+    /// persistence (`RM-30`).
+    pub(crate) window_order: Vec<u64>,
+    /// Live window registry (`A:182`, #2007): both explorer windows and
+    /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
+    /// admission.
+    pub(crate) windows: std::collections::HashMap<u64, WindowEntry>,
+    /// Process-wide 3-stage atomic tab transfer registry (#2007).
+    pub(crate) transfer_registry: crate::domain::tab_transfer::TransferRegistry,
+    /// Test seam: one-shot hook fired on the destination after it claims a
+    /// tab transfer and before it adopts (simulates closing on receipt).
+    pub(crate) on_transfer_claim: std::collections::HashMap<u64, TransferClaimHook>,
+    /// Latest persisted-shape snapshot of each live explorer window, updated
+    /// on tab/pane/navigation changes without re-entering entity borrows.
+    pub(crate) live_sessions:
+        std::collections::HashMap<u64, crate::domain::window_session::SavedWindow>,
+    /// Windows whose close snapshot was already pushed to `closed_tabs` (e.g.
+    /// via Ctrl+W on the last tab), so `on_window_closed` does not duplicate it.
+    pub(crate) close_recorded: std::collections::HashSet<u64>,
+    /// Windows closing because their last tab transferred elsewhere; their
+    /// tab still lives, so it must not enter `closed_tabs`.
+    pub(crate) close_by_transfer: std::collections::HashSet<u64>,
+    /// App-wide shared LIFO stack of recently closed tabs and windows
+    /// (`closed-tabs.ts`, A:122, `d9c8e661a`, RM-29).
+    pub closed_tabs: crate::domain::window_session::ClosedTabStack,
     /// The Report Issue draft (`ui::report`), app-wide like the WebView's.
     pub report: crate::model::user_report::Drafts,
     /// Where the draft's text persists; `None` keeps it in memory.
@@ -197,6 +233,19 @@ pub struct AppState {
     /// The wall clock at the executor instant it was read: job times are
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+}
+
+/// One-shot test hook fired on a transfer destination after claim and before adoption.
+pub(crate) type TransferClaimHook = Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>;
+
+/// Entry in the live window registry (`A:182`, #2007), keyed by window id.
+/// Tracks both explorer windows and non-explorer windows (e.g. pickers) so
+/// tab drop hit-testing and transfer admission use live registry state.
+pub struct WindowEntry {
+    pub handle: gpui_kit::AnyWindowHandle,
+    pub visible: bool,
+    pub accepts_transfers: bool,
+    pub closing: bool,
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -338,12 +387,19 @@ impl AppState {
         let home = dirs::home_dir()
             .map(|h| crate::domain::wire::to_wire(&h))
             .unwrap_or_else(|| "/".into());
+        let closed_tabs = crate::domain::window_session::ClosedTabStack::from_persisted(
+            store.closed_tabs.clone(),
+        );
         Self {
             settings,
             settings_file,
             settings_error: None,
             store,
             store_path,
+            store_writer: Default::default(),
+            store_generation: 0,
+            session_dirty: false,
+            quitting: false,
             home,
             clipboard: Default::default(),
             image_pastes: Default::default(),
@@ -378,6 +434,14 @@ impl AppState {
             report_clipboard: crate::ui::report::no_clipboard(),
             attached_crash: None,
             workspaces: Default::default(),
+            window_order: Vec::new(),
+            windows: Default::default(),
+            transfer_registry: Default::default(),
+            on_transfer_claim: Default::default(),
+            live_sessions: Default::default(),
+            close_recorded: Default::default(),
+            close_by_transfer: Default::default(),
+            closed_tabs,
             platform_work: Default::default(),
             platform_prompts: Default::default(),
             runtime_changes: Some(changes_rx),
@@ -606,10 +670,343 @@ impl AppState {
     pub fn update_store(cx: &mut App, f: impl FnOnce(&mut Store)) {
         let state = cx.global_mut::<AppState>();
         f(&mut state.store);
-        if let Some(path) = &state.store_path {
-            if let Err(e) = state.store.save(path) {
-                eprintln!("explorer-gpui: failed to save state: {e}");
+        state.save_store_now();
+    }
+
+    /// Writes the whole store now, on this thread. It carries the latest
+    /// session too, so a deferred session write is no longer needed.
+    fn save_store_now(&mut self) {
+        let Some(path) = self.store_path.clone() else {
+            return;
+        };
+        self.session_dirty = false;
+        self.store_generation += 1;
+        let written = self.store.to_bytes().and_then(|bytes| {
+            self.store_writer
+                .write(&path, &bytes, self.store_generation)
+        });
+        if let Err(e) = written {
+            eprintln!("explorer-gpui: failed to save state: {e}");
+        }
+    }
+
+    /// Writes the session changes recorded during this effect cycle off the
+    /// UI thread, once: navigation and tab switches record the session
+    /// often, and a whole-file write each time stalled the UI thread. The
+    /// snapshot is taken here, so a newer one written meanwhile (any
+    /// [`AppState::update_store`], or quitting) is never overwritten by it.
+    fn schedule_session_write(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        if state.session_dirty || state.store_path.is_none() {
+            state.session_dirty = true;
+            return;
+        }
+        state.session_dirty = true;
+        cx.defer(|cx| {
+            let state = cx.global_mut::<AppState>();
+            if !std::mem::take(&mut state.session_dirty) {
+                return; // a synchronous save already carried it
             }
+            let Some(path) = state.store_path.clone() else {
+                return;
+            };
+            let bytes = match state.store.to_bytes() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                    return;
+                }
+            };
+            state.store_generation += 1;
+            let generation = state.store_generation;
+            let writer = state.store_writer.clone();
+            AppState::spawn_blocking(cx, move || {
+                if let Err(e) = writer.write(&path, &bytes, generation) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            })
+            .detach();
+        });
+    }
+
+    /// The app is quitting (an `on_app_quit` observer, which runs before
+    /// GPUI releases the windows): from now on window closes keep the
+    /// session as it is and push nothing onto the closed-window stack, and
+    /// the latest session is written before the process ends.
+    pub fn app_quitting(cx: &mut App) {
+        if !cx.has_global::<AppState>() {
+            return;
+        }
+        let state = cx.global_mut::<AppState>();
+        state.quitting = true;
+        state.save_store_now();
+    }
+
+    /// Allocates the next monotonic close sequence across panes, tabs and
+    /// windows in this process.
+    pub fn next_close_seq(cx: &mut App) -> u64 {
+        cx.global_mut::<AppState>().closed_tabs.next_seq()
+    }
+
+    /// Pushes a closed tab or closed window onto the app-wide stack and
+    /// persists `store.closed_tabs`.
+    pub fn push_closed_tab(
+        record: crate::domain::window_session::ClosedTabRecord,
+        peeks: Vec<crate::domain::folder_peek::ExpandedPaths>,
+        cx: &mut App,
+    ) {
+        let pushed = cx.global_mut::<AppState>().closed_tabs.push(record, peeks);
+        if pushed {
+            let records = AppState::get(cx).closed_tabs.records().to_vec();
+            AppState::update_store(cx, |s| s.closed_tabs = records);
+        }
+    }
+
+    /// Pops the most recently closed tab or closed window from the app-wide
+    /// stack and persists `store.closed_tabs`.
+    pub fn pop_closed_tab(
+        cx: &mut App,
+    ) -> Option<(
+        crate::domain::window_session::ClosedTabRecord,
+        Vec<crate::domain::folder_peek::ExpandedPaths>,
+    )> {
+        let popped = cx.global_mut::<AppState>().closed_tabs.pop()?;
+        let records = AppState::get(cx).closed_tabs.records().to_vec();
+        AppState::update_store(cx, |s| s.closed_tabs = records);
+        Some(popped)
+    }
+
+    /// Updates window `client`'s session snapshot and persists all live
+    /// windows to `store.session`.
+    /// A view that outlives its window (a strong handle elsewhere) is
+    /// ignored once the window has closed, so it cannot put the dead window
+    /// back into the session; so is everything after quitting began.
+    pub fn record_window_session(
+        client: u64,
+        snapshot: crate::domain::window_session::SavedWindow,
+        cx: &mut App,
+    ) {
+        let state = cx.global_mut::<AppState>();
+        if state.quitting || !state.windows.contains_key(&client) {
+            return;
+        }
+        if !state.window_order.contains(&client) {
+            state.window_order.push(client);
+        }
+        state.live_sessions.insert(client, snapshot);
+        let session: Vec<_> = state
+            .window_order
+            .iter()
+            .filter_map(|id| state.live_sessions.get(id).cloned())
+            .collect();
+        if !session.is_empty() && state.store.session != session {
+            state.store.session = session;
+            AppState::schedule_session_write(cx);
+        }
+    }
+
+    /// Whether an explorer window other than `client` is open and not
+    /// closing: when none is, `client` closing ends the app, and the next
+    /// launch restores it from the session rather than the closed stack.
+    pub fn other_windows_open(client: u64, cx: &App) -> bool {
+        let state = Self::get(cx);
+        state
+            .window_order
+            .iter()
+            .any(|&id| id != client && state.windows.get(&id).is_some_and(|e| !e.closing))
+    }
+
+    /// Whether `client` is currently registered in the live window registry.
+    pub fn has_window(client: u64, cx: &App) -> bool {
+        Self::get(cx).windows.contains_key(&client)
+    }
+
+    /// Registers a live explorer window in the process window registry (`A:182`, #2007).
+    pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
+        cx.global_mut::<AppState>().windows.insert(
+            client,
+            WindowEntry {
+                handle,
+                visible: true,
+                accepts_transfers: true,
+                closing: false,
+            },
+        );
+    }
+
+    /// Registers a non-explorer window (such as a picker or unready native
+    /// window) so drop hit-testing sees it when visible and rejects transfers
+    /// cleanly instead of tearing off a new window over it.
+    pub fn register_non_explorer_window(
+        client: u64,
+        handle: gpui_kit::AnyWindowHandle,
+        visible: bool,
+        cx: &mut App,
+    ) {
+        cx.global_mut::<AppState>().windows.insert(
+            client,
+            WindowEntry {
+                handle,
+                visible,
+                accepts_transfers: false,
+                closing: false,
+            },
+        );
+    }
+
+    /// Updates a registered window's visibility and transfer readiness (for
+    /// hidden, unready, or non-explorer target checks).
+    pub fn set_window_transfer_state(
+        client: u64,
+        visible: bool,
+        accepts_transfers: bool,
+        cx: &mut App,
+    ) {
+        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
+            entry.visible = visible;
+            entry.accepts_transfers = accepts_transfers;
+        }
+    }
+
+    /// Marks a window as closing before `window.remove_window()` finishes
+    /// asynchronously, fencing out any in-flight tab transfer admission.
+    pub fn mark_window_closing(client: u64, cx: &mut App) {
+        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
+            entry.closing = true;
+            entry.accepts_transfers = false;
+        }
+    }
+
+    /// Installs a one-shot hook fired on `client` immediately after it claims
+    /// an incoming tab transfer and before it adopts (test seam for closing on
+    /// receipt).
+    pub fn arm_transfer_claim_hook(
+        client: u64,
+        hook: impl FnOnce(&mut gpui_kit::Window, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        cx.global_mut::<AppState>()
+            .on_transfer_claim
+            .insert(client, Box::new(hook));
+    }
+
+    /// Returns the window a tab dragged out of `current` lands in at screen
+    /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
+    /// windows: `current` itself whenever it contains the point
+    /// ([`crate::domain::tab_transfer::release_target`]), else the newest
+    /// other window containing it. `current` is the source window, whose
+    /// bounds are passed in so a window callback need not re-enter
+    /// `handle.update`.
+    ///
+    /// Positions come from `Window::bounds()`. On Wayland GPUI reports the
+    /// requested origin, which the compositor never updates (clients cannot
+    /// learn where they are), so there the cross-window hit test runs on
+    /// positions the compositor may not have honoured.
+    pub fn window_at_screen_pos(
+        sx: f32,
+        sy: f32,
+        current: Option<(u64, gpui_kit::Bounds<gpui_kit::Pixels>)>,
+        cx: &mut App,
+    ) -> Option<u64> {
+        let candidates: Vec<(u64, gpui_kit::AnyWindowHandle, bool)> = {
+            let state = AppState::get(cx);
+            let mut order: Vec<u64> = state.window_order.iter().copied().rev().collect();
+            for &id in state.windows.keys() {
+                if !order.contains(&id) {
+                    order.push(id);
+                }
+            }
+            order
+                .into_iter()
+                .filter_map(|id| {
+                    let e = state.windows.get(&id)?;
+                    (!e.closing).then_some((id, e.handle, e.visible))
+                })
+                .collect()
+        };
+        let mut rects = Vec::with_capacity(candidates.len());
+        for (id, handle, visible) in candidates {
+            let b = match current {
+                Some((cur_id, cur_bounds)) if cur_id == id => cur_bounds,
+                _ => match handle.update(cx, |_, w, _| w.bounds()) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                },
+            };
+            rects.push(crate::domain::tab_transfer::WindowRect {
+                id,
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                w: f32::from(b.size.width),
+                h: f32::from(b.size.height),
+                visible,
+            });
+        }
+        match current {
+            Some((source, _)) => {
+                crate::domain::tab_transfer::release_target(&rects, source, sx, sy)
+            }
+            None => crate::domain::tab_transfer::window_at_screen_pos(&rects, sx, sy),
+        }
+    }
+
+    /// Retires window `client` from the live session registry when it closes.
+    /// While other windows stay open, pushes a closed-window snapshot (unless
+    /// already recorded, or closed by a last-tab transfer) and drops the
+    /// window from `store.session`. The last window to close stays in the
+    /// session for the next launch and is not pushed, so it is restorable
+    /// once; quitting (which releases every window) changes neither.
+    pub fn window_closed(client: u64, cx: &mut App) {
+        if !cx.has_global::<AppState>() {
+            return;
+        }
+        let (snapshot, should_record, remaining_session) = {
+            let state = cx.global_mut::<AppState>();
+            state.windows.remove(&client);
+            state.on_transfer_claim.remove(&client);
+            let recorded = state.close_recorded.remove(&client);
+            let transferred = state.close_by_transfer.remove(&client);
+            state.window_order.retain(|&id| id != client);
+            let snapshot = state.live_sessions.remove(&client);
+            if state.quitting {
+                return;
+            }
+            let remaining: Vec<_> = state
+                .window_order
+                .iter()
+                .filter_map(|id| state.live_sessions.get(id).cloned())
+                .collect();
+            let last = remaining.is_empty();
+            (snapshot, !recorded && !transferred && !last, remaining)
+        };
+        if should_record {
+            if let Some(win) = snapshot {
+                if let Some(active_tab) = win
+                    .tabs
+                    .get(win.active_tab)
+                    .or_else(|| win.tabs.first())
+                    .cloned()
+                {
+                    let window_tabs = (win.tabs.len() > 1).then_some(win.clone());
+                    let seq = AppState::next_close_seq(cx);
+                    AppState::push_closed_tab(
+                        crate::domain::window_session::ClosedTabRecord {
+                            tab: active_tab,
+                            closed_at: win.active_tab,
+                            from_closed_window: true,
+                            window_tabs,
+                            closed_seq: seq,
+                        },
+                        Vec::new(),
+                        cx,
+                    );
+                }
+            }
+        }
+        // Only overwrite persisted session while other windows remain open:
+        // closing the last window keeps its snapshot for next launch.
+        if !remaining_session.is_empty() {
+            AppState::update_store(cx, |s| s.session = remaining_session);
         }
     }
 

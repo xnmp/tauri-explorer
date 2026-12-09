@@ -379,6 +379,8 @@ pub struct PaneView {
     miller: miller::PaneMiller,
     /// Watches on the folders whose tile previews are drawn.
     preview_watches: thumbnail::PreviewWatches,
+    /// False for a restored inactive tab's pane until its tab is first shown.
+    loaded: bool,
     _app_state: Subscription,
 }
 
@@ -456,6 +458,20 @@ fn load_error(e: CoreError) -> LoadError {
 
 impl PaneView {
     pub fn new(id: PaneId, state: PaneState, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::build(id, state, true, cx);
+        let request = view.state.reload();
+        view.start_load(request, cx);
+        view
+    }
+
+    /// A restored inactive tab's pane: keeps its saved path and view without
+    /// hitting disk or registering watches until [`Self::ensure_loaded`] runs
+    /// on first activation (`pane-session-lifecycle.spec.ts`).
+    pub fn new_deferred(id: PaneId, state: PaneState, cx: &mut Context<Self>) -> Self {
+        Self::build(id, state, false, cx)
+    }
+
+    fn build(id: PaneId, state: PaneState, loaded: bool, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
             id,
             state,
@@ -495,14 +511,30 @@ impl PaneView {
             peek: peek::PanePeek::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             preview_watches: Default::default(),
+            loaded,
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         view.state.set_capability(view.wanted_capability(cx));
         view.state.row_metrics = AppState::get(cx).settings.row_metrics();
         view.state.tile_layout = AppState::get(cx).settings.tile_layout();
-        let request = view.state.reload();
-        view.start_load(request, cx);
         view
+    }
+
+    /// Loads a deferred pane on first activation; a no-op once loaded.
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        self.state.set_capability(self.wanted_capability(cx));
+        self.state.row_metrics = AppState::get(cx).settings.row_metrics();
+        self.state.tile_layout = AppState::get(cx).settings.tile_layout();
+        let request = self.state.reload();
+        self.start_load(request, cx);
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
     }
 
     /// The repository containing the listed folder, once resolved for it.
@@ -541,6 +573,7 @@ impl PaneView {
     }
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
+        self.loaded = true;
         // A band belongs to the folder it was drawn over.
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);

@@ -699,6 +699,45 @@ fn closing_a_window_retires_its_session_while_its_view_is_still_held(cx: &mut Te
     assert!(!owner.active(), "the closed window's session retired");
 }
 
+/// A view that outlives its closed window and records its session late
+/// (what `WorkspaceView::persist_session` does on a pane event) does not put
+/// the dead window back: the next launch restores only the open window.
+#[gpui_kit::test]
+fn a_closed_windows_late_session_record_does_not_revive_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let beta = root.join("beta");
+    fs::create_dir(&beta).unwrap();
+    let store = root.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, main_ws) = first[0].clone();
+    keys(cx, main, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[main]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &beta);
+    let main_client = main_ws.read_with(cx, |ws, _| ws.client_id());
+
+    // `main_ws` is a strong handle: the view outlives its window.
+    cx.update_window(main, |_, w, _| w.remove_window()).unwrap();
+    settle(cx, child);
+    cx.update(|cx| {
+        let late = main_ws.read(cx).capture_window(cx);
+        AppState::record_window_session(main_client, late, cx);
+    });
+    settle(cx, child);
+
+    let saved = explorer_gpui::model::store::Store::load(&store);
+    assert_eq!(saved.session.len(), 1, "only the open window is kept");
+    assert_eq!(saved.session[0].active_path(), s(&beta));
+    drop(child_ws);
+    cx.update(|cx| cx.shutdown());
+    let mut next = cx.new_app();
+    let restored = launch(&mut next, &store, &root);
+    assert_eq!(restored.len(), 1);
+    assert_eq!(path_of(&mut next, &restored[0].1), s(&beta));
+}
+
 /// The keyboard focus ring's modality is each window's own, as each
 /// WebView window keeps its own `:focus-visible` state: moving the cursor
 /// from the keyboard in one window shows the ring there, not in the other.
@@ -732,4 +771,2036 @@ fn a_key_press_shows_the_focus_ring_only_in_its_own_window(cx: &mut TestAppConte
         !ring(cx, fx.handle),
         "the other window keeps its own modality"
     );
+}
+
+/// `pane-session-lifecycle.spec.ts` "pane close and restore retains working
+/// navigation": closing a split pane with Ctrl+W and pressing Ctrl+Shift+T
+/// restores the pane back into the same tab (not a new tab) at its saved
+/// folder with working navigation.
+#[gpui_kit::test]
+fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestAppContext) {
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let fx = fixture(cx);
+        let alpha = fx.root.join("alpha");
+        fs::write(alpha.join("inside.txt"), "x").unwrap();
+        let mode_cmd = match mode {
+            ViewMode::Details => CommandId::ViewDetails,
+            ViewMode::List => CommandId::ViewList,
+            ViewMode::Tiles => CommandId::ViewTiles,
+        };
+        run(cx, fx.handle, mode_cmd);
+        run(cx, fx.handle, CommandId::NewPane);
+        assert_eq!(
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{mode:?}: split created two panes"
+        );
+        navigate(cx, fx.handle, &fx.ws, &alpha);
+        assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+
+        keys(cx, fx.handle, "ctrl-w");
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{mode:?}: tab stays open"
+        );
+        assert_eq!(
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            1,
+            "{mode:?}: split pane closed"
+        );
+
+        keys(cx, fx.handle, "ctrl-shift-t");
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{mode:?}: pane restored into the same tab, not a new tab"
+        );
+        assert_eq!(
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{mode:?}: split restored to two panes"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&alpha));
+        assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+        assert_eq!(view_of(cx, &fx.ws), mode);
+
+        run(cx, fx.handle, CommandId::GoUp);
+        assert_eq!(path_of(cx, &fx.ws), s(&fx.root));
+    }
+}
+
+/// `pane-session-lifecycle.spec.ts` "restored inactive tab loads its saved
+/// path on first activation": a restored inactive tab stays deferred until
+/// clicked, then loads its saved directory and keeps navigation across tab
+/// switches in every view mode.
+#[gpui_kit::test]
+fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedTab, SavedWindow};
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let docs = root.join("Documents");
+        let project = docs.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(root.join("readme.txt"), "home").unwrap();
+        fs::write(docs.join("report.pdf"), "pdf").unwrap();
+        fs::write(project.join("package.json"), "{}").unwrap();
+        let watcher = ManualWatcher::default();
+        cx.executor().allow_parking();
+        let opened = cx.update(|cx| {
+            let mut state = AppState::new(None);
+            state.blocking = BlockingPool::Executor;
+            state.home = s(&root);
+            state.watcher = Rc::new(watcher.clone());
+            state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+            state.store.session = vec![SavedWindow {
+                tabs: vec![
+                    SavedTab::single(s(&root), None),
+                    SavedTab::single(s(&docs), None),
+                ],
+                active_tab: 0,
+            }];
+            ui::init(state, cx);
+            cx.set_reduce_motion(true);
+            ui::open_session_windows(None, cx)
+        });
+        assert_eq!(opened.len(), 1);
+        let (handle, ws) = opened.into_iter().next().unwrap();
+        settle(cx, handle);
+
+        assert_eq!(names_in(cx, &ws), ["Documents", "readme.txt"]);
+        let inactive_pane = ws.read_with(cx, |ws, _| ws.workspace().tabs()[1].active);
+        let loaded_before = ws.read_with(cx, |ws, cx| {
+            ws.pane(inactive_pane).unwrap().read(cx).is_loaded()
+        });
+        assert!(
+            !loaded_before,
+            "{mode:?}: restored inactive tab stays deferred before first activation"
+        );
+        assert_eq!(
+            watcher.live(&docs),
+            0,
+            "{mode:?}: deferred tab acquires no directory watch before activation"
+        );
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        let mode_cmd = match mode {
+            ViewMode::Details => CommandId::ViewDetails,
+            ViewMode::List => CommandId::ViewList,
+            ViewMode::Tiles => CommandId::ViewTiles,
+        };
+        run(cx, handle, mode_cmd);
+        assert_eq!(view_of(cx, &ws), mode);
+        assert_eq!(path_of(cx, &ws), s(&docs));
+        assert_eq!(names_in(cx, &ws), ["project", "report.pdf"]);
+        assert!(
+            watcher.live(&docs) >= 1,
+            "{mode:?}: watch starts on activation"
+        );
+
+        navigate(cx, handle, &ws, &project);
+        assert_eq!(names_in(cx, &ws), ["package.json"]);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(names_in(cx, &ws), ["Documents", "readme.txt"]);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(path_of(cx, &ws), s(&project));
+        assert_eq!(names_in(cx, &ws), ["package.json"]);
+    }
+}
+
+/// `pane-session-lifecycle.spec.ts` "restored split tab loads both panes and
+/// survives tab remount": an inactive restored split tab loads both panes on
+/// activation, focuses its saved active leaf, and keeps both across switches.
+#[gpui_kit::test]
+fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedAxis, SavedNode, SavedTab, SavedWindow};
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let docs = root.join("Documents");
+        let downloads = root.join("Downloads");
+        fs::create_dir(&docs).unwrap();
+        fs::create_dir(&downloads).unwrap();
+        fs::write(root.join("readme.txt"), "home").unwrap();
+        fs::write(docs.join("report.pdf"), "pdf").unwrap();
+        fs::write(downloads.join("archive.zip"), "zip").unwrap();
+        let watcher = ManualWatcher::default();
+        cx.executor().allow_parking();
+        let opened = cx.update(|cx| {
+            let mut state = AppState::new(None);
+            state.blocking = BlockingPool::Executor;
+            state.home = s(&root);
+            state.watcher = Rc::new(watcher.clone());
+            state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+            state.settings.set_view_mode(mode);
+            state.store.session = vec![SavedWindow {
+                tabs: vec![
+                    SavedTab::single(s(&root), Some(mode)),
+                    SavedTab {
+                        layout: SavedNode::Split {
+                            axis: SavedAxis::Row,
+                            ratio: 0.5,
+                            first: Box::new(SavedNode::Leaf {
+                                path: s(&docs),
+                                view: Some(mode),
+                                git_graph: None,
+                            }),
+                            second: Box::new(SavedNode::Leaf {
+                                path: s(&downloads),
+                                view: Some(mode),
+                                git_graph: None,
+                            }),
+                        },
+                        active_leaf: 1,
+                    },
+                ],
+                active_tab: 0,
+            }];
+            ui::init(state, cx);
+            cx.set_reduce_motion(true);
+            ui::open_session_windows(None, cx)
+        });
+        let (handle, ws) = opened.into_iter().next().unwrap();
+        settle(cx, handle);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+
+        let check_split = |cx: &mut TestAppContext| {
+            let panes = ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+            assert_eq!(panes.len(), 2, "{mode:?}: two split panes");
+            assert_eq!(
+                path_of(cx, &ws),
+                s(&downloads),
+                "{mode:?}: saved active leaf"
+            );
+            let listed: Vec<Vec<String>> = panes
+                .iter()
+                .map(|id| {
+                    ws.read_with(cx, |ws, cx| {
+                        let st = &ws.pane(*id).unwrap().read(cx).state;
+                        (0..st.len())
+                            .map(|i| {
+                                explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string()
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            assert_eq!(listed[0], ["report.pdf"], "{mode:?}: left pane loaded");
+            assert_eq!(listed[1], ["archive.zip"], "{mode:?}: right pane loaded");
+        };
+        check_split(cx);
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        assert_eq!(path_of(cx, &ws), s(&root));
+
+        cx.update_window(handle, |_, w, cx| w.click(("tab", 1usize), cx))
+            .unwrap();
+        settle(cx, handle);
+        check_split(cx);
+    }
+}
+
+/// `RM-30`, `A:164`, `0e3484c02`: live windows persist to `gpui-state.json`,
+/// cold start restores every saved window, CLI path overrides the primary
+/// window's active pane, and Ctrl+N child/grandchild windows skip saved-state
+/// restoration and open at their opener's folder.
+#[gpui_kit::test]
+fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let alpha = root.join("alpha");
+    let beta = root.join("beta");
+    let gamma = root.join("gamma");
+    for d in [&alpha, &beta, &gamma] {
+        fs::create_dir(d).unwrap();
+    }
+    let store_path = root.join("gpui-state.json");
+    cx.executor().allow_parking();
+
+    // Session 1: open main window with 2 tabs (root, alpha), plus child window at beta.
+    let (win1, ws1) = cx.update(|cx| {
+        let mut state = AppState::new(Some(store_path.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+            .into_iter()
+            .next()
+            .unwrap()
+    });
+    settle(cx, win1);
+    run(cx, win1, CommandId::NewTab);
+    navigate(cx, win1, &ws1, &alpha);
+    keys(cx, win1, "ctrl-n");
+    let (win2, ws2) = new_window(cx, &[win1]);
+    settle(cx, win2);
+    press(cx, win2, "escape");
+    navigate(cx, win2, &ws2, &beta);
+
+    let saved = explorer_gpui::model::store::Store::load(&store_path);
+    assert_eq!(saved.session.len(), 2, "both live windows persisted");
+    assert_eq!(saved.session[0].tabs.len(), 2);
+    assert_eq!(saved.session[0].active_path(), s(&alpha));
+    assert_eq!(saved.session[1].tabs.len(), 1);
+    assert_eq!(saved.session[1].active_path(), s(&beta));
+
+    // Copies of the two-window store for the restore half below; the real
+    // quit path is `quitting_keeps_every_window_for_the_next_launch_...`.
+    // Here the windows close one by one, as the user closes them.
+    let quit_store = root.join("gpui-state-quit.json");
+    let cli_store = root.join("gpui-state-cli.json");
+    fs::copy(&store_path, &quit_store).unwrap();
+    fs::copy(&store_path, &cli_store).unwrap();
+    for h in [win1, win2] {
+        let _ = cx.update_window(h, |_, w, _| w.remove_window());
+    }
+    drop((ws1, ws2));
+    cx.run_until_parked();
+    // Closing win1 while win2 was open updated store_path to only [win2], and
+    // closing the last window (win2) preserved [win2] instead of wiping it.
+    let after_close_one = explorer_gpui::model::store::Store::load(&store_path);
+    assert_eq!(after_close_one.session.len(), 1);
+    assert_eq!(after_close_one.session[0].active_path(), s(&beta));
+
+    let restored = cx.update(|cx| {
+        let mut state = AppState::new(Some(quit_store.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+    });
+    assert_eq!(
+        restored.len(),
+        2,
+        "cold start restored both session windows"
+    );
+    let (r1, rws1) = &restored[0];
+    let (r2, rws2) = &restored[1];
+    settle(cx, *r1);
+    settle(cx, *r2);
+    assert_eq!(rws1.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(path_of(cx, rws1), s(&alpha));
+    assert_eq!(rws2.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+    assert_eq!(path_of(cx, rws2), s(&beta));
+
+    // Ctrl+N child window skips saved-state restore and opens at r2's folder (beta),
+    // and grandchild from that child inherits its navigated folder (gamma) (A:164, 0e3484c02).
+    keys(cx, *r2, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[*r1, *r2]);
+    settle(cx, child);
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &child_ws), s(&beta));
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &gamma);
+    keys(cx, child, "ctrl-n");
+    let (grandchild, grandchild_ws) = new_window(cx, &[*r1, *r2, child]);
+    settle(cx, grandchild);
+    assert_eq!(
+        grandchild_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &grandchild_ws), s(&gamma));
+
+    // CLI path overrides only the primary window's active pane on restore.
+    let cli_restored = cx.update(|cx| {
+        let mut state = AppState::new(Some(cli_store.clone()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(Some(s(&gamma)), cx)
+    });
+    assert_eq!(cli_restored.len(), 2);
+    settle(cx, cli_restored[0].0);
+    assert_eq!(path_of(cx, &cli_restored[0].1), s(&gamma));
+    assert_eq!(
+        cli_restored[0]
+            .1
+            .read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+}
+
+/// Starts the shell on `store` the way `ui::run` does: a fresh `AppState`
+/// over that `gpui-state.json`, then every saved window.
+fn launch(
+    cx: &mut TestAppContext,
+    store: &Path,
+    home: &Path,
+) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    cx.executor().allow_parking();
+    let opened = cx.update(|cx| {
+        let mut state = AppState::new(Some(store.to_path_buf()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(home);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+    });
+    for (h, _) in &opened {
+        settle(cx, *h);
+    }
+    opened
+}
+
+fn closed_stack_len(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| AppState::get(cx).closed_tabs.records().len())
+}
+
+/// Quitting (`App::shutdown`, which releases every window in turn) keeps
+/// every open window for the next launch and reopens none of them through
+/// Ctrl+Shift+T: the WebView saves each window's tabs on its way out
+/// (`saveStateNow`) and snapshots a closed tab only on Ctrl+W
+/// (`window-tabs.svelte.ts` `removeTab`), never on quit.
+#[gpui_kit::test]
+fn quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (alpha, beta) = (root.join("alpha"), root.join("beta"));
+    fs::create_dir(&alpha).unwrap();
+    fs::create_dir(&beta).unwrap();
+    let store = root.join("gpui-state.json");
+
+    let first = launch(cx, &store, &root);
+    let (main, main_ws) = first[0].clone();
+    run(cx, main, CommandId::NewTab);
+    navigate(cx, main, &main_ws, &alpha);
+    keys(cx, main, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[main]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &beta);
+    drop((main_ws, child_ws));
+
+    cx.update(|cx| cx.shutdown());
+    cx.run_until_parked();
+
+    let saved = explorer_gpui::model::store::Store::load(&store);
+    assert_eq!(saved.session.len(), 2, "both windows kept for next launch");
+    assert_eq!(saved.session[0].tabs.len(), 2);
+    assert_eq!(saved.session[0].active_path(), s(&alpha));
+    assert_eq!(saved.session[1].active_path(), s(&beta));
+    assert!(saved.closed_tabs.is_empty(), "quitting closed no window");
+
+    let mut next = cx.new_app();
+    let restored = launch(&mut next, &store, &root);
+    assert_eq!(restored.len(), 2, "next launch restored both windows");
+    assert_eq!(path_of(&mut next, &restored[0].1), s(&alpha));
+    assert_eq!(path_of(&mut next, &restored[1].1), s(&beta));
+    assert_eq!(closed_stack_len(&mut next), 0);
+    let tabs_before = restored[0]
+        .1
+        .read_with(&next, |ws, _| ws.workspace().tabs().len());
+    keys(&mut next, restored[0].0, "ctrl-shift-t");
+    assert_eq!(
+        next.windows().len(),
+        2,
+        "Ctrl+Shift+T reopened no duplicate"
+    );
+    assert_eq!(
+        restored[0]
+            .1
+            .read_with(&next, |ws, _| ws.workspace().tabs().len()),
+        tabs_before
+    );
+}
+
+/// Session changes (every navigation and tab switch) are not written on
+/// the UI thread as they happen; a late deferred write never undoes a newer
+/// save of the same file, and quitting writes the last change before the
+/// process ends (`window-tabs.svelte.ts` coalesces its tab-state writes the
+/// same way, with `saveStateNow` on the way out).
+#[gpui_kit::test]
+fn session_writes_leave_the_ui_thread_in_order_and_quitting_writes_the_last(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (alpha, beta, gamma) = (root.join("alpha"), root.join("beta"), root.join("gamma"));
+    for d in [&alpha, &beta, &gamma] {
+        fs::create_dir(d).unwrap();
+    }
+    let store = root.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, ws) = first[0].clone();
+    navigate(cx, main, &ws, &alpha);
+    let on_disk = |p: &Path| explorer_gpui::model::store::Store::load(p);
+    assert_eq!(on_disk(&store).session[0].active_path(), s(&alpha));
+
+    let client = ws.read_with(cx, |ws, _| ws.client_id());
+    let snapshot = |cx: &mut TestAppContext, path: &Path| {
+        let path = s(path);
+        ws.read_with(cx, |ws, cx| ws.capture_window(cx).with_override_path(&path))
+    };
+    let at_beta = snapshot(cx, &beta);
+    cx.update(|cx| AppState::record_window_session(client, at_beta, cx));
+    assert_eq!(
+        on_disk(&store).session[0].active_path(),
+        s(&alpha),
+        "the session change was not written on the UI thread"
+    );
+    // A synchronous save lands before that deferred write runs.
+    let bookmark = s(&gamma);
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            st.add_bookmark(&bookmark);
+        })
+    });
+    cx.run_until_parked();
+    let saved = on_disk(&store);
+    assert!(saved.is_bookmarked(&bookmark), "the newer save survived");
+    assert_eq!(saved.session[0].active_path(), s(&beta));
+
+    // Quitting right after a change still writes it.
+    let at_gamma = snapshot(cx, &gamma);
+    drop(ws);
+    cx.update(|cx| {
+        AppState::record_window_session(client, at_gamma, cx);
+        cx.shutdown();
+    });
+    // Written before shutdown returned, not by a task the exit would race.
+    let saved = on_disk(&store);
+    assert_eq!(saved.session.len(), 1);
+    assert_eq!(saved.session[0].active_path(), s(&gamma));
+    assert!(saved.is_bookmarked(&bookmark));
+}
+
+/// Closing the last window, by its close button or by Ctrl+W on its last
+/// tab, leaves it restorable exactly once: the next launch reopens it from
+/// the session, so it is not also on the closed-window stack where
+/// Ctrl+Shift+T would open it a second time.
+#[gpui_kit::test]
+fn closing_the_last_window_leaves_it_restorable_once(cx: &mut TestAppContext) {
+    for how in ["close button", "ctrl-w"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let alpha = root.join("alpha");
+        fs::create_dir(&alpha).unwrap();
+        let store = root.join("gpui-state.json");
+
+        let mut app = cx.new_app();
+        let first = launch(&mut app, &store, &root);
+        let (main, main_ws) = first[0].clone();
+        navigate(&mut app, main, &main_ws, &alpha);
+        if how == "ctrl-w" {
+            app.simulate_keystrokes(main, "ctrl-w");
+        } else {
+            app.update_window(main, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+        drop(main_ws);
+        app.run_until_parked();
+        assert!(app.windows().is_empty(), "{how}: the window closed");
+        app.update(|cx| cx.shutdown());
+
+        let saved = explorer_gpui::model::store::Store::load(&store);
+        assert_eq!(saved.session.len(), 1, "{how}: kept for next launch");
+        assert_eq!(saved.session[0].active_path(), s(&alpha));
+        assert!(
+            saved.closed_tabs.is_empty(),
+            "{how}: not also on the closed-window stack"
+        );
+
+        let mut next = cx.new_app();
+        let restored = launch(&mut next, &store, &root);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(path_of(&mut next, &restored[0].1), s(&alpha));
+        keys(&mut next, restored[0].0, "ctrl-shift-t");
+        assert_eq!(next.windows().len(), 1, "{how}: no duplicate window");
+        next.update(|cx| cx.shutdown());
+    }
+}
+
+/// `A:122`: closing a tab in window A is immediately visible and restorable
+/// via Ctrl+Shift+T in window B, preserving its split layout.
+#[gpui_kit::test]
+fn closing_a_tab_in_one_window_is_restorable_in_another(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (child, child_ws) = two_windows(cx, &fx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+
+    // In main window, open a 2nd tab, navigate to alpha, split right into beta, then close the tab.
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    run(cx, fx.handle, CommandId::SplitRight);
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    run(cx, fx.handle, CommandId::CloseTab);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+
+    // Child window restores the tab closed in main window with both split panes intact.
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    keys(cx, child, "ctrl-shift-t");
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "other window restored main's closed tab"
+    );
+    let panes = child_ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    assert_eq!(panes.len(), 2, "restored split layout intact");
+    let paths: Vec<String> = panes
+        .iter()
+        .map(|id| {
+            child_ws.read_with(cx, |ws, cx| {
+                ws.pane(*id).unwrap().read(cx).state.path().to_string()
+            })
+        })
+        .collect();
+    assert_eq!(paths, [s(&alpha), s(&beta)]);
+}
+
+/// `RM-29`, `d9c8e661a`, `new-window-address-selection.spec.ts` ("the actual
+/// closed-window restore shortcut selects the recovered window path"):
+/// closing a window (either via Ctrl+W on its last tab or via window close on
+/// a multi-tab window) and pressing Ctrl+Shift+T in another window reopens it
+/// as a new window with its path selected in a focused address bar.
+#[gpui_kit::test]
+fn ctrl_shift_t_reopens_a_closed_window_with_address_selected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("alpha.txt"), "a").unwrap();
+
+    // Case 1: close a single-tab child window with Ctrl+W -> Ctrl+Shift+T reopens a new window.
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &alpha);
+    cx.simulate_keystrokes(child, "ctrl-w");
+    drop(child_ws);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(child, cx)).is_none());
+
+    let before_tabs = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    keys(cx, fx.handle, "ctrl-shift-t");
+    let (reopened, reopened_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, reopened);
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        before_tabs,
+        "reopened as a new window, not a tab in the opener"
+    );
+    let want = s(&alpha);
+    assert_eq!(path_of(cx, &reopened_ws), want);
+    assert_eq!(names_in(cx, &reopened_ws), ["alpha.txt"]);
+    assert_eq!(
+        address(cx, reopened, &reopened_ws),
+        Some((want.clone(), 0..want.len(), true)),
+        "recovered window selects its path in a focused address bar"
+    );
+
+    // Case 2: close a multi-tab window via native/titlebar window close -> Ctrl+Shift+T restores all tabs.
+    press(cx, reopened, "escape");
+    run(cx, reopened, CommandId::NewTab);
+    navigate(cx, reopened, &reopened_ws, &beta);
+    assert_eq!(
+        reopened_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    cx.update_window(reopened, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(reopened_ws);
+    settle(cx, fx.handle);
+
+    keys(cx, fx.handle, "ctrl-shift-t");
+    let (reopened2, reopened2_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, reopened2);
+    assert_eq!(
+        reopened2_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "multi-tab closed window restored both tabs"
+    );
+    let want_beta = s(&beta);
+    assert_eq!(path_of(cx, &reopened2_ws), want_beta);
+    assert_eq!(
+        address(cx, reopened2, &reopened2_ws),
+        Some((want_beta.clone(), 0..want_beta.len(), true))
+    );
+}
+
+/// `window-tab-close-lifetime.spec.ts`: closing the active tab publishes the
+/// remaining directory immediately (synchronously on click), and a rapid
+/// Ctrl+Shift+T restores it without any delayed cleanup retiring the restored
+/// tab.
+#[gpui_kit::test]
+fn closing_the_active_tab_publishes_remaining_directory_and_rapid_undo_survives(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("inside.txt"), "x").unwrap();
+
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+
+    // Click close on tab 1 and observe synchronous state publication before any timer advance.
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab-close", 1usize), cx))
+        .unwrap();
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "tab count updated synchronously"
+    );
+    assert_eq!(
+        path_of(cx, &fx.ws),
+        s(&fx.root),
+        "remaining tab's directory published synchronously"
+    );
+    assert!(
+        names_in(cx, &fx.ws).contains(&"notes.txt".to_string())
+            && !names_in(cx, &fx.ws).contains(&"inside.txt".to_string()),
+        "remaining directory entries visible immediately"
+    );
+
+    // Rapid Ctrl+Shift+T immediately restores the closed tab and survives later clock ticks.
+    keys(cx, fx.handle, "ctrl-shift-t");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx.handle);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(path_of(cx, &fx.ws), s(&alpha));
+    assert_eq!(names_in(cx, &fx.ws), ["inside.txt"]);
+}
+
+/// `new-window-address-selection.spec.ts` ("the actual vertical/desktop tab
+/// tear-off selects the moved path and preserves the other tab"): dragging a
+/// tab past 36 px vertically below the strip detaches it into a new window
+/// with its path selected in a focused address bar, and dragging horizontally
+/// onto the desktop and releasing does the same.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn vertical_and_desktop_tab_tear_off_gestures_select_moved_path(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    for gesture in ["vertical", "desktop"] {
+        let fx = fixture(cx);
+        let alpha = fx.root.join("alpha");
+        fs::write(alpha.join("moved.txt"), "m").unwrap();
+        run(cx, fx.handle, CommandId::NewTab);
+        navigate(cx, fx.handle, &fx.ws, &alpha);
+        assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+
+        let tab_pos = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.find(("tab", 1usize)).bounds().center()
+            })
+            .unwrap();
+        let target = if gesture == "vertical" {
+            point(tab_pos.x + px(15.), tab_pos.y + px(100.))
+        } else {
+            // Outside the 1000px-wide window horizontally onto the desktop.
+            point(px(1400.), tab_pos.y)
+        };
+        let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+            cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+                .unwrap();
+            settle(cx, fx.handle);
+        };
+        dispatch(
+            cx,
+            MouseMoveEvent {
+                position: tab_pos,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+        dispatch(
+            cx,
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: tab_pos,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        );
+        for step in 1..=6 {
+            let f = step as f32 / 6.0;
+            let p = point(
+                tab_pos.x + (target.x - tab_pos.x) * f,
+                tab_pos.y + (target.y - tab_pos.y) * f,
+            );
+            dispatch(
+                cx,
+                MouseMoveEvent {
+                    position: p,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+            );
+        }
+        if gesture == "vertical" {
+            // Vertical detach happens during the drag before release.
+            assert_eq!(
+                fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+                1,
+                "vertical tear-off detached before mouseup"
+            );
+        }
+        dispatch(
+            cx,
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: target,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+        );
+
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            1,
+            "{gesture}: source window kept the other tab"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&fx.root));
+
+        let (child, child_ws) = new_window(cx, &[fx.handle]);
+        settle(cx, child);
+        let want = s(&alpha);
+        assert_eq!(path_of(cx, &child_ws), want, "{gesture}: moved path");
+        assert_eq!(names_in(cx, &child_ws), ["moved.txt"]);
+        assert_eq!(
+            address(cx, child, &child_ws),
+            Some((want.clone(), 0..want.len(), true)),
+            "{gesture}: torn-off window selected its moved path"
+        );
+        for h in [fx.handle, child] {
+            let _ = cx.update_window(h, |_, w, _| w.remove_window());
+        }
+        drop((fx, child_ws));
+        cx.run_until_parked();
+    }
+}
+
+/// `window-transfer-lifetime.spec.ts` ("concurrent same-path children each
+/// become functional and keep independent navigation").
+#[gpui_kit::test]
+fn concurrent_same_path_windows_stay_independent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("destination.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    // Open two concurrent children pointing at the same source path.
+    let opened = cx.update(|cx| {
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            out.push(
+                ui::open_workspace_window(
+                    ui::WindowRequest {
+                        path: s(&alpha),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+                .unwrap(),
+            );
+        }
+        out
+    });
+    assert_eq!(opened.len(), 2);
+    assert_ne!(opened[0].0.window_id(), opened[1].0.window_id());
+    for (h, ws) in &opened {
+        settle(cx, *h);
+        assert_eq!(names_in(cx, ws), ["source.txt"]);
+    }
+
+    // Navigate child 0 to beta; child 1 and main remain independently on alpha.
+    navigate(cx, opened[0].0, &opened[0].1, &beta);
+    assert_eq!(names_in(cx, &opened[0].1), ["destination.txt"]);
+    assert_eq!(names_in(cx, &opened[1].1), ["source.txt"]);
+    assert_eq!(names_in(cx, &fx.ws), ["source.txt"]);
+}
+
+/// `window-transfer-lifetime.spec.ts` ("a last-tab transfer closes its source
+/// only after the other window adopts it" + live watcher after adoption, and
+/// unrelated windows stay untouched; transferred last tab does not pollute
+/// `closed_tabs`).
+#[gpui_kit::test]
+fn last_tab_transfer_closes_source_after_adoption_and_preserves_watchers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("destination.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    let (source_h, source_ws) = two_windows(cx, &fx);
+    navigate(cx, source_h, &source_ws, &beta);
+    let (unrelated_h, unrelated_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&alpha),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, unrelated_h);
+
+    let main_tabs_before = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    let main_client = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let moved = cx
+        .update_window(source_h, |_, w, cx| {
+            ui::transfer_tab(source_ws.clone(), 0, main_client, w, cx)
+        })
+        .unwrap();
+    assert!(moved, "last-tab transfer succeeded");
+    drop(source_ws);
+    settle(cx, fx.handle);
+    assert!(
+        cx.update(|cx| ui::workspace_of(source_h, cx)).is_none(),
+        "source window closed after target confirmed adoption"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        main_tabs_before + 1
+    );
+    assert_eq!(path_of(cx, &fx.ws), s(&beta));
+    assert_eq!(names_in(cx, &fx.ws), ["destination.txt"]);
+
+    // Live watcher on the adopted tab's folder refreshes the destination.
+    fs::write(beta.join("after-transfer.txt"), "native watcher").unwrap();
+    fx.watcher.changed(&beta);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"after-transfer.txt".to_string()));
+
+    // Unrelated third window is untouched.
+    assert_eq!(
+        unrelated_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(names_in(cx, &unrelated_ws), ["source.txt"]);
+
+    // Transferred last tab must NOT enter `closed_tabs`.
+    assert!(
+        cx.update(|cx| AppState::get(cx).closed_tabs.is_empty()),
+        "transferred tab must not be pushed onto closed_tabs"
+    );
+}
+
+/// `window-transfer-lifetime.spec.ts` ("tear-off adoption preserves a split tab
+/// while leaving the original window usable" + "restores every pane and watcher
+/// in a large transferred active layout" — 8 panes).
+#[gpui_kit::test]
+fn tear_off_preserves_split_and_eight_pane_layouts_and_watchers(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dirs: Vec<PathBuf> = (0..8)
+        .map(|i| {
+            let d = fx.root.join(format!("large-pane-{i}"));
+            fs::create_dir(&d).unwrap();
+            fs::write(d.join(format!("pane-{i}.txt")), format!("pane {i}")).unwrap();
+            d
+        })
+        .collect();
+
+    // Open a new tab and build an 8-pane split layout, leaving pane 7 active.
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &dirs[0]);
+    for d in &dirs[1..] {
+        run(cx, fx.handle, CommandId::SplitRight);
+        navigate(cx, fx.handle, &fx.ws, d);
+    }
+    assert_eq!(
+        fx.ws
+            .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+        8
+    );
+    let tabs_before = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+
+    // Tear off the 8-pane tab into a new window.
+    let (torn_h, torn_ws) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::tear_off_tab(fx.ws.clone(), 1, None, w, cx)
+        })
+        .unwrap()
+        .expect("tear-off opened a new window");
+    settle(cx, fx.handle);
+    settle(cx, torn_h);
+
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        tabs_before - 1,
+        "source stripped the transferred tab"
+    );
+    assert_eq!(path_of(cx, &fx.ws), s(&fx.root), "source stays usable");
+
+    let panes = torn_ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    assert_eq!(panes.len(), 8, "all 8 split panes preserved");
+    assert_eq!(
+        path_of(cx, &torn_ws),
+        s(&dirs[7]),
+        "final pane remained active"
+    );
+    let mut all_entries = Vec::new();
+    for id in &panes {
+        let entries: Vec<String> = torn_ws.read_with(cx, |ws, cx| {
+            let st = &ws.pane(*id).unwrap().read(cx).state;
+            (0..st.len())
+                .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+                .collect()
+        });
+        all_entries.extend(entries);
+    }
+    for i in 0..8 {
+        assert!(
+            all_entries.contains(&format!("pane-{i}.txt")),
+            "pane {i} listing restored"
+        );
+    }
+
+    // Live watcher on pane 0 refreshes after transfer.
+    fs::write(dirs[0].join("after-large-transfer.txt"), "watcher").unwrap();
+    fx.watcher.changed(&dirs[0]);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, torn_h);
+    let p0_entries: Vec<String> = torn_ws.read_with(cx, |ws, cx| {
+        let st = &ws.pane(panes[0]).unwrap().read(cx).state;
+        (0..st.len())
+            .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            .collect()
+    });
+    assert!(
+        p0_entries.contains(&"after-large-transfer.txt".to_string()),
+        "watcher on non-active transferred pane remained live"
+    );
+}
+
+/// Pointer drag of a tab outside the strip onto another visible window's
+/// screen bounds transfers the tab via `window_at_screen_pos` + `transfer_tab`,
+/// closing the source when it was its last tab.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn tab_drag_to_another_window_transfers_tab_and_closes_last_tab_source(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("dragged.txt"), "d").unwrap();
+
+    // Open a second window positioned to the right of fx (at x=1150, y=50).
+    let (target_h, target_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&fx.root),
+                origin: Some(point(px(1150.), px(50.))),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, target_h);
+
+    // Open a single-tab source window at (100, 50) -> navigate to alpha.
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    let tab_pos = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(("tab", 0usize)).bounds().center()
+        })
+        .unwrap();
+    // Window fx has origin (100, 50), so local x = 1200 => screen x = 1300 (inside target_h at 1150..2350).
+    let over_target = point(px(1200.), tab_pos.y);
+    let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+    };
+    dispatch(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    dispatch(
+        cx,
+        MouseMoveEvent {
+            position: over_target,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+    dispatch(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: over_target,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    drop(fx.ws);
+    settle(cx, target_h);
+
+    assert!(
+        cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none(),
+        "last-tab source window closed after cross-window tab drop"
+    );
+    assert_eq!(
+        target_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "target adopted the dropped tab"
+    );
+    assert_eq!(path_of(cx, &target_ws), s(&alpha));
+    assert_eq!(names_in(cx, &target_ws), ["dragged.txt"]);
+}
+
+/// `WindowTabBar.svelte` drop rule ("released over our own window, but not
+/// the tab strip: no-op"): a tab dragged sideways and released a little
+/// below its own strip (under the 36 px tear-off distance) stays in its
+/// window, even where an overlapping Ctrl+N child, cascaded 30 px down and
+/// right, also covers the release point.
+#[gpui_kit::test]
+fn a_tab_released_just_below_its_strip_stays_even_over_an_overlapping_window(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
+    let (child, child_ws) = two_windows(cx, &fx);
+    assert_eq!(
+        bounds_of(cx, child).origin,
+        point(px(130.), px(80.)),
+        "the child overlaps the opener"
+    );
+
+    let (tab_pos, tab_bounds) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let b = w.find(("tab", 1usize)).bounds();
+            (b.center(), b)
+        })
+        .unwrap();
+    let sideways = point(tab_pos.x - px(40.), tab_pos.y);
+    let below = point(sideways.x, tab_pos.y + px(30.));
+    assert!(below.y > tab_bounds.bottom(), "released outside the strip");
+    let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+        settle(cx, fx.handle);
+    };
+    dispatch(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for position in [sideways, below] {
+        dispatch(
+            cx,
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    }
+    dispatch(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: below,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    settle(cx, child);
+
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "the dragged tab stayed in its own window"
+    );
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "the overlapping window adopted nothing"
+    );
+    assert_eq!(path_of(cx, &child_ws), s(&fx.root.join("beta")));
+    assert_eq!(cx.windows().len(), 2, "nothing was torn off");
+}
+
+/// The repository root whose commit graph the active pane of `ws` shows.
+fn graph_root(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Option<String> {
+    ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .graph()
+            .map(|g| g.read(cx).root().to_string())
+    })
+}
+
+/// `persistTab` keeps a pane's `gitGraph` (#272), so a tab showing the
+/// commit graph still shows it after a tear-off into a new window and after
+/// Ctrl+W then Ctrl+Shift+T.
+#[gpui_kit::test]
+fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| st.settings.enable_git_graph = true);
+    git(&fx.root, &["init", "-q", "-b", "main"]);
+    git(&fx.root, &["add", "."]);
+    git(
+        &fx.root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "c",
+        ],
+    );
+    run(cx, fx.handle, CommandId::NewTab);
+    run(cx, fx.handle, CommandId::GitShowGraph);
+    let repo = s(&fx.root);
+    assert_eq!(graph_root(cx, &fx.ws), Some(repo.clone()), "graph shown");
+
+    let source = fx.ws.clone();
+    let torn = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::tear_off_tab(source, 1, None, w, cx).map(|(h, _)| h)
+        })
+        .unwrap()
+        .expect("tore off");
+    settle(cx, torn);
+    let torn_ws = cx.update(|cx| ui::workspace_of(torn, cx)).unwrap();
+    assert_eq!(
+        graph_root(cx, &torn_ws),
+        Some(repo.clone()),
+        "the torn-off tab still shows the graph"
+    );
+    assert_eq!(
+        graph_root(cx, &fx.ws),
+        None,
+        "the source's other tab lists files"
+    );
+
+    assert_eq!(
+        address(cx, torn, &torn_ws),
+        None,
+        "no hidden address field takes the keys (the graph replaces the bar)"
+    );
+    keys(cx, torn, "ctrl-t");
+    run(cx, torn, CommandId::PrevTab);
+    assert_eq!(
+        torn_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    assert_eq!(graph_root(cx, &torn_ws), Some(repo.clone()));
+    run(cx, torn, CommandId::CloseTab);
+    assert_eq!(graph_root(cx, &torn_ws), None);
+    keys(cx, torn, "ctrl-shift-t");
+    assert_eq!(
+        graph_root(cx, &torn_ws),
+        Some(repo),
+        "the reopened tab shows the graph again"
+    );
+}
+
+/// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
+/// hidden, non-explorer picker, unready destination, closing on receipt, self
+/// transfer) retain the source tab with its split layout and live watchers
+/// untouched, and never disturb surviving targets.
+#[gpui_kit::test]
+fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    let warm = fx.root.join("warm");
+    fs::create_dir(&warm).unwrap();
+    fs::write(alpha.join("left.txt"), "l").unwrap();
+    fs::write(beta.join("right.txt"), "r").unwrap();
+    fs::write(warm.join("warm.txt"), "w").unwrap();
+
+    // Build a 2-pane split tab in source (alpha | beta, beta active).
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    run(cx, fx.handle, CommandId::SplitRight);
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    let source_tab_id = fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().id);
+    let source_client = fx.ws.read_with(cx, |ws, _| ws.client_id());
+
+    let verify_source_owns = |cx: &mut TestAppContext, marker: &str| {
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_tab().id),
+            source_tab_id,
+            "{marker}: source tab id unchanged"
+        );
+        assert_eq!(
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len()),
+            2,
+            "{marker}: split layout intact"
+        );
+        assert_eq!(path_of(cx, &fx.ws), s(&beta));
+        fs::write(beta.join(marker), marker).unwrap();
+        fx.watcher.changed(&beta);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx, fx.handle);
+        assert!(
+            names_in(cx, &fx.ws).contains(&marker.to_string()),
+            "{marker}: source watcher remained live"
+        );
+    };
+
+    // 1. Missing target & self-transfer.
+    let moved_missing = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, 999_999, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_missing);
+    let moved_self = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, source_client, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_self);
+    verify_source_owns(cx, "after-missing.txt");
+
+    // 2. Destroyed target.
+    let (destroyed_h, destroyed_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, destroyed_h);
+    let destroyed_id = destroyed_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update_window(destroyed_h, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(destroyed_ws);
+    settle(cx, fx.handle);
+    let moved_destroyed = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, destroyed_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_destroyed);
+    verify_source_owns(cx, "after-destroyed.txt");
+
+    // 3. Hidden target (e.g. parked window): rejected and untouched.
+    let (hidden_h, hidden_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, hidden_h);
+    let hidden_id = hidden_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| AppState::set_window_transfer_state(hidden_id, false, true, cx));
+    let moved_hidden = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, hidden_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_hidden);
+    assert_eq!(
+        hidden_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "hidden target did not adopt"
+    );
+    verify_source_owns(cx, "after-hidden.txt");
+
+    // 4. Non-explorer (picker) target: visible to hit-test, rejects transfer.
+    let picker_h = cx.update(|cx| {
+        let h = gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: point(px(1400.), px(50.)),
+                    size: size(px(500.), px(400.)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| cx.new(|_| gpui_kit::Empty),
+        )
+        .unwrap()
+        .0;
+        AppState::register_non_explorer_window(h.window_id().as_u64(), h, true, cx);
+        h
+    });
+    let picker_id = picker_h.window_id().as_u64();
+    assert_eq!(
+        cx.update(|cx| AppState::window_at_screen_pos(1500.0, 100.0, None, cx)),
+        Some(picker_id),
+        "visible picker still intercepts screen hit-test so drops reject instead of tearing off"
+    );
+    let moved_picker = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, picker_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_picker);
+    verify_source_owns(cx, "after-picker.txt");
+
+    // 5. Unready destination (`accepts_transfers = false`): rejected and untouched.
+    let (unready_h, unready_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, unready_h);
+    let unready_id = unready_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| AppState::set_window_transfer_state(unready_id, true, false, cx));
+    let moved_unready = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, unready_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_unready);
+    assert_eq!(
+        unready_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+    assert_eq!(path_of(cx, &unready_ws), s(&warm));
+    verify_source_owns(cx, "after-unready.txt");
+
+    // 6. Destination closes after claiming the native handoff: claim rolls back,
+    // source retains the tab, destination closes.
+    let (closing_h, closing_ws) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&warm),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, closing_h);
+    let closing_id = closing_ws.read_with(cx, |ws, _| ws.client_id());
+    cx.update(|cx| {
+        AppState::arm_transfer_claim_hook(
+            closing_id,
+            move |target_window, cx| {
+                AppState::mark_window_closing(closing_id, cx);
+                target_window.remove_window();
+            },
+            cx,
+        );
+    });
+    let moved_closing = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::transfer_tab(fx.ws.clone(), 0, closing_id, w, cx)
+        })
+        .unwrap();
+    assert!(!moved_closing, "closing on receipt must roll back transfer");
+    drop(closing_ws);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(closing_h, cx)).is_none());
+    verify_source_owns(cx, "after-receipt-close.txt");
+}
+
+/// `window-transfer-lifetime.spec.ts` ("titlebar close retires only its
+/// requested window" + "native close retires only its requested window").
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn titlebar_and_native_close_retire_only_the_requested_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("source.txt"), "s").unwrap();
+    fs::write(beta.join("dest.txt"), "d").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+
+    let (c1, ws1) = two_windows(cx, &fx);
+    let (c2, ws2) = cx.update(|cx| {
+        ui::open_workspace_window(
+            ui::WindowRequest {
+                path: s(&beta),
+                ..Default::default()
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    settle(cx, c2);
+
+    // 1. Titlebar Close button retires only c1.
+    cx.update_window(c1, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("window-close", cx);
+    })
+    .unwrap();
+    drop(ws1);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(c1, cx)).is_none());
+    assert!(cx.update(|cx| ui::workspace_of(c2, cx)).is_some());
+    fs::write(alpha.join("survived-titlebar.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"survived-titlebar.txt".to_string()));
+
+    // 2. Native close retires only c2.
+    cx.update_window(c2, |_, w, _| w.remove_window()).unwrap();
+    drop(ws2);
+    settle(cx, fx.handle);
+    assert!(cx.update(|cx| ui::workspace_of(c2, cx)).is_none());
+    fs::write(alpha.join("survived-native.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, fx.handle);
+    assert!(names_in(cx, &fx.ws).contains(&"survived-native.txt".to_string()));
+    navigate(cx, fx.handle, &fx.ws, &beta);
+    assert_eq!(names_in(cx, &fx.ws), ["dest.txt"]);
+}
+
+fn wait_signal(
+    cx: &mut TestAppContext,
+    rx: &mut futures::channel::oneshot::Receiver<()>,
+    label: &str,
+) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if let Ok(Some(())) = rx.try_recv() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("signal {label} never fired");
+}
+
+fn select_entry(cx: &mut TestAppContext, handle: AnyWindowHandle, path: &Path) {
+    let id = format!("entry-{}", s(path));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(id, cx);
+    })
+    .unwrap();
+    settle(cx, handle);
+}
+
+/// `clipboard-cross-window.spec.ts` ("both windows receive B and paste B from
+/// the native clipboard") + `C:0687569f4`: overlapping Copies from two windows
+/// serialize in FIFO queue order even when B's gate releases first; both
+/// windows observe B and paste only B into their respective folders.
+#[gpui_kit::test]
+fn cross_window_overlapping_copy_publishes_latest_to_both_windows(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-copy");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let latest = work.join("latest.txt");
+    let dest_a = fx.root.join("paste-in-A");
+    let dest_b = fx.root.join("paste-in-B");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&latest, "latest payload\n").unwrap();
+    fs::create_dir(&dest_a).unwrap();
+    fs::create_dir(&dest_b).unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    let (mut latest_started, latest_release) = clip.hold_publish(&s(&latest));
+
+    // Window A starts Copy(older.txt) -> reaches head of FIFO queue.
+    select_entry(cx, fx.handle, &older);
+    cx.simulate_keystrokes(fx.handle, "ctrl-c");
+    wait_signal(cx, &mut older_started, "older started");
+
+    // Window B starts Copy(latest.txt) -> queued behind A.
+    select_entry(cx, child, &latest);
+    cx.simulate_keystrokes(child, "ctrl-c");
+    cx.run_until_parked();
+
+    // Release B's gate FIRST: FIFO queue must still hold B behind A.
+    let _ = latest_release.send(());
+    cx.run_until_parked();
+    assert!(
+        latest_started.try_recv().unwrap().is_none(),
+        "FIFO queue keeps B behind held A even when B's gate releases first"
+    );
+
+    // Release A -> A finishes, then B runs and wins as latest.
+    let _ = older_release.send(());
+    wait_signal(cx, &mut latest_started, "latest started after older");
+    settle(cx, fx.handle);
+    settle(cx, child);
+
+    assert_eq!(clip.os_paths(), vec![s(&latest)]);
+    let content = cx.update(|cx| AppState::get(cx).clipboard.content().cloned());
+    assert_eq!(
+        content,
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&latest)],
+            op: explorer_gpui::domain::clipboard::Op::Copy,
+        })
+    );
+
+    // Both windows paste only latest.txt.
+    for (h, ws, dest) in [(fx.handle, &fx.ws, &dest_a), (child, &child_ws, &dest_b)] {
+        navigate(cx, h, ws, dest);
+        keys(cx, h, "ctrl-v");
+        assert_eq!(
+            fs::read_to_string(dest.join("latest.txt")).unwrap(),
+            "latest payload\n"
+        );
+        assert!(!dest.join("older.txt").exists());
+        assert!(names_in(cx, ws).contains(&"latest.txt".to_string()));
+    }
+    assert!(older.is_file() && latest.is_file());
+}
+
+/// `clipboard-cross-window.spec.ts` ("the latest Cut moves only B; an external
+/// Copy subsequently wins") + `C:0687569f4`.
+#[gpui_kit::test]
+fn cross_window_cut_moves_only_latest_and_external_copy_wins(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-cut");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let latest = work.join("latest.txt");
+    let external = work.join("external.txt");
+    let moved = fx.root.join("moved");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&latest, "latest payload\n").unwrap();
+    fs::write(&external, "external payload\n").unwrap();
+    fs::create_dir(&moved).unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    let (mut latest_started, latest_release) = clip.hold_publish(&s(&latest));
+
+    select_entry(cx, fx.handle, &older);
+    cx.simulate_keystrokes(fx.handle, "ctrl-x");
+    wait_signal(cx, &mut older_started, "older cut started");
+
+    select_entry(cx, child, &latest);
+    cx.simulate_keystrokes(child, "ctrl-x");
+    cx.run_until_parked();
+
+    let _ = older_release.send(());
+    wait_signal(cx, &mut latest_started, "latest cut started");
+    let _ = latest_release.send(());
+    settle(cx, fx.handle);
+    settle(cx, child);
+
+    assert_eq!(clip.os_paths(), vec![s(&latest)]);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).clipboard.content().cloned()),
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&latest)],
+            op: explorer_gpui::domain::clipboard::Op::Cut,
+        })
+    );
+
+    // Pasting in main moves only latest.txt, leaving older.txt intact.
+    navigate(cx, fx.handle, &fx.ws, &moved);
+    keys(cx, fx.handle, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(moved.join("latest.txt")).unwrap(),
+        "latest payload\n"
+    );
+    assert!(!latest.exists(), "latest was moved");
+    assert!(older.is_file(), "older stayed put");
+    assert!(names_in(cx, &fx.ws).contains(&"latest.txt".to_string()));
+
+    // An external Copy subsequently wins and pastes as Copy.
+    clip.replace_externally(vec![s(&external)]);
+    keys(cx, fx.handle, "ctrl-v");
+    assert_eq!(
+        fs::read_to_string(moved.join("external.txt")).unwrap(),
+        "external payload\n"
+    );
+    assert!(external.is_file(), "external copy leaves source intact");
+}
+
+/// `clipboard-cross-window.spec.ts` ("publishes a settled Copy even when its
+/// originating window closes") + `C:0687569f4`.
+#[gpui_kit::test]
+fn settled_copy_publishes_after_originating_window_closes(cx: &mut TestAppContext) {
+    let clip = explorer_gpui::model::clipboard::Memory::default();
+    let clip_for_state = clip.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.os_clipboard = Rc::new(clip_for_state);
+    });
+    let work = fx.root.join("clip-close");
+    fs::create_dir(&work).unwrap();
+    let older = work.join("older.txt");
+    let external = work.join("external.txt");
+    fs::write(&older, "older payload\n").unwrap();
+    fs::write(&external, "external payload\n").unwrap();
+    navigate(cx, fx.handle, &fx.ws, &work);
+    let (child, child_ws) = two_windows(cx, &fx);
+    navigate(cx, child, &child_ws, &work);
+
+    select_entry(cx, fx.handle, &external);
+    keys(cx, fx.handle, "ctrl-c");
+    assert_eq!(clip.os_paths(), vec![s(&external)]);
+
+    // Child starts Copy(older.txt), then closes BEFORE its publish finishes.
+    let (mut older_started, older_release) = clip.hold_publish(&s(&older));
+    select_entry(cx, child, &older);
+    cx.simulate_keystrokes(child, "ctrl-c");
+    wait_signal(cx, &mut older_started, "child copy started");
+
+    cx.update_window(child, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(child_ws);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ui::workspace_of(child, cx)).is_none());
+
+    // Releasing the gate publishes to the OS clipboard and updates AppState::clipboard
+    // without needing a paste or manual snapshot in the surviving window.
+    let _ = older_release.send(());
+    settle(cx, fx.handle);
+    assert_eq!(clip.os_paths(), vec![s(&older)]);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).clipboard.content().cloned()),
+        Some(explorer_gpui::domain::clipboard::Content {
+            paths: vec![s(&older)],
+            op: explorer_gpui::domain::clipboard::Op::Copy,
+        })
+    );
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("{mode}: {action} tab keeps
+/// keyboard browsing after new-window address selection"): across Details,
+/// List and Tiles, after Escape closes the initial new-window address edit,
+/// opening a tab and switching by click or Ctrl+Shift+Tab keeps keyboard
+/// browsing (type-ahead, Enter, Ctrl+L) without re-opening the address bar.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let docs = root.join("Documents");
+    let project = docs.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(root.join("readme.txt"), "hi").unwrap();
+
+    for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        for action in ["open", "switch-click", "switch-shortcut"] {
+            cx.executor().allow_parking();
+            let (handle, ws) = cx.update(|cx| {
+                let mut state = AppState::new(None);
+                state.blocking = BlockingPool::Executor;
+                state.home = s(&root);
+                state.watcher = Rc::new(ManualWatcher::default());
+                state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+                state.settings.set_view_mode(mode);
+                ui::init(state, cx);
+                cx.set_reduce_motion(true);
+                ui::open_workspace_window(
+                    ui::WindowRequest {
+                        path: s(&root),
+                        view: Some(mode),
+                        focus_address: true,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+                .unwrap()
+            });
+            settle(cx, handle);
+
+            let want = s(&root);
+            assert_eq!(
+                address(cx, handle, &ws),
+                Some((want.clone(), 0..want.len(), true)),
+                "{mode:?}/{action}: new window focused address bar"
+            );
+            press(cx, handle, "escape");
+            assert_eq!(address(cx, handle, &ws), None);
+
+            keys(cx, handle, "ctrl-t");
+            assert_eq!(ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+            match action {
+                "switch-click" => {
+                    cx.update_window(handle, |_, w, cx| {
+                        w.render_frame(cx);
+                        w.click(("tab", 0usize), cx);
+                    })
+                    .unwrap();
+                    settle(cx, handle);
+                }
+                "switch-shortcut" => {
+                    keys(cx, handle, "ctrl-shift-tab");
+                }
+                _ => {}
+            }
+            assert_eq!(
+                address(cx, handle, &ws),
+                None,
+                "{mode:?}/{action}: address bar stayed closed"
+            );
+
+            // Type-ahead selects Documents without opening address bar, then Enter enters it.
+            cx.update_window(handle, |_, w, cx| w.input("Doc", cx))
+                .unwrap();
+            settle(cx, handle);
+            assert_eq!(address(cx, handle, &ws), None);
+            let selected = ws.read_with(cx, |ws, cx| {
+                let st = &ws.active_pane().read(cx).state;
+                st.cursor()
+                    .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+            });
+            assert_eq!(
+                selected.as_deref(),
+                Some("Documents"),
+                "{mode:?}/{action}: type-ahead selected Documents"
+            );
+            press(cx, handle, "enter");
+            assert_eq!(path_of(cx, &ws), s(&docs));
+            assert!(names_in(cx, &ws).contains(&"project".to_string()));
+
+            // Ctrl+L still opens the focused address bar with the new path.
+            keys(cx, handle, "ctrl-l");
+            let docs_wire = s(&docs);
+            assert_eq!(
+                address(cx, handle, &ws),
+                Some((docs_wire.clone(), 0..docs_wire.len(), true)),
+                "{mode:?}/{action}: Ctrl+L opened address bar"
+            );
+
+            let _ = cx.update_window(handle, |_, w, _| w.remove_window());
+            drop(ws);
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("opening a tab during slow
+/// window startup cancels pending address selection").
+#[gpui_kit::test]
+fn opening_a_tab_during_slow_new_window_startup_cancels_address_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_secs(2));
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    cx.run_until_parked();
+    assert!(
+        address(cx, child, &child_ws).is_some(),
+        "new window starts with address bar focused"
+    );
+
+    // Open a new tab BEFORE the initial slow listing finishes.
+    cx.simulate_keystrokes(child, "ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    assert_eq!(
+        address(cx, child, &child_ws),
+        None,
+        "opening a tab cancels address edit immediately"
+    );
+
+    // When the slow initial listings arrive, the address bar stays closed.
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+    assert_eq!(
+        address(cx, child, &child_ws),
+        None,
+        "late initial listing does not re-open address bar"
+    );
+    keys(cx, child, "ctrl-l");
+    assert!(
+        address(cx, child, &child_ws).is_some_and(|(_, _, f)| f),
+        "Ctrl+L still focuses the address bar afterwards"
+    );
+}
+
+/// `e2e/new-window-address-bar-focus.spec.ts` ("new-window address selection
+/// survives a settings remount during initial navigation").
+#[gpui_kit::test]
+fn new_window_address_selection_survives_settings_change_during_slow_load(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("photo.jpg"), "img").unwrap();
+    cx.update(|cx| {
+        let st = cx.global_mut::<AppState>();
+        st.settings.show_preview_pane = true;
+        st.settings.preview_pane_position = "right".into();
+        st.listing_latency = Duration::from_secs(2);
+    });
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    cx.run_until_parked();
+
+    // Change preview dock position mid-initial-load (triggers settings_changed / layout update).
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.preview_pane_position = "bottom".into();
+        });
+    });
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+
+    let want = s(&fx.root);
+    assert_eq!(
+        address(cx, child, &child_ws),
+        Some((want.clone(), 0..want.len(), true)),
+        "address bar kept focus and full selection across settings change"
+    );
+    let dest = s(&alpha);
+    cx.update_window(child, |_, w, cx| w.input(&dest, cx))
+        .unwrap();
+    press(cx, child, "enter");
+    cx.executor().advance_clock(Duration::from_secs(3));
+    settle(cx, child);
+    assert_eq!(path_of(cx, &child_ws), dest);
+    assert!(names_in(cx, &child_ws).contains(&"photo.jpg".to_string()));
+}
+
+/// `A:182`: window lifecycle decisions use live registry state, never a
+/// hardcoded "main" label — closing the original first window leaves any child
+/// window alive, navigable, watched, and able to open new windows of its own.
+#[gpui_kit::test]
+fn closing_the_original_window_keeps_the_child_window_alive_and_functional(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    fs::write(alpha.join("a.txt"), "a").unwrap();
+    fs::write(beta.join("b.txt"), "b").unwrap();
+
+    let (child, child_ws) = two_windows(cx, &fx);
+    let main_id = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let child_id = child_ws.read_with(cx, |ws, _| ws.client_id());
+
+    // Close the original window first.
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(fx.ws);
+    settle(cx, child);
+    assert!(cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none());
+    assert!(cx.update(|cx| !AppState::has_window(main_id, cx)));
+    assert!(cx.update(|cx| AppState::has_window(child_id, cx)));
+
+    // Child remains fully functional: navigates, watches, and opens its own child.
+    navigate(cx, child, &child_ws, &alpha);
+    assert_eq!(names_in(cx, &child_ws), ["a.txt"]);
+    fs::write(alpha.join("after-main-closed.txt"), "ok").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, child);
+    assert!(names_in(cx, &child_ws).contains(&"after-main-closed.txt".to_string()));
+
+    keys(cx, child, "ctrl-n");
+    let (grandchild, grandchild_ws) = new_window(cx, &[child]);
+    settle(cx, grandchild);
+    assert_eq!(path_of(cx, &grandchild_ws), s(&alpha));
+    press(cx, grandchild, "escape");
+    navigate(cx, grandchild, &grandchild_ws, &beta);
+    assert_eq!(names_in(cx, &grandchild_ws), ["b.txt"]);
+}
+
+/// Measures headless GPUI new-window creation-to-first-paint latency (for the
+/// warm-window pool N/A decision on `LN:warm-window` / `LN:warm-window-lifetime`).
+#[gpui_kit::test]
+fn measure_new_window_creation_to_first_paint(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let mut samples_us = Vec::new();
+    let mut known = vec![fx.handle];
+    for _ in 0..10 {
+        let t0 = std::time::Instant::now();
+        cx.simulate_keystrokes(fx.handle, "ctrl-n");
+        let (child, child_ws) = new_window(cx, &known);
+        cx.update_window(child, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        let elapsed_us = t0.elapsed().as_micros();
+        samples_us.push(elapsed_us);
+        known.push(child);
+        cx.update_window(child, |_, w, _| w.remove_window())
+            .unwrap();
+        drop(child_ws);
+        cx.run_until_parked();
+        known.pop();
+    }
+    samples_us.sort_unstable();
+    let median_ms = samples_us[samples_us.len() / 2] as f64 / 1000.0;
+    let p95_ms =
+        samples_us[(samples_us.len() * 95 / 100).min(samples_us.len() - 1)] as f64 / 1000.0;
+    let max_ms = *samples_us.last().unwrap() as f64 / 1000.0;
+    eprintln!(
+        "gpui headless new-window creation-to-first-paint (n=10): median={median_ms:.2}ms p95={p95_ms:.2}ms max={max_ms:.2}ms"
+    );
+    assert!(samples_us.len() == 10);
 }

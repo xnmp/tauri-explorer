@@ -117,6 +117,95 @@ impl Node {
         }
     }
 
+    /// Where `pane` sits relative to its sibling (`leafSiblingContext`, #229):
+    /// the sibling subtree's leaves, the side `pane` occupied, and the split's
+    /// ratio. `None` when `pane` is the root or absent.
+    pub fn sibling_context(&self, pane: PaneId) -> Option<(Vec<PaneId>, Side, f32)> {
+        match self {
+            Node::Leaf(_) => None,
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let first_hit = matches!(first.as_ref(), Node::Leaf(id) if *id == pane);
+                let second_hit = matches!(second.as_ref(), Node::Leaf(id) if *id == pane);
+                if first_hit || second_hit {
+                    let sibling = if first_hit { second } else { first };
+                    let side = match (axis, first_hit) {
+                        (Axis::Row, true) => Side::Left,
+                        (Axis::Row, false) => Side::Right,
+                        (Axis::Column, true) => Side::Up,
+                        (Axis::Column, false) => Side::Down,
+                    };
+                    return Some((sibling.leaves(), side, *ratio));
+                }
+                first
+                    .sibling_context(pane)
+                    .or_else(|| second.sibling_context(pane))
+            }
+        }
+    }
+
+    /// Wraps the smallest subtree containing all surviving `sibling_leaves`
+    /// with `new_pane` on `side` at `ratio` (#229). Returns `false` if none of
+    /// `sibling_leaves` survive in this tree.
+    fn reinsert_against(
+        &mut self,
+        sibling_leaves: &[PaneId],
+        new_pane: PaneId,
+        side: Side,
+        ratio: f32,
+    ) -> bool {
+        let surviving: Vec<PaneId> = sibling_leaves
+            .iter()
+            .copied()
+            .filter(|id| self.contains(*id))
+            .collect();
+        if surviving.is_empty() {
+            return false;
+        }
+        self.wrap_minimal(&surviving, new_pane, side, ratio)
+    }
+
+    fn contains_all(&self, leaves: &[PaneId]) -> bool {
+        leaves.iter().all(|id| self.contains(*id))
+    }
+
+    fn wrap_minimal(
+        &mut self,
+        target_leaves: &[PaneId],
+        new_pane: PaneId,
+        side: Side,
+        ratio: f32,
+    ) -> bool {
+        if !self.contains_all(target_leaves) {
+            return false;
+        }
+        if let Node::Split { first, second, .. } = self {
+            if first.contains_all(target_leaves) {
+                return first.wrap_minimal(target_leaves, new_pane, side, ratio);
+            }
+            if second.contains_all(target_leaves) {
+                return second.wrap_minimal(target_leaves, new_pane, side, ratio);
+            }
+        }
+        let existing = std::mem::replace(self, Node::Leaf(0));
+        let (first, second) = if side.before() {
+            (Node::Leaf(new_pane), existing)
+        } else {
+            (existing, Node::Leaf(new_pane))
+        };
+        *self = Node::Split {
+            axis: side.axis(),
+            ratio: ratio.clamp(MIN_RATIO, MAX_RATIO),
+            first: Box::new(first),
+            second: Box::new(second),
+        };
+        true
+    }
+
     /// Unit-square rectangles `(pane, x, y, w, h)` for directional focus.
     pub fn rects(&self) -> Vec<(PaneId, f32, f32, f32, f32)> {
         let mut out = Vec::new();
@@ -189,6 +278,68 @@ impl Workspace {
             active: 0,
             next_tab_id: 2,
         }
+    }
+
+    /// Builds a workspace from restored `(root, active_pane)` tabs.
+    /// Panics if `tabs` is empty.
+    pub fn from_tabs(tabs: Vec<(Node, PaneId)>, active: usize) -> Self {
+        assert!(!tabs.is_empty(), "workspace requires at least one tab");
+        let built: Vec<Tab> = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(i, (root, pane))| Tab {
+                id: i as u64 + 1,
+                root,
+                active: pane,
+            })
+            .collect();
+        let next_tab_id = built.len() as u64 + 1;
+        let active = active.min(built.len() - 1);
+        Self {
+            tabs: built,
+            active,
+            next_tab_id,
+        }
+    }
+
+    pub fn tab_by_id(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Inserts a tab with a full layout tree at `index` (clamped) and activates it.
+    pub fn insert_tab_at(&mut self, index: usize, root: Node, active: PaneId) -> u64 {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let at = index.min(self.tabs.len());
+        self.tabs.insert(at, Tab { id, root, active });
+        self.active = at;
+        id
+    }
+
+    /// Re-inserts a closed pane into `tab_id` against its recorded sibling
+    /// subtree (or splits the active pane if the sibling is gone) and focuses it.
+    pub fn reinsert_pane(
+        &mut self,
+        tab_id: u64,
+        sibling_leaves: &[PaneId],
+        new_pane: PaneId,
+        side: Side,
+        ratio: f32,
+    ) -> bool {
+        let Some(t) = self.tab_by_id(tab_id) else {
+            return false;
+        };
+        let tab = &mut self.tabs[t];
+        let placed = tab
+            .root
+            .reinsert_against(sibling_leaves, new_pane, side, ratio)
+            || tab.root.split_leaf(tab.active, new_pane, side);
+        if !placed {
+            return false;
+        }
+        tab.active = new_pane;
+        self.active = t;
+        true
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -546,5 +697,38 @@ mod tests {
         w.new_tab(4);
         assert_eq!(w.close_other_tabs(1), Closed::Panes(vec![1]));
         assert_eq!(w.active_pane(), 4);
+    }
+
+    #[test]
+    fn pane_sibling_context_and_reinsert_restore_split_position_and_ratio() {
+        let mut w = Workspace::new(1);
+        assert!(w.split(1, 2, Side::Right));
+        w.set_ratio(&[], 0.35);
+        assert!(w.split(2, 3, Side::Down));
+        // Close pane 1 (left of split [2 / 3], ratio 0.35).
+        let (sib, side, ratio) = w.active_tab().root.sibling_context(1).unwrap();
+        assert_eq!(sib, vec![2, 3]);
+        assert_eq!(side, Side::Left);
+        assert!((ratio - 0.35).abs() < 1e-5);
+        assert_eq!(w.close_pane(1), Closed::Panes(vec![1]));
+        assert_eq!(w.active_tab().panes(), [2, 3]);
+
+        // Reinsert pane 4 against its sibling subtree [2, 3] on Left at 0.35.
+        let tab_id = w.active_tab().id;
+        assert!(w.reinsert_pane(tab_id, &sib, 4, side, ratio));
+        assert_eq!(w.active_tab().panes(), [4, 2, 3]);
+        assert_eq!(w.active_pane(), 4);
+        match &w.active_tab().root {
+            Node::Split {
+                axis: Axis::Row,
+                ratio: r,
+                first,
+                ..
+            } => {
+                assert!((*r - 0.35).abs() < 1e-5);
+                assert_eq!(**first, Node::Leaf(4));
+            }
+            other => panic!("expected row split, got {other:?}"),
+        }
     }
 }

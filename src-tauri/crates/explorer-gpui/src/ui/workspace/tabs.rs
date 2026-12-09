@@ -74,10 +74,18 @@ pub(super) struct TabStrip {
     view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
+impl TabStrip {
+    pub(super) fn clear_reveal(&self) {
+        self.revealed.set(None);
+    }
+}
+
 /// A press on a tab, until its release.
 struct DragSession {
     drag: TabDrag,
     pointer: Point<Pixels>,
+    /// Press Y in window pixels, for vertical tear-off threshold (`DETACH_THRESHOLD_PX`).
+    start_y: f32,
     /// Edge scrolling, owned by the gesture: dropping it stops the scroll.
     edge: Option<Task<()>>,
     /// The tab count the slots were captured for.
@@ -287,9 +295,11 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.end_address_edit(window, cx);
         self.model.activate_tab(index);
         self.tabs.revealed.set(None);
         self.focus_active(window, cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -411,6 +421,7 @@ impl WorkspaceView {
         self.tabs.drag = Some(DragSession {
             drag: TabDrag::press(index, (f32::from(at.x), f32::from(at.y)), slots),
             pointer: at,
+            start_y: f32::from(at.y),
             edge: None,
             count,
             _escape: escape,
@@ -428,7 +439,7 @@ impl WorkspaceView {
         Some(f32::from(at.x - view.left()) / scale + self.strip_scroll(scale))
     }
 
-    fn tab_drag_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn tab_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.drag.is_none() {
             return;
         }
@@ -444,7 +455,38 @@ impl WorkspaceView {
         };
         session.pointer = e.position;
         let at = (f32::from(e.position.x), f32::from(e.position.y));
-        if session.drag.moved(at, x) != Moved::Pressed {
+        let moved = session.drag.moved(at, x);
+        let vertical_detach = session.drag.dragging()
+            && crate::domain::tab_transfer::should_vertical_detach(
+                session.start_y,
+                at.1,
+                x.is_none(),
+                scale,
+            );
+        if vertical_detach {
+            let Some(session) = self.tabs.drag.take() else {
+                return;
+            };
+            cx.notify();
+            if self.model.tabs().len() <= 1 {
+                window.start_window_move();
+            } else if session.count == self.model.tabs().len() {
+                let from = session.drag.from();
+                let bounds = window.bounds();
+                let origin = point(
+                    bounds.origin.x + e.position.x
+                        - px(crate::domain::tab_transfer::TEAR_OFF_OFFSET_X),
+                    bounds.origin.y + e.position.y
+                        - px(crate::domain::tab_transfer::TEAR_OFF_OFFSET_Y),
+                );
+                let source = cx.entity();
+                window.defer(cx, move |window, cx| {
+                    let _ = crate::ui::tear_off_tab(source, from, Some(origin), window, cx);
+                });
+            }
+            return;
+        }
+        if moved != Moved::Pressed {
             self.start_edge_scroll(cx);
             cx.notify();
         }
@@ -530,7 +572,9 @@ impl WorkspaceView {
 
     /// A left release: a drag drops its tab where the strip shows it and
     /// swallows the release, so it is not also a click on the tab under it.
-    fn tab_drag_release(&mut self, cx: &mut Context<Self>) {
+    /// When released outside the strip, transfers to another visible window
+    /// under the pointer or tears off to the desktop (`tab-transfer.ts`).
+    fn tab_drag_release(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.tabs.drag.take() else {
             return;
         };
@@ -538,7 +582,52 @@ impl WorkspaceView {
         if let Released::Drop { from, to } = session.drag.release() {
             cx.stop_propagation();
             if session.count == self.model.tabs().len() {
-                self.model.move_tab(from, to);
+                let scale = Tokens::get(cx).scale;
+                if self.content_x(e.position, scale).is_some() {
+                    self.model.move_tab(from, to);
+                    self.persist_session(cx);
+                } else {
+                    let bounds = window.bounds();
+                    let sx = f32::from(bounds.origin.x + e.position.x);
+                    let sy = f32::from(bounds.origin.y + e.position.y);
+                    let source = cx.entity();
+                    let source_client = self.client;
+                    let tab_count = self.model.tabs().len();
+                    window.defer(cx, move |window, cx| {
+                        let target = AppState::window_at_screen_pos(
+                            sx,
+                            sy,
+                            Some((source_client, window.bounds())),
+                            cx,
+                        );
+                        match crate::domain::tab_transfer::resolve_outside_drop(
+                            source_client,
+                            target,
+                            sx,
+                            sy,
+                        ) {
+                            crate::domain::tab_transfer::OutsideDrop::Stay => {}
+                            crate::domain::tab_transfer::OutsideDrop::TransferTo(target_id) => {
+                                let _ =
+                                    crate::ui::transfer_tab(source, from, target_id, window, cx);
+                            }
+                            crate::domain::tab_transfer::OutsideDrop::TearOff {
+                                origin_x,
+                                origin_y,
+                            } => {
+                                if tab_count > 1 {
+                                    let _ = crate::ui::tear_off_tab(
+                                        source,
+                                        from,
+                                        Some(point(px(origin_x), px(origin_y))),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                }
             }
         }
     }
@@ -828,8 +917,10 @@ impl WorkspaceView {
                     )
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
+                        this.end_address_edit(w, cx);
                         this.model.activate_tab(i);
                         this.focus_active(w, cx);
+                        this.persist_session(cx);
                         cx.notify();
                     }))
                     .on_mouse_up(
@@ -1240,15 +1331,15 @@ impl WorkspaceView {
             |_, _, _| {},
             move |_, _, window, _| {
                 let weak = this.clone();
-                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = weak.update(cx, |w, cx| w.tab_drag_move(e, cx));
+                        let _ = weak.update(cx, |w, cx| w.tab_drag_move(e, window, cx));
                     }
                 });
                 let weak = this.clone();
-                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = weak.update(cx, |w, cx| w.tab_drag_release(cx));
+                        let _ = weak.update(cx, |w, cx| w.tab_drag_release(e, window, cx));
                     }
                 });
                 let weak = this.clone();

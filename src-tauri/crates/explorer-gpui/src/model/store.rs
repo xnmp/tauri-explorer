@@ -78,6 +78,14 @@ pub struct Store {
     /// #402, #458, #527).
     #[serde(default)]
     pub git_graph: GitGraphPrefs,
+    /// Persisted open windows and their tabs/split trees for cold-start
+    /// session restore (`window-tabs.svelte.ts`, RM-30).
+    #[serde(default, deserialize_with = "lenient_session")]
+    pub session: Vec<crate::domain::window_session::SavedWindow>,
+    /// Recently closed tabs and closed windows shared across windows and
+    /// restarts (`closed-tabs.ts`, A:122, `d9c8e661a`).
+    #[serde(default, deserialize_with = "lenient_closed_tabs")]
+    pub closed_tabs: Vec<crate::domain::window_session::ClosedTabRecord>,
 }
 
 /// Persisted git-graph layout preferences and column widths.
@@ -176,6 +184,24 @@ fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Er
         .collect())
 }
 
+fn lenient_session<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::window_session::SavedWindow>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let raw: Vec<crate::domain::window_session::SavedWindow> =
+        serde_json::from_value(value).unwrap_or_default();
+    Ok(crate::domain::window_session::normalize_session(raw))
+}
+
+fn lenient_closed_tabs<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::window_session::ClosedTabRecord>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let raw: Vec<crate::domain::window_session::ClosedTabRecord> =
+        serde_json::from_value(value).unwrap_or_default();
+    Ok(crate::domain::window_session::normalize_closed_tabs(raw))
+}
+
 /// Default system bookmark rows, in order, with their accent colours
 /// (`domain/quick-access.ts`).
 pub const SYSTEM_FOLDERS: &[(&str, &str)] = &[
@@ -204,15 +230,12 @@ impl Store {
 
     /// Atomic write (temp file + rename).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
-        )?;
-        std::fs::rename(tmp, path)
+        write_atomic(path, &self.to_bytes()?)
+    }
+
+    /// The file's contents for this state.
+    pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
+        serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
     }
 
     pub fn is_bookmarked(&self, path: &str) -> bool {
@@ -383,6 +406,38 @@ impl Store {
             .take(recent_count)
             .map(|(_, p)| p.to_string())
             .collect()
+    }
+}
+
+/// Temp file + rename, so a reader never sees half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Writes snapshots of `gpui-state.json` in the order they were taken,
+/// from whichever thread: a snapshot older than the one already on disk is
+/// dropped, so a deferred write finishing late never undoes a newer one.
+/// Callers number snapshots with increasing generations.
+#[derive(Clone, Default)]
+pub struct Writer {
+    written: std::sync::Arc<std::sync::Mutex<u64>>,
+}
+
+impl Writer {
+    /// Writes `bytes` unless a newer generation is already on disk.
+    pub fn write(&self, path: &Path, bytes: &[u8], generation: u64) -> std::io::Result<()> {
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        if generation <= *written {
+            return Ok(());
+        }
+        write_atomic(path, bytes)?;
+        *written = generation;
+        Ok(())
     }
 }
 
@@ -578,5 +633,28 @@ mod tests {
         assert_eq!(rows[0].1, "/home/u/Downloads");
         assert!(s.add_bookmark("/p") && !s.add_bookmark("/p"));
         assert!(s.remove_bookmark("/p") && !s.remove_bookmark("/p"));
+    }
+
+    #[test]
+    fn writer_never_replaces_a_newer_snapshot_with_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("gpui-state.json");
+        let w = Writer::default();
+        w.write(&path, b"two", 2).unwrap();
+        w.write(&path, b"one", 1).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"two",
+            "late older write dropped"
+        );
+        w.write(&path, b"two again", 2).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        w.clone().write(&path, b"three", 3).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"three",
+            "clones share order"
+        );
+        assert!(!path.with_extension("json.tmp").exists());
     }
 }

@@ -1030,8 +1030,8 @@ fn a_release_reorders_and_a_still_press_is_a_click(cx: &mut TestAppContext) {
     assert_eq!(active_index(cx, &fx), 0, "the click activated the tab");
 }
 
-/// Off the strip the dragged tab goes home (`tabAreaAtPoint`), so a
-/// release down in the file list moves nothing.
+/// Off the strip (below the 36px vertical tear-off threshold) the dragged tab
+/// goes home (`tabAreaAtPoint`), so a release there moves nothing.
 #[gpui_kit::test]
 fn a_tab_dropped_off_the_strip_stays_where_it_was(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200.);
@@ -1041,7 +1041,7 @@ fn a_tab_dropped_off_the_strip_stays_where_it_was(cx: &mut TestAppContext) {
     let b = tab(cx, &fx, 2).center();
     down(cx, &fx, a);
     drag_to(cx, &fx, a, b);
-    let below = b + point(px(0.), px(200.));
+    let below = b + point(px(0.), px(25.));
     drag_to(cx, &fx, b, below);
     up(cx, &fx, below);
     assert_eq!(tab_ids(cx, &fx), before);

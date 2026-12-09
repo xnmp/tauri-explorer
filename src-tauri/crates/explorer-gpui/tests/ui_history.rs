@@ -699,6 +699,41 @@ fn closing_the_window_right_after_a_delete_still_refreshes(cx: &mut TestAppConte
     );
 }
 
+/// `file-history-lifetime.spec.ts` ("settles an accepted Undo after its
+/// window closes"): Undo is admitted when it is invoked, not when its work
+/// first runs, so a window that closes in the same turn, before the work is
+/// ever polled and while its history is retired, still undoes the rename,
+/// and the other window lists the original name again.
+#[gpui_kit::test]
+fn an_undo_invoked_as_its_window_closes_is_still_carried_out(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    assert!(fx.root.join("renamed.txt").is_file());
+    let (other, other_ws) = open_workspace(cx, s(&fx.root));
+    common::settle(cx, other, 3);
+    assert!(names_in(cx, &other_ws).contains(&"renamed.txt".to_string()));
+
+    cx.update_window(fx.handle, |_, w, cx| {
+        explorer_gpui::ui::mutations::run_history(
+            explorer_gpui::model::mutations::Direction::Undo,
+            w,
+            cx,
+        );
+        w.remove_window();
+    })
+    .unwrap();
+    common::settle(cx, other, 3);
+    assert!(cx.update(|cx| ui::workspace_of(fx.handle, cx)).is_none());
+
+    assert!(fx.root.join("notes.txt").is_file(), "the undo ran");
+    assert!(!fx.root.join("renamed.txt").exists());
+    let listed = names_in(cx, &other_ws);
+    assert!(
+        listed.contains(&"notes.txt".to_string()) && !listed.contains(&"renamed.txt".to_string()),
+        "{listed:?}"
+    );
+}
+
 /// Undo refused while a transfer waits on its conflict prompt (from the
 /// palette's handler, as a key would be swallowed by the modal prompt)
 /// still says why, though the prompt has focus.
@@ -744,4 +779,260 @@ fn a_forward_effect_reserves_when_asked_and_a_dropped_one_releases_its_slot() {
         !m.summary(7).busy,
         "the dropped request left no pending slot"
     );
+}
+
+/// Helper: starts a real shared transfer (as a cross-window drag does) from
+/// `origin_client` into `dest_window` so both windows share the history entry.
+fn shared_transfer(
+    cx: &mut TestAppContext,
+    dest_handle: AnyWindowHandle,
+    dest_ws: &Entity<WorkspaceView>,
+    sources: Vec<PathBuf>,
+    dest: PathBuf,
+    mode: explorer_gpui::model::mutations::TransferMode,
+    origin_client: u64,
+) {
+    let pane = dest_ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(dest_handle, |_, w, cx| {
+        let task = explorer_gpui::ui::mutations::run_transfer(
+            pane.downgrade(),
+            sources,
+            mode,
+            dest,
+            Some(origin_client),
+            w,
+            cx,
+        );
+        task.detach();
+    })
+    .unwrap();
+    common::settle(cx, dest_handle, 3);
+}
+
+fn wait_admitted(
+    cx: &mut TestAppContext,
+    rx: &mut futures::channel::oneshot::Receiver<u64>,
+) -> u64 {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        if let Ok(Some(id)) = rx.try_recv() {
+            return id;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("held inverse was never admitted");
+}
+
+/// `file-history-lifetime.spec.ts` ("admits a shared inverse once and
+/// synchronizes both participants"): a shared cross-window move entry is
+/// visible in both windows; while one window's Undo is admitted, both windows
+/// observe `busy == true`, a duplicate Undo from the peer is rejected without
+/// touching disk, settling publishes the identical Redo ID to both windows,
+/// and Redo from the peer synchronizes back to the first window.
+#[gpui_kit::test]
+fn shared_history_admits_undo_once_and_syncs_redo_across_windows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let source = fx.root.join("notes.txt");
+    let moved = alpha.join("notes.txt");
+    let (child, child_ws) = open_workspace(cx, s(&alpha));
+    common::settle(cx, child, 3);
+
+    let main_id = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let child_id = child_ws.read_with(cx, |ws, _| ws.client_id());
+    shared_transfer(
+        cx,
+        child,
+        &child_ws,
+        vec![source.clone()],
+        alpha.clone(),
+        explorer_gpui::model::mutations::TransferMode::Move,
+        main_id,
+    );
+    assert!(moved.is_file() && !source.exists());
+
+    let mutations = cx.update(|cx| AppState::get(cx).mutations.clone());
+    let main_sum = mutations.summary(main_id);
+    let child_sum = mutations.summary(child_id);
+    assert!(main_sum.undo_id.is_some());
+    assert_eq!(
+        main_sum.undo_id, child_sum.undo_id,
+        "shared entry visible in both windows"
+    );
+    let entry_id = main_sum.undo_id.unwrap();
+
+    // Hold main's Undo right after admission and before disk execution.
+    let (mut admitted_rx, release_tx) = mutations.hold_next_inverse();
+    cx.simulate_keystrokes(fx.handle, "ctrl-z");
+    assert_eq!(wait_admitted(cx, &mut admitted_rx), entry_id);
+    assert!(mutations.summary(main_id).busy);
+    assert!(
+        mutations.summary(child_id).busy,
+        "peer observes busy state while shared undo is in flight"
+    );
+    assert!(moved.is_file() && !source.exists(), "still held on disk");
+
+    // Duplicate Undo from peer while busy is refused and does not touch disk.
+    cx.simulate_keystrokes(child, "ctrl-z");
+    cx.run_until_parked();
+    assert!(
+        toasts(cx, &child_ws)
+            .iter()
+            .any(|(k, _)| *k == ToastKind::Error),
+        "peer duplicate undo rejected with error toast: {:?}",
+        toasts(cx, &child_ws)
+    );
+    assert!(moved.is_file() && !source.exists());
+
+    // Release gate -> Undo settles on disk and syncs identical redo_id to both.
+    let _ = release_tx.send(());
+    common::settle(cx, fx.handle, 3);
+    common::settle(cx, child, 3);
+    assert!(source.is_file() && !moved.exists());
+    let main_after = mutations.summary(main_id);
+    let child_after = mutations.summary(child_id);
+    assert!(!main_after.busy && main_after.undo_id.is_none());
+    assert!(!child_after.busy && child_after.undo_id.is_none());
+    assert!(main_after.redo_id.is_some());
+    assert_eq!(
+        main_after.redo_id, child_after.redo_id,
+        "identical redo ID synced to both windows"
+    );
+
+    // Peer triggers Redo -> disk re-applies move and main observes undo_id again.
+    cx.simulate_keystrokes(child, "ctrl-y");
+    common::settle(cx, child, 3);
+    common::settle(cx, fx.handle, 3);
+    assert!(moved.is_file() && !source.exists());
+    let main_redone = mutations.summary(main_id);
+    let child_redone = mutations.summary(child_id);
+    assert!(main_redone.undo_id.is_some() && main_redone.redo_id.is_none());
+    assert_eq!(main_redone.undo_id, child_redone.undo_id);
+}
+
+/// `file-history-lifetime.spec.ts` ("settles accepted shared work after the
+/// invoking child is destroyed"): closing the child window while its admitted
+/// shared Undo is in flight still settles on disk, publishes Redo to the
+/// surviving main window, and lets main Redo and see the updated listing.
+#[gpui_kit::test]
+fn shared_undo_settles_after_invoking_child_window_closes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let source = fx.root.join("notes.txt");
+    let moved = alpha.join("notes.txt");
+    let (child, child_ws) = open_workspace(cx, s(&alpha));
+    common::settle(cx, child, 3);
+
+    let main_id = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    let child_id = child_ws.read_with(cx, |ws, _| ws.client_id());
+    shared_transfer(
+        cx,
+        child,
+        &child_ws,
+        vec![source.clone()],
+        alpha.clone(),
+        explorer_gpui::model::mutations::TransferMode::Move,
+        main_id,
+    );
+    let mutations = cx.update(|cx| AppState::get(cx).mutations.clone());
+    let entry_id = mutations.summary(child_id).undo_id.unwrap();
+
+    // Child invokes Undo -> admitted -> main rejects duplicate -> child closes -> release.
+    let (mut admitted_rx, release_tx) = mutations.hold_next_inverse();
+    cx.simulate_keystrokes(child, "ctrl-z");
+    assert_eq!(wait_admitted(cx, &mut admitted_rx), entry_id);
+    assert!(mutations.summary(main_id).busy);
+    cx.simulate_keystrokes(fx.handle, "ctrl-z");
+    cx.run_until_parked();
+    assert!(toasts(cx, &fx.ws)
+        .iter()
+        .any(|(k, _)| *k == ToastKind::Error));
+
+    cx.update_window(child, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(child_ws);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ui::workspace_of(child, cx)).is_none());
+
+    let _ = release_tx.send(());
+    common::settle(cx, fx.handle, 3);
+    assert!(source.is_file() && !moved.exists(), "undo settled on disk");
+    let after = mutations.summary(main_id);
+    assert!(!after.busy && after.undo_id.is_none() && after.redo_id.is_some());
+    assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
+
+    // Main can Redo the settled shared entry and its listing updates.
+    keys(cx, &fx, "ctrl-y");
+    assert!(moved.is_file() && !source.exists());
+    assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
+}
+
+/// `file-history-lifetime.spec.ts` ("retains exact copy Undo after child
+/// destruction and cycles Redo through real trash"): a shared copy Undo
+/// admitted by a child that closes mid-flight still trashes the copy, and the
+/// surviving window cycles Redo -> Undo -> Redo through real XDG trash with
+/// exact bytes intact.
+#[gpui_kit::test]
+fn shared_copy_undo_survives_child_close_and_cycles_redo_through_trash(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let input = fx.root.join("copy-input");
+    let output = fx.root.join("copy-output");
+    fs::create_dir(&input).unwrap();
+    fs::create_dir(&output).unwrap();
+    let source = input.join("native-copy.txt");
+    let target = output.join("native-copy.txt");
+    let contents = "exact native copy payload\n";
+    fs::write(&source, contents).unwrap();
+
+    // Navigate main to copy-output and open child there too.
+    let output_wire = s(&output);
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&output_wire, cx));
+    settle(cx, &fx);
+    let (child, child_ws) = open_workspace(cx, output_wire.clone());
+    common::settle(cx, child, 3);
+
+    let main_id = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    shared_transfer(
+        cx,
+        child,
+        &child_ws,
+        vec![source.clone()],
+        output.clone(),
+        explorer_gpui::model::mutations::TransferMode::Copy,
+        main_id,
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), contents);
+
+    let mutations = cx.update(|cx| AppState::get(cx).mutations.clone());
+    let (mut admitted_rx, release_tx) = mutations.hold_next_inverse();
+    cx.simulate_keystrokes(child, "ctrl-z");
+    let _ = wait_admitted(cx, &mut admitted_rx);
+    assert_eq!(fs::read_to_string(&target).unwrap(), contents);
+
+    cx.update_window(child, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(child_ws);
+    cx.run_until_parked();
+
+    let _ = release_tx.send(());
+    common::settle(cx, fx.handle, 3);
+    assert!(!target.exists(), "copy undone to real trash");
+    assert_eq!(fs::read_to_string(&source).unwrap(), contents);
+    assert!(!names(cx, &fx).contains(&"native-copy.txt".to_string()));
+
+    // Cycle Redo -> Undo -> Redo through real trash.
+    for cycle in 0..2 {
+        keys(cx, &fx, "ctrl-y");
+        assert_eq!(fs::read_to_string(&target).unwrap(), contents);
+        assert!(names(cx, &fx).contains(&"native-copy.txt".to_string()));
+        let s = mutations.summary(main_id);
+        assert!(!s.busy && s.undo_id.is_some() && s.redo_id.is_none());
+        if cycle == 0 {
+            keys(cx, &fx, "ctrl-z");
+            assert!(!target.exists(), "repeated copy undo trashed again");
+            let s = mutations.summary(main_id);
+            assert!(!s.busy && s.redo_id.is_some() && s.undo_id.is_none());
+        }
+    }
 }

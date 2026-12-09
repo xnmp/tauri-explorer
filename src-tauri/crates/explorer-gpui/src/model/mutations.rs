@@ -93,10 +93,40 @@ pub fn action_label(action: &Action) -> String {
     }
 }
 
+type InverseGate = (
+    futures::channel::oneshot::Sender<u64>,
+    futures::channel::oneshot::Receiver<()>,
+);
+
 /// The history service and the admission runtime every effect runs under.
 pub struct Mutations {
     histories: Mutex<Histories>,
     runtime: admission::Runtime,
+    /// Test seam: holds the next admitted Undo/Redo after `Histories::begin`
+    /// and before disk execution (`file-history-lifetime.spec.ts`).
+    inverse_gate: Mutex<Option<InverseGate>>,
+}
+
+/// An inverse reservation taken when Undo/Redo is asked for
+/// ([`Mutations::execute`]). A future dropped before it runs finishes with an
+/// unchanged error instead of stranding `busy`.
+struct PendingInverse {
+    mutations: Arc<Mutations>,
+    reservation: Option<explorer_platform::file_history::model::Reservation>,
+}
+
+impl Drop for PendingInverse {
+    fn drop(&mut self) {
+        if let Some(reservation) = self.reservation.take() {
+            self.mutations.histories().finish(
+                reservation,
+                &Execution {
+                    error: Some("Undo cancelled before execution".into()),
+                    ..Execution::default()
+                },
+            );
+        }
+    }
 }
 
 /// A forward reservation taken when the effect is asked for
@@ -123,7 +153,25 @@ impl Mutations {
         Arc::new(Self {
             histories: Mutex::new(Histories::default()),
             runtime,
+            inverse_gate: Mutex::new(None),
         })
+    }
+
+    /// Test seam: holds the next admitted Undo/Redo right after
+    /// `Histories::begin` and before disk execution. The returned receiver
+    /// fires with the admitted entry ID; send on (or drop) the sender to
+    /// release execution.
+    pub fn hold_next_inverse(
+        &self,
+    ) -> (
+        futures::channel::oneshot::Receiver<u64>,
+        futures::channel::oneshot::Sender<()>,
+    ) {
+        let (admitted_tx, admitted_rx) = futures::channel::oneshot::channel();
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        *self.inverse_gate.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((admitted_tx, release_rx));
+        (admitted_rx, release_tx)
     }
 
     fn histories(&self) -> std::sync::MutexGuard<'_, Histories> {
@@ -227,44 +275,69 @@ impl Mutations {
 
     /// Undo or Redo the client's newest entry (the app's
     /// `file_history_execute`; the WebView's `undoStore.perform`).
+    /// Admits synchronously when asked so a window closing right after
+    /// invoking Undo still settles its accepted work.
     pub fn execute(
         self: &Arc<Self>,
         client: ClientId,
         direction: Direction,
     ) -> impl Future<Output = HistoryReply> + Send + 'static {
         let this = self.clone();
+        let admitted: Result<(PendingInverse, u64), String> = {
+            let mut histories = this.histories();
+            let summary = histories.summary(client);
+            let expected = match direction {
+                Direction::Undo => summary.undo_id,
+                Direction::Redo => summary.redo_id,
+            };
+            match expected {
+                None => Err(if summary.busy {
+                    "File operations are still in progress".into()
+                } else if direction == Direction::Undo {
+                    "Nothing to undo".into()
+                } else {
+                    "Nothing to redo".into()
+                }),
+                Some(expected) => histories.begin(client, direction, expected).map(|res| {
+                    (
+                        PendingInverse {
+                            mutations: this.clone(),
+                            reservation: Some(res),
+                        },
+                        expected,
+                    )
+                }),
+            }
+        };
+        let gate = if admitted.is_ok() {
+            this.inverse_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+        } else {
+            None
+        };
         async move {
-            let reservation = {
-                let mut histories = this.histories();
-                let summary = histories.summary(client);
-                let expected = match direction {
-                    Direction::Undo => summary.undo_id,
-                    Direction::Redo => summary.redo_id,
-                };
-                let Some(expected) = expected else {
-                    let error = if summary.busy {
-                        "File operations are still in progress"
-                    } else if direction == Direction::Undo {
-                        "Nothing to undo"
-                    } else {
-                        "Nothing to redo"
-                    };
+            let (mut pending, entry_id) = match admitted {
+                Ok(pair) => pair,
+                Err(error) => {
                     return HistoryReply {
-                        error: Some(error.into()),
+                        error: Some(error),
                         ..Default::default()
-                    };
-                };
-                match histories.begin(client, direction, expected) {
-                    Ok(reservation) => reservation,
-                    Err(error) => {
-                        return HistoryReply {
-                            error: Some(error),
-                            ..Default::default()
-                        }
                     }
                 }
             };
-            let prepared = plan::Prepared::new(reservation.action.clone(), direction);
+            if let Some((admitted_tx, release_rx)) = gate {
+                let _ = admitted_tx.send(entry_id);
+                let _ = release_rx.await;
+            }
+            let action = pending
+                .reservation
+                .as_ref()
+                .expect("reservation held until finish")
+                .action
+                .clone();
+            let prepared = plan::Prepared::new(action, direction);
             let potential = prepared.affected_dirs();
             let operations = ShellOperations {
                 runtime: this.runtime.clone(),
@@ -288,7 +361,9 @@ impl Mutations {
                     potential,
                 ),
             };
-            this.histories().finish(reservation, &result);
+            if let Some(reservation) = pending.reservation.take() {
+                this.histories().finish(reservation, &result);
+            }
             HistoryReply {
                 action: result.completed,
                 error: result.error,

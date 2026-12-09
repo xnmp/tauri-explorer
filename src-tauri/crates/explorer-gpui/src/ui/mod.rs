@@ -92,6 +92,13 @@ pub fn init(store: AppState, cx: &mut App) {
     recovery::start(cx);
     plugins::start(cx);
     drain_plugin_events(cx);
+    // Before GPUI releases the windows on quit: they are not being closed
+    // by the user (`AppState::window_closed`).
+    cx.on_app_quit(|cx| {
+        AppState::app_quitting(cx);
+        async {}
+    })
+    .detach();
 }
 
 /// The plugin host's events (`installed_plugins::PluginHost`): a package
@@ -223,9 +230,21 @@ pub struct WindowRequest {
     /// The opener's bounds; the window opens at its size, 30 px down and
     /// right (`b4eaa1212`).
     pub parent: Option<Bounds<Pixels>>,
+    /// Explicit origin (e.g. tab tear-off at cursor); overrides `parent` cascade.
+    pub origin: Option<Point<Pixels>>,
     /// Focus the address bar with the whole path selected, ready to type
     /// over (`f39b21d6f`, #820). Only windows the user opens ask for it.
     pub focus_address: bool,
+    /// Restored multi-tab / multi-pane window layout (cold-start session
+    /// restore or closed-window reopen). Child windows leave this `None`
+    /// (`A:164`, `0e3484c02`).
+    pub restore_window: Option<crate::domain::window_session::SavedWindow>,
+    /// Transferred tab seed (tab tear-off into a new window), with transient
+    /// Folder Peek expansions per leaf.
+    pub tab_seed: Option<(
+        crate::domain::window_session::SavedTab,
+        Vec<crate::domain::folder_peek::ExpandedPaths>,
+    )>,
 }
 
 /// The workspace of the window `handle`, while it is open.
@@ -255,6 +274,49 @@ pub fn open_main_window(start: String, cx: &mut App) {
     );
 }
 
+/// Opens the persisted session's windows on cold start (`RM-30`), or a single
+/// fresh window when no session is saved. If `cli_path` is provided, the
+/// primary window's active pane navigates there instead of its saved path.
+pub fn open_session_windows(
+    cli_path: Option<String>,
+    cx: &mut App,
+) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let saved = AppState::get(cx).store.session.clone();
+    if saved.is_empty() {
+        let start = cli_path.unwrap_or_else(|| AppState::get(cx).home.clone());
+        return open_workspace_window(
+            WindowRequest {
+                path: start,
+                ..Default::default()
+            },
+            cx,
+        )
+        .into_iter()
+        .collect();
+    }
+    let mut opened = Vec::with_capacity(saved.len());
+    let mut last_bounds: Option<Bounds<Pixels>> = None;
+    for (i, mut win) in saved.into_iter().enumerate() {
+        if i == 0 {
+            if let Some(ref path) = cli_path {
+                win = win.with_override_path(path);
+            }
+        }
+        let path = win.active_path().to_string();
+        let req = WindowRequest {
+            path,
+            parent: last_bounds,
+            restore_window: Some(win),
+            ..Default::default()
+        };
+        if let Some((handle, ws)) = open_workspace_window(req, cx) {
+            last_bounds = handle.update(cx, |_, w, _| w.bounds()).ok();
+            opened.push((handle, ws));
+        }
+    }
+    opened
+}
+
 /// Opens a workspace window for `request`.
 pub fn open_workspace_window(
     request: WindowRequest,
@@ -262,7 +324,16 @@ pub fn open_workspace_window(
 ) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
     let mut opts = window_options(cx);
     if let Some(parent) = request.parent {
-        opts.window_bounds = Some(WindowBounds::Windowed(cascaded(parent)));
+        let mut bounds = cascaded(parent);
+        if let Some(origin) = request.origin {
+            bounds.origin = origin;
+        }
+        opts.window_bounds = Some(WindowBounds::Windowed(bounds));
+    } else if let Some(origin) = request.origin {
+        opts.window_bounds = Some(WindowBounds::Windowed(Bounds {
+            origin,
+            size: size(px(1200.), px(800.)),
+        }));
     }
     match gpui_kit::open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::opened(request, window, cx))
@@ -273,6 +344,138 @@ pub fn open_workspace_window(
             None
         }
     }
+}
+
+/// Atomically transfers `tab_index` from `source` to the explorer window
+/// `target_client` using the 3-stage `TransferRegistry` (#2007).
+/// Returns `true` iff the target adopted and confirmed ownership; otherwise
+/// `source` retains the tab untouched.
+pub fn transfer_tab(
+    source: Entity<WorkspaceView>,
+    tab_index: usize,
+    target_client: u64,
+    source_window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let source_client = source.read(cx).client_id();
+    if source_client == target_client {
+        return false;
+    }
+    let Some((saved, peeks)) = source.read(cx).capture_tab(tab_index, cx) else {
+        return false;
+    };
+    let (target_handle, target_ws) = {
+        let state = AppState::get(cx);
+        let Some(entry) = state.windows.get(&target_client) else {
+            return false;
+        };
+        if !entry.visible || !entry.accepts_transfers || entry.closing {
+            return false;
+        }
+        let Some(ws) = state
+            .workspaces
+            .get(&target_client)
+            .and_then(|w| w.upgrade())
+        else {
+            return false;
+        };
+        (entry.handle, ws)
+    };
+    let now = std::time::Instant::now();
+    let req_id = {
+        let reg = &mut cx.global_mut::<AppState>().transfer_registry;
+        let id = reg.alloc_id();
+        if !reg.begin(id.clone(), source_client, target_client, now) {
+            return false;
+        }
+        id
+    };
+    let claimed = cx.global_mut::<AppState>().transfer_registry.claim(
+        &req_id,
+        target_client,
+        std::time::Instant::now(),
+    );
+    if !claimed {
+        cx.global_mut::<AppState>().transfer_registry.cancel(
+            &req_id,
+            source_client,
+            std::time::Instant::now(),
+        );
+        return false;
+    }
+    let hook = cx
+        .global_mut::<AppState>()
+        .on_transfer_claim
+        .remove(&target_client);
+    let adopted = target_handle
+        .update(cx, |_, target_window, cx| {
+            if let Some(hook) = hook {
+                hook(target_window, cx);
+            }
+            let still_ready = AppState::get(cx)
+                .windows
+                .get(&target_client)
+                .is_some_and(|e| e.visible && e.accepts_transfers && !e.closing);
+            if !still_ready {
+                return false;
+            }
+            target_ws.update(cx, |ws, cx| {
+                ws.adopt_tab(saved, peeks, target_window, cx);
+            });
+            true
+        })
+        .unwrap_or(false);
+    if !adopted {
+        cx.global_mut::<AppState>().transfer_registry.release_claim(
+            &req_id,
+            target_client,
+            std::time::Instant::now(),
+        );
+        return false;
+    }
+    let confirmed = cx.global_mut::<AppState>().transfer_registry.confirm(
+        &req_id,
+        target_client,
+        std::time::Instant::now(),
+    );
+    if !confirmed {
+        return false;
+    }
+    source.update(cx, |ws, cx| {
+        ws.remove_transferred_tab(tab_index, source_window, cx);
+    });
+    true
+}
+
+/// Tears off `tab_index` from `source` into a brand-new explorer window
+/// (preserving split layouts, view modes, and transient Folder Peek state)
+/// and selects the moved path in the new window's address bar.
+/// Source removes the tab ONLY after the new window opens.
+pub fn tear_off_tab(
+    source: Entity<WorkspaceView>,
+    tab_index: usize,
+    origin: Option<Point<Pixels>>,
+    source_window: &mut Window,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    let (saved, peeks) = source.read(cx).capture_tab(tab_index, cx)?;
+    let path = saved.active_path().to_string();
+    let parent = Some(source_window.bounds());
+    let opened = open_workspace_window(
+        WindowRequest {
+            path,
+            parent,
+            origin,
+            focus_address: true,
+            tab_seed: Some((saved, peeks)),
+            ..Default::default()
+        },
+        cx,
+    )?;
+    source.update(cx, |ws, cx| {
+        ws.remove_transferred_tab(tab_index, source_window, cx);
+    });
+    Some(opened)
 }
 
 /// Entry point for the binary.
@@ -327,7 +530,6 @@ pub fn run(start: Option<String>) {
             if let Some(dir) = state.crash_dir.clone() {
                 crate::model::crash::install_panic_hook(dir);
             }
-            let start = start.unwrap_or_else(|| state.home.clone());
             crate::model::platform::install();
             if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
                 crate::model::plugins::HostSink(events_tx),
@@ -340,7 +542,7 @@ pub fn run(start: Option<String>) {
             .detach();
             init(state, cx);
             drives::start(cx);
-            open_main_window(start, cx);
+            open_session_windows(start, cx);
             cx.activate(true);
         });
 }

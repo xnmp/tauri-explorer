@@ -1467,6 +1467,23 @@ impl PaneView {
             .into_iter()
             .next();
         let Some(path) = first else { return };
+        self.rename(path, true, window, cx);
+    }
+
+    /// Opens a rename of `path` whose box does not take the keyboard, as
+    /// the WebView spec's `startRename` on a hidden tab's store does
+    /// (DV-RPP-1). No shell gesture leaves a rename unfocused; this seam
+    /// lets a test check that such a rename blocks nothing.
+    pub fn start_unfocused_rename(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rename(path.to_string(), false, window, cx);
+    }
+
+    fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self
             .state
             .position_of(&path)
@@ -1484,7 +1501,7 @@ impl PaneView {
             is_dir,
             error: None,
         });
-        self.open_editor(name, range, window, cx);
+        self.open_editor(name, range, focus, window, cx);
         self.reveal_cursor();
         if let Some((path, name)) = suggest_for {
             self.fetch_rename_hint(path, name, window, cx);
@@ -1615,7 +1632,7 @@ impl PaneView {
             is_dir,
             error: None,
         });
-        self.open_editor(name, 0..len, window, cx);
+        self.open_editor(name, 0..len, true, window, cx);
         // The create row is what the keyboard reveals now, through resizes
         // too, until manual input takes the scroll over.
         self.reveal_cursor_by_keyboard();
@@ -1636,12 +1653,15 @@ impl PaneView {
         &mut self,
         value: String,
         select: std::ops::Range<usize>,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         input.update(cx, |st, cx| {
-            st.focus(window, cx);
+            if focus {
+                st.focus(window, cx);
+            }
             st.set_selected_range(select, cx);
         });
         let sub = cx.subscribe_in(

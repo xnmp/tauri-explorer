@@ -3597,6 +3597,49 @@ fn window_shortcuts_in_the_rename_box_stay_with_it(cx: &mut TestAppContext) {
     );
 }
 
+/// "a rename with no focused editor blocks nothing" (`rename-per-pane.spec`,
+/// DV-RPP-1): a hidden tab opens a rename that no focused box shows (the
+/// spec's `startRename` on that tab's store); Ctrl+T and the palette still
+/// work in the shown tab.
+#[gpui_kit::test]
+fn a_rename_with_no_focused_editor_blocks_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let tabs = tab_count(cx, &fx);
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 1);
+    let path = first.read_with(cx, |p, _| p.state.path_at(0));
+    with_window(cx, &fx, |w, cx| {
+        first.update(cx, |p, cx| p.start_unfocused_rename(&path, w, cx))
+    });
+    settle(cx, &fx);
+    assert!(
+        first.read_with(cx, |p, _| p.state.edit.is_some()),
+        "the hidden tab's rename is open"
+    );
+
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 2, "Ctrl+T opens a tab");
+    keys(cx, &fx, "ctrl-shift-p");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("picker").is_some()),
+        "the palette opens"
+    );
+    keys(cx, &fx, "escape");
+
+    // The shown tab's own unfocused rename blocks nothing either: only a
+    // focused box keeps the window's keys (#1960).
+    let shown = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let path = shown.read_with(cx, |p, _| p.state.path_at(0));
+    with_window(cx, &fx, |w, cx| {
+        shown.update(cx, |p, cx| p.start_unfocused_rename(&path, w, cx))
+    });
+    settle(cx, &fx);
+    assert!(shown.read_with(cx, |p, _| p.state.edit.is_some()));
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 3, "Ctrl+T opens a tab");
+}
+
 /// Review C: a command the rename box keeps for itself is not run, so it is
 /// not recorded in the recent-actions trail either (the WebView records
 /// nothing for keys its exclusive field passes).

@@ -437,121 +437,44 @@ impl SettingsView {
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| current.to_string());
         let open = self.open_select == Some(key);
-        let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-        // `.settings-select`: 6px 28px 6px 12px, control chrome, the
-        // chevron 8px from the right; accent border while open (focus).
-        let trigger = div()
-            .id(SharedString::from(format!("setting-select-{id}")))
-            .test_support()
-            .relative()
-            .flex()
-            .items_center()
-            .max_w(tk.px(CONTROL_WIDTH))
-            .pl(tk.px(12.))
-            .pr(tk.px(28.))
-            .py(tk.px(6.))
-            .rounded(tk.px(RADIUS_SM))
-            .border_1()
-            .border_color(if open {
-                tk.c(|t| t.accent)
-            } else {
-                tk.c(|t| t.control_stroke.over(t.background))
-            })
-            .bg(tk.c(|t| t.control_fill.over(t.background)))
-            .text_size(tk.px(13.))
-            .line_height(tk.px(16.))
-            .text_color(tk.c(|t| t.text_primary))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let values: Vec<String> = options.iter().map(|(v, _)| v.clone()).collect();
+        dropdown(
+            Dropdown {
+                trigger: SharedString::from(format!("setting-select-{id}")).into(),
+                list: SharedString::from(format!("setting-options-{id}")).into(),
+                options: options
+                    .iter()
+                    .map(|(value, label)| {
+                        (
+                            SharedString::from(format!("setting-opt-{id}-{value}")).into(),
+                            label.clone(),
+                            value == current,
+                        )
+                    })
+                    .collect(),
+                label,
+                open,
+                max_width: Some(CONTROL_WIDTH),
+            },
+            tk,
+            window,
+            cx,
+            move |this: &mut Self, cx| {
                 this.open_select = if this.open_select == Some(key) {
                     None
                 } else {
                     Some(key)
                 };
                 cx.notify();
-            }))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(label.clone().test_text(label)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(tk.px(8.))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(Icon::new(IconName::ChevronDown).with_size(tk.px(12.))),
-            );
-        let list = open.then(|| {
-            let selection = tk.c(|t| t.selection().over(t.background));
-            let row_hover = tk.c(|t| t.hover.over(t.background));
-            // Under the trigger, kept inside the window (it shifts up over
-            // the trigger when the window is too short below it).
-            let room = window.viewport_size().height - px(16.);
-            deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id(SharedString::from(format!("setting-options-{id}")))
-                        .test_support()
-                        .occlude()
-                        .mt(tk.px(4.))
-                        .min_w(tk.px(160.))
-                        .max_h(tk.px(440.).min(room))
-                        .overflow_y_scroll()
-                        .p(tk.px(4.))
-                        .rounded(tk.px(RADIUS_SM))
-                        .bg(tk.c(|t| t.background))
-                        .border_1()
-                        .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                        .shadow_lg()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.open_select = None;
-                            cx.notify();
-                        }))
-                        .children(options.into_iter().map(|(value, label)| {
-                            let selected = value == current;
-                            div()
-                                .id(SharedString::from(format!("setting-opt-{id}-{value}")))
-                                .test_support()
-                                .flex()
-                                .items_center()
-                                .gap(tk.px(8.))
-                                .px(tk.px(10.))
-                                .py(tk.px(5.))
-                                .rounded(tk.px(4.))
-                                .text_size(tk.px(13.))
-                                .text_color(tk.c(|t| t.text_primary))
-                                .whitespace_nowrap()
-                                .cursor_pointer()
-                                .when(selected, |d| {
-                                    d.bg(selection).font_weight(FontWeight::MEDIUM)
-                                })
-                                .when(!selected, |d| d.hover(move |s| s.bg(row_hover)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_select = None;
-                                    this.set(key, SettingValue::Choice(value.clone()), window, cx);
-                                }))
-                                .child(label.clone().test_text(label))
-                        })),
-                ),
-            )
-            .with_priority(1)
-        });
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .child(trigger)
-            .children(list)
-            .into_any_element()
+            },
+            move |this: &mut Self, ix, window, cx| {
+                this.open_select = None;
+                if let Some(value) = values.get(ix) {
+                    this.set(key, SettingValue::Choice(value.clone()), window, cx);
+                }
+                cx.notify();
+            },
+        )
     }
 
     fn render_text(
@@ -695,8 +618,12 @@ impl SettingsView {
             return;
         }
         cx.stop_propagation();
-        if self.open_select.take().is_some() {
-            // An open dropdown closes first, as a native select does.
+        // An open dropdown closes first, as a native select does.
+        let closed_dropdown = self.open_select.take().is_some()
+            || self
+                .language_models
+                .update(cx, |lm, cx| lm.close_choice(cx));
+        if closed_dropdown {
             cx.notify();
         } else if self.query.is_empty() {
             cx.emit(DialogEvent::Close);
@@ -1052,6 +979,149 @@ pub fn toggle_colors(
             t.text_secondary,
         )
     }
+}
+
+/// A dropdown's contents: the trigger and list ids, each option's id,
+/// label and whether it is the current one, the trigger's label, and
+/// whether the list is open.
+pub(crate) struct Dropdown {
+    pub trigger: ElementId,
+    pub list: ElementId,
+    pub options: Vec<(ElementId, String, bool)>,
+    pub label: String,
+    pub open: bool,
+    pub max_width: Option<f32>,
+}
+
+/// `.settings-select` (`settings-select.css`): the WebView's `<select>`
+/// chrome as a trigger, and its open list under it, kept inside the
+/// window. `toggle` opens or closes it (a press outside closes it too);
+/// `pick` gets the chosen option's index. Settings rows and the language
+/// model form share it.
+pub(crate) fn dropdown<V: 'static>(
+    d: Dropdown,
+    tk: &Tokens,
+    window: &Window,
+    cx: &mut Context<V>,
+    toggle: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    pick: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
+) -> AnyElement {
+    let Dropdown {
+        trigger: trigger_id,
+        list: list_id,
+        options,
+        label,
+        open,
+        max_width,
+    } = d;
+    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+    // 6px 28px 6px 12px, control chrome, the chevron 8px from the right;
+    // accent border while open (focus).
+    let on_toggle = toggle.clone();
+    let trigger = div()
+        .id(trigger_id)
+        .test_support()
+        .relative()
+        .flex()
+        .items_center()
+        .when_some(max_width, |d, w| d.max_w(tk.px(w)))
+        .pl(tk.px(12.))
+        .pr(tk.px(28.))
+        .py(tk.px(6.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(if open {
+            tk.c(|t| t.accent)
+        } else {
+            tk.c(|t| t.control_stroke.over(t.background))
+        })
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .text_size(tk.px(13.))
+        .line_height(tk.px(16.))
+        .text_color(tk.c(|t| t.text_primary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(cx.listener(move |this, _, _, cx| on_toggle(this, cx)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label.clone().test_text(label)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(tk.px(8.))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(12.))),
+        );
+    let list = open.then(|| {
+        let selection = tk.c(|t| t.selection().over(t.background));
+        let row_hover = tk.c(|t| t.hover.over(t.background));
+        // Under the trigger, kept inside the window (it shifts up over
+        // the trigger when the window is too short below it).
+        let room = window.viewport_size().height - px(16.);
+        let close = toggle.clone();
+        deferred(
+            anchored().snap_to_window_with_margin(px(8.)).child(
+                div()
+                    .id(list_id)
+                    .test_support()
+                    .occlude()
+                    .mt(tk.px(4.))
+                    .min_w(tk.px(160.))
+                    .max_h(tk.px(440.).min(room))
+                    .overflow_y_scroll()
+                    .p(tk.px(4.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .bg(tk.c(|t| t.background))
+                    .border_1()
+                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                    .shadow_lg()
+                    .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)))
+                    .children(options.into_iter().enumerate().map(
+                        |(ix, (id, label, selected))| {
+                            let pick = pick.clone();
+                            div()
+                                .id(id)
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .px(tk.px(10.))
+                                .py(tk.px(5.))
+                                .rounded(tk.px(4.))
+                                .text_size(tk.px(13.))
+                                .text_color(tk.c(|t| t.text_primary))
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .when(selected, |d| {
+                                    d.bg(selection).font_weight(FontWeight::MEDIUM)
+                                })
+                                .when(!selected, |d| d.hover(move |s| s.bg(row_hover)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    pick(this, ix, window, cx)
+                                }))
+                                .child(label.clone().test_text(label))
+                        },
+                    )),
+            ),
+        )
+        .with_priority(1)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .child(trigger)
+        .children(list)
+        .into_any_element()
 }
 
 /// `SettingToggle.svelte`: a 44×24 switch; off is the secondary control

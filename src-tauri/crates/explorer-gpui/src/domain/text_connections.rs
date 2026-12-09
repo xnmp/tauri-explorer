@@ -2,7 +2,8 @@
 //! the host text configuration as the service returns it
 //! (`ai_connections_read`), kept as JSON so fields this shell does not edit
 //! (saved-key references, future keys) round-trip untouched. The service
-//! validates every save; this module only shapes the draft. Pure.
+//! validates every save; [`validate`] runs the WebView's own checks first,
+//! so a bad field is named before anything is sent. Pure.
 
 use serde_json::{json, Value};
 
@@ -20,6 +21,7 @@ pub const DELETE_DEFAULT: &str =
 pub const SAVE_FIRST: &str = "Save profile changes before replacing or clearing a key.";
 pub const EMPTY_KEY: &str = "Enter a replacement API key.";
 pub const NO_PROFILES: &str = "Add a profile to configure a language model.";
+pub const NO_DEFAULT: &str = "Select an existing default profile before enabling language models.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
@@ -88,6 +90,148 @@ impl Source {
             Source::Saved => "Saved API key",
         }
     }
+}
+
+fn bounded(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
+}
+
+fn ident(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// `new URL(baseUrl)` as the WebView checks it: HTTPS without
+/// credentials, query or fragment; HTTP only to a local host or with
+/// explicit permission.
+fn api_root_ok(base: &str, allow_http: bool) -> bool {
+    if base.len() > 2048 || base.contains(['?', '#']) || base.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map_or(authority, |(h, _)| h)
+            .to_string()
+            + "]"
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => allow_http || matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
+        _ => false,
+    }
+}
+
+fn validate_profile(v: &Value) -> Vec<&'static str> {
+    let mut errors = Vec::new();
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    if !ident(&s("id"), 128) {
+        errors.push("Profile ID must be between 1 and 128 ASCII letters, digits, dots, underscores or hyphens.");
+    }
+    if !bounded(&s("name"), 256) {
+        errors.push("Name must be between 1 and 256 characters without control characters.");
+    }
+    if !bounded(&s("model"), 256) {
+        errors.push("Enter a model ID of up to 256 characters without control characters.");
+    }
+    let timeout = v.get("timeoutMs").and_then(Value::as_u64);
+    if !timeout.is_some_and(|t| (1000..=45_000).contains(&t)) {
+        errors.push("Timeout must be between 1 and 45 seconds.");
+    }
+    let http = Transport::parse(&s("transport")).is_some_and(Transport::is_http);
+    if !http {
+        let path = s("executablePath");
+        if path.len() > 4096 || path.chars().any(char::is_control) {
+            errors.push("Executable path must be at most 4096 bytes without control characters.");
+        }
+        return errors;
+    }
+    let allow_http = v
+        .get("allowInsecureHttp")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !api_root_ok(&s("baseUrl"), allow_http) {
+        errors.push("Enter an HTTPS API root without credentials, query or fragment; HTTP requires a local endpoint or explicit permission.");
+    }
+    let credential = v.get("credential");
+    let field = |k: &str| {
+        credential
+            .and_then(|c| c.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    match field("kind").as_str() {
+        "environment" => {
+            let name = field("name");
+            let ok = name.len() <= 128
+                && name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !ok {
+                errors.push("Enter an environment variable name, such as DEEPSEEK_API_KEY.");
+            }
+        }
+        "secret" if !ident(&field("id"), 128) => {
+            errors.push("The saved credential reference is invalid.");
+        }
+        _ => {}
+    }
+    errors
+}
+
+/// `validateTextConfiguration`: every problem with `draft`, each profile's
+/// prefixed with its name; empty when it may be saved.
+pub fn validate(draft: &Draft) -> Vec<String> {
+    let profiles: Vec<Value> = draft
+        .0
+        .get("profiles")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut errors: Vec<String> = profiles
+        .iter()
+        .flat_map(|p| {
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+            let name = if name.is_empty() { "Profile" } else { name }.to_string();
+            validate_profile(p)
+                .into_iter()
+                .map(move |e| format!("{name}: {e}"))
+        })
+        .collect();
+    if profiles.len() > MAX_PROFILES {
+        errors.push("Save at most 32 profiles.".into());
+    }
+    let mut ids: Vec<&str> = profiles
+        .iter()
+        .map(|p| p.get("id").and_then(Value::as_str).unwrap_or(""))
+        .collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|w| w[0] == w[1]) {
+        errors.push("Profile IDs must be unique.".into());
+    }
+    let default = draft.default_profile();
+    if (draft.enabled() || default.is_some())
+        && !profiles
+            .iter()
+            .any(|p| p.get("id").and_then(Value::as_str) == default.as_deref())
+    {
+        errors.push(NO_DEFAULT.into());
+    }
+    errors
 }
 
 /// One profile's editable fields.
@@ -404,5 +548,92 @@ mod tests {
         assert!(!p.has_credential);
         d.edit("ds", Edit::TimeoutSecs(400));
         assert_eq!(d.profile("ds").unwrap().timeout_secs, 45);
+    }
+
+    /// `validateTextConfiguration` (`language-models-settings.spec.ts`
+    /// "disabling allows removing the final profile"): enabling with no
+    /// default is refused with the WebView's message.
+    #[test]
+    fn enabling_without_a_default_profile_is_refused() {
+        assert!(validate(&config()).is_empty(), "{:?}", validate(&config()));
+        let mut d = config();
+        d.set_enabled(false);
+        d.delete_profile("codex").unwrap();
+        d.delete_profile("ds").unwrap();
+        assert!(validate(&d).is_empty(), "disabled with no profiles is fine");
+        d.set_enabled(true);
+        assert_eq!(validate(&d), [NO_DEFAULT]);
+        let mut d = config();
+        d.set_default(Some("gone"));
+        assert_eq!(validate(&d), [NO_DEFAULT]);
+    }
+
+    #[test]
+    fn each_bad_field_is_named_with_its_profile() {
+        let mut d = config();
+        d.edit("ds", Edit::BaseUrl("http://example.com/v1".into()));
+        d.edit("codex", Edit::Model("  ".into()));
+        let errors = validate(&d);
+        assert_eq!(
+            errors,
+            [
+                "Codex: Enter a model ID of up to 256 characters without control characters.",
+                "DeepSeek: Enter an HTTPS API root without credentials, query or fragment; HTTP requires a local endpoint or explicit permission.",
+            ]
+        );
+        // HTTP is allowed locally or with permission.
+        for (url, allow, ok) in [
+            ("http://localhost:11434/v1", false, true),
+            ("http://127.0.0.1/v1", false, true),
+            ("http://[::1]:8080/v1", false, true),
+            ("http://example.com/v1", true, true),
+            ("https://user:pw@example.com/v1", false, false),
+            ("https://example.com/v1?key=1", false, false),
+            ("https://example.com/v1#x", false, false),
+            ("ftp://example.com", false, false),
+            ("example.com", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!(api_root_ok(url, allow), ok, "{url} allow={allow}");
+        }
+        let mut d = config();
+        d.edit("ds", Edit::Source(Source::Environment));
+        d.edit("ds", Edit::EnvVar("1BAD".into()));
+        assert_eq!(
+            validate(&d),
+            ["DeepSeek: Enter an environment variable name, such as DEEPSEEK_API_KEY."]
+        );
+        d.edit("ds", Edit::EnvVar("DEEPSEEK_API_KEY".into()));
+        assert!(validate(&d).is_empty());
+    }
+
+    #[test]
+    fn malformed_or_oversized_drafts_are_reported_not_panicked_on() {
+        let d = Draft(
+            json!({"enabled": true, "defaultProfileId": null, "profiles": [
+                {"id": "", "name": "x".repeat(300), "model": "m", "timeoutMs": 999_999, "transport": "codex-cli",
+                 "executablePath": "a\u{7}b"},
+                {"id": "", "name": "", "model": "m", "timeoutMs": 1000, "transport": "nonsense"}
+            ]}),
+        );
+        let errors = validate(&d);
+        assert!(errors.iter().any(|e| e.contains("Profile ID must be")));
+        assert!(errors.iter().any(|e| e.contains("Timeout must be")));
+        assert!(errors.iter().any(|e| e.contains("Executable path")));
+        assert!(
+            errors.iter().any(|e| e.starts_with("Profile: ")),
+            "an unnamed profile"
+        );
+        assert!(errors.contains(&"Profile IDs must be unique.".to_string()));
+        assert!(errors.contains(&NO_DEFAULT.to_string()));
+        let many: Vec<Value> = (0..40)
+            .map(|i| {
+                json!({"id": format!("p{i}"), "name": "n", "model": "m", "timeoutMs": 1000,
+                            "transport": "codex-cli", "executablePath": ""})
+            })
+            .collect();
+        let d = Draft(json!({"enabled": false, "defaultProfileId": null, "profiles": many}));
+        assert_eq!(validate(&d), ["Save at most 32 profiles."]);
+        assert_eq!(validate(&Draft(json!(null))), Vec::<String>::new());
     }
 }

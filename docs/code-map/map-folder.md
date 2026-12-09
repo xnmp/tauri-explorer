@@ -1725,6 +1725,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/ui_plugins.rs` — plugin host suite: late palette registration, demo enable/disable, failure isolation, the AI submenu, AI Rename/Organize on disk, the rename box suggestion.
 - `tests/ui_plugins_dialog.rs` — Plugins dialog suite over in-memory packages: list/filter, enable/disable/remove, install via picker, row failures (#1597), layout invariants.
 - `tests/platform_image_jobs.rs` — the real platform job runner with a stub CLI on `PATH`: a timed-out Nano Banana job is reaped and publishes nothing (unix; `e2e-hooks` dev feature).
+- `tests/platform_plugin_keys.rs` — the AI plugins' Gemini keys against the real plugin storage in a private config root: each lands in its own `plugin.<id>.json` under `apiKey`, and AI Organize seeds its key from AI Rename's.
 - `tests/ui_image_jobs.rs` — image jobs and job surfaces over fakes: AI submenu items, dialogs, keys, progress/estimate, early outcomes, Retry, window close, package job Cancel/Dismiss, layout invariants.
 - `tests/ui_image_crop.rs` — headless image editor suite on real PNGs: palette availability, edge/corner/move drags and keys, typed fields, zoom and pan mapping, Save copy pixels, Replace with confirmation plus preview/thumbnail refresh, held capture/save, layout invariants.
 - `tests/platform_image_crop.rs` — `model::image_crop::Native` against the native spec's fixtures: every format's saved pixels, EXIF-oriented PNG/JPEG/AVIF, replace, changed-source and bad-name refusals.

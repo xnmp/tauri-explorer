@@ -376,3 +376,31 @@ fn the_ai_plugins_gemini_keys_save_to_their_plugin_storage(cx: &mut TestAppConte
         Some(Overlay::Settings(_))
     )));
 }
+
+/// Item 12: AI Organize, when it activates with no key of its own, takes
+/// AI Rename's (`seedApiKeyFromAiRename`); while it is off, nothing is
+/// copied.
+#[gpui_kit::test]
+fn ai_organize_takes_ai_renames_key_when_it_activates(cx: &mut TestAppContext) {
+    use explorer_gpui::model::image_jobs::{KeyedPlugin, MemoryKeys};
+    let keys = MemoryKeys::default();
+    keys.0
+        .lock()
+        .unwrap()
+        .insert(KeyedPlugin::AiRename, "rename-placeholder".into());
+    let store = keys.clone();
+    let fx = fixture(cx, Scripted::available(), &["notes.md"], &[], move |s| {
+        s.plugin_keys = std::sync::Arc::new(store);
+        s.settings
+            .plugins_enabled
+            .insert("ai-organize".into(), false);
+    });
+    let stored = |p: KeyedPlugin| keys.0.lock().unwrap().get(&p).cloned();
+    assert_eq!(stored(KeyedPlugin::AiOrganize), None, "off: nothing copied");
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("ai-organize", true, cx));
+    fx.settle(cx);
+    assert_eq!(
+        stored(KeyedPlugin::AiOrganize).as_deref(),
+        Some("rename-placeholder")
+    );
+}

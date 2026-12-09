@@ -225,6 +225,22 @@ fn activate(plugin: &BuiltIn, position: usize, cx: &mut App) {
         position: position as u32,
     });
     (plugin.activate)(registry, plugin.id);
+    if plugin.id == "ai-organize" {
+        seed_ai_organize_key(cx);
+    }
+}
+
+/// AI Organize's activation seeds its Gemini key from AI Rename's
+/// (`seedApiKeyFromAiRename`), off the UI thread; a failure only logs.
+fn seed_ai_organize_key(cx: &mut App) {
+    let seed = AppState::get(cx).plugin_keys.seed_ai_organize_key();
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(e) = seed.await {
+                log::warn!("AI Organize's key was not seeded from AI Rename's: {e}");
+            }
+        })
+        .detach();
 }
 
 /// Switches built-in `id` on or off, persists the choice and applies it at

@@ -57,6 +57,15 @@ def select(name: str) -> list[tuple]:
     return [("type", name), ("wait", 1.0)]
 
 
+def select_docked(name: str) -> list[tuple]:
+    """Select by type-ahead with the preview docked top or bottom. There the
+    WebView starts with keyboard focus off the file list (its right dock does
+    not), so type-ahead would go nowhere and the two apps would preview
+    different files. Clicking the selected row first gives both apps the same
+    focused list."""
+    return [("click_selected", "left"), ("wait", 0.8)] + select(name)
+
+
 SCENES: list[dict] = []
 
 
@@ -117,14 +126,14 @@ scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"
 # (frontmatter stacks) and Tiles beside an image preview.
 PR1_SIZE = (1280, 900)
 scene("preview-bottom", "Preview docked bottom: Markdown",
-      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("notes"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("notes"), final_wait=2.0,
       notes="Header and info share one row above the content; the separator on the dock's top edge.")
 scene("preview-top", "Preview docked top: image",
-      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select("landscape"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select_docked("landscape"), final_wait=2.0,
       notes="The image follows the header row and fits the dock.")
 scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
-      steps=select("notes"), final_wait=2.0,
+      steps=select_docked("notes"), final_wait=2.0,
       notes="The dock yields to a 120px file-list floor; the list stays usable.")
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
       settings={**PREVIEW, "previewPaneWidth": 160}, steps=select("notes"), final_wait=2.0,
@@ -134,7 +143,7 @@ scene("preview-right-minimum-zoom150", "Preview docked right at its minimum, 150
       notes="preview-containment.spec.ts: frontmatter keys stack over values; name and info stay inside.")
 scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (120px), 150%",
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 120, "zoomLevel": 150},
-      steps=select("word_c"), final_wait=2.0,
+      steps=select_docked("word_c"), final_wait=2.0,
       notes="preview-containment.spec.ts: the header row and at least two lines of content fit.")
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
@@ -151,7 +160,7 @@ scene("image-fullscreen", "Image preview, fullscreen", settings=PREVIEW,
       final_wait=2.0, notes="Clicking the preview image opens it fullscreen.")
 scene("image-fullscreen-bottom", "Image preview fullscreen from the bottom dock",
       settings={**PREVIEW, "previewPanePosition": "bottom"},
-      steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
+      steps=select_docked("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Fullscreen covers the window whatever the docked height (#592).")
 scene("context-menu", "File context menu",
       steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",

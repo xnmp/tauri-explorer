@@ -51,12 +51,18 @@ pub struct SidebarResize {
 impl SidebarResize {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            // `ResizeHandle.svelte`: `role="separator" tabindex="0"`.
+            focus: cx.focus_handle().tab_stop(true),
             origin: None,
             draft: None,
             hovered: false,
             hover_task: None,
         }
+    }
+
+    /// The handle's Tab stop.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// The width to lay out: the drag's, else the stored one.

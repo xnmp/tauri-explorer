@@ -928,8 +928,10 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
 
 /// Where the keyboard is: the separator whose ring is drawn (a keyboard
 /// focused separator draws one), the list itself, or neither.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Stop {
+    Sidebar,
+    Section,
     Nav(usize),
     Separator(usize),
     List,
@@ -942,6 +944,13 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
         pane.read(cx).focus_handle_ref().is_focused(w)
     }) {
         return Stop::List;
+    }
+    if with_window(cx, fx, |w, cx| pane.read(cx).section_stop().is_focused(w)) {
+        return Stop::Section;
+    }
+    let sidebar = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
+    if with_window(cx, fx, |w, _| sidebar.is_focused(w)) {
+        return Stop::Sidebar;
     }
     let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
         .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
@@ -978,13 +987,15 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
         .map(|(i, _)| i)
         .collect();
     assert!(!buttons.is_empty(), "the bar draws its buttons");
-    let stops = buttons.len() + separators;
+    // The sidebar's resize handle and the pane's section come first.
+    let stops = 2 + buttons.len() + separators;
     let mut forward = Vec::new();
     for _ in 0..=stops {
         keys(cx, &fx, "tab");
         forward.push(stop(cx, &fx));
     }
-    let mut want: Vec<Stop> = buttons.iter().map(|i| Stop::Nav(*i)).collect();
+    let mut want = vec![Stop::Sidebar, Stop::Section];
+    want.extend(buttons.iter().map(|i| Stop::Nav(*i)));
     want.extend((0..separators).map(Stop::Separator));
     want.push(Stop::List);
     assert_eq!(forward, want, "Tab: the bar, the separators, then the rows");
@@ -1003,7 +1014,7 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     }
     let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
     want.extend(buttons.iter().rev().map(|i| Stop::Nav(*i)));
-    want.push(Stop::List);
+    want.extend([Stop::Section, Stop::Sidebar, Stop::List]);
     assert_eq!(back, want, "Shift+Tab: back through them to the rows");
 }
 
@@ -1040,4 +1051,60 @@ fn the_separator_ring_follows_the_keyboard_not_the_pointer(cx: &mut TestAppConte
     keys(cx, &fx, "right");
     assert_eq!(width_of(cx, &fx, 0), w + 10., "the separator kept focus");
     assert!(ring(cx), "a key brings the ring back");
+}
+
+/// The page's Tab order before a pane's bar (`+page.svelte`): the
+/// sidebar's resize handle (`ResizeHandle.svelte`, after the sidebar's
+/// views), then the pane's own `<section class="explorer-pane"
+/// tabindex="0">`, which draws the keyboard ring and activates the pane,
+/// then its buttons, separators and rows.
+#[gpui_kit::test]
+fn tab_reaches_the_sidebar_handle_and_the_pane_before_its_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    assert_eq!(stop(cx, &fx), Stop::List);
+    let mut cycle = Vec::new();
+    for _ in 0..40 {
+        keys(cx, &fx, "tab");
+        let at = stop(cx, &fx);
+        if at == Stop::Section {
+            assert!(
+                find(cx, &fx, "pane-section-ring").is_some(),
+                "the section's keyboard ring"
+            );
+        }
+        let done = at == Stop::List;
+        cycle.push(at);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(cycle.last(), Some(&Stop::List), "Tab came back: {cycle:?}");
+    let sidebar = cycle.iter().position(|s| *s == Stop::Sidebar);
+    let section = cycle.iter().position(|s| *s == Stop::Section);
+    let first_nav = cycle.iter().position(|s| matches!(s, Stop::Nav(_)));
+    assert!(
+        sidebar.is_some() && sidebar < section && section < first_nav,
+        "the sidebar handle, the pane, then its bar: {cycle:?}"
+    );
+    assert_eq!(
+        section.map(|s| s + 1),
+        first_nav,
+        "the bar follows the pane: {cycle:?}"
+    );
+    assert!(
+        !cycle.contains(&Stop::Elsewhere),
+        "no stop outside these: {cycle:?}"
+    );
+    // Shift+Tab walks back through them.
+    let mut back = Vec::new();
+    for _ in 0..cycle.len() {
+        keys(cx, &fx, "shift-tab");
+        back.push(stop(cx, &fx));
+    }
+    let mut want: Vec<Stop> = cycle.iter().rev().skip(1).cloned().collect();
+    want.push(Stop::List);
+    assert_eq!(back, want, "Shift+Tab: the same stops backwards");
 }

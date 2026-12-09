@@ -503,9 +503,9 @@ fn tab_into_the_list_reveals_the_cursor_and_a_press_does_not(cx: &mut TestAppCon
 
 /// Tab leaves the list for the next stop in the window's order (the
 /// navigation bar's buttons, `NavigationBar.svelte`), in List and Tiles
-/// too, and leaving does not scroll it. With no other stop to go to, Tab
-/// keeps the keyboard on the list and does not snap the scroll back to
-/// the cursor either.
+/// too, and leaving does not scroll it. Without the bar, Tab still leaves
+/// for the pane's own stop and the sidebar's handle, and coming back does
+/// not snap the scroll to the cursor either.
 #[gpui_kit::test]
 fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
     for (view, address_bar) in [
@@ -533,22 +533,19 @@ fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
         };
         for key in ["tab", "shift-tab"] {
             keys(cx, &fx, key);
-            assert_eq!(
-                on_list(cx),
-                !address_bar,
-                "{view:?} {key}: the keyboard left the list for the bar's buttons"
+            assert!(
+                !on_list(cx),
+                "{view:?} {key} (bar {address_bar}): the keyboard left the list"
             );
             assert!(
                 entry(cx, &fx, &name(0)).is_none(),
                 "{view:?} {key}: the scroll stayed"
             );
-            if address_bar {
-                // Back onto the list for the next key.
-                let other = if key == "tab" { "shift-tab" } else { "tab" };
-                keys(cx, &fx, other);
-                assert!(on_list(cx), "{view:?}: {other} comes back to the list");
-                wheel_px(cx, &fx, 0., 6000.);
-            }
+            // Back onto the list for the next key.
+            let other = if key == "tab" { "shift-tab" } else { "tab" };
+            keys(cx, &fx, other);
+            assert!(on_list(cx), "{view:?}: {other} comes back to the list");
+            wheel_px(cx, &fx, 0., 6000.);
         }
     }
 }
@@ -589,7 +586,11 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
         })
     };
 
-    keys(cx, &fx, "tab");
+    // Tab from the list wraps round to the sidebar's handle and the pane's
+    // own stop, then Back.
+    for _ in 0..3 {
+        keys(cx, &fx, "tab");
+    }
     assert!(on(cx, 0), "Tab from the list wraps to Back");
     assert!(
         find(cx, &fx, "nav-focus-ring").is_some(),
@@ -641,8 +642,9 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
     settle(cx, &fx);
 
     // A press runs the button and leaves the keyboard on the list.
-    keys(cx, &fx, "shift-tab");
-    keys(cx, &fx, "shift-tab");
+    for _ in 0..4 {
+        keys(cx, &fx, "shift-tab");
+    }
     assert!(on_list(cx), "Shift+Tab wraps back to the list");
     let up = find(cx, &fx, "up").expect("the Up button");
     click(cx, &fx, up.center());

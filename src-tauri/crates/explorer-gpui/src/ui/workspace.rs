@@ -2382,6 +2382,7 @@ impl WorkspaceView {
         lt: &LayoutTokens,
         split: bool,
         navs: &mut HashMap<PaneId, AnyElement>,
+        stops: &mut HashMap<PaneId, Vec<AnyElement>>,
     ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
@@ -2410,6 +2411,11 @@ impl WorkspaceView {
                 };
                 // A split pane's own navigation bar, inside its box
                 // (`ExplorerPane.svelte`); a lone pane's is the column's.
+                // A split pane's section stop heads its box; a lone pane's
+                // heads the pane column (see `render`).
+                let frame = frame
+                    .relative()
+                    .children(stops.remove(id).unwrap_or_default());
                 match navs.remove(id) {
                     Some(nav) => frame
                         .overflow_hidden()
@@ -2436,12 +2442,12 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, navs));
+                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, navs, stops));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, navs));
+                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, navs, stops));
                 let total = 1000.0;
                 let group = match axis {
                     Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
@@ -2473,6 +2479,42 @@ impl WorkspaceView {
             self.focus_active(window, cx);
             cx.notify();
         }
+    }
+
+    /// The sidebar's resize handle's Tab stop (`ResizeHandle.svelte`).
+    pub fn sidebar_handle(&self) -> &FocusHandle {
+        self.sidebar_resize.focus_handle()
+    }
+
+    /// Pane `id`'s section stop (`<section class="explorer-pane"
+    /// tabindex="0">`), placed ahead of its bar: a Tab stop only, as a
+    /// press on the pane's chrome keeps the keyboard where it was. While it
+    /// has keyboard focus its pane box draws the focus ring.
+    fn pane_section_stop(
+        &self,
+        id: PaneId,
+        tk: &Tokens,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let handle = self.panes[&id].read(cx).section_stop().clone();
+        let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
+            div()
+                .id("pane-section-ring")
+                .test_support()
+                .absolute()
+                .inset_0()
+                .border(tk.px(2.))
+                .border_color(tk.c(|t| t.focus_stroke))
+                .into_any_element()
+        });
+        let stop = div()
+            .id(SharedString::from(format!("pane-section-{id}")))
+            .absolute()
+            .size_0()
+            .track_focus(&handle)
+            .into_any_element();
+        std::iter::once(stop).chain(ring).collect()
     }
 
     /// A navigation button's key outcome: the button's keys stop here.
@@ -3213,7 +3255,23 @@ impl Render for WorkspaceView {
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
-        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut navs);
+        let mut stops: HashMap<PaneId, Vec<AnyElement>> = if split {
+            pane_ids
+                .iter()
+                .map(|id| (*id, self.pane_section_stop(*id, &tk, window, cx)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let tree = self.render_node(
+            &tab.root,
+            "r".into(),
+            &tk,
+            &lt,
+            split,
+            &mut navs,
+            &mut stops,
+        );
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
@@ -3276,15 +3334,22 @@ impl Render for WorkspaceView {
             .min_w_0();
         // Inside it, a lone `.explorer-pane`'s 1px transparent border
         // frames the bar and the list together, as in the WebView.
+        let section = if split {
+            Vec::new()
+        } else {
+            self.pane_section_stop(active_id, &tk, window, cx)
+        };
         let pane = div()
             .id("explorer-pane")
             .test_support()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .when(!split, |d| d.border_1().border_color(transparent_black()))
+            .children(section)
             .children(nav)
             .child(div().flex_1().min_h_0().min_w_0().child(tree));
         let files = if split {

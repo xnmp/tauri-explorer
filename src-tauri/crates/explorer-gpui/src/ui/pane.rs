@@ -376,6 +376,11 @@ pub struct PaneView {
     /// cannot be that stop; this one is painted last and hands its focus
     /// to the list.
     list_stop: FocusHandle,
+    /// The pane's own Tab stop, ahead of its bar
+    /// (`<section class="explorer-pane" tabindex="0">`): focus there
+    /// activates the pane and keeps no key context of the list's. The
+    /// workspace draws it.
+    section_stop: FocusHandle,
     /// The navigation bar's buttons' Tab stops (Back, Forward, Up,
     /// Refresh), owned here because the page's bar is part of its pane:
     /// focus arriving on one activates this pane. The workspace draws them.
@@ -555,6 +560,7 @@ impl PaneView {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             list_stop: cx.focus_handle().tab_stop(true),
+            section_stop: cx.focus_handle().tab_stop(true),
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             list_stop_listener: None,
             focus_watch: Vec::new(),
@@ -644,6 +650,7 @@ impl PaneView {
     /// or its graph).
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+            || self.section_stop.is_focused(window)
             || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
@@ -1873,15 +1880,21 @@ impl PaneView {
     }
 
     /// Every focus subtree the pane owns: its list (with its separators,
-    /// list stop and editors), its bar's buttons (drawn by the workspace),
+    /// list stop and editors), its section stop and its bar's buttons
+    /// (drawn by the workspace),
     /// its SCM panel and its commit graph (drawn beside or in place of the
     /// list, outside its key context).
     fn focus_regions(&self, cx: &App) -> Vec<FocusHandle> {
-        let mut regions = vec![self.focus.clone()];
+        let mut regions = vec![self.focus.clone(), self.section_stop.clone()];
         regions.extend(self.nav_focus.iter().cloned());
         regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
         regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
         regions
+    }
+
+    /// The pane's own Tab stop (`section.explorer-pane`), ahead of its bar.
+    pub fn section_stop(&self) -> &FocusHandle {
+        &self.section_stop
     }
 
     /// The Tab stop of the navigation bar's button `i` (see [`NAV_BUTTONS`]).

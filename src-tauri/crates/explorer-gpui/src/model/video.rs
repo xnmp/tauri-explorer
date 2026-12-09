@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use crate::domain::video_player::{self as vp, Probe, Transport};
+use crate::domain::video_player::{self as vp, Master, Probe, Transport};
 
 pub mod ffmpeg;
 pub mod speaker;
@@ -356,6 +356,10 @@ pub const AUDIO_START_GRACE: f64 = 3.0;
 /// streams (a seek, a new size) keep the last picture and wait.
 pub const FIRST_FRAME_DEADLINE: f64 = 10.0;
 
+/// How long a stream may decode without a frame before the player says
+/// it is loading.
+pub const LOADING_GRACE: f64 = 0.5;
+
 /// One file's playback: the transport clock, the video stream and its next
 /// frame, the output device and its sound. Dropping it kills every child
 /// and closes the device.
@@ -377,6 +381,9 @@ pub struct Playback {
     shown_any: bool,
     /// A frame has been shown since the file opened.
     ever_shown: bool,
+    /// A seek's target, while its first frame is awaited: the clock waits
+    /// there (as the WebView's does for data), unless sound leads it.
+    seek_hold: Option<f64>,
     /// Where the video stream started, in the file and on the clock.
     stream_from: f64,
     stream_at: f64,
@@ -420,6 +427,7 @@ impl Playback {
             awaiting: false,
             shown_any: false,
             ever_shown: false,
+            seek_hold: None,
             stream_from: 0.0,
             stream_at: 0.0,
             tail: false,
@@ -496,13 +504,62 @@ impl Playback {
     }
 
     pub fn position(&self) -> f64 {
+        if let Some(target) = self.held_at() {
+            return target;
+        }
         self.transport
             .position(self.ports.clock.now(), self.played())
     }
 
-    /// Ticks are wanted while playing, or while a paused frame is awaited.
+    /// Where the clock waits for a seek's first frame, if it does: only
+    /// while playing on the monotonic clock (sound, when it plays, leads).
+    fn held_at(&self) -> Option<f64> {
+        self.seek_hold
+            .filter(|_| self.transport.is_playing() && self.transport.master() == Master::Monotonic)
+    }
+
+    /// The clock resumes from the seek's target, now.
+    fn release_hold(&mut self, now: f64) {
+        if let Some(target) = self.held_at() {
+            self.transport.seek(target, now);
+        }
+        self.seek_hold = None;
+    }
+
+    /// Ticks are wanted while playing. A paused player awaiting a frame
+    /// waits on [`frame_wait`](Self::frame_wait) instead.
     pub fn wants_ticks(&self) -> bool {
-        !self.failed && (self.transport.is_playing() || self.awaiting)
+        !self.failed && self.transport.is_playing()
+    }
+
+    /// Paused and awaiting a frame: what resolves when the stream has
+    /// something, and the seconds after which to tick anyway (the loading
+    /// note, or the first open's deadline), if any.
+    pub fn frame_wait(&self) -> Option<(FrameReady, Option<f64>)> {
+        if self.failed || self.transport.is_playing() || !self.awaiting {
+            return None;
+        }
+        let video = self.video.as_ref()?;
+        let waited = self.ports.clock.now() - self.stream_at;
+        let mut within: Option<f64> = None;
+        if !self.shown_any && waited < LOADING_GRACE {
+            within = Some(LOADING_GRACE - waited);
+        }
+        if !self.ever_shown && self.tail_frame.is_none() {
+            let deadline = (FIRST_FRAME_DEADLINE - waited).max(0.0);
+            within = Some(within.map_or(deadline, |w| w.min(deadline)));
+        }
+        Some((video.ready(), within))
+    }
+
+    /// A stream has decoded for a while without a frame to show: the
+    /// player says it is loading (keeping the last picture).
+    pub fn loading(&self) -> bool {
+        !self.failed
+            && self.awaiting
+            && !self.shown_any
+            && self.video.is_some()
+            && self.ports.clock.now() - self.stream_at >= LOADING_GRACE
     }
 
     fn start_video(&mut self, at: f64) {
@@ -599,6 +656,7 @@ impl Playback {
             // `play()` on an ended element starts over.
             self.transport.seek(0.0, now);
             self.start_video(0.0);
+            self.seek_hold = Some(0.0);
         }
         self.start_audio();
         self.transport.play(now, self.sounding);
@@ -628,6 +686,7 @@ impl Playback {
         self.transport.seek(time, now);
         let at = self.transport.position(now, 0.0);
         self.start_video(at);
+        self.seek_hold = self.video.is_some().then_some(at);
         if playing {
             self.start_audio();
             self.transport.play(now, self.sounding);
@@ -672,6 +731,10 @@ impl Playback {
     pub fn tick(&mut self) -> Option<Frame> {
         let now = self.ports.clock.now();
         self.check_audio(now);
+        if let Some(target) = self.held_at() {
+            // Still waiting for the seek's picture: the clock stays there.
+            self.transport.seek(target, now);
+        }
         let playing = self.transport.is_playing();
         let position = self.position();
         let mut shown = None;
@@ -736,6 +799,9 @@ impl Playback {
         if shown.is_some() {
             self.shown_any = true;
             self.ever_shown = true;
+        }
+        if self.seek_hold.is_some() && (self.next.is_some() || shown.is_some() || !self.awaiting) {
+            self.release_hold(now);
         }
         if playing {
             let played = self.played();
@@ -857,10 +923,13 @@ mod tests {
     fn a_paused_player_shows_its_first_frame_and_holds() {
         let rig = Rig::new();
         let mut p = rig.playback(6.0, false);
-        assert!(p.wants_ticks());
+        assert!(p.frame_wait().is_some(), "awaits its first frame");
         let first = p.tick().expect("the first frame");
         assert_eq!(first.pts, 0.0);
-        assert!(!p.wants_ticks(), "paused and shown: no more ticks");
+        assert!(
+            !p.wants_ticks() && p.frame_wait().is_none(),
+            "paused and shown: nothing to wait for"
+        );
         rig.clock.advance(2.0);
         assert_eq!(p.tick(), None, "paused holds the picture");
         assert_eq!(p.position(), 0.0);
@@ -926,7 +995,7 @@ mod tests {
         let mut p = rig.playback(6.0, true);
         p.tick();
         p.seek(4.0);
-        assert!(p.wants_ticks());
+        assert!(p.frame_wait().is_some());
         let frame = p.tick().unwrap();
         assert!((frame.pts - 4.0).abs() < 1e-9);
         assert_eq!(frame.rgba_at(0, 0), Some([0, 0, 255, 255]), "blue from 4s");
@@ -1095,7 +1164,7 @@ mod tests {
         let mut p = Playback::new("/x/v.webm".into(), probe(6.0, false), ports, (32, 18), 1.0);
         assert_eq!(p.tick(), None);
         assert!(p.failed());
-        assert!(!p.wants_ticks());
+        assert!(!p.wants_ticks() && p.frame_wait().is_none());
         p.play();
         assert!(!p.is_playing());
     }
@@ -1139,7 +1208,7 @@ mod tests {
             assert!((frame.pts - 5.9).abs() < 0.11, "{at}: {frame:?}");
             assert_eq!(frame.rgba_at(0, 0), Some([0, 0, 255, 255]));
             assert!(!p.failed(), "{at}");
-            assert!(!p.wants_ticks(), "{at}: shown and paused");
+            assert!(p.frame_wait().is_none(), "{at}: shown and paused");
             assert_eq!(p.position(), at);
         }
         assert_eq!(rig.decoder.live_video(), 0, "the search ended");
@@ -1400,11 +1469,16 @@ mod tests {
         assert_eq!(p.tick(), None);
         rig.clock.advance(FIRST_FRAME_DEADLINE - 0.1);
         assert_eq!(p.tick(), None);
-        assert!(!p.failed() && p.wants_ticks(), "still waiting");
+        let within = p.frame_wait().expect("still waiting").1;
+        assert!(!p.failed());
+        assert!(
+            within.is_some_and(|w| (w - 0.1).abs() < 1e-6),
+            "a paused player wakes for the deadline: {within:?}"
+        );
         rig.clock.advance(0.2);
         p.tick();
         assert!(p.failed());
-        assert!(!p.wants_ticks(), "no more ticks");
+        assert!(p.frame_wait().is_none(), "nothing more to wait for");
         assert_eq!(rig.decoder.live_video(), 0, "its child is killed");
     }
 
@@ -1485,6 +1559,79 @@ mod tests {
         assert_eq!(rig.decoder.audio_starts(), vec![0.0], "no sound again");
     }
 
+    fn is_ready(ready: &mut FrameReady) -> bool {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        ready.as_mut().poll(&mut cx).is_ready()
+    }
+
+    /// Paused on a seek whose decode hangs: no ticks are wanted; the
+    /// player waits for the stream (and wakes once to say it is loading),
+    /// keeping its picture.
+    #[test]
+    fn a_paused_hung_seek_waits_for_its_frame_without_ticking() {
+        let rig = Rig::new();
+        let mut p = rig.playback(6.0, false);
+        p.tick().expect("the first frame");
+        rig.decoder.hold_frames(true);
+        p.seek(3.0);
+        assert_eq!(p.tick(), None);
+        assert!(!p.wants_ticks(), "no ticks while paused and waiting");
+        let (mut ready, within) = p.frame_wait().expect("it waits for the frame");
+        assert!(!is_ready(&mut ready));
+        assert_eq!(within, Some(LOADING_GRACE), "wakes once for the note");
+        assert!(!p.loading());
+        rig.clock.advance(LOADING_GRACE);
+        assert!(p.loading(), "loading after the grace");
+        let (mut ready, within) = p.frame_wait().unwrap();
+        assert_eq!(within, None, "then only the frame wakes it");
+        rig.clock.advance(60.0);
+        assert_eq!(p.tick(), None);
+        assert!(!p.failed());
+        rig.decoder.hold_frames(false);
+        assert!(is_ready(&mut ready), "the frame wakes it");
+        let frame = p.tick().expect("the picture at the seek");
+        assert!((frame.pts - 3.0).abs() < 1e-9);
+        assert!(!p.loading() && p.frame_wait().is_none());
+    }
+
+    /// Playing without sound, a seek whose decode hangs holds the clock at
+    /// its target until the first frame comes, then runs from there.
+    #[test]
+    fn a_hung_seek_while_playing_holds_the_clock() {
+        let rig = Rig::new();
+        let mut p = rig.playback(60.0, false);
+        p.tick();
+        p.play();
+        rig.clock.advance(1.0);
+        p.tick();
+        rig.decoder.hold_frames(true);
+        p.seek(30.0);
+        for _ in 0..50 {
+            rig.clock.advance(0.1);
+            assert_eq!(p.tick(), None);
+            assert_eq!(p.position(), 30.0, "the clock waits at the target");
+        }
+        rig.clock.advance(0.5);
+        assert_eq!(p.position(), 30.0, "between ticks too");
+        assert!(p.loading() && p.is_playing());
+        rig.decoder.hold_frames(false);
+        let frame = p.tick().expect("the seek's picture");
+        assert!((frame.pts - 30.0).abs() < 1e-9);
+        rig.clock.advance(1.0);
+        p.tick();
+        assert!((p.position() - 31.0).abs() < 1e-6, "{}", p.position());
+        assert!(!p.loading());
+        // Near the end, a long wait never runs the clock out.
+        rig.decoder.hold_frames(true);
+        p.seek(59.5);
+        for _ in 0..20 {
+            rig.clock.advance(0.5);
+            p.tick();
+        }
+        assert!(p.is_playing(), "still waiting at 59.5, not ended");
+        assert_eq!(p.position(), 59.5);
+    }
+
     /// After a picture, a slow seek or new size keeps it and waits: the
     /// first-frame deadline is the first open's only.
     #[test]
@@ -1499,7 +1646,7 @@ mod tests {
         p.resize((320, 180));
         rig.clock.advance(FIRST_FRAME_DEADLINE + 1.0);
         assert_eq!(p.tick(), None);
-        assert!(!p.failed() && p.wants_ticks(), "still waiting");
+        assert!(!p.failed() && p.frame_wait().is_some(), "still waiting");
         rig.decoder.hold_frames(false);
         let frame = p.tick().expect("the picture at the seek");
         assert!((frame.pts - 3.0).abs() < 1e-9, "{frame:?}");

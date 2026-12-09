@@ -166,6 +166,8 @@ pub struct FakeDecoder {
     held: Arc<Hold>,
     /// Every frame decoded, shown or not.
     decoded: Arc<AtomicU64>,
+    /// Every pull of a video stream (a tick that asked for a frame).
+    pulls: Arc<AtomicU64>,
 }
 
 impl FakeDecoder {
@@ -214,6 +216,11 @@ impl FakeDecoder {
         self.log.lock().unwrap().tails.clone()
     }
 
+    /// Pulls of video streams so far: how often the player looked.
+    pub fn pulls(&self) -> u64 {
+        self.pulls.load(Ordering::SeqCst)
+    }
+
     /// Frames decoded so far, by streams and searches alike.
     pub fn frames_decoded(&self) -> u64 {
         self.decoded.load(Ordering::SeqCst)
@@ -241,6 +248,7 @@ impl FakeDecoder {
             live: self.live_video.clone(),
             held: self.held.clone(),
             decoded: self.decoded.clone(),
+            pulls: self.pulls.clone(),
         })
     }
 }
@@ -308,6 +316,7 @@ struct FakeFrames {
     live: Arc<AtomicUsize>,
     held: Arc<Hold>,
     decoded: Arc<AtomicU64>,
+    pulls: Arc<AtomicU64>,
 }
 
 impl FakeFrames {
@@ -325,6 +334,7 @@ impl FakeFrames {
 
 impl FrameSource for FakeFrames {
     fn pull(&mut self) -> Pull<Frame> {
+        self.pulls.fetch_add(1, Ordering::SeqCst);
         if self.fail {
             return Pull::Failed;
         }

@@ -6,8 +6,10 @@
 //! through `AppState::video_decoder`, sound through `AppState::audio_sink`.
 //! The player probes the file off the UI thread, then opens playback paused
 //! on its first frame once the stage has been measured, at the size the
-//! stage shows it (#665). While playing (or awaiting a paused frame) a
-//! timer ticks the engine; each shown frame replaces the last, whose image
+//! stage shows it (#665). While playing a timer ticks the engine; paused
+//! and awaiting a frame (a seek), the player wakes when the stream has it
+//! (or once to say it is loading), never on a timer. Each shown frame
+//! replaces the last, whose image
 //! is dropped from the atlas at the next frame. Dropping the player (the
 //! selection moved, the preview hid, the window closed) drops the engine,
 //! which kills its children.
@@ -221,7 +223,10 @@ pub struct VideoPlayer {
     save_error: Option<String>,
     probe_cancel: CancelOnDrop,
     probe_task: Option<Task<()>>,
+    /// The 60 Hz tick loop while playing, or the wait for a paused
+    /// frame (`ticking` says which).
     tick_task: Option<Task<()>>,
+    ticking: bool,
     action_task: Option<Task<()>>,
     focus: FocusHandle,
     controls: Vec<FocusHandle>,
@@ -280,6 +285,7 @@ impl VideoPlayer {
             probe_cancel: CancelOnDrop(Arc::default()),
             probe_task: None,
             tick_task: None,
+            ticking: false,
             action_task: None,
             focus: cx.focus_handle().tab_stop(true),
             controls,
@@ -392,6 +398,12 @@ impl VideoPlayer {
 
     pub fn is_playing(&self) -> bool {
         self.playback().is_some_and(|p| p.is_playing())
+    }
+
+    /// A stream decodes without a frame to show yet (a slow seek): the
+    /// stage keeps its picture and says it is loading.
+    pub fn loading(&self) -> bool {
+        self.playback().is_some_and(|p| p.loading())
     }
 
     /// The message over the stage: loading, or why it cannot play.
@@ -556,6 +568,7 @@ impl VideoPlayer {
         };
         let frame = playback.tick();
         let (failed, wants) = (playback.failed(), playback.wants_ticks());
+        let wait = if wants { None } else { playback.frame_wait() };
         if let Some(frame) = frame {
             self.show_frame(frame);
         }
@@ -564,13 +577,36 @@ impl VideoPlayer {
             return;
         }
         cx.notify();
+        if let Some((ready, within)) = wait {
+            // Paused, awaiting a frame: woken by its arrival (or once for
+            // the loading note or the deadline), never by a timer loop.
+            let timer = within.map(|w| {
+                cx.background_executor()
+                    .timer(Duration::from_secs_f64(w.max(0.0)))
+            });
+            self.ticking = false;
+            self.tick_task = Some(cx.spawn(async move |this, cx| {
+                match timer {
+                    Some(timer) => {
+                        futures::future::select(ready, Box::pin(timer)).await;
+                    }
+                    None => ready.await,
+                }
+                let _ = this.update(cx, |this, cx| {
+                    let _this_task = this.tick_task.take();
+                    this.advance(cx);
+                });
+            }));
+            return;
+        }
         if !wants {
             self.tick_task = None;
             return;
         }
-        if self.tick_task.is_some() {
+        if self.tick_task.is_some() && self.ticking {
             return;
         }
+        self.ticking = true;
         self.tick_task = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(TICK).await;
             let more = this
@@ -578,7 +614,7 @@ impl VideoPlayer {
                     // `advance` keeps this task while ticks are wanted.
                     let task = this.tick_task.take();
                     this.advance(cx);
-                    let more = this.tick_task.is_none() && this.wants_ticks();
+                    let more = this.tick_task.is_none() && this.ticking && this.wants_ticks();
                     if more {
                         this.tick_task = task;
                     }
@@ -1363,6 +1399,33 @@ impl VideoPlayer {
             })
             .on_click(cx.listener(Self::stage_click))
             .child(picture)
+            .when(message.is_none() && self.loading(), |d| {
+                // A quiet note over the kept picture, in `.video-message`'s
+                // type.
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("video-loading")
+                                .test_support()
+                                .aria_label("Loading video\u{2026}")
+                                .px(u(8.))
+                                .py(u(4.))
+                                .rounded(u(4.))
+                                .bg(solid(&tk))
+                                .text_size(u(12.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child("Loading video\u{2026}"),
+                        ),
+                )
+            })
             .children(message)
             .into_any_element()
     }

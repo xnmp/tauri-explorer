@@ -740,6 +740,36 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
     assert_eq!((fx.sink.opened(), fx.sink.open_now()), (1, 1));
 }
 
+/// Paused on a seek whose decode hangs: the player keeps its picture,
+/// says it is loading after a moment, and looks at the stream only when
+/// woken (no 60 Hz ticks); the frame, once decoded, shows at once.
+#[gpui_kit::test]
+fn a_paused_hung_seek_waits_quietly_for_its_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    assert_eq!(colour(cx, &fx), Some(RED));
+    focus(cx, &fx, None);
+    fx.decoder.hold_frames(true);
+    keys(cx, &fx, "right");
+    assert_eq!(colour(cx, &fx), Some(RED), "the last picture stays");
+    let pulls = fx.decoder.pulls();
+    fx.clock.advance(explorer_gpui::model::video::LOADING_GRACE);
+    for _ in 0..600 {
+        cx.executor().advance_clock(video::TICK);
+        cx.run_until_parked();
+    }
+    assert!(video(cx, &fx, |v| v.loading()), "it says it is loading");
+    assert!(exists(cx, &fx, "video-loading"));
+    assert_eq!(colour(cx, &fx), Some(RED), "over the kept picture");
+    let looked = fx.decoder.pulls() - pulls;
+    assert!(looked <= 3, "{looked} looks in ten seconds of waiting");
+    fx.decoder.hold_frames(false);
+    settle(cx, &fx);
+    assert_eq!(colour(cx, &fx), Some(BLUE), "the seek's frame, woken by it");
+    assert!(!video(cx, &fx, |v| v.loading()));
+    assert!(!exists(cx, &fx, "video-loading"));
+}
+
 /// A device that never plays is given up after the grace period: "Audio
 /// unavailable", and the picture runs on without it. The sound stays
 /// ready: once the device plays, the note goes and sound leads again.

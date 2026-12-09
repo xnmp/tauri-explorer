@@ -315,6 +315,14 @@ impl Playback {
         self.audio.is_some()
     }
 
+    /// An audio stream is open but has played nothing yet ("Preparing
+    /// audio…").
+    pub fn audio_starting(&self) -> bool {
+        self.audio
+            .as_ref()
+            .is_some_and(|a| a.state() == OutputState::Starting)
+    }
+
     /// The video stream failed before showing a frame: the file cannot be
     /// played.
     pub fn failed(&self) -> bool {

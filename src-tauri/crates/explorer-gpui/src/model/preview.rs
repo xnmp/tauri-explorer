@@ -87,6 +87,11 @@ pub enum PreviewContent {
     Pdf {
         path: String,
     },
+    /// A video (wire path): the player probes and plays it itself
+    /// (`ui::preview::video`), decoding in ffmpeg children.
+    Video {
+        path: String,
+    },
     /// Plain text, monospace.
     Text {
         text: String,
@@ -298,6 +303,9 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
             Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
         },
         PreviewKind::Pdf => PreviewContent::Pdf {
+            path: subject.path.clone(),
+        },
+        PreviewKind::Video => PreviewContent::Video {
             path: subject.path.clone(),
         },
         kind if kind.reads_text() => match read_text(&path) {
@@ -993,8 +1001,14 @@ mod tests {
     }
 
     #[test]
-    fn video_and_pdf_have_no_native_viewer() {
-        assert_eq!(load(&fake("a.mp4")), PreviewContent::Unsupported);
+    fn video_and_pdf_are_read_by_their_viewers() {
+        assert_eq!(
+            load(&fake("a.mp4")),
+            PreviewContent::Video {
+                path: fake("a.mp4").path
+            },
+            "the player probes it"
+        );
         assert_eq!(
             load(&fake("a.pdf")),
             PreviewContent::Pdf {

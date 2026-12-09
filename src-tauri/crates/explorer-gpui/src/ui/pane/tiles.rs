@@ -157,8 +157,7 @@ impl PaneView {
             NavKey::PageDown => (TileKey::PageDown, false),
         };
         let scroll = |p: &str| self.panel_top(p);
-        let index = tile_panels::resolve_tile_move(model, key, mods.ctrl, cursor, &scroll)
-            .filter(|&i| i != CREATE_TILE)?;
+        let index = tile_panels::resolve_tile_move(model, key, mods.ctrl, cursor, &scroll)?;
         Some(NavOutcome::Focus(FocusMove {
             index,
             change: if mods.shift {

@@ -346,3 +346,62 @@ fn a_portrait_or_landscape_thumbnail_is_cropped_to_its_square(cx: &mut TestAppCo
         common::layout::assert_clean(&surface, &format!("tiles at {zoom}%"));
     }
 }
+
+const CLIP: &[u8] = include_bytes!("../../../../src/lib/api/fixtures/video-preview.webm");
+
+/// Video tiles (#823, `video-indicators.spec.ts`): a video's tile draws a
+/// frame made by the backend's ffmpeg in the icon square, with the video
+/// badge 2px inside its bottom right; an audio file (cover art, here none)
+/// gets no badge, and a row thumbnail shows the frame too. Without ffmpeg
+/// the frame is skipped and the badge still marks the video.
+#[gpui_kit::test]
+fn a_video_tile_shows_a_frame_and_the_video_badge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Sorted: clip.webm (0), notes.txt (1), red.png (2), song.mp3 (3).
+    fs::write(fx.root.join("clip.webm"), CLIP).unwrap();
+    fs::write(fx.root.join("song.mp3"), b"not really audio").unwrap();
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    let clip = wire(&fx.root.join("clip.webm"));
+    let song = wire(&fx.root.join("song.mp3"));
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 2usize)).is_some()
+    });
+    let badge = SharedString::from(format!("video-thumbnail-marker-{clip}"));
+    let icon = bounds(cx, &fx, SharedString::from(format!("icon-{clip}"))).expect("its icon");
+    let mark = bounds(cx, &fx, badge.clone()).expect("the video badge");
+    assert!(
+        (f32::from(icon.right() - mark.right()) - 2.).abs() < 0.75
+            && (f32::from(icon.bottom() - mark.bottom()) - 2.).abs() < 0.75,
+        "2px inside the icon square's corner: {mark:?} in {icon:?}"
+    );
+    assert!((f32::from(mark.size.width) - 20.).abs() < 0.5);
+    let song_badge = SharedString::from(format!("video-thumbnail-marker-{song}"));
+    assert!(bounds(cx, &fx, song_badge).is_none(), "audio has no badge");
+    if explorer_platform::thumbnails::ffmpeg_path().is_none() {
+        eprintln!("ffmpeg not found: the frame half of this test is skipped");
+        return;
+    }
+    wait_for(cx, &fx, "the video frame", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 0usize)).is_some()
+    });
+    let frame = thumbs(cx, &clip);
+    assert_eq!(frame.len(), 1);
+    assert!(
+        near(centre_rgb(&frame[0]), [255, 0, 0]),
+        "the fixture's first seconds are red: {:?}",
+        centre_rgb(&frame[0])
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    settle(cx, &fx);
+    assert!(
+        bounds(cx, &fx, ("tile-thumb", 3usize)).is_none(),
+        "audio without cover art keeps its icon"
+    );
+    // Details rows with row thumbnails show the frame as well.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.row_thumbnails = true));
+    cx.dispatch_action(fx.handle, Run(CommandId::ViewDetails));
+    wait_for(cx, &fx, "the row frame", |cx| {
+        bounds(cx, &fx, ("row-thumb", 0usize)).is_some()
+    });
+}

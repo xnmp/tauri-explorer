@@ -313,6 +313,7 @@ impl PaneView {
                 .relative()
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
+                        .relative()
                         .test_support()
                         .child(
                             match self
@@ -330,7 +331,21 @@ impl PaneView {
                                 )
                                 .into_any_element(),
                             },
-                        ),
+                        )
+                        // `.video-thumbnail-marker`: the video badge 2px
+                        // inside the icon square's bottom right, over the
+                        // frame or the icon (never on audio's cover art).
+                        .when(!texts.is_dir && thumbnails::is_video(&texts.name), |d| {
+                            d.child(div().absolute().bottom(tk.px(2.)).right(tk.px(2.)).child(
+                                crate::ui::preview::video::indicator(
+                                    SharedString::from(format!(
+                                        "video-thumbnail-marker-{}",
+                                        texts.path
+                                    )),
+                                    tk.scale,
+                                ),
+                            ))
+                        }),
                 )
                 .child(label)
                 // `.tile-item .git-indicator { position: absolute; top: 4px;
@@ -354,7 +369,7 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if texts.is_dir || !thumbnails::is_thumbnailable(&texts.name) {
+        if !thumbnails::wants_thumbnail(&texts.name, texts.is_dir) {
             return None;
         }
         self.thumbnail_image(

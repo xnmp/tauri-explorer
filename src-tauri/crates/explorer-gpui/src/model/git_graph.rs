@@ -118,11 +118,17 @@ pub struct Snapshot {
 #[derive(Debug, Default)]
 pub struct GraphSnapshotCache {
     entries: Vec<(CacheKey, Snapshot)>,
-    /// Per repository, how many times its snapshots were invalidated. A
-    /// load records it before reading and publishes only if it is
-    /// unchanged, so a change seen during the read never leaves a stale
-    /// snapshot behind.
-    generations: std::collections::HashMap<String, u64>,
+    /// When each repository was last invalidated, on [`Self::clock`]. A
+    /// load records [`Self::stamp`] before reading and publishes only if
+    /// its repository was not invalidated since, so a change seen during
+    /// the read never leaves a stale snapshot behind. Bounded by
+    /// [`INVALIDATIONS_MAX`]: a dropped entry raises `floor`.
+    invalidated: std::collections::HashMap<String, u64>,
+    clock: u64,
+    /// The latest dropped invalidation: a repository without an entry
+    /// counts as invalidated then, so dropping never lets a load that
+    /// started before it publish.
+    floor: u64,
     /// Count of backend `load_history` invocations (test probe for #505).
     pub log_loads: u64,
 }
@@ -158,22 +164,25 @@ impl GraphSnapshotCache {
         Some(snap)
     }
 
-    /// `root`'s invalidation count, to pass to [`Self::put`].
-    pub fn generation(&self, root: &str) -> u64 {
-        self.generations.get(root).copied().unwrap_or_default()
+    /// The moment a load starts reading, to pass to [`Self::put`].
+    pub fn stamp(&self) -> u64 {
+        self.clock
     }
 
-    /// Keeps `snapshot`, read after [`Self::generation`] returned
-    /// `generation`, unless `root` was invalidated since. Returns whether
-    /// it was kept.
+    fn invalidated_at(&self, root: &str) -> u64 {
+        self.invalidated.get(root).copied().unwrap_or(self.floor)
+    }
+
+    /// Keeps `snapshot`, whose read started at [`Self::stamp`] `read_at`,
+    /// unless `root` was invalidated since. Returns whether it was kept.
     pub fn put(
         &mut self,
         root: &str,
         filter: &GraphFilter,
         snapshot: Snapshot,
-        generation: u64,
+        read_at: u64,
     ) -> bool {
-        if self.generation(root) != generation {
+        if self.invalidated_at(root) > read_at {
             return false;
         }
         let key = CacheKey::new(root, filter);
@@ -190,8 +199,25 @@ impl GraphSnapshotCache {
 
     /// Drops every cached variant of `root` (all filters and local-only modes).
     pub fn evict_repo(&mut self, root: &str) {
-        *self.generations.entry(root.to_string()).or_default() += 1;
+        self.clock += 1;
+        self.invalidated.insert(root.to_string(), self.clock);
+        if self.invalidated.len() > INVALIDATIONS_MAX {
+            let oldest = self
+                .invalidated
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(r, at)| (r.clone(), *at));
+            if let Some((r, at)) = oldest {
+                self.invalidated.remove(&r);
+                self.floor = self.floor.max(at);
+            }
+        }
         self.entries.retain(|(k, _)| k.root != root);
+    }
+
+    /// How many repositories' invalidations are remembered.
+    pub fn invalidations_held(&self) -> usize {
+        self.invalidated.len()
     }
 
     /// The repositories with a cached snapshot.
@@ -207,6 +233,9 @@ impl GraphSnapshotCache {
         self.entries.is_empty()
     }
 }
+
+/// Repositories whose last invalidation [`GraphSnapshotCache`] remembers.
+pub const INVALIDATIONS_MAX: usize = 256;
 
 /// Entries the commit-file cache keeps (`git-commit-files-cache.ts`, #431).
 pub const COMMIT_FILES_MAX: usize = 50;
@@ -1830,16 +1859,37 @@ mod tests {
         let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
         let mut cache = GraphSnapshotCache::default();
         let filter = GraphFilter::default();
-        let read_at = cache.generation(&root);
+        let read_at = cache.stamp();
         cache.evict_repo(&root); // a change lands during the read
         assert!(!cache.put(&root, &filter, snap.clone(), read_at));
         assert!(cache.get(&root, &filter).is_none());
-        assert!(cache.put(&root, &filter, snap, cache.generation(&root)));
-        // Another repository's change does not matter.
-        let other = cache.generation("/elsewhere");
+        // Another repository's change during a read does not matter.
+        let read_at = cache.stamp();
         cache.evict_repo("/elsewhere");
-        assert_eq!(cache.generation(&root), read_at + 1);
-        assert_eq!(cache.generation("/elsewhere"), other + 1);
+        assert!(cache.put(&root, &filter, snap, read_at));
+        assert!(cache.get(&root, &filter).is_some());
+    }
+
+    #[test]
+    fn remembered_invalidations_are_bounded_and_forgetting_one_never_admits_a_stale_read() {
+        let (_d, root) = repo();
+        let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
+        let filter = GraphFilter::default();
+        let mut cache = GraphSnapshotCache::default();
+        let read_at = cache.stamp();
+        cache.evict_repo(&root); // during the read
+        for i in 0..INVALIDATIONS_MAX * 4 {
+            cache.evict_repo(&format!("/other/{i}"));
+            assert!(cache.invalidations_held() <= INVALIDATIONS_MAX);
+        }
+        assert!(
+            !cache.put(&root, &filter, snap.clone(), read_at),
+            "its invalidation was forgotten, the read is still refused"
+        );
+        assert!(
+            cache.put(&root, &filter, snap, cache.stamp()),
+            "a fresh read is kept"
+        );
     }
 
     #[test]

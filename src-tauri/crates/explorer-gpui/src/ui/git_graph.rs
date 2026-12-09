@@ -76,7 +76,7 @@ const PATH_DEBOUNCE: Duration = Duration::from_millis(200);
 ///
 /// `heard` is where a watcher invalidates the graph snapshot cache: on
 /// arrival, never after the wait, so one change invalidates before any
-/// reload reads the cache's generation, and no debounce ending later can
+/// reload stamps its read, and no debounce ending later can
 /// refuse a snapshot read after the change (L:505).
 pub async fn change_floor(
     rx: &mut crate::model::watch::Changes,
@@ -830,7 +830,7 @@ impl GitGraphView {
         cx.global_mut::<AppState>().git_graph_cache.log_loads += 1;
         // Before the read: a change seen while it runs means its snapshot
         // must not be cached.
-        let generation = AppState::get(cx).git_graph_cache.generation(&root);
+        let read_at = AppState::get(cx).git_graph_cache.stamp();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancelled.clone());
         let job = cx
@@ -844,7 +844,7 @@ impl GitGraphView {
                     this.cancel = None;
                     let new_len = this.graph.rows().len();
                     this.list.splice(0..prev_len, new_len);
-                    this.load_working(ticket, floor, generation, cx);
+                    this.load_working(ticket, floor, read_at, cx);
                     this.load_branch_statuses(cx);
                     this.load_branch_authors(cx);
                     if let Some((t, oid)) = this.graph.reload_detail() {
@@ -866,7 +866,7 @@ impl GitGraphView {
         &mut self,
         ticket: u64,
         floor: std::time::Instant,
-        generation: u64,
+        read_at: u64,
         cx: &mut Context<Self>,
     ) {
         let root = self.graph.root().to_string();
@@ -891,7 +891,7 @@ impl GitGraphView {
                         let filter = this.graph.filter.clone();
                         cx.global_mut::<AppState>()
                             .git_graph_cache
-                            .put(&root, &filter, snap, generation);
+                            .put(&root, &filter, snap, read_at);
                         lease_cached_repos(cx);
                     }
                     cx.emit(GraphEvent::TargetsChanged);

@@ -4244,7 +4244,9 @@ fn a_closed_preview_is_forgotten_by_the_svg_worker(cx: &mut TestAppContext) {
 }
 
 /// Evicting a picture GPUI never loaded (or already dropped) starts no
-/// load of it: the eviction looks the picture up without fetching it.
+/// load of it: the eviction looks the picture up without fetching it. A
+/// fetch would begin a decode (counted as it starts, before GPUI could
+/// cancel it) and hand an SVG to the rasteriser.
 #[gpui_kit::test]
 fn evicting_a_picture_never_loaded_starts_no_load(cx: &mut TestAppContext) {
     use explorer_gpui::ui::preview::picture;
@@ -4255,11 +4257,20 @@ fn evicting_a_picture_never_loaded_starts_no_load(cx: &mut TestAppContext) {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#,
     )
     .unwrap();
-    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    let (worker, decoded) = cx.update(|cx| {
+        let state = AppState::get(cx);
+        (state.svg.clone(), state.decoded.clone())
+    });
+    let started = decoded.lock().unwrap().started();
     with_window(cx, &fx, |w, cx| {
         picture::evict(&s(&pic), w, cx);
         picture::evict(&s(&pic), w, cx);
     });
+    assert_eq!(
+        decoded.lock().unwrap().started(),
+        started,
+        "no decode began"
+    );
     for _ in 0..50 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));

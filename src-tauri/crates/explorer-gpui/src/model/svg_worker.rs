@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 
+use crate::domain::image_budget::SVG_MAX_SIDE;
 use crate::model::picture::NoPicture;
 use crate::model::svg_raster::{self, Helper, Malformed};
 
@@ -296,15 +297,47 @@ fn next(shared: &Shared) -> Option<Job> {
     }
 }
 
-/// Draws `source` in a child, killed at the deadline or once nobody wants
-/// `path` (or the waiter is gone).
+/// The sides an SVG is drawn at, largest first: a child that dies at a
+/// resource limit (a large canvas's layers past the memory limit) is tried
+/// once more at the next.
+pub const SIDES: [u32; 3] = [SVG_MAX_SIDE as u32, 2048, 1024];
+
+/// Draws `source` in a child, at a smaller side when one dies at a
+/// resource limit; killed at the deadline (counted from the first try) or
+/// once nobody wants `path` (or the waiter is gone).
 fn draw(
     shared: &Shared,
     path: Option<&str>,
     source: Vec<u8>,
     reply: &Reply,
 ) -> (Outcome, Result<image::Frame, NoPicture>) {
-    let not_started = (Outcome::NotStarted, Err(NoPicture));
+    let source = Arc::new(source);
+    let started = Instant::now();
+    for side in SIDES {
+        match attempt(shared, path, &source, side, reply, started) {
+            Attempt::Ended(outcome, frame) => return (outcome, frame),
+            Attempt::HitALimit => {}
+        }
+    }
+    (Outcome::Failed, Err(NoPicture))
+}
+
+enum Attempt {
+    Ended(Outcome, Result<image::Frame, NoPicture>),
+    /// The child died at a resource limit.
+    HitALimit,
+}
+
+/// One child drawing `source` at most `side` a side.
+fn attempt(
+    shared: &Shared,
+    path: Option<&str>,
+    source: &Arc<Vec<u8>>,
+    side: u32,
+    reply: &Reply,
+    started: Instant,
+) -> Attempt {
+    let not_started = Attempt::Ended(Outcome::NotStarted, Err(NoPicture));
     // Held to the end: on Windows dropping it kills the child.
     let Some(mut confined) = shared.helper.as_ref().and_then(|h| h.spawn().ok()) else {
         return not_started;
@@ -319,18 +352,18 @@ fn draw(
     // whatever it blocks on; killing it closes its pipes and ends the
     // exchange.
     let (tx, rx) = mpsc::channel();
+    let request = source.clone();
     let exchange = std::thread::Builder::new()
         .name("svg-raster-io".into())
         .spawn(move || {
-            let _ = svg_raster::write_request(&mut stdin, &source);
+            let _ = svg_raster::write_request(&mut stdin, side, &request);
             drop(stdin);
-            let _ = tx.send(svg_raster::read_response(&mut BufReader::new(stdout)));
+            let _ = tx.send(svg_raster::read_response(&mut BufReader::new(stdout), side));
         });
     let Ok(exchange) = exchange else {
         stop(child);
         return not_started;
     };
-    let started = Instant::now();
     let answer = loop {
         match rx.recv_timeout(TICK) {
             Ok(answer) => break Ok(answer),
@@ -347,16 +380,19 @@ fn draw(
         }
     };
     let result = match answer {
-        Ok(answer) => {
-            let exited = exit_within(child, EXIT_GRACE);
-            match answer {
-                Ok(Some(frame)) if exited => (Outcome::Drawn, Ok(frame)),
-                _ => (Outcome::Failed, Err(NoPicture)),
+        Ok(answer) => match (answer, exit_within(child, EXIT_GRACE)) {
+            (Ok(Some(frame)), Some(status)) if status.success() => {
+                Attempt::Ended(Outcome::Drawn, Ok(frame))
             }
-        }
+            // It died before it answered, at a memory or CPU limit.
+            (Err(Malformed), Some(status)) if svg_raster::hit_a_limit(&status) => {
+                Attempt::HitALimit
+            }
+            _ => Attempt::Ended(Outcome::Failed, Err(NoPicture)),
+        },
         Err(stopped) => {
             stop(child);
-            (stopped, Err(NoPicture))
+            Attempt::Ended(stopped, Err(NoPicture))
         }
     };
     let _ = exchange.join();
@@ -369,17 +405,20 @@ fn stop(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// Whether `child` exits successfully within `grace`; killed if it has
-/// not exited by then.
-fn exit_within(child: &mut std::process::Child, grace: Duration) -> bool {
+/// How `child` exited, if it did within `grace`; `None` (and killed) if
+/// it had not by then.
+fn exit_within(
+    child: &mut std::process::Child,
+    grace: Duration,
+) -> Option<std::process::ExitStatus> {
     let until = Instant::now() + grace;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 stop(child);
-                return false;
+                return None;
             }
         }
     }

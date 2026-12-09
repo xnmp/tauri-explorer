@@ -167,6 +167,11 @@ impl<T> DecodedSizes<T> {
         }
     }
 
+    /// How many decodes have begun, ever.
+    pub fn started(&self) -> u64 {
+        self.next
+    }
+
     pub fn len(&self) -> usize {
         self.loads.len()
     }
@@ -528,6 +533,7 @@ mod tests {
     fn a_decode_size_is_recorded_only_while_it_is_the_latest() {
         let mut sizes = DecodedSizes::default();
         let first = sizes.start("/a");
+        assert_eq!(sizes.started(), 1);
         assert_eq!(sizes.pixels("/a"), None, "running");
         assert_eq!(sizes.forget("/a"), None, "nothing drawn yet");
         let second = sizes.start("/a");

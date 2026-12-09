@@ -274,25 +274,26 @@ fn jpeg_frame(input: impl Read + Seek) -> Option<JpegFrame> {
         match marker {
             // Standalone markers carry no length.
             0x01 | 0xD0..=0xD7 => continue,
-            // The scan (or the end) before any frame header.
-            0xD9 | 0xDA => return None,
+            // The scan (or the end) before any frame header, and what the
+            // decoder refuses to read: arithmetic coding (DAC) and a height
+            // given late (DNL).
+            0xD9 | 0xDA | 0xCC | 0xDC => return None,
             _ => {}
         }
         let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]) as i64;
         let body = len.checked_sub(2).filter(|b| *b >= 0)?;
-        // Segments outside the SOFn range are skipped unread.
-        if !(0xC0..=0xCF).contains(&marker) {
+        // Other segments are skipped unread.
+        if !JpegFrame::is_frame_marker(marker) {
             input.seek_relative(body).ok()?;
             continue;
         }
+        // The frame header: one the decoder reads, or none.
         let mut payload = Vec::new();
         (&mut input)
             .take(body as u64)
             .read_to_end(&mut payload)
             .ok()?;
-        if let Some(frame) = JpegFrame::parse(marker, &payload) {
-            return Some(frame);
-        }
+        return JpegFrame::parse(marker, &payload);
     }
 }
 
@@ -649,6 +650,12 @@ fn transpose(image: image::RgbaImage) -> image::RgbaImage {
 /// filter work fits the budget (`image_budget::svg_plan`), or none. BGRA
 /// with straight alpha.
 pub fn render_svg(source: &[u8]) -> Result<image::Frame, NoPicture> {
+    render_svg_within(source, image_budget::SVG_MAX_SIDE)
+}
+
+/// [`render_svg`] at most `max_side` pixels a side (the rasteriser's retry
+/// past a resource limit asks for less).
+pub fn render_svg_within(source: &[u8], max_side: f32) -> Result<image::Frame, NoPicture> {
     if source.len() as u64 > SVG_MAX_SOURCE_BYTES {
         return Err(NoPicture);
     }
@@ -656,7 +663,8 @@ pub fn render_svg(source: &[u8]) -> Result<image::Frame, NoPicture> {
     let size = tree.size();
     let mut uses = Vec::new();
     filter_uses(tree.root(), Nesting::Canvas, &mut uses);
-    let (w, h) = image_budget::svg_plan((size.width(), size.height()), &uses).ok_or(NoPicture)?;
+    let (w, h) =
+        image_budget::svg_plan((size.width(), size.height()), &uses, max_side).ok_or(NoPicture)?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(NoPicture)?;
     let scale = tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
     resvg::render(&tree, scale, &mut pixmap.as_mut());
@@ -1136,7 +1144,7 @@ mod tests {
             r#"<rect width="4096" height="4096" filter="url(#f)"/>"#,
         ));
         assert_eq!(
-            image_budget::svg_plan((4096.0, 4096.0), &everywhere),
+            image_budget::svg_plan((4096.0, 4096.0), &everywhere, image_budget::SVG_MAX_SIDE),
             Some((1024, 1024)),
             "radius 40 over the whole picture"
         );
@@ -1266,6 +1274,56 @@ mod tests {
                 counting.read,
                 bytes.len()
             );
+        }
+    }
+
+    /// The probe refuses exactly the frames its decoder refuses (lossless,
+    /// arithmetic-coded, 12-bit, a height left to a later `DNL`, a bogus
+    /// sampling factor), so the Pixels row never promises a picture the
+    /// decode cannot draw; an extended sequential frame (`SOF1`) both draw.
+    #[test]
+    fn the_jpeg_probe_refuses_what_its_decoder_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(40, 24, image::Rgb([200, 10, 10]))
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+        let patched = |at: usize, byte: u8| {
+            let mut bytes = jpeg.clone();
+            bytes[sof + at] = byte;
+            bytes
+        };
+        let height_zero = {
+            let mut bytes = jpeg.clone();
+            bytes[sof + 5] = 0;
+            bytes[sof + 6] = 0;
+            bytes
+        };
+        // Arithmetic-coding conditioning before the frame header.
+        let dac = [
+            &jpeg[..sof],
+            &[0xFF, 0xCC, 0x00, 0x04, 0x00, 0x11][..],
+            &jpeg[sof..],
+        ]
+        .concat();
+        let cases = [
+            ("sof1", patched(1, 0xC1), true),
+            ("sof3", patched(1, 0xC3), false),
+            ("sof9", patched(1, 0xC9), false),
+            ("sof10", patched(1, 0xCA), false),
+            ("sof11", patched(1, 0xCB), false),
+            ("12-bit", patched(4, 12), false),
+            ("dnl-height", height_zero, false),
+            ("sampling-3", patched(11, 0x33), false),
+            ("dac", dac, false),
+        ];
+        for (name, bytes, draws) in cases {
+            let path = dir.path().join(format!("{name}.jpg"));
+            std::fs::write(&path, &bytes).unwrap();
+            let decoded = matches!(load_file(&path), Ok(Loaded::Frames(_)));
+            assert_eq!(decoded, draws, "{name}: the decoder");
+            assert_eq!(probe_file(&path).is_ok(), draws, "{name}: the probe");
         }
     }
 

@@ -26,10 +26,17 @@ use crate::model::picture;
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
 
 /// The argument that starts this binary as the rasteriser.
-pub const MARKER: &str = "--te-svg-raster-v1";
+pub const MARKER: &str = "--te-svg-raster-v2";
 
-const REQUEST: &[u8; 8] = b"TESVG1\0\0";
-const RESPONSE: &[u8; 8] = b"TESVGR1\0";
+/// Any rasteriser marker, this version's or another's: a binary never
+/// starts its GUI for one (an older shell may start a newer binary).
+const MARKER_FAMILY: &str = "--te-svg-raster";
+
+const REQUEST: &[u8; 8] = b"TESVG2\0\0";
+const RESPONSE: &[u8; 8] = b"TESVGR2\0";
+
+/// The parent's process id, which the child checks is still its parent.
+pub const PARENT_ENV: &str = "TE_SVG_RASTER_PARENT";
 
 /// The most memory the child may hold: the source, its parsed tree,
 /// resvg's layers and the frame.
@@ -40,8 +47,9 @@ pub const MEMORY_LIMIT: u64 = 1 << 30;
 pub const CPU_SECONDS: u64 = 20;
 
 /// The environment the child keeps: its loader's, what finds the user's
-/// and the system's fonts (fontdb reads `HOME` and fontconfig's files),
-/// and Windows's system root. Nothing else is inherited.
+/// and the system's fonts (fontdb reads `HOME` and fontconfig's files on
+/// Unix, `SYSTEMROOT` and `USERPROFILE` on Windows), and Windows's system
+/// root. Nothing else is inherited.
 const KEPT_ENV: &[&str] = &[
     "LD_LIBRARY_PATH",
     "HOME",
@@ -52,6 +60,7 @@ const KEPT_ENV: &[&str] = &[
     "FONTCONFIG_PATH",
     "SystemRoot",
     "windir",
+    "USERPROFILE",
 ];
 
 /// Debug builds only: with this set to a scratch folder, the child
@@ -69,27 +78,38 @@ fn malformed<E>(_: E) -> Malformed {
 
 // ── The protocol ──────────────────────────────────────────────────────────
 
-pub fn write_request(out: &mut impl Write, source: &[u8]) -> io::Result<()> {
+/// What the child is asked to draw: SVG source, at most `max_side`
+/// pixels a side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub max_side: u32,
+    pub source: Vec<u8>,
+}
+
+pub fn write_request(out: &mut impl Write, max_side: u32, source: &[u8]) -> io::Result<()> {
     out.write_all(REQUEST)?;
+    out.write_all(&max_side.to_le_bytes())?;
     out.write_all(&(source.len() as u64).to_le_bytes())?;
     out.write_all(source)?;
     out.flush()
 }
 
-/// The source a request carries, refused past [`SVG_MAX_SOURCE_BYTES`].
-pub fn read_request(input: &mut impl Read) -> Result<Vec<u8>, Malformed> {
-    let mut head = [0u8; 16];
+/// The request on `input`, refused past [`SVG_MAX_SOURCE_BYTES`] or with a
+/// side outside 1 to [`SVG_MAX_SIDE`].
+pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
+    let mut head = [0u8; 20];
     input.read_exact(&mut head).map_err(malformed)?;
     if &head[..8] != REQUEST {
         return Err(Malformed);
     }
-    let len = u64::from_le_bytes(head[8..].try_into().map_err(malformed)?);
-    if len > SVG_MAX_SOURCE_BYTES {
+    let max_side = u32::from_le_bytes(head[8..12].try_into().map_err(malformed)?);
+    let len = u64::from_le_bytes(head[12..].try_into().map_err(malformed)?);
+    if max_side == 0 || max_side > SVG_MAX_SIDE as u32 || len > SVG_MAX_SOURCE_BYTES {
         return Err(Malformed);
     }
     let mut source = vec![0; len as usize];
     input.read_exact(&mut source).map_err(malformed)?;
-    Ok(source)
+    Ok(Request { max_side, source })
 }
 
 /// Writes `frame` (BGRA), or a refusal when `None`.
@@ -108,10 +128,14 @@ pub fn write_response(out: &mut impl Write, frame: Option<&image::Frame>) -> io:
     out.flush()
 }
 
-/// The frame a response carries (`None`: refused). Refused as malformed:
-/// any other header, a size past [`SVG_MAX_SIDE`] or the decode budget, a
-/// short frame, or bytes after it.
-pub fn read_response(input: &mut impl Read) -> Result<Option<image::Frame>, Malformed> {
+/// The frame a response to a request for at most `max_side` a side carries
+/// (`None`: refused). Refused as malformed: any other header, a side past
+/// `max_side` or a frame past the decode budget, a short frame, or bytes
+/// after it.
+pub fn read_response(
+    input: &mut impl Read,
+    max_side: u32,
+) -> Result<Option<image::Frame>, Malformed> {
     let mut head = [0u8; 17];
     input.read_exact(&mut head).map_err(malformed)?;
     if &head[..8] != RESPONSE {
@@ -122,7 +146,7 @@ pub fn read_response(input: &mut impl Read) -> Result<Option<image::Frame>, Malf
     let frame = match head[8] {
         1 if (w, h) == (0, 0) => None,
         0 => {
-            let side = SVG_MAX_SIDE as u32;
+            let side = max_side.min(SVG_MAX_SIDE as u32);
             let bytes = w as u64 * h as u64 * RGBA;
             if w == 0 || h == 0 || w > side || h > side || bytes > MAX_IMAGE_ALLOC_BYTES {
                 return Err(Malformed);
@@ -178,7 +202,8 @@ impl Helper {
     }
 
     /// Starts the child with piped stdin and stdout, its stderr discarded,
-    /// confined before it is sent anything ([`Confined`]).
+    /// confined before it runs anything of the SVG's ([`Confined`]): on
+    /// Windows it starts suspended and runs only once in its Job object.
     pub fn spawn(&self) -> io::Result<Confined> {
         use explorer_platform::process_ext::NoConsole as _;
         let mut command = Command::new(&self.program);
@@ -190,13 +215,20 @@ impl Helper {
                     .iter()
                     .filter_map(|key| Some((*key, std::env::var_os(key)?))),
             )
+            .env(PARENT_ENV, std::process::id().to_string())
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .no_console();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // CREATE_NO_WINDOW | CREATE_SUSPENDED: resumed once in its job.
+            command.creation_flags(0x0800_0000 | 0x0000_0004);
+        }
         let mut child = command.spawn()?;
-        match limits::Job::hold(&child) {
+        match limits::Job::confine(&mut child) {
             Ok(job) => Ok(Confined { child, _job: job }),
             Err(e) => {
                 let _ = child.kill();
@@ -214,30 +246,51 @@ pub struct Confined {
     _job: limits::Job,
 }
 
-/// Sends `source` to `child` and reads its answer; the pipes close when
-/// this returns. Blocks until the child answers or dies (the caller kills
-/// it at its deadline).
-pub fn exchange(child: &mut Child, source: &[u8]) -> Result<Option<image::Frame>, Malformed> {
-    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(Malformed);
-    };
-    // A child that dies before reading it all closes the pipe: its exit
-    // status decides.
-    let _ = write_request(&mut stdin, source);
-    drop(stdin);
-    read_response(&mut io::BufReader::new(&mut stdout))
+/// Whether `status` is a child's death at a resource limit (memory, CPU
+/// time): worth one more try at a smaller side. A panic (exit 101), a
+/// refusal or garbage is not; the parent's own kills are not asked about.
+pub fn hit_a_limit(status: &std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        // A failed allocation aborts; past the soft CPU limit SIGXCPU, past
+        // the hard one SIGKILL.
+        matches!(
+            status.signal(),
+            Some(libc::SIGABRT | libc::SIGXCPU | libc::SIGKILL)
+        )
+    }
+    #[cfg(windows)]
+    {
+        // An abort (`__fastfail`), out of memory or commit, and the job's
+        // CPU-time limit.
+        matches!(
+            status.code().map(|c| c as u32),
+            Some(0xC000_0409 | 0xC000_0017 | 0xC000_012D | 1816)
+        )
+    }
 }
 
 // ── The child ─────────────────────────────────────────────────────────────
 
 /// Runs the rasteriser when this process was started with [`MARKER`] (and
-/// nothing else): call first in `main`, before anything initialises.
+/// nothing else): call first in `main`, before anything initialises. Any
+/// other rasteriser marker (another version's) exits 64 without drawing,
+/// and never starts the GUI.
 pub fn child_mode() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != MARKER {
+    let first = args.next()?;
+    if !first
+        .as_encoded_bytes()
+        .starts_with(MARKER_FAMILY.as_bytes())
+    {
         return None;
     }
-    Some(if args.next().is_some() { 64 } else { child() })
+    Some(if first != MARKER || args.next().is_some() {
+        64
+    } else {
+        child()
+    })
 }
 
 fn child() -> i32 {
@@ -246,17 +299,13 @@ fn child() -> i32 {
     if limits::apply().is_err() {
         return 71;
     }
-    let source = match read_request(&mut io::stdin().lock()) {
-        Ok(source) => source,
+    let request = match read_request(&mut io::stdin().lock()) {
+        Ok(request) => request,
         Err(Malformed) => return 65,
     };
-    // The parent confines the child before it sends the request.
-    if !limits::confined() {
-        return 71;
-    }
     #[cfg(debug_assertions)]
-    fault(&source);
-    let frame = picture::render_svg(&source).ok();
+    fault(&request.source);
+    let frame = picture::render_svg_within(&request.source, request.max_side as f32).ok();
     match write_response(&mut io::stdout().lock(), frame.as_ref()) {
         Ok(()) => 0,
         Err(_) => 74,
@@ -280,15 +329,25 @@ fn fault(source: &[u8]) {
     let hang = || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
     };
+    let name_at = |rest: &[u8]| -> String {
+        rest.iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .map(|&b| b as char)
+            .collect()
+    };
+    if let Some(rest) = after("count:") {
+        // Counts the children started for `<name>`, then goes on.
+        let log = PathBuf::from(&scratch).join(format!("count-{}", name_at(rest)));
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| f.write_all(b"."));
+    }
     let mut out = io::stdout().lock();
     if let Some(rest) = after("hang-once:") {
         // Hangs the first time `<name>` is drawn, then draws.
-        let name: String = rest
-            .iter()
-            .take_while(|b| b.is_ascii_alphanumeric())
-            .map(|&b| b as char)
-            .collect();
-        let token = PathBuf::from(scratch).join(format!("hung-{name}"));
+        let token = PathBuf::from(scratch).join(format!("hung-{}", name_at(rest)));
         if std::fs::File::create_new(token).is_ok() {
             hang();
         }
@@ -311,8 +370,9 @@ fn fault(source: &[u8]) {
         std::process::exit(0);
     } else if after("env").is_some() {
         // Answers garbage when it inherited anything it should not have.
-        let allowed =
-            |key: &std::ffi::OsStr| KEPT_ENV.iter().any(|k| key == *k) || key == FAULTS_ENV;
+        let allowed = |key: &std::ffi::OsStr| {
+            KEPT_ENV.iter().any(|k| key == *k) || key == FAULTS_ENV || key == PARENT_ENV
+        };
         if std::env::vars_os().any(|(key, _)| !allowed(&key)) {
             let _ = out.write_all(&[0xAB; 64]);
             std::process::exit(0);
@@ -320,33 +380,47 @@ fn fault(source: &[u8]) {
     }
 }
 
-/// The child's hard limits. On Unix it sets them on itself before it
-/// reads its request; on Windows the parent puts it in a Job object
-/// before it sends one, and the child checks that it is in one.
+/// The child's hard limits. On Unix it lowers its own before it reads its
+/// request; on Windows the parent starts it suspended and resumes it only
+/// once it is in its Job object.
 mod limits {
+    /// Lowers `resource` to `soft` and `hard`, never raising either past
+    /// what this process inherited (an unprivileged raise fails).
     #[cfg(unix)]
-    fn set(resource: libc::c_int, soft: u64, hard: u64) -> std::io::Result<()> {
-        let limit = libc::rlimit {
-            rlim_cur: soft as libc::rlim_t,
-            rlim_max: hard as libc::rlim_t,
+    fn lower(resource: libc::c_int, soft: u64, hard: u64) -> std::io::Result<()> {
+        let mut now = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
         };
-        // SAFETY: a plain syscall on a stack value.
-        match unsafe { libc::setrlimit(resource as _, &limit) } {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
+        // SAFETY: plain syscalls on stack values.
+        unsafe {
+            if libc::getrlimit(resource as _, &mut now) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let hard = (hard as libc::rlim_t).min(now.rlim_max);
+            let limit = libc::rlimit {
+                rlim_cur: (soft as libc::rlim_t).min(hard),
+                rlim_max: hard,
+            };
+            match libc::setrlimit(resource as _, &limit) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            }
         }
     }
 
     /// Memory (Linux: `RLIMIT_DATA`, which counts the heap and anonymous
-    /// mappings but not memory-mapped fonts), CPU time, no core dump, and
-    /// (Linux) death with the parent thread that started it. macOS
-    /// enforces no memory rlimit: there the parent's deadline is the bound.
+    /// mappings but not memory-mapped fonts), CPU time and no core dump,
+    /// each lowered to at most ours; on Linux not dumpable and killed with
+    /// the parent thread that started it. Refuses to go on when its parent
+    /// (named in [`super::PARENT_ENV`]) is already gone. macOS enforces no
+    /// memory rlimit: there the parent's deadline is the bound.
     #[cfg(unix)]
     pub fn apply() -> std::io::Result<()> {
-        use super::{CPU_SECONDS, MEMORY_LIMIT};
+        use super::{CPU_SECONDS, MEMORY_LIMIT, PARENT_ENV};
         #[cfg(target_os = "linux")]
         {
-            set(libc::RLIMIT_DATA as _, MEMORY_LIMIT, MEMORY_LIMIT)?;
+            lower(libc::RLIMIT_DATA as _, MEMORY_LIMIT, MEMORY_LIMIT)?;
             // SAFETY: plain syscalls. Not dumpable: no core, not even to a
             // pipe handler.
             unsafe {
@@ -356,13 +430,17 @@ mod limits {
         }
         #[cfg(not(target_os = "linux"))]
         let _ = MEMORY_LIMIT;
-        set(libc::RLIMIT_CORE as _, 0, 0)?;
-        set(libc::RLIMIT_CPU as _, CPU_SECONDS, CPU_SECONDS + 1)
-    }
-
-    #[cfg(unix)]
-    pub fn confined() -> bool {
-        true
+        lower(libc::RLIMIT_CORE as _, 0, 0)?;
+        lower(libc::RLIMIT_CPU as _, CPU_SECONDS, CPU_SECONDS + 1)?;
+        // Checked after the death signal is armed: a parent gone before
+        // then would never send it.
+        let parent: Option<libc::pid_t> =
+            std::env::var(PARENT_ENV).ok().and_then(|p| p.parse().ok());
+        // SAFETY: a plain syscall.
+        if parent != Some(unsafe { libc::getppid() }) {
+            return Err(std::io::Error::other("its parent is gone"));
+        }
+        Ok(())
     }
 
     /// Nothing for the parent to hold on Unix.
@@ -371,7 +449,7 @@ mod limits {
 
     #[cfg(unix)]
     impl Job {
-        pub fn hold(_: &std::process::Child) -> std::io::Result<Self> {
+        pub fn confine(_: &mut std::process::Child) -> std::io::Result<Self> {
             Ok(Self)
         }
     }
@@ -387,20 +465,13 @@ mod limits {
         Ok(())
     }
 
-    /// Whether this process runs in a Job object (the parent's).
-    #[cfg(windows)]
-    pub fn confined() -> bool {
-        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
-        use windows_sys::Win32::System::Threading::GetCurrentProcess;
-        let mut inside = 0;
-        // SAFETY: a plain Win32 call writing one BOOL.
-        let ok = unsafe { IsProcessInJob(GetCurrentProcess(), std::ptr::null_mut(), &mut inside) };
-        ok != 0 && inside != 0
-    }
-
     /// The child's Job object: a memory and CPU-time limit, death without
     /// an error dialog on an unhandled exception, and death when this
     /// handle closes (the parent dropped it, or exited).
+    ///
+    /// `explorer_platform::process_ext`'s owned job does the same suspended
+    /// start, but it is private to that crate and sets no memory or CPU
+    /// limit.
     #[cfg(windows)]
     pub struct Job(windows_sys::Win32::Foundation::HANDLE);
 
@@ -410,7 +481,9 @@ mod limits {
 
     #[cfg(windows)]
     impl Job {
-        pub fn hold(child: &std::process::Child) -> std::io::Result<Self> {
+        /// Puts the suspended `child` in a new job with the limits, then
+        /// resumes it: it never runs outside the job.
+        pub fn confine(child: &mut std::process::Child) -> std::io::Result<Self> {
             use super::{CPU_SECONDS, MEMORY_LIMIT};
             use std::os::windows::io::AsRawHandle as _;
             use windows_sys::Win32::System::JobObjects::{
@@ -445,8 +518,52 @@ mod limits {
                 if set == 0 || AssignProcessToJobObject(job.0, child.as_raw_handle() as _) == 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                resume(child.id())?;
                 Ok(job)
             }
+        }
+    }
+
+    /// Resumes process `pid`'s one (suspended, primary) thread.
+    #[cfg(windows)]
+    fn resume(pid: u32) -> std::io::Result<()> {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+        };
+        // SAFETY: the snapshot enumerates thread metadata; every handle
+        // opened here is closed here.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut entry: THREADENTRY32 = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            let mut result = Err(std::io::Error::other("its suspended thread is gone"));
+            let mut found = Thread32First(snapshot, &mut entry) != 0;
+            while found {
+                if entry.th32OwnerProcessID == pid {
+                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                    result = if thread.is_null() {
+                        Err(std::io::Error::last_os_error())
+                    } else {
+                        let resumed = ResumeThread(thread);
+                        CloseHandle(thread);
+                        match resumed {
+                            u32::MAX => Err(std::io::Error::last_os_error()),
+                            _ => Ok(()),
+                        }
+                    };
+                    break;
+                }
+                found = Thread32Next(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+            result
         }
     }
 
@@ -479,51 +596,82 @@ mod tests {
     }
 
     #[test]
-    fn a_request_carries_its_source_within_the_cap() {
+    fn a_request_carries_its_side_and_its_source_within_the_caps() {
         let mut out = Vec::new();
-        write_request(&mut out, b"<svg/>").unwrap();
-        assert_eq!(read_request(&mut Cursor::new(&out)).unwrap(), b"<svg/>");
+        write_request(&mut out, 2048, b"<svg/>").unwrap();
         assert_eq!(
-            read_request(&mut Cursor::new(&out[..20])),
+            read_request(&mut Cursor::new(&out)).unwrap(),
+            Request {
+                max_side: 2048,
+                source: b"<svg/>".to_vec()
+            }
+        );
+        assert_eq!(
+            read_request(&mut Cursor::new(&out[..24])),
             Err(Malformed),
             "short"
         );
-        let mut huge = REQUEST.to_vec();
-        huge.extend((SVG_MAX_SOURCE_BYTES + 1).to_le_bytes());
+        let head = |side: u32, len: u64| {
+            let mut r = REQUEST.to_vec();
+            r.extend(side.to_le_bytes());
+            r.extend(len.to_le_bytes());
+            r
+        };
+        let huge = head(1024, SVG_MAX_SOURCE_BYTES + 1);
         assert_eq!(
             read_request(&mut Cursor::new(&huge)),
             Err(Malformed),
             "past the cap"
         );
+        for side in [0, SVG_MAX_SIDE as u32 + 1] {
+            let mut r = head(side, 6);
+            r.extend(b"<svg/>");
+            assert_eq!(read_request(&mut Cursor::new(&r)), Err(Malformed), "{side}");
+        }
+        let mut v1 = b"TESVG1\0\0".to_vec();
+        v1.extend(6u64.to_le_bytes());
+        v1.extend(b"<svg/>");
         assert_eq!(
-            read_request(&mut Cursor::new(b"GET / HTTP/1.1\r\n")),
+            read_request(&mut Cursor::new(&v1)),
+            Err(Malformed),
+            "another version"
+        );
+        assert_eq!(
+            read_request(&mut Cursor::new(b"GET / HTTP/1.1\r\n\r\n\r\n")),
             Err(Malformed)
         );
     }
 
     #[test]
     fn a_response_is_its_frame_or_a_refusal_and_nothing_else() {
+        let side = SVG_MAX_SIDE as u32;
         let drawn = respond(Some(&frame(3, 2)));
-        let read = read_response(&mut Cursor::new(&drawn)).unwrap().unwrap();
+        let read = read_response(&mut Cursor::new(&drawn), side)
+            .unwrap()
+            .unwrap();
         assert_eq!(read.buffer().dimensions(), (3, 2));
         assert_eq!(&read.buffer().as_raw()[..4], &[1, 2, 3, 4]);
-        assert!(read_response(&mut Cursor::new(respond(None)))
+        assert!(read_response(&mut Cursor::new(respond(None)), side)
             .unwrap()
             .is_none());
+        assert!(
+            read_response(&mut Cursor::new(&drawn), 2).is_err(),
+            "wider than it was asked for"
+        );
 
         let short = &drawn[..drawn.len() - 1];
         assert!(
-            read_response(&mut Cursor::new(short)).is_err(),
+            read_response(&mut Cursor::new(short), side).is_err(),
             "a short frame"
         );
         let mut long = drawn.clone();
         long.push(0);
         assert!(
-            read_response(&mut Cursor::new(&long)).is_err(),
+            read_response(&mut Cursor::new(&long), side).is_err(),
             "bytes after it"
         );
         assert!(
-            read_response(&mut Cursor::new([0xAB; 64])).is_err(),
+            read_response(&mut Cursor::new([0xAB; 64]), side).is_err(),
             "garbage"
         );
         // A frame past the budget is refused before it is read.
@@ -531,11 +679,11 @@ mod tests {
         big.push(0);
         big.extend(8192u32.to_le_bytes());
         big.extend(8193u32.to_le_bytes());
-        assert!(read_response(&mut Cursor::new(&big)).is_err());
+        assert!(read_response(&mut Cursor::new(&big), side).is_err());
         let mut odd = RESPONSE.to_vec();
         odd.extend([1, 5, 0, 0, 0, 5, 0, 0, 0]);
         assert!(
-            read_response(&mut Cursor::new(&odd)).is_err(),
+            read_response(&mut Cursor::new(&odd), side).is_err(),
             "a sized refusal"
         );
     }

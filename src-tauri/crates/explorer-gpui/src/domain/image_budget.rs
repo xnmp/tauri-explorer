@@ -437,16 +437,18 @@ pub fn filter_cost(uses: &[FilterUse], scale: f32, raster_pixels: u64) -> f64 {
         .sum()
 }
 
-/// The raster an SVG of `size` with filters `uses` is drawn at: without
-/// filters as [`svg_raster`] allows; with them the largest of
-/// [`SVG_FILTER_SIDES`] whose filter work fits [`SVG_FILTER_BUDGET`].
-/// `None` when even the smallest does not (or the size is no picture).
-pub fn svg_plan(size: (f32, f32), uses: &[FilterUse]) -> Option<(u32, u32)> {
+/// The raster an SVG of `size` with filters `uses` is drawn at, at most
+/// `max_side` a side: without filters as [`svg_raster`] allows; with them
+/// the largest of [`SVG_FILTER_SIDES`] whose filter work fits
+/// [`SVG_FILTER_BUDGET`]. `None` when even the smallest does not (or the
+/// size is no picture).
+pub fn svg_plan(size: (f32, f32), uses: &[FilterUse], max_side: f32) -> Option<(u32, u32)> {
+    let max_side = max_side.min(SVG_MAX_SIDE);
     if uses.is_empty() {
-        return svg_raster(size, SVG_MAX_SIDE);
+        return svg_raster(size, max_side);
     }
     SVG_FILTER_SIDES.iter().find_map(|&side| {
-        let raster = svg_raster(size, side)?;
+        let raster = svg_raster(size, side.min(max_side))?;
         let scale = raster.0 as f32 / size.0;
         let pixels = raster.0 as u64 * raster.1 as u64;
         (filter_cost(uses, scale, pixels) <= SVG_FILTER_BUDGET).then_some(raster)
@@ -466,24 +468,41 @@ pub struct JpegFrame {
 }
 
 impl JpegFrame {
+    /// Whether `marker` starts a frame header (`SOFn`: C0–CF but DHT
+    /// (C4), JPG (C8) and DAC (CC)).
+    pub fn is_frame_marker(marker: u8) -> bool {
+        (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC)
+    }
+
     /// The frame described by `SOFn` marker `marker`'s `payload` (after
-    /// its length); `None` for any other marker or a short payload.
+    /// its length), when the decoder (zune-jpeg) reads it: baseline,
+    /// extended sequential or progressive Huffman (SOF0–2), 8-bit, a height
+    /// and width given here (not left to a later `DNL`), one to four
+    /// components with power-of-two sampling factors up to 4 and
+    /// quantisation tables 0–3, and a payload of exactly that length.
+    /// `None` for anything else.
     pub fn parse(marker: u8, payload: &[u8]) -> Option<Self> {
-        // SOF0–SOF15, but DHT (C4), JPG (C8) and DAC (CC).
-        if !(0xC0..=0xCF).contains(&marker) || matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+        if !matches!(marker, 0xC0..=0xC2) || *payload.first()? != 8 {
             return None;
         }
         let h = u16::from_be_bytes(payload.get(1..3)?.try_into().ok()?) as u32;
         let w = u16::from_be_bytes(payload.get(3..5)?.try_into().ok()?) as u32;
         let count = *payload.get(5)? as usize;
-        let sampling = (0..count)
-            .map(|i| {
-                let hv = *payload.get(6 + 3 * i + 1)?;
-                Some(((hv >> 4).max(1), (hv & 0x0F).max(1)))
+        if w == 0 || h == 0 || !(1..=4).contains(&count) || payload.len() != 6 + 3 * count {
+            return None;
+        }
+        let factor = |f: u8| (f.is_power_of_two() && f <= 4).then_some(f);
+        let sampling = payload[6..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| {
+                (c[2] < 4).then_some(())?;
+                Some((factor(c[1] >> 4)?, factor(c[1] & 0x0F)?))
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
-            progressive: matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE),
+            progressive: marker == 0xC2,
             size: (w, h),
             sampling,
         })
@@ -958,31 +977,51 @@ mod tests {
     #[test]
     fn filter_work_picks_the_largest_side_within_its_budget() {
         let size = (500.0, 500.0);
-        assert_eq!(svg_plan(size, &[]), Some((1000, 1000)), "no filters");
+        assert_eq!(
+            svg_plan(size, &[], SVG_MAX_SIDE),
+            Some((1000, 1000)),
+            "no filters"
+        );
         let blur = FilterUse {
             area: f32::INFINITY,
             steps: vec![FilterStep::Other],
         };
         assert_eq!(
-            svg_plan(size, std::slice::from_ref(&blur)),
+            svg_plan(size, std::slice::from_ref(&blur), SVG_MAX_SIDE),
             Some((1000, 1000))
         );
         let big = (4096.0, 4096.0);
-        assert_eq!(svg_plan(big, &[blur]), Some((2048, 2048)));
+        assert_eq!(
+            svg_plan(big, std::slice::from_ref(&blur), SVG_MAX_SIDE),
+            Some((2048, 2048))
+        );
+        // A smaller side asked for (a retry past a resource limit) caps both.
+        assert_eq!(svg_plan(size, &[], 512.0), Some((512, 512)));
+        assert_eq!(svg_plan(big, &[blur], 1024.0), Some((1024, 1024)));
         let dilate = |r: f32| FilterUse {
             area: 500.0 * 500.0,
             steps: vec![FilterStep::Morphology { rx: r, ry: r }],
         };
         // Radius 8 at 2× is a 33×33 window: 1089 samples × 1M pixels.
-        assert_eq!(svg_plan(size, &[dilate(8.0)]), Some((1000, 1000)));
+        assert_eq!(
+            svg_plan(size, &[dilate(8.0)], SVG_MAX_SIDE),
+            Some((1000, 1000))
+        );
         // Over the whole of a 4096 SVG, radius 40 at 2048² is a 41×41
         // window on 4M pixels; at 1024², 21×21 on 1M.
         let everywhere = FilterUse {
             area: f32::INFINITY,
             ..dilate(40.0)
         };
-        assert_eq!(svg_plan(big, &[everywhere]), Some((1024, 1024)));
-        assert_eq!(svg_plan(size, &[dilate(200.0)]), None, "refused");
+        assert_eq!(
+            svg_plan(big, &[everywhere], SVG_MAX_SIDE),
+            Some((1024, 1024))
+        );
+        assert_eq!(
+            svg_plan(size, &[dilate(200.0)], SVG_MAX_SIDE),
+            None,
+            "refused"
+        );
         let cost = filter_cost(&[dilate(1.0)], 2.0, 1_000_000);
         assert_eq!(cost, 25.0 * 1_000_000.0);
         let small = FilterUse {
@@ -1008,6 +1047,34 @@ mod tests {
         frame.extend(((p.len() + 2) as u16).to_be_bytes());
         frame.extend(p);
         frame
+    }
+
+    /// A frame header zune-jpeg refuses parses to nothing, whatever guard
+    /// sits after it: the probe never promises a picture the decode drops.
+    #[test]
+    fn a_frame_header_its_decoder_refuses_parses_to_nothing() {
+        let parse = |bytes: Vec<u8>| JpegFrame::parse(bytes[1], &bytes[4..]);
+        assert!(parse(sof(0xC0, (40, 24), &[0x22, 0x11, 0x11])).is_some());
+        let mut twelve_bit = sof(0xC0, (40, 24), &[0x11]);
+        twelve_bit[4] = 12;
+        let mut table_four = sof(0xC0, (40, 24), &[0x11]);
+        *table_four.last_mut().unwrap() = 4;
+        let mut long = sof(0xC0, (40, 24), &[0x11]);
+        long.push(0);
+        let refused = [
+            ("sof3", sof(0xC3, (40, 24), &[0x11])),
+            ("sof9", sof(0xC9, (40, 24), &[0x11])),
+            ("height left to DNL", sof(0xC0, (40, 0), &[0x11])),
+            ("no width", sof(0xC0, (0, 24), &[0x11])),
+            ("12-bit", twelve_bit),
+            ("five components", sof(0xC0, (40, 24), &[0x11; 5])),
+            ("sampling 3", sof(0xC0, (40, 24), &[0x31])),
+            ("quantisation table 4", table_four),
+            ("trailing byte", long),
+        ];
+        for (name, bytes) in refused {
+            assert_eq!(parse(bytes), None, "{name}");
+        }
     }
 
     #[test]

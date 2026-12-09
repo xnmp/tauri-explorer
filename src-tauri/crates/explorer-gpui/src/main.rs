@@ -40,11 +40,15 @@ fn claim_profile(
     match claim(&runtime, &profile, &request) {
         Ok(Claim::Owner(owner)) => Some(owner),
         Ok(Claim::Forwarded) => std::process::exit(0),
-        Ok(Claim::Unanswered) => {
-            eprintln!(
-                "explorer-gpui: the running instance did not take this launch within {}s",
-                explorer_gpui::model::single_instance::PATIENCE.as_secs()
+        Ok(Claim::Unanswered { owner }) => {
+            let message = explorer_gpui::model::single_instance::unanswered_message(
+                owner,
+                explorer_gpui::model::single_instance::PATIENCE,
             );
+            // stderr reaches the terminal or the session journal; the log
+            // facade reaches whatever logger is installed by then.
+            eprintln!("explorer-gpui: {message}");
+            log::error!("{message}");
             std::process::exit(1)
         }
         Err(e) => {

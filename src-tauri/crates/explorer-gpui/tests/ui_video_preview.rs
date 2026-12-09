@@ -1023,7 +1023,7 @@ fn the_ffmpeg_path_setting_names_the_decoder(cx: &mut TestAppContext) {
     let named = fx.root.join("my-ffmpeg");
     std::os::unix::fs::symlink(&stand_in, &named).unwrap();
     cx.update(video::follow_ffmpeg_setting);
-    let wire = named.to_string_lossy().into_owned();
+    let wire = explorer_gpui::domain::wire::to_wire(&named);
     update_settings(cx, &fx, |s| s.ffmpeg_path = wire);
     let found = explorer_platform::thumbnails::ffmpeg_path();
     update_settings(cx, &fx, |s| s.ffmpeg_path = String::new());

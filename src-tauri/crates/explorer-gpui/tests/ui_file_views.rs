@@ -2122,3 +2122,170 @@ fn the_flow_follows_the_lists_height_in_shown_and_hidden_tabs(cx: &mut TestAppCo
     assert!(flow_offset(cx, &fx) > 2000., "the manual scroll kept");
     assert!(entry(cx, &fx, &name(0)).is_none(), "still scrolled away");
 }
+
+/// The seven view variants New Folder meets: Details, the List flow
+/// (plain and with a card open), classic List, and Tiles (plain, with a
+/// panel open, classic).
+const VARIANTS: [(&str, CommandId, bool, bool); 7] = [
+    ("details", CommandId::ViewDetails, true, false),
+    ("list", CommandId::ViewList, true, false),
+    ("list-card", CommandId::ViewList, true, true),
+    ("list-classic", CommandId::ViewList, false, false),
+    ("tiles", CommandId::ViewTiles, true, false),
+    ("tiles-panel", CommandId::ViewTiles, true, true),
+    ("tiles-classic", CommandId::ViewTiles, false, false),
+];
+
+/// `count` files and `a-folder/` (40 files), in `view`, with the folder's
+/// peek open when `open`.
+fn variant_fixture(
+    cx: &mut TestAppContext,
+    count: usize,
+    (w, h): (f32, f32),
+    (view, peek, open): (CommandId, bool, bool),
+) -> Fixture {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("a-folder")).unwrap();
+            for i in 0..40 {
+                fs::write(root.join("a-folder").join(format!("in-{i:02}.md")), "x").unwrap();
+            }
+            for i in 0..count {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (w, h),
+        |s| s.folder_peek = peek,
+    );
+    run(cx, &fx, view);
+    if open {
+        let folder = s(&fx.root.join("a-folder"));
+        pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+        settle(cx, &fx);
+    }
+    fx
+}
+
+/// Batch DV review: a keyboard reveal still owning the scroll when New
+/// Folder starts must not drag the view back to the old cursor on a
+/// resize; the create row stays in view with its editor, in every variant.
+#[gpui_kit::test]
+fn a_resize_while_naming_a_new_folder_keeps_its_editor_in_view(cx: &mut TestAppContext) {
+    for (label, view, peek, open) in VARIANTS {
+        let fx = variant_fixture(cx, 300, (1100., 800.), (view, peek, open));
+        let first = entry(cx, &fx, &name(0)).unwrap_or_else(|| panic!("{label}: first file"));
+        click(cx, &fx, first.center());
+        keys(cx, &fx, "ctrl-end");
+        keys(cx, &fx, "ctrl-shift-n");
+        assert!(find(cx, &fx, "rename-editor").is_some(), "{label}: editing");
+        cx.simulate_window_resize(fx.handle, size(px(1100.), px(560.)));
+        settle(cx, &fx);
+        let list = list_box(cx, &fx);
+        let editor = find(cx, &fx, "rename-editor")
+            .unwrap_or_else(|| panic!("{label}: the editor is drawn after the resize"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        type_text(cx, &fx, "Kept");
+        keys(cx, &fx, "enter");
+        assert!(
+            fx.root.join("Kept").is_dir(),
+            "{label}: typed into the visible row"
+        );
+    }
+}
+
+/// Batch DV review: in a one-column Tiles pane the create tile is a real
+/// tile's height, so the grid's measured row pitch (from row 0) still fits
+/// every tile: no tile overlaps another, Folder Peek on and off.
+#[gpui_kit::test]
+fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut TestAppContext) {
+    for width in [330., 380.] {
+        for peek in [true, false] {
+            let fx = fixture(cx, 12, (width, 700.), |s| s.folder_peek = peek);
+            run(cx, &fx, CommandId::ViewTiles);
+            keys(cx, &fx, "ctrl-shift-n");
+            assert!(find(cx, &fx, "create-row").is_some());
+            let p = pane(cx, &fx);
+            let surface = cx
+                .update_window(fx.handle, |_, w, cx| {
+                    common::layout::pane_surface(w, p.read(cx), cx)
+                })
+                .unwrap();
+            common::layout::assert_clean(&surface, &format!("{width}px, peek {peek}, creating"));
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// Batch DV review: a wheel inside an open Tiles panel or a List card
+/// takes the scroll over from a keyboard reveal too (both handlers stop
+/// the event before the pane sees it): a resize afterwards leaves the
+/// panel or card where the wheel put it.
+#[gpui_kit::test]
+fn a_wheel_inside_a_panel_or_card_releases_the_keyboard_reveal(cx: &mut TestAppContext) {
+    for (label, view) in [
+        ("tiles", CommandId::ViewTiles),
+        ("list", CommandId::ViewList),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("a-folder")).unwrap();
+                for i in 0..60 {
+                    fs::write(root.join("a-folder").join(format!("in-{i:02}.md")), "x").unwrap();
+                }
+            },
+            (1100., 800.),
+            |s| {
+                s.preview_pane_position = "bottom".into();
+                s.preview_pane_height = 300.;
+            },
+        );
+        run(cx, &fx, view);
+        let folder = s(&fx.root.join("a-folder"));
+        pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+        settle(cx, &fx);
+        let inside = |i: usize| format!("a-folder/in-{i:02}.md");
+        let first = entry(cx, &fx, &inside(0)).unwrap_or_else(|| panic!("{label}: open"));
+        click(cx, &fx, first.center());
+        // The cursor deep inside the panel or card: its content scrolls.
+        for _ in 0..59 {
+            keys(
+                cx,
+                &fx,
+                if view == CommandId::ViewList {
+                    "down"
+                } else {
+                    "right"
+                },
+            );
+        }
+        assert!(
+            entry(cx, &fx, &inside(0)).is_none(),
+            "{label}: scrolled inside"
+        );
+        // One wheel inside it, back to its top: the panel or card takes it whole and stops it there.
+        let at = entry(cx, &fx, &inside(59))
+            .expect("the cursor is drawn")
+            .center();
+        wheel(
+            cx,
+            &fx,
+            at,
+            ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+            Modifiers::default(),
+        );
+        assert!(
+            entry(cx, &fx, &inside(0)).is_some(),
+            "{label}: wheeled to its top"
+        );
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        assert!(
+            entry(cx, &fx, &inside(0)).is_some(),
+            "{label}: the resize kept where the wheel put it"
+        );
+    }
+}

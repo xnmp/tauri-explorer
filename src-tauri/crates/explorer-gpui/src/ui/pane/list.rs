@@ -780,6 +780,9 @@ impl PaneView {
             .overflow_hidden()
             .rounded_b(px(8.))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                // A card's wheel stops the event: release the keyboard
+                // reveal's hold on the scroll here.
+                this.release_reveal();
                 let scale = Tokens::get(cx).scale;
                 let delta = e.delta.pixel_delta(w.line_height());
                 // DOM convention: positive is down.

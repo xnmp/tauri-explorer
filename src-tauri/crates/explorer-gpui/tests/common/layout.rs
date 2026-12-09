@@ -728,12 +728,7 @@ pub fn collect(
 
 /// How a file-list pane's element ids map to roles.
 pub fn pane_role(id: &str) -> Option<Role> {
-    const ITEMS: &[&str] = &[
-        "entry-",
-        "miller-entry-",
-        "peek-state-",
-        "col-cell-",
-    ];
+    const ITEMS: &[&str] = &["entry-", "miller-entry-", "peek-state-", "col-cell-"];
     const CONTAINERS: &[&str] = &["list-card-", "miller-col-"];
     const PARTS: &[&str] = &[
         "icon-",
@@ -822,7 +817,8 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
     }
     let top_level: Vec<usize> = (0..s.nodes.len())
         .filter(|&i| {
-            s.nodes[i].id.starts_with("entry-")
+            // The create row takes the first slot as an entry does.
+            (s.nodes[i].id.starts_with("entry-") || s.nodes[i].id == "create-row")
                 && s.container(i).is_none()
                 && s.nodes[i].rect.x0 >= list.x0 - TOLERANCE
         })

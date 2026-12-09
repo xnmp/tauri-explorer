@@ -248,6 +248,9 @@ impl PaneView {
             .px(tk.px(layout.inset_x))
             .rounded(tk.px(6.))
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+            // A real tile's height: in one column the grid measures its
+            // row pitch from this first row.
+            .min_h(tk.px(layout.height))
             .child(icon)
             .children(
                 self.edit_input
@@ -733,6 +736,9 @@ impl PaneView {
             })
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                // This wheel stops the event, so it releases a keyboard
+                // reveal's hold on the scroll here.
+                this.release_reveal();
                 let scale = Tokens::get(cx).scale;
                 let dy = -f32::from(e.delta.pixel_delta(w.line_height()).y) / scale;
                 let current = this.panel_top(&scroll_path).clamp(0.0, max);

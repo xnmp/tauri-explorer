@@ -990,6 +990,10 @@ impl PaneView {
     }
 
     fn reveal_cursor(&mut self) {
+        // While a new entry is being named, its row is the one to show.
+        if self.is_creating() {
+            return self.reveal_create_slot();
+        }
         if let Some(c) = self.state.cursor() {
             let row = self
                 .state
@@ -1585,8 +1589,14 @@ impl PaneView {
             error: None,
         });
         self.open_editor(name, 0..len, window, cx);
-        // The create row is the first slot: scroll back to it, sideways in
-        // List's column flow ("creation reveals slot zero").
+        // The create row is what the keyboard reveals now, through resizes
+        // too, until manual input takes the scroll over.
+        self.reveal_cursor_by_keyboard();
+    }
+
+    /// The create row is the first slot: scroll back to it, sideways in
+    /// List's column flow ("creation reveals slot zero").
+    fn reveal_create_slot(&mut self) {
         if self.state.view == ViewMode::List && self.peek.classic_columns.is_none() {
             self.reveal_flow_slot(0, 0);
         } else {

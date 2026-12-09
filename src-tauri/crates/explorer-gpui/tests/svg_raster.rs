@@ -466,3 +466,202 @@ fn the_helper_mode_refuses_extra_arguments() {
         .unwrap();
     assert_eq!(status.code(), Some(64));
 }
+
+// ── Other document kinds through the same helper (batch PV-a) ─────────────
+
+const LANDMARKS: &[u8] = include_bytes!("../../../../src/lib/api/fixtures/preview-landmarks.pdf");
+
+/// `LANDMARKS` with a PDF comment carrying a test fault after its header.
+fn faulty_pdf(fault: &str) -> Vec<u8> {
+    let mut bytes = b"%PDF-1.7\n%".to_vec();
+    bytes.extend(fault.as_bytes());
+    bytes.extend(&LANDMARKS[8..]);
+    bytes
+}
+
+fn run<T: Send + 'static>(
+    job: impl Future<Output = Result<T, NoPicture>> + Send + 'static,
+) -> Option<Result<T, NoPicture>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(futures::executor::block_on(job));
+    });
+    rx.recv_timeout(LONG).ok()
+}
+
+/// A PDF's page sizes and a page with its links come from the helper
+/// child, under the same queue as SVGs, each under its own request tag.
+#[test]
+fn a_pdf_is_read_and_drawn_in_the_helper() {
+    use explorer_gpui::model::pdf_raster::{InfoJob, LinkTarget, PageJob};
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), LONG);
+    let bytes = std::sync::Arc::new(LANDMARKS.to_vec());
+    let info = run(worker.run(None, InfoJob(bytes.clone())))
+        .expect("answered")
+        .expect("read")
+        .expect("a PDF");
+    assert_eq!(info.pages.len(), 3);
+    assert_eq!((info.pages[1].width, info.pages[1].height), (800., 600.));
+    let page = run(worker.run(
+        None,
+        PageJob {
+            bytes,
+            index: 1,
+            scale: 0.5,
+        },
+    ))
+    .expect("answered")
+    .expect("drawn")
+    .expect("a page");
+    let (w, h) = page.frame.buffer().dimensions();
+    assert_eq!((w, h), (400, 300));
+    let c = page.frame.buffer().get_pixel(w / 2, h / 2).0;
+    assert_eq!([c[2], c[1], c[0]], [153, 0, 204], "page 2's centre");
+    assert!(page
+        .links
+        .iter()
+        .all(|l| l.target != LinkTarget::Unresolved));
+    let broken = run(worker.run(None, InfoJob(std::sync::Arc::new(b"broken".to_vec()))))
+        .expect("answered")
+        .expect("answered by the child");
+    assert_eq!(broken, Err("Invalid PDF structure.".into()));
+    assert_eq!(worker.outcomes(), [Outcome::Drawn; 3]);
+}
+
+/// A PDF that crashes or hangs its child fails that document alone: the
+/// child is killed at the deadline or dies by itself, and the next
+/// document still draws.
+#[test]
+fn a_crashing_or_hanging_pdf_fails_alone() {
+    use explorer_gpui::model::pdf_raster::{InfoJob, PageJob};
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), Duration::from_millis(600));
+    let panics = run(worker.run(None, InfoJob(faulty_pdf("te-fault:panic").into())));
+    assert!(panics.expect("answered").is_err());
+    let hangs = run(worker.run(
+        None,
+        PageJob {
+            bytes: faulty_pdf("te-fault:hang").into(),
+            index: 0,
+            scale: 1.0,
+        },
+    ));
+    assert!(hangs.expect("answered").is_err());
+    assert_eq!(worker.outcomes(), [Outcome::Failed, Outcome::TimedOut]);
+    let fine = run(worker.run(None, InfoJob(LANDMARKS.to_vec().into())));
+    assert!(fine.expect("answered").expect("read").is_ok());
+}
+
+/// A page nobody waits for any more (the viewer moved to another page or
+/// file and dropped its job) has its child killed at once.
+#[test]
+fn a_dropped_page_job_kills_its_child() {
+    use explorer_gpui::model::pdf_raster::PageJob;
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), LONG);
+    let job = worker.run(
+        Some("doc".into()),
+        PageJob {
+            bytes: faulty_pdf("te-fault:hang").into(),
+            index: 0,
+            scale: 1.0,
+        },
+    );
+    let job = std::thread::spawn(move || {
+        // Polled once, so the job is queued, then dropped.
+        let mut job = Box::pin(job);
+        let waker = futures::task::noop_waker();
+        let _ = job
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker));
+        job
+    })
+    .join()
+    .unwrap();
+    until("the child to start", || worker.child().is_some());
+    let pid = worker.child().unwrap();
+    let started = Instant::now();
+    drop(job);
+    until("the worker to settle", || worker.is_idle());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(gone(pid));
+    assert_eq!(worker.outcomes(), [Outcome::Superseded]);
+}
+
+/// A document's formulas are typeset in the helper; a formula KaTeX
+/// rejects is its own error, the others still draw.
+#[test]
+fn markdown_math_is_typeset_in_the_helper() {
+    use explorer_gpui::model::math_raster::{Formula, MathJob, Request};
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), LONG);
+    let request = Request {
+        px_per_em: 16.0,
+        color: [20, 20, 20, 255],
+        formulas: [
+            (r"e^{i\pi} + 1 = 0", false),
+            (r"\frac{", false),
+            (r"\int_0^1 x^2\,dx", true),
+        ]
+        .map(|(tex, display)| Formula {
+            tex: tex.into(),
+            display,
+        })
+        .to_vec(),
+    };
+    let answers = run(worker.run(None, MathJob(request.into())))
+        .expect("answered")
+        .expect("typeset");
+    assert_eq!(answers.len(), 3);
+    assert!(answers[0].is_ok() && answers[1].is_err() && answers[2].is_ok());
+    let crash = Request {
+        px_per_em: 16.0,
+        color: [0, 0, 0, 255],
+        formulas: vec![Formula {
+            tex: r"x \text{te-fault:panic}".into(),
+            display: false,
+        }],
+    };
+    assert!(run(worker.run(None, MathJob(crash.into())))
+        .expect("answered")
+        .is_err());
+}
+
+/// Documents (PDF pages, math) and pictures (SVG) have their own lanes: a
+/// PDF page that hangs never holds up an SVG preview, in any window.
+#[test]
+fn a_hung_pdf_page_never_holds_up_an_svg() {
+    use explorer_gpui::model::pdf_raster::PageJob;
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), LONG);
+    let job = worker.run(
+        Some("doc".into()),
+        PageJob {
+            bytes: faulty_pdf("te-fault:hang").into(),
+            index: 0,
+            scale: 1.0,
+        },
+    );
+    // Polled once, so it is queued; held, so it keeps running.
+    let mut job = Box::pin(job);
+    let waker = futures::task::noop_waker();
+    let _ = job
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(&waker));
+    until("the page's child to start", || worker.child().is_some());
+    let pid = worker.child().unwrap();
+    let started = Instant::now();
+    let drawn = answer(worker.render(None, svg("")), Duration::from_secs(5));
+    assert!(
+        drawn
+            .expect("the SVG is answered while the page hangs")
+            .is_ok(),
+        "drawn"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(!gone(pid), "the page still hangs in its own lane");
+    drop(job);
+    until("the worker to settle", || worker.is_idle());
+    assert!(gone(pid), "the dropped page's child is killed");
+}

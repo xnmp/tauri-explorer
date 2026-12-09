@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 124 | 132 | 27 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 18 | 33 | 6 | 8 |
+| Browser (`e2e/`) | 320 | 124 | 136 | 23 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 18 | 34 | 5 | 8 |
 
 ## Verified outside the spec triage
 
@@ -33,7 +33,7 @@ Browser specs:
 - Bug/crash reports and diagnostics: 3 specs (slow-load diagnostics and the rest of the diagnostics family)
 - AI features: 1 spec (AI-generated Details columns: the folder-agent service `ai_agent_run` and a Details column provider are not wired)
 - Git status, palette and badges: 4 specs
-- Previews (PDF, video, syntax highlighting, math): 8 specs
+- Previews (video, syntax highlighting): 4 specs (the PDF viewer and Markdown math are Partial, batch PV-a)
 - Themes and layouts: 6 specs (layout themes, theme from image, interaction theme controls)
 - Undo/redo and recovery: 1 spec (an edited durable move record, which needs the opt-in `durable-recovery` feature)
 - Multiple windows and window chrome: 3 specs (tab transfer, warm windows, macOS controls)
@@ -45,7 +45,7 @@ Native specs:
 - Undo/redo and recovery: 1 spec (move retirement, which needs `durable-recovery`)
 - Multiple windows and window chrome: 3 specs (warm windows, tab transfer)
 - Other (breadcrumb drop, file picker, About, Quick Open/recent downvote, special-folder badges, etc.): 2 specs
-- Previews (PDF, video): 4 specs
+- Previews (video): 3 specs (the PDF viewer is Partial, batch PV-a)
 - Git graph: 3 specs
 - Git status, palette and badges: 1 spec
 
@@ -177,7 +177,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `graph-gutter-resize.spec.ts` | Partial | `gutter_and_column_resize_drag_keyboard_zoom_and_retire` (pointer drag at 80%/150% zoom, inverted Author drag, mid-drag retire without persistence, keyboard Arrow/Home/End preserving selection); pixel check pending (`run.sh --dry-run` exit 3 in sandbox) |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
-| `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
+| `html-preview.spec.ts` | Partial | Ported, pixel check pending: a 1280px page scaled to Fit with the zoom bar, centre-keeping zoom and sideways scroll (`tests/ui_html_preview.rs`); keyboard focus on the bar; no CSS layout yet (`<style>`, widths, grid, media queries: backlog `LB:html-preview-r1`, planned with Blitz in batch PV-a2) |
 | `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
 | `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): Crop Image… opens the editor; drags, keys, pixel fields, zoom and pan, Reset, Save copy and confirmed Replace save exactly the selected pixels (tests/ui_image_crop.rs; parity scenes crop-editor, crop-editor-narrow) |
 | `image-editor.spec.ts` | Ported | Batch IE: the core editor without packages saves the captured crop (ui_image_crop::dragged_edges_save_exactly_the_selected_pixels); the plugin-editor cases mount a package's Svelte tool: N/A (WebView) under ADR 0033 |
@@ -213,7 +213,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`) | Batch W2: the Default layout fades uniformly under the material (tab, strip, navigation bar, header, pane, sidebar coverage; `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`); the kit root no longer paints over the material; real vibrancy is the coordinator's macOS check |
 | `macos-window-controls.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::macos_shows_no_custom_window_controls_even_with_the_setting_on`) | Batch W2: macOS draws no custom controls and Settings offers Integrated Title Bar instead of Show Window Controls (`ui_window_chrome`) |
-| `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
+| `markdown-math.spec.ts` | Partial | Ported, pixel check pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
 | `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link colours stay TextView's; tables (left-aligned, as `th, td { text-align: left }` makes them), blockquotes (tertiary text on a 3px accent bar) and task lists drawn as the WebView's (`markdown_tables_quotes_and_task_lists_draw_like_the_webview`) |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
@@ -259,9 +259,9 @@ and the List Columns / Tiles Icon Size submenus.
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | The sidebar's edge drags in design pixels at 100% and 150% and saves `sidebarWidth` on release, clamps to 180..400, and takes Left/Right/Home/End once focused without moving the file selection (`tests/ui_chrome.rs` `dragging_the_sidebar_edge_resizes_it_and_saves_the_width`, `the_sidebar_handle_resizes_from_the_keyboard`, 2026-12-07); pane splits resizable. Blur, failed-capture and zoom-change retirement, the SCM/Miller keyboard handles and the inline-panel shrink order are unported |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
-| `pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
-| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
-| `pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-fullscreen-arrows.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs` fullscreen arrow tests; backlog `LB:pdf-fullscreen-arrows`) |
+| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
+| `pdf-preview-narrow-controls.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`) |
 | `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
 | `plugin-failure-isolation.spec.ts` | Ported | A failing contribution toasts `<Plugin>: <message>` and another plugin still runs (ui_plugins::a_failing_plugin_action_is_reported_under_its_name_and_others_still_work); Theme from Image itself is not ported |
@@ -433,7 +433,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `open-with.spec.ts` | Partial | Cancel launches nothing and a deleted file reports its error (tests/ui_open_with.rs); the real launch receipt and association checks need a real launch, which headless tests never do |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
-| `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
+| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Ported | zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable (batch PR1; real files and settings, no mock) |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |

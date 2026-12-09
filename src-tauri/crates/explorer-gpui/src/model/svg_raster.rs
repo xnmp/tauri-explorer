@@ -10,7 +10,11 @@
 //!
 //! The protocol is one request on stdin ([`write_request`]: the source)
 //! and one response on stdout ([`read_response`]: the BGRA frame the child
-//! planned, `image_budget::svg_plan`, or a refusal). The parent accepts no
+//! planned, `image_budget::svg_plan`, or a refusal). Every other kind of
+//! untrusted document goes through the same child under its own request
+//! tag: a PDF's page sizes and pages (`model::pdf_raster`), a Markdown
+//! file's math (`model::math_raster`); the child reads the tag first and
+//! answers in that kind's protocol ([`child`]). The parent accepts no
 //! frame past the decode budget, whatever the child says. The child
 //! inherits no environment but what its loader and fonts need, reads no
 //! file beside the SVG (`picture::svg_options`), and has no network code
@@ -21,9 +25,8 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use crate::domain::image_budget::{RGBA, SVG_MAX_SIDE, SVG_MAX_SOURCE_BYTES};
-use crate::model::picture;
-use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
+use crate::domain::image_budget::{SVG_MAX_SIDE, SVG_MAX_SOURCE_BYTES};
+use crate::model::{math_raster, pdf_raster, picture};
 
 /// The argument that starts this binary as the rasteriser.
 pub const MARKER: &str = "--te-svg-raster-v2";
@@ -97,19 +100,124 @@ pub fn write_request(out: &mut impl Write, max_side: u32, source: &[u8]) -> io::
 /// The request on `input`, refused past [`SVG_MAX_SOURCE_BYTES`] or with a
 /// side outside 1 to [`SVG_MAX_SIDE`].
 pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
-    let mut head = [0u8; 20];
-    input.read_exact(&mut head).map_err(malformed)?;
-    if &head[..8] != REQUEST {
+    if &wire::tag(input)? != REQUEST {
         return Err(Malformed);
     }
-    let max_side = u32::from_le_bytes(head[8..12].try_into().map_err(malformed)?);
-    let len = u64::from_le_bytes(head[12..].try_into().map_err(malformed)?);
-    if max_side == 0 || max_side > SVG_MAX_SIDE as u32 || len > SVG_MAX_SOURCE_BYTES {
+    read_svg_body(input)
+}
+
+/// An SVG request after its tag.
+fn read_svg_body(input: &mut impl Read) -> Result<Request, Malformed> {
+    let max_side = wire::u32(input)?;
+    if max_side == 0 || max_side > SVG_MAX_SIDE as u32 {
         return Err(Malformed);
     }
-    let mut source = vec![0; len as usize];
-    input.read_exact(&mut source).map_err(malformed)?;
+    let source = wire::bytes(input, SVG_MAX_SOURCE_BYTES)?;
     Ok(Request { max_side, source })
+}
+
+/// The pieces every kind's protocol is made of: little-endian numbers,
+/// length-prefixed bytes refused past a cap, and BGRA frames.
+pub mod wire {
+    use super::{malformed, Malformed};
+    use crate::domain::image_budget::RGBA;
+    use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
+    use std::io::{self, Read, Write};
+
+    pub fn tag(input: &mut impl Read) -> Result<[u8; 8], Malformed> {
+        let mut tag = [0u8; 8];
+        input.read_exact(&mut tag).map_err(malformed)?;
+        Ok(tag)
+    }
+
+    pub fn u8(input: &mut impl Read) -> Result<u8, Malformed> {
+        let mut b = [0u8; 1];
+        input.read_exact(&mut b).map_err(malformed)?;
+        Ok(b[0])
+    }
+
+    pub fn u32(input: &mut impl Read) -> Result<u32, Malformed> {
+        let mut b = [0u8; 4];
+        input.read_exact(&mut b).map_err(malformed)?;
+        Ok(u32::from_le_bytes(b))
+    }
+
+    /// A finite `f32`.
+    pub fn f32(input: &mut impl Read) -> Result<f32, Malformed> {
+        let v = f32::from_bits(u32(input)?);
+        if v.is_finite() {
+            Ok(v)
+        } else {
+            Err(Malformed)
+        }
+    }
+
+    pub fn u64(input: &mut impl Read) -> Result<u64, Malformed> {
+        let mut b = [0u8; 8];
+        input.read_exact(&mut b).map_err(malformed)?;
+        Ok(u64::from_le_bytes(b))
+    }
+
+    /// Length-prefixed bytes, refused past `cap` before any is read.
+    pub fn bytes(input: &mut impl Read, cap: u64) -> Result<Vec<u8>, Malformed> {
+        let len = u64(input)?;
+        if len > cap {
+            return Err(Malformed);
+        }
+        let mut out = vec![0; len as usize];
+        input.read_exact(&mut out).map_err(malformed)?;
+        Ok(out)
+    }
+
+    /// Length-prefixed UTF-8, refused past `cap` bytes.
+    pub fn text(input: &mut impl Read, cap: u64) -> Result<String, Malformed> {
+        String::from_utf8(bytes(input, cap)?).map_err(malformed)
+    }
+
+    pub fn put_bytes(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+        out.write_all(&(bytes.len() as u64).to_le_bytes())?;
+        out.write_all(bytes)
+    }
+
+    /// `text` cut to at most `cap` bytes on a character boundary.
+    pub fn put_text(out: &mut impl Write, text: &str, cap: usize) -> io::Result<()> {
+        let mut end = text.len().min(cap);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        put_bytes(out, &text.as_bytes()[..end])
+    }
+
+    /// A frame's size and BGRA pixels.
+    pub fn put_frame(out: &mut impl Write, frame: &image::Frame) -> io::Result<()> {
+        let (w, h) = frame.buffer().dimensions();
+        out.write_all(&w.to_le_bytes())?;
+        out.write_all(&h.to_le_bytes())?;
+        out.write_all(frame.buffer().as_raw())
+    }
+
+    /// A frame of at most `side` pixels a side and within the decode
+    /// budget, refused before its pixels are read otherwise.
+    pub fn frame(input: &mut impl Read, side: u32) -> Result<image::Frame, Malformed> {
+        let (w, h) = (u32(input)?, u32(input)?);
+        let bytes = w as u64 * h as u64 * RGBA;
+        if w == 0 || h == 0 || w > side || h > side || bytes > MAX_IMAGE_ALLOC_BYTES {
+            return Err(Malformed);
+        }
+        let mut data = vec![0; bytes as usize];
+        input.read_exact(&mut data).map_err(malformed)?;
+        let buffer = image::RgbaImage::from_raw(w, h, data).ok_or(Malformed)?;
+        Ok(image::Frame::new(buffer))
+    }
+
+    /// Nothing follows the answer.
+    pub fn end(input: &mut impl Read) -> Result<(), Malformed> {
+        let mut rest = [0u8; 1];
+        match input.read(&mut rest) {
+            Ok(0) => Ok(()),
+            _ => Err(Malformed),
+        }
+    }
 }
 
 /// Writes `frame` (BGRA), or a refusal when `None`.
@@ -117,11 +225,8 @@ pub fn write_response(out: &mut impl Write, frame: Option<&image::Frame>) -> io:
     out.write_all(RESPONSE)?;
     match frame {
         Some(frame) => {
-            let (w, h) = frame.buffer().dimensions();
             out.write_all(&[0])?;
-            out.write_all(&w.to_le_bytes())?;
-            out.write_all(&h.to_le_bytes())?;
-            out.write_all(frame.buffer().as_raw())?;
+            wire::put_frame(out, frame)?;
         }
         None => out.write_all(&[1, 0, 0, 0, 0, 0, 0, 0, 0])?,
     }
@@ -136,33 +241,22 @@ pub fn read_response(
     input: &mut impl Read,
     max_side: u32,
 ) -> Result<Option<image::Frame>, Malformed> {
-    let mut head = [0u8; 17];
-    input.read_exact(&mut head).map_err(malformed)?;
-    if &head[..8] != RESPONSE {
+    if &wire::tag(input)? != RESPONSE {
         return Err(Malformed);
     }
-    let w = u32::from_le_bytes(head[9..13].try_into().map_err(malformed)?);
-    let h = u32::from_le_bytes(head[13..17].try_into().map_err(malformed)?);
-    let frame = match head[8] {
-        1 if (w, h) == (0, 0) => None,
-        0 => {
-            let side = max_side.min(SVG_MAX_SIDE as u32);
-            let bytes = w as u64 * h as u64 * RGBA;
-            if w == 0 || h == 0 || w > side || h > side || bytes > MAX_IMAGE_ALLOC_BYTES {
+    let frame = match wire::u8(input)? {
+        0 => Some(wire::frame(input, max_side.min(SVG_MAX_SIDE as u32))?),
+        1 => {
+            let (w, h) = (wire::u32(input)?, wire::u32(input)?);
+            if (w, h) != (0, 0) {
                 return Err(Malformed);
             }
-            let mut data = vec![0; bytes as usize];
-            input.read_exact(&mut data).map_err(malformed)?;
-            let buffer = image::RgbaImage::from_raw(w, h, data).ok_or(Malformed)?;
-            Some(image::Frame::new(buffer))
+            None
         }
         _ => return Err(Malformed),
     };
-    let mut rest = [0u8; 1];
-    match input.read(&mut rest) {
-        Ok(0) => Ok(frame),
-        _ => Err(Malformed),
-    }
+    wire::end(input)?;
+    Ok(frame)
 }
 
 // ── The parent's side ─────────────────────────────────────────────────────
@@ -299,14 +393,48 @@ fn child() -> i32 {
     if limits::apply().is_err() {
         return 71;
     }
-    let request = match read_request(&mut io::stdin().lock()) {
-        Ok(request) => request,
-        Err(Malformed) => return 65,
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let answered = match wire::tag(&mut input) {
+        Ok(tag) if &tag == REQUEST => {
+            let Ok(request) = read_svg_body(&mut input) else {
+                return 65;
+            };
+            #[cfg(debug_assertions)]
+            fault(&request.source);
+            let frame = picture::render_svg_within(&request.source, request.max_side as f32).ok();
+            write_response(&mut out, frame.as_ref())
+        }
+        Ok(tag) if &tag == pdf_raster::INFO_REQUEST => {
+            let Ok(bytes) = pdf_raster::read_info_request(&mut input) else {
+                return 65;
+            };
+            #[cfg(debug_assertions)]
+            fault(&bytes);
+            pdf_raster::write_info(&mut out, &pdf_raster::info(&bytes))
+        }
+        Ok(tag) if &tag == pdf_raster::PAGE_REQUEST => {
+            let Ok(request) = pdf_raster::read_page_request(&mut input) else {
+                return 65;
+            };
+            #[cfg(debug_assertions)]
+            fault(&request.bytes);
+            let page = pdf_raster::page(&request);
+            #[cfg(debug_assertions)]
+            let page = page_fault(&request.bytes, page);
+            pdf_raster::write_page(&mut out, &page)
+        }
+        Ok(tag) if &tag == math_raster::REQUEST => {
+            let Ok(request) = math_raster::read_request(&mut input) else {
+                return 65;
+            };
+            #[cfg(debug_assertions)]
+            fault(request.faults().as_bytes());
+            math_raster::write_response(&mut out, &math_raster::render(&request))
+        }
+        _ => return 65,
     };
-    #[cfg(debug_assertions)]
-    fault(&request.source);
-    let frame = picture::render_svg_within(&request.source, request.max_side as f32).ok();
-    match write_response(&mut io::stdout().lock(), frame.as_ref()) {
+    match answered {
         Ok(()) => 0,
         Err(_) => 74,
     }
@@ -378,6 +506,48 @@ fn fault(source: &[u8]) {
             std::process::exit(0);
         }
     }
+}
+
+/// Test misbehaviours of a PDF page's answer, in debug builds with
+/// [`FAULTS_ENV`] set only: `te-fault:link-past-end` moves every page link
+/// a thousand pages on; `te-fault:page-error-once:<name>` fails the first
+/// page drawn for `<name>`.
+#[cfg(debug_assertions)]
+fn page_fault(
+    bytes: &[u8],
+    page: Result<pdf_raster::Page, String>,
+) -> Result<pdf_raster::Page, String> {
+    let Some(scratch) = std::env::var_os(FAULTS_ENV) else {
+        return page;
+    };
+    let after = |marker: &str| {
+        let at = bytes
+            .windows(marker.len())
+            .position(|w| w == marker.as_bytes())?;
+        Some(&bytes[at + marker.len()..])
+    };
+    if after("te-fault:link-past-end").is_some() {
+        return page.map(|mut page| {
+            for link in &mut page.links {
+                if let pdf_raster::LinkTarget::Page(index) = &mut link.target {
+                    *index += 1000;
+                }
+            }
+            page
+        });
+    }
+    if let Some(rest) = after("te-fault:page-error-once:") {
+        let name: String = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .map(|&b| b as char)
+            .collect();
+        let token = PathBuf::from(scratch).join(format!("page-error-{name}"));
+        if std::fs::File::create_new(token).is_ok() {
+            return Err("An injected page error.".into());
+        }
+    }
+    page
 }
 
 /// The child's hard limits. On Unix it lowers its own before it reads its

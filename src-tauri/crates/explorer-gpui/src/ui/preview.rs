@@ -39,6 +39,9 @@ use std::sync::Arc;
 
 mod diff;
 pub(crate) mod fit;
+pub mod html;
+pub mod math;
+pub mod pdf;
 pub mod picture;
 
 /// The zoom as a scale factor, never zero.
@@ -184,6 +187,12 @@ pub struct PreviewView {
     /// The SCM diff shown in place of the file (`preview/diff.rs`).
     diff: crate::model::git::WorkingDiff,
     diff_task: Option<Task<()>>,
+    /// The PDF viewer of the content shown (by load generation).
+    pdf: Option<(u64, Entity<pdf::PdfViewer>, Subscription)>,
+    /// The shown Markdown's math: what it asks the helper for (#1393).
+    math: math::Typesetter,
+    /// The HTML document's zoom, kept across reloads of one file.
+    html: html::HtmlState,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
@@ -233,6 +242,9 @@ impl PreviewView {
             evictions: Vec::new(),
             diff: Default::default(),
             diff_task: None,
+            pdf: None,
+            math: math::Typesetter::default(),
+            html: html::HtmlState::default(),
         }
     }
 
@@ -260,6 +272,11 @@ impl PreviewView {
             } => Some(path),
             _ => None,
         }
+    }
+
+    /// The PDF viewer shown, if any.
+    pub fn pdf(&self) -> Option<&Entity<pdf::PdfViewer>> {
+        self.pdf.as_ref().map(|(_, viewer, _)| viewer)
     }
 
     /// A load (or its rendition) is still running.
@@ -349,7 +366,14 @@ impl PreviewView {
     pub fn show(&mut self, subject: Option<PreviewSubject>, cx: &mut Context<Self>) {
         let shows = subject
             .as_ref()
-            .filter(|s| s.kind() == PreviewKind::Image)
+            // The helper's documents: a picture, a PDF's pages, a Markdown
+            // file's formulas. Their jobs stop once it is not shown.
+            .filter(|s| {
+                matches!(
+                    s.kind(),
+                    PreviewKind::Image | PreviewKind::Pdf | PreviewKind::Markdown
+                )
+            })
             .map(|s| s.path.clone());
         picture::shown(cx.entity_id().as_u64(), shows.as_deref(), cx);
         if subject.is_none() {
@@ -650,6 +674,19 @@ impl PreviewView {
         let kind = self
             .subject()
             .map_or(PreviewKind::Unsupported, |s| s.kind());
+        if let Some(viewer) = self.pdf().cloned() {
+            // The PDF's keys come first: fullscreen Left/Right select pages
+            // before anything else (#1010). A focused toolbar button or link
+            // keeps its keys; only Escape still leaves fullscreen.
+            if viewer.read(cx).control_focused(window) {
+                if ks.key != "escape" {
+                    return;
+                }
+            } else if viewer.update(cx, |v, cx| v.key(ks, false, cx)) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if kind == PreviewKind::Image {
             // `+` arrives as `=` with Shift; its character names it.
             let key = ks
@@ -1467,6 +1504,52 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// The PDF viewer for the content of this load generation, made on
+    /// first draw. Its chrome cancels the app zoom fullscreen, as the
+    /// fullscreen pane does.
+    fn render_pdf(
+        &mut self,
+        path: &str,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let generation = self.generation;
+        if self.pdf.as_ref().is_none_or(|(g, _, _)| *g != generation) {
+            let name = self
+                .subject()
+                .map(|s| wire::display(&s.name))
+                .unwrap_or_default();
+            let path = path.to_string();
+            let viewer = cx.new(|cx| pdf::PdfViewer::new(path, name, cx));
+            let events =
+                cx.subscribe_in(&viewer, window, |this, _, event, window, cx| match *event {
+                    pdf::PdfEvent::ToggleFullscreen => {
+                        let on = !this.fullscreen;
+                        this.set_fullscreen(on, window, cx);
+                    }
+                    pdf::PdfEvent::StepSibling(delta) => cx.emit(PreviewEvent::StepSibling(delta)),
+                });
+            self.pdf = Some((generation, viewer, events));
+        }
+        let (_, viewer, _) = self.pdf.as_ref().expect("made above");
+        let (fullscreen, unit) = (
+            self.fullscreen,
+            if self.fullscreen { 1.0 } else { tk.scale },
+        );
+        viewer.update(cx, |v, _| {
+            v.set_fullscreen(fullscreen);
+            v.unit = unit;
+        });
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(viewer.clone())
+            .into_any_element()
+    }
+
     /// `PreviewCsvTable.svelte`: the header row (sticky, on the solid
     /// background over a divider, semibold) above the data rows, both on
     /// one column template (`CsvPreview::column_widths`); no stripes.
@@ -1551,6 +1634,7 @@ impl PreviewView {
         &mut self,
         settings: &Settings,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font = settings.preview_font_size;
@@ -1563,6 +1647,12 @@ impl PreviewView {
         if !matches!(content, PreviewContent::Html { .. }) {
             self.retire_document();
         }
+        if !matches!(content, PreviewContent::Pdf { .. }) {
+            self.pdf = None;
+        }
+        // New content drops the last one's math job, killing its child.
+        let math_cache = AppState::get(cx).math.clone();
+        self.math.sync(self.generation, &math_cache);
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1609,23 +1699,35 @@ impl PreviewView {
             ),
             PreviewContent::Csv { table } => self.render_csv(table, font, tk),
             PreviewContent::Markdown {
-                properties, source, ..
-            } => self.render_markdown(
                 properties,
-                markdown::view(id, source.clone(), font, cx),
-                font,
-                tk,
-            ),
+                source,
+                math,
+                ..
+            } => {
+                let view = match math {
+                    Some(document) => {
+                        let view = markdown::view(id, document.source.clone(), font, cx);
+                        let body = math::Params::new(
+                            tk.px(font),
+                            window.scale_factor(),
+                            markdown::foreground(cx),
+                        );
+                        self.with_math(view, document, body, window, cx)
+                    }
+                    None => markdown::view(id, source.clone(), font, cx),
+                };
+                self.render_markdown(properties, view, font, tk)
+            }
             PreviewContent::Html { source } => {
                 let document = self.document();
-                self.render_document(
-                    markdown::links(TextView::html(id, source.clone()))
-                        .image_source(move |uri| picture::document_source(&document, uri))
-                        .selectable(true),
-                    font,
-                    tk,
-                )
+                let view = markdown::links(TextView::html(id, source.clone()))
+                    .image_source(move |uri| picture::document_source(&document, uri))
+                    .selectable(true)
+                    .into_any_element();
+                let path = self.subject().map(|s| s.path.clone());
+                self.render_html(path, view, tk, window, cx)
             }
+            PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),
             PreviewContent::Code { text, tokens, .. } => {
                 self.render_text(text, tokens.as_deref(), true, font, tk, cx)
@@ -1730,7 +1832,7 @@ impl PreviewView {
             })
             .filter(|sections| !sections.is_empty())
             .map(|sections| self.render_sections(sections, vertical, &tk));
-        let body = self.render_body(&settings, &tk, cx);
+        let body = self.render_body(&settings, &tk, window, cx);
         // Beside sections, a top or bottom dock's content keeps a floor of
         // min(96px, 40%) of the dock's preferred height.
         let body = if vertical && sections.is_some() {

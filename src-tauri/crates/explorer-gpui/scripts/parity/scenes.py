@@ -118,6 +118,10 @@ PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
              expect={"regions": ["sidebar", "pane", "preview"]})
 scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select("notes"), final_wait=2.0)
+scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select("math"), final_wait=3.0,
+      notes="markdown-math.spec.ts: KaTeX inline and display formulas; prices and code stay text.")
+scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=select("page"), final_wait=2.0,
+      notes="html-preview.spec.ts: the zoom bar over a white page laid out 1280px wide and scaled to fit.")
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
 
@@ -148,6 +152,21 @@ scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (1
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
       final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.")
+
+# Batch PV-a: the PDF viewer (fixtures.py's one-page report.pdf). Its
+# toolbar at the regular, compact (#1583: under 331px) and minimal (under
+# 270px) densities, docked right and bottom, at 100% and 130%.
+scene("preview-pdf", "Preview pane: PDF", settings=PREVIEW, steps=select("report"), final_wait=3.0,
+      notes="The toolbar (page count, zoom group, Fit, fullscreen) over the fitted white page and its shadow.")
+scene("preview-pdf-compact", "Preview pane: PDF at the 280px default (compact toolbar)",
+      settings={**PREVIEW, "previewPaneWidth": 280}, steps=select("report"), final_wait=3.0,
+      notes="pdf-preview-narrow-controls.spec.ts: one row, tighter spacing, every control.")
+scene("preview-pdf-minimal", "Preview pane: PDF at the 160px minimum (minimal toolbar)",
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 130}, steps=select("report"), final_wait=3.0,
+      notes="Page navigation and fullscreen only, on one row inside the pane.")
+scene("preview-pdf-bottom", "Preview docked bottom: PDF",
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("report"), final_wait=3.0,
+      notes="The page fits the short dock, centred under the toolbar.")
 
 # Pointer scenes. Neither app opens these by keyboard. The click target is
 # found in each app's own probe capture (`locate`): the row the type-ahead

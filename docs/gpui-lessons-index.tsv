@@ -3,7 +3,7 @@ L:1000-tau-aperture-icns	lesson	Render every ICNS representation from the canoni
 L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-TESTED	-	quick-open
-L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	FEATURE-NOT-PORTED	-	preview
+L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	HONOURED-TESTED	-	preview
 L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed the spinner again	No per-pane image cache; latest-only queue wait	preview,spinner,revisit,large image	RULE	UNCLEAR	-	preview
 L:1022-slow-load-diagnostics	lesson	Slow folder loads: capture while stuck (#1022)	Phase-tagged diagnostics captured while load pending	slow load,loading stuck,diagnostics,mount	N/A-INFRA	-	-	reports-diagnostics
 L:1028-recursive-watch-navigation-isolation	lesson	Recursive search watching must not own the navigation lock (#1028)	Recursive watch registration on dedicated worker, not dir lease mutex	navigation,stall,recursive watch,inotify	RULE	HONOURED-UNTESTED	-	watcher-refresh
@@ -83,11 +83,11 @@ L:1323-permanent-peek-drop	lesson	Permanent peek drop destinations	Drop on peek 
 L:1324-list-peek-full-flow	lesson	List peek overflow has explicit expansion stages (#1324)	+N more expands in column then full-flow stages	more button,overflow,peek,list	RULE	HONOURED-TESTED	-	folder-peek
 L:1325-caretless-open-placement	lesson	Caretless Open action placement	Title wrapper pushed Open button to far edge	open button,layout,gap	N/A-WEBVIEW	-	-	folder-peek
 L:1330-list-peek-lineage	lesson	List peek lineage	Outer folder guide line missing in List cards	guide line,nested peek,list	RULE	HONOURED-UNTESTED	-	folder-peek
-L:1332-html-preview	lesson	HTML preview needs a document boundary	Sandboxed iframe; no 200-line cap; 512KiB read cap	html preview,scripts,truncated tags,sandbox	RULE	HONOURED-UNTESTED	-	preview
+L:1332-html-preview	lesson	HTML preview needs a document boundary	Sandboxed iframe; no 200-line cap; 512KiB read cap	html preview,scripts,truncated tags,sandbox	RULE	HONOURED-TESTED	-	preview
 L:1351-pointer-focus-visible-ring	lesson	#1351 — clicked rows drew the keyboard ring on macOS/Windows	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 L:1357-list-peek-startup-budget	lesson	List peek refactor exceeded the startup budget	Gzip bundle size cap exceeded by 1 byte	bundle size,gzip,startup,budget	N/A-WEBVIEW	-	-	other
 L:1360-list-column-stage-less	lesson	#1360 — List peek column stage had no way back to the compact card	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
-L:1361-html-zoom-reflow	lesson	#1361 — HTML preview zoom reflowed instead of magnifying	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
+L:1361-html-zoom-reflow	lesson	#1361 — HTML preview zoom reflowed instead of magnifying	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	HONOURED-TESTED	-	preview
 L:1365-list-peek-in-place	lesson	#1365 — List peek-in-place: opening a folder and +N more never move its header	Uniform fit so stage change cannot move header	header jumps,pans sideways,peek,list	RULE	HONOURED-TESTED	-	folder-peek
 L:1367-ci-scoping	lesson	#1367 — PR CI scoping and the slow Playwright install	Playwright image in container jobs; apt mirror slow	ci,slow install,playwright image,timeouts	N/A-INFRA	-	-	other
 L:1368-e2e-impact-map	lesson	Coverage-based E2E selection: what browser coverage cannot see	V8 coverage test-impact selection blind spots	test selection,coverage,under-selection	N/A-INFRA	-	-	other
@@ -100,7 +100,7 @@ L:1404-quick-open-threadpool-busy	lesson	Busy rayon pool emptied Quick Open (#14
 L:1405-ai-operations-model-proptest	lesson	AI-operation fixtures must own the process-wide host gates (#1405)	test fixtures share process-wide mutex	proptest,flaky,ai,timeout	N/A-INFRA	-	-	ai
 L:1416-large-folder-memory	lesson	#1416 — large-folder memory: what the 2.37 GB was, and what held it	glibc arenas retain transient listing memory; RSS vs PSS	memory,large folder,rss,500k	RULE	UNCLEAR	-	listing-backend
 L:1417-large-folder-pipeline	lesson	#1417 — large-folder pipeline: where a 100k-500k open spent its time	IPC encode/drop of 500k entries; scan phases	slow open,large folder,500k,latency	RULE	UNCLEAR	-	listing-backend
-L:1418-markdown-preview-navigation-lag	lesson	#1418: arrowing through Markdown with the preview open lagged, worst with math	every skipped file rendered in full on main thread	lag,arrow keys,markdown,preview,math	RULE	UNCLEAR	-	preview
+L:1418-markdown-preview-navigation-lag	lesson	#1418: arrowing through Markdown with the preview open lagged, worst with math	every skipped file rendered in full on main thread	lag,arrow keys,markdown,preview,math	RULE	HONOURED-TESTED	-	preview
 L:1425-video-volume-control	lesson	Video volume control: a pop-up that never moves the controls row	hover-grown slider shifted button under pointer	volume,mute click,hover,video	N/A-WEBVIEW	-	-	preview
 L:1427-portal-process-lifecycle	lesson	FileChooser portal process lifetime	D-Bus portal backend never exits	portal,dbus,stale binary,file chooser	N/A-INFRA	-	-	linux-desktop-integration
 L:1431-lineage-peek	lesson	Lineage peek: occurrences, mocks and perf baselines	repeated paths in displayEntries; indexOf first match	duplicate path,peek,delete twice,cursor	RULE	FEATURE-NOT-PORTED	-	folder-peek
@@ -314,8 +314,8 @@ L:710-window-transfer-webview2-polling	lesson	#710 — Keep native transfer obse
 L:711-address-bar-enter-prefers-typed-path	lesson	711: Enter must confirm the typed address-bar path	Suggestions unselected by default	enter,autocomplete,first suggestion	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 L:715-windows-native-clipboard-diagnostics	lesson	#715 — Distinguish paste failure from delayed listing publication	Diagnostics for Windows clipboard smoke	paste timeout,powershell,diagnostics	N/A-INFRA	-	-	clipboard
 L:722-clipboard-image-progress	lesson	Clipboard-image paste must own its progress lifetime (#722)	Pending progress entry for image paste	paste image,progress,overwrite	RULE	HONOURED-TESTED	-	clipboard
-L:728-pdf-centered-zoom	lesson	#728: PDF zoom coordinates belong to the measured viewport	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	FEATURE-NOT-PORTED	-	preview
-L:729-pdf-pan-and-link-ownership	lesson	#729: PDF pointer capture must preserve link intent	Suppress link click after drag	pdf link,pan,click	RULE	FEATURE-NOT-PORTED	-	preview
+L:728-pdf-centered-zoom	lesson	#728: PDF zoom coordinates belong to the measured viewport	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	HONOURED-TESTED	-	preview
+L:729-pdf-pan-and-link-ownership	lesson	#729: PDF pointer capture must preserve link intent	Suppress link click after drag	pdf link,pan,click	RULE	HONOURED-TESTED	-	preview
 L:730-pdf-worker-resource-lifetime	lesson	#730: Own the PDF worker and await library cleanup	PDF.js worker lifecycle	pdf worker,terminate,leak	N/A-WEBVIEW	-	-	preview
 L:731-google-drive-sidebar	lesson	#731: Google Drive sidebar presentation	Filter googledrive provider from cloud section	google drive,sidebar shortcut	RULE	HONOURED-TESTED	-	gdrive
 L:732-linux-terminal-paste-webkit-permission	lesson	732 — Linux terminal paste denied by WebKit's Clipboard API	Read clipboard via xclip/wl-paste	terminal paste,NotAllowedError	N/A-WEBVIEW	-	-	terminal
@@ -741,7 +741,7 @@ C:a7fa7a8e6	commit	fix: stop the startup frame sampler forcing a WebKit ResizeOb
 C:79f29be55	commit	fix: keep open command palette live for late Git targets (#1236) (#1398)	Registry not reactive; open list not refreshed	palette,git targets,late load,missing checkout	RULE	HONOURED-TESTED	-	palette-commands
 C:209b126b4	commit	fix: let Less return a List peek column to its compact card (#1360) (#1364)	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
 C:91059588c	commit	fix: place caretless Details Open action at the Name column's right end (#1359) (#1362)	Details Open action placement CSS	details,open action,caret	N/A-WEBVIEW	-	-	file-list-views
-C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
+C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	HONOURED-TESTED	-	preview
 C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351)	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#1337)	list peek collapse after full expansion	peek,collapse,list	RULE	HONOURED-TESTED	-	folder-peek
 C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	FEATURE-NOT-PORTED	-	folder-peek
@@ -808,7 +808,7 @@ C:7d13f05d4	commit	fix: polish crop editor and reduce opening delay (#982) (#984
 C:72df3bd16	commit	fix: prepare Arch build dependencies in isolated staging (#981)	Arch build deps isolated staging	ci,flake,build,test	N/A-INFRA	-	-	packaging
 C:a10fcf51c	commit	fix: remove unnecessary workspace scrollbars at fractional zoom (#977)	workspace scrollbars at fractional zoom	scrollbar,zoom,fractional	N/A-WEBVIEW	-	-	themes-zoom
 C:09f12a271	commit	fix: keep minimum video docks and errors usable (#973)	minimum video docks and errors usable	video,dock,error,minimum	N/A-WEBVIEW	-	-	preview
-C:af8594065	commit	fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730)	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	FEATURE-NOT-PORTED	-	preview
+C:af8594065	commit	fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730)	Use measured rect for zoom/pan	pdf zoom,fullscreen,drag offset	RULE	HONOURED-TESTED	-	preview
 C:746ff6440	commit	fix: drain native driver logs and release owned streams during cleanup (#968)	drain native driver logs in e2e cleanup	ci,flake,build,test	N/A-INFRA	-	-	other
 C:70f5c0b81	commit	fix: show immediate progress while pasting clipboard images (#722) (#961)	Pending progress entry for image paste	paste image,progress,overwrite	RULE	HONOURED-TESTED	-	clipboard
 C:563bcad25	commit	fix: keep scaled marquee selection aligned through virtualized scrolling (#756) (#959)	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
@@ -1543,7 +1543,7 @@ R:comp-26	rule	Previews: Preview content loading and video frames: `src/lib/stat
 R:comp-27	rule	Previews: - Zoomed image previews update their `transform` for every pointer move. Keep the compositor hint sc	will-change only on .zoomed	image pan,smoothness,layers	N/A-WEBVIEW	-	-	preview
 R:comp-28	rule	Previews: - Vertical preview docks retain the persisted preferred height, but their rendered wrapper caps it t	cap persisted height by centre-stack minus file region	preview dock,resize window,file list squeezed	RULE	HONOURED-TESTED	-	preview
 R:comp-29	rule	Previews: - Markdown preview content is inserted with `{@html}` in `PreviewPane.svelte`, so its element styles	:global selectors on theme variables	markdown colours,theme,links	N/A-WEBVIEW	-	-	preview
-R:comp-30	rule	Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s page selection before zoomed pan or sibling na	interactive-target guards in shared key handler	pdf,arrow keys,links	RULE	FEATURE-NOT-PORTED	-	preview
+R:comp-30	rule	Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s page selection before zoomed pan or sibling na	interactive-target guards in shared key handler	pdf,arrow keys,links	RULE	HONOURED-TESTED	-	preview
 R:comp-31	rule	Previews: CSV previews must parse the complete bounded read before applying their record limit: splitting phys	parse quoted newlines before record cap	csv,quoted newline,row limit	RULE	HONOURED-TESTED	-	preview
 R:comp-32	rule	Previews: HTML previews use a sandboxed `srcdoc` iframe in `HtmlPreview.svelte`, with no script or same-origin	sandbox srcdoc CSP; no source highlighting truncation	html preview,script,remote assets	RULE	HONOURED-UNTESTED	-	preview
 R:gg-01	rule	Git graph rules: These cover the whole feature: `GitGraphView.svelte`, `GitAuthorAvatar.svelte` and this direc	scope paragraph pointing at refresh split	git graph,refresh,scope	N/A-INFRA	-	-	git-graph

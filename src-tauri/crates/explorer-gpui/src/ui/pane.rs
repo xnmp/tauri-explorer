@@ -2282,6 +2282,17 @@ impl PaneView {
         Some(self.entry_texts(pos, 0, cx)?.ghost())
     }
 
+    /// The colour every view paints the name of `path` in when it is not
+    /// selected (`.entry-name`, `.git-tinted`): its Git tone with Git
+    /// status on, dimmed when ignored, hidden or empty, else the text colour.
+    pub fn name_tint(&self, path: &str, cx: &App) -> Option<crate::domain::theme::Rgba> {
+        let pos = (0..self.state.len()).find(|&i| self.state.path_at(i) == path)?;
+        Some(name_rgba(
+            &self.entry_texts(pos, 0, cx)?,
+            &Tokens::get(cx).t,
+        ))
+    }
+
     fn entry_texts(&self, pos: usize, now_ms: i64, cx: &App) -> Option<RowTexts> {
         let row = self.state.row(pos)?;
         // Badges are loaded per folder: the listed folder's own, and each
@@ -3701,11 +3712,18 @@ pub fn header_separator(t: &crate::domain::theme::ThemeTokens) -> crate::domain:
 /// The entry name's colour: its Git tone (ignored entries dim), else dimmed
 /// for hidden and empty entries.
 fn name_color(texts: &RowTexts, tk: &Tokens) -> Hsla {
+    tk.c(|t| name_rgba(texts, t))
+}
+
+fn name_rgba(
+    texts: &RowTexts,
+    t: &crate::domain::theme::ThemeTokens,
+) -> crate::domain::theme::Rgba {
     match texts.git {
-        Some(git) if git.dimmed => tk.c(|t| t.text_secondary),
-        Some(git) => tk.c(|t| t.git_color(git.tone)),
-        None if texts.ghost().quiet_name => tk.c(|t| t.text_secondary),
-        None => tk.c(|t| t.text_primary),
+        Some(git) if git.dimmed => t.text_secondary,
+        Some(git) => t.git_color(git.tone),
+        None if texts.ghost().quiet_name => t.text_secondary,
+        None => t.text_primary,
     }
 }
 

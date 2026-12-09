@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::git::GitStatusCode;
+use explorer_gpui::domain::theme::Rgba;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -237,6 +238,141 @@ fn only_folders_git_opens_get_the_repository_icon(cx: &mut TestAppContext) {
     );
 }
 
+/// Bounds of the elements with id `id` inside the element with id `scope`.
+fn bounds_in(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    scope: &str,
+    id: &str,
+) -> Vec<Bounds<gpui_kit::Pixels>> {
+    let scope = ElementId::from(SharedString::from(scope.to_string()));
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .into_iter()
+            .filter(|e| e.visible() && e.path().contains(&scope) && e.path().last() == Some(&id))
+            .map(|e| e.bounds())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The opaque colour at (`x`, `y`) of a rasterised icon (BGRA).
+fn pixel(image: &gpui_kit::RenderImage, x: f32, y: f32) -> Rgba {
+    let w = image.size(0).width.0 as usize;
+    let i = 4 * (y as usize * w + x as usize);
+    let b = image.as_bytes(0).unwrap();
+    Rgba(b[i + 2], b[i + 1], b[i], 255)
+}
+
+/// `git-repository-badge.spec.ts` and `git-repo-icon-theme.spec.ts`
+/// (LB:git-repository-badge, LB:git-repo-icon-theme, R:comp-10,
+/// R:comp-11): in Details, List and Tiles a repository folder (and only
+/// it) draws the Git folder whose branch glyph is centred on the icon,
+/// left of 80% of it and, in Tiles, clear of the peek caret; with Git
+/// status off too. Under light, dark, aurora, hacker and horizon its body
+/// is the theme's `--icon-git-badge` (never the ordinary folder colour;
+/// horizon's lavender, not its red accent), each theme's differs from
+/// dark's, and the glyph is knocked out in `--icon-git-badge-glyph`
+/// (the window background).
+#[gpui_kit::test]
+fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::domain::file_icons::RepositoryGlyph;
+    use explorer_gpui::ui::icons::{rasterise, Artwork};
+    use explorer_gpui::ui::theme::Tokens;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    for d in ["my-project", "Documents"] {
+        fs::create_dir(base.join(d)).unwrap();
+    }
+    git(&base.join("my-project"), &["init", "-q"]);
+    let repo = format!("entry-{}", s(&base.join("my-project")));
+    let plain = format!("entry-{}", s(&base.join("Documents")));
+    let caret = format!("caret-{}", s(&base.join("my-project")));
+    let fx = open(cx, dir, base, false);
+
+    let mut badges: Vec<(&str, Rgba)> = Vec::new();
+    for theme in ["light", "dark", "aurora", "hacker", "horizon"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let tk = cx.read(Tokens::get);
+        for (view, large) in [
+            (CommandId::ViewDetails, false),
+            (CommandId::ViewList, false),
+            (CommandId::ViewTiles, true),
+        ] {
+            run(cx, &fx, view);
+            let at = format!("{theme} {view:?}");
+            let icons = bounds_in(cx, &fx, &repo, "git-repo-folder");
+            assert_eq!(icons.len(), 1, "{at}");
+            assert!(
+                bounds_in(cx, &fx, &plain, "git-repo-folder").is_empty(),
+                "{at}"
+            );
+            let icon = icons[0];
+
+            // The glyph's node discs, mapped from the viewBox to the window.
+            let side = if large { 48.0 } else { 18.0 };
+            let k = f32::from(icon.size.width) / side;
+            let nodes = RepositoryGlyph::of(large).nodes();
+            let x0 = f32::from(icon.origin.x);
+            let y0 = f32::from(icon.origin.y);
+            let left = x0 + k * nodes.iter().map(|n| n.0 - n.2).fold(f32::MAX, f32::min);
+            let right = x0 + k * nodes.iter().map(|n| n.0 + n.2).fold(f32::MIN, f32::max);
+            let top = y0 + k * nodes.iter().map(|n| n.1 - n.2).fold(f32::MAX, f32::min);
+            let bottom = y0 + k * nodes.iter().map(|n| n.1 + n.2).fold(f32::MIN, f32::max);
+            let width = f32::from(icon.size.width);
+            assert!(
+                ((left + right) / 2.0 - (x0 + width / 2.0)).abs() < width * 0.06,
+                "{at}"
+            );
+            assert!(right < x0 + width * 0.8, "{at}");
+            if large {
+                let carets = bounds_in(cx, &fx, &repo, &caret);
+                assert_eq!(carets.len(), 1, "{at}: the peek caret is drawn");
+                let c = carets[0];
+                assert!(
+                    right <= f32::from(c.origin.x) || bottom <= f32::from(c.origin.y),
+                    "{at}: glyph {left}..{right} x {top}..{bottom} vs caret {c:?}"
+                );
+            }
+
+            // What the repository and an ordinary folder paint in this
+            // theme, at twice the drawn size.
+            let device = (2.0 * width).round() as u32;
+            let paint = |repository: bool, cx: &mut TestAppContext| {
+                let art = Artwork::for_entry(&tk, "f", true, repository, false, side);
+                cx.update(|cx| rasterise(&art, device, cx)).unwrap()
+            };
+            let (repo_img, plain_img) = (paint(true, cx), paint(false, cx));
+            let px = |vx: f32| vx * device as f32 / side;
+            // Front body left of the glyph, and the trunk's lower node.
+            let body = if large { (10.0, 30.0) } else { (4.0, 11.0) };
+            let node = nodes[1];
+            let repo_body = pixel(&repo_img, px(body.0), px(body.1));
+            assert_eq!(repo_body, tk.t.git_badge, "{at}: the Git colour");
+            assert_ne!(repo_body, pixel(&plain_img, px(body.0), px(body.1)), "{at}");
+            assert_eq!(
+                pixel(&repo_img, px(node.0), px(node.1)),
+                tk.t.git_badge_glyph,
+                "{at}: the glyph is knocked out"
+            );
+            assert_eq!(tk.t.git_badge_glyph, tk.t.background, "{at}");
+        }
+        badges.push((theme, tk.t.git_badge));
+    }
+    let dark = badges[1].1;
+    assert_ne!(badges[0].1, dark, "light");
+    for (theme, badge) in &badges[2..] {
+        assert_ne!(*badge, dark, "{theme}");
+    }
+    assert_eq!(badges[4].1, Rgba::hex(0xb877db), "horizon's lavender");
+    assert_ne!(badges[4].1, Rgba::hex(0xe95678), "not horizon's red");
+}
+
 #[gpui_kit::test]
 fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -267,6 +403,42 @@ fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppCo
             None,
             "{view:?}: clean has no chip"
         );
+    }
+}
+
+/// `git-status-chips.spec.ts` (LB:git-status-chips): a modified name takes
+/// `--git-modified`, an untracked one `--git-untracked` (each its theme's
+/// own readable shade, never the text colour), a clean name keeps
+/// `--text-primary`, in light and dark; with Git status off every name is
+/// the text colour again.
+#[gpui_kit::test]
+fn names_take_their_git_tone_and_clean_names_the_text_colour(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::theme::Tokens;
+    let fx = fixture(cx);
+    let tint = |cx: &mut TestAppContext, name: &str| {
+        let path = s(&fx.root.join(name));
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).name_tint(&path, cx))
+            .unwrap()
+    };
+    for (theme, modified, untracked) in [
+        ("light", Rgba(152, 84, 5, 255), Rgba(19, 119, 58, 255)),
+        ("dark", Rgba(229, 181, 74, 255), Rgba(74, 222, 128, 255)),
+    ] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let t = cx.read(Tokens::get).t;
+        assert_eq!(tint(cx, "tracked.txt"), modified, "{theme}");
+        assert_eq!(tint(cx, "new.txt"), untracked, "{theme}");
+        assert_eq!(tint(cx, "clean.txt"), t.text_primary, "{theme}");
+        assert_ne!(modified, t.text_primary, "{theme}");
+        assert_ne!(untracked, t.text_primary, "{theme}");
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = false));
+    settle(cx, &fx);
+    let text = cx.read(Tokens::get).t.text_primary;
+    for name in ["tracked.txt", "new.txt", "clean.txt"] {
+        assert_eq!(tint(cx, name), text, "{name} with Git status off");
     }
 }
 

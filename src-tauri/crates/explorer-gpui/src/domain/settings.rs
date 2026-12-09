@@ -121,6 +121,10 @@ pub struct Settings {
     pub show_git_status: bool,
     /// The SCM panel groups its rows by folder (`scmTreeView`, #283).
     pub scm_tree_view: bool,
+    /// `showScmPanel`: whether a pane that never toggled its Source Control
+    /// panel shows it (`getPaneScmVisible`, #434). The WebView has no
+    /// Settings row for it; `view.toggleScmPanel` sets a per-pane choice.
+    pub show_scm_panel: bool,
     /// A tab inside a repository reads "repo › folder" with the branch
     /// glyph (default on, #471).
     pub tab_title_git_root: bool,
@@ -197,6 +201,7 @@ impl Default for Settings {
             preview_font_size: 12.0,
             show_git_status: false,
             scm_tree_view: false,
+            show_scm_panel: false,
             tab_title_git_root: true,
             column_visibility: ColumnVisibility::default(),
             miller_layers: 0,
@@ -1132,6 +1137,17 @@ mod tests {
         assert!(!visible_sections("hidden files")
             .iter()
             .any(|(s, _)| *s == Section::Ai));
+    }
+
+    /// `showScmPanel` is read from the shared `settings.json` (default off,
+    /// as `settings.svelte.ts`).
+    #[test]
+    fn show_scm_panel_reads_the_webview_key() {
+        assert!(!Settings::default().show_scm_panel);
+        let s: Settings = serde_json::from_str(r#"{"showScmPanel": true}"#).unwrap();
+        assert!(s.show_scm_panel);
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["showScmPanel"], serde_json::json!(true));
     }
 
     #[test]

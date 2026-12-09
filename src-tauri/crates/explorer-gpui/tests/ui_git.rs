@@ -86,6 +86,17 @@ fn repo() -> (TempDir, PathBuf) {
 }
 
 fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf, show_git: bool) -> Fixture {
+    open_with(cx, dir, root, move |s| s.show_git_status = show_git)
+}
+
+/// [`open`] with the settings `edit` makes before the window's first draw
+/// (what `settings.json` holds at launch).
+fn open_with(
+    cx: &mut TestAppContext,
+    dir: TempDir,
+    root: PathBuf,
+    edit: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) -> Fixture {
     let start = s(&root);
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
@@ -95,7 +106,7 @@ fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf, show_git: bool) ->
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
-        state.settings.show_git_status = show_git;
+        edit(&mut state.settings);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {
@@ -623,6 +634,70 @@ fn the_panel_is_per_pane(cx: &mut TestAppContext) {
         1,
         "only the active pane's"
     );
+}
+
+/// Which of the active tab's panes show their Source Control panel, in
+/// pane order.
+fn panes_with_scm(cx: &mut TestAppContext, fx: &Fixture) -> Vec<bool> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| ws.pane(*id).unwrap().read(cx).scm_panel(cx).is_some())
+            .collect()
+    })
+}
+
+/// `activity-bar.spec.ts` (LB:activity-bar): the SCM panel is independent
+/// of the sidebar and its default comes from the `showScmPanel` setting
+/// (`getPaneScmVisible`, #434): off by default; on in `settings.json`, every
+/// pane shows it at launch beside the sidebar's Bookmarks, a new split
+/// follows it, a pane's own toggle overrides it for that pane only, and
+/// turning the setting off hides it in panes that made no choice.
+#[gpui_kit::test]
+fn the_show_scm_panel_setting_is_the_default_for_panes_without_a_choice(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert!(!exists(cx, &fx, "scm-panel"), "off by default");
+    drop(fx);
+
+    let (dir, root) = repo();
+    let fx = open_with(cx, dir, root, |s| {
+        s.show_git_status = true;
+        s.show_scm_panel = true;
+    });
+    assert!(exists(cx, &fx, "scm-panel"), "shown at launch");
+    assert!(
+        exists(cx, &fx, "side-header-Bookmarks"),
+        "the sidebar stays beside it"
+    );
+    assert!(
+        texts_in(cx, &fx, "scm-panel")
+            .iter()
+            .any(|t| t == "tracked.txt"),
+        "the panel loaded the repository"
+    );
+    keys(cx, &fx, "ctrl-shift-d");
+    assert_eq!(panes_with_scm(cx, &fx), [true, true], "a new split follows");
+    // The active (new) pane hides its own; the other keeps following.
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert_eq!(panes_with_scm(cx, &fx), [true, false]);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_scm_panel = false));
+    settle(cx, &fx);
+    assert_eq!(
+        panes_with_scm(cx, &fx),
+        [false, false],
+        "the follower hides"
+    );
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert_eq!(
+        panes_with_scm(cx, &fx),
+        [false, true],
+        "its own choice wins"
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_scm_panel = true));
+    settle(cx, &fx);
+    assert_eq!(panes_with_scm(cx, &fx), [true, true]);
 }
 
 #[gpui_kit::test]

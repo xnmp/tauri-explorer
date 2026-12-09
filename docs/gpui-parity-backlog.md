@@ -400,7 +400,7 @@ Repo badges and per-theme icon variants, status chips, activity bar. Items: 4 le
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:activity-bar` | `e2e/activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it | Gaps in note Ported; T+P |
+| `LB:activity-bar` | `e2e/activity-bar.spec.ts` | Partial (pixel check pending: coordinator, scenes `scm-setting`) | Ported: the SCM panel is independent of the sidebar, and the `showScmPanel` setting (which the WebView also sets only through settings.json, the palette and its per-pane toggle; its Settings dialog has no row either) is the default for every pane without its own choice: off by default, shown at launch beside Bookmarks, followed by new splits and live setting changes, overridden per pane by the toggle (`ui_git::the_show_scm_panel_setting_is_the_default_for_panes_without_a_choice`, `domain::settings::tests::show_scm_panel_reads_the_webview_key`) | Gaps in note Ported; T+P |
 | `LB:git-repo-icon-theme` | `e2e/git-repo-icon-theme.spec.ts` | Partial | Git-repo folder icon exists; per-theme badge variants not checked | Gaps in note Ported; T+P |
 | `LB:git-repository-badge` | `e2e/git-repository-badge.spec.ts` | Partial | Git-repo folder icon exists; no branch glyph badge | Gaps in note Ported; T+P |
 | `LB:git-status-chips` | `e2e/git-status-chips.spec.ts` | Partial | Chips in all three views and the setting-off case (`ui_git.rs`), light/dark tones with contrast (`domain/theme.rs` unit test); name tint is rendered but unverified by a test, and ignored entries (dimmed, no chip) are never reported by the badge backend | Gaps in note Ported; T+P |

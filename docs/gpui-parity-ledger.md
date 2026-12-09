@@ -68,7 +68,7 @@ and the List Columns / Tiles Icon Size submenus.
 | Spec | Status | GPUI coverage / notes |
 |---|---|---|
 | `about-command.spec.ts` | Ported | About from the palette shows the running build's version and the platform's environment facts; Escape, Close and a click outside dismiss it, and it reopens (ui_workspace::about_shows_the_running_version_and_environment_and_dismisses). The version is this shell's own crate version |
-| `activity-bar.spec.ts` | Partial | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar (`ui_git.rs`), but Settings has no row for it |
+| `activity-bar.spec.ts` | Ported | Bookmarks/Recent sections exist; the SCM panel is independent of the sidebar and follows the `showScmPanel` setting in panes without their own choice (`ui_git::the_show_scm_panel_setting_is_the_default_for_panes_without_a_choice`); pixel check pending (scene `scm-setting`) |
 | `address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state |
 | `address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified |
 | `ai-context-menu.spec.ts` | Partial | The `AI ›` row opens a submenu (hover, click, Right; Left/Escape close it) holding Suggest rename…, Suggest destination…, Edit with Nano Banana (one raster image) and Upscale Image (one JPG/PNG/WebP), none at the top level, closed on reopen (ui_plugins::ai_actions_share_one_submenu_and_none_sit_at_the_top_level, the_ai_submenu_opens_and_runs_from_the_keyboard; ui_image_jobs::the_ai_submenu_offers_the_image_items_only_for_images_they_accept); Create Theme from Image is not ported |

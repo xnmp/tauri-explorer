@@ -136,6 +136,9 @@ scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait"
 scene("scm", "Source Control panel", path="explorer-demo-repo",
       steps=palette("Toggle Source Control Panel") + [("wait", 2.0)])
 SCM_OPEN = palette("Toggle Source Control Panel") + [("wait", 2.0)]
+scene("scm-setting", "Source Control panel from the showScmPanel setting", path="explorer-demo-repo",
+      settings={"showGitStatus": True, "showScmPanel": True}, final_wait=2.0,
+      notes="activity-bar.spec.ts: the panel shown at launch from settings.json, beside the sidebar's Bookmarks.")
 scene("scm-tree", "Source Control panel, tree view", path="explorer-demo-repo",
       steps=SCM_OPEN + palette("Toggle SCM Tree View") + [("wait", 1.5)],
       notes="Rows grouped under collapsible folders; the palette's Toggle SCM Tree View (polish #42b).")

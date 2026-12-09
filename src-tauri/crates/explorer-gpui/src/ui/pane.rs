@@ -3792,7 +3792,8 @@ impl Render for PaneView {
                 ViewMode::Tiles => self.render_tiles(&tk, cx),
             },
         };
-        let _ = window;
+        // A pane following `showScmPanel` builds its panel on first draw.
+        self.sync_scm(window, cx);
         // The SCM panel sits beside the file list, outside its key context:
         // Enter in the commit box must not open the selected file.
         let scm = self.scm_panel(cx);

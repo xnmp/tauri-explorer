@@ -489,7 +489,9 @@ impl WorkspaceView {
                 pane.update(cx, |p, cx| p.set_show_hidden(now.show_hidden, cx));
             }
         }
-        if before.show_git_status != now.show_git_status {
+        if before.show_git_status != now.show_git_status
+            || before.show_scm_panel != now.show_scm_panel
+        {
             for pane in &panes {
                 pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
             }

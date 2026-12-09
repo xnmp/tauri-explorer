@@ -179,6 +179,53 @@ impl GraphSnapshotCache {
     }
 }
 
+/// Entries the commit-file cache keeps (`git-commit-files-cache.ts`, #431).
+pub const COMMIT_FILES_MAX: usize = 50;
+
+/// The changed files of commits already opened, by repository and OID
+/// (#431, A:203): a commit's files never change, so reopening one needs no
+/// second read. The Uncommitted Changes row is never cached here.
+#[derive(Debug, Default)]
+pub struct CommitFilesCache {
+    entries: Vec<((String, String), Vec<ChangedFile>)>,
+    /// Reads that went to git (test probe).
+    pub loads: u64,
+}
+
+impl CommitFilesCache {
+    pub fn get(&mut self, root: &str, oid: &str) -> Option<Vec<ChangedFile>> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|((r, o), _)| r == root && o == oid)?;
+        let entry = self.entries.remove(pos);
+        let files = entry.1.clone();
+        self.entries.push(entry);
+        Some(files)
+    }
+
+    pub fn put(&mut self, root: &str, oid: &str, files: Vec<ChangedFile>) {
+        if oid == UNCOMMITTED_OID {
+            return;
+        }
+        self.entries.retain(|((r, o), _)| !(r == root && o == oid));
+        self.entries
+            .push(((root.to_string(), oid.to_string()), files));
+        if self.entries.len() > COMMIT_FILES_MAX {
+            let excess = self.entries.len() - COMMIT_FILES_MAX;
+            self.entries.drain(..excess);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Refs {
     pub local: Vec<String>,
@@ -283,6 +330,24 @@ pub fn load_working(root: &str) -> Vec<ChangedFile> {
     let Ok(summary) = git_scm::collect_status(&repo) else {
         return Vec::new();
     };
+    working_files(&summary)
+}
+
+/// Blocking: [`load_working`] through the scan it shares with the Source
+/// Control panel (A:203): a scan that started at or after `floor`.
+pub fn load_working_shared(
+    scans: &crate::model::status_scan::StatusScans,
+    root: &str,
+    floor: std::time::Instant,
+) -> Vec<ChangedFile> {
+    match scans.scan(root, floor).as_ref() {
+        Ok(summary) => working_files(summary),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The Uncommitted Changes row's files, from a status summary.
+pub fn working_files(summary: &git_scm::GitStatusSummary) -> Vec<ChangedFile> {
     let mut out = Vec::new();
     for (section, list) in [
         (WorkingSection::Staged, &summary.staged),

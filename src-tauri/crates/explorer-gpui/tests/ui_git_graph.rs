@@ -3375,3 +3375,76 @@ fn author_avatars_draw_the_local_initial_and_borrow_from_the_message(cx: &mut Te
     );
     assert_eq!(author_on.left(), author_off.left(), "Author stays put");
 }
+
+// ── Shared status scans and the commit-file cache (#431, A:203) ────────────
+
+fn scm_untracked(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let scm = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).scm_panel(cx))
+        .expect("scm panel open");
+    scm.read_with(cx, |s, _| {
+        s.state()
+            .rows(explorer_gpui::domain::git::Section::Untracked)
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect()
+    })
+}
+
+/// One repository change costs one working-tree status scan, shared by the
+/// graph's Uncommitted Changes row and the Source Control panel, and both
+/// show the change (`git-summary-cache.ts`, #431).
+#[gpui_kit::test]
+fn one_repository_change_scans_the_status_once_for_graph_and_scm(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(exists(cx, &fx, "scm-panel"));
+    let runs = |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).status_scans.runs());
+
+    for round in 0..2 {
+        let name = format!("fresh-{round}.txt");
+        fs::write(fx.root.join(&name), "new\n").unwrap();
+        let before = runs(cx);
+        repo_changed(cx, &fx);
+        assert_eq!(
+            runs(cx) - before,
+            1,
+            "round {round}: the graph and the SCM panel shared one scan"
+        );
+        assert!(
+            scm_untracked(cx, &fx).contains(&name),
+            "round {round}: the SCM panel shows the new file"
+        );
+        assert_eq!(row_oids(cx, &fx)[0], "*");
+        click(cx, &fx, &row("*"));
+        assert!(
+            texts_in(cx, &fx, "graph-detail")
+                .iter()
+                .any(|t| t.contains(&name)),
+            "round {round}: the graph's uncommitted row shows the new file"
+        );
+        click(cx, &fx, &row("*"));
+    }
+}
+
+/// Reopening a commit's details reuses its changed files: a commit never
+/// changes, so the second open reads nothing (#431).
+#[gpui_kit::test]
+fn reopening_a_commits_details_reads_its_files_once(cx: &mut TestAppContext) {
+    let (fx, oids) = shown(cx);
+    let loads = |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).git_commit_files.loads);
+    let before = loads(cx);
+    click(cx, &fx, &row(&oids.second));
+    assert!(texts_in(cx, &fx, "graph-detail")
+        .iter()
+        .any(|t| t.contains("b.txt")));
+    click(cx, &fx, &row(&oids.second));
+    click(cx, &fx, &row(&oids.feature));
+    click(cx, &fx, &row(&oids.second));
+    assert!(texts_in(cx, &fx, "graph-detail")
+        .iter()
+        .any(|t| t.contains("b.txt")));
+    assert_eq!(loads(cx) - before, 2, "second and feature read once each");
+}

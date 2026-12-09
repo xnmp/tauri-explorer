@@ -63,6 +63,27 @@ const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Default file-path filter debounce in production (`#1281`).
 const PATH_DEBOUNCE: Duration = Duration::from_millis(200);
 
+/// Waits out a repository-change burst that began with an event just
+/// received, and returns the floor the refresh's status scan must postdate
+/// (`model::status_scan`, A:203): the first event's arrival, or the end of
+/// the wait when more changes came during it.
+pub async fn change_floor(
+    rx: &mut crate::model::watch::Changes,
+    cx: &mut AsyncApp,
+) -> std::time::Instant {
+    let seen = std::time::Instant::now();
+    cx.background_executor().timer(REPO_DEBOUNCE).await;
+    let mut more = false;
+    while rx.try_recv().is_ok() {
+        more = true;
+    }
+    if more {
+        std::time::Instant::now()
+    } else {
+        seen
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum GraphEvent {
     Toast(ToastKind, String),
@@ -229,6 +250,9 @@ pub struct GitGraphView {
     commit_grip: Option<(f32, f32)>,
     hovered_oid: Option<String>,
     hydrated_from_cache: bool,
+    /// The floor of the next reload's status scan (A:203): when its
+    /// repository change was seen. `None`: the reload's own request time.
+    change_floor: Option<std::time::Instant>,
     resize_drag: Option<ResizeDrag>,
     handle_focus: [FocusHandle; 3],
 }
@@ -324,6 +348,7 @@ impl GitGraphView {
             commit_grip: None,
             hovered_oid: None,
             hydrated_from_cache: hydrated,
+            change_floor: None,
             resize_drag: None,
             handle_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
         };
@@ -580,11 +605,11 @@ impl GitGraphView {
         };
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                cx.background_executor().timer(REPO_DEBOUNCE).await;
-                while rx.try_recv().is_ok() {}
+                let seen = change_floor(&mut rx, cx).await;
                 if this
                     .update(cx, |this, cx| {
                         this.evict_repo_cache(cx);
+                        this.change_floor = Some(seen);
                         this.reload(cx);
                     })
                     .is_err()
@@ -634,6 +659,10 @@ impl GitGraphView {
         }
         self.more_task = None;
         let (ticket, limit) = self.graph.request_reload();
+        let floor = self
+            .change_floor
+            .take()
+            .unwrap_or_else(std::time::Instant::now);
         let root = self.graph.root().to_string();
         let filter = self.graph.filter.clone();
         cx.global_mut::<AppState>().git_graph_cache.log_loads += 1;
@@ -650,7 +679,7 @@ impl GitGraphView {
                     this.cancel = None;
                     let new_len = this.graph.rows().len();
                     this.list.splice(0..prev_len, new_len);
-                    this.load_working(ticket, cx);
+                    this.load_working(ticket, floor, cx);
                     this.load_branch_statuses(cx);
                     this.load_branch_authors(cx);
                     if let Some((t, oid)) = this.graph.reload_detail() {
@@ -668,11 +697,13 @@ impl GitGraphView {
     /// The status scan for the uncommitted row, after the history painted
     /// (A:013). A newer reload drops it. Once landed, publishes the complete
     /// snapshot into `AppState::git_graph_cache` (#505).
-    fn load_working(&mut self, ticket: u64, cx: &mut Context<Self>) {
+    fn load_working(&mut self, ticket: u64, floor: std::time::Instant, cx: &mut Context<Self>) {
         let root = self.graph.root().to_string();
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load_working(&root) });
+        let state = AppState::get(cx);
+        let scans = state.status_scans.clone();
+        let job = state.blocking.spawn(cx.background_executor(), move || {
+            model::load_working_shared(&scans, &root, floor)
+        });
         self.working_task = Some(cx.spawn(async move |this, cx| {
             let files = job.await;
             this.update(cx, |this, cx| {
@@ -732,12 +763,39 @@ impl GitGraphView {
 
     fn load_detail(&mut self, ticket: u64, oid: String, cx: &mut Context<Self>) {
         let root = self.graph.root().to_string();
+        let cached = cx
+            .global_mut::<AppState>()
+            .git_commit_files
+            .get(&root, &oid);
+        if let Some(files) = cached {
+            self.detail_task = None;
+            if self.graph.apply_detail(ticket, &oid, Ok(files)) {
+                if let Some(row) = self.graph.position_of(&oid) {
+                    self.invalidate_row_height(row);
+                    if self.graph.selected_row() == Some(row) {
+                        self.reveal_row(row);
+                    }
+                }
+                cx.notify();
+            }
+            return;
+        }
+        cx.global_mut::<AppState>().git_commit_files.loads += 1;
         let job_oid = oid.clone();
+        let job_root = root.clone();
         let job = cx
             .background_executor()
-            .spawn(async move { model::load_commit_files(&root, &job_oid) });
+            .spawn(async move { model::load_commit_files(&job_root, &job_oid) });
         self.detail_task = Some(cx.spawn(async move |this, cx| {
             let files = job.await;
+            if let Ok(files) = &files {
+                let files = files.clone();
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>()
+                        .git_commit_files
+                        .put(&root, &oid, files)
+                });
+            }
             this.update(cx, |this, cx| {
                 if this.graph.apply_detail(ticket, &oid, files) {
                     if let Some(row) = this.graph.position_of(&oid) {

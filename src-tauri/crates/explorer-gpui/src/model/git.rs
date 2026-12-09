@@ -255,6 +255,26 @@ pub fn load_scm(dir: &str) -> Result<ScmSnapshot, String> {
     })
 }
 
+/// Blocking: [`load_scm`] through the scan it shares with the git graph's
+/// Uncommitted Changes row (A:203): a scan that started at or after `floor`.
+pub fn load_scm_shared(
+    scans: &crate::model::status_scan::StatusScans,
+    dir: &str,
+    floor: std::time::Instant,
+) -> Result<ScmSnapshot, String> {
+    let Some(scope) = scope(dir) else {
+        return Ok(ScmSnapshot {
+            summary: git_scm::map_non_repo(),
+            relative_dir: String::new(),
+        });
+    };
+    let summary = scans.scan(&scope.root, floor).as_ref().clone()?;
+    Ok(ScmSnapshot {
+        summary,
+        relative_dir: scope.relative_dir,
+    })
+}
+
 /// The Source Control panel's state for one pane.
 #[derive(Debug, Default)]
 pub struct ScmState {

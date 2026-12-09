@@ -50,6 +50,10 @@ pub(super) struct PaneGit {
     /// second toggle before it lands cancels it.
     graph_lookup: Option<u64>,
     lookup_seq: u64,
+    /// When the repository watch last saw a change the next refresh
+    /// answers: the SCM panel's status must come from a scan started since
+    /// (`model::status_scan`, A:203).
+    change_seen: Option<std::time::Instant>,
 }
 
 impl PaneGit {
@@ -135,7 +139,12 @@ impl PaneView {
                 .scm_choice
                 .unwrap_or(AppState::get(cx).settings.show_scm_panel)
             {
-                panel.update(cx, |p, cx| p.load(&dir, cx));
+                let floor = self
+                    .git
+                    .change_seen
+                    .take()
+                    .unwrap_or_else(std::time::Instant::now);
+                panel.update(cx, |p, cx| p.load_since(&dir, floor, cx));
             }
         }
     }
@@ -162,14 +171,19 @@ impl PaneView {
         let watched_root = root.clone();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                cx.background_executor().timer(REPO_DEBOUNCE).await;
-                while rx.try_recv().is_ok() {}
+                let seen = crate::ui::git_graph::change_floor(&mut rx, cx).await;
                 cx.update(|cx| {
                     cx.global_mut::<AppState>()
                         .git_graph_cache
                         .evict_repo(&watched_root);
                 });
-                if this.update(cx, |this, cx| this.refresh_git(cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.git.change_seen = Some(seen);
+                        this.refresh_git(cx)
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }

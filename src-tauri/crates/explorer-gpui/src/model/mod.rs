@@ -35,6 +35,7 @@ pub mod settings_file;
 /// One shell per profile (W-R1); Linux only, like the Tauri shell's.
 #[cfg(target_os = "linux")]
 pub mod single_instance;
+pub mod status_scan;
 pub mod store;
 pub mod terminal;
 pub mod thumbnails;

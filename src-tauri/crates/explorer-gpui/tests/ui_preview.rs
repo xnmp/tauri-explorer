@@ -3605,6 +3605,46 @@ fn tall_section(cx: &mut TestAppContext, fx: &Fixture) {
     settle(cx, fx);
 }
 
+/// Two rows of one section may share a label (two "Size" rows from a plugin):
+/// each keeps its own element, in order, rather than colliding on one id.
+#[gpui_kit::test]
+fn info_rows_sharing_a_label_are_each_drawn_in_order(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::contributions::{InfoSection, Owner, PreviewFor};
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    cx.update(|cx| {
+        let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+        registry.add_owner(Owner {
+            id: "twin".into(),
+            name: "Twin".into(),
+            position: 99,
+        });
+        registry
+            .register(ui::plugins::preview_info(
+                "twin",
+                "twin.info",
+                PreviewFor::Files,
+                InfoSection {
+                    heading: "Twin".into(),
+                    paragraphs: Vec::new(),
+                    rows: vec![
+                        ("Size".into(), "first".into()),
+                        ("Size".into(), "second".into()),
+                    ],
+                },
+            ))
+            .unwrap();
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    assert!(labelled(cx, &fx, "Size: first"));
+    assert!(labelled(cx, &fx, "Size: second"));
+    let first = bounds(cx, &fx, "preview-section-twin.info-row-0");
+    let second = bounds(cx, &fx, "preview-section-twin.info-row-1");
+    assert!(second.top() >= first.bottom(), "{first:?} then {second:?}");
+}
+
 /// How far the sections' content runs past their region (`scrollHeight -
 /// clientHeight`).
 fn sections_overflow(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
@@ -3690,7 +3730,7 @@ fn tall_plugin_info_scrolls_in_its_own_region_and_never_moves_the_picture(cx: &m
         region.size.height <= (pane.size.height * 0.4).min(px(384.)) + px(1.),
         "min(40%, 24rem): {region:?} in {pane:?}"
     );
-    let last = "preview-section-tall.info-row-Row 59";
+    let last = "preview-section-tall.info-row-59";
     assert!(
         bounds(cx, &fx, last).top() > region.bottom(),
         "below the fold"

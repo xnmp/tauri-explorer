@@ -917,9 +917,9 @@ impl PreviewView {
                             .child(
                                 div().flex().flex_col().gap(tk.px(4.)).children(
                                     section.rows.into_iter().enumerate().map(
-                                        |(_, (label, value))| {
+                                        |(i, (label, value))| {
                                             div()
-                                                .id(id(format!("-row-{label}")))
+                                                .id(id(format!("-row-{i}")))
                                                 .test_support()
                                                 .aria_label(format!("{label}: {value}"))
                                                 .flex()

@@ -1924,3 +1924,41 @@ fn a_drop_after_a_sideways_scroll_reaches_the_folder_under_it(cx: &mut TestAppCo
     );
     assert!(!fx.root.join(name(4)).exists());
 }
+
+/// `filelist.spec` "copy (.in-clipboard) styling persists across a view
+/// switch", and "selection persists when switching view via the command
+/// palette": a copied entry keeps its mark and its selection in Details,
+/// List and Tiles; a Cut replaces the mark with the dimmed cut look.
+#[gpui_kit::test]
+fn a_copied_entry_keeps_its_mark_and_selection_across_views(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    let copied = s(&fx.root.join(name(1)));
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "ctrl-c");
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+        CommandId::ViewDetails,
+    ] {
+        run(cx, &fx, view);
+        assert!(
+            drawn(cx, &fx, format!("copied-{copied}")),
+            "{view:?}: marked"
+        );
+        assert!(
+            !drawn(cx, &fx, format!("copied-{}", s(&fx.root.join(name(2))))),
+            "{view:?}: only the copied entry"
+        );
+        assert_eq!(selected_paths(cx, &fx), [copied.clone()], "{view:?}");
+    }
+    keys(cx, &fx, "ctrl-x");
+    assert!(
+        !drawn(cx, &fx, format!("copied-{copied}")),
+        "a cut is not marked copied"
+    );
+    assert!(
+        drawn(cx, &fx, format!("ghost-{copied}")),
+        "it is dimmed instead"
+    );
+}

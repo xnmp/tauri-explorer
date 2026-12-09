@@ -208,6 +208,14 @@ impl Mirror {
             .as_ref()
             .is_some_and(|c| c.op == Op::Cut && c.paths.iter().any(|p| p == path))
     }
+
+    /// Whether `path` (wire) was copied to the clipboard: rows mark it
+    /// (`.in-clipboard:not(.cut)`); a cut entry is dimmed instead.
+    pub fn is_copied(&self, path: &str) -> bool {
+        self.content
+            .as_ref()
+            .is_some_and(|c| c.op == Op::Copy && c.paths.iter().any(|p| p == path))
+    }
 }
 
 /// Clipboard-image pastes still running (`clipboard-image-progress.svelte.ts`,
@@ -312,10 +320,23 @@ mod tests {
     }
 
     #[test]
+    fn copied_entries_are_marked_until_the_clipboard_changes() {
+        let mut m = Mirror::default();
+        assert!(m.apply(&snap(1, Some(&["/a", "/b"]), &["/a", "/b"], Some(Op::Copy))));
+        assert!(m.is_copied("/a") && m.is_copied("/b") && !m.is_copied("/c"));
+        assert!(!m.is_cut("/a"));
+        assert!(m.apply(&snap(2, Some(&["/c"]), &["/c"], Some(Op::Cut))));
+        assert!(!m.is_copied("/a") && !m.is_copied("/c"));
+        assert!(m.apply(&snap(3, None, &[], None)));
+        assert!(!m.is_copied("/a"));
+    }
+
+    #[test]
     fn older_snapshots_never_replace_newer_ones() {
         let mut m = Mirror::default();
         assert!(m.apply(&snap(5, Some(&["/a"]), &["/a"], Some(Op::Cut))));
         assert!(m.is_cut("/a") && !m.is_cut("/b"));
+        assert!(!m.is_copied("/a"), "a cut entry is not marked copied");
         assert!(!m.apply(&snap(4, None, &[], None)), "stale");
         assert!(m.is_cut("/a"));
         assert!(

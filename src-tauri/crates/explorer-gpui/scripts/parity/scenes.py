@@ -359,6 +359,11 @@ scene("details-hscroll-end", "Details wider than a narrow pane, scrolled to the 
       size=NARROW, settings={"zoomLevel": 130},
       steps=[("key", "ctrl+End"), ("wait", 1.0)],
       notes="PS-35c: the last row ends above the horizontal scrollbar, never half under it.")
+for _mode in ("details", "list", "tiles"):
+    scene(f"copied-{_mode}", f"A copied entry's mark, {_mode.title()} view",
+          steps=view(_mode) + select("notes") + [("key", "ctrl+c"), ("key", "Escape"), ("wait", 0.6)],
+          notes="LB:filelist: .in-clipboard: Details a faint blue wash and 20% blue border, "
+                "List and Tiles a 1px dashed accent outline inside the entry.")
 for _mode in ("details", "list"):
     for _peek in (True, False):
         _tag = "peek" if _peek else "classic"

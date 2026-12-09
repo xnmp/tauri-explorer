@@ -2967,6 +2967,9 @@ impl PaneView {
                     }])
                 })
         };
+        if AppState::get(cx).clipboard.is_copied(&path) {
+            el = el.child(self.copied_mark(&path, row_radius, tk));
+        }
         if ring {
             el = el.child(self.focus_ring(selected, tk));
         }
@@ -2981,6 +2984,27 @@ impl PaneView {
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
         el
+    }
+
+    /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
+    /// Details a faint blue wash under a 20% blue border
+    /// (`FileItem.svelte`), in List and Tiles a 1px dashed accent outline
+    /// inside the box (`ListView`/`ListColumnsView`/`TileSurface`).
+    fn copied_mark(&self, path: &str, radius: f32, tk: &Tokens) -> AnyElement {
+        let mark = div()
+            .id(SharedString::from(format!("copied-{path}")))
+            .test_support()
+            .absolute()
+            .inset_0()
+            .border(px(1.))
+            .rounded(tk.px(radius));
+        match self.state.view {
+            ViewMode::Details => mark
+                .bg(Hsla::from(rgba(0x0078d40a)))
+                .border_color(Hsla::from(rgba(0x0078d433))),
+            _ => mark.border_dashed().border_color(tk.c(|t| t.accent)),
+        }
+        .into_any_element()
     }
 
     /// The keyboard focus ring (`.entry-item:focus-visible`: a 2px

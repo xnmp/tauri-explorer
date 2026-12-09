@@ -3494,3 +3494,51 @@ fn a_dismissed_recent_folder_stays_hidden_while_browsed_and_returns_after_a_prev
         assert_eq!(recovered.1, reduced.1);
     }
 }
+
+/// C:7c747ee83 (#438, `quickopen-downvote.spec.ts`): clicking a row's
+/// downvote button keeps the keyboard in Quick Open: the arrows still
+/// move the highlight, typing still filters, Ctrl+Delete still downvotes
+/// and Escape still closes.
+#[gpui_kit::test]
+fn the_downvote_button_leaves_the_keyboard_in_quick_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let paths: Vec<String> = ["notes.txt", "zeta.md", "alpha", "beta"]
+        .iter()
+        .map(|n| s(&fx.root.join(n)))
+        .collect();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for p in &paths {
+                st.add_recent(p, !p.ends_with(".txt") && !p.ends_with(".md"));
+            }
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    let before = quick_open_labels(cx, &fx).len();
+    with_window(cx, &fx, |w, cx| w.hover(("picker-item", 0usize), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click(("quick-open-downvote", 0usize), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(quick_open_labels(cx, &fx).len(), before - 1);
+    assert_eq!(picker_selected(cx, &fx), 0);
+    press(cx, &fx, "down");
+    assert_eq!(picker_selected(cx, &fx), 1, "the arrows still move");
+    keys(cx, &fx, "ctrl-delete");
+    assert_eq!(
+        quick_open_labels(cx, &fx).len(),
+        before - 2,
+        "Ctrl+Delete still works"
+    );
+    type_text(cx, &fx, "zeta");
+    assert_eq!(
+        quick_open_labels(cx, &fx).first().map(String::as_str),
+        Some("zeta.md")
+    );
+    press(cx, &fx, "escape");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "Escape closes"
+    );
+}

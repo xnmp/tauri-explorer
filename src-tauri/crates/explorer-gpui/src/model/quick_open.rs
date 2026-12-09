@@ -185,6 +185,7 @@ mod tests {
     mod coverage {
         use std::cell::Cell;
         use std::path::Path;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
 
         use explorer_platform::files::search_watch::SearchCacheWatch;
@@ -266,6 +267,57 @@ mod tests {
                 "a is no longer the root"
             );
             assert!(!coverage.is_watched(a.path()), "and its watch was released");
+        }
+
+        /// R:files-03: a root whose recursive watch could not be installed
+        /// is not covered, so its listings are walked fresh, never served
+        /// from a cache nothing would invalidate.
+        #[test]
+        fn a_root_whose_watch_failed_is_not_covered() {
+            use explorer_platform::files::watch_observation::test_doubles::Failure;
+            let root = tempfile::tempdir().unwrap();
+            let (coverage, _cache, native) = coverage();
+            native.fail_watch_once(root.path(), Failure::WatchLimit);
+            assert!(!coverage.ensure_watched(root.path()), "not covered");
+            assert!(!coverage.is_watched(root.path()));
+        }
+
+        /// R:files-04 (#1007): cancelling a search reaches watch admission,
+        /// not only the walk: a cancelled search stops waiting on a slow
+        /// recursive registration at once, and the watch that registration
+        /// finishes later is not kept as coverage.
+        #[test]
+        fn a_cancelled_search_leaves_a_slow_registration_and_keeps_no_coverage() {
+            let root = tempfile::tempdir().unwrap();
+            let (coverage, _cache, native) = coverage();
+            let coverage = Arc::new(coverage);
+            let (entered, release) = native.block_successful_watch_once(root.path());
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let waiter = std::thread::spawn({
+                let (coverage, cancelled) = (coverage.clone(), cancelled.clone());
+                let path = root.path().to_path_buf();
+                move || coverage.ensure_watched_cancellable(&path, cancelled)
+            });
+            entered
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the registration started");
+            cancelled.store(true, Ordering::Release);
+            let started = std::time::Instant::now();
+            // Still blocked: the cancelled waiter must not wait for it.
+            let covered = waiter.join().unwrap();
+            assert!(!covered, "a cancelled search is not covered");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            release.send(()).unwrap();
+            // Let the observation's worker finish the late registration.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline && coverage.is_watched(root.path()) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(
+                !coverage.is_watched(root.path()),
+                "the late registration did not become coverage"
+            );
         }
 
         /// Searching another root releases the previous one: its watch ends

@@ -365,6 +365,80 @@ fn the_palette_toggles_preview_and_preview_info(cx: &mut TestAppContext) {
     assert!(labelled(cx, &fx, "Size: 11 bytes"));
 }
 
+/// `preview-command.spec.ts` in each view: the palette's Toggle Preview
+/// Pane (typed into its focused search input) shows and hides it, Space
+/// types into the address bar but toggles the preview back in the list, a
+/// type-ahead keeps its spaces without toggling, and Enter opens a focused
+/// folder.
+#[gpui_kit::test]
+fn preview_commands_work_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane_path = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        let at = format!("{view:?}");
+        select(cx, &fx, "no");
+        for visible in [true, false] {
+            keys(cx, &fx, "ctrl-shift-p");
+            cx.simulate_input(fx.handle, "Toggle Preview Pane");
+            settle(cx, &fx);
+            keys(cx, &fx, "enter");
+            assert_eq!(shown(cx, &fx, "preview-pane"), visible, "{at}: palette");
+            if visible {
+                assert!(
+                    matches!(content(cx, &fx), PreviewContent::Text { ref text, .. } if text == "hello\nworld"),
+                    "{at}"
+                );
+            }
+        }
+
+        keys(cx, &fx, "ctrl-l");
+        keys(cx, &fx, "space");
+        assert!(
+            !shown(cx, &fx, "preview-pane"),
+            "{at}: Space types into the field"
+        );
+        keys(cx, &fx, "escape");
+        select(cx, &fx, "no");
+        lapse(cx, &fx);
+        keys(cx, &fx, "space");
+        assert!(shown(cx, &fx, "preview-pane"), "{at}: Space shows it");
+        assert!(
+            matches!(content(cx, &fx), PreviewContent::Text { .. }),
+            "{at}"
+        );
+        lapse(cx, &fx);
+        keys(cx, &fx, "space");
+        assert!(!shown(cx, &fx, "preview-pane"), "{at}: and hides it");
+
+        lapse(cx, &fx);
+        keys(cx, &fx, "m y space f");
+        assert_eq!(selected_name(cx, &fx), ["my file.txt"], "{at}");
+        assert!(
+            !shown(cx, &fx, "preview-pane"),
+            "{at}: the type-ahead kept its space"
+        );
+
+        select(cx, &fx, "docs");
+        keys(cx, &fx, "enter");
+        assert_eq!(
+            pane_path(cx),
+            s(&fx.root.join("docs")),
+            "{at}: Enter opens the folder"
+        );
+        run(cx, &fx, CommandId::GoBack);
+        assert_eq!(pane_path(cx), s(&fx.root), "{at}");
+    }
+}
+
 // ── Formats ───────────────────────────────────────────────────────────────
 
 #[gpui_kit::test]

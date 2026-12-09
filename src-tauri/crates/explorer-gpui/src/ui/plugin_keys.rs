@@ -1,6 +1,7 @@
-//! The Plugins dialog's plugin sections: the image plugins' API keys (the
-//! WebView's `PluginSettings.svelte` sections "AI / Nano Banana" and "AI /
-//! Upscale", `type: "password"` rows). A key goes from its masked field to the shared plugin
+//! The Plugins dialog's plugin sections: the built-ins' API keys (the
+//! WebView's `PluginSettings.svelte` sections "AI / Nano Banana", "AI /
+//! Rename Suggestions", "AI / Destination Suggestions" and "AI / Upscale",
+//! `type: "password"` rows). A key goes from its masked field to the shared plugin
 //! storage (`model::image_jobs::PluginKeys`) and the field is cleared; the
 //! row only says whether a key is stored, never what it is. The field is
 //! write-only, so Save with it empty changes nothing; Clear removes a
@@ -12,15 +13,44 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
 use crate::model::ai::Secret;
-use crate::model::image_jobs::ImageKind;
+use crate::model::image_jobs::KeyedPlugin;
 use crate::ui::app_state::AppState;
 use crate::ui::settings::text_button;
 use crate::ui::theme::Tokens;
 
+/// The key rows, in the WebView's section order: plugin, section title,
+/// label and help (also the Settings search terms that find Plugins).
+pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
+    (
+        KeyedPlugin::NanoBanana,
+        "AI / Nano Banana",
+        "Gemini API Key",
+        "Required for Nano Banana image editing (right-click images).",
+    ),
+    (
+        KeyedPlugin::AiRename,
+        "AI / Rename Suggestions",
+        "Gemini API Key",
+        "Required for AI rename suggestions (right-click a file \u{2192} Suggest rename).",
+    ),
+    (
+        KeyedPlugin::AiOrganize,
+        "AI / Destination Suggestions",
+        "Gemini API Key",
+        "Required for AI destination suggestions (right-click a file \u{2192} Suggest destination).",
+    ),
+    (
+        KeyedPlugin::Upscale,
+        "AI / Upscale",
+        "fal.ai API Key",
+        "Required for SeedVR2 upscaling (right-click images).",
+    ),
+];
+
 /// One key row: its plugin, label, help and whether a key is stored
 /// (`None` until read).
 struct KeyRow {
-    kind: ImageKind,
+    kind: KeyedPlugin,
     title: &'static str,
     label: &'static str,
     description: &'static str,
@@ -35,20 +65,7 @@ pub struct PluginKeysView {
 
 impl PluginKeysView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let spec = [
-            (
-                ImageKind::NanoBanana,
-                "AI / Nano Banana",
-                "Gemini API Key",
-                "Required for Nano Banana image editing (right-click images).",
-            ),
-            (
-                ImageKind::Upscale,
-                "AI / Upscale",
-                "fal.ai API Key",
-                "Required for SeedVR2 upscaling (right-click images).",
-            ),
-        ];
+        let spec = KEY_ROWS;
         let rows = spec
             .into_iter()
             .map(|(kind, title, label, description)| KeyRow {
@@ -70,7 +87,7 @@ impl PluginKeysView {
     }
 
     /// Whether `kind`'s key is stored (`None` until read).
-    pub fn stored(&self, kind: ImageKind) -> Option<bool> {
+    pub fn stored(&self, kind: KeyedPlugin) -> Option<bool> {
         self.rows
             .iter()
             .find(|r| r.kind == kind)
@@ -97,7 +114,7 @@ impl PluginKeysView {
     /// Save: the field's text goes to the plugin storage and the field is
     /// cleared. An empty field saves nothing: it never shows the stored key,
     /// so an untouched Save must not erase it.
-    pub fn save(&mut self, kind: ImageKind, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save(&mut self, kind: KeyedPlugin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self
             .rows
             .iter()
@@ -115,11 +132,11 @@ impl PluginKeysView {
     }
 
     /// Clear: removes the stored key.
-    pub fn clear(&mut self, kind: ImageKind, cx: &mut Context<Self>) {
+    pub fn clear(&mut self, kind: KeyedPlugin, cx: &mut Context<Self>) {
         self.store(kind, Secret::new(String::new()), cx);
     }
 
-    fn store(&mut self, kind: ImageKind, key: Secret, cx: &mut Context<Self>) {
+    fn store(&mut self, kind: KeyedPlugin, key: Secret, cx: &mut Context<Self>) {
         let saved = AppState::get(cx).plugin_keys.set_key(kind, key);
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let result = saved.await;

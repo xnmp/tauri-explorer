@@ -750,17 +750,21 @@ pub enum Section {
     Behavior,
     Terminal,
     Experimental,
+    /// The Plugins link: its own section, shown for its own terms and the
+    /// plugins' names, descriptions and settings rows (`SettingsDialog.svelte`).
+    Plugins,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Ai,
         Section::Appearance,
         Section::NavBar,
         Section::Behavior,
         Section::Terminal,
         Section::Experimental,
+        Section::Plugins,
         Section::Shortcuts,
     ];
 
@@ -772,6 +776,7 @@ impl Section {
             Section::Behavior => "Behavior",
             Section::Terminal => "Terminal",
             Section::Experimental => "Experimental",
+            Section::Plugins => "Plugins",
             Section::Shortcuts => "Keyboard Shortcuts",
         }
     }
@@ -784,6 +789,7 @@ impl Section {
             Section::Behavior => "behavior",
             Section::Terminal => "terminal",
             Section::Experimental => "experimental",
+            Section::Plugins => "plugins",
             Section::Shortcuts => "shortcuts",
         }
     }
@@ -1373,10 +1379,11 @@ pub const SHORTCUTS_TERMS: &[&str] = &[
     "keybindings",
     "hotkeys",
     "Click on a shortcut to change it",
-    // The section also holds the Plugins link.
-    "Plugins",
-    "Open Plugins",
 ];
+
+/// The Plugins section's own search terms; the plugins' names,
+/// descriptions and settings rows come from [`RowContext::plugin_terms`].
+pub const PLUGINS_TERMS: &[&str] = &["Plugins", "install enable disable extensions packages"];
 
 pub fn row(key: SettingKey) -> &'static SettingRow {
     ROWS.iter()
@@ -1433,6 +1440,7 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
             translucency_available: explorer_platform::translucency::platform_material().is_some(),
             translucency_on: false,
             has_wallpaper: false,
+            plugin_terms: &[],
         },
     )
 }
@@ -1447,6 +1455,10 @@ pub struct RowContext {
     pub translucency_on: bool,
     /// A background image is set: only then does Wallpaper Blur show.
     pub has_wallpaper: bool,
+    /// What else finds the Plugins section: every plugin's name and
+    /// description and its settings sections' titles, labels and
+    /// descriptions.
+    pub plugin_terms: &'static [&'static str],
 }
 
 /// [`visible_sections`] with explicit platform translucency availability and
@@ -1477,6 +1489,8 @@ pub fn visible_sections_for(
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)
+            } else if section == Section::Plugins {
+                matches_query(query, &[PLUGINS_TERMS, ctx.plugin_terms].concat())
             } else if section == Section::Ai {
                 matches_query(query, AI_TERMS)
             } else {

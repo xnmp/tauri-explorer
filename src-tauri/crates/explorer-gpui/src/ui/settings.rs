@@ -864,15 +864,15 @@ impl SettingsView {
                     .font_weight(FontWeight::NORMAL)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
                     .into_any_element(),
-                text_button("settings-open-plugins", "Open Plugins", tk)
-                    .test_support()
-                    .mt(tk.px(8.))
-                    .px(tk.px(12.))
-                    .py(tk.px(8.))
-                    .font_weight(FontWeight::NORMAL)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
-                    .into_any_element(),
             ]
+        } else if section == Section::Plugins {
+            vec![text_button("settings-open-plugins", "Open Plugins", tk)
+                .test_support()
+                .px(tk.px(12.))
+                .py(tk.px(8.))
+                .font_weight(FontWeight::NORMAL)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
+                .into_any_element()]
         } else {
             let n = rows.len();
             rows.iter()
@@ -1172,6 +1172,7 @@ impl Render for SettingsView {
                 translucency_available: state.platform_material.is_some(),
                 translucency_on: state.settings.translucency,
                 has_wallpaper: !state.settings.background_image.is_empty(),
+                plugin_terms: crate::ui::plugins::settings_terms(),
             },
         );
         let error = state.settings_error.clone();

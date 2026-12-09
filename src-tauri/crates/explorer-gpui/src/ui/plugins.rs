@@ -129,6 +129,31 @@ impl Host {
 }
 
 /// Whether built-in `id` is on: the user's choice, else its default.
+/// What finds the Plugins link in Settings beyond its own terms: every
+/// built-in's name and description, and the Plugins dialog's settings
+/// sections' titles, labels and help (`SettingsDialog.svelte`'s Plugins
+/// `sectionVisible`).
+pub fn settings_terms() -> &'static [&'static str] {
+    static TERMS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        use crate::ui::plugins_dialog::{RENAME_COUNT, RENAME_INLINE};
+        let mut terms: Vec<&'static str> = built_ins()
+            .into_iter()
+            .flat_map(|p| [p.name, p.description])
+            .collect();
+        for (_, title, label, help) in crate::ui::plugin_keys::KEY_ROWS {
+            terms.extend([title, label, help]);
+        }
+        terms.extend([
+            RENAME_COUNT.0,
+            RENAME_COUNT.1,
+            RENAME_INLINE.0,
+            RENAME_INLINE.1,
+        ]);
+        terms
+    });
+    TERMS.as_slice()
+}
+
 pub fn is_enabled(plugin: &BuiltIn, cx: &App) -> bool {
     AppState::get(cx)
         .store

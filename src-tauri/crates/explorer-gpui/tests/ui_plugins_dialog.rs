@@ -85,9 +85,9 @@ fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
     fx.keys(cx, "ctrl-,");
     // Settings search is fuzzy like the WebView's (`matchesSettingsQuery`), so
     // a bare "plugins" also lists rows whose long descriptions hold those
-    // letters in order and pushes the link below the fold; the section's own
-    // terms ("hotkeys" + "plugins") narrow it to the link.
-    cx.simulate_input(fx.handle, "hotkeys plugins");
+    // letters in order and pushes the link below the fold; the Plugins
+    // section's own terms narrow it to the link.
+    cx.simulate_input(fx.handle, "extensions packages");
     fx.settle(cx);
     click(cx, &fx, "settings-open-plugins");
     assert!(dialog(cx, &fx).is_some());
@@ -296,4 +296,79 @@ fn the_dialog_keeps_its_rows_inside_it_at_any_width(cx: &mut TestAppContext) {
         });
         layout::assert_clean(&s, &format!("plugins dialog at {width}px"));
     }
+}
+
+/// `plugins-settings-menu.spec.ts` "Settings opens a separate Plugins menu
+/// and changes persist there": the AI plugins' Gemini API Key rows ("AI /
+/// Rename Suggestions", "AI / Destination Suggestions") store their key in
+/// the plugin storage the WebView reads (`plugin.ai-organize.json`'s
+/// `apiKey`), and reopening the dialog shows it stored. The field is
+/// write-only: the key is never drawn.
+#[gpui_kit::test]
+fn the_ai_plugins_gemini_keys_save_to_their_plugin_storage(cx: &mut TestAppContext) {
+    use explorer_gpui::model::image_jobs::{KeyedPlugin, MemoryKeys};
+    let keys = MemoryKeys::default();
+    let store = keys.clone();
+    let fx = fixture(cx, Scripted::available(), &["notes.md"], &[], move |s| {
+        s.plugin_keys = std::sync::Arc::new(store)
+    });
+    fx.keys(cx, "ctrl-,");
+    cx.simulate_input(fx.handle, "Gemini API Key");
+    fx.settle(cx);
+    // The key rows find the Plugins section (the search is fuzzy, so other
+    // rows match too: the link is the last section, scrolled to).
+    fx.with_window(cx, |w, cx| {
+        w.scroll(
+            "settings-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-4000.))),
+            cx,
+        )
+    });
+    fx.settle(cx);
+    assert!(
+        !fx.with_window(cx, |w, _| w.try_find("settings-open-keybindings").is_some()),
+        "the Keyboard Shortcuts link is its own section and does not match"
+    );
+    click(cx, &fx, "settings-open-plugins");
+    assert!(dialog(cx, &fx).is_some(), "Settings hands off to Plugins");
+    let texts = fx.texts_in(cx, "plugin-keys");
+    for want in ["AI / Rename Suggestions", "AI / Destination Suggestions"] {
+        assert!(texts.contains(&want.to_string()), "{want} in {texts:?}");
+    }
+    assert_eq!(fx.texts_in(cx, "plugin-key-state-ai-organize"), ["Not set"]);
+    click(cx, &fx, "plugin-key-field-ai-organize");
+    cx.simulate_input(fx.handle, "settings-menu-test-key");
+    fx.settle(cx);
+    click(cx, &fx, "plugin-key-save-ai-organize");
+    let stored = |p: KeyedPlugin| keys.0.lock().unwrap().get(&p).cloned();
+    assert_eq!(
+        stored(KeyedPlugin::AiOrganize).as_deref(),
+        Some("settings-menu-test-key")
+    );
+    assert_eq!(stored(KeyedPlugin::AiRename), None, "only its own plugin");
+    assert_eq!(stored(KeyedPlugin::NanoBanana), None);
+    fx.keys(cx, "escape");
+    assert!(dialog(cx, &fx).is_none());
+    open(cx, &fx);
+    assert_eq!(
+        fx.texts_in(cx, "plugin-key-state-ai-organize"),
+        ["Stored"],
+        "the key persists"
+    );
+    let all = fx.with_window(cx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(!all.iter().any(|t| t.contains("settings-menu-test-key")));
+    // Clear removes it; the rename row is independent.
+    click(cx, &fx, "plugin-key-clear-ai-organize");
+    assert_eq!(stored(KeyedPlugin::AiOrganize).as_deref(), Some(""));
+    fx.keys(cx, "escape");
+    fx.keys(cx, "ctrl-,");
+    assert!(fx.ws.read_with(cx, |ws, _| matches!(
+        ws.overlay(),
+        Some(Overlay::Settings(_))
+    )));
 }

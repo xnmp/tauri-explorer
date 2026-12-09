@@ -193,15 +193,17 @@ fn write_atomic(path: &Path, map: &Map<String, Value>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let name = target
         .file_name()
-        .ok_or_else(|| std::io::Error::other("settings path has no file name"))?
-        .to_string_lossy()
-        .into_owned();
+        .ok_or_else(|| std::io::Error::other("settings path has no file name"))?;
     let mut bytes =
         serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     let (tmp, mut file) = loop {
         let sequence = TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let candidate = dir.join(format!(".{name}.tmp-{}-{sequence}", std::process::id()));
+        // Built as an OsString: a non-UTF-8 file name stays exact.
+        let mut temp_name = std::ffi::OsString::from(".");
+        temp_name.push(name);
+        temp_name.push(format!(".tmp-{}-{sequence}", std::process::id()));
+        let candidate = dir.join(temp_name);
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]

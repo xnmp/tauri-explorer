@@ -694,6 +694,15 @@ impl GitGraphView {
         };
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
+                // Invalidate at once, not after the debounce: a load in
+                // flight must not cache what it read before this change,
+                // even if the graph is hidden before the reload.
+                if this
+                    .update(cx, |this, cx| this.evict_repo_cache(cx))
+                    .is_err()
+                {
+                    break;
+                }
                 let seen = change_floor(&mut rx, cx).await;
                 if this
                     .update(cx, |this, cx| {
@@ -756,6 +765,9 @@ impl GitGraphView {
         let root = self.graph.root().to_string();
         let filter = self.graph.filter.clone();
         cx.global_mut::<AppState>().git_graph_cache.log_loads += 1;
+        // Before the read: a change seen while it runs means its snapshot
+        // must not be cached.
+        let generation = AppState::get(cx).git_graph_cache.generation(&root);
         let cancelled = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancelled.clone());
         let job = cx
@@ -769,7 +781,7 @@ impl GitGraphView {
                     this.cancel = None;
                     let new_len = this.graph.rows().len();
                     this.list.splice(0..prev_len, new_len);
-                    this.load_working(ticket, floor, cx);
+                    this.load_working(ticket, floor, generation, cx);
                     this.load_branch_statuses(cx);
                     this.load_branch_authors(cx);
                     if let Some((t, oid)) = this.graph.reload_detail() {
@@ -787,7 +799,13 @@ impl GitGraphView {
     /// The status scan for the uncommitted row, after the history painted
     /// (A:013). A newer reload drops it. Once landed, publishes the complete
     /// snapshot into `AppState::git_graph_cache` (#505).
-    fn load_working(&mut self, ticket: u64, floor: std::time::Instant, cx: &mut Context<Self>) {
+    fn load_working(
+        &mut self,
+        ticket: u64,
+        floor: std::time::Instant,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.graph.root().to_string();
         let state = AppState::get(cx);
         let scans = state.status_scans.clone();
@@ -810,7 +828,7 @@ impl GitGraphView {
                         let filter = this.graph.filter.clone();
                         cx.global_mut::<AppState>()
                             .git_graph_cache
-                            .put(&root, &filter, snap);
+                            .put(&root, &filter, snap, generation);
                         lease_cached_repos(cx);
                     }
                     cx.emit(GraphEvent::TargetsChanged);

@@ -118,6 +118,11 @@ pub struct Snapshot {
 #[derive(Debug, Default)]
 pub struct GraphSnapshotCache {
     entries: Vec<(CacheKey, Snapshot)>,
+    /// Per repository, how many times its snapshots were invalidated. A
+    /// load records it before reading and publishes only if it is
+    /// unchanged, so a change seen during the read never leaves a stale
+    /// snapshot behind.
+    generations: std::collections::HashMap<String, u64>,
     /// Count of backend `load_history` invocations (test probe for #505).
     pub log_loads: u64,
 }
@@ -153,7 +158,24 @@ impl GraphSnapshotCache {
         Some(snap)
     }
 
-    pub fn put(&mut self, root: &str, filter: &GraphFilter, snapshot: Snapshot) {
+    /// `root`'s invalidation count, to pass to [`Self::put`].
+    pub fn generation(&self, root: &str) -> u64 {
+        self.generations.get(root).copied().unwrap_or_default()
+    }
+
+    /// Keeps `snapshot`, read after [`Self::generation`] returned
+    /// `generation`, unless `root` was invalidated since. Returns whether
+    /// it was kept.
+    pub fn put(
+        &mut self,
+        root: &str,
+        filter: &GraphFilter,
+        snapshot: Snapshot,
+        generation: u64,
+    ) -> bool {
+        if self.generation(root) != generation {
+            return false;
+        }
         let key = CacheKey::new(root, filter);
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             self.entries.remove(pos);
@@ -163,10 +185,12 @@ impl GraphSnapshotCache {
             let excess = self.entries.len() - GRAPH_CACHE_MAX;
             self.entries.drain(..excess);
         }
+        true
     }
 
     /// Drops every cached variant of `root` (all filters and local-only modes).
     pub fn evict_repo(&mut self, root: &str) {
+        *self.generations.entry(root.to_string()).or_default() += 1;
         self.entries.retain(|(k, _)| k.root != root);
     }
 
@@ -1783,19 +1807,39 @@ mod tests {
             local_only: true,
             ..Default::default()
         };
-        cache.put(&root, &default_filter, snap.clone());
-        cache.put(&root, &local_filter, snap.clone());
+        cache.put(&root, &default_filter, snap.clone(), 0);
+        cache.put(&root, &local_filter, snap.clone(), 0);
         assert!(cache.get(&root, &default_filter).is_some());
         cache.evict_repo(&root);
         assert!(cache.get(&root, &default_filter).is_none());
         assert!(cache.get(&root, &local_filter).is_none());
 
         for i in 0..(GRAPH_CACHE_MAX + 4) {
-            cache.put(&format!("/repo/{i}"), &default_filter, snap.clone());
+            cache.put(&format!("/repo/{i}"), &default_filter, snap.clone(), 0);
         }
         assert_eq!(cache.len(), GRAPH_CACHE_MAX);
         assert!(cache.get("/repo/0", &default_filter).is_none());
         assert!(cache.get("/repo/4", &default_filter).is_some());
+    }
+
+    /// A snapshot read before an invalidation is not kept: the change may
+    /// postdate the read.
+    #[test]
+    fn a_snapshot_read_before_an_invalidation_is_not_kept() {
+        let (_d, root) = repo();
+        let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
+        let mut cache = GraphSnapshotCache::default();
+        let filter = GraphFilter::default();
+        let read_at = cache.generation(&root);
+        cache.evict_repo(&root); // a change lands during the read
+        assert!(!cache.put(&root, &filter, snap.clone(), read_at));
+        assert!(cache.get(&root, &filter).is_none());
+        assert!(cache.put(&root, &filter, snap, cache.generation(&root)));
+        // Another repository's change does not matter.
+        let other = cache.generation("/elsewhere");
+        cache.evict_repo("/elsewhere");
+        assert_eq!(cache.generation(&root), read_at + 1);
+        assert_eq!(cache.generation("/elsewhere"), other + 1);
     }
 
     #[test]

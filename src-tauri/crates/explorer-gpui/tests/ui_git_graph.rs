@@ -3538,6 +3538,58 @@ fn twelve_hidden_graphs_remount_from_cache_without_reloading(cx: &mut TestAppCon
     assert_eq!(row_oids(cx, &fx)[0], fresh);
 }
 
+/// GG2 review: a change seen while the first load of a graph runs must
+/// not leave that load's snapshot cached. The graph's own watch used to
+/// invalidate only after its 300 ms debounce, and the cache's watch is
+/// taken only once a snapshot is kept, so hiding the graph inside that
+/// window kept a snapshot from before the change and reopening trusted it.
+#[gpui_kit::test]
+fn a_change_during_the_first_load_keeps_its_snapshot_out_of_the_cache(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    // Show the graph and report a change in one step, before any of the
+    // load's work has run.
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let (watcher, root) = (fx.watcher.clone(), fx.root.clone());
+    let heard = pane.update(cx, |p, cx| {
+        p.restore_graph(&s(&root), cx);
+        watcher.changed(&root)
+    });
+    assert!(
+        heard > 0,
+        "the change reaches the graph's watch while its load runs"
+    );
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.roots().len()),
+        0,
+        "nothing cached yet"
+    );
+    // The load (history and status scan) finishes; the debounce has not,
+    // since the test clock does not advance.
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "git-graph"));
+    // Hidden inside the debounce window: its reload never runs.
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| p.toggle_graph(w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(
+        cx.update(|cx| !AppState::get(cx)
+            .git_graph_cache
+            .roots()
+            .contains(&s(&fx.root))),
+        "nothing read before the change is cached"
+    );
+    let loads = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads),
+        loads + 1,
+        "reopening reads the history again"
+    );
+}
+
 /// The staged and unstaged diffs of one file open independently, one at a
 /// time, and unstaging retires the stale working-tree patch
 /// (`e2e-tauri/specs/git-cache-lifetime.spec.ts`).

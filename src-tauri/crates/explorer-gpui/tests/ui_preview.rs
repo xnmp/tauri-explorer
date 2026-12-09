@@ -454,6 +454,7 @@ fn images_show_with_their_pixel_size(cx: &mut TestAppContext) {
             // The first image is fitted to the default 2048 edge, which
             // 1500 pixels fit: it is its own original.
             rendition: None,
+            decoded: 1500 * 1000,
         }
     );
     assert!(shown(cx, &fx, "preview-image"));
@@ -505,6 +506,7 @@ fn a_large_image_previews_a_rendition_and_fullscreen_the_original(cx: &mut TestA
         path,
         pixels,
         rendition: Some(rendition),
+        ..
     } = content(cx, &fx)
     else {
         panic!("a rendition: {:?}", content(cx, &fx));
@@ -1911,9 +1913,9 @@ fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut T
     );
 }
 
+/// Whether the preview keeps `path` decoded.
 fn image_cached(cx: &mut TestAppContext, path: &Path) -> bool {
-    let source = gpui_kit::ImageSource::from(path.to_path_buf());
-    cx.update(|cx| source.is_asset_cached(cx))
+    cx.update(|cx| cx.has_asset::<explorer_gpui::ui::preview::picture::PreviewPicture>(&s(path)))
 }
 
 /// Records every state the preview shows, as its observers see it.
@@ -1995,6 +1997,97 @@ fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppConte
     settle(cx, &fx);
     assert!(labelled(cx, &fx, "Pixels: 8 \u{d7} 6"));
     assert!(image_cached(cx, &pic2), "reloaded");
+}
+
+/// The decoded picture the pane draws: its first frame's size and its
+/// frame count.
+fn drawn_picture(cx: &mut TestAppContext, fx: &Fixture) -> Option<((i32, i32), usize)> {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    let source = preview(cx, fx, |p| p.image_source().map(str::to_string))?;
+    for _ in 0..2 {
+        let drawn = cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&source));
+        if let Some(picture) = drawn {
+            let picture = picture.ok()?;
+            let size = picture.size(0);
+            return Some(((size.width.0, size.height.0), picture.frame_count()));
+        }
+        settle(cx, fx);
+    }
+    None
+}
+
+/// The pane's own picture loader keeps to the decode budget (#208, A:185):
+/// a small animation animates, one too large to keep whole draws its first
+/// frame with its real Pixels, and content whose real format is over the
+/// budget is refused whatever its name.
+#[gpui_kit::test]
+fn pictures_are_decoded_within_the_budget(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fn gif(w: u16, h: u16, frames: u32) -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..frames {
+            b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+            b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+    fs::write(fx.root.join("anim.gif"), gif(30, 20, 12)).unwrap();
+    // 20 frames of 2048² would keep 320 MiB.
+    fs::write(fx.root.join("big.gif"), gif(2048, 2048, 20)).unwrap();
+    fs::write(fx.root.join("bomb.svg"), gif(65_535, 65_535, 2)).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+
+    select(cx, &fx, "an");
+    assert_eq!(drawn_picture(cx, &fx), Some(((30, 20), 12)), "animates");
+    select(cx, &fx, "big");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("2048 \u{d7} 2048"));
+    let big = fx.root.join("big.gif");
+    assert!(image_cached(cx, &big), "drawn through the pane's loader");
+    let unbounded = gpui_kit::Resource::from(big.clone());
+    assert!(
+        !cx.update(|cx| cx.has_asset::<gpui_kit::ImgResourceLoader>(&unbounded)),
+        "never through GPUI's own"
+    );
+    assert_eq!(
+        drawn_picture(cx, &fx),
+        Some(((2048, 2048), 1)),
+        "its first frame, still"
+    );
+    select(cx, &fx, "bo");
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert!(!shown(cx, &fx, "preview-image"));
+}
+
+/// A file rewritten under the same path while its picture is remembered
+/// draws the new pixels on a revisit: the old decode is dropped as stale,
+/// not served again under the same path.
+#[gpui_kit::test]
+fn a_revisit_after_an_edit_draws_the_new_pixels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pic2 = fx.root.join("pic2.png");
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert_eq!(drawn_picture(cx, &fx), Some(((4, 5), 1)));
+    select(cx, &fx, "no");
+    assert!(image_cached(cx, &pic2), "remembered");
+    image::RgbaImage::new(8, 6).save(&pic2).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("8 \u{d7} 6"));
+    assert_eq!(
+        drawn_picture(cx, &fx),
+        Some(((8, 6), 1)),
+        "the new pixels, not the old decode"
+    );
 }
 
 /// Writes a `w`×`h` 32-bit BMP (`w`·`h` = 20 keeps the file size) to

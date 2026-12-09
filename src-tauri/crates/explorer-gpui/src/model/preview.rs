@@ -13,6 +13,7 @@ use crate::domain::preview::{
     MAX_FOLDER_DESCENT, TEXT_READ_LIMIT,
 };
 use crate::domain::{paths, wire};
+use crate::model::picture;
 
 /// The file a preview shows, with the version that keys its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +51,14 @@ pub enum PreviewContent {
     /// `path` is the wire path; `pixels` its header dimensions (the
     /// source's, even when a rendition is drawn). `rendition` is a cached
     /// display-sized copy for the docked pane (#1054); fullscreen and a
-    /// failed or skipped rendition draw the original.
+    /// failed or skipped rendition draw the original. `decoded` is the
+    /// pixels a decode of the original keeps: every animated frame, or an
+    /// SVG's raster (`model::picture::Probe::decoded_pixels`).
     Image {
         path: String,
         pixels: Option<(u32, u32)>,
         rendition: Option<String>,
+        decoded: u64,
     },
     /// A folder's or ZIP's children. `collapsed_root` is the single-folder
     /// chain the preview descended ("a/b").
@@ -188,6 +192,7 @@ impl PreviewState {
                 path,
                 pixels,
                 rendition,
+                ..
             } if next.kind() == PreviewKind::Image => {
                 Some((rendition.clone().unwrap_or_else(|| path.clone()), *pixels))
             }
@@ -271,13 +276,17 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
     match subject.kind() {
         PreviewKind::Directory => load_folder(&path),
         PreviewKind::Zip => load_zip(&path),
-        PreviewKind::Image => match image_pixels(&path) {
-            Ok(pixels) => PreviewContent::Image {
+        // The picture itself is decoded when drawn, from its own read and
+        // checked again (`model::picture::decode`); this read gives the
+        // Pixels row, the error, and what the decode will keep.
+        PreviewKind::Image => match picture::read(&path).and_then(|b| picture::probe(&b)) {
+            Ok(probe) => PreviewContent::Image {
                 path: subject.path.clone(),
-                pixels,
+                pixels: Some(probe.pixels),
                 rendition: None,
+                decoded: probe.decoded_pixels(),
             },
-            Err(()) => PreviewContent::Error("Cannot preview image".into()),
+            Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
         },
         kind if kind.reads_text() => match read_text(&path) {
             Ok(text) => text_content(kind, &subject.name, text),
@@ -369,54 +378,6 @@ pub fn read_text(path: &Path) -> Result<String, String> {
         ));
     }
     decode_text(bytes)
-}
-
-/// Header-only dimensions. `Ok(None)` for an image whose size is unknown
-/// but which may still render; `Err` when the file cannot be read at all.
-/// The header size of the image at `path`. An error when it cannot be
-/// read, does not parse, or is too large to decode safely
-/// ([`preview::image_decodable`], #208): the picture would not draw.
-fn image_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
-    let meta = std::fs::metadata(path).map_err(|_| ())?;
-    if !meta.is_file() || !preview::image_decodable(meta.len(), None) {
-        return Err(());
-    }
-    let pixels = header_pixels(path)?;
-    if !preview::image_decodable(meta.len(), pixels) {
-        return Err(());
-    }
-    Ok(pixels)
-}
-
-fn header_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
-    let is_svg = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    if is_svg {
-        let data = std::fs::read(path).map_err(|_| ())?;
-        return Ok(usvg::Tree::from_data(&data, &usvg::Options::default())
-            .ok()
-            .map(|t| {
-                let size = t.size();
-                (size.width().round() as u32, size.height().round() as u32)
-            }));
-    }
-    let Ok(reader) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) else {
-        return Ok(None);
-    };
-    if reader.format().is_none() {
-        // Not a format this build reads: the picture may still draw.
-        return Ok(None);
-    }
-    match reader.into_dimensions() {
-        Ok(pixels) => Ok(Some(pixels)),
-        // A format without its decoder here: unknown size, not an error.
-        Err(image::ImageError::Unsupported(_)) => Ok(None),
-        // A header that does not parse: the picture cannot draw either
-        // (`preview-selection-stability.spec.ts`: the error replaces it).
-        Err(_) => Err(()),
-    }
 }
 
 fn read_children(dir: &Path) -> std::io::Result<Vec<FolderChild>> {
@@ -567,6 +528,7 @@ mod tests {
             path: "/d/b.png".into(),
             pixels: Some((4, 4)),
             rendition: None,
+            decoded: 16,
         };
         st.show_ready(fake("b.png"), remembered.clone());
         assert!(!st.is_loading(), "nothing to wait for");
@@ -587,6 +549,7 @@ mod tests {
             path: p.into(),
             pixels: Some((9000, 9000)),
             rendition: None,
+            decoded: 9000 * 9000,
         };
         assert!(st.apply(load.ticket, img("/d/a.jpg")));
         assert!(
@@ -617,6 +580,7 @@ mod tests {
                 path: "/d/a.png".into(),
                 pixels: Some((2, 2)),
                 rendition: Some("/cache/a.preview.jpg".into()),
+                decoded: 4,
             },
         );
         st.show(Some(fake("b.png")));
@@ -852,6 +816,7 @@ mod tests {
                 path: wire::to_wire(&png),
                 pixels: Some((3, 2)),
                 rendition: None,
+                decoded: 6,
             }
         );
         let svg = dir.path().join("a.svg");
@@ -864,6 +829,7 @@ mod tests {
             load(&subject(&svg, false)),
             PreviewContent::Image {
                 pixels: Some((40, 30)),
+                decoded: 4800, // drawn at twice its size
                 ..
             }
         ));
@@ -954,6 +920,68 @@ mod tests {
             load(&subject(&huge, false)),
             PreviewContent::Error("Cannot preview image".into())
         );
+    }
+
+    /// A GIF of `frames` 1×1 images on a `w`×`h` screen.
+    fn gif(w: u16, h: u16, frames: u32) -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..frames {
+            b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+            b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+
+    /// The reviewer's bypasses (#208, A:185): the budget comes from the
+    /// content, whatever the name, and counts what the decode keeps.
+    #[test]
+    fn the_image_budget_reads_the_content_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            load(&subject(&path, false))
+        };
+        let refused = PreviewContent::Error("Cannot preview image".into());
+        assert_eq!(
+            write("bomb.svg", &gif(65_535, 65_535, 2)),
+            refused,
+            "a GIF named .svg: past 16384 a side"
+        );
+        assert_eq!(write("broken.svg", b"<svg width="), refused);
+        assert_eq!(write("icon.icns", b"icns\0\0\0\x10it32\0\0\0\x08"), refused);
+        assert_eq!(write("photo.avif", b"\0\0\0\x1cftypavif\0\0\0\0"), refused);
+        // 22 KB holding 1000 frames of 8192²: the first frame only.
+        assert!(matches!(
+            write("bomb.gif", &gif(8192, 8192, 1000)),
+            PreviewContent::Image {
+                pixels: Some((8192, 8192)),
+                decoded: 67_108_864,
+                ..
+            }
+        ));
+        assert!(matches!(
+            write("spin.gif", &gif(30, 20, 12)),
+            PreviewContent::Image {
+                pixels: Some((30, 20)),
+                decoded: 7200,
+                ..
+            }
+        ));
+        let big_svg =
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8192" height="8192"></svg>"#;
+        match write("big.svg", big_svg.as_bytes()) {
+            PreviewContent::Image {
+                pixels: Some((8192, 8192)),
+                decoded,
+                ..
+            } => assert!(decoded * 4 <= 256 * 1024 * 1024, "{decoded}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

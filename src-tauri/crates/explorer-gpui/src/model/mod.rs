@@ -25,6 +25,7 @@ pub mod open_history;
 pub mod open_with;
 pub mod pane;
 pub mod peek;
+pub mod picture;
 pub mod platform;
 pub mod plugins;
 pub mod preview;

@@ -36,6 +36,7 @@ use gpui_kit::component::spinner::Spinner;
 
 mod diff;
 pub(crate) mod fit;
+pub mod picture;
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {
@@ -363,6 +364,7 @@ impl PreviewView {
                 Variant::Edge(_) => Some(hit.source),
                 Variant::Original => None,
             },
+            decoded: hit.decoded,
         })
     }
 
@@ -377,12 +379,13 @@ impl PreviewView {
         )
     }
 
-    /// Remembers the picture `subject` shows: `variant` drawn from `source`.
+    /// Remembers the picture `subject` shows: `variant` drawn from `source`,
+    /// whose original's decode keeps `decoded` pixels.
     fn remember(
         &mut self,
         subject: &PreviewSubject,
         source: String,
-        pixels: Option<(u32, u32)>,
+        (pixels, decoded): (Option<(u32, u32)>, u64),
         variant: Variant,
     ) {
         let dropped = self.images.store(
@@ -391,6 +394,7 @@ impl PreviewView {
             CachedImage {
                 source,
                 pixels,
+                decoded,
                 variant,
             },
         );
@@ -473,6 +477,7 @@ impl PreviewView {
                 path,
                 pixels,
                 rendition,
+                ..
             } = &mut content
             {
                 if !fullscreen && preview::wants_rendition(path, *pixels, max_edge) {
@@ -486,13 +491,14 @@ impl PreviewView {
                         path,
                         pixels,
                         rendition,
+                        decoded,
                     } = this.state.content().clone()
                     {
                         let (source, variant) = match rendition {
                             Some(made) => (made, Variant::Edge(max_edge)),
                             None => (path, Variant::Original),
                         };
-                        this.remember(&shown, source, pixels, variant);
+                        this.remember(&shown, source, (pixels, decoded), variant);
                     }
                     this.track_drawn();
                     this.sync_spinner(cx);
@@ -516,11 +522,18 @@ impl PreviewView {
         if on {
             self.focus.focus(window, cx);
             // Fullscreen draws the original: remember it too.
-            if let (Some(subject), PreviewContent::Image { path, pixels, .. }) =
-                (self.state.subject().cloned(), self.state.content().clone())
+            if let (
+                Some(subject),
+                PreviewContent::Image {
+                    path,
+                    pixels,
+                    decoded,
+                    ..
+                },
+            ) = (self.state.subject().cloned(), self.state.content().clone())
             {
                 if !self.state.is_loading() {
-                    self.remember(&subject, path, pixels, Variant::Original);
+                    self.remember(&subject, path, (pixels, decoded), Variant::Original);
                 }
             }
         } else {
@@ -543,6 +556,7 @@ impl PreviewView {
             path,
             pixels,
             rendition: None,
+            decoded,
         } = self.state.content()
         else {
             return;
@@ -551,7 +565,7 @@ impl PreviewView {
         if !preview::wants_rendition(path, *pixels, max_edge) {
             return;
         }
-        let (path, pixels) = (path.clone(), *pixels);
+        let (path, pixels, decoded) = (path.clone(), *pixels, *decoded);
         let fetch = model::rendition(path.clone(), max_edge);
         self.rendition_task = Some(cx.spawn(async move |this, cx| {
             let made = fetch.await;
@@ -560,7 +574,12 @@ impl PreviewView {
                 if let Some(made) = made {
                     if this.state.add_rendition(&path, made.clone()) {
                         if let Some(subject) = this.state.subject().cloned() {
-                            this.remember(&subject, made, pixels, Variant::Edge(max_edge));
+                            this.remember(
+                                &subject,
+                                made,
+                                (pixels, decoded),
+                                Variant::Edge(max_edge),
+                            );
                         }
                         this.track_drawn();
                         this.generation += 1;
@@ -1059,7 +1078,7 @@ impl PreviewView {
         // natural size, its pans and the checkerboard are unscaled.
         let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
-        let picture = img(wire::native(path))
+        let picture = img(picture::source(path))
             .object_fit(ObjectFit::Contain)
             .id("preview-image")
             .test_support()
@@ -1715,11 +1734,7 @@ impl PreviewView {
         let mut evictions = std::mem::take(&mut self.evictions);
         evictions.dedup();
         for path in evictions {
-            let resource = Resource::from(wire::native(&path));
-            if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
-                cx.drop_image(image, Some(window));
-            }
-            cx.remove_asset::<ImgResourceLoader>(&resource);
+            picture::evict(&path, window, cx);
         }
     }
 }

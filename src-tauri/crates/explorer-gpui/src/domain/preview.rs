@@ -589,23 +589,6 @@ pub fn vertical_content_floor(height: f32) -> f32 {
     96f32.min(0.4 * height)
 }
 
-/// Whether the preview may decode an image of `file_bytes` whose header
-/// claims `pixels` (#208, security audit S1): a crafted header would
-/// otherwise make the decoder allocate gigabytes, and the whole file is
-/// read. The bounds are the platform's thumbnail decode limits; an unknown
-/// size passes on the file size alone.
-pub fn image_decodable(file_bytes: u64, pixels: Option<(u32, u32)>) -> bool {
-    use explorer_platform::thumbnails::{
-        MAX_IMAGE_ALLOC_BYTES, MAX_IMAGE_DIM, MAX_IMAGE_FILE_BYTES,
-    };
-    if file_bytes > MAX_IMAGE_FILE_BYTES {
-        return false;
-    }
-    pixels.is_none_or(|(w, h)| {
-        w <= MAX_IMAGE_DIM && h <= MAX_IMAGE_DIM && w as u64 * h as u64 * 4 <= MAX_IMAGE_ALLOC_BYTES
-    })
-}
-
 /// How long a load runs before the preview shows its spinner
 /// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
 /// flashes one.
@@ -968,37 +951,6 @@ mod tests {
         sort_children(&mut children);
         let names: Vec<_> = children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["apple", "Éclair", "zed"]);
-    }
-
-    #[test]
-    fn image_decodes_are_bounded_by_size_and_claimed_pixels() {
-        use explorer_platform::thumbnails::{MAX_IMAGE_DIM, MAX_IMAGE_FILE_BYTES};
-        assert!(image_decodable(1_000, Some((4000, 3000))));
-        assert!(
-            image_decodable(1_000, None),
-            "unknown size: the file decides"
-        );
-        assert!(
-            image_decodable(MAX_IMAGE_FILE_BYTES, Some((8192, 8192))),
-            "64M px x 4 = 256 MB"
-        );
-        assert!(
-            !image_decodable(MAX_IMAGE_FILE_BYTES + 1, None),
-            "too large a file"
-        );
-        assert!(
-            !image_decodable(1_000, Some((MAX_IMAGE_DIM + 1, 1))),
-            "too wide"
-        );
-        assert!(
-            !image_decodable(1_000, Some((1, MAX_IMAGE_DIM + 1))),
-            "too tall"
-        );
-        assert!(
-            !image_decodable(1_000, Some((16_384, 16_384))),
-            "1 GB to decode"
-        );
-        assert!(!image_decodable(1_000, Some((u32::MAX, u32::MAX))));
     }
 
     #[test]

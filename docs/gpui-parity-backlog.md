@@ -448,7 +448,7 @@ Scar rows (3):
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
 | `L:1361-html-zoom-reflow` | Deferred (FEATURE-NOT-PORTED: the shell has no HTML preview zoom; HTML draws through gpui-component TextView with no isolated document or fit. The rule (zoom scales a fixed Fit layout of max(1280, pane), never re-lays out at pane / scale) applies when `LB:html-preview` (batch PV) ports the zoom) | preview | #1361 — HTML preview zoom reflowed instead of magnifying |
-| `A:185` | HONOURED-TESTED (batch PR1: `model::preview::tests::crafted_or_oversized_images_are_refused_before_decoding`, fails with the gate removed) | preview | 2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208) |
+| `A:185` | HONOURED-TESTED (batch PR1: the preview's own loader decodes within the budget from one read, format sniffed from the content, frames and SVG scale counted; `model::picture::tests`, `domain::image_budget::tests`, `ui_preview::pictures_are_decoded_within_the_budget`, each failing with its check removed) | preview | 2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208) |
 | `C:f2f5b3a0c` | Deferred (FEATURE-NOT-PORTED: same fix as L:1361-html-zoom-reflow; no HTML preview zoom until `LB:html-preview`, batch PV) | preview | fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363) |
 
 ### Batch PR2: Preview content and thumbnails

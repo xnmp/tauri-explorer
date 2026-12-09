@@ -853,14 +853,16 @@ fn a_replaced_image_is_not_served_from_the_opening_picture(cx: &mut TestAppConte
     settle(cx, &fx);
     assert!(editor(cx, &fx).is_none());
     cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
-    let resource = gpui_kit::Resource::from(explorer_gpui::domain::wire::native(&source));
+    let resource = source.to_string();
     wait_for(
         cx,
         &fx,
         "the preview's picture of the replaced file",
         |cx| {
             cx.update_window(fx.handle, |_, w, cx| {
-                match w.get_asset::<gpui_kit::ImgResourceLoader>(&resource, cx) {
+                match w
+                    .get_asset::<explorer_gpui::ui::preview::picture::PreviewPicture>(&resource, cx)
+                {
                     Some(Ok(image)) => {
                         assert_eq!(image.size(0).width.0, 312, "the cached original was served");
                         true

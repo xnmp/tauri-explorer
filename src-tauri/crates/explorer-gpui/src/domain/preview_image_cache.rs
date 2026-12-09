@@ -41,6 +41,9 @@ pub struct CachedImage {
     pub source: String,
     /// The original's pixel size (the info row's Pixels).
     pub pixels: Option<(u32, u32)>,
+    /// Pixels a decode of the original keeps: every animated frame, or an
+    /// SVG's raster (0 when unknown).
+    pub decoded: u64,
     pub variant: Variant,
 }
 
@@ -76,10 +79,14 @@ struct Entry {
     pixels: u64,
 }
 
-/// The decoded size of `image`: the original's pixels, or the rendition's,
-/// scaled to fit its edge. An unknown size counts as a full edge square.
+/// The decoded size of `image`: what the original's decode keeps (every
+/// frame of an animation, an SVG's raster), or the rendition's pixels,
+/// scaled to fit its edge (a rendition is one still frame). An unknown
+/// size counts as the most it could be: a full edge square, or the whole
+/// decode budget for an original.
 fn decoded_pixels(image: &CachedImage) -> u64 {
     match (image.variant, image.pixels) {
+        (Variant::Original, _) if image.decoded > 0 => image.decoded,
         (Variant::Original, Some((w, h))) => w as u64 * h as u64,
         (Variant::Edge(edge), Some((w, h))) => {
             let long = w.max(h).max(1) as f64;
@@ -87,7 +94,7 @@ fn decoded_pixels(image: &CachedImage) -> u64 {
             ((w as f64 * scale).round() * (h as f64 * scale).round()) as u64
         }
         (Variant::Edge(edge), None) => edge as u64 * edge as u64,
-        (Variant::Original, None) => 0,
+        (Variant::Original, None) => crate::domain::image_budget::MAX_DECODED_PIXELS,
     }
 }
 
@@ -220,9 +227,14 @@ mod tests {
     use super::*;
 
     fn original(path: &str, w: u32, h: u32) -> CachedImage {
+        animation(path, w, h, 1)
+    }
+
+    fn animation(path: &str, w: u32, h: u32, frames: u64) -> CachedImage {
         CachedImage {
             source: path.into(),
             pixels: Some((w, h)),
+            decoded: w as u64 * h as u64 * frames,
             variant: Variant::Original,
         }
     }
@@ -231,6 +243,7 @@ mod tests {
         CachedImage {
             source: source.into(),
             pixels: Some((w, h)),
+            decoded: w as u64 * h as u64,
             variant: Variant::Edge(edge),
         }
     }
@@ -383,8 +396,40 @@ mod tests {
         let unknown = CachedImage {
             source: "/r".into(),
             pixels: None,
+            decoded: 0,
             variant: Variant::Edge(1024),
         };
         assert_eq!(decoded_pixels(&unknown), 1024 * 1024);
+    }
+
+    /// The bound counts what decodes keep: every frame of an animation,
+    /// and an original of unknown size as the whole decode budget.
+    #[test]
+    fn animations_and_unknown_originals_count_what_their_decode_keeps() {
+        let mut c = PreviewImageCache::default();
+        // 16 animated GIFs of 1000×1000 × 30 frames: 480M pixels (~1.9 GB)
+        // if each counted one frame.
+        let mut kept = 0;
+        for i in 0..16 {
+            let path = format!("/anim{i}.gif");
+            c.store(&path, V1, animation(&path, 1000, 1000, 30));
+            kept = c.len();
+        }
+        assert_eq!(kept, 1, "each 30M-pixel animation evicts the last");
+
+        let mut c = PreviewImageCache::default();
+        c.store("/a.png", V1, original("/a.png", 1000, 1000));
+        let unknown = CachedImage {
+            source: "/u.png".into(),
+            pixels: None,
+            decoded: 0,
+            variant: Variant::Original,
+        };
+        let dropped = c.store("/u.png", V1, unknown);
+        assert_eq!(
+            dropped.evicted,
+            vec!["/a.png".to_string()],
+            "not counted as 0"
+        );
     }
 }

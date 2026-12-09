@@ -111,6 +111,8 @@ scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("la
 scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select("notes"), final_wait=2.0)
 scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select("math"), final_wait=3.0,
       notes="markdown-math.spec.ts: KaTeX inline and display formulas; prices and code stay text.")
+scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=select("page"), final_wait=2.0,
+      notes="html-preview.spec.ts: the zoom bar over a white page laid out 1280px wide and scaled to fit.")
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
 

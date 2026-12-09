@@ -83,11 +83,11 @@ L:1323-permanent-peek-drop	lesson	Permanent peek drop destinations	Drop on peek 
 L:1324-list-peek-full-flow	lesson	List peek overflow has explicit expansion stages (#1324)	+N more expands in column then full-flow stages	more button,overflow,peek,list	RULE	HONOURED-TESTED	-	folder-peek
 L:1325-caretless-open-placement	lesson	Caretless Open action placement	Title wrapper pushed Open button to far edge	open button,layout,gap	N/A-WEBVIEW	-	-	folder-peek
 L:1330-list-peek-lineage	lesson	List peek lineage	Outer folder guide line missing in List cards	guide line,nested peek,list	RULE	HONOURED-UNTESTED	-	folder-peek
-L:1332-html-preview	lesson	HTML preview needs a document boundary	Sandboxed iframe; no 200-line cap; 512KiB read cap	html preview,scripts,truncated tags,sandbox	RULE	HONOURED-UNTESTED	-	preview
+L:1332-html-preview	lesson	HTML preview needs a document boundary	Sandboxed iframe; no 200-line cap; 512KiB read cap	html preview,scripts,truncated tags,sandbox	RULE	HONOURED-TESTED	-	preview
 L:1351-pointer-focus-visible-ring	lesson	#1351 — clicked rows drew the keyboard ring on macOS/Windows	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 L:1357-list-peek-startup-budget	lesson	List peek refactor exceeded the startup budget	Gzip bundle size cap exceeded by 1 byte	bundle size,gzip,startup,budget	N/A-WEBVIEW	-	-	other
 L:1360-list-column-stage-less	lesson	#1360 — List peek column stage had no way back to the compact card	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
-L:1361-html-zoom-reflow	lesson	#1361 — HTML preview zoom reflowed instead of magnifying	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
+L:1361-html-zoom-reflow	lesson	#1361 — HTML preview zoom reflowed instead of magnifying	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	HONOURED-TESTED	-	preview
 L:1365-list-peek-in-place	lesson	#1365 — List peek-in-place: opening a folder and +N more never move its header	Uniform fit so stage change cannot move header	header jumps,pans sideways,peek,list	RULE	HONOURED-TESTED	-	folder-peek
 L:1367-ci-scoping	lesson	#1367 — PR CI scoping and the slow Playwright install	Playwright image in container jobs; apt mirror slow	ci,slow install,playwright image,timeouts	N/A-INFRA	-	-	other
 L:1368-e2e-impact-map	lesson	Coverage-based E2E selection: what browser coverage cannot see	V8 coverage test-impact selection blind spots	test selection,coverage,under-selection	N/A-INFRA	-	-	other
@@ -741,7 +741,7 @@ C:a7fa7a8e6	commit	fix: stop the startup frame sampler forcing a WebKit ResizeOb
 C:79f29be55	commit	fix: keep open command palette live for late Git targets (#1236) (#1398)	Registry not reactive; open list not refreshed	palette,git targets,late load,missing checkout	RULE	HONOURED-TESTED	-	palette-commands
 C:209b126b4	commit	fix: let Less return a List peek column to its compact card (#1360) (#1364)	Stage memory stores expansions only; no collapse API	less button,column stage,shrink,peek	RULE	HONOURED-TESTED	-	folder-peek
 C:91059588c	commit	fix: place caretless Details Open action at the Name column's right end (#1359) (#1362)	Details Open action placement CSS	details,open action,caret	N/A-WEBVIEW	-	-	file-list-views
-C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	FEATURE-NOT-PORTED	-	preview
+C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	HONOURED-TESTED	-	preview
 C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351)	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#1337)	list peek collapse after full expansion	peek,collapse,list	RULE	HONOURED-TESTED	-	folder-peek
 C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	FEATURE-NOT-PORTED	-	folder-peek

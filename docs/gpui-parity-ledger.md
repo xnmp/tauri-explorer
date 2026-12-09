@@ -177,7 +177,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `graph-gutter-resize.spec.ts` | Partial | `gutter_and_column_resize_drag_keyboard_zoom_and_retire` (pointer drag at 80%/150% zoom, inverted Author drag, mid-drag retire without persistence, keyboard Arrow/Home/End preserving selection); pixel check pending (`run.sh --dry-run` exit 3 in sandbox) |
 | `hover-responsiveness.spec.ts` | N/A (WebView) | CSS animated hover settling |
 | `html-document-icons.spec.ts` | Gap | No per-type document icons |
-| `html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width |
+| `html-preview.spec.ts` | Partial | Ported, pixel check pending: a 1280px page scaled to Fit with the zoom bar, centre-keeping zoom and sideways scroll (`tests/ui_html_preview.rs`); no CSS layout (`<style>`, widths, grid, media queries) and no keyboard focus on the bar (backlog `LB:html-preview-r1`/`-r2`) |
 | `icon-shadow-filter.spec.ts` | N/A (WebView) | CSS filter on icons |
 | `image-crop.spec.ts` | Ported | Batch IE (`9e1100211`): Crop Image… opens the editor; drags, keys, pixel fields, zoom and pan, Reset, Save copy and confirmed Replace save exactly the selected pixels (tests/ui_image_crop.rs; parity scenes crop-editor, crop-editor-narrow) |
 | `image-editor.spec.ts` | Ported | Batch IE: the core editor without packages saves the captured crop (ui_image_crop::dragged_edges_save_exactly_the_selected_pixels); the plugin-editor cases mount a package's Svelte tool: N/A (WebView) under ADR 0033 |

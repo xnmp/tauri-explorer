@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 mod diff;
 pub(crate) mod fit;
+pub mod html;
 pub mod math;
 pub mod pdf;
 pub mod picture;
@@ -190,6 +191,8 @@ pub struct PreviewView {
     pdf: Option<(u64, Entity<pdf::PdfViewer>, Subscription)>,
     /// The shown Markdown's math: what it asks the helper for (#1393).
     math: math::Typesetter,
+    /// The HTML document's zoom, kept across reloads of one file.
+    html: html::HtmlState,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
@@ -241,6 +244,7 @@ impl PreviewView {
             diff_task: None,
             pdf: None,
             math: math::Typesetter::default(),
+            html: html::HtmlState::default(),
         }
     }
 
@@ -1715,13 +1719,12 @@ impl PreviewView {
             }
             PreviewContent::Html { source } => {
                 let document = self.document();
-                self.render_document(
-                    markdown::links(TextView::html(id, source.clone()))
-                        .image_source(move |uri| picture::document_source(&document, uri))
-                        .selectable(true),
-                    font,
-                    tk,
-                )
+                let view = markdown::links(TextView::html(id, source.clone()))
+                    .image_source(move |uri| picture::document_source(&document, uri))
+                    .selectable(true)
+                    .into_any_element();
+                let path = self.subject().map(|s| s.path.clone());
+                self.render_html(path, view, tk, cx)
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),

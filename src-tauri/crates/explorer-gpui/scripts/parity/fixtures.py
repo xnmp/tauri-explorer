@@ -28,6 +28,14 @@ GIT_DATE = "2026-11-18T09:00:00+00:00"
 
 # markdown-math.spec.ts's document (`mock-invoke.ts` math.md): two inline
 # formulas, a display block, prices and code left as text.
+# html-preview.spec.ts's isolated document: no script runs, nothing remote
+# loads; the preview fits its 1280px desktop layout into the pane.
+HTML_PAGE = (
+    "<!doctype html><html><body><h1>Project overview</h1><p>A rendered HTML document.</p>"
+    "<ul><li>Design complete</li><li>Ready for review</li></ul>"
+    "<p>" + "Revenue grew in every region this quarter. " * 30 + "</p></body></html>"
+)
+
 MATH = (
     "# Math\n\nInline Euler: $e^{i\\pi} + 1 = 0$ and also \\(a^2 + b^2 = c^2\\).\n\n"
     "Prices stay text: it costs $5 and $10 in total.\n\n"
@@ -267,6 +275,7 @@ def build(home: Path) -> Path:
     (root / "Nested" / "level one" / "sibling.md").write_text("# Sibling\n")
     (root / "notes.md").write_text(MARKDOWN)
     (root / "math.md").write_text(MATH)
+    (root / "page.html").write_text(HTML_PAGE)
     (root / "word_counts.rs").write_text(RUST)
     (root / "largest.ts").write_text(TS)
     (root / "totals.py").write_text(PY)

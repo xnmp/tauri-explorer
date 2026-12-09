@@ -23,6 +23,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod git_graph;
 pub mod history;
+pub mod html_zoom;
 pub mod image_budget;
 pub mod image_crop;
 pub mod image_resolution;

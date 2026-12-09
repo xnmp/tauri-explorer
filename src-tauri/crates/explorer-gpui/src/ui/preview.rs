@@ -13,6 +13,7 @@ use gpui_kit::component::{resize_handle, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::contributions::InfoSection;
 use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source, Target};
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
@@ -53,6 +54,27 @@ pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
 
 /// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
 const FOLDER_ROW: f32 = 24.0;
+
+/// `--preview-info-inset`: the horizontal inset of the Preview chrome, its
+/// info rows and the plugins' Preview-info sections, so they line up
+/// (`PreviewPane.svelte`). 16px docked right, 12px in a top or bottom dock.
+fn info_inset(vertical: bool) -> f32 {
+    if vertical {
+        12.
+    } else {
+        16.
+    }
+}
+
+/// `.preview-sections` docked right: `flex: 0 1 min(40%, 24rem)`, a size
+/// from the pane alone, so the picture keeps its box whatever the sections
+/// hold.
+const SECTIONS_SHARE: f32 = 0.4;
+const SECTIONS_MAX: f32 = 384.;
+
+/// A top or bottom dock's content floor beside plugin sections
+/// (`minmax(min(96px, 40%), 1fr)`): the sections yield first.
+const CONTENT_FLOOR: f32 = 96.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewEvent {
@@ -114,6 +136,8 @@ pub struct PreviewView {
     resize_focus: FocusHandle,
     /// The last click on the content opened a link (`remember_link_clicks`).
     link_clicked: Arc<AtomicBool>,
+    /// The plugins' Preview-info sections' own scroll region.
+    sections_scroll: ScrollHandle,
     /// The viewport when a resize began: a window resize ends it.
     resize_viewport: Option<Size<Pixels>>,
     /// The docked frame as last laid out: a drag starts from the size on
@@ -181,6 +205,7 @@ impl PreviewView {
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
+            sections_scroll: ScrollHandle::new(),
             resize_viewport: None,
             frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             viewport: Size::default(),
@@ -689,12 +714,15 @@ impl PreviewView {
                             .items_start()
                             .gap(tk.px(6.))
                             .pt(tk.px(16.))
-                            .px(tk.px(16.))
+                            .px(tk.px(info_inset(false)))
                             .pb(tk.px(14.))
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                     } else {
-                        d.items_center().gap(tk.px(8.)).px(tk.px(16.)).py(tk.px(8.))
+                        d.items_center()
+                            .gap(tk.px(8.))
+                            .px(tk.px(info_inset(true)))
+                            .py(tk.px(8.))
                     }
                 })
                 .child(
@@ -751,7 +779,7 @@ impl PreviewView {
             .flex_none()
             .when(vertical, |d| {
                 d.gap(tk.px(2.))
-                    .px(tk.px(12.))
+                    .px(tk.px(info_inset(true)))
                     .py(tk.px(8.))
                     .border_b_1()
                     .border_color(tk.c(|t| t.divider))
@@ -773,12 +801,19 @@ impl PreviewView {
                     .gap(tk.px(8.))
                     .min_w_0()
                     .when(!vertical, |d| {
-                        d.px(tk.px(16.)).py(tk.px(8.)).when(i < last, |d| {
-                            d.border_b_1().border_color(tk.c(|t| t.divider))
-                        })
+                        d.px(tk.px(info_inset(false)))
+                            .py(tk.px(8.))
+                            .when(i < last, |d| {
+                                d.border_b_1().border_color(tk.c(|t| t.divider))
+                            })
                     })
                     .child(
                         div()
+                            .id(SharedString::from(format!(
+                                "preview-info-label-{}",
+                                row.label
+                            )))
+                            .test_support()
                             .flex_none()
                             .text_color(tk.c(|t| t.text_tertiary))
                             .child(row.label),
@@ -792,6 +827,103 @@ impl PreviewView {
                             .child(row.value.clone().test_text(row.value)),
                     )
             }))
+            .into_any_element()
+    }
+
+    /// `.preview-sections`: the plugins' Preview-info sections, drawn from
+    /// their data at the host's inset across the pane's width, above a
+    /// divider. Docked right the region is sized by the pane alone
+    /// (`flex: 0 1 min(40%, 24rem)`) and longer sections scroll inside it;
+    /// a top or bottom dock gives it the height its content needs, and it
+    /// yields (scrolling) before the content's floor.
+    fn render_sections(
+        &self,
+        sections: Vec<(String, InfoSection)>,
+        vertical: bool,
+        tk: &Tokens,
+    ) -> AnyElement {
+        let inset = tk.px(info_inset(vertical));
+        div()
+            .id("preview-sections")
+            .test_support()
+            .map(|d| {
+                if vertical {
+                    d.flex_shrink(1.)
+                } else {
+                    d.flex_basis(relative(SECTIONS_SHARE))
+                        .max_h(tk.px(SECTIONS_MAX))
+                        .flex_shrink(1.)
+                }
+            })
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.sections_scroll)
+            .border_t_1()
+            .border_color(tk.c(|t| t.divider))
+            .child(
+                div()
+                    .id("preview-sections-content")
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .children(sections.into_iter().map(|(key, section)| {
+                        // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
+                        // semibold heading, 12px paragraphs and a 6rem label
+                        // column.
+                        let id = |part: String| {
+                            SharedString::from(format!("preview-section-{key}{part}"))
+                        };
+                        div()
+                            .id(id(String::new()))
+                            .test_support()
+                            .flex()
+                            .flex_col()
+                            .py(tk.px(10.))
+                            .px(inset)
+                            .text_size(tk.px(12.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(
+                                div()
+                                    .id(id("-heading".into()))
+                                    .test_support()
+                                    .mb(tk.px(6.))
+                                    .text_size(tk.px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .child(section.heading),
+                            )
+                            .children(section.paragraphs.into_iter().enumerate().map(
+                                |(i, text)| {
+                                    div()
+                                        .id(id(format!("-text-{i}")))
+                                        .test_support()
+                                        .aria_label(text.clone())
+                                        .mb(tk.px(6.))
+                                        .child(text)
+                                },
+                            ))
+                            .child(div().flex().flex_col().gap(tk.px(4.)).children(
+                                section.rows.into_iter().map(|(label, value)| {
+                                    div()
+                                        .id(id(format!("-row-{label}")))
+                                        .test_support()
+                                        .aria_label(format!("{label}: {value}"))
+                                        .flex()
+                                        .gap(tk.px(8.))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .w(tk.px(96.))
+                                                .text_color(tk.c(|t| t.text_tertiary))
+                                                .child(label),
+                                        )
+                                        .child(div().flex_1().min_w_0().child(value))
+                                }),
+                            ))
+                    })),
+            )
             .into_any_element()
     }
 
@@ -1547,7 +1679,32 @@ impl PreviewView {
             .then(|| self.render_header(!vertical, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
+        let sections = show_info
+            .then(|| self.subject())
+            .flatten()
+            .map(|s| {
+                AppState::get(cx)
+                    .plugins
+                    .registry
+                    .preview_sections(&wire::display(&s.name), s.is_dir)
+            })
+            .filter(|sections| !sections.is_empty())
+            .map(|sections| self.render_sections(sections, vertical, &tk));
         let body = self.render_body(&settings, &tk, cx);
+        // Beside sections, a top or bottom dock's content keeps a floor of
+        // min(96px, 40%) of the dock's preferred height.
+        let body = if vertical && sections.is_some() {
+            let dock = current_dock_size(self, &settings, position);
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(tk.px(CONTENT_FLOOR.min(dock * SECTIONS_SHARE)))
+                .child(body)
+                .into_any_element()
+        } else {
+            body
+        };
         let root = div()
             .id("preview-pane")
             .test_support()
@@ -1588,9 +1745,13 @@ impl PreviewView {
                     .children(header)
                     .children(info),
             )
+            .children(sections)
             .child(body)
         } else {
-            root.children(header).child(body).children(info)
+            root.children(header)
+                .child(body)
+                .children(info)
+                .children(sections)
         };
         if self.fullscreen {
             return root

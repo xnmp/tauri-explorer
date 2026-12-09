@@ -3556,3 +3556,225 @@ fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mu
     clean(cx, "tiles with the preview shown again");
     assert_eq!(tiles(cx), docked);
 }
+
+// ── Plugin Preview-info sections (ADR 0033: contributions as data;
+// `preview-selection-stability.spec.ts`, `preview-image-stable-info.spec.ts`,
+// `preview-info-vertical-dock.spec.ts`) ──────────────────────────────────
+
+/// The demo plugin's section paragraph that names the subject.
+const DEMO_TEXT: &str = "preview-section-demo.info-text-0";
+
+fn demo_plugin(cx: &mut TestAppContext, fx: &Fixture, on: bool) {
+    cx.update(|cx| ui::plugins::set_enabled("demo", on, cx));
+    settle(cx, fx);
+}
+
+/// Registers a section of 60 rows from a plugin of its own, as a long
+/// provenance section would be.
+fn tall_section(cx: &mut TestAppContext, fx: &Fixture) {
+    use explorer_gpui::domain::contributions::{InfoSection, Owner, PreviewFor};
+    cx.update(|cx| {
+        let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+        registry.add_owner(Owner {
+            id: "tall".into(),
+            name: "Tall".into(),
+            position: 99,
+        });
+        registry
+            .register(ui::plugins::preview_info(
+                "tall",
+                "tall.info",
+                PreviewFor::Files,
+                InfoSection {
+                    heading: "Tall".into(),
+                    paragraphs: Vec::new(),
+                    rows: (0..60)
+                        .map(|i| (format!("Row {i}"), "{name}".into()))
+                        .collect(),
+                },
+            ))
+            .unwrap();
+        cx.refresh_windows();
+    });
+    settle(cx, fx);
+}
+
+/// How far the sections' content runs past their region (`scrollHeight -
+/// clientHeight`).
+fn sections_overflow(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    let region = bounds(cx, fx, "preview-sections");
+    let content = bounds(cx, fx, "preview-sections-content");
+    // The region's top border sits above its content.
+    f32::from(content.size.height + px(1.) - region.size.height)
+}
+
+/// A section draws below the host's info for a file, names it, and lines
+/// up with the host's name (docked right, with its labels too) in every
+/// dock across the pane's full width. It describes files only, and leaves
+/// with its plugin.
+#[gpui_kit::test]
+fn plugin_preview_info_sections_share_the_host_inset_in_every_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    select(cx, &fx, "pic1");
+    assert!(labelled(cx, &fx, "Demo info: pic1.png"));
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let name = bounds(cx, &fx, "preview-filename").left();
+        let text = bounds(cx, &fx, DEMO_TEXT).left();
+        assert!(
+            (text - name).abs() < px(0.5),
+            "{dock:?}: {text:?} vs {name:?}"
+        );
+        if dock == Dock::Right {
+            let label = bounds(cx, &fx, "preview-info-label-Size").left();
+            assert!(
+                (text - label).abs() < px(0.5),
+                "{dock:?}: {text:?} vs {label:?}"
+            );
+        }
+        let pane = bounds(cx, &fx, "preview-pane");
+        let region = bounds(cx, &fx, "preview-sections");
+        assert!(
+            region.left() >= pane.left() && region.left() - pane.left() <= px(1.5),
+            "{dock:?}: full width {region:?} in {pane:?}"
+        );
+        assert!((region.right() - pane.right()).abs() <= px(0.5), "{dock:?}");
+    }
+    select(cx, &fx, "docs");
+    assert!(!shown(cx, &fx, "preview-sections"), "a folder: files only");
+    select(cx, &fx, "notes");
+    assert!(labelled(cx, &fx, "Demo info: notes.txt"));
+    demo_plugin(cx, &fx, false);
+    assert!(!shown(cx, &fx, "preview-sections"), "gone with its plugin");
+}
+
+/// Docked right, the sections' region is sized by the pane alone
+/// (`flex: 0 1 min(40%, 24rem)`): a tall section scrolls inside it, the
+/// picture keeps its rect, and nothing else overflows the pane.
+#[gpui_kit::test]
+fn tall_plugin_info_scrolls_in_its_own_region_and_never_moves_the_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 380.);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    select(cx, &fx, "pic1");
+    let short = bounds(cx, &fx, "preview-image");
+    assert!(sections_overflow(cx, &fx) <= 1., "the demo section fits");
+    tall_section(cx, &fx);
+    assert!(shown(cx, &fx, "preview-section-tall.info"));
+    assert_eq!(
+        bounds(cx, &fx, "preview-image"),
+        short,
+        "the picture does not move"
+    );
+    let pane = bounds(cx, &fx, "preview-pane");
+    let region = bounds(cx, &fx, "preview-sections");
+    assert!(
+        sections_overflow(cx, &fx) > 100.,
+        "the tall section overflows its region"
+    );
+    assert!(
+        region.bottom() <= pane.bottom() + px(0.5),
+        "{region:?} in {pane:?}"
+    );
+    assert!(
+        region.size.height <= (pane.size.height * 0.4).min(px(384.)) + px(1.),
+        "min(40%, 24rem): {region:?} in {pane:?}"
+    );
+    let last = "preview-section-tall.info-row-Row 59";
+    assert!(
+        bounds(cx, &fx, last).top() > region.bottom(),
+        "below the fold"
+    );
+    input(cx, &fx, scroll(region.center(), -5000., Default::default()));
+    let row = bounds(cx, &fx, last);
+    assert!(
+        row.bottom() <= region.bottom() + px(0.5) && row.top() >= region.top(),
+        "scrolled into view: {row:?} in {region:?}"
+    );
+    assert_eq!(
+        bounds(cx, &fx, "preview-image"),
+        short,
+        "only the section scrolled"
+    );
+}
+
+/// The chrome above a vertical dock's picture: the name row and the
+/// sections.
+fn chrome_bottom(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::Pixels {
+    ["preview-filename", "preview-info", "preview-sections"]
+        .into_iter()
+        .map(|id| bounds(cx, fx, id).bottom())
+        .fold(px(0.), |a, b| a.max(b))
+}
+
+/// Top and bottom docks give a section its own full-width row as tall as
+/// it needs, with the picture right after it; docked right the picture
+/// stays above the info.
+#[gpui_kit::test]
+fn a_vertical_dock_fits_plugin_info_and_draws_the_picture_right_after_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    for dock in [Dock::Bottom, Dock::Top] {
+        update_settings(cx, &fx, |s| s.preview_pane_height = 480.);
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let at = format!("{dock:?}");
+        assert!(sections_overflow(cx, &fx) <= 1., "{at}: no inner scrollbar");
+        let chrome = chrome_bottom(cx, &fx);
+        let image = bounds(cx, &fx, "preview-image");
+        let pane = bounds(cx, &fx, "preview-pane");
+        assert!(image.top() >= chrome, "{at}: {image:?} under {chrome:?}");
+        assert!(image.top() - chrome <= px(32.), "{at}: no dead space");
+        assert!(image.bottom() <= pane.bottom() + px(0.5), "{at}");
+        assert!(image.size.height < px(1000.), "{at}: scaled to fit");
+        let header = bounds(cx, &fx, "preview-filename");
+        let info = bounds(cx, &fx, "preview-info");
+        assert!(
+            bounds(cx, &fx, "preview-sections").top()
+                >= header.bottom().max(info.bottom()) - px(0.5),
+            "{at}: the sections row follows the name row"
+        );
+    }
+    update_settings(cx, &fx, |s| s.preview_pane_width = 420.);
+    run(cx, &fx, Dock::Right.command());
+    select(cx, &fx, "pic1");
+    assert!(sections_overflow(cx, &fx) <= 1.);
+    let image = bounds(cx, &fx, "preview-image");
+    let pane = bounds(cx, &fx, "preview-pane");
+    assert!(image.bottom() <= bounds(cx, &fx, "preview-info").top());
+    assert!(image.size.width <= pane.size.width && image.top() >= pane.top());
+}
+
+/// The 240px default is too short for the name row, the whole section and
+/// the picture: the section scrolls, and the picture keeps a usable height
+/// (`minmax(min(96px, 40%), 1fr)`) inside the dock.
+#[gpui_kit::test]
+fn a_short_vertical_dock_scrolls_only_the_section_and_keeps_a_usable_picture(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    update_settings(cx, &fx, |s| s.preview_pane_height = 240.);
+    run(cx, &fx, Dock::Bottom.command());
+    select(cx, &fx, "pic1");
+    assert!(
+        sections_overflow(cx, &fx) > 0.,
+        "the section is the scroll container"
+    );
+    let pane = bounds(cx, &fx, "preview-pane");
+    let image = bounds(cx, &fx, "preview-image");
+    let content = bounds(cx, &fx, "preview-content");
+    assert!(
+        content.bottom() <= pane.bottom() + px(0.5),
+        "nothing else overflows"
+    );
+    assert!(image.size.height >= px(48.), "a usable picture: {image:?}");
+    assert!(image.top() >= chrome_bottom(cx, &fx));
+    assert!(image.bottom() <= pane.bottom() + px(0.5));
+}

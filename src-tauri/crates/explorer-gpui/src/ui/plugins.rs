@@ -13,7 +13,9 @@ use std::rc::Rc;
 
 use gpui_kit::{App, WeakEntity, Window};
 
-use crate::domain::contributions::{self, Applies, Contribution, Kind, MenuGroup, Owner, Registry};
+use crate::domain::contributions::{
+    self, Applies, Contribution, InfoSection, Kind, MenuGroup, Owner, PreviewFor, Registry,
+};
 use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::{ShowToast, WorkspaceView};
@@ -260,9 +262,27 @@ fn toast(window: &mut Window, cx: &mut App, message: String) {
     window.dispatch_action(Box::new(ShowToast(ToastKind::Info, message)), cx);
 }
 
-/// The demo plugin (`src/lib/plugins/demo`): a command and a context-menu
-/// item, the smallest proof that contributions come and go with their
-/// plugin.
+/// A Preview-info section contribution: data the host draws, labelled by
+/// its heading. It runs nothing, so its handler is a no-op.
+pub fn preview_info(
+    owner: &str,
+    key: &str,
+    applies: PreviewFor,
+    section: InfoSection,
+) -> Contribution<Handler> {
+    Contribution {
+        key: key.into(),
+        owner: owner.into(),
+        label: section.heading.clone(),
+        kind: Kind::PreviewInfo { applies, section },
+        handler: Rc::new(|_, _, _| Ok(())),
+    }
+}
+
+/// The demo plugin (`src/lib/plugins/demo`): a command, a context-menu
+/// item and a Preview-info section (`DemoPreviewInfo.svelte`, shaped like a
+/// provenance section), the smallest proof that contributions come and go
+/// with their plugin.
 fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
     let hello: Handler = Rc::new(|_, window, cx| {
         toast(window, cx, "Hello from the demo plugin".into());
@@ -294,6 +314,27 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
         MenuGroup::Plugin,
         Applies::AnySelection,
         greet,
+    ));
+    // `when: subject.kind === "target" || subject.entry.kind === "file"`:
+    // the shell has no Preview targets, so files.
+    let _ = r.register(preview_info(
+        owner,
+        "demo.info",
+        PreviewFor::Files,
+        InfoSection {
+            heading: "Demo".into(),
+            paragraphs: vec![
+                "Demo info: {name}".into(),
+                "Replace the settings and the people with a calm lakeside scene at dusk, keeping the original framing.".into(),
+            ],
+            rows: [
+                ("Operation", "Demo render"),
+                ("Resolution", "2K"),
+                ("Aspect ratio", "Keep the same"),
+            ]
+            .map(|(label, value)| (label.into(), value.into()))
+            .into(),
+        },
     ));
 }
 

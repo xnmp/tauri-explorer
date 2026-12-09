@@ -589,11 +589,19 @@ fn the_commit_panel_header_and_message_box_match_the_css_heights(cx: &mut TestAp
         };
         near(toggle.size.height, 19.0, "toggle height");
         near(branch.size.height, 19.0, "branch line height");
-        near(message.top() - branch.bottom(), 6.0, "gap above the message");
+        near(
+            message.top() - branch.bottom(),
+            6.0,
+            "gap above the message",
+        );
         near(message.size.height, 52.0, "message box height");
         near(commit.size.height, 26.0, "commit height");
         // Message, 6px, Amend (13px box in a 18px line), 8px, Commit.
-        near(commit.top() - message.bottom(), 6.0 + 18.0 + 8.0, "message to commit");
+        near(
+            commit.top() - message.bottom(),
+            6.0 + 18.0 + 8.0,
+            "message to commit",
+        );
     }
 }
 

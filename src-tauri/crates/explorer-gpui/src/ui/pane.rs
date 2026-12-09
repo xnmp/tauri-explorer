@@ -2516,7 +2516,6 @@ impl PaneView {
         editing: bool,
         tk: &Tokens,
         deco: NameDeco,
-        chip_at_end: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let metrics = self.state.row_metrics;
@@ -2540,6 +2539,7 @@ impl PaneView {
             bold,
             trailing,
             fg_override,
+            chip_at_end,
         } = deco;
         let mut cell = div()
             .flex()
@@ -2934,6 +2934,7 @@ impl PaneView {
                 && self.peek.hovered.as_deref() == Some(path))
             .then(|| self.open_action(path, tk, cx)),
             fg_override: None,
+            chip_at_end: false,
         }
     }
 
@@ -3004,8 +3005,9 @@ impl PaneView {
                 let cell_mono = row_style.is_some_and(|rs| rs.cell_mono);
                 let mono = cell_mono.then(|| crate::ui::theme::mono_font(cx));
                 deco.fg_override = sel_fg;
+                deco.chip_at_end = true;
                 let indent = deco.indent;
-                let name = self.name_cell_with(pos, &texts, editing, &tk, deco, true, cx);
+                let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
                     self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
                 } else {
@@ -3674,6 +3676,9 @@ struct NameDeco {
     trailing: Option<AnyElement>,
     /// Foreground colour override for inverted selected rows (Hairline Ledger).
     fg_override: Option<Hsla>,
+    /// Details: the name takes the cell's spare width, so the Git chip ends
+    /// the cell (`.name-cell`); List keeps it straight after the name.
+    chip_at_end: bool,
 }
 
 pub struct RowTexts {

@@ -251,8 +251,13 @@ impl PaneView {
             // wider than a line, and the clamp's ellipsis ends the natural
             // second line). The lines are laid out here, in design px,
             // because GPUI's own wrapping and `line_clamp` do neither.
-            let width = tile_width - 2.0 * self.state.tile_layout.inset_x;
-            let lines = label_lines(&texts.name, width, open, cx);
+            //
+            // Widths are device px: the text is painted at the rounded
+            // `tk.px(13.)` and the label sits inside the rounded insets, so
+            // measuring in design px let a line paint wider than its label.
+            let width =
+                tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
+            let lines = label_lines(&texts.name, width, tk.px(13.), open, cx);
             div()
                 .id(SharedString::from(format!("tile-name-{}", texts.path)))
                 .test_support()
@@ -972,17 +977,25 @@ fn outline_element(
         .into_any_element()
 }
 
+/// A name, label width bits, font size bits and weight.
+type LabelKey = (String, u32, u32, bool);
+
 thread_local! {
     /// Laid-out names by (name, width, bold): measuring shapes text, and
     /// every visible tile asks each frame. Cleared when it grows large.
-    static LABEL_LINES: std::cell::RefCell<HashMap<(String, u32, bool), Vec<String>>> =
+    static LABEL_LINES: std::cell::RefCell<HashMap<LabelKey, Vec<String>>> =
         std::cell::RefCell::default();
 }
 
-/// A tile name's lines in a label `width` design px wide, shaped in the UI
-/// font at the label's 13px (semibold for an open folder).
-fn label_lines(name: &str, width: f32, bold: bool, cx: &App) -> Vec<String> {
-    let key = (name.to_string(), width.to_bits(), bold);
+/// A tile name's lines in a label `width` device px wide, shaped in the UI
+/// font at `size` (semibold for an open folder).
+fn label_lines(name: &str, width: f32, size: Pixels, bold: bool, cx: &App) -> Vec<String> {
+    let key = (
+        name.to_string(),
+        width.to_bits(),
+        f32::from(size).to_bits(),
+        bold,
+    );
     if let Some(hit) = LABEL_LINES.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
@@ -1000,7 +1013,7 @@ fn label_lines(name: &str, width: f32, bold: bool, cx: &App) -> Vec<String> {
             underline: None,
             strikethrough: None,
         };
-        f32::from(system.layout_line(text, px(13.), &[run], None).width)
+        f32::from(system.layout_line(text, size, &[run], None).width)
     };
     let lines = tile_label::lay_out(name, width, 2, &measure);
     LABEL_LINES.with(|c| {

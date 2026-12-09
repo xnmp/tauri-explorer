@@ -373,6 +373,76 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
     assert_ne!(badges[4].1, Rgba::hex(0xe95678), "not horizon's red");
 }
 
+/// `FileItem.svelte` `.name-text { flex: 1 }` + `.git-indicator { margin-right:
+/// 8px }` (Details: the chip ends the name cell), `ListView.svelte` (List:
+/// the chip follows the name) and `TileSurface.svelte` (Tiles: absolute,
+/// top 4px / right 6px inside the 1px border). The parity harness found
+/// Details and Tiles drawing the chip straight after the name / 2px too far
+/// right (PX-H1).
+#[gpui_kit::test]
+fn the_git_chip_sits_where_each_view_puts_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let path = s(&fx.root.join("tracked.txt"));
+    let name_right = |cx: &mut TestAppContext, fx: &Fixture| {
+        cx.update_window(fx.handle, |_, w, _| {
+            let id = ElementId::from(SharedString::from(format!("entry-{path}")));
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&id) && t.text() == "tracked.txt")
+                .map(|t| t.bounds())
+                .next()
+        })
+        .unwrap()
+    };
+    let entry = format!("entry-{path}");
+    let chip_id = format!("git-{path}");
+    for view in [CommandId::ViewDetails, CommandId::ViewList] {
+        run(cx, &fx, view);
+        let chip = bounds_in(cx, &fx, &entry, &chip_id)[0];
+        let row = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.try_find(entry.clone()).map(|e| e.bounds())
+            })
+            .unwrap();
+        let text = name_right(cx, &fx).expect("name drawn");
+        let gap = chip.left() - text.right();
+        if view == CommandId::ViewList {
+            assert!(
+                gap > gpui_kit::px(0.)
+                    && gap < gpui_kit::px(12.)
+                    && text.size.width < gpui_kit::px(100.),
+                "List: the chip follows the name: gap {gap:?}"
+            );
+        } else {
+            // The name takes the spare width: the chip is far from a short
+            // name, and its right edge keeps 8px from the cell's end, which
+            // is where the next column's text starts less its 10px gap.
+            assert!(
+                text.size.width > gpui_kit::px(120.),
+                "Details: the name takes the cell's spare width: {text:?}"
+            );
+            let row = row.expect("row");
+            assert!(
+                chip.right() + gpui_kit::px(8.) <= row.right(),
+                "Details: the chip ends the name cell, 8px short of the next column: {chip:?} in {row:?}"
+            );
+        }
+    }
+    run(cx, &fx, CommandId::ViewTiles);
+    let chip = bounds_in(cx, &fx, &entry, &chip_id)[0];
+    let tile = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find(entry.clone()).map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("tile");
+    assert!(
+        (tile.right() - chip.right() - gpui_kit::px(7.)).abs() < gpui_kit::px(0.6)
+            && (chip.top() - tile.top() - gpui_kit::px(5.)).abs() < gpui_kit::px(0.6),
+        "Tiles: top 4px, right 6px inside the 1px border: {chip:?} in {tile:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppContext) {
     let fx = fixture(cx);

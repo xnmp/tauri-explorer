@@ -13,6 +13,8 @@ use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::domain::thumbnails;
+use crate::domain::tile_grid;
+use crate::domain::tile_label;
 use crate::domain::tile_outline::{self, Outline, Seg};
 use crate::domain::tile_panels::{
     self, Arrow, BandSide, EntryLocation, PanelSource, TileInput, TileKey, TileModel,
@@ -207,11 +209,24 @@ impl PaneView {
             .set_offset(point(px(0.), px(-target.max(0.0) * zoom)));
     }
 
+    /// One tile's width in the plain grid: the row inside its padding and
+    /// the scrollbar's gutter, shared by the tracks (`tile_grid::track`).
+    fn classic_tile_width(&self) -> f32 {
+        let gutter = if self.rows_scroll.is_scrollable() {
+            self.gutter
+        } else {
+            0.0
+        };
+        let row = self.design_viewport().0 - 2.0 * GRID_X - gutter;
+        tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
+    }
+
     /// One tile: icon, two-line name and Git chip, with its row gestures.
     fn tile(
         &self,
         pos: usize,
         now: i64,
+        tile_width: f32,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -231,25 +246,36 @@ impl PaneView {
                 .map(|(i, _)| self.editor(i, cx))
                 .unwrap_or_else(|| div().into_any_element())
         } else {
-            // `.name-tiles`: two lines at most, broken at word boundaries
-            // and after hyphens (GPUI's line breaker is UAX #14, as CSS),
-            // a long word broken anywhere (`word-break: break-word`), and
-            // an ellipsis on the second line (`line-clamp: 2`).
+            // `.name-tiles`: two lines at most, broken as the WebView breaks
+            // them (`domain::tile_label`: a word moves whole unless it is
+            // wider than a line, and the clamp's ellipsis ends the natural
+            // second line). The lines are laid out here, in design px,
+            // because GPUI's own wrapping and `line_clamp` do neither.
+            //
+            // Widths are device px: the text is painted at the rounded
+            // `tk.px(13.)` and the label sits inside the rounded insets, so
+            // measuring in design px let a line paint wider than its label.
+            let width =
+                tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
+            let lines = label_lines(&texts.name, width, tk.px(13.), open, cx);
             div()
                 .id(SharedString::from(format!("tile-name-{}", texts.path)))
                 .test_support()
                 .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                 .w_full()
                 .min_w_0()
-                .text_center()
+                .flex()
+                .flex_col()
+                .items_center()
                 .text_size(tk.px(13.))
                 .line_height(relative(1.4))
-                .line_clamp(2)
-                .text_ellipsis()
-                .overflow_hidden()
                 .text_color(name_color(&texts, tk))
                 .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(texts.name.clone().test_text(texts.name.clone()))
+                .children(
+                    lines
+                        .into_iter()
+                        .map(|l| div().whitespace_nowrap().child(l.clone().test_text(l))),
+                )
                 .into_any_element()
         };
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
@@ -307,9 +333,12 @@ impl PaneView {
                         ),
                 )
                 .child(label)
+                // `.tile-item .git-indicator { position: absolute; top: 4px;
+                // right: 6px }` is measured from the padding box, inside the
+                // tile's 1px border (GPUI draws none there): 5px and 7px.
                 .children(
                     git_chip(&texts, tk)
-                        .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(4.)).child(chip)),
+                        .map(|chip| div().absolute().top(tk.px(5.)).right(tk.px(7.)).child(chip)),
                 )
                 .children(self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx))
                 .into_any_element(),
@@ -449,7 +478,12 @@ impl PaneView {
                             // the same tracks.
                             .children((start..start + columns).map(|pos| {
                                 let cell = div().flex_1().min_w_0();
-                                match (pos < end).then(|| this.tile(pos, now, &tk, cx)).flatten() {
+                                match (pos < end)
+                                    .then(|| {
+                                        this.tile(pos, now, this.classic_tile_width(), &tk, cx)
+                                    })
+                                    .flatten()
+                                {
                                     Some(tile) => cell.child(tile),
                                     None => cell,
                                 }
@@ -535,7 +569,7 @@ impl PaneView {
             }
             for (i, &entry) in model.top.iter().enumerate().skip(g * c).take(c) {
                 let (x0, x1) = tile_panels::cell_x(i % c, &model.metrics);
-                if let Some(tile) = self.tile(entry, now, tk, cx) {
+                if let Some(tile) = self.tile(entry, now, x1 - x0, tk, cx) {
                     children.push(
                         div()
                             .absolute()
@@ -599,7 +633,8 @@ impl PaneView {
             .take((last_row.saturating_sub(first_row)) * cols)
             .filter_map(|(offset, &entry)| {
                 let (row, col) = (offset / cols, offset % cols);
-                let tile = self.tile(entry, now, tk, cx)?;
+                let tile =
+                    self.tile(entry, now, spec.track - self.state.tile_layout.gap, tk, cx)?;
                 Some(
                     div()
                         .absolute()
@@ -940,4 +975,53 @@ fn outline_element(
             .size_full(),
         )
         .into_any_element()
+}
+
+/// A name, label width bits, font size bits and weight.
+type LabelKey = (String, u32, u32, bool);
+
+thread_local! {
+    /// Laid-out names by (name, width, bold): measuring shapes text, and
+    /// every visible tile asks each frame. Cleared when it grows large.
+    static LABEL_LINES: std::cell::RefCell<HashMap<LabelKey, Vec<String>>> =
+        std::cell::RefCell::default();
+}
+
+/// A tile name's lines in a label `width` device px wide, shaped in the UI
+/// font at `size` (semibold for an open folder).
+fn label_lines(name: &str, width: f32, size: Pixels, bold: bool, cx: &App) -> Vec<String> {
+    let key = (
+        name.to_string(),
+        width.to_bits(),
+        f32::from(size).to_bits(),
+        bold,
+    );
+    if let Some(hit) = LABEL_LINES.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let system = WindowTextSystem::new(cx.text_system().clone());
+    let mut face = font(crate::ui::theme::UI_FONT);
+    if bold {
+        face.weight = FontWeight::SEMIBOLD;
+    }
+    let measure = |text: &str| -> f32 {
+        let run = TextRun {
+            len: text.len(),
+            font: face.clone(),
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(system.layout_line(text, size, &[run], None).width)
+    };
+    let lines = tile_label::lay_out(name, width, 2, &measure);
+    LABEL_LINES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        c.insert(key, lines.clone());
+    });
+    lines
 }

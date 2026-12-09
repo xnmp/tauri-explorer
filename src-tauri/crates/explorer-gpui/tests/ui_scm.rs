@@ -558,3 +558,73 @@ fn the_scm_panel_draws_and_groups_like_the_webview(cx: &mut TestAppContext) {
     assert_eq!(texts_in(cx, &fx, "scm-view-toggle"), ["List"]);
     assert!(!exists(cx, &fx, "scm-folder-staged-src"));
 }
+
+fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    settle(cx, fx);
+}
+
+/// `ScmCommitPanel.svelte` at the user's 140% zoom (PX-H4): the branch line
+/// is as tall as its Tree/List toggle, a `<button>` at `line-height:
+/// normal` (11px text: 13px line + 2x2 padding + 2x1 border = 19px), the
+/// message box is its 52px minimum 6px below, and Amend and Commit follow.
+/// The parity harness found the box starting ~2px low (the toggle took the
+/// body's 1.5 line height, 22px) and its text 8px low and a size too big.
+#[gpui_kit::test]
+fn the_commit_panel_header_and_message_box_match_the_css_heights(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let scale = zoom as f32 / 100.0;
+        let branch = bounds_of(cx, &fx, "scm-branch").expect("branch line");
+        let toggle = bounds_of(cx, &fx, "scm-view-toggle").expect("toggle");
+        let message = bounds_of(cx, &fx, "scm-message").expect("message box");
+        let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
+        let near = |a: gpui_kit::Pixels, want: f32, what: &str| {
+            assert!(
+                (f32::from(a) - want * scale).abs() <= 1.5,
+                "{zoom}%: {what} {a:?}, want {}",
+                want * scale
+            )
+        };
+        near(toggle.size.height, 19.0, "toggle height");
+        near(branch.size.height, 19.0, "branch line height");
+        near(
+            message.top() - branch.bottom(),
+            6.0,
+            "gap above the message",
+        );
+        near(message.size.height, 52.0, "message box height");
+        near(commit.size.height, 26.0, "commit height");
+        // Message, 6px, Amend (13px box in a 18px line), 8px, Commit.
+        near(
+            commit.top() - message.bottom(),
+            6.0 + 18.0 + 8.0,
+            "message to commit",
+        );
+    }
+}
+
+/// `.commit-btn:disabled { opacity: .4 }` fades the whole button as one
+/// group (PX-H3): the label stays as readable against the fill as 40% of
+/// the enabled contrast. GPUI's `opacity` faded the label over the already
+/// faded fill, so the harness saw it almost vanish. The painted fill is
+/// the group's result, opaque.
+#[gpui_kit::test]
+fn the_disabled_commit_button_fades_fill_and_label_as_one_group(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
+    let (fill, _) = cx.update(|cx| ui::theme::Tokens::get(cx).t.disabled_commit_button());
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    // Left of the icon and label, a pixel clear of the rounded corner.
+    let at = gpui_kit::point(
+        f32::from(commit.left()) + 12.0,
+        f32::from(commit.center().y),
+    );
+    let paint = common::paint::top_paint(&quads, scale, at);
+    assert_eq!(
+        paint,
+        Some(common::paint::Paint::Solid(ui::theme::hsla(fill))),
+        "the disabled fill is the faded accent over the pane, opaque"
+    );
+}

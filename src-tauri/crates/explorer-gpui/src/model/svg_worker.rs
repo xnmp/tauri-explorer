@@ -299,8 +299,8 @@ fn next(shared: &Shared) -> Option<Job> {
 
 /// The sides an SVG is drawn at, largest first: a child that dies at a
 /// resource limit (a large canvas's layers past the memory limit) is tried
-/// once more at the next.
-pub const SIDES: [u32; 3] = [SVG_MAX_SIDE as u32, 2048, 1024];
+/// again at the next, halving each time.
+pub const SIDES: [u32; 4] = [SVG_MAX_SIDE as u32, 4096, 2048, 1024];
 
 /// Draws `source` in a child, at a smaller side when one dies at a
 /// resource limit; killed at the deadline (counted from the first try) or

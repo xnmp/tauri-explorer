@@ -491,14 +491,17 @@ impl JpegFrame {
         if w == 0 || h == 0 || !(1..=4).contains(&count) || payload.len() != 6 + 3 * count {
             return None;
         }
-        let factor = |f: u8| (f.is_power_of_two() && f <= 4).then_some(f);
+        // As the decoder checks: a horizontal factor of 1, 2 or 4, a
+        // vertical one of 1 to 4.
+        let across = |f: u8| (f.is_power_of_two() && f <= 4).then_some(f);
+        let down = |f: u8| (1..=4).contains(&f).then_some(f);
         let sampling = payload[6..]
             .as_chunks::<3>()
             .0
             .iter()
             .map(|c| {
                 (c[2] < 4).then_some(())?;
-                Some((factor(c[1] >> 4)?, factor(c[1] & 0x0F)?))
+                Some((across(c[1] >> 4)?, down(c[1] & 0x0F)?))
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
@@ -1055,6 +1058,8 @@ mod tests {
     fn a_frame_header_its_decoder_refuses_parses_to_nothing() {
         let parse = |bytes: Vec<u8>| JpegFrame::parse(bytes[1], &bytes[4..]);
         assert!(parse(sof(0xC0, (40, 24), &[0x22, 0x11, 0x11])).is_some());
+        // The decoder takes any vertical factor from 1 to 4.
+        assert!(parse(sof(0xC0, (40, 24), &[0x13, 0x11, 0x11])).is_some());
         let mut twelve_bit = sof(0xC0, (40, 24), &[0x11]);
         twelve_bit[4] = 12;
         let mut table_four = sof(0xC0, (40, 24), &[0x11]);
@@ -1068,7 +1073,9 @@ mod tests {
             ("no width", sof(0xC0, (0, 24), &[0x11])),
             ("12-bit", twelve_bit),
             ("five components", sof(0xC0, (40, 24), &[0x11; 5])),
-            ("sampling 3", sof(0xC0, (40, 24), &[0x31])),
+            ("sampling 3 across", sof(0xC0, (40, 24), &[0x31])),
+            ("sampling 0 down", sof(0xC0, (40, 24), &[0x10])),
+            ("sampling 5 down", sof(0xC0, (40, 24), &[0x15])),
             ("quantisation table 4", table_four),
             ("trailing byte", long),
         ];

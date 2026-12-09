@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use explorer_gpui::model::picture::NoPicture;
 use explorer_gpui::model::svg_raster::{self, Helper, FAULTS_ENV, MARKER, PARENT_ENV};
-use explorer_gpui::model::svg_worker::{Outcome, SvgWorker};
+use explorer_gpui::model::svg_worker::{Outcome, SvgWorker, SIDES};
 
 /// The shell's binary as the rasteriser, its faults armed with `scratch`
 /// as their folder.
@@ -252,7 +252,8 @@ fn garbage_short_answers_panics_and_refusals_fail_the_picture_at_once() {
 /// A canvas whose layers outgrow the child's memory limit at its full
 /// side (nested opacity groups, a mask over opacity, as design tools
 /// export) is drawn again at a smaller side rather than failed: the first
-/// child aborts at the limit, the second draws.
+/// child aborts at the limit, the second draws at the next side down, the
+/// largest that fits.
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn a_large_svg_past_the_memory_limit_is_drawn_at_a_smaller_side() {
@@ -265,20 +266,27 @@ fn a_large_svg_past_the_memory_limit_is_drawn_at_a_smaller_side() {
         )
     };
     let nested = canvas(format!(
-        r#"<g opacity="0.5"><g opacity="0.5"><g opacity="0.5">{}</g></g></g>"#,
+        r#"<!--te-fault:count:nested--><g opacity="0.5"><g opacity="0.5"><g opacity="0.5">{}</g></g></g>"#,
         rect("red")
     ));
     let masked = canvas(format!(
-        r#"<defs><mask id="m"><g opacity="0.5">{}</g></mask></defs><g opacity="0.5" mask="url(#m)">{}<g opacity="0.5">{}</g></g>"#,
+        r#"<!--te-fault:count:masked--><defs><mask id="m"><g opacity="0.5">{}</g></mask></defs><g opacity="0.5" mask="url(#m)">{}<g opacity="0.5">{}</g></g>"#,
         rect("white"),
         rect("red"),
         rect("red")
     ));
-    for source in [nested, masked] {
+    assert_eq!(&SIDES[..2], [8192, 4096]);
+    for (name, source) in [("nested", nested), ("masked", masked)] {
         let frame = answer(worker.render(None, source.into_bytes()), LONG)
             .expect("answered")
             .expect("drawn");
-        assert_eq!(frame.buffer().dimensions(), (2048, 2048), "the next side");
+        assert_eq!(
+            frame.buffer().dimensions(),
+            (4096, 4096),
+            "{name}: the next side down"
+        );
+        let started = std::fs::read(scratch.path().join(format!("count-{name}"))).unwrap();
+        assert_eq!(started.len(), 2, "{name}: one death at 8192, then drawn");
     }
     assert_eq!(worker.outcomes(), [Outcome::Drawn, Outcome::Drawn]);
 }

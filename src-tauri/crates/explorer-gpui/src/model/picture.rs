@@ -251,8 +251,13 @@ fn jpeg_held(input: impl Read + Seek, len: u64) -> Result<u64, NoPicture> {
 }
 
 /// The frame header (`SOFn`) of the JPEG `input` holds, walking its
-/// segments up to it and seeking over each body (metadata can run to
-/// megabytes); `None` when there is none before the scan.
+/// segments up to it as zune-jpeg does and seeking over each body
+/// (metadata can run to megabytes); `None` when there is none before the
+/// scan, or where the decoder stops.
+///
+/// Like the decoder, it resynchronises on stray bytes between segments:
+/// a marker is a code after `0xFF`, past any `0xFF` fill, and `0xFF 0x00`
+/// (a stuffed byte) is none.
 fn jpeg_frame(input: impl Read + Seek) -> Option<JpegFrame> {
     fn byte(input: &mut impl Read) -> Option<u8> {
         let mut b = [0u8; 1];
@@ -262,35 +267,43 @@ fn jpeg_frame(input: impl Read + Seek) -> Option<JpegFrame> {
     if (byte(&mut input)?, byte(&mut input)?) != (0xFF, 0xD8) {
         return None;
     }
+    let mut last = 0u8;
     loop {
-        // A marker is 0xFF, any fill bytes, then its code.
-        if byte(&mut input)? != 0xFF {
+        let mut marker = byte(&mut input)?;
+        if last == 0xFF && matches!(marker, 0xFF | 0x00) {
+            while matches!(marker, 0xFF | 0x00) {
+                last = marker;
+                marker = byte(&mut input)?;
+            }
+        }
+        if last != 0xFF {
+            // Not a marker: a stray byte, skipped.
+            last = marker;
+            continue;
+        }
+        last = marker;
+        // The scan (or the end) before any frame header, and what the
+        // decoder refuses to read: arithmetic coding (DAC) and a height
+        // given late (DNL).
+        if matches!(marker, 0xD9 | 0xDA | 0xCC | 0xDC) {
             return None;
         }
-        let mut marker = byte(&mut input)?;
-        while marker == 0xFF {
-            marker = byte(&mut input)?;
+        // Every other marker carries a length, as the decoder reads it.
+        let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]);
+        let body = len.checked_sub(2)?;
+        if marker == 0xDD && len != 4 {
+            // A restart interval the decoder calls corrupt.
+            return None;
         }
-        match marker {
-            // Standalone markers carry no length.
-            0x01 | 0xD0..=0xD7 => continue,
-            // The scan (or the end) before any frame header, and what the
-            // decoder refuses to read: arithmetic coding (DAC) and a height
-            // given late (DNL).
-            0xD9 | 0xDA | 0xCC | 0xDC => return None,
-            _ => {}
-        }
-        let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]) as i64;
-        let body = len.checked_sub(2).filter(|b| *b >= 0)?;
         // Other segments are skipped unread.
         if !JpegFrame::is_frame_marker(marker) {
-            input.seek_relative(body).ok()?;
+            input.seek_relative(i64::from(body)).ok()?;
             continue;
         }
         // The frame header: one the decoder reads, or none.
         let mut payload = Vec::new();
         (&mut input)
-            .take(body as u64)
+            .take(u64::from(body))
             .read_to_end(&mut payload)
             .ok()?;
         return JpegFrame::parse(marker, &payload);
@@ -1300,6 +1313,9 @@ mod tests {
             bytes[sof + 6] = 0;
             bytes
         };
+        assert_eq!(jpeg[2..4], [0xFF, 0xE0], "an APP0 first");
+        let app0_end = 4 + u16::from_be_bytes([jpeg[4], jpeg[5]]) as usize;
+        let after_app0 = |junk: &[u8]| [&jpeg[..app0_end], junk, &jpeg[app0_end..]].concat();
         // Arithmetic-coding conditioning before the frame header.
         let dac = [
             &jpeg[..sof],
@@ -1317,8 +1333,22 @@ mod tests {
             ("dnl-height", height_zero, false),
             ("sampling-3", patched(11, 0x33), false),
             ("dac", dac, false),
+            ("sampling-v3", patched(11, 0x13), true),
+            ("sampling-v5", patched(11, 0x15), false),
+            ("sampling-v0", patched(11, 0x10), false),
+            // Stray bytes after a segment: the decoder skips to the next
+            // marker, past fill and stuffed bytes.
+            ("two-zeros", after_app0(&[0, 0]), true),
+            ("four-junk", after_app0(&[0x12, 0x34, 0x56, 0x78]), true),
+            ("stuffed-fill", after_app0(&[0xFF, 0x00]), true),
+            ("fill", after_app0(&[0xFF, 0xFF]), true),
         ];
         for (name, bytes, draws) in cases {
+            assert_eq!(
+                image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg).is_ok(),
+                draws,
+                "{name}: zune-jpeg itself"
+            );
             let path = dir.path().join(format!("{name}.jpg"));
             std::fs::write(&path, &bytes).unwrap();
             let decoded = matches!(load_file(&path), Ok(Loaded::Frames(_)));

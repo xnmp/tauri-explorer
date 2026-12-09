@@ -543,25 +543,33 @@ mod limits {
             }
             let mut entry: THREADENTRY32 = std::mem::zeroed();
             entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-            let mut result = Err(std::io::Error::other("its suspended thread is gone"));
+            // Every thread the snapshot lists for the child, not only the
+            // first found; any failure is reported.
+            let mut resumed_any = false;
+            let mut failed = None;
             let mut found = Thread32First(snapshot, &mut entry) != 0;
             while found {
                 if entry.th32OwnerProcessID == pid {
                     let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                    result = if thread.is_null() {
-                        Err(std::io::Error::last_os_error())
+                    if thread.is_null() {
+                        failed.get_or_insert_with(std::io::Error::last_os_error);
                     } else {
                         let resumed = ResumeThread(thread);
-                        CloseHandle(thread);
-                        match resumed {
-                            u32::MAX => Err(std::io::Error::last_os_error()),
-                            _ => Ok(()),
+                        if resumed == u32::MAX {
+                            failed.get_or_insert_with(std::io::Error::last_os_error);
+                        } else {
+                            resumed_any = true;
                         }
-                    };
-                    break;
+                        CloseHandle(thread);
+                    }
                 }
                 found = Thread32Next(snapshot, &mut entry) != 0;
             }
+            let result = match failed {
+                Some(error) => Err(error),
+                None if resumed_any => Ok(()),
+                None => Err(std::io::Error::other("its suspended thread is gone")),
+            };
             CloseHandle(snapshot);
             result
         }

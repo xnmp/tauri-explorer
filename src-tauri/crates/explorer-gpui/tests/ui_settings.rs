@@ -353,14 +353,29 @@ fn the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes(
     type_text(cx, &fx, "xyznonexistent123");
     assert!(texts_in(cx, &fx, "settings-body").contains(&"No settings match".to_string()));
 
-    // The palette's key, pressed in the dialog, replaces it: one modal at a time.
+    // The dialog owns the keyboard (`resolveWindowKey`: a modal passes every
+    // window key but Escape): neither the palette's key nor Ctrl+T runs.
+    let tabs = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    keys(cx, &fx, "ctrl-shift-p");
+    keys(cx, &fx, "ctrl-t");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "no palette over Settings"
+    );
+    assert_eq!(overlay(cx, &fx), Some("settings"), "Settings stays open");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        tabs,
+        "no tab opens behind it"
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
     keys(cx, &fx, "ctrl-shift-p");
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
-        "the palette opened"
+        "the palette opens once Settings is closed"
     );
-    assert_eq!(overlay(cx, &fx), None, "and the dialog closed");
-    assert!(!exists(cx, &fx, "settings"));
 }
 
 #[gpui_kit::test]

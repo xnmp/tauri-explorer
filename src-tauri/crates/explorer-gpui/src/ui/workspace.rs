@@ -3128,13 +3128,22 @@ impl Render for WorkspaceView {
             // WebView id only, wherever in the window it is handled; like
             // `executeCommand`, only one whose `when` admits it.
             .capture_action(cx.listener(|this, a: &Run, _, cx| {
-                if available(a.0, this.availability(cx)) {
+                if this.overlay.is_none() && available(a.0, this.availability(cx)) {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )
                 }
             }))
-            .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
+            // An open dialog owns the keyboard (`admitsCommandDestination`,
+            // `resolveWindowKey`'s modal "pass"): no window command runs,
+            // the palette's key included, until it closes. A dialog's own
+            // use of a command (Settings' Filter key) is handled before it
+            // bubbles here.
+            .on_action(cx.listener(|this, a: &Run, w, cx| {
+                if this.overlay.is_none() {
+                    this.run(a.0, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),

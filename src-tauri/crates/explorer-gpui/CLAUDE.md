@@ -93,6 +93,8 @@ API.
 
 ## Visual parity harness
 
+Batch branches do not edit the global summary counts; the coordinator runs `scripts/recount_parity.py --write` after each merge.
+
 `scripts/parity/run.sh` captures the WebView app and this shell in the same
 states (views, Miller, Folder Peek, previews, fullscreen, palette, Quick Open,
 context menu, settings, cheatsheet, SCM, git graph, terminal, narrow

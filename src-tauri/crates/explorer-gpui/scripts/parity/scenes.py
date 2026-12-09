@@ -165,7 +165,7 @@ scene("preview-pdf-minimal", "Preview pane: PDF at the 160px minimum (minimal to
       settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 130}, steps=select("report"), final_wait=3.0,
       notes="Page navigation and fullscreen only, on one row inside the pane.")
 scene("preview-pdf-bottom", "Preview docked bottom: PDF",
-      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("report"), final_wait=3.0,
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("report"), final_wait=3.0,
       notes="The page fits the short dock, centred under the toolbar.")
 
 # Pointer scenes. Neither app opens these by keyboard. The click target is

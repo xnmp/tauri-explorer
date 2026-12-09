@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 124 | 136 | 23 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 18 | 34 | 5 | 8 |
+| Browser (`e2e/`) | 322 | 128 | 132 | 25 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 19 | 33 | 5 | 8 |
 
 ## Verified outside the spec triage
 
@@ -78,6 +78,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `ai-rename.spec.ts` | Ported | Over the default text profile instead of a Gemini key (ADR 0033): suggestions from the platform's `clean_suggestions`, a choice renames through the entry plan, no model points to Settings, switching AI Rename off removes its item (ui_plugins::choosing_a_suggested_name_renames_the_file, without_a_model_the_dialog_points_to_settings; ui_plugins_dialog::built_in_switches_and_ai_rename_settings_persist) |
 | `audit-frontend-batch.spec.ts` | Ported | Batch SC: context-menu hints follow a rebound and an unbound key (ui_workspace::context_menu_hints_follow_rebound_and_unbound_commands); a failed unstage toasts "Unstage failed: …" and the row stays staged (ui_scm_actions::a_failed_unstage_toasts_and_the_row_stays); SCM row hover fills on the first frame, no transition (a_selected_row_keeps_its_buttons_and_hover_is_immediate). Pixel-checked 2026-12-10 (run `2026-12-10-024338`; residuals `PX-H10`, `PX-H15`) |
 | `auto-update.spec.ts` | Gap | No updater |
+| `bookmark-drop-hint-layout.spec.ts` | Gap | Added on dev after triage (#2019, #2032): showing the Bookmarks drop hint leaves the sidebar layout unchanged. Not checked in the shell yet; Batch NV2 (`LB:bookmark-drop-hint-layout`) |
 | `breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets |
 | `breadcrumb-truncation.spec.ts` | Ported | Truncates to the measured strip width with home anchor (verified in release binary) |
 | `bug-report.spec.ts` | Partial | Report Issue (Alt+I, palette) over the platform `user_report` with this shell's version, through a recording sender in tests (tests/ui_report.rs): bug/feature, title-only reports, optimistic close with the "Submitting report…" progress toast that other toasts never replace and that retires before the outcome (a_report_closes_at_once_announces_itself_and_names_the_issue, other_toasts_never_replace_the_in_flight_indicator), uncertain submissions keep the draft and open nothing, definite failures open GitHub's form with the draft and never a truncated one (a_definite_failure_opens_github_with_the_draft, a_draft_github_cannot_take_is_kept_for_a_retry), picked images with names, removal, type/empty/size/total/magic limits without draft loss, attachments forwarded (picked_images_are_listed_checked_and_sent), attachment-failure toasts. Attach from clipboard over the platform's `clipboard::report` (a_copied_video_attaches_from_the_clipboard_and_is_sent, the_clipboard_button_is_inert_when_empty_and_shows_a_refusal, a_refused_clipboard_read_shows_its_message). Not ported: image thumbnails in the list (a placeholder square), the clickable issue link (the toast names the issue), the themed-button pixel checks, Open Logs Folder |
@@ -189,6 +190,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `inline-mutation-lifetime.spec.ts` | Partial | new_folder_and_new_file_shortcuts_create_on_enter; navigation-lifetime edge cases unverified |
 | `inline-new-file.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
 | `inline-new-folder.spec.ts` | Ported | new_folder_and_new_file_shortcuts_create_on_enter |
+| `inline-new-folder-row-layout.spec.ts` | Gap | Added on dev after triage (#2062): the inline new-folder row keeps the row layout in Details and List, with Folder Peek on and off. Not checked in the shell yet; Batch DV (`LB:inline-new-folder-row-layout`) |
 | `integrated-titlebar.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_integrated_title_bar_holds_the_row_and_clears_the_traffic_lights`, `the_integrated_title_bar_applies_to_windows_built_after_the_change`) | Batch W2: macOS-only Integrated Title Bar ("requires restart"): transparent native title bar, row held for one tab, strip past the 70px traffic lights (`ui_window_chrome`); the real traffic lights are the coordinator's macOS check |
 | `interaction-theme-controls.spec.ts` | Ported | Batch L2: ThemePicker fits narrow windows, keyboard-navigates custom user themes, and draws the selected row in `--accent` with `--text-on-accent` foreground (`tests/ui_themes.rs::custom_theme_controls_stay_keyboard_operable_in_a_narrow_window`) |
 | `island-panel-layout.spec.ts` | Ported | Terminal island (`tests/ui_layouts.rs::the_terminal_is_an_island_in_floating_islands`); split panes as separate islands with the layout gap (`split_panes_are_separate_islands`), each with its own navigation bar (`split_panes_each_have_their_own_navigation_bar`); without the sidebar Floating Islands hoists the active pane's Miller columns into a left island (`floating_islands_hoists_miller_columns_without_the_sidebar`, parity scene `islands-miller`). The SCM panel docks flat as before |
@@ -213,7 +215,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`) | Batch W2: the Default layout fades uniformly under the material (tab, strip, navigation bar, header, pane, sidebar coverage; `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`); the kit root no longer paints over the material; real vibrancy is the coordinator's macOS check |
 | `macos-window-controls.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::macos_shows_no_custom_window_controls_even_with_the_setting_on`) | Batch W2: macOS draws no custom controls and Settings offers Integrated Title Bar instead of Show Window Controls (`ui_window_chrome`) |
-| `markdown-math.spec.ts` | Partial | Ported, pixel check pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
+| `markdown-math.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
 | `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link colours stay TextView's; tables (left-aligned, as `th, td { text-align: left }` makes them), blockquotes (tertiary text on a 3px accent bar) and task lists drawn as the WebView's (`markdown_tables_quotes_and_task_lists_draw_like_the_webview`) |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
@@ -259,9 +261,9 @@ and the List Columns / Tiles Icon Size submenus.
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | The sidebar's edge drags in design pixels at 100% and 150% and saves `sidebarWidth` on release, clamps to 180..400, and takes Left/Right/Home/End once focused without moving the file selection (`tests/ui_chrome.rs` `dragging_the_sidebar_edge_resizes_it_and_saves_the_width`, `the_sidebar_handle_resizes_from_the_keyboard`, 2026-12-07); pane splits resizable. Blur, failed-capture and zoom-change retirement, the SCM/Miller keyboard handles and the inline-panel shrink order are unported |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
-| `pdf-fullscreen-arrows.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs` fullscreen arrow tests; backlog `LB:pdf-fullscreen-arrows`) |
-| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
-| `pdf-preview-narrow-controls.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`) |
+| `pdf-fullscreen-arrows.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending (`tests/ui_pdf_preview.rs` fullscreen arrow tests; backlog `LB:pdf-fullscreen-arrows`) |
+| `pdf-preview.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
+| `pdf-preview-narrow-controls.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`) |
 | `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
 | `plugin-failure-isolation.spec.ts` | Ported | A failing contribution toasts `<Plugin>: <message>` and another plugin still runs (ui_plugins::a_failing_plugin_action_is_reported_under_its_name_and_others_still_work); Theme from Image itself is not ported |
@@ -433,7 +435,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `open-with.spec.ts` | Partial | Cancel launches nothing and a deleted file reports its error (tests/ui_open_with.rs); the real launch receipt and association checks need a real launch, which headless tests never do |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
-| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
+| `pdf-preview.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Ported | zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable (batch PR1; real files and settings, no mock) |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |

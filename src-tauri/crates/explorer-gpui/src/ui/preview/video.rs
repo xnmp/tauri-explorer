@@ -378,6 +378,11 @@ impl VideoPlayer {
         self.shown.as_ref().map(|s| (s.pts, s.size, s.center))
     }
 
+    /// Frames waiting to leave the atlas at the next draw (tests: bounded).
+    pub fn retired_frames(&self) -> usize {
+        self.retired.len()
+    }
+
     /// "Preparing audio…" or "Audio unavailable".
     pub fn audio_note(&self) -> Option<&'static str> {
         let playback = self.playback()?;

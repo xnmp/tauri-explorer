@@ -385,7 +385,7 @@ impl SettingsView {
             window,
             cx,
             move |window, cx| {
-                AppState::update_settings(cx, |s| *s = Settings::default());
+                AppState::reset_settings(cx);
                 me.update(cx, |this, cx| {
                     this.sync_controls(window, cx);
                     cx.notify();

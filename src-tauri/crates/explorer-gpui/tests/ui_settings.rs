@@ -1955,3 +1955,36 @@ fn a_chord_on_a_window_key_says_so_and_then_runs_instead_of_it(cx: &mut TestAppC
     assert_eq!(pane_path(cx), s(&fx.root), "Go Up ran");
     assert_eq!(overlay(cx, &fx), None, "the Jobs Panel stayed closed");
 }
+
+/// Review follow-up: Reset All leaves `settings.json` as the WebView's
+/// `reset()` would (every `DEFAULT_SETTINGS` key written, the shell's
+/// unmodelled and rejected values included; `sidebarWidth`, `millerWidth`
+/// and unknown keys kept).
+#[gpui_kit::test]
+fn reset_all_leaves_the_file_as_the_webview_reset_does(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(
+            r#"{"zoomLevel": 125.5, "backgroundBlur": 2.5, "pluginsEnabled": {"demo": true},
+                "defaultFileView": "trace", "showHidden": true, "sidebarWidth": 300,
+                "millerWidth": 333, "custom": 1, "settingsVersion": 3}"#,
+        ),
+    );
+    run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-reset-all");
+    click(cx, &fx, "confirm-ok");
+    let file = settings_file(&fx);
+    assert_eq!(file["zoomLevel"], serde_json::json!(100));
+    assert_eq!(file["backgroundBlur"], serde_json::json!(0));
+    assert_eq!(file["pluginsEnabled"], serde_json::json!({}));
+    assert_eq!(file["defaultFileView"], serde_json::json!(""));
+    assert_eq!(file["showHidden"], serde_json::json!(false));
+    assert_eq!(file["sidebarWidth"], serde_json::json!(300));
+    assert_eq!(file["millerWidth"], serde_json::json!(333));
+    assert_eq!(file["custom"], serde_json::json!(1));
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.sidebar_width),
+        300.0,
+        "the shell keeps the sidebar width too"
+    );
+}

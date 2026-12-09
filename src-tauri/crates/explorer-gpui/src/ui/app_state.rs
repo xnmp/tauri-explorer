@@ -1078,6 +1078,26 @@ impl AppState {
         state.save_settings();
     }
 
+    /// Reset All Settings (`settingsStore.reset()`): the file ends as the
+    /// WebView's reset leaves it (every `DEFAULT_SETTINGS` key written, the
+    /// rest kept) and the settings read as it.
+    pub fn reset_settings(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        let reset = settings_file::reset_settings(&state.settings);
+        match state.settings_file.as_mut().map(|f| f.reset()) {
+            Some(Ok(from_file)) => {
+                state.settings = from_file;
+                state.settings_error = None;
+            }
+            Some(Err(e)) => {
+                eprintln!("explorer-gpui: settings not reset on disk: {e}");
+                state.settings = reset;
+                state.settings_error = Some(e);
+            }
+            None => state.settings = reset,
+        }
+    }
+
     fn save_settings(&mut self) {
         let Some(file) = &mut self.settings_file else {
             return;

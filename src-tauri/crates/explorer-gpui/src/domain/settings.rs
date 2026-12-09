@@ -260,6 +260,106 @@ impl Default for Settings {
 /// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
 pub const TRANSLUCENCY_OPACITY_RANGE: (i64, i64) = (20, 100);
+/// `CURRENT_SETTINGS_VERSION` (`settings-migration.ts`): the highest
+/// shipped settings migration. A file stamped lower is migrated by the
+/// WebView when it loads it (v1 resets `tabTitleGitRoot`), so every file
+/// this shell writes carries at least this stamp, with the migrated values.
+pub const CURRENT_SETTINGS_VERSION: u64 = 3;
+
+/// The settings migrations' stamp on a persisted object (`storedVersion`):
+/// 0 when absent or unusable.
+pub fn stored_version(file: &serde_json::Map<String, serde_json::Value>) -> u64 {
+    file.get("settingsVersion")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.floor() as u64)
+        .unwrap_or(0)
+}
+
+/// The WebView's `DEFAULT_SETTINGS` as persisted JSON: what its Reset All
+/// writes over every one of these keys (`reset()` saves
+/// `{ ...extras, ...DEFAULT_SETTINGS }`), whether this shell models the key
+/// or not. Keys outside it (`sidebarWidth`, `millerWidth`, …) are kept.
+pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
+    let mut map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(WEBVIEW_DEFAULTS).expect("valid JSON");
+    map.insert(
+        "settingsVersion".into(),
+        serde_json::Value::from(CURRENT_SETTINGS_VERSION),
+    );
+    map
+}
+
+const WEBVIEW_DEFAULTS: &str = r#"{
+        "showSidebar": true,
+        "showHidden": false,
+        "showWindowControls": true,
+        "showAddressBar": true,
+        "showPreviewPane": false,
+        "confirmDelete": true,
+        "zoomLevel": 100,
+        "terminalApp": "",
+        "backgroundOpacity": 100,
+        "navBarButtons": {"back": true, "forward": true, "up": true, "refresh": false},
+        "showStatusBar": true,
+        "iconTheme": "default",
+        "backgroundImage": "",
+        "backgroundBlur": 0,
+        "columnVisibility": {
+            "prompt": true, "date": true, "type": true, "size": true,
+            "length": true, "resolution": true, "opened": false
+        },
+        "listViewColumns": 0,
+        "listColumnMaxWidth": 250,
+        "viewMode": "details",
+        "defaultFileView": "",
+        "previewPaneWidth": 0,
+        "previewPaneHeight": 0,
+        "previewPanePosition": "right",
+        "terminalPanelHeight": 240,
+        "terminalShortcuts": {},
+        "theme": "light",
+        "premiumTheme": false,
+        "thumbnailSize": "small",
+        "rowThumbnails": false,
+        "showGitStatus": false,
+        "recentItemsCount": 6,
+        "showRecycleBin": true,
+        "millerLayers": 0,
+        "millerLayersPreferred": 2,
+        "millerHideEmpty": false,
+        "showManuallyHidden": false,
+        "showScmPanel": false,
+        "enableTerminal": true,
+        "enableGitGraph": false,
+        "f5SyncsLocalBranches": false,
+        "scmTreeView": false,
+        "quickOpenDebug": false,
+        "integratedTitleBar": false,
+        "translucency": false,
+        "floatingIslands": false,
+        "layoutTheme": "default",
+        "compact": false,
+        "translucencyOpacity": 55,
+        "yaziNavigation": true,
+        "folderPeek": true,
+        "folderPeekCarets": true,
+        "osRecentSources": true,
+        "previewFontSize": 12,
+        "showPreviewInfo": true,
+        "autoEnterSingleSubdir": false,
+        "ffmpegPath": "",
+        "tabTitleGitRoot": true,
+        "autoUpdate": true,
+        "warmWindow": true,
+        "terminalFollowsExplorer": true,
+        "explorerFollowsTerminal": true,
+        "pluginsEnabled": {},
+        "pluginColumnVisibility": {},
+        "defaultPaneLayout": "dwindle",
+        "settingsVersion": 3
+    }"#;
+
 /// A persisted number's rule (`NumericSettingRule`, `settings-numbers.ts`).
 #[derive(Debug, Clone, Copy)]
 pub struct NumericRule {

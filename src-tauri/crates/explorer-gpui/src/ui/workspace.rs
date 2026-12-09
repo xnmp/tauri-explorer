@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::coalesce::Coalesce;
-use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
+use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
@@ -2425,15 +2425,10 @@ impl WorkspaceView {
                     f32::from(tk.px(16.)),
                 ))
         };
-        // Tooltips name the effective (possibly rebound) shortcut.
-        let tip = |label: &str, id: CommandId, cx: &App| match actions::shortcut(cx, id) {
-            Some(keys) => format!("{label} ({})", display_shortcut(&keys)),
-            None => label.to_string(),
-        };
-        let back_tip = tip("Back", CommandId::GoBack, cx);
-        let fwd_tip = tip("Forward", CommandId::GoForward, cx);
-        let up_tip = tip("Up", CommandId::GoUp, cx);
-        let refresh_tip = tip("Refresh", CommandId::Refresh, cx);
+        let back_tip = nav_tooltip(cx, CommandId::GoBack);
+        let fwd_tip = nav_tooltip(cx, CommandId::GoForward);
+        let up_tip = nav_tooltip(cx, CommandId::GoUp);
+        let refresh_tip = nav_tooltip(cx, CommandId::Refresh);
         let shown = AppState::get(cx).settings.nav_bar_buttons;
         let filter = self.filter.as_ref().filter(|_| active);
         let address = self.address.as_ref().filter(|_| active);
@@ -3274,6 +3269,28 @@ impl WorkspaceView {
     /// The window's job rows, as both job surfaces draw them.
     pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
         self.jobs.model.rows(AppState::clock_ms(cx))
+    }
+}
+
+/// A navigation button's tooltip (`NavigationBar.svelte`'s titles): its
+/// name and the effective, possibly rebound, shortcut as the WebView shows
+/// it ("Back (Ctrl+Alt+\u{2190})"), or the name alone when unbound. The
+/// WebView's "— right-click for history" suffix waits on that menu
+/// (backlog `ST-R4`).
+pub fn nav_tooltip(cx: &App, id: CommandId) -> String {
+    let label = match id {
+        CommandId::GoBack => "Back",
+        CommandId::GoForward => "Forward",
+        CommandId::GoUp => "Up",
+        CommandId::Refresh => "Refresh",
+        other => crate::domain::commands::spec(other).label,
+    };
+    match actions::shortcut(cx, id) {
+        Some(keys) => format!(
+            "{label} ({})",
+            crate::domain::commands::shortcut_label(&keys)
+        ),
+        None => label.to_string(),
     }
 }
 

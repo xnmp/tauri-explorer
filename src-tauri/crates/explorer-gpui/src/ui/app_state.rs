@@ -696,6 +696,15 @@ impl AppState {
         state.save_store_now();
     }
 
+    /// As [`AppState::update_store`] for frequent changes: the file is
+    /// written off the UI thread, once per effect cycle (the session's
+    /// deferred write), so a preview recording its folder on each
+    /// selection does not stall arrow-key browsing.
+    pub fn update_store_soon(cx: &mut App, f: impl FnOnce(&mut Store)) {
+        f(&mut cx.global_mut::<AppState>().store);
+        Self::schedule_session_write(cx);
+    }
+
     /// Writes the whole store now, on this thread. It carries the latest
     /// session too, so a deferred session write is no longer needed.
     fn save_store_now(&mut self) {

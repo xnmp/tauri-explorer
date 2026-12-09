@@ -117,6 +117,13 @@ async fn run_fetch_all_remotes(repo_path: String, task_id: u64) -> Result<(), Ap
     .await
 }
 
+/// Cancels the pull, fetch or remote delete registered under `task_id`.
+///
+/// Ids must be unique per process and never reused: the registry cannot tell
+/// a cancel that arrives after its operation ended from one that arrives
+/// before the operation registers, so a late cancel leaves a tombstone that
+/// cancels the next operation started with the same id. Callers pick a fresh
+/// random id per operation (the WebView's `runGitNetworkOperation` does).
 pub async fn cancel_git_network_operation(task_id: u64) -> Result<(), AppError> {
     GIT_NETWORK_OPERATIONS.cancel(task_id);
     Ok(())
@@ -1814,7 +1821,7 @@ mod tests {
             rp,
             "origin".into(),
             "topic".into(),
-            528_003,
+            528_004,
         ))
         .unwrap();
         assert!(git_out(dir.path(), &["ls-remote", "origin", "refs/heads/topic"]).is_empty());

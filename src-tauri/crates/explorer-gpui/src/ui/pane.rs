@@ -2445,18 +2445,11 @@ impl PaneView {
     /// Scrolls the column flow to show slot (`col`, `row`): sideways to its
     /// column and, in a short pane, down to its row.
     fn reveal_flow_slot(&mut self, col: usize, row: usize) {
-        let x = col as f32 * (LIST_COLUMN + LIST_GAP);
         let (width, height) = self.design_viewport();
         let zoom = self.zoom.max(0.01);
         let offset = self.flow_scroll.offset();
         let current = -(offset.x.to_f64() as f32) / zoom;
-        let target_x = if x < current {
-            x
-        } else if x + LIST_COLUMN > current + width {
-            x + LIST_COLUMN - width + LIST_GAP
-        } else {
-            current
-        };
+        let target_x = crate::domain::list_flow::column_reveal_left(col, width, current);
         let target_y = if self.flow_short() {
             let current_y = -(offset.y.to_f64() as f32) / zoom;
             crate::domain::list_flow::short_reveal_top(

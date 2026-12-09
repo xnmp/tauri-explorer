@@ -58,6 +58,23 @@ pub fn short_reveal_top(row: usize, view: f32, current: f32, slot: f32) -> f32 {
     }
 }
 
+/// The sideways offset that shows `column` in a `view`-wide scrollport
+/// scrolled to `current` (`use-list-columns` `columnTarget`): a column left
+/// of the view, or any column in a view narrower than one, aligns its
+/// leading edge; one past the right edge aligns its trailing edge; else
+/// the offset stays.
+pub fn column_reveal_left(column: usize, view: f32, current: f32) -> f32 {
+    let start = PADDING_X + column as f32 * COLUMN_STRIDE;
+    let end = start + COLUMN_WIDTH;
+    if view < COLUMN_WIDTH || start < current + PADDING_X {
+        start - PADDING_X
+    } else if end > current + view - PADDING_X {
+        end - view + PADDING_X
+    } else {
+        current
+    }
+}
+
 /// A wheel event in DOM terms: positive is down/right.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wheel {
@@ -872,6 +889,29 @@ pub fn resolve_move(
 mod tests {
     use super::*;
     use crate::domain::folder_peek::{flatten, Child, ExpandedPaths, Level, PeekCapability};
+
+    #[test]
+    fn a_revealed_column_aligns_the_nearer_edge_and_a_narrow_view_the_leading_one() {
+        let view = 600.0;
+        assert_eq!(column_reveal_left(0, view, 0.0), 0.0);
+        assert_eq!(column_reveal_left(1, view, 0.0), 0.0, "already in view");
+        let right = column_reveal_left(3, view, 0.0);
+        assert_eq!(
+            right,
+            PADDING_X + 3.0 * COLUMN_STRIDE + COLUMN_WIDTH - view + PADDING_X
+        );
+        assert_eq!(
+            column_reveal_left(1, view, right),
+            COLUMN_STRIDE,
+            "back left"
+        );
+        // Narrower than a column: always the leading edge, never the
+        // trailing one, so repeated reveals in one column stay put.
+        for current in [0.0, 37.0, 500.0] {
+            assert_eq!(column_reveal_left(0, 200.0, current), 0.0);
+            assert_eq!(column_reveal_left(2, 200.0, current), 2.0 * COLUMN_STRIDE);
+        }
+    }
 
     fn wheel(dx: f32, dy: f32) -> Wheel {
         Wheel {

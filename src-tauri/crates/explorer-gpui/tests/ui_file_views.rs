@@ -1671,3 +1671,256 @@ fn a_new_folder_in_an_empty_folder_is_named_in_place(cx: &mut TestAppContext) {
         assert!(entry(cx, &fx, "First").is_some(), "{label}: listed");
     }
 }
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
+/// A left-button band from `from` to `to`, moved in steps as a hand does.
+fn band(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    let at = |position, pressed_button| {
+        gpui_kit::MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    mouse(cx, fx, at(from, None));
+    mouse(
+        cx,
+        fx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=4 {
+        let f = step as f32 / 4.0;
+        let p = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        mouse(cx, fx, at(p, Some(gpui_kit::MouseButton::Left)));
+    }
+    mouse(
+        cx,
+        fx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// The entries drawn inside the list, by index.
+fn drawn_entries(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    count: usize,
+) -> Vec<(usize, Bounds<Pixels>)> {
+    let list = list_box(cx, fx);
+    (0..count)
+        .filter_map(|i| entry(cx, fx, &name(i)).map(|b| (i, b)))
+        .filter(|(_, b)| list.contains(&b.center()))
+        .collect()
+}
+
+/// "sideways marquee uses global indices": scrolled sideways, a band from
+/// the gap beside a column across into the next selects exactly the
+/// entries it overlaps, by their real paths; "context targets ... gaps":
+/// a right press in that gap opens the folder's menu and selects nothing.
+#[gpui_kit::test]
+fn a_sideways_band_and_gap_press_target_what_is_under_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 1500.);
+    assert!(flow_offset(cx, &fx) > 0.);
+    let list = list_box(cx, &fx);
+    let shown = drawn_entries(cx, &fx, 400);
+    let (i0, a) = *shown
+        .iter()
+        .find(|(_, b)| b.left() > list.left() + px(40.))
+        .expect("a column right of the pane's edge");
+    assert!(i0 > 20, "scrolled past the first columns: {i0}");
+    let from = point(a.left() - px(6.), a.top() + px(4.));
+    let to = point(a.right() + px(120.), a.top() + px(100.));
+    let rect = Bounds::from_corners(from, to);
+    let mut want: Vec<String> = shown
+        .iter()
+        .filter(|(_, b)| b.intersects(&rect))
+        .map(|(i, _)| s(&fx.root.join(name(*i))))
+        .collect();
+    want.sort();
+    assert!(want.len() >= 6, "the band spans two columns: {want:?}");
+    band(cx, &fx, from, to);
+    let mut got = selected_paths(cx, &fx);
+    got.sort();
+    assert_eq!(got, want);
+
+    keys(cx, &fx, "escape");
+    right_click_at(cx, &fx, from);
+    assert!(
+        selected_paths(cx, &fx).is_empty(),
+        "a gap press selects nothing"
+    );
+    let labels = menu_labels(cx, &fx, "popup-menu");
+    assert!(
+        labels.contains(&"New folder".to_string()) && !labels.contains(&"Rename".to_string()),
+        "the folder's own menu: {labels:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// "fractional wheel deltas scroll symmetrically in both directions".
+#[gpui_kit::test]
+fn fractional_wheel_steps_scroll_the_flow_back_to_where_they_began(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 300.);
+    let start = flow_offset(cx, &fx);
+    for _ in 0..7 {
+        wheel_px(cx, &fx, 0., 10.5);
+    }
+    let there = flow_offset(cx, &fx);
+    assert!(there > start, "forward steps scroll");
+    for _ in 0..7 {
+        wheel_px(cx, &fx, 0., -10.5);
+    }
+    assert!(
+        (flow_offset(cx, &fx) - start).abs() <= 1.0,
+        "back to {start}, at {}",
+        flow_offset(cx, &fx)
+    );
+}
+
+/// "endpoint keys select, recompute ranges and re-reveal an unchanged
+/// cursor": End on the last entry after the flow was wheeled away brings
+/// it back; Shift+Home then selects everything from it to the first.
+#[gpui_kit::test]
+fn an_endpoint_key_re_reveals_an_unchanged_cursor(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 300, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let first = entry(cx, &fx, &name(0)).unwrap();
+    click(cx, &fx, first.center());
+    keys(cx, &fx, "end");
+    assert_eq!(cursor(cx, &fx), Some(299));
+    let offset = flow_offset(cx, &fx);
+    wheel_px(cx, &fx, 0., -100_000.);
+    assert_eq!(flow_offset(cx, &fx), 0.);
+    assert!(entry(cx, &fx, &name(299)).is_none(), "wheeled away");
+    keys(cx, &fx, "end");
+    assert_eq!(cursor(cx, &fx), Some(299));
+    assert_eq!(flow_offset(cx, &fx), offset, "re-revealed");
+    let list = list_box(cx, &fx);
+    let last = entry(cx, &fx, &name(299)).expect("drawn again");
+    assert!(list.contains(&last.center()));
+    keys(cx, &fx, "shift-home");
+    assert_eq!(cursor(cx, &fx), Some(0));
+    assert_eq!(
+        selected_count(cx, &fx),
+        300,
+        "the range from the end to the start"
+    );
+    assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
+/// "narrow columns retain leading-edge alignment through repeated
+/// reveals": in a pane narrower than a column, Down down the first column
+/// never scrolls it sideways to show the column's trailing edge.
+#[gpui_kit::test]
+fn a_narrow_pane_keeps_the_columns_leading_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 120, (240., 600.), |s| s.show_sidebar = false);
+    run(cx, &fx, CommandId::ViewList);
+    let list = list_box(cx, &fx);
+    assert!(
+        list.size.width < px(260.),
+        "narrower than a column: {list:?}"
+    );
+    let first = entry(cx, &fx, &name(0)).unwrap();
+    click(cx, &fx, first.center());
+    for i in 1..=3 {
+        keys(cx, &fx, "down");
+        assert_eq!(cursor(cx, &fx), Some(i));
+        assert_eq!(flow_offset(cx, &fx), 0., "step {i}");
+    }
+}
+
+/// "same-count rename reorders a mounted List without a stale navigation
+/// snapshot": renaming the first entry to sort last keeps the count, and
+/// the keys then walk the new order.
+#[gpui_kit::test]
+fn a_rename_that_reorders_the_list_moves_the_keys_with_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 30, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    select_name(cx, &fx, &name(0));
+    keys(cx, &fx, "f2");
+    keys(cx, &fx, "ctrl-a");
+    type_text(cx, &fx, "zzz.md");
+    keys(cx, &fx, "enter");
+    assert!(fx.root.join("zzz.md").exists());
+    let order = rows(cx, &fx);
+    assert_eq!(order.len(), 30);
+    assert_eq!(order.last(), Some(&s(&fx.root.join("zzz.md"))));
+    keys(cx, &fx, "home");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(1)))]);
+    keys(cx, &fx, "end");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join("zzz.md"))]);
+    keys(cx, &fx, "up");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(29)))]);
+    let shown = entry(cx, &fx, "zzz.md").expect("drawn at its new place");
+    let prev = entry(cx, &fx, &name(29)).unwrap();
+    assert!(
+        shown.top() > prev.top() || shown.left() > prev.left(),
+        "after file-0029"
+    );
+}
+
+/// "... a drop reaches the visible folder": scrolled sideways to the end of
+/// the flow, a file dragged onto a folder drawn there moves into that
+/// folder, not into whatever sat at that point before the scroll.
+#[gpui_kit::test]
+fn a_drop_after_a_sideways_scroll_reaches_the_folder_under_it(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            for i in 0..300 {
+                fs::create_dir(root.join(format!("folder-{i:04}"))).unwrap();
+            }
+            for i in 0..5 {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    run(cx, &fx, CommandId::ViewList);
+    let first = entry(cx, &fx, "folder-0000").unwrap();
+    click(cx, &fx, first.center());
+    keys(cx, &fx, "end");
+    assert!(flow_offset(cx, &fx) > 0., "scrolled to the end");
+    let list = list_box(cx, &fx);
+    let target = (0..300)
+        .rev()
+        .map(|i| format!("folder-{i:04}"))
+        .find(|f| entry(cx, &fx, f).is_some_and(|b| list.contains(&b.center())))
+        .expect("a folder drawn at the end");
+    let (from, to) = (entry_id(&fx, &name(4)), entry_id(&fx, &target));
+    with_window(cx, &fx, |w, cx| {
+        let (a, b) = (w.find(from).bounds(), w.find(to).bounds());
+        w.drag(a.center(), b.center(), cx);
+    });
+    settle(cx, &fx);
+    assert!(
+        fx.root.join(&target).join(name(4)).exists(),
+        "moved into {target}"
+    );
+    assert!(!fx.root.join(name(4)).exists());
+}

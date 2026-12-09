@@ -405,3 +405,71 @@ fn a_video_tile_shows_a_frame_and_the_video_badge(cx: &mut TestAppContext) {
         bounds(cx, &fx, ("row-thumb", 0usize)).is_some()
     });
 }
+
+/// 0.2s of FLAC with a 96x64 red PNG as its cover art.
+const COVER: &[u8] = include_bytes!("fixtures/cover.flac");
+
+/// Audio with cover art (`video-indicators.spec.ts`: `cover.mp3`): its
+/// tile draws the art without the video badge, and its preview shows the
+/// art as a picture (`audio-cover`, the platform's 1024px frame).
+#[gpui_kit::test]
+fn an_audio_file_previews_its_cover_art(cx: &mut TestAppContext) {
+    if explorer_platform::thumbnails::ffmpeg_path().is_none() {
+        eprintln!("skipped: no ffmpeg on this host");
+        return;
+    }
+    let fx = fixture(cx);
+    // Sorted: notes.txt (0), red.png (1), song.flac (2).
+    fs::write(fx.root.join("song.flac"), COVER).unwrap();
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    let song = wire(&fx.root.join("song.flac"));
+    wait_for(cx, &fx, "the cover tile", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 2usize)).is_some()
+    });
+    assert!(near(centre_rgb(&thumbs(cx, &song)[0]), [255, 0, 0]));
+    let badge = SharedString::from(format!("video-thumbnail-marker-{song}"));
+    assert!(bounds(cx, &fx, badge).is_none(), "audio has no video badge");
+    cx.dispatch_action(fx.handle, Run(CommandId::TogglePreviewPane));
+    settle(cx, &fx);
+    // Type-ahead selects it once the last keystroke's window has passed.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.simulate_keystrokes(fx.handle, "s");
+    settle(cx, &fx);
+    wait_for(cx, &fx, "the cover in the preview", |cx| {
+        bounds(cx, &fx, "preview-image").is_some()
+    });
+    let drawn = wait_drawn(cx, &fx, &song);
+    let size = drawn.size(0);
+    // The platform's frame at the WebView's 1024px edge, the art's 3:2
+    // kept.
+    assert_eq!((size.width.0, size.height.0), (1024, 683));
+    assert!(near(centre_rgb(&drawn), [255, 0, 0]));
+    // Audio without art says so, as the WebView does.
+    fs::write(fx.root.join("voice.mp3"), b"not really audio").unwrap();
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.simulate_keystrokes(fx.handle, "v");
+    wait_for(cx, &fx, "the no-art message", |cx| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.preview().read(cx).content()
+                == &explorer_gpui::model::preview::PreviewContent::Error(
+                    "Cannot preview video".into(),
+                )
+        })
+    });
+}
+
+/// The preview's decoded picture of `path` (wire), once its load lands.
+fn wait_drawn(cx: &mut TestAppContext, fx: &Fixture, path: &str) -> Arc<RenderImage> {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    for _ in 0..1000 {
+        settle(cx, fx);
+        let drawn = cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&path.to_string()));
+        if let Some(drawn) = drawn {
+            return drawn.expect("the cover decodes");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the cover never drew");
+}

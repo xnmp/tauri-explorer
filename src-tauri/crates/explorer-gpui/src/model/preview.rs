@@ -278,11 +278,52 @@ pub struct Native;
 
 impl Loader for Native {
     fn load(&self, subject: PreviewSubject) -> futures::future::BoxFuture<'static, PreviewContent> {
-        Box::pin(async move { load(&subject) })
+        Box::pin(async move {
+            if subject.kind() == PreviewKind::AudioCover {
+                return load_audio_cover(&subject).await;
+            }
+            load(&subject)
+        })
     }
 }
 
-/// Reads what the preview shows for `subject`.
+/// The edge the WebView asks cover art at (`getVideoThumbnailData(path,
+/// 1024)`).
+pub const COVER_EDGE: u32 = 1024;
+
+/// Audio `path`'s (wire) cover art as an encoded picture, made by the
+/// platform's ffmpeg and cached with its thumbnails; `None` without cover
+/// art or without ffmpeg. Runs on the platform runtime; await it from any
+/// executor.
+pub fn audio_cover(path: String) -> impl Future<Output = Option<Vec<u8>>> + Send {
+    use explorer_platform::thumbnails::get_video_thumbnail_data;
+    let job = crate::model::platform::spawn(get_video_thumbnail_data(path, Some(COVER_EDGE), None));
+    async move { crate::domain::preview::data_url_bytes(&job.await.ok()?) }
+}
+
+/// An audio file shows its cover art as a picture (the preview draws it
+/// through [`audio_cover`] too), or "Cannot preview video" as the WebView
+/// does when there is none.
+async fn load_audio_cover(subject: &PreviewSubject) -> PreviewContent {
+    let pixels = audio_cover(subject.path.clone()).await.and_then(|bytes| {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
+    });
+    match pixels {
+        Some(pixels) => PreviewContent::Image {
+            path: subject.path.clone(),
+            pixels: Some(pixels),
+            rendition: None,
+        },
+        None => PreviewContent::Error("Cannot preview video".into()),
+    }
+}
+
+/// Reads what the preview shows for `subject`. Audio cover art waits on the
+/// platform's ffmpeg, so [`Native`] loads it ([`audio_cover`]), not this.
 pub fn load(subject: &PreviewSubject) -> PreviewContent {
     let path = wire::native(&subject.path);
     match subject.kind() {

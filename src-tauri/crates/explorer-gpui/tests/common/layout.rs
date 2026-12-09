@@ -430,7 +430,7 @@ pub fn check(s: &Surface) -> Vec<Violation> {
     // scrolls, which paints nothing past it; it has no cell of its own.
     for t in &s.texts {
         let Some(o) = t.owner else { continue };
-        if visible[o].is_none() || s.nodes[o].role == Role::Clip {
+        if visible[o].is_none() {
             continue;
         }
         let owner = &s.nodes[o];
@@ -728,7 +728,12 @@ pub fn collect(
 
 /// How a file-list pane's element ids map to roles.
 pub fn pane_role(id: &str) -> Option<Role> {
-    const ITEMS: &[&str] = &["entry-", "miller-entry-", "peek-state-", "col-cell-"];
+    const ITEMS: &[&str] = &[
+        "entry-",
+        "miller-entry-",
+        "peek-state-",
+        "col-cell-",
+    ];
     const CONTAINERS: &[&str] = &["list-card-", "miller-col-"];
     const PARTS: &[&str] = &[
         "icon-",
@@ -741,6 +746,10 @@ pub fn pane_role(id: &str) -> Option<Role> {
         "git-",
         "peek-open-",
         "miller-chevron-",
+        // "+N more" / "Less": a control, in the flow or on a card's edge;
+        // its label is held to its box.
+        "list-more-",
+        "list-less-",
     ];
     if id.starts_with("thumb-img") {
         Some(Role::Image)

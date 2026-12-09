@@ -128,6 +128,35 @@ fn the_checker_holds_parts_and_text_to_their_item_and_items_to_their_container()
     assert!(!found.contains(&Rule::Overlap), "{found:?}");
 }
 
+/// A label with no item of its own whose nearest node is a scroll port
+/// (the List flow, the Details port) is still held to it: text painted
+/// past the port is reported, on either axis (batch DV review: a blanket
+/// skip let any overflow there through).
+#[test]
+fn the_checker_holds_a_label_to_the_scroll_port_it_sits_in() {
+    let mut s = surface();
+    let port = s.node("list-flow", Role::Clip, Rect::new(0., 0., 300., 200.), None);
+    s.texts.push(Text {
+        text: "inside".into(),
+        rect: Rect::new(10., 10., 80., 30.),
+        owner: Some(port),
+    });
+    assert!(!rules(&s).contains(&Rule::Text), "{:?}", rules(&s));
+    s.texts.push(Text {
+        text: "+8 more".into(),
+        rect: Rect::new(280., 100., 340., 120.),
+        owner: Some(port),
+    });
+    assert!(rules(&s).contains(&Rule::Text), "past the side");
+    s.texts.pop();
+    s.texts.push(Text {
+        text: "below".into(),
+        rect: Rect::new(10., 190., 80., 215.),
+        owner: Some(port),
+    });
+    assert!(rules(&s).contains(&Rule::Text), "past the bottom");
+}
+
 #[test]
 fn the_checker_holds_a_picture_inside_its_frame_on_both_axes() {
     let mut s = surface();

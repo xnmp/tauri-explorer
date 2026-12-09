@@ -1439,7 +1439,7 @@ fn fullscreen_fits_and_centres_the_picture_in_its_first_frame(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn fullscreen_chrome_ignores_the_app_zoom(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
     settle(cx, &fx);
     landscape(cx, &fx);
     with_window(cx, &fx, |w, cx| w.click("preview-image", cx));

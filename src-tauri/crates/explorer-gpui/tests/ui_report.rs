@@ -928,7 +928,7 @@ fn the_dialog_fits_a_small_window(cx: &mut TestAppContext) {
             ..Default::default()
         },
     );
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
     settle(cx, &fx);
     open(cx, &fx);
     let (header, footer, body, card) = cx

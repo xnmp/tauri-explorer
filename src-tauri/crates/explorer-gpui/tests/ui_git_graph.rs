@@ -1351,7 +1351,7 @@ fn right_click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
     settle(cx, fx);
 }
 

@@ -107,14 +107,14 @@ pub fn preview(id: &str, window: &Window, cx: &mut App) {
     apply_theme(id, zoom, window, cx);
 }
 
-fn apply_theme(requested: &str, zoom: u32, window: &Window, cx: &mut App) {
+fn apply_theme(requested: &str, zoom: f32, window: &Window, cx: &mut App) {
     let state = AppState::get(cx);
     let catalog = &state.themes;
     let def = catalog.resolve(requested, system_dark(window));
     // Premium Theme Effects pick the theme's variable set (#437).
     let premium = state.settings.premium_theme;
     let (id, t) = (def.id.clone(), catalog.tokens_for(&def.id, false, premium));
-    let scale = zoom as f32 / 100.0;
+    let scale = zoom / 100.0;
     let same = cx
         .try_global::<Tokens>()
         .is_some_and(|tk| tk.t == t && tk.scale == scale)
@@ -131,11 +131,11 @@ pub fn mono_font(cx: &App) -> SharedString {
 }
 
 /// Draws tokens `t` (theme `id`) at `zoom`.
-pub fn apply(t: ThemeTokens, id: &str, zoom: u32, cx: &mut App) {
+pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
     cx.set_global(ActiveTheme { id: id.to_string() });
     cx.set_global(Tokens {
         t,
-        scale: zoom as f32 / 100.0,
+        scale: zoom / 100.0,
     });
     Theme::change(
         if t.dark {
@@ -188,7 +188,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: u32, cx: &mut App) {
         theme.secondary_hover = c(t.control_fill_secondary.over(t.tab_strip_shade()));
         theme.secondary_foreground = c(t.text_primary);
         theme.danger_foreground = c(Rgba::hex(0xffffff));
-        theme.font_size = px(14.0 * zoom as f32 / 100.0);
+        theme.font_size = px(14.0 * zoom / 100.0);
         // Toasts stack bottom-right, 16px in, as `ToastOverlay.svelte` does;
         // top-right would cover the pane toolbars (the Recycle Bin's Restore).
         theme.notification.placement = gpui_kit::Anchor::BottomRight;

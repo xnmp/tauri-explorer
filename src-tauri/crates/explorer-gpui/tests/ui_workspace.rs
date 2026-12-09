@@ -3379,7 +3379,7 @@ fn the_recent_header_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppConte
     cx.update(|cx| AppState::update_store(cx, |st| st.record_access(&s(&d), now - 60_000)));
     settle(cx, &fx);
     for zoom in [120u32, 80] {
-        cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = zoom as f32));
         settle(cx, &fx);
         let header = with_window(cx, &fx, |w, _| w.find("side-header-Recent").bounds());
         let offset = gpui_kit::point(header.size.width * 0.75, header.size.height / 2.);

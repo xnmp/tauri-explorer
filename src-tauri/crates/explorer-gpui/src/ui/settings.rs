@@ -259,14 +259,14 @@ impl SettingsView {
                             .min(min as f32)
                             .max(max as f32)
                             .step(step as f32)
-                            .default_value(n.clamp(min, max) as f32)
+                            .default_value(n.clamp(min as f64, max as f64) as f32)
                     });
                     controls.push(cx.subscribe_in(
                         &state,
                         window,
                         move |this, _, ev: &SliderEvent, window, cx| {
                             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
-                            let n = v.start().round() as i64;
+                            let n = v.start() as f64;
                             if AppState::get(cx).settings.get(key) != SettingValue::Number(n) {
                                 this.set(key, SettingValue::Number(n), window, cx);
                             }
@@ -405,7 +405,7 @@ impl SettingsView {
         self.shown = settings.clone();
         for (key, state) in &self.sliders {
             if let SettingValue::Number(n) = settings.get(*key) {
-                if state.read(cx).value().start().round() as i64 != n {
+                if state.read(cx).value().start() != n as f32 {
                     state.update(cx, |st, cx| st.set_value(n as f32, window, cx));
                 }
             }
@@ -695,7 +695,7 @@ impl SettingsView {
                         .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                         .when(!enabled, |d| d.opacity(0.4))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.set(key, SettingValue::Number(n + delta), window, cx)
+                            this.set(key, SettingValue::Number(n + delta as f64), window, cx)
                         }))
                         .child(Icon::new(glyph).with_size(tk.px(14.)))
                 };
@@ -704,7 +704,7 @@ impl SettingsView {
                     .flex_none()
                     .items_center()
                     .gap(tk.px(4.))
-                    .child(stepper("dec", IconName::Minus, n > min, -step, cx))
+                    .child(stepper("dec", IconName::Minus, n > min as f64, -step, cx))
                     .child(
                         div()
                             .id(SharedString::from(format!("setting-value-{id}")))
@@ -721,7 +721,7 @@ impl SettingsView {
                             .text_color(tk.c(|t| t.text_primary))
                             .child(shown.clone().test_text(shown)),
                     )
-                    .child(stepper("inc", IconName::Plus, n < max, step, cx))
+                    .child(stepper("inc", IconName::Plus, n < max as f64, step, cx))
                     .into_any_element()
             }
             _ => div().into_any_element(),

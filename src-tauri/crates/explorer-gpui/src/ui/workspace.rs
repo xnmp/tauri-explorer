@@ -1581,9 +1581,9 @@ impl WorkspaceView {
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
-                ZoomIn => s.zoom_by(10),
-                ZoomOut => s.zoom_by(-10),
-                _ => s.zoom_level = 100,
+                ZoomIn => s.zoom_by(10.),
+                ZoomOut => s.zoom_by(-10.),
+                _ => s.zoom_level = 100.,
             }),
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),

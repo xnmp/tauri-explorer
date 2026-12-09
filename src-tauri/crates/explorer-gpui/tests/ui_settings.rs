@@ -400,7 +400,7 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     let restarted = reloaded(&fx).settings;
     assert_eq!(
         (restarted.theme.as_str(), restarted.zoom_level),
-        ("system", 110)
+        ("system", 110.)
     );
 }
 
@@ -779,7 +779,7 @@ fn legacy_gpui_state_settings_move_into_settings_json(cx: &mut TestAppContext) {
     )
     .unwrap();
     let state = cx.update(|_| AppState::new(Some(store_path(&config))));
-    assert!(state.settings.show_hidden && state.settings.zoom_level == 120);
+    assert!(state.settings.show_hidden && state.settings.zoom_level == 120.);
     let settings: Value =
         serde_json::from_slice(&fs::read(config.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["showHidden"], Value::Bool(true));
@@ -1568,7 +1568,7 @@ fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
 fn the_cheatsheet_is_80vh_times_the_zoom_and_centred(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     for (zoom, height) in [(100u32, 0.8 * 900.), (140, 0.8 * 900. * 1.4)] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
         settle(cx, &fx);
         run(cx, &fx, CommandId::ShortcutCheatsheet);
         let card = bounds(cx, &fx, "cheatsheet").expect("card");
@@ -1986,5 +1986,37 @@ fn reset_all_leaves_the_file_as_the_webview_reset_does(cx: &mut TestAppContext) 
         cx.read(|cx| AppState::get(cx).settings.sidebar_width),
         300.0,
         "the shell keeps the sidebar width too"
+    );
+}
+
+/// Item 8 (RM-25): a zoom, opacity or blur the WebView accepts shows as the
+/// WebView shows it, fraction and all, and Zoom steps from where it stands
+/// (`zoomIn`: 125.5 → 135.5).
+#[gpui_kit::test]
+fn fractional_zoom_opacity_and_blur_show_as_stored(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(
+            r#"{"zoomLevel": 125.5, "backgroundOpacity": 33.5, "backgroundImage": "/w.png", "backgroundBlur": 2.5}"#,
+        ),
+    );
+    assert_eq!(cx.read(|cx| Tokens::get(cx).scale), 1.255);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["125.5"]);
+    assert!(texts_in(cx, &fx, "setting-background-opacity")
+        .iter()
+        .any(|t| t.ends_with("(33.5%)")));
+    assert!(texts_in(cx, &fx, "setting-wallpaper-blur")
+        .iter()
+        .any(|t| t.ends_with("(2.5px)")));
+    keys(cx, &fx, "escape");
+    run(cx, &fx, CommandId::ZoomIn);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["135.5"]);
+    assert_eq!(settings_file(&fx)["zoomLevel"], Value::from(135.5));
+    assert_eq!(
+        settings_file(&fx)["backgroundOpacity"],
+        Value::from(33.5),
+        "an untouched fraction stays"
     );
 }

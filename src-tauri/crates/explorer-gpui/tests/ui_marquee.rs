@@ -279,7 +279,7 @@ fn overlapped(
 fn acceptance(cx: &mut TestAppContext, view: CommandId, zoom: u32, reverse: bool) {
     let fx = fixture(cx);
     run(cx, &fx, view);
-    settings(cx, &fx, |s| s.zoom_level = zoom);
+    settings(cx, &fx, |s| s.zoom_level = zoom as f32);
     let items = drawn(cx, &fx);
     assert!(items.len() >= 6, "{items:?}");
     let bottom = items.iter().map(|(_, b)| b.bottom()).max().unwrap();

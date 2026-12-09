@@ -560,7 +560,7 @@ fn the_scm_panel_draws_and_groups_like_the_webview(cx: &mut TestAppContext) {
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
     settle(cx, fx);
 }
 

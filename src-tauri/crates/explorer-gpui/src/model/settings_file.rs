@@ -387,6 +387,31 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// `NUMERIC_SETTINGS` accepts any finite zoom in 50..=200 and any
+    /// opacity or blur in range, fractions included (`isValidNumericSetting`);
+    /// the WebView applies and shows them unrounded.
+    #[test]
+    fn webview_valid_zoom_opacity_and_blur_load_as_written() {
+        for (zoom, opacity, blur) in [(125.0, 35.0, 3.0), (125.5, 33.5, 2.5), (50.25, 0.0, 19.75)] {
+            let s = settings_from(
+                json!({"zoomLevel": zoom, "backgroundOpacity": opacity, "backgroundBlur": blur})
+                    .as_object()
+                    .unwrap(),
+            );
+            assert_eq!(
+                (
+                    s.zoom_level as f64,
+                    s.background_opacity as f64,
+                    s.background_blur as f64
+                ),
+                (zoom, opacity, blur)
+            );
+            assert_eq!(object_of(&s)["zoomLevel"].as_f64(), Some(zoom));
+        }
+        // Whole numbers are written as integers, as the WebView writes them.
+        assert_eq!(object_of(&Settings::default())["zoomLevel"], json!(100));
+    }
+
     /// `translucency` reads as the platform reads it, legacy keys included
     /// (`legacyTranslucency`); anything else is off.
     #[test]
@@ -434,7 +459,10 @@ mod tests {
         let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
         assert_eq!(legacy, Legacy::Obsolete);
         assert!(settings.show_hidden, "valid keys load");
-        assert_eq!(settings.zoom_level, 100, "a mistyped key keeps its default");
+        assert_eq!(
+            settings.zoom_level, 100.,
+            "a mistyped key keeps its default"
+        );
         assert_eq!(settings.theme, "nord");
         assert!(!settings.nav_bar_buttons.back);
         assert_eq!(settings.preview_font_size, 14.0);
@@ -601,7 +629,7 @@ mod tests {
         assert_eq!(fate, Legacy::Pending);
         assert!(settings.show_hidden);
         assert_eq!(
-            settings.zoom_level, 100,
+            settings.zoom_level, 100.,
             "an out-of-range legacy number keeps its default"
         );
         file.save(&settings).unwrap();

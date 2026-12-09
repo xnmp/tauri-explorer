@@ -82,7 +82,9 @@ pub struct Settings {
     pub thumbnail_size: String,
     /// Details and List rows show 48px thumbnails in taller rows (#1465).
     pub row_thumbnails: bool,
-    pub zoom_level: u32,
+    /// Percent, any finite 50..=200, fractions included (`zoomLevel`).
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub zoom_level: f32,
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
@@ -180,9 +182,11 @@ pub struct Settings {
     pub warm_window: bool,
     /// Window background opacity in percent (`backgroundOpacity`, 0-100).
     /// Not drawn by this shell yet; the row stores it for the WebView.
-    pub background_opacity: u32,
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub background_opacity: f32,
     /// Wallpaper blur in px (`backgroundBlur`, 0-20); the row stores it.
-    pub background_blur: u32,
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub background_blur: f32,
     /// The ffmpeg binary for media thumbnails (`ffmpegPath`, empty =
     /// auto-detect); the row stores it for the WebView.
     pub ffmpeg_path: String,
@@ -212,7 +216,7 @@ impl Default for Settings {
             list_column_max_width: 250.0,
             thumbnail_size: ThumbnailSize::default().as_str().into(),
             row_thumbnails: false,
-            zoom_level: 100,
+            zoom_level: 100.0,
             theme: "light".into(),
             background_image: String::new(),
             layout_theme: crate::domain::layout::DEFAULT_ID.into(),
@@ -250,8 +254,8 @@ impl Default for Settings {
             auto_update: true,
             default_pane_layout: "dwindle".into(),
             warm_window: true,
-            background_opacity: 100,
-            background_blur: 0,
+            background_opacity: 100.0,
+            background_blur: 0.0,
             ffmpeg_path: String::new(),
         }
     }
@@ -416,6 +420,25 @@ pub fn persisted_number_ok(key: &str, value: &serde_json::Value) -> bool {
 }
 
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
+
+/// `v` within `range`, or `fallback` when it is not a number.
+fn finite_in(v: f32, range: (i64, i64), fallback: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(range.0 as f32, range.1 as f32)
+    } else {
+        fallback
+    }
+}
+
+/// A whole number as a JSON integer (`125`, as the WebView writes it), a
+/// fraction as itself (`125.5`).
+fn whole_or_fraction<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
+    if v.fract() == 0.0 && v.abs() <= i32::MAX as f32 {
+        s.serialize_i64(*v as i64)
+    } else {
+        s.serialize_f32(*v)
+    }
+}
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Preview Font Size slider's range (`SettingsDialog.svelte`: 8-24; a
 /// stored value up to [`PREVIEW_FONT_RANGE`]'s 28 stays valid).
@@ -461,13 +484,15 @@ impl Settings {
         self.view_mode = mode.label().to_lowercase();
     }
 
-    /// Zoom 50..=200 in steps of 10.
-    pub fn zoom_by(&mut self, delta: i32) {
-        self.zoom_level = (self.zoom_level as i32 + delta).clamp(50, 200) as u32;
+    /// Zoom in or out by `delta` percent within 50..=200, from wherever it
+    /// stands (`zoomIn`/`zoomOut`: a stored 125 steps to 135).
+    pub fn zoom_by(&mut self, delta: f32) {
+        self.zoom_level = (self.zoom_level + delta).clamp(ZOOM_RANGE.0 as f32, ZOOM_RANGE.1 as f32);
     }
 
     pub fn sanitize(&mut self) {
-        self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
+        // Unrounded, as `NUMERIC_SETTINGS` accepts and `+page.svelte` applies it.
+        self.zoom_level = finite_in(self.zoom_level, ZOOM_RANGE, 100.0);
         self.translucency_opacity =
             crate::domain::vibrancy_opacity::clamp_opacity_u32(self.translucency_opacity);
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
@@ -498,10 +523,8 @@ impl Settings {
             self.preview_font_size = 12.0;
         }
         self.terminal_panel_height = clamp_terminal_height(self.terminal_panel_height);
-        self.background_opacity = self
-            .background_opacity
-            .min(BACKGROUND_OPACITY_RANGE.1 as u32);
-        self.background_blur = self.background_blur.min(BACKGROUND_BLUR_RANGE.1 as u32);
+        self.background_opacity = finite_in(self.background_opacity, (0, 100), 100.0);
+        self.background_blur = finite_in(self.background_blur, (0, BACKGROUND_BLUR_RANGE.1), 0.0);
         if !PANE_LAYOUT_OPTIONS
             .iter()
             .any(|(v, _)| *v == self.default_pane_layout)
@@ -577,9 +600,9 @@ impl Settings {
             Layout => Choice(self.layout_theme.clone()),
             Compact => Bool(self.compact),
             Translucency => Bool(self.translucency),
-            TranslucencyOpacity => Number(self.translucency_opacity as i64),
+            TranslucencyOpacity => Number(self.translucency_opacity as f64),
             PremiumTheme => Bool(self.premium_theme),
-            Zoom => Number(self.zoom_level as i64),
+            Zoom => Number(self.zoom_level as f64),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
             RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
@@ -600,10 +623,10 @@ impl Settings {
             TabTitleGitRoot => Bool(self.tab_title_git_root),
             DefaultView => Choice(self.view_mode.clone()),
             GitStatus => Bool(self.show_git_status),
-            RecentItems => Number(self.recent_items_count as i64),
+            RecentItems => Number(self.recent_items_count as f64),
             RecycleBin => Bool(self.show_recycle_bin),
             ConfirmDelete => Bool(self.confirm_delete),
-            PreviewFontSize => Number(self.preview_font_size.round() as i64),
+            PreviewFontSize => Number(self.preview_font_size.round() as f64),
             ShowPreviewInfo => Bool(self.show_preview_info),
             PreviewPosition => Choice(self.preview_pane_position.clone()),
             EnableGitGraph => Bool(self.enable_git_graph),
@@ -618,9 +641,9 @@ impl Settings {
             ShowManuallyHidden => Bool(self.show_manually_hidden),
             QuickOpenDebug => Bool(self.quick_open_debug),
             WarmWindow => Bool(self.warm_window),
-            BackgroundOpacity => Number(self.background_opacity as i64),
+            BackgroundOpacity => Number(self.background_opacity as f64),
             BackgroundImage => Text(self.background_image.clone()),
-            WallpaperBlur => Number(self.background_blur as i64),
+            WallpaperBlur => Number(self.background_blur as f64),
             TerminalApp => Choice(self.terminal_app.clone()),
             FfmpegPath => Text(self.ffmpeg_path.clone()),
         }
@@ -709,12 +732,14 @@ impl Settings {
             (Control::TerminalSelect, SettingValue::Choice(c)) => {
                 next.terminal_app = c.trim().to_string();
             }
-            (Control::Slider { min, max, step }, SettingValue::Number(n)) => {
-                let n = (n.clamp(min, max) - min) / step * step + min;
+            (Control::Slider { min, max, step }, SettingValue::Number(n)) if n.is_finite() => {
+                // A drag lands on the slider's step (`<input type="range">`).
+                let (min, step) = (min as f64, step as f64);
+                let n = ((n.clamp(min, max as f64) - min) / step).round() * step + min;
                 match key {
                     PreviewFontSize => next.preview_font_size = n as f32,
-                    BackgroundOpacity => next.background_opacity = n as u32,
-                    WallpaperBlur => next.background_blur = n as u32,
+                    BackgroundOpacity => next.background_opacity = n as f32,
+                    WallpaperBlur => next.background_blur = n as f32,
                     _ => {}
                 }
             }
@@ -725,7 +750,7 @@ impl Settings {
                         // Clearing the wallpaper also clears its blur (the
                         // WebView's clear button).
                         if t.is_empty() {
-                            next.background_blur = 0;
+                            next.background_blur = 0.0;
                         }
                         next.background_image = t;
                     }
@@ -733,12 +758,15 @@ impl Settings {
                     _ => {}
                 }
             }
-            (Control::Number { min, max, step }, SettingValue::Number(n)) => {
-                let n = (n.clamp(min, max) - min) / step * step + min;
+            (Control::Number { min, max, .. }, SettingValue::Number(n)) if n.is_finite() => {
+                // The steppers move by `step` from the current value; zoom
+                // keeps a fraction (`zoomIn`), the integer settings do not
+                // (`NUMERIC_SETTINGS`).
+                let n = n.clamp(min as f64, max as f64);
                 match key {
-                    Zoom => next.zoom_level = n as u32,
-                    TranslucencyOpacity => next.translucency_opacity = n as u32,
-                    RecentItems => next.recent_items_count = n as usize,
+                    Zoom => next.zoom_level = n as f32,
+                    TranslucencyOpacity => next.translucency_opacity = n.round() as u32,
+                    RecentItems => next.recent_items_count = n.round() as usize,
                     _ => {}
                 }
             }
@@ -803,11 +831,11 @@ pub enum SettingKey {
     FfmpegPath,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
     Bool(bool),
     Choice(String),
-    Number(i64),
+    Number(f64),
     Text(String),
 }
 
@@ -1735,7 +1763,7 @@ mod tests {
                 d.background_blur,
                 d.ffmpeg_path.as_str(),
             ),
-            ("default", false, true, "dwindle", true, 100, 0, "")
+            ("default", false, true, "dwindle", true, 100., 0., "")
         );
         let json = serde_json::json!({
             "iconTheme": "minimal", "autoEnterSingleSubdir": true, "autoUpdate": false,
@@ -1760,13 +1788,13 @@ mod tests {
             "right"
         );
         assert_eq!(
-            set(SettingKey::BackgroundOpacity, Number(3)).background_opacity,
-            20,
+            set(SettingKey::BackgroundOpacity, Number(3.)).background_opacity,
+            20.,
             "the slider's minimum"
         );
         assert_eq!(
-            set(SettingKey::BackgroundOpacity, Number(77)).background_opacity,
-            75,
+            set(SettingKey::BackgroundOpacity, Number(77.)).background_opacity,
+            75.,
             "snaps to its 5% step"
         );
         assert_eq!(
@@ -1778,18 +1806,18 @@ mod tests {
             "/usr/bin/ffmpeg"
         );
         let wallpaper = set(SettingKey::BackgroundImage, Text("/w.png".into()))
-            .with(SettingKey::WallpaperBlur, Number(50));
+            .with(SettingKey::WallpaperBlur, Number(50.));
         assert_eq!(
             (
                 wallpaper.background_image.as_str(),
                 wallpaper.background_blur
             ),
-            ("/w.png", 20)
+            ("/w.png", 20.)
         );
         let cleared = wallpaper.with(SettingKey::BackgroundImage, Text(String::new()));
         assert_eq!(
             (cleared.background_image.as_str(), cleared.background_blur),
-            ("", 0),
+            ("", 0.),
             "clearing the wallpaper clears its blur"
         );
         // Malformed stored values are repaired.
@@ -1804,7 +1832,7 @@ mod tests {
                 bad.background_opacity,
                 bad.background_blur
             ),
-            ("dwindle", 100, 20)
+            ("dwindle", 100., 20.)
         );
     }
 
@@ -1854,13 +1882,18 @@ mod tests {
         let on = s.with(SettingKey::ShowHidden, SettingValue::Bool(true));
         assert!(on.show_hidden);
         assert_eq!(on.get(SettingKey::ShowHidden), SettingValue::Bool(true));
-        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(9999));
-        assert_eq!(zoom.zoom_level, 200);
-        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(127));
-        assert_eq!(zoom.zoom_level, 120, "zoom snaps to its step");
-        let recent = s.with(SettingKey::RecentItems, SettingValue::Number(-4));
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(9999.));
+        assert_eq!(zoom.zoom_level, 200.);
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(127.5));
+        assert_eq!(
+            zoom.zoom_level, 127.5,
+            "zoom keeps the value the WebView keeps"
+        );
+        let nan = s.with(SettingKey::Zoom, SettingValue::Number(f64::NAN));
+        assert_eq!(nan.zoom_level, 100., "not a number changes nothing");
+        let recent = s.with(SettingKey::RecentItems, SettingValue::Number(-4.));
         assert_eq!(recent.recent_items_count, 0);
-        let font = s.with(SettingKey::PreviewFontSize, SettingValue::Number(99));
+        let font = s.with(SettingKey::PreviewFontSize, SettingValue::Number(99.));
         assert_eq!(font.preview_font_size, 24.0, "the slider's maximum");
         assert_eq!(
             s.with(SettingKey::Theme, SettingValue::Choice("dark".into()))
@@ -1882,7 +1915,7 @@ mod tests {
             s.with(SettingKey::DefaultView, SettingValue::Choice("neon".into())),
             s
         );
-        assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1)), s);
+        assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1.)), s);
         let nav = s.with(SettingKey::NavRefresh, SettingValue::Bool(true));
         assert!(nav.nav_bar_buttons.refresh && nav.nav_bar_buttons.back);
     }
@@ -1921,7 +1954,7 @@ mod tests {
     #[test]
     fn sanitize_repairs_out_of_range_values() {
         let mut s = Settings {
-            zoom_level: 9999,
+            zoom_level: 9999.,
             sidebar_width: 5.0,
             recent_items_count: 500,
             view_mode: "grid".into(),
@@ -1934,7 +1967,7 @@ mod tests {
             ..Settings::default()
         };
         s.sanitize();
-        assert_eq!(s.zoom_level, 200);
+        assert_eq!(s.zoom_level, 200.);
         assert_eq!(s.sidebar_width, 180.0);
         assert_eq!(s.recent_items_count, 20);
         assert_eq!(s.view_mode, "details");
@@ -1945,8 +1978,14 @@ mod tests {
         assert_eq!(s.theme, "light");
         assert_eq!(s.thumbnail_size, "small", "an unknown tile size");
         let mut z = Settings::default();
-        z.zoom_by(-100);
-        assert_eq!(z.zoom_level, 50);
+        z.zoom_by(-100.);
+        assert_eq!(z.zoom_level, 50.);
+        z.zoom_level = 125.5;
+        z.zoom_by(10.);
+        assert_eq!(z.zoom_level, 135.5, "zoom steps from where it stands");
+        z.zoom_level = f32::NAN;
+        z.sanitize();
+        assert_eq!(z.zoom_level, 100.);
     }
 
     #[test]

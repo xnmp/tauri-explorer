@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 mod diff;
 pub(crate) mod fit;
+pub mod math;
 pub mod pdf;
 pub mod picture;
 
@@ -187,6 +188,8 @@ pub struct PreviewView {
     diff_task: Option<Task<()>>,
     /// The PDF viewer of the content shown (by load generation).
     pdf: Option<(u64, Entity<pdf::PdfViewer>, Subscription)>,
+    /// The shown Markdown's math: what it asks the helper for (#1393).
+    math: math::Typesetter,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
@@ -237,6 +240,7 @@ impl PreviewView {
             diff: Default::default(),
             diff_task: None,
             pdf: None,
+            math: math::Typesetter::default(),
         }
     }
 
@@ -1642,6 +1646,8 @@ impl PreviewView {
         if !matches!(content, PreviewContent::Pdf { .. }) {
             self.pdf = None;
         }
+        // New content drops the last one's math job, killing its child.
+        self.math.sync(self.generation);
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1688,13 +1694,25 @@ impl PreviewView {
             ),
             PreviewContent::Csv { table } => self.render_csv(table, font, tk),
             PreviewContent::Markdown {
-                properties, source, ..
-            } => self.render_markdown(
                 properties,
-                markdown::view(id, source.clone(), font, cx),
-                font,
-                tk,
-            ),
+                source,
+                math,
+                ..
+            } => {
+                let view = match math {
+                    Some(document) => {
+                        let view = markdown::view(id, document.source.clone(), font, cx);
+                        let body = math::Params::new(
+                            tk.px(font),
+                            window.scale_factor(),
+                            markdown::foreground(cx),
+                        );
+                        self.with_math(view, document, body, window, cx)
+                    }
+                    None => markdown::view(id, source.clone(), font, cx),
+                };
+                self.render_markdown(properties, view, font, tk)
+            }
             PreviewContent::Html { source } => {
                 let document = self.document();
                 self.render_document(

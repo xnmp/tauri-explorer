@@ -10,7 +10,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 120 | 133 | 30 | 37 |
+| Browser (`e2e/`) | 320 | 120 | 134 | 29 | 37 |
 | Native (`e2e-tauri/specs/`) | 65 | 17 | 33 | 7 | 8 |
 
 ## Verified outside the spec triage
@@ -33,7 +33,7 @@ Browser specs:
 - Bug/crash reports and diagnostics: 3 specs (slow-load diagnostics and the rest of the diagnostics family)
 - AI features: 1 spec (AI-generated Details columns: the folder-agent service `ai_agent_run` and a Details column provider are not wired)
 - Git status, palette and badges: 4 specs
-- Previews (video, syntax highlighting, math): 5 specs (the PDF viewer is Partial, batch PV-a)
+- Previews (video, syntax highlighting): 4 specs (the PDF viewer and Markdown math are Partial, batch PV-a)
 - Themes and layouts: 6 specs (layout themes, theme from image, interaction theme controls)
 - Undo/redo and recovery: 1 spec (an edited durable move record, which needs the opt-in `durable-recovery` feature)
 - Multiple windows and window chrome: 3 specs (tab transfer, warm windows, macOS controls)
@@ -213,7 +213,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`) | Batch W2: the Default layout fades uniformly under the material (tab, strip, navigation bar, header, pane, sidebar coverage; `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`); the kit root no longer paints over the material; real vibrancy is the coordinator's macOS check |
 | `macos-window-controls.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::macos_shows_no_custom_window_controls_even_with_the_setting_on`) | Batch W2: macOS draws no custom controls and Settings offers Integrated Title Bar instead of Show Window Controls (`ui_window_chrome`) |
-| `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
+| `markdown-math.spec.ts` | Partial | Ported, pixel check pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
 | `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link colours stay TextView's; tables (left-aligned, as `th, td { text-align: left }` makes them), blockquotes (tertiary text on a 3px accent bar) and task lists drawn as the WebView's (`markdown_tables_quotes_and_task_lists_draw_like_the_webview`) |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |

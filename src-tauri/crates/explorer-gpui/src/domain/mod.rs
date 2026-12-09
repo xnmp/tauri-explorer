@@ -35,6 +35,7 @@ pub mod layout_css;
 pub mod lazy_cache;
 pub mod list_flow;
 pub mod manual_hidden;
+pub mod markdown_math;
 pub mod marquee;
 pub mod material_compensation;
 pub mod media_length;

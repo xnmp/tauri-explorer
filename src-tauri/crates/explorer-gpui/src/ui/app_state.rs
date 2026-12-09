@@ -88,6 +88,9 @@ pub struct AppState {
     /// Opens a web or mail link from a previewed PDF: refuses until
     /// `ui::run` installs the platform's; tests record.
     pub pdf_links: crate::model::pdf::LinkOpener,
+    /// Markdown formulas the helper typeset, per expression, shared by
+    /// every preview (#1418: going back to a file typesets nothing).
+    pub math: Arc<crate::ui::preview::math::MathCache>,
     /// What each previewed picture GPUI holds decoded to, as its decode
     /// completes: what the revisit cache counts (#208, A:185).
     /// Each also holds a weak handle to what it drew, so an eviction drops
@@ -481,6 +484,7 @@ impl AppState {
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
             pdf_links: crate::model::pdf::refusing_links(),
+            math: Arc::default(),
             decoded: Arc::default(),
             trash_revision: 0,
             dir_changes: Vec::new(),

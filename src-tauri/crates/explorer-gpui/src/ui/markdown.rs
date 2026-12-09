@@ -640,6 +640,25 @@ pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
     }
 }
 
+/// The rich-text style the preview's Markdown is drawn in.
+fn text_style(cx: &App) -> TextViewStyle {
+    let tk = Tokens::get(cx);
+    let inline_code = HighlightStyle {
+        background_color: Some(tk.c(|t| t.hover)),
+        ..Default::default()
+    };
+    TextViewStyle::default()
+        .paragraph_gap(rems(BLOCK_GAP / 16.0))
+        .inline_code(inline_code)
+}
+
+/// The colour the preview's Markdown paragraphs are drawn in (an explicit
+/// style resolves over the component theme's foreground): its math is
+/// typeset in it, as KaTeX inherits the text colour.
+pub fn foreground(cx: &App) -> Hsla {
+    gpui_kit::component::ActiveTheme::theme(cx).foreground
+}
+
 /// The Markdown document `source` as a `TextView` keyed by `id`, with the
 /// preview's headings and code blocks and its inline-code fill.
 pub fn view(
@@ -649,19 +668,11 @@ pub fn view(
     cx: &App,
 ) -> TextView {
     let tk = Tokens::get(cx);
-    let inline_code = HighlightStyle {
-        background_color: Some(tk.c(|t| t.hover)),
-        ..Default::default()
-    };
     // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`):
     // no file or network read, and no decode outside the budget.
     links(TextView::markdown(id, source))
         .image_source(|_| crate::ui::preview::picture::refused())
-        .style(
-            TextViewStyle::default()
-                .paragraph_gap(rems(BLOCK_GAP / 16.0))
-                .inline_code(inline_code),
-        )
+        .style(text_style(cx))
         .markdown_block_parser(|node, ctx| parse_block(node, ctx.source()))
         .markdown_block_renderer(HEADING, move |node, _, cx| {
             node.data::<Heading>()

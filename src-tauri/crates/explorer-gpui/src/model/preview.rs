@@ -71,9 +71,12 @@ pub enum PreviewContent {
     },
     /// `properties` is the frontmatter panel (ADR 0007), empty when the
     /// header is absent or not one the panel shows; `source` is the body.
+    /// `math` is `source` rewritten for the `TextView` with the formulas
+    /// the WebView typesets (`domain::markdown_math`), when it may hold any.
     Markdown {
         properties: Vec<crate::domain::frontmatter::Property>,
         source: String,
+        math: Option<std::sync::Arc<crate::domain::markdown_math::Prepared>>,
         truncated: Option<Truncated>,
     },
     Html {
@@ -343,6 +346,7 @@ fn text_content(kind: PreviewKind, name: &str, text: String) -> PreviewContent {
             None => (Vec::new(), shown),
         };
         PreviewContent::Markdown {
+            math: crate::domain::markdown_math::prepare(&source).map(std::sync::Arc::new),
             properties,
             source,
             truncated,

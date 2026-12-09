@@ -528,11 +528,13 @@ pub fn tear_off_tab(
 /// `native-launch.ts`): with `new_tab`, a tab of the focused (else last
 /// focused) window, which comes to the front; otherwise a new window over
 /// that one with the path selected in its address bar, as New Window opens
-/// one (`openNewWindow`).
-pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &mut App) {
+/// one (`openNewWindow`). `false` when the launch was refused (invalid,
+/// or the app is quitting, so a window opened now would be lost): the
+/// handing-over process is not answered and tries again.
+pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &mut App) -> bool {
     use crate::domain::launch_routing::{choose_target, Candidate};
-    if !request.is_valid() {
-        return;
+    if !request.is_valid() || !accepts_launches(cx) {
+        return false;
     }
     let active = cx.active_window().map(|w| w.window_id().as_u64());
     let (candidates, recent) = {
@@ -560,6 +562,11 @@ pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &
         (true, Some((handle, ws))) => {
             let _ = handle.update(cx, |_, window, cx| {
                 ws.update(cx, |ws, cx| ws.new_tab_at(&request.path, window, cx));
+                // `window_launch.rs` un-minimises the target first; GPUI's
+                // activation does that itself (Windows `SW_RESTORE` when
+                // iconic, macOS `makeKeyAndOrderFront`, X11
+                // `_NET_ACTIVE_WINDOW`; on Wayland it is the compositor's
+                // call on the activation token).
                 window.activate_window();
             });
         }
@@ -577,22 +584,57 @@ pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &
             );
         }
     }
+    true
 }
 
-/// Serves launches handed over by later processes of this profile.
+/// Whether a handed-over launch can be opened now: not once the app is
+/// quitting.
+fn accepts_launches(cx: &App) -> bool {
+    cx.try_global::<AppState>().is_some_and(|s| !s.quitting)
+}
+
+/// Serves launches handed over by later processes of this profile. A
+/// launch is answered only once the main thread took it
+/// (`single_instance::Delivery::accept`); on quit the socket stops
+/// answering while the profile stays locked until the process exits, so
+/// a relaunch meanwhile waits and takes over instead of being swallowed.
 #[cfg(target_os = "linux")]
 fn serve_launches(owner: crate::model::single_instance::Owner, cx: &mut App) {
     use futures::StreamExt as _;
+    // Kept for the life of the process: dropping it would release the
+    // profile while the quit path still writes `gpui-state.json`.
+    static SERVING: std::sync::OnceLock<crate::model::single_instance::Serving> =
+        std::sync::OnceLock::new();
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
-    owner.serve(move |request| {
-        let _ = tx.unbounded_send(request);
+    let serving = owner.serve(move |delivery| {
+        let _ = tx.unbounded_send(delivery);
     });
+    let _ = SERVING.set(serving);
+    cx.on_app_quit(|_| {
+        if let Some(serving) = SERVING.get() {
+            serving.stop();
+        }
+        async {}
+    })
+    .detach();
     cx.spawn(async move |cx| {
-        while let Some(request) = rx.next().await {
-            cx.update(|cx| route_launch(request, cx));
+        while let Some(delivery) = rx.next().await {
+            cx.update(|cx| take_launch(delivery, cx));
         }
     })
     .detach();
+}
+
+/// Opens a handed-over launch if the app takes it, answering the process
+/// that handed it over; a launch the app refuses, or one the listener
+/// already gave up on, is left for that process to try again.
+#[cfg(target_os = "linux")]
+pub fn take_launch(delivery: crate::model::single_instance::Delivery, cx: &mut App) -> bool {
+    let request = delivery.request.clone();
+    if !request.is_valid() || !accepts_launches(cx) || !delivery.accept() {
+        return false;
+    }
+    route_launch(request, cx)
 }
 
 /// The process's own launch: its folder, and on Linux the profile it owns

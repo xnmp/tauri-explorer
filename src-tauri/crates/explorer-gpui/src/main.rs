@@ -21,8 +21,10 @@ fn main() {
 
 /// Takes this profile's single instance, or hands the launch to the
 /// process that has it and exits (W-R1, the Tauri shell's single-instance
-/// routing). Without a runtime dir, or when the owner does not answer,
-/// this process runs on its own.
+/// routing). Without a runtime dir this process runs on its own. When the
+/// instance holding the profile never takes the launch (its main thread is
+/// stuck, or it keeps the lock through a long quit), this process exits
+/// with an error rather than open a second instance on the same state.
 #[cfg(target_os = "linux")]
 fn claim_profile(
     args: &[String],
@@ -38,6 +40,13 @@ fn claim_profile(
     match claim(&runtime, &profile, &request) {
         Ok(Claim::Owner(owner)) => Some(owner),
         Ok(Claim::Forwarded) => std::process::exit(0),
+        Ok(Claim::Unanswered) => {
+            eprintln!(
+                "explorer-gpui: the running instance did not take this launch within {}s",
+                explorer_gpui::model::single_instance::PATIENCE.as_secs()
+            );
+            std::process::exit(1)
+        }
         Err(e) => {
             eprintln!("explorer-gpui: running without single-instance routing: {e}");
             None

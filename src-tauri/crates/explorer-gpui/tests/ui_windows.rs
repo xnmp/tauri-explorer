@@ -3001,7 +3001,24 @@ fn a_handed_over_launch_opens_a_window_with_the_path_selected(cx: &mut TestAppCo
     assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
 }
 
-/// `--new-tab` (#1478): the folder opens as a tab of the window the user
+/// W-R1: once the app is quitting, a handed-over launch is refused (and so
+/// left unanswered for the other process to retry) instead of opening a
+/// window the quit would close.
+#[gpui_kit::test]
+fn a_quitting_app_refuses_handed_over_launches(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let request = explorer_gpui::domain::launch_routing::LaunchRequest {
+        path: s(&fx.root.join("alpha")),
+        new_tab: false,
+    };
+    cx.update(AppState::app_quitting);
+    assert!(!cx.update(|cx| ui::route_launch(request, cx)));
+    settle(cx, fx.handle);
+    assert_eq!(cx.windows().len(), 1, "no window opened");
+}
+
+/// `--new-tab` (#1478): the folder opens as a tab of the focused window,
+/// or, while another app has the focus, of the Explorer window the user
 /// focused last, not of whichever window opened first; an invalid request
 /// opens nothing.
 #[gpui_kit::test]
@@ -3029,10 +3046,18 @@ fn a_handed_over_new_tab_launch_opens_in_the_last_focused_window(cx: &mut TestAp
         1
     );
 
-    // Now the second window was focused last.
+    // Now the second window was focused last, and then another app took
+    // the focus: no Explorer window is active, so the focus history
+    // decides (not the oldest window).
     cx.update_window(second, |_, w, _| w.activate_window())
         .unwrap();
     settle(cx, second);
+    gpui_kit::VisualTestContext::from_window(second, cx).deactivate_window();
+    assert_eq!(
+        cx.update(|cx| cx.active_window()),
+        None,
+        "another app is focused"
+    );
     let alpha = fx.root.join("alpha");
     cx.update(|cx| ui::route_launch(request(s(&alpha)), cx));
     settle(cx, second);

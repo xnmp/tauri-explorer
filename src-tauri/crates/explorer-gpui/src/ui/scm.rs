@@ -36,6 +36,13 @@ pub const SCM_PANEL_WIDTH: f32 = 280.0;
 
 /// `.commit-message { min-height: 52px; resize: vertical }`.
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
+/// `.commit-message { font-size: 13px }`.
+const MESSAGE_TEXT: f32 = 13.0;
+/// The box's own padding around the textarea (design px): CSS `10px 8px`
+/// less the textarea's built-in 8px / 2px, the vertical part set so the
+/// text's centre falls where the WebView's first line centres (9 + ~8).
+const MESSAGE_PAD_X: f32 = 2.0;
+const MESSAGE_PAD_Y: f32 = 4.0;
 
 #[derive(Debug, Clone)]
 pub enum ScmEvent {
@@ -1315,6 +1322,10 @@ impl ScmPanel {
                             .ml_auto()
                             .px(tk.px(8.))
                             .py(tk.px(2.))
+                            // A `<button>`'s `line-height: normal` (~13px at
+                            // 11px), not the body's 1.5: the toggle is 19px
+                            // tall and sets the branch line's height.
+                            .line_height(tk.px(13.))
                             .rounded(tk.px(4.))
                             .border_1()
                             .font_weight(FontWeight::NORMAL)
@@ -1365,13 +1376,18 @@ impl ScmPanel {
                     .border_1()
                     .border_color(tk.c(|t| t.divider))
                     .bg(tk.c(|t| t.control_fill))
-                    .px(tk.px(10.))
-                    .py(tk.px(8.))
+                    // The textarea brings its own 8px/2px padding (its size
+                    // `Size::Size(s)`: text `s * 0.875`), so the box adds
+                    // what is left of the CSS 10px/8px, with the 20px line
+                    // centred where the WebView's ~16px line is.
+                    .px(tk.px(MESSAGE_PAD_X))
+                    .py(tk.px(MESSAGE_PAD_Y))
                     .text_size(tk.px(13.))
                     .child(
                         Textarea::new(&self.message)
                             .appearance(false)
-                            .h(tk.px(height - 18.)),
+                            .with_size(px(MESSAGE_TEXT * tk.scale / 0.875))
+                            .h(tk.px(height - 2.0 * MESSAGE_PAD_Y - 2.0)),
                     )
                     .child(self.render_grip(tk, cx))
             })
@@ -1440,19 +1456,28 @@ impl ScmPanel {
                             .gap(tk.px(6.))
                             .px(tk.px(14.))
                             .rounded(tk.px(4.))
-                            .bg(accent)
-                            .text_color(tk.c(|t| t.text_on_accent))
                             .text_size(tk.px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .map(|d| {
                                 if enabled {
-                                    d.cursor_pointer()
+                                    d.bg(accent)
+                                        .text_color(tk.c(|t| t.text_on_accent))
+                                        .cursor_pointer()
                                         .hover(move |s| s.bg(commit_hover))
                                         .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                             this.commit(false, w, cx)
                                         }))
                                 } else {
-                                    d.opacity(0.4)
+                                    // `.commit-btn:disabled { opacity: .4 }`
+                                    // fades the fill and the label as one
+                                    // group, so the label keeps its contrast
+                                    // with the fill. GPUI's `opacity` fades
+                                    // each paint on its own (the label over
+                                    // an already faded fill), so the group's
+                                    // result is drawn directly.
+                                    let (fill, label) = tk.t.disabled_commit_button();
+                                    d.bg(crate::ui::theme::hsla(fill))
+                                        .text_color(crate::ui::theme::hsla(label))
                                 }
                             })
                             .child(Icon::new(IconName::Check).with_size(tk.px(12.)))

@@ -153,22 +153,66 @@ pub fn settings_terms() -> &'static [&'static str] {
     TERMS.as_slice()
 }
 
-/// Whether built-in `id` is on: the user's choice, else its default.
+/// Whether built-in `id` is on: the user's choice (`pluginsEnabled` in
+/// `settings.json`, shared with the WebView), else its default.
 pub fn is_enabled(plugin: &BuiltIn, cx: &App) -> bool {
     AppState::get(cx)
-        .store
-        .plugins
+        .settings
+        .plugins_enabled
         .get(plugin.id)
         .copied()
         .unwrap_or(plugin.enabled_by_default)
 }
 
-/// Activates every enabled built-in (startup).
+/// Activates every enabled built-in (startup), after moving the choices
+/// this shell once kept in its own state file to `settings.json`.
 pub fn start(cx: &mut App) {
-    for (position, plugin) in built_ins().into_iter().enumerate() {
-        if is_enabled(&plugin, cx) {
-            activate(&plugin, position, cx);
+    migrate_store_choices(cx);
+    apply_enabled(cx);
+}
+
+/// Earlier builds kept the switches in `gpui-state.json` (`plugins`). They
+/// move to `pluginsEnabled` once, a value already there winning; the old
+/// copy is dropped only when `settings.json` took them.
+fn migrate_store_choices(cx: &mut App) {
+    let legacy = AppState::get(cx).store.plugins.clone();
+    if legacy.is_empty() {
+        return;
+    }
+    AppState::update_settings(cx, |s| {
+        for (id, on) in &legacy {
+            s.plugins_enabled.entry(id.clone()).or_insert(*on);
         }
+    });
+    if AppState::get(cx).settings_error.is_none() {
+        AppState::update_store(cx, |s| s.plugins.clear());
+    }
+}
+
+/// Activates the enabled built-ins that are not running and disposes the
+/// disabled ones that are: at start, and when `settings.json` changes
+/// (the WebView switched one, a hand edit, Reset All).
+pub fn apply_enabled(cx: &mut App) {
+    let mut changed = false;
+    for (position, plugin) in built_ins().into_iter().enumerate() {
+        let running = AppState::get(cx)
+            .plugins
+            .registry
+            .owner(plugin.id)
+            .is_some();
+        match (is_enabled(&plugin, cx), running) {
+            (true, false) => activate(&plugin, position, cx),
+            (false, true) => cx
+                .global_mut::<AppState>()
+                .plugins
+                .registry
+                .dispose(plugin.id),
+            _ => continue,
+        }
+        changed = true;
+    }
+    if changed {
+        cx.refresh_windows();
     }
 }
 
@@ -193,12 +237,8 @@ pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
     else {
         return;
     };
-    AppState::update_store(cx, |s| {
-        if enabled == plugin.enabled_by_default {
-            s.plugins.remove(id);
-        } else {
-            s.plugins.insert(id.into(), enabled);
-        }
+    AppState::update_settings(cx, |s| {
+        s.plugins_enabled.insert(id.into(), enabled);
     });
     if enabled {
         activate(&plugin, position, cx);

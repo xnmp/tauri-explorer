@@ -2092,3 +2092,81 @@ fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext
     });
     assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(25));
 }
+
+fn plugin_active(cx: &mut TestAppContext, id: &str) -> bool {
+    cx.read(|cx| AppState::get(cx).plugins.registry.owner(id).is_some())
+}
+
+/// Item 7: a built-in plugin's switch is stored where the WebView keeps it,
+/// `pluginsEnabled` in `settings.json` (`setPluginEnabled`: the id with its
+/// state, off included), not in this shell's own state file.
+#[gpui_kit::test]
+fn plugin_switches_are_stored_in_settings_json(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", true, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": true})
+    );
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", false, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": false})
+    );
+    assert!(
+        state_file(&fx)
+            .get("plugins")
+            .is_none_or(|p| p.get("demo").is_none()),
+        "not in gpui-state.json"
+    );
+}
+
+/// Item 7: a switch the WebView (or a hand edit) makes reaches this shell:
+/// read at start, and applied live when `settings.json` changes.
+#[gpui_kit::test]
+fn a_plugin_switched_in_settings_json_applies(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(r#"{"pluginsEnabled": {"demo": true, "bad": "yes"}}"#),
+    );
+    assert!(plugin_active(cx, "demo"), "read at start");
+    fs::write(
+        fx.config.join("settings.json"),
+        r#"{"pluginsEnabled": {"demo": false}}"#,
+    )
+    .unwrap();
+    fx.config_watch.changed("settings.json");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!plugin_active(cx, "demo"), "applied live");
+}
+
+/// Item 7: a choice this shell stored in `gpui-state.json` before moves to
+/// `settings.json` once; a value already in `settings.json` wins.
+#[gpui_kit::test]
+fn legacy_plugin_switches_move_to_settings_json_once(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(
+        cx,
+        Some(r#"{"pluginsEnabled": {"ai-rename": true}}"#),
+        |base| {
+            fs::write(
+                store_path(&base.join("config")),
+                r#"{"plugins": {"demo": true, "ai-rename": false}}"#,
+            )
+            .unwrap()
+        },
+    );
+    assert!(plugin_active(cx, "demo"));
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": true, "ai-rename": true})
+    );
+    assert!(
+        state_file(&fx)
+            .get("plugins")
+            .is_none_or(|p| p.as_object().is_some_and(|m| m.is_empty())),
+        "the old copy is dropped"
+    );
+}

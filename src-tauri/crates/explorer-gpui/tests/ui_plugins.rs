@@ -87,9 +87,13 @@ fn enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them
         .contains(&"Demo: Greet Selection".to_string()));
     // The choice persists for the next start.
     assert_eq!(
-        cx.update(|cx| AppState::get(cx).store.plugins.get("demo").copied()),
-        None,
-        "off is the demo's default"
+        cx.update(|cx| AppState::get(cx)
+            .settings
+            .plugins_enabled
+            .get("demo")
+            .copied()),
+        Some(false),
+        "recorded off, as the WebView's setPluginEnabled records it"
     );
 }
 

@@ -237,7 +237,11 @@ fn built_in_switches_and_ai_rename_settings_persist(cx: &mut TestAppContext) {
     open(cx, &fx);
     click(cx, &fx, "plugin-toggle-demo");
     assert_eq!(
-        cx.update(|cx| AppState::get(cx).store.plugins.get("demo").copied()),
+        cx.update(|cx| AppState::get(cx)
+            .settings
+            .plugins_enabled
+            .get("demo")
+            .copied()),
         Some(true)
     );
     fx.keys(cx, "escape");

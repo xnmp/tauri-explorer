@@ -1174,6 +1174,7 @@ impl AppState {
             }
             None => state.settings = reset,
         }
+        crate::ui::plugins::apply_enabled(cx);
     }
 
     fn save_settings(&mut self) {
@@ -1200,6 +1201,8 @@ impl AppState {
         // Changes a failed save left pending go out now, if the file is
         // usable again; with none pending this clears the error.
         state.save_settings();
+        // A plugin switched in the file starts or stops here too.
+        crate::ui::plugins::apply_enabled(cx);
     }
 
     /// `settings.json`'s path, for the config watch.

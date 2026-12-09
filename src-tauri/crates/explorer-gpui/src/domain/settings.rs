@@ -190,6 +190,12 @@ pub struct Settings {
     /// The ffmpeg binary for media thumbnails (`ffmpegPath`, empty =
     /// auto-detect); the row stores it for the WebView.
     pub ffmpeg_path: String,
+    /// Built-in plugins switched on or off, by id (`pluginsEnabled`, #142;
+    /// `setPluginEnabled` records off as well as on). An id absent here
+    /// takes the plugin's default; entries that are not booleans are
+    /// dropped, as `normalizeSettingsInput` drops them.
+    #[serde(deserialize_with = "lenient_flags")]
+    pub plugins_enabled: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -257,6 +263,7 @@ impl Default for Settings {
             background_opacity: 100.0,
             background_blur: 0.0,
             ffmpeg_path: String::new(),
+            plugins_enabled: Default::default(),
         }
     }
 }
@@ -420,6 +427,22 @@ pub fn persisted_number_ok(key: &str, value: &serde_json::Value) -> bool {
 }
 
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
+
+/// An object's boolean entries; anything else reads as empty.
+fn lenient_flags<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
+    use serde::Deserialize as _;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
+                .collect()
+        })
+        .unwrap_or_default())
+}
 
 /// `v` within `range`, or `fallback` when it is not a number.
 fn finite_in(v: f32, range: (i64, i64), fallback: f32) -> f32 {

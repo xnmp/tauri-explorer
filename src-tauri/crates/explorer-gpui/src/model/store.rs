@@ -63,8 +63,9 @@ pub struct Store {
     /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
     #[serde(deserialize_with = "lenient_overrides")]
     pub keybindings: Overrides,
-    /// Built-in plugins the user switched on or off (`ui::plugins`), by
-    /// id; a plugin absent here takes its default.
+    /// Built-in plugin switches from before they moved to `settings.json`'s
+    /// `pluginsEnabled`; `ui::plugins::start` moves them there once and
+    /// empties this.
     #[serde(deserialize_with = "lenient_flags")]
     pub plugins: std::collections::BTreeMap<String, bool>,
     /// AI Rename's settings: suggestions per request (1-5) and the rename

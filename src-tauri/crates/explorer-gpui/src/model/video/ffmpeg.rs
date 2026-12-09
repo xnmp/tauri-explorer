@@ -625,6 +625,23 @@ mod tests {
         );
     }
 
+    /// Decoded sound never piles up past the ring (#970: no whole-file
+    /// buffering): a push that does not fit waits for room, and gives up
+    /// without adding anything once its owner lets go.
+    #[test]
+    fn the_sound_ring_holds_no_more_than_its_capacity() {
+        let ring = Arc::new(Ring::new(1024));
+        assert!(ring.push(&[0.0; 1000]));
+        let owner = Arc::clone(&ring);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            owner.cancelled.store(true, Ordering::SeqCst);
+        });
+        assert!(!ring.push(&[0.0; 100]), "a full ring takes no more");
+        release.join().unwrap();
+        assert_eq!(ring.state.lock().unwrap().samples.len(), 1000);
+    }
+
     /// Children of dropped sources are gone: their pid no longer names a
     /// live ffmpeg once the reader reaped it.
     #[cfg(target_os = "linux")]

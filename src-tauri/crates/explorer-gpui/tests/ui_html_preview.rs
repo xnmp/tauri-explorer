@@ -219,12 +219,11 @@ fn html_renders_as_a_document_and_text_files_stay_source(cx: &mut TestAppContext
         assert!(text.contains("Project overview"), "{text}");
         assert!(text.contains("Design complete"), "{text}");
         // No 200-line cap: the text after 220 source lines is the page's.
-        let all = with_window(cx, &fx, |w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .any(|t| t.text().contains("End of document"))
+        let whole = preview(cx, &fx, |p| match p.content() {
+            PreviewContent::Html { source } => source.contains("End of document"),
+            _ => false,
         });
-        assert!(all, "{prefix}: the whole document");
+        assert!(whole, "{prefix}: the whole document");
         assert!(
             !text.contains("parent.document") && !text.contains("background: #f1f5f9"),
             "neither the script nor the stylesheet shows as text: {text}"

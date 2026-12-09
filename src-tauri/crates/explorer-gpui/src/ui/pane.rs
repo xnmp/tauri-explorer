@@ -974,7 +974,7 @@ impl PaneView {
                 .tree()
                 .and_then(|t| t.rows.entry_rows.get(c).copied())
                 .unwrap_or(c);
-            let creating = usize::from(matches!(self.state.edit, Some(InlineEdit::Create { .. })));
+            let creating = usize::from(self.is_creating());
             match self.state.view {
                 ViewMode::Details => self
                     .rows_scroll
@@ -983,7 +983,7 @@ impl PaneView {
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
                         .rows_scroll
-                        .scroll_to_item(c / columns.max(1), ScrollStrategy::Nearest),
+                        .scroll_to_item((c + creating) / columns.max(1), ScrollStrategy::Nearest),
                     None => self.reveal_list_entry(c),
                 },
             }
@@ -1563,7 +1563,14 @@ impl PaneView {
             error: None,
         });
         self.open_editor(name, 0..len, window, cx);
-        self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        // The create row is the first slot: scroll back to it, sideways in
+        // List's column flow ("creation reveals slot zero").
+        if self.state.view == ViewMode::List && self.peek.classic_columns.is_none() {
+            self.reveal_flow_slot(0, 0);
+        } else {
+            self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.peek.tiles_scroll.set_offset(point(px(0.), px(0.)));
+        }
     }
 
     fn open_editor(
@@ -3107,7 +3114,7 @@ impl PaneView {
     ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
         let now_ms = AppState::now_ms();
-        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let creating = self.is_creating();
         let widths = self.column_widths;
         let shown = self.shown_columns(cx);
         let peek = self.state.capability() != PeekCapability::None;
@@ -3287,44 +3294,167 @@ impl PaneView {
         }))
     }
 
-    fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// A new folder or file is being named in the list (`isCreatingFolder`).
+    pub(super) fn is_creating(&self) -> bool {
+        matches!(self.state.edit, Some(InlineEdit::Create { .. }))
+    }
+
+    /// The create row's icon at `size` and the error its last submit met.
+    pub(super) fn create_parts(&self, size: f32, tk: &Tokens) -> (AnyElement, Option<String>) {
         let is_dir = matches!(
             self.state.edit,
             Some(InlineEdit::Create { is_dir: true, .. })
         );
+        let icon = entry_icon(
+            tk,
+            if is_dir { "folder" } else { "file" },
+            is_dir,
+            false,
+            false,
+            size,
+        )
+        .into_any_element();
         let error = self
             .state
             .edit
             .as_ref()
             .and_then(|e| e.error())
             .map(str::to_string);
+        (icon, error)
+    }
+
+    pub(super) fn create_error(error: String, tk: &Tokens) -> Div {
+        div()
+            .text_size(tk.px(11.))
+            .text_color(tk.c(|t| t.critical))
+            .whitespace_nowrap()
+            .child(error)
+    }
+
+    /// The create row's box (`.inline-new-folder`): a real row's box, its
+    /// transparent selection edge included, tinted with the accent (15%).
+    fn create_shell(&self, tk: &Tokens) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         div()
             .id("create-row")
             .test_support()
-            .h(tk.px(self.state.row_metrics.details_row))
+            .relative()
+            .w_full()
+            .flex()
+            .items_center()
+            .border_l(tk.px(SELECTION_BAR))
+            .border_color(transparent_black())
+            .rounded(tk.px(radius))
+            .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+    }
+
+    /// The create row's name cell, laid out as a real row's
+    /// (`name_cell_with`, #2054): the caret gutter while carets show, the
+    /// same icon box (48px with row thumbnails), and the editor where the
+    /// name starts. In the List flow the error overlays the slot below.
+    fn create_cell(
+        &self,
+        geometry: peek::CaretGeometry,
+        error_below: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let metrics = self.state.row_metrics;
+        let (icon, error) = self.create_parts(metrics.icon_glyph, tk);
+        let carets = self.state.capability() != PeekCapability::None && self.carets_shown(cx);
+        let editor = self
+            .edit_input
+            .as_ref()
+            .map(|(input, _)| self.editor(input, cx));
+        let error = error.map(|e| Self::create_error(e, tk));
+        let (inline, below) = if error_below {
+            (None, error)
+        } else {
+            (error, None)
+        };
+        div()
             .flex()
             .items_center()
             .gap(tk.px(10.))
-            .pl(tk.px(16.))
-            .child(entry_icon(
-                tk,
-                if is_dir { "folder" } else { "file" },
-                is_dir,
-                false,
-                false,
-                16.,
-            ))
-            .children(
-                self.edit_input
-                    .as_ref()
-                    .map(|(input, _)| div().w(tk.px(260.)).child(self.editor(input, cx))),
-            )
-            .children(error.map(|e| {
+            .w_full()
+            .min_w_0()
+            .when(carets, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(geometry.slot.0))
+                        .mr(tk.px(geometry.slot.1)),
+                )
+            })
+            .child(
                 div()
-                    .text_size(tk.px(11.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(e)
+                    .id("create-icon")
+                    .test_support()
+                    .flex_none()
+                    .size(tk.px(metrics.icon_box))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(editor)
+                    .children(inline),
+            )
+            .children(below.map(|e| {
+                e.absolute()
+                    .top_full()
+                    .left(tk.px(8.))
+                    .bg(tk.c(|t| t.control_fill.over(t.background)))
             }))
+    }
+
+    /// Details' create row (`variant="details"`): `.file-item`'s height and
+    /// insets, the editor inside the Name column.
+    fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let name_size = self
+            .layout
+            .as_ref()
+            .map_or(13.0, |lt| lt.row_style.details_font_size);
+        let cell = self.create_cell(peek::CaretGeometry::DETAILS, false, tk, cx);
+        self.create_shell(tk)
+            .h(tk.px(self.state.row_metrics.details_row))
+            .pl(tk.px(DETAILS_INSET))
+            .pr(tk.px(DETAILS_INSET))
+            .child(
+                div()
+                    .w(tk.px(self.column_widths[0]))
+                    .flex_none()
+                    .overflow_hidden()
+                    .text_size(tk.px(name_size))
+                    .child(cell),
+            )
+            .into_any_element()
+    }
+
+    /// `InlineNewFolder variant="list"`: List's create row in the first
+    /// slot, `.list-entry`'s box (26px in the 30px slot), the error
+    /// overlaid below in the column flow instead of widening the slot.
+    pub(super) fn render_list_create_row(
+        &self,
+        flow: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let metrics = self.state.row_metrics;
+        let cell = self.create_cell(peek::CaretGeometry::LIST, flow, tk, cx);
+        self.create_shell(tk)
+            .h(tk.px(metrics.list_entry))
+            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+            .px(tk.px(8.))
+            .text_size(tk.px(13.))
+            .child(cell)
             .into_any_element()
     }
 
@@ -3559,7 +3689,7 @@ impl PaneView {
     }
 
     fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let creating = self.is_creating();
         let count = self.details_row_count() + usize::from(creating);
         // Rows and header share one horizontal scroller: a pane narrower
         // than the grid scrolls sideways instead of clipping the last

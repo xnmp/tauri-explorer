@@ -340,6 +340,15 @@ scene("details-hscroll-end", "Details wider than a narrow pane, scrolled to the 
       size=NARROW, settings={"zoomLevel": 130},
       steps=[("key", "ctrl+End"), ("wait", 1.0)],
       notes="PS-35c: the last row ends above the horizontal scrollbar, never half under it.")
+for _mode in ("details", "list"):
+    for _peek in (True, False):
+        _tag = "peek" if _peek else "classic"
+        scene(f"new-folder-{_mode}-{_tag}",
+              f"Inline new folder, {_mode.title()} view, row thumbnails, Folder Peek {'on' if _peek else 'off'}",
+              settings={"rowThumbnails": True, "folderPeek": _peek},
+              steps=view(_mode) + [("key", "ctrl+shift+n"), ("wait", 0.8)],
+              notes="LB:inline-new-folder-row-layout: the editor row has a real row's height, 48px icon "
+                    "box and name start; the typed text starts where a row's name does.")
 
 
 def describe() -> list[dict]:

@@ -1026,6 +1026,14 @@ fn background_menu(cx: &mut TestAppContext, fx: &Fixture) {
     // Right of the few rows, so the background; high enough that the menu
     // opens below the pointer, not shifted up under it.
     let at = point(at.right() - px(30.), at.top() + px(150.));
+    right_click_at(cx, fx, at);
+    assert!(
+        menu_labels(cx, fx, "popup-menu").contains(&"New folder".to_string()),
+        "the background menu opened"
+    );
+}
+
+fn right_click_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
     with_window(cx, fx, |w, cx| {
         w.dispatch_event(
             gpui_kit::MouseDownEvent {
@@ -1050,10 +1058,6 @@ fn background_menu(cx: &mut TestAppContext, fx: &Fixture) {
         );
     });
     settle(cx, fx);
-    assert!(
-        menu_labels(cx, fx, "popup-menu").contains(&"New folder".to_string()),
-        "the background menu opened"
-    );
 }
 
 fn hover_row(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
@@ -1431,5 +1435,239 @@ fn an_unchanged_refresh_keeps_the_listing_and_a_change_updates_it(cx: &mut TestA
             "{tag}: {:?}",
             status_texts(cx, &fx)
         );
+    }
+}
+
+// ── More of `list-column-flow.spec` ────────────────────────────────────────
+
+/// "retained List tabs preserve horizontal offset", "context targets
+/// entries ... after sideways scrolling" and "typeahead ... reveal a
+/// distant unmounted entry": a flow scrolled sideways keeps its offset
+/// across a tab switch; a right-click lands on the entry drawn under the
+/// pointer; type-ahead reveals an entry far past the drawn window.
+#[gpui_kit::test]
+fn a_sideways_flow_keeps_its_offset_and_targets_what_is_under_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 900.);
+    let offset = flow_offset(cx, &fx);
+    assert!(offset > 0., "the wheel scrolled the flow sideways");
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-shift-tab");
+    assert_eq!(
+        flow_offset(cx, &fx),
+        offset,
+        "the retained tab kept its offset"
+    );
+
+    let list = list_box(cx, &fx);
+    let mid = list.center().x;
+    let target = (0..400)
+        .find(|&i| {
+            entry(cx, &fx, &name(i))
+                .is_some_and(|b| b.center().x > mid && list.contains(&b.center()))
+        })
+        .expect("an entry drawn right of centre");
+    assert!(target > 0, "scrolled past the first column");
+    let at = entry(cx, &fx, &name(target)).unwrap().center();
+    right_click_at(cx, &fx, at);
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(target)))]);
+    assert!(
+        menu_labels(cx, &fx, "popup-menu").contains(&"Rename".to_string()),
+        "the file menu opened for it"
+    );
+    keys(cx, &fx, "escape");
+
+    type_text(cx, &fx, "file-0399");
+    assert_eq!(cursor(cx, &fx), Some(399));
+    let last = entry(cx, &fx, &name(399)).expect("type-ahead drew the distant entry");
+    assert!(list.contains(&last.center()), "{last:?} inside {list:?}");
+
+    // "creation reveals slot zero": a new folder's row is the flow's first
+    // slot, scrolled back into view with its editor.
+    assert!(flow_offset(cx, &fx) > 0.);
+    keys(cx, &fx, "ctrl-shift-n");
+    assert_eq!(flow_offset(cx, &fx), 0., "slot zero revealed");
+    let editor = find(cx, &fx, "rename-editor").expect("the create row's editor draws");
+    assert!(
+        list.contains(&editor.center()),
+        "{editor:?} inside {list:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// "creation reveals slot zero" / `NEW_FOLDER_SENTINEL`: in every view the
+/// new folder's editor is the first slot, ahead of the folder's first
+/// entry and inside the list, and Enter creates the typed name. Covers the
+/// List flow plain and with a card open, classic List, and Tiles plain,
+/// with a panel open and classic.
+#[gpui_kit::test]
+fn a_new_folder_is_named_in_the_first_slot_of_every_view(cx: &mut TestAppContext) {
+    for (label, view, peek, open) in [
+        ("details", CommandId::ViewDetails, true, false),
+        ("list", CommandId::ViewList, true, false),
+        ("list-card", CommandId::ViewList, true, true),
+        ("list-classic", CommandId::ViewList, false, false),
+        ("tiles", CommandId::ViewTiles, true, false),
+        ("tiles-panel", CommandId::ViewTiles, true, true),
+        ("tiles-classic", CommandId::ViewTiles, false, false),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("a-folder")).unwrap();
+                fs::write(root.join("a-folder").join("inside.md"), "x").unwrap();
+                for i in 0..6 {
+                    fs::write(root.join(name(i)), "x").unwrap();
+                }
+            },
+            (1100., 700.),
+            |s| s.folder_peek = peek,
+        );
+        run(cx, &fx, view);
+        if open {
+            let folder = s(&fx.root.join("a-folder"));
+            pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+            settle(cx, &fx);
+            assert!(
+                entry(cx, &fx, "a-folder/inside.md").is_some(),
+                "{label}: the peek is open"
+            );
+        }
+        let first = entry(cx, &fx, "a-folder").expect("first entry");
+        let list = list_box(cx, &fx);
+        keys(cx, &fx, "ctrl-shift-n");
+        let row = find(cx, &fx, "create-row").unwrap_or_else(|| panic!("{label}: create row"));
+        let editor = find(cx, &fx, "rename-editor").unwrap_or_else(|| panic!("{label}: editor"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        assert!(
+            row.contains(&editor.center()),
+            "{label}: the editor is in its row"
+        );
+        assert!(
+            (row.origin.x - first.origin.x).abs() < px(30.)
+                && (row.origin.y - first.origin.y).abs() < px(30.),
+            "{label}: the create row {row:?} takes the first slot {first:?}"
+        );
+        let shifted = entry(cx, &fx, "a-folder").expect("the folder still draws");
+        assert!(
+            !row.intersects(&shifted),
+            "{label}: the first entry moved aside: {shifted:?} vs {row:?}"
+        );
+        type_text(cx, &fx, "Fresh");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("Fresh").is_dir(), "{label}: Enter created it");
+        assert!(
+            find(cx, &fx, "create-row").is_none(),
+            "{label}: the row left"
+        );
+    }
+}
+
+/// `inline-new-folder-row-layout.spec` (#2054): with row thumbnails on,
+/// the create row is a real row's twin in Details and List, Folder Peek on
+/// and off: the same height, the same 48px icon box at the same offset,
+/// the editor where the name starts, and in Details the editor inside the
+/// Name column.
+#[gpui_kit::test]
+fn the_new_folder_row_keeps_a_real_rows_layout(cx: &mut TestAppContext) {
+    for (label, view, peek) in [
+        ("details", CommandId::ViewDetails, true),
+        ("details-classic", CommandId::ViewDetails, false),
+        ("list", CommandId::ViewList, true),
+        ("list-classic", CommandId::ViewList, false),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("vacation")).unwrap();
+                fs::write(root.join("vacation").join("a.md"), "x").unwrap();
+                fs::write(root.join(name(0)), "x").unwrap();
+            },
+            (1100., 700.),
+            |s| {
+                s.folder_peek = peek;
+                s.row_thumbnails = true;
+            },
+        );
+        run(cx, &fx, view);
+        let real_row = entry(cx, &fx, "vacation").expect("the folder's row");
+        let real_icon = find(cx, &fx, format!("icon-{}", s(&fx.root.join("vacation"))))
+            .expect("the folder's icon box");
+        let zoom = real_icon.size.width / px(48.);
+        assert!(
+            (zoom - 1.0).abs() < 0.01,
+            "{label}: a 48px icon box: {real_icon:?}"
+        );
+        keys(cx, &fx, "ctrl-shift-n");
+        let row = find(cx, &fx, "create-row").unwrap_or_else(|| panic!("{label}: create row"));
+        let icon = find(cx, &fx, "create-icon").expect("its icon box");
+        let editor = find(cx, &fx, "rename-editor").expect("its editor");
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        assert!(
+            near(row.size.height, real_row.size.height),
+            "{label}: height {row:?} vs {real_row:?}"
+        );
+        assert!(
+            near(icon.size.width, real_icon.size.width)
+                && near(icon.size.height, real_icon.size.height),
+            "{label}: icon box {icon:?} vs {real_icon:?}"
+        );
+        assert!(
+            near(icon.left() - row.left(), real_icon.left() - real_row.left())
+                && near(icon.top() - row.top(), real_icon.top() - real_row.top()),
+            "{label}: icon offset {icon:?} in {row:?} vs {real_icon:?} in {real_row:?}"
+        );
+        // A real row's name starts 10px after its icon box.
+        assert!(
+            near(
+                editor.left() - row.left(),
+                real_icon.right() + px(10.) - real_row.left()
+            ),
+            "{label}: the editor {editor:?} starts where a name does"
+        );
+        if view == CommandId::ViewDetails {
+            let name_end = with_window(cx, &fx, |w, _| {
+                w.try_find(("col-sep", 0usize)).map(|e| e.bounds())
+            })
+            .expect("the Name column's edge");
+            assert!(
+                editor.right() <= name_end.left() + px(4.),
+                "{label}: the editor {editor:?} stays in the Name column ({name_end:?})"
+            );
+        }
+        keys(cx, &fx, "escape");
+        assert!(
+            find(cx, &fx, "create-row").is_none(),
+            "{label}: Escape cancels"
+        );
+    }
+}
+
+/// "handles empty folders": New Folder in an empty folder names it in the
+/// first slot of the List flow too, and Enter creates it.
+#[gpui_kit::test]
+fn a_new_folder_in_an_empty_folder_is_named_in_place(cx: &mut TestAppContext) {
+    for (label, view) in [
+        ("details", CommandId::ViewDetails),
+        ("list", CommandId::ViewList),
+        ("tiles", CommandId::ViewTiles),
+    ] {
+        let fx = fixture(cx, 0, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-n");
+        let list = list_box(cx, &fx);
+        let editor = find(cx, &fx, "rename-editor").unwrap_or_else(|| panic!("{label}: editor"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        type_text(cx, &fx, "First");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("First").is_dir(), "{label}: created");
+        assert!(entry(cx, &fx, "First").is_some(), "{label}: listed");
     }
 }

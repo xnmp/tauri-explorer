@@ -34,7 +34,7 @@ impl PaneView {
         let tree = self.state.tree()?;
         Some(list_flow::build_model(
             &tree.rows,
-            false,
+            self.is_creating(),
             self.flow_rows(),
             &self.state.peek.list,
         ))
@@ -103,7 +103,8 @@ impl PaneView {
     pub(super) fn reveal_list_entry(&mut self, pos: usize) {
         let Some(model) = self.list_model() else {
             let rows = self.flow_rows();
-            self.reveal_flow_slot(pos / rows, pos % rows);
+            let slot = pos + usize::from(self.is_creating());
+            self.reveal_flow_slot(slot / rows, slot % rows);
             return;
         };
         let Some(item) = model.entry_item.get(pos).copied().flatten() else {
@@ -342,7 +343,9 @@ impl PaneView {
     fn render_list_classic(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let columns = self.classic_list_columns(cx);
         self.peek.classic_columns = Some(columns);
-        let rows = self.state.len().div_ceil(columns);
+        // The create row takes the first cell (`NEW_FOLDER_SENTINEL`).
+        let creating = usize::from(self.is_creating());
+        let rows = (self.state.len() + creating).div_ceil(columns);
         let slot_h = self.state.row_metrics.list_slot;
         let list = uniform_list(
             "list-rows",
@@ -353,13 +356,15 @@ impl PaneView {
                 range
                     .map(|r| {
                         let start = r * columns;
-                        let end = (start + columns).min(this.state.len());
-                        let cells = (start..start + columns).map(|pos| {
+                        let end = (start + columns).min(this.state.len() + creating);
+                        let cells = (start..start + columns).map(|at| {
                             let cell = div().flex_1().min_w_0();
-                            match (pos < end)
-                                .then(|| this.list_entry(pos, 0, false, now, &tk, cx))
-                                .flatten()
-                            {
+                            let item = match at.checked_sub(creating) {
+                                _ if at >= end => None,
+                                Some(pos) => this.list_entry(pos, 0, false, now, &tk, cx),
+                                None => Some(this.render_list_create_row(false, &tk, cx)),
+                            };
+                            match item {
                                 Some(entry) => cell.child(entry),
                                 None => cell,
                             }
@@ -394,21 +399,26 @@ impl PaneView {
         )
     }
 
-    /// Peek on, nothing open: one slot per entry, column-major.
+    /// Peek on, nothing open: one slot per entry, column-major, after the
+    /// create row's slot while one is being named.
     fn render_list_plain(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> (f32, Vec<AnyElement>) {
         self.peek.classic_columns = None;
         let rows = self.flow_rows();
-        let count = self.state.len();
+        let creating = usize::from(self.is_creating());
+        let count = self.state.len() + creating;
         let columns = count.div_ceil(rows);
         let (first, last) = self.visible_columns(columns);
         let now = AppState::now_ms();
         let children = (first..last)
-            .flat_map(|c| (c * rows..((c + 1) * rows).min(count)).map(move |pos| (c, pos)))
-            .filter_map(|(c, pos)| {
-                let entry = self.list_entry(pos, 0, false, now, tk, cx)?;
+            .flat_map(|c| (c * rows..((c + 1) * rows).min(count)).map(move |at| (c, at)))
+            .filter_map(|(c, at)| {
+                let item = match at.checked_sub(creating) {
+                    Some(pos) => self.list_entry(pos, 0, false, now, tk, cx)?,
+                    None => self.render_list_create_row(true, tk, cx),
+                };
                 Some(
-                    self.slot(c, pos - c * rows, tk)
-                        .child(entry)
+                    self.slot(c, at - c * rows, tk)
+                        .child(item)
                         .into_any_element(),
                 )
             })
@@ -467,7 +477,10 @@ impl PaneView {
         let item = &model.items[placement.index];
         let slot = self.slot(placement.column, placement.row, tk);
         match &item.kind {
-            ItemKind::Create => None,
+            ItemKind::Create => Some(
+                slot.child(self.render_list_create_row(true, tk, cx))
+                    .into_any_element(),
+            ),
             ItemKind::State(row) => {
                 let PeekRow::State {
                     parent,

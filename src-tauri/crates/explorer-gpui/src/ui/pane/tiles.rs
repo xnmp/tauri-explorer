@@ -27,6 +27,9 @@ use gpui_kit::component::Icon;
 
 /// The grid's side padding and top padding.
 const GRID_X: f32 = 8.0;
+/// The create tile's place in the panels model's top-level order: no entry
+/// has this index.
+const CREATE_TILE: usize = usize::MAX;
 const GRID_TOP: f32 = 6.0;
 
 /// Payload while dragging a Tiles panel's grip: the panel whose grip it is.
@@ -43,7 +46,12 @@ impl PaneView {
         }
         let tree = self.state.tree()?;
         let rows = &tree.rows.rows;
-        let mut top = Vec::new();
+        // The create tile leads the grid (`NEW_FOLDER_SENTINEL`).
+        let mut top = if self.is_creating() {
+            vec![CREATE_TILE]
+        } else {
+            Vec::new()
+        };
         let mut index_of: HashMap<&str, usize> = HashMap::new();
         for row in rows {
             if let PeekRow::Entry {
@@ -149,7 +157,8 @@ impl PaneView {
             NavKey::PageDown => (TileKey::PageDown, false),
         };
         let scroll = |p: &str| self.panel_top(p);
-        let index = tile_panels::resolve_tile_move(model, key, mods.ctrl, cursor, &scroll)?;
+        let index = tile_panels::resolve_tile_move(model, key, mods.ctrl, cursor, &scroll)
+            .filter(|&i| i != CREATE_TILE)?;
         Some(NavOutcome::Focus(FocusMove {
             index,
             change: if mods.shift {
@@ -165,8 +174,9 @@ impl PaneView {
     /// Scrolls the grid (and a panel) so entry `pos` shows.
     pub(super) fn reveal_tile(&mut self, pos: usize) {
         let Some(model) = self.tile_model() else {
+            let slot = pos + usize::from(self.is_creating());
             self.rows_scroll
-                .scroll_to_item(pos / self.tile_columns().max(1), ScrollStrategy::Nearest);
+                .scroll_to_item(slot / self.tile_columns().max(1), ScrollStrategy::Nearest);
             return;
         };
         let (y0, y1) = match model.location.get(&pos) {
@@ -219,6 +229,34 @@ impl PaneView {
         };
         let row = self.design_viewport().0 - 2.0 * GRID_X - gutter;
         tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
+    }
+
+    /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
+    /// tinted with the accent (15%), the editor under the tile-sized icon.
+    fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let layout = self.state.tile_layout;
+        let (icon, error) = self.create_parts(layout.icon(), tk);
+        div()
+            .id("create-row")
+            .test_support()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(tk.px(4.))
+            .pt(tk.px(layout.pad_top))
+            .pb(tk.px(layout.pad_bottom))
+            .px(tk.px(layout.inset_x))
+            .rounded(tk.px(6.))
+            .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+            .child(icon)
+            .children(
+                self.edit_input
+                    .as_ref()
+                    .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
+            )
+            .children(error.map(|e| Self::create_error(e, tk)))
+            .into_any_element()
     }
 
     /// One tile: icon, two-line name and Git chip, with its row gestures.
@@ -456,7 +494,8 @@ impl PaneView {
             return self.render_tile_panels(&model, tk, cx);
         }
         let columns = self.tile_columns();
-        let rows = self.state.len().div_ceil(columns);
+        let creating = usize::from(self.is_creating());
+        let rows = (self.state.len() + creating).div_ceil(columns);
         let list = uniform_list(
             "tile-rows",
             rows,
@@ -466,7 +505,7 @@ impl PaneView {
                 range
                     .map(|r| {
                         let start = r * columns;
-                        let end = (start + columns).min(this.state.len());
+                        let end = (start + columns).min(this.state.len() + creating);
                         div()
                             .w_full()
                             .flex()
@@ -476,14 +515,16 @@ impl PaneView {
                             // `repeat(columns, minmax(0, 1fr))`: tracks
                             // share the row, and a short last row keeps
                             // the same tracks.
-                            .children((start..start + columns).map(|pos| {
+                            .children((start..start + columns).map(|at| {
                                 let cell = div().flex_1().min_w_0();
-                                match (pos < end)
-                                    .then(|| {
+                                let tile = match at.checked_sub(creating) {
+                                    _ if at >= end => None,
+                                    Some(pos) => {
                                         this.tile(pos, now, this.classic_tile_width(), &tk, cx)
-                                    })
-                                    .flatten()
-                                {
+                                    }
+                                    None => Some(this.render_tile_create(&tk, cx)),
+                                };
+                                match tile {
                                     Some(tile) => cell.child(tile),
                                     None => cell,
                                 }
@@ -569,7 +610,12 @@ impl PaneView {
             }
             for (i, &entry) in model.top.iter().enumerate().skip(g * c).take(c) {
                 let (x0, x1) = tile_panels::cell_x(i % c, &model.metrics);
-                if let Some(tile) = self.tile(entry, now, x1 - x0, tk, cx) {
+                let tile = if entry == CREATE_TILE {
+                    Some(self.render_tile_create(tk, cx))
+                } else {
+                    self.tile(entry, now, x1 - x0, tk, cx)
+                };
+                if let Some(tile) = tile {
                     children.push(
                         div()
                             .absolute()

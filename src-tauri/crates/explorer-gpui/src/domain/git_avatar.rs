@@ -6,12 +6,16 @@
 //! shell's `ui::avatars` runs the lookups and draws the results.
 //!
 //! The WebView cancels a row's request when the row unmounts. GPUI rows
-//! have no unmount, so a view cancels its waiting lookups when it goes
-//! away or its avatar preferences change ([`AvatarCache::forget`]), and
-//! waiting lookups start newest first: the rows drawn last are the ones on
-//! screen.
+//! have no unmount, so each view numbers its draws
+//! ([`AvatarCache::begin_frame`]) and every request carries the draw it
+//! came from: before lookups start, a waiting request not drawn in the
+//! view's last two draws (the row scrolled away) is dropped, and waiting
+//! lookups start newest first, so newly visible rows are served first. A
+//! view also cancels its waiting lookups when it goes away or its avatar
+//! preferences change ([`AvatarCache::forget`]). Failures are remembered
+//! for [`FAILURE_RETRY`] and at most [`MAX_ENTRIES`] of them are kept.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
@@ -67,10 +71,16 @@ pub struct AvatarCache<T, V> {
     slots: HashMap<AvatarKey, Slot<T>>,
     /// Resolved keys, oldest first (the WebView's insertion-order eviction).
     resolved: VecDeque<AvatarKey>,
+    /// Failed keys and when, oldest first.
+    failed: VecDeque<(AvatarKey, Instant)>,
     /// Waiting lookups, newest last.
     queue: VecDeque<AvatarKey>,
     loading: usize,
-    waiters: HashMap<AvatarKey, HashSet<V>>,
+    /// Who waits for each queued or running key, and the draw of that
+    /// viewer it was last requested in.
+    waiters: HashMap<AvatarKey, HashMap<V, u64>>,
+    /// Each viewer's current draw.
+    frames: HashMap<V, u64>,
 }
 
 impl<T, V> Default for AvatarCache<T, V> {
@@ -78,23 +88,30 @@ impl<T, V> Default for AvatarCache<T, V> {
         Self {
             slots: HashMap::new(),
             resolved: VecDeque::new(),
+            failed: VecDeque::new(),
             queue: VecDeque::new(),
             loading: 0,
             waiters: HashMap::new(),
+            frames: HashMap::new(),
         }
     }
 }
 
 impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
+    /// `viewer` starts drawing its rows: requests from now on belong to
+    /// this draw.
+    pub fn begin_frame(&mut self, viewer: &V) {
+        *self.frames.entry(viewer.clone()).or_default() += 1;
+    }
+
     /// The image for `key` if resolved; otherwise queues its lookup (once)
     /// and records `viewer` to redraw when it lands. `None` means "draw the
     /// initials fallback".
     pub fn request(&mut self, key: &AvatarKey, viewer: V, now: Instant) -> Option<T> {
+        self.expire_failures(now);
         match self.slots.get(key) {
             Some(Slot::Ready(value)) => return Some(value.clone()),
-            Some(Slot::Failed(at)) if now.saturating_duration_since(*at) < FAILURE_RETRY => {
-                return None
-            }
+            Some(Slot::Failed(_)) => return None,
             Some(Slot::Loading) => {}
             Some(Slot::Queued) => {
                 if let Some(i) = self.queue.iter().position(|k| k == key) {
@@ -102,21 +119,37 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
                     self.queue.push_back(k);
                 }
             }
-            None | Some(Slot::Failed(_)) => {
+            None => {
                 if self.queue.len() >= MAX_ENTRIES {
-                    // The WebView refuses lookups past its pending limit.
-                    return None;
+                    self.prune();
+                }
+                if self.queue.len() >= MAX_ENTRIES {
+                    // Still full of rows drawn just now: the oldest request
+                    // gives way, so the row drawn last is never refused.
+                    if let Some(old) = self.queue.pop_front() {
+                        self.slots.remove(&old);
+                        self.waiters.remove(&old);
+                    }
                 }
                 self.slots.insert(key.clone(), Slot::Queued);
                 self.queue.push_back(key.clone());
             }
         }
-        self.waiters.entry(key.clone()).or_default().insert(viewer);
+        let frame = self.frames.get(&viewer).copied().unwrap_or_default();
+        self.waiters
+            .entry(key.clone())
+            .or_default()
+            .insert(viewer, frame);
         None
     }
 
-    /// The next lookups to start, newest request first, up to the limit.
+    /// The next lookups to start, newest request first, up to the limit,
+    /// after dropping the waiting ones no viewer drew lately.
     pub fn start(&mut self) -> Vec<AvatarKey> {
+        if self.loading >= MAX_ACTIVE || self.queue.is_empty() {
+            return Vec::new();
+        }
+        self.prune();
         let mut started = Vec::new();
         while self.loading < MAX_ACTIVE {
             let Some(key) = self.queue.pop_back() else {
@@ -143,7 +176,7 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
         done.waiters = self
             .waiters
             .remove(&key)
-            .map(|w| w.into_iter().collect())
+            .map(|w| w.into_keys().collect())
             .unwrap_or_default();
         match value {
             Some(value) => {
@@ -157,7 +190,9 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
                 }
             }
             None => {
-                self.slots.insert(key, Slot::Failed(now));
+                self.slots.insert(key.clone(), Slot::Failed(now));
+                self.failed.push_back((key, now));
+                self.expire_failures(now);
             }
         }
         done
@@ -168,10 +203,30 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     /// the queue (the WebView's `cancel`). Running lookups finish and are
     /// kept.
     pub fn forget(&mut self, viewer: &V) {
-        self.waiters.retain(|_, w| {
-            w.remove(viewer);
-            !w.is_empty()
-        });
+        self.frames.remove(viewer);
+        for waiters in self.waiters.values_mut() {
+            waiters.remove(viewer);
+        }
+        self.drop_unwanted();
+    }
+
+    /// Drops waiting requests whose row was not drawn in its viewer's last
+    /// two draws (the current one may still be drawing).
+    fn prune(&mut self) {
+        let frames = &self.frames;
+        for (key, waiters) in self.waiters.iter_mut() {
+            if matches!(self.slots.get(key), Some(Slot::Queued)) {
+                waiters.retain(|viewer, drawn| {
+                    let now = frames.get(viewer).copied().unwrap_or_default();
+                    now.saturating_sub(*drawn) <= 1
+                });
+            }
+        }
+        self.drop_unwanted();
+    }
+
+    fn drop_unwanted(&mut self) {
+        self.waiters.retain(|_, w| !w.is_empty());
         let waiters = &self.waiters;
         let slots = &mut self.slots;
         self.queue.retain(|key| {
@@ -181,6 +236,21 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
             }
             wanted
         });
+    }
+
+    /// Forgets failures older than [`FAILURE_RETRY`], and the oldest past
+    /// [`MAX_ENTRIES`], so they are asked again when next drawn.
+    fn expire_failures(&mut self, now: Instant) {
+        while let Some((key, at)) = self.failed.front() {
+            let expired = now.saturating_duration_since(*at) >= FAILURE_RETRY;
+            if !expired && self.failed.len() <= MAX_ENTRIES {
+                break;
+            }
+            if matches!(self.slots.get(key), Some(Slot::Failed(t)) if t == at) {
+                self.slots.remove(key);
+            }
+            self.failed.pop_front();
+        }
     }
 
     pub fn loading(&self) -> usize {
@@ -193,6 +263,11 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
 
     pub fn resolved(&self) -> usize {
         self.resolved.len()
+    }
+
+    /// Keys held in any state (tests: the cache stays bounded).
+    pub fn held(&self) -> usize {
+        self.slots.len()
     }
 }
 
@@ -291,6 +366,83 @@ mod tests {
             c.request(&key(n), 1, now);
         }
         assert_eq!(c.queued(), MAX_ENTRIES, "pending lookups are capped");
+    }
+
+    /// Review: 10k failing authors held 10k slots. Failures expire after
+    /// the retry interval and at most MAX_ENTRIES are kept.
+    #[test]
+    fn failures_are_bounded_and_expire() {
+        let now = Instant::now();
+        let mut c: AvatarCache<u32, u8> = AvatarCache::default();
+        for n in 0..10_000 {
+            c.request(&key(n), 1, now);
+            for k in c.start() {
+                c.finish(k, None, now);
+            }
+        }
+        assert!(c.held() <= MAX_ENTRIES + MAX_ACTIVE, "held {}", c.held());
+        // The newest failures still keep their fallback without a lookup.
+        c.request(&key(9_999), 1, now);
+        assert!(c.start().is_empty());
+        // Past the window every one of them is forgotten.
+        c.request(&key(0), 1, now + FAILURE_RETRY);
+        assert_eq!(c.held(), 1, "only the fresh request is left");
+    }
+
+    /// Review: after a fast scroll, off-screen requests filled the queue,
+    /// newly drawn rows were refused and off-screen lookups still ran.
+    /// Requests not drawn in the viewer's last two draws are dropped before
+    /// lookups start, and the newest draw is served first.
+    #[test]
+    fn rows_scrolled_away_give_way_to_newly_drawn_rows() {
+        let now = Instant::now();
+        let mut c: AvatarCache<u32, u8> = AvatarCache::default();
+        // Draw 1: four lookups start, the rest of a full screen waits.
+        c.begin_frame(&1);
+        for n in 0..300 {
+            c.request(&key(n), 1, now);
+        }
+        assert_eq!(c.queued(), MAX_ENTRIES, "the queue is bounded");
+        let first = c.start();
+        assert_eq!(first.len(), MAX_ACTIVE);
+        // Scrolled: draws 2 and 3 show other authors.
+        c.begin_frame(&1);
+        c.begin_frame(&1);
+        for n in 1000..1010 {
+            assert_eq!(c.request(&key(n), 1, now), None, "never refused");
+        }
+        for k in first {
+            c.finish(k, Some(1), now);
+        }
+        let next = c.start();
+        assert_eq!(next, vec![key(1009), key(1008), key(1007), key(1006)]);
+        assert_eq!(c.queued(), 6, "the scrolled-away requests were dropped");
+        // A row still drawn every frame keeps its place.
+        c.begin_frame(&1);
+        c.request(&key(1005), 1, now);
+        c.begin_frame(&1);
+        c.request(&key(1005), 1, now);
+        for k in next {
+            c.finish(k, Some(1), now);
+        }
+        assert_eq!(c.start(), vec![key(1005)]);
+    }
+
+    /// A view that has not drawn again keeps its requests: a still screen
+    /// is not a scroll.
+    #[test]
+    fn a_still_view_keeps_its_waiting_requests() {
+        let now = Instant::now();
+        let mut c: AvatarCache<u32, u8> = AvatarCache::default();
+        c.begin_frame(&1);
+        for n in 0..8 {
+            c.request(&key(n), 1, now);
+        }
+        let first = c.start();
+        for k in first {
+            c.finish(k, Some(1), now);
+        }
+        assert_eq!(c.start().len(), 4, "the rest still load");
     }
 
     #[test]

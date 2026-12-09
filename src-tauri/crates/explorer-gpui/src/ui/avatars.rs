@@ -31,6 +31,13 @@ pub fn request(key: &AvatarKey, viewer: EntityId, cx: &mut App) -> Option<Arc<Re
     None
 }
 
+/// `viewer` starts drawing its rows: requests it makes from now on belong
+/// to this draw, and its waiting requests not drawn again within two draws
+/// (rows scrolled away) give way before lookups start.
+pub fn begin_frame(viewer: EntityId, cx: &mut App) {
+    cx.default_global::<Avatars>().cache.begin_frame(&viewer);
+}
+
 /// `viewer` stopped drawing avatars, or changed which ones it draws: its
 /// waiting lookups that nobody else wants are cancelled.
 pub fn forget(viewer: EntityId, cx: &mut App) {

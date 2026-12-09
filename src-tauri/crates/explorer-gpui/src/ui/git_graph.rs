@@ -3209,6 +3209,9 @@ impl Render for GitGraphView {
             self.avatar_prefs = avatar_prefs;
             crate::ui::avatars::forget(cx.entity_id(), cx);
         }
+        if avatar_prefs.0 {
+            crate::ui::avatars::begin_frame(cx.entity_id(), cx);
+        }
         self.sync_cached_trace(cx);
         // Check scroll-anchored menu dismissal on every render (#1082).
         let current_vp = self.current_viewport_position();

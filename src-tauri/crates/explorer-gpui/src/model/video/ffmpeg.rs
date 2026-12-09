@@ -36,6 +36,9 @@ use crate::domain::video_player::{parse_probe, Probe};
 
 /// How long a probe may take before its child is killed.
 pub const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a child whose output closed may take to exit before it is
+/// killed (and counted as failed).
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// The most stderr a probe reads.
 const PROBE_TEXT_LIMIT: u64 = 256 * 1024;
 /// Frames decoded ahead of the one on screen (in the channel; the reader
@@ -253,7 +256,7 @@ impl Ffmpeg {
         let (thread_slot, thread_ring) = (slot.clone(), ring.clone());
         if std::thread::Builder::new()
             .name("video-audio".into())
-            .spawn(move || read_pcm(cmd, &thread_slot, &thread_ring))
+            .spawn(move || read_pcm(cmd, start, &thread_slot, &thread_ring))
             .is_err()
         {
             ring.finish(true);
@@ -314,17 +317,36 @@ impl Slot {
         self.0.lock().unwrap().cancelled
     }
 
-    /// The reader is done: kill and reap; whether it exited on its own with
-    /// success.
+    /// The reader is done (its pipe closed): waits up to [`EXIT_GRACE`]
+    /// for the child to exit, since ffmpeg closes its output a moment
+    /// before it exits, then kills what is left and reaps it; whether it
+    /// exited on its own with success. The owner letting go ends the wait
+    /// (its cancel kills the child, still in the slot).
     fn reap(&self) -> bool {
-        let child = self.0.lock().unwrap().child.take();
-        let Some(mut child) = child else {
-            return false;
-        };
-        let clean = matches!(child.try_wait(), Ok(Some(status)) if status.success());
-        let _ = child.kill();
-        let _ = child.wait();
-        clean
+        let deadline = Instant::now() + EXIT_GRACE;
+        loop {
+            let mut state = self.0.lock().unwrap();
+            let Some(child) = state.child.as_mut() else {
+                return false;
+            };
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    state.child = None;
+                    return status.success();
+                }
+                Ok(None) if !state.cancelled && Instant::now() < deadline => {
+                    drop(state);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                _ => {
+                    let mut child = state.child.take().expect("checked above");
+                    drop(state);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
     }
 }
 
@@ -464,7 +486,7 @@ impl Ring {
     }
 }
 
-fn read_pcm(cmd: Command, slot: &Slot, ring: &Ring) {
+fn read_pcm(cmd: Command, start: f64, slot: &Slot, ring: &Ring) {
     let Some(mut stdout) = slot.start(cmd) else {
         ring.finish(true);
         return;
@@ -495,8 +517,10 @@ fn read_pcm(cmd: Command, slot: &Slot, ring: &Ring) {
         }
     }
     drop(stdout);
-    slot.reap();
-    ring.finish(!produced);
+    let clean = slot.reap();
+    // From past the sound's end (a track shorter than its video) ffmpeg
+    // writes nothing and exits cleanly: the sound is over, not failed.
+    ring.finish(!produced && !(clean && start > 0.0));
 }
 
 struct Pcm {
@@ -551,6 +575,8 @@ mod tests {
     const LATE_AUDIO: &[u8] = include_bytes!("../../../tests/fixtures/late-audio.mkv");
     /// An Opus tone at 8 kHz with no packets from 1.03s to 2.05s.
     const GAP: &[u8] = include_bytes!("../../../tests/fixtures/gap.mkv");
+    /// Six seconds of 64x36 VP8 with three seconds of Opus sound.
+    const SHORT_AUDIO: &[u8] = include_bytes!("../../../tests/fixtures/short-audio.mkv");
 
     fn ffmpeg() -> Option<Ffmpeg> {
         let found = explorer_platform::thumbnails::ffmpeg_path();
@@ -878,6 +904,120 @@ mod tests {
                 "{start}"
             );
         }
+    }
+
+    /// A link named ffmpeg to the checked-in script `name` (never a script
+    /// written here: a fresh executable can fail with ETXTBSY).
+    #[cfg(unix)]
+    fn stand_in(dir: &Path, name: &str) -> Ffmpeg {
+        let link = dir.join(format!("{name}-ffmpeg"));
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        std::os::unix::fs::symlink(&script, &link).unwrap();
+        Ffmpeg::at(link)
+    }
+
+    /// ffmpeg closes its output a moment before it exits. A decode that
+    /// wrote nothing from past its end waits for that exit: a clean one is
+    /// the stream's end (video and sound alike), a failing one a failure,
+    /// and from the start no output is a failure either way.
+    #[cfg(unix)]
+    #[test]
+    fn a_decoder_closing_its_output_before_it_exits_is_judged_by_its_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = stand_in(dir.path(), "late-exit-decoder.sh");
+        let at = |start| VideoRequest {
+            start,
+            width: 16,
+            height: 16,
+            fps: 10.0,
+        };
+        let sound = PcmFormat {
+            rate: 8000,
+            channels: 1,
+        };
+        let ok = dir.path().join("ok.webm");
+        let bad = dir.path().join("fail.webm");
+        let mut frames = late.video(&ok, at(6.0));
+        assert_eq!(pull_all(frames.as_mut()), (Vec::new(), Pull::Ended));
+        let mut frames = late.video(&bad, at(6.0));
+        assert_eq!(pull_all(frames.as_mut()), (Vec::new(), Pull::Failed));
+        let mut frames = late.video(&ok, at(0.0));
+        assert_eq!(pull_all(frames.as_mut()), (Vec::new(), Pull::Failed));
+        let mut pcm = late.audio(&ok, 4.0, sound);
+        assert_eq!(
+            read_all(pcm.as_mut(), 512, Duration::ZERO),
+            (Vec::new(), Pull::Ended)
+        );
+        let mut pcm = late.audio(&bad, 4.0, sound);
+        assert_eq!(
+            read_all(pcm.as_mut(), 512, Duration::ZERO),
+            (Vec::new(), Pull::Failed)
+        );
+        let mut pcm = late.audio(&ok, 0.0, sound);
+        assert_eq!(
+            read_all(pcm.as_mut(), 512, Duration::ZERO),
+            (Vec::new(), Pull::Failed)
+        );
+    }
+
+    /// Real ffmpeg from past the last frame, again and again (End pressed
+    /// over and over): every decode ends, none fails.
+    #[test]
+    fn decodes_past_the_last_frame_always_end() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let video = write(dir.path(), "v.webm", FIXTURE);
+        let ffmpeg = Arc::new(ffmpeg);
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let (ffmpeg, video) = (ffmpeg.clone(), video.clone());
+                std::thread::spawn(move || {
+                    (0..50)
+                        .filter(|_| {
+                            let mut frames = ffmpeg.video(
+                                &video,
+                                VideoRequest {
+                                    start: 6.0,
+                                    width: 32,
+                                    height: 18,
+                                    fps: 10.0,
+                                },
+                            );
+                            pull_all(frames.as_mut()) != (Vec::new(), Pull::Ended)
+                        })
+                        .count()
+                })
+            })
+            .collect();
+        let failed: usize = workers.into_iter().map(|w| w.join().unwrap()).sum();
+        assert_eq!(failed, 0, "of 200 decodes from the end");
+    }
+
+    /// A seek past the end of a sound track shorter than its video
+    /// (`short-audio.mkv`: six seconds of picture, three of sound) is the
+    /// sound's end, not a failure that would silence the player.
+    #[test]
+    fn sound_from_past_its_end_drains() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "short.mkv", SHORT_AUDIO);
+        let format = PcmFormat {
+            rate: 8000,
+            channels: 1,
+        };
+        let mut pcm = ffmpeg.audio(&path, 4.0, format);
+        assert_eq!(
+            read_all(pcm.as_mut(), 512, Duration::ZERO),
+            (Vec::new(), Pull::Ended)
+        );
+        let samples = decode_sound(&ffmpeg, &path, 0.0);
+        let seconds = samples.len() as f64 / 8000.0;
+        assert!(
+            (seconds - 3.0).abs() < 0.1,
+            "{seconds}s of sound from the start"
+        );
     }
 
     /// The process id of `slot`'s child once it runs.

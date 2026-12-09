@@ -37,33 +37,115 @@ struct Shared {
     /// Bumped by every start and stop: only its sound is played.
     generation: AtomicU64,
     /// Frames (samples per channel) of the current sound copied to the
-    /// device.
+    /// device, tagged with their generation (see [`credit_frames`]).
     frames: AtomicU64,
     rate: AtomicU32,
     /// The device's latency, seconds as `f64` bits.
     latency: AtomicU64,
     /// `f32` bits.
     gain: AtomicU32,
-    state: Mutex<OutputState>,
+    status: Mutex<Status>,
     sound: Mutex<Option<Sound>>,
 }
 
+/// The state of one generation's sound, or of the device.
+struct Status {
+    generation: u64,
+    state: OutputState,
+    /// A failed device is final; a failed sound ends with its generation.
+    device_failed: bool,
+}
+
+/// Bits of the frame counter that tag its generation: a callback stale by
+/// 2^24 generations is out of reach.
+const FRAME_BITS: u32 = 40;
+const FRAMES: u64 = (1 << FRAME_BITS) - 1;
+
+fn tagged(generation: u64, frames: u64) -> u64 {
+    (generation << FRAME_BITS) | (frames & FRAMES)
+}
+
+/// Adds `frames` to `counter` if it still counts `generation`: a period
+/// mixed for a superseded sound never credits the new one's clock.
+fn credit_frames(counter: &AtomicU64, generation: u64, frames: u64) -> bool {
+    let tag = tagged(generation, 0) & !FRAMES;
+    counter
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+            (current & !FRAMES == tag)
+                .then(|| tagged(generation, (current & FRAMES).saturating_add(frames)))
+        })
+        .is_ok()
+}
+
 impl Shared {
-    fn set(&self, state: OutputState) {
-        let mut current = self.state.lock().unwrap();
-        // A failure is final.
-        if !matches!(*current, OutputState::Failed(_)) {
-            *current = state;
+    fn new(gain: f32) -> Self {
+        Self {
+            generation: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            rate: AtomicU32::new(0),
+            latency: AtomicU64::new(0f64.to_bits()),
+            gain: AtomicU32::new(gain.to_bits()),
+            status: Mutex::new(Status {
+                generation: 0,
+                state: OutputState::Starting,
+                device_failed: false,
+            }),
+            sound: Mutex::new(None),
         }
+    }
+
+    /// The device is gone or unusable: final.
+    fn fail_device(&self, reason: String) {
+        let mut status = self.status.lock().unwrap();
+        status.device_failed = true;
+        status.state = OutputState::Failed(reason);
     }
 
     /// A new generation: the current sound goes silent and the clock
     /// restarts.
     fn next_generation(&self) -> u64 {
+        let mut status = self.status.lock().unwrap();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.frames.store(0, Ordering::SeqCst);
-        self.set(OutputState::Starting);
+        self.frames.store(tagged(generation, 0), Ordering::SeqCst);
+        status.generation = generation;
+        if !status.device_failed {
+            status.state = OutputState::Starting;
+        }
         generation
+    }
+
+    /// Credits one period mixed for `generation`'s sound: `played` frames,
+    /// and whether the sound is over (`Some(true)` when it failed). A
+    /// period of a superseded generation counts for nothing.
+    fn credit(&self, generation: u64, played: u64, ended: Option<bool>) {
+        let state = if played > 0 {
+            if !credit_frames(&self.frames, generation, played) {
+                return;
+            }
+            OutputState::Playing
+        } else {
+            match ended {
+                Some(true) => OutputState::Failed("The decoded audio could not be played".into()),
+                Some(false) => OutputState::Drained,
+                None => return,
+            }
+        };
+        let mut status = self.status.lock().unwrap();
+        if status.generation == generation && !status.device_failed {
+            status.state = state;
+        }
+    }
+
+    fn played(&self) -> f64 {
+        heard(
+            self.frames.load(Ordering::SeqCst) & FRAMES,
+            self.rate.load(Ordering::SeqCst),
+            f64::from_bits(self.latency.load(Ordering::SeqCst)),
+        )
+    }
+
+    fn state(&self) -> OutputState {
+        self.status.lock().unwrap().state.clone()
     }
 }
 
@@ -104,15 +186,11 @@ impl AudioOutput for Output {
     }
 
     fn played(&self) -> f64 {
-        heard(
-            self.shared.frames.load(Ordering::SeqCst),
-            self.shared.rate.load(Ordering::SeqCst),
-            f64::from_bits(self.shared.latency.load(Ordering::SeqCst)),
-        )
+        self.shared.played()
     }
 
     fn state(&self) -> OutputState {
-        self.shared.state.lock().unwrap().clone()
+        self.shared.state()
     }
 
     fn set_gain(&self, gain: f32) {
@@ -122,22 +200,14 @@ impl AudioOutput for Output {
 
 impl AudioSink for Speaker {
     fn open(&self, gain: f32) -> Box<dyn AudioOutput> {
-        let shared = Arc::new(Shared {
-            generation: AtomicU64::new(0),
-            frames: AtomicU64::new(0),
-            rate: AtomicU32::new(0),
-            latency: AtomicU64::new(0f64.to_bits()),
-            gain: AtomicU32::new(gain.to_bits()),
-            state: Mutex::new(OutputState::Starting),
-            sound: Mutex::new(None),
-        });
+        let shared = Arc::new(Shared::new(gain));
         let (commands, received) = mpsc::channel();
         let thread_shared = shared.clone();
         if let Err(e) = std::thread::Builder::new()
             .name("video-speaker".into())
             .spawn(move || run(&thread_shared, &received))
         {
-            shared.set(OutputState::Failed(e.to_string()));
+            shared.fail_device(e.to_string());
         }
         Box::new(Output { shared, commands })
     }
@@ -147,13 +217,13 @@ fn run(shared: &Arc<Shared>, commands: &mpsc::Receiver<Command>) {
     use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else {
-        shared.set(OutputState::Failed("No audio output device".into()));
+        shared.fail_device("No audio output device".into());
         return;
     };
     let config = match device.default_output_config() {
         Ok(config) => config,
         Err(e) => {
-            shared.set(OutputState::Failed(e.to_string()));
+            shared.fail_device(e.to_string());
             return;
         }
     };
@@ -175,7 +245,7 @@ fn run(shared: &Arc<Shared>, commands: &mpsc::Receiver<Command>) {
     let stream = match stream {
         Ok(stream) => stream,
         Err(e) => {
-            shared.set(OutputState::Failed(e));
+            shared.fail_device(e);
             return;
         }
     };
@@ -189,7 +259,7 @@ fn run(shared: &Arc<Shared>, commands: &mpsc::Receiver<Command>) {
                 let source = source(format);
                 *shared.sound.lock().unwrap() = Some(Sound { generation, source });
                 if let Err(e) = stream.play() {
-                    shared.set(OutputState::Failed(e.to_string()));
+                    shared.fail_device(e.to_string());
                 }
             }
             Command::Stop => {
@@ -233,17 +303,9 @@ where
                     let current = data.generation.load(Ordering::SeqCst);
                     if let Some(sound) = sound.as_mut().filter(|s| s.generation == current) {
                         let (played, ended) = mix(&mut scratch, sound.source.as_mut(), gain);
-                        if played > 0 {
-                            data.frames
-                                .fetch_add(played as u64 / channels, Ordering::SeqCst);
-                            data.set(OutputState::Playing);
-                        } else if let Some(failed) = ended {
-                            data.set(if failed {
-                                OutputState::Failed("The decoded audio could not be played".into())
-                            } else {
-                                OutputState::Drained
-                            });
-                        }
+                        // Credited to the generation it was mixed for: a
+                        // stop or seek during the mix voids it.
+                        data.credit(sound.generation, played as u64 / channels, ended);
                     }
                 }
                 for (o, s) in out.iter_mut().zip(&scratch) {
@@ -253,7 +315,7 @@ where
             move |error: cpal::Error| {
                 // Under- and overruns are glitches, not failures.
                 if !matches!(error.kind(), cpal::ErrorKind::Xrun) {
-                    errors.set(OutputState::Failed(error.to_string()));
+                    errors.fail_device(error.to_string());
                 }
             },
             Some(Duration::from_secs(2)),
@@ -330,6 +392,51 @@ mod tests {
         assert_eq!(heard(4_800, 48_000, 0.25), 0.0, "not heard yet");
         assert_eq!(heard(48_000, 0, 0.0), 0.0, "no device rate yet");
         assert_eq!(heard(48_000, 48_000, f64::NAN), 1.0);
+    }
+
+    fn playing(shared: &Shared) -> f64 {
+        shared.rate.store(1000, Ordering::SeqCst);
+        shared.played()
+    }
+
+    /// A period mixed for a sound that a seek or stop superseded while it
+    /// mixed counts for nothing: not on the new clock, not as its state.
+    #[test]
+    fn a_stale_period_never_credits_the_new_sound() {
+        let shared = Shared::new(1.0);
+        let old = shared.next_generation();
+        shared.credit(old, 500, None);
+        assert_eq!(playing(&shared), 0.5);
+        let new = shared.next_generation();
+        assert_eq!(playing(&shared), 0.0, "a new sound starts its clock at 0");
+        shared.credit(old, 500, None);
+        assert_eq!(playing(&shared), 0.0, "the stale period is not heard");
+        assert_eq!(shared.state(), OutputState::Starting);
+        shared.credit(old, 0, Some(false));
+        assert_eq!(shared.state(), OutputState::Starting, "no stale Drained");
+        shared.credit(old, 0, Some(true));
+        assert_eq!(shared.state(), OutputState::Starting, "no stale Failed");
+        shared.credit(new, 250, None);
+        assert_eq!(playing(&shared), 0.25);
+        assert_eq!(shared.state(), OutputState::Playing);
+    }
+
+    /// A sound that fails ends with its generation; a failed device is
+    /// final.
+    #[test]
+    fn a_failed_sound_leaves_the_device_usable() {
+        let shared = Shared::new(1.0);
+        let first = shared.next_generation();
+        shared.credit(first, 0, Some(true));
+        assert!(matches!(shared.state(), OutputState::Failed(_)));
+        let second = shared.next_generation();
+        assert_eq!(shared.state(), OutputState::Starting);
+        shared.credit(second, 100, None);
+        assert_eq!(shared.state(), OutputState::Playing);
+        shared.fail_device("unplugged".into());
+        let third = shared.next_generation();
+        shared.credit(third, 100, None);
+        assert_eq!(shared.state(), OutputState::Failed("unplugged".into()));
     }
 
     #[test]

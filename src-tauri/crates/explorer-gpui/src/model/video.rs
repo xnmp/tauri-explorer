@@ -255,22 +255,26 @@ pub struct Ports {
 
 /// How long a started audio stream may play nothing before playback gives
 /// it up and runs on the monotonic clock ("Audio unavailable"); also how
-/// long playing sound may starve before the same.
+/// long playing sound may starve before the clock carries on without it
+/// (until it flows again).
 pub const AUDIO_START_GRACE: f64 = 3.0;
 
-/// How long a video stream may decode without a first frame before the
-/// file counts as unplayable (a decode that hangs).
+/// How long the file's first video stream may decode without a frame
+/// before the file counts as unplayable (a decode that hangs). Later
+/// streams (a seek, a new size) keep the last picture and wait.
 pub const FIRST_FRAME_DEADLINE: f64 = 10.0;
 
-/// Where to look for the last frame when a stream from `at` has none (`at`
-/// is at or past the last frame): far enough back to hold a frame or two.
-fn tail_start(at: f64, fps: f64) -> f64 {
+/// How far back of a position with no frame the search for the last one
+/// first looks: far enough to hold a frame or two. Each search that finds
+/// none looks twice as far back (a truncated file's data ends well before
+/// its header's duration).
+fn tail_back(fps: f64) -> f64 {
     let frames = if fps.is_finite() && fps > 0.0 {
         2.0 / fps
     } else {
         1.0
     };
-    (at - frames.max(1.0)).max(0.0)
+    frames.max(1.0)
 }
 
 /// One file's playback: the transport clock, the video stream and its next
@@ -292,12 +296,17 @@ pub struct Playback {
     awaiting: bool,
     /// A frame has been shown since the stream started.
     shown_any: bool,
+    /// A frame has been shown since the file opened.
+    ever_shown: bool,
     /// Where the video stream started, in the file and on the clock.
     stream_from: f64,
     stream_at: f64,
-    /// The stream searches for the last frame (its own from at or past
-    /// it had none): it shows the last it decodes once it ends.
+    /// The stream searches for the last frame (its own from `tail_of`, at
+    /// or past it, had none): it shows the last it decodes once it ends,
+    /// or looks further back than `tail_back`.
     tail: bool,
+    tail_of: f64,
+    tail_back: f64,
     tail_frame: Option<Frame>,
     /// The device, opened the first time sound plays.
     output: Option<Box<dyn AudioOutput>>,
@@ -309,6 +318,8 @@ pub struct Playback {
     progress_at: f64,
     /// The audio failed; playback runs on the monotonic clock.
     audio_failed: bool,
+    /// The sound starved: the monotonic clock runs until it flows again.
+    starved: bool,
     gain: f32,
     /// The video stream failed (or hung) before it showed anything.
     failed: bool,
@@ -329,9 +340,12 @@ impl Playback {
             next: None,
             awaiting: false,
             shown_any: false,
+            ever_shown: false,
             stream_from: 0.0,
             stream_at: 0.0,
             tail: false,
+            tail_of: 0.0,
+            tail_back: 0.0,
             tail_frame: None,
             output: None,
             sounding: false,
@@ -339,6 +353,7 @@ impl Playback {
             last_played: 0.0,
             progress_at: 0.0,
             audio_failed: false,
+            starved: false,
             gain,
             failed: false,
         };
@@ -441,7 +456,13 @@ impl Playback {
     /// decode from a little earlier and show the last frame.
     fn start_tail(&mut self) {
         let fps = self.probe.video.as_ref().map_or(1.0, |v| v.fps);
-        self.open_video(tail_start(self.stream_from, fps));
+        self.tail_of = self.stream_from;
+        self.tail_back = tail_back(fps);
+        self.search_tail();
+    }
+
+    fn search_tail(&mut self) {
+        self.open_video((self.tail_of - self.tail_back).max(0.0));
         self.tail = true;
         self.tail_frame = None;
     }
@@ -470,6 +491,7 @@ impl Playback {
 
     /// Stops the sound (its child is killed); the device stays open.
     fn stop_audio(&mut self) {
+        self.starved = false;
         if std::mem::take(&mut self.sounding) {
             if let Some(output) = &self.output {
                 output.stop();
@@ -575,7 +597,7 @@ impl Playback {
                     }
                     Pull::Ready(frame) => self.next = Some(frame),
                     Pull::Waiting => {
-                        let first_overdue = !self.shown_any
+                        let first_overdue = !self.ever_shown
                             && self.tail_frame.is_none()
                             && now - self.stream_at >= FIRST_FRAME_DEADLINE;
                         if first_overdue {
@@ -586,7 +608,13 @@ impl Playback {
                     Pull::Ended => {
                         self.video = None;
                         self.video_done = true;
-                        if std::mem::take(&mut self.tail) {
+                        if self.tail && self.tail_frame.is_none() && self.stream_from > 0.0 {
+                            // Nothing there either (a truncated file):
+                            // look further back.
+                            self.tail_back *= 2.0;
+                            self.search_tail();
+                            continue;
+                        } else if std::mem::take(&mut self.tail) {
                             shown = self.tail_frame.take();
                             self.awaiting = false;
                         } else if self.awaiting && !self.shown_any && self.stream_from > 0.0 {
@@ -622,6 +650,7 @@ impl Playback {
         }
         if shown.is_some() {
             self.shown_any = true;
+            self.ever_shown = true;
         }
         if playing {
             let played = self.played();
@@ -638,13 +667,15 @@ impl Playback {
     }
 
     /// Hands the master to the monotonic clock when the sound drained,
-    /// failed, never started or starved.
+    /// failed, never started or starved; starved sound that flows again
+    /// restarts where the clock stands and takes the master back.
     fn check_audio(&mut self, now: f64) {
         let Some(output) = self.output.as_ref().filter(|_| self.sounding) else {
             return;
         };
         let played = output.played();
-        if played > self.last_played {
+        let flowed = played > self.last_played;
+        if flowed {
             self.last_played = played;
             self.progress_at = now;
         }
@@ -654,9 +685,24 @@ impl Playback {
             OutputState::Starting if played <= 0.0 => {
                 (now - self.audio_opened_at >= AUDIO_START_GRACE).then_some(true)
             }
+            _ if self.starved => {
+                if flowed {
+                    // In step again: the sound restarts at the clock.
+                    self.transport.pause(now, played);
+                    self.start_audio();
+                    self.transport.play(now, self.sounding);
+                }
+                None
+            }
             // Playing, but nothing heard for as long: the picture must
             // not freeze with it.
-            _ => (now - self.progress_at >= AUDIO_START_GRACE).then_some(true),
+            _ => {
+                if now - self.progress_at >= AUDIO_START_GRACE {
+                    self.transport.audio_lost(now, played);
+                    self.starved = true;
+                }
+                None
+            }
         };
         if let Some(failed) = lost {
             self.transport.audio_lost(now, played);
@@ -702,20 +748,18 @@ mod tests {
         }
 
         fn playback(&self, duration: f64, audio: bool) -> Playback {
-            self.decoder
-                .add("v.webm", FakeMedia::colors(probe(duration, audio)));
+            self.playback_of(FakeMedia::colors(probe(duration, audio)))
+        }
+
+        fn playback_of(&self, media: FakeMedia) -> Playback {
+            let probe = media.probe.clone().unwrap();
+            self.decoder.add("v.webm", media);
             let ports = Ports {
                 decoder: self.decoder.clone(),
                 audio: self.sink.clone(),
                 clock: Arc::new(self.clock.clone()),
             };
-            Playback::new(
-                PathBuf::from("/x/v.webm"),
-                probe(duration, audio),
-                ports,
-                (32, 18),
-                1.0,
-            )
+            Playback::new(PathBuf::from("/x/v.webm"), probe, ports, (32, 18), 1.0)
         }
     }
 
@@ -999,6 +1043,104 @@ mod tests {
         assert!(!p.failed());
     }
 
+    /// Real ffmpeg on a checked-in fixture, its sound on a fake device:
+    /// `None` without ffmpeg on this host.
+    fn real_playback(
+        fixture: &[u8],
+        name: &str,
+        clock: &ManualClock,
+    ) -> Option<(Playback, tempfile::TempDir)> {
+        let Some(binary) = explorer_platform::thumbnails::ffmpeg_path() else {
+            eprintln!("skipped: no ffmpeg on this host");
+            return None;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, fixture).unwrap();
+        let decoder = Arc::new(ffmpeg::Ffmpeg::at(binary));
+        let probe = decoder.probe(&path, &AtomicBool::new(false)).unwrap();
+        let ports = Ports {
+            decoder,
+            audio: Arc::new(FakeSink::new(clock.clone())),
+            clock: Arc::new(clock.clone()),
+        };
+        Some((Playback::new(path, probe, ports, (32, 18), 1.0), dir))
+    }
+
+    /// Ticks until a picture shows, in real time (ffmpeg decodes it).
+    fn real_picture(p: &mut Playback) -> Frame {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if let Some(frame) = p.tick() {
+                return frame;
+            }
+            assert!(!p.failed(), "marked unplayable");
+            assert!(std::time::Instant::now() < deadline, "no picture");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A WebM cut in half: its header says 6 s, its frames end at 2.8 s.
+    /// A seek past them shows the last one there is.
+    #[test]
+    fn real_ffmpeg_shows_a_truncated_files_last_frame() {
+        let clock = ManualClock::default();
+        let Some((mut p, _dir)) = real_playback(
+            include_bytes!("../../tests/fixtures/truncated.webm"),
+            "truncated.webm",
+            &clock,
+        ) else {
+            return;
+        };
+        assert_eq!(p.duration(), 6.0);
+        real_picture(&mut p);
+        for at in [4.5, 6.0] {
+            p.seek(at);
+            let frame = real_picture(&mut p);
+            assert!(frame.pts > 2.0 && frame.pts < 3.0, "{at}: {frame:?}");
+            assert_eq!(p.position(), at);
+        }
+    }
+
+    /// Ticks (in real time, the fake device in step) until `until` holds.
+    fn real_ticks(p: &mut Playback, clock: &ManualClock, until: impl Fn(&Playback) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !until(p) {
+            assert!(std::time::Instant::now() < deadline, "never happened");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            clock.advance(0.01);
+            p.tick();
+        }
+    }
+
+    /// Sound shorter than the picture (6 s of video, 3 s of audio): a
+    /// seek past the sound's end while playing drains it, not fails it,
+    /// so Home and Play have sound again.
+    #[test]
+    fn a_seek_past_shorter_sound_keeps_the_sound() {
+        let clock = ManualClock::default();
+        let Some((mut p, _dir)) = real_playback(
+            include_bytes!("../../tests/fixtures/short-audio.mkv"),
+            "short.mkv",
+            &clock,
+        ) else {
+            return;
+        };
+        real_picture(&mut p);
+        p.play();
+        real_ticks(&mut p, &clock, |p| p.position() > 0.2);
+        p.seek(4.0);
+        real_ticks(&mut p, &clock, |p| !p.audio_open());
+        assert!(!p.audio_failed(), "drained, not failed");
+        p.pause();
+        p.seek(0.0);
+        p.play();
+        assert!(p.audio_open(), "the sound starts again");
+        let from = p.position();
+        real_ticks(&mut p, &clock, |p| p.position() > from + 0.2);
+        assert!(p.audio_open() && !p.audio_failed(), "and plays");
+    }
+
     /// A decode that never gives a first frame (a stalled mount) stops
     /// ticking at the deadline and marks the file unplayable.
     #[test]
@@ -1019,7 +1161,8 @@ mod tests {
 
     /// Sound that starves while playing (a wedged decoder, a device that
     /// stopped taking it) hands the clock back after the grace, so the
-    /// picture never freezes with it.
+    /// picture never freezes with it; once it flows again it restarts
+    /// where the clock stands and is the master again.
     #[test]
     fn sound_that_starves_while_playing_hands_back_the_clock() {
         let rig = Rig::new();
@@ -1032,17 +1175,104 @@ mod tests {
         rig.sink.stall(true);
         rig.clock.advance(AUDIO_START_GRACE - 0.5);
         p.tick();
-        assert!(!p.audio_failed(), "a short stall holds the picture");
-        assert!((p.position() - 1.0).abs() < 1e-6);
+        assert!((p.position() - 1.0).abs() < 1e-6, "a short stall holds");
         rig.clock.advance(0.6);
         p.tick();
-        assert!(p.audio_failed());
         rig.clock.advance(1.0);
+        p.tick();
         assert!(
             (p.position() - 2.0).abs() < 1e-6,
             "monotonic from where the sound stopped: {}",
             p.position()
         );
+        assert!(!p.audio_failed(), "a stall is not a failure");
+        rig.sink.stall(false);
+        rig.clock.advance(0.1);
+        p.tick();
+        let starts = rig.decoder.audio_starts();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!(
+            (starts[1] - 2.1).abs() < 1e-6,
+            "restarts at the clock: {starts:?}"
+        );
+        assert!(p.audio_open() && !p.audio_failed());
+        rig.clock.advance(0.5);
+        p.tick();
+        assert!(
+            (p.position() - 2.6).abs() < 1e-6,
+            "the sound is the clock again: {}",
+            p.position()
+        );
+        rig.sink.stall(true);
+        rig.clock.advance(1.0);
+        p.tick();
+        assert!(
+            (p.position() - 2.6).abs() < 1e-6,
+            "its stalls hold the picture again: {}",
+            p.position()
+        );
+    }
+
+    /// A device that fails while sound is starved is gone for good.
+    #[test]
+    fn a_device_that_fails_while_starved_stays_failed() {
+        let rig = Rig::new();
+        let mut p = rig.playback(6.0, true);
+        p.tick();
+        p.play();
+        rig.clock.advance(1.0);
+        p.tick();
+        rig.sink.stall(true);
+        rig.clock.advance(AUDIO_START_GRACE + 0.1);
+        p.tick();
+        rig.sink.fail(true);
+        rig.clock.advance(0.1);
+        p.tick();
+        assert!(p.audio_failed());
+        rig.sink.fail(false);
+        rig.sink.stall(false);
+        p.pause();
+        p.play();
+        assert_eq!(rig.decoder.audio_starts(), vec![0.0], "no sound again");
+    }
+
+    /// After a picture, a slow seek or new size keeps it and waits: the
+    /// first-frame deadline is the first open's only.
+    #[test]
+    fn a_slow_seek_after_a_picture_waits() {
+        let rig = Rig::new();
+        let mut p = rig.playback(6.0, false);
+        p.tick().expect("the first frame");
+        rig.decoder.hold_frames(true);
+        p.seek(3.0);
+        rig.clock.advance(FIRST_FRAME_DEADLINE + 1.0);
+        assert_eq!(p.tick(), None);
+        p.resize((320, 180));
+        rig.clock.advance(FIRST_FRAME_DEADLINE + 1.0);
+        assert_eq!(p.tick(), None);
+        assert!(!p.failed() && p.wants_ticks(), "still waiting");
+        rig.decoder.hold_frames(false);
+        let frame = p.tick().expect("the picture at the seek");
+        assert!((frame.pts - 3.0).abs() < 1e-9, "{frame:?}");
+    }
+
+    /// A truncated file (its header promises more than its data holds):
+    /// a seek past the data shows the last frame there is.
+    #[test]
+    fn a_seek_past_a_truncated_files_data_shows_its_last_frame() {
+        let rig = Rig::new();
+        let mut p = rig.playback_of(FakeMedia::colors(probe(30.0, false)).truncated(15.0));
+        p.tick();
+        for at in [21.0, 30.0, 15.5] {
+            p.seek(at);
+            let frame = (0..40)
+                .find_map(|_| p.tick())
+                .unwrap_or_else(|| panic!("{at}: a picture"));
+            assert!((frame.pts - 14.9).abs() < 1e-6, "{at}: {frame:?}");
+            assert!(!p.failed(), "{at}");
+            assert_eq!(p.position(), at);
+        }
+        assert_eq!(rig.decoder.live_video(), 0, "the search ended");
     }
 
     /// Pause, seek and resume reuse the device the player opened: each

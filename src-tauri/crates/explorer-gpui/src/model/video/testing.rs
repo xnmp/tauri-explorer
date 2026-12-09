@@ -52,6 +52,9 @@ pub struct FakeMedia {
     /// The probe blocks until cancelled (ffmpeg on a stalled mount), at
     /// most five seconds.
     pub slow_probe: bool,
+    /// Where the video data ends, before the probed duration (a truncated
+    /// file).
+    pub data_end: Option<f64>,
 }
 
 impl FakeMedia {
@@ -61,6 +64,7 @@ impl FakeMedia {
             color: fixture_color,
             fail_decode: false,
             slow_probe: false,
+            data_end: None,
         }
     }
 
@@ -70,6 +74,7 @@ impl FakeMedia {
             color: fixture_color,
             fail_decode: false,
             slow_probe: false,
+            data_end: None,
         }
     }
 
@@ -80,6 +85,11 @@ impl FakeMedia {
 
     pub fn slow_probe(mut self) -> Self {
         self.slow_probe = true;
+        self
+    }
+
+    pub fn truncated(mut self, data_end: f64) -> Self {
+        self.data_end = Some(data_end);
         self
     }
 }
@@ -181,10 +191,11 @@ impl Decoder for FakeDecoder {
         self.live_video.fetch_add(1, Ordering::SeqCst);
         let media = self.media(path);
         Box::new(FakeFrames {
-            duration: media
-                .as_ref()
-                .and_then(|m| m.probe.as_ref().ok())
-                .map_or(0.0, |p| p.duration),
+            duration: media.as_ref().map_or(0.0, |m| {
+                m.data_end
+                    .or_else(|| m.probe.as_ref().ok().map(|p| p.duration))
+                    .unwrap_or(0.0)
+            }),
             fail: media.as_ref().is_none_or(|m| m.fail_decode),
             color: media.map_or(fixture_color, |m| m.color),
             request,
@@ -379,7 +390,8 @@ struct Playing {
     source: Box<dyn PcmSource>,
     last: f64,
     played: f64,
-    drained: bool,
+    /// The sound is over: `Some(true)` when its source failed.
+    over: Option<bool>,
 }
 
 struct FakeOutput {
@@ -392,8 +404,8 @@ struct FakeOutput {
 
 impl FakeOutput {
     /// Plays what the clock moved: the sound's played time, and whether it
-    /// drained; `None` while nothing plays.
-    fn update(&self) -> Option<(f64, bool)> {
+    /// is over (failed); `None` while nothing plays.
+    fn update(&self) -> Option<(f64, Option<bool>)> {
         let mut sound = self.sound.lock().unwrap();
         let s = sound.as_mut()?;
         let now = self.clock.now();
@@ -401,7 +413,7 @@ impl FakeOutput {
         s.last = now;
         if !self.stalled.load(Ordering::SeqCst)
             && !self.failing.load(Ordering::SeqCst)
-            && !s.drained
+            && s.over.is_none()
         {
             let per_second = FAKE_FORMAT.rate as f64 * FAKE_FORMAT.channels as f64;
             let mut want = (delta * per_second).round() as usize;
@@ -416,15 +428,19 @@ impl FakeOutput {
                             break;
                         }
                     }
-                    Pull::Ended | Pull::Failed => {
-                        s.drained = true;
+                    Pull::Ended => {
+                        s.over = Some(false);
+                        break;
+                    }
+                    Pull::Failed => {
+                        s.over = Some(true);
                         break;
                     }
                     Pull::Waiting => break,
                 }
             }
         }
-        Some((s.played, s.drained))
+        Some((s.played, s.over))
     }
 }
 
@@ -434,7 +450,7 @@ impl AudioOutput for FakeOutput {
             source: source(FAKE_FORMAT),
             last: self.clock.now(),
             played: 0.0,
-            drained: false,
+            over: None,
         };
         // The last sound (and its source) goes.
         *self.sound.lock().unwrap() = Some(playing);
@@ -455,7 +471,8 @@ impl AudioOutput for FakeOutput {
             return OutputState::Failed("No device".into());
         }
         match self.update() {
-            Some((_, true)) => OutputState::Drained,
+            Some((_, Some(true))) => OutputState::Failed("The sound failed".into()),
+            Some((_, Some(false))) => OutputState::Drained,
             Some((played, _)) if played > 0.0 => OutputState::Playing,
             _ => OutputState::Starting,
         }

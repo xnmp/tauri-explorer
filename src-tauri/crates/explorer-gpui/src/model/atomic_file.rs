@@ -26,12 +26,14 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let name = path
         .file_name()
-        .ok_or_else(|| std::io::Error::other("the path has no file name"))?
-        .to_string_lossy()
-        .into_owned();
+        .ok_or_else(|| std::io::Error::other("the path has no file name"))?;
     let (tmp, mut file) = loop {
         let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let candidate = dir.join(format!(".{name}.tmp-{}-{seq}", std::process::id()));
+        let candidate = dir.join(suffixed(
+            ".",
+            name,
+            &format!(".tmp-{}-{seq}", std::process::id()),
+        ));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -56,17 +58,23 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn set_aside(path: &Path, now_ms: i64) -> std::io::Result<PathBuf> {
     let name = path
         .file_name()
-        .ok_or_else(|| std::io::Error::other("the path has no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    let mut target = path.with_file_name(format!("{name}.corrupt-{now_ms}"));
+        .ok_or_else(|| std::io::Error::other("the path has no file name"))?;
+    let mut target = path.with_file_name(suffixed("", name, &format!(".corrupt-{now_ms}")));
     let mut n = 1;
     while target.exists() {
-        target = path.with_file_name(format!("{name}.corrupt-{now_ms}-{n}"));
+        target = path.with_file_name(suffixed("", name, &format!(".corrupt-{now_ms}-{n}")));
         n += 1;
     }
     std::fs::rename(path, &target)?;
     Ok(target)
+}
+
+/// `prefix` + `name` + `suffix`, without passing `name` through UTF-8.
+fn suffixed(prefix: &str, name: &std::ffi::OsStr, suffix: &str) -> std::ffi::OsString {
+    let mut out = std::ffi::OsString::from(prefix);
+    out.push(name);
+    out.push(suffix);
+    out
 }
 
 #[cfg(test)]
@@ -76,7 +84,7 @@ mod tests {
     fn leftovers(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter_map(|e| e.unwrap().file_name().to_str().map(str::to_owned))
             .filter(|n| n.contains(".tmp"))
             .collect()
     }

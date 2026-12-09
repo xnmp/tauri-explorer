@@ -2822,7 +2822,7 @@ fn a_corrupt_state_file_is_kept_aside_and_toasted_once(cx: &mut TestAppContext) 
     let kept: Vec<PathBuf> = fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().contains("gpui-state.json.corrupt-"))
+        .filter(|p| s(p).contains("gpui-state.json.corrupt-"))
         .collect();
     assert_eq!(kept.len(), 1, "moved aside: {kept:?}");
     assert_eq!(fs::read(&kept[0]).unwrap(), torn, "byte for byte");
@@ -2849,4 +2849,164 @@ fn a_corrupt_state_file_is_kept_aside_and_toasted_once(cx: &mut TestAppContext) 
         ["/fresh"]
     );
     assert_eq!(fs::read(&kept[0]).unwrap(), torn);
+}
+
+/// Starts the shell on `store` with `launch_dir` as the launch folder.
+fn launch_at(
+    cx: &mut TestAppContext,
+    store: &Path,
+    home: &Path,
+    launch_dir: Option<&Path>,
+) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    cx.executor().allow_parking();
+    let opened = cx.update(|cx| {
+        let mut state = AppState::new(Some(store.to_path_buf()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(home);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(launch_dir.map(s), cx)
+    });
+    for (h, _) in &opened {
+        settle(cx, *h);
+    }
+    opened
+}
+
+/// `0b18a53d8` and `planWindowLaunch`: a launch from a terminal in some
+/// folder restores the session with its active pane in that folder, going
+/// there directly: the saved folder (deleted since) is never visited, so
+/// no error and no Back entry. A launch from home or the root restores the
+/// saved folder (they name no place in particular).
+#[gpui_kit::test]
+fn a_launch_folder_replaces_a_stale_saved_pane_but_home_does_not(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (stale, work, kept) = (root.join("stale"), root.join("work"), root.join("kept"));
+    for d in [&stale, &work, &kept] {
+        fs::create_dir(d).unwrap();
+    }
+    let store = root.join("gpui-state.json");
+    let (main, ws) = launch_at(cx, &store, &root, None)[0].clone();
+    navigate(cx, main, &ws, &stale);
+    let saved = root.join("saved.json");
+    fs::copy(&store, &saved).unwrap();
+    navigate(cx, main, &ws, &kept);
+    let saved_kept = root.join("saved-kept.json");
+    fs::copy(&store, &saved_kept).unwrap();
+    let _ = cx.update_window(main, |_, w, _| w.remove_window());
+    drop(ws);
+    cx.run_until_parked();
+    fs::remove_dir(&stale).unwrap();
+
+    let (h, ws) = launch_at(cx, &saved, &root, Some(&work))[0].clone();
+    settle(cx, h);
+    let (path, error, back) = ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        (
+            st.path().to_string(),
+            st.error().is_some(),
+            st.can_go_back(),
+        )
+    });
+    assert_eq!(path, s(&work));
+    assert!(!error, "the stale folder was never loaded");
+    assert!(!back, "and never visited");
+    let _ = cx.update_window(h, |_, w, _| w.remove_window());
+    drop(ws);
+    cx.run_until_parked();
+
+    for generic in [root.clone(), PathBuf::from("/")] {
+        let copy = root.join("saved-kept-copy.json");
+        fs::copy(&saved_kept, &copy).unwrap();
+        let (h, ws) = launch_at(cx, &copy, &root, Some(&generic))[0].clone();
+        assert_eq!(path_of(cx, &ws), s(&kept), "{generic:?} keeps the session");
+        let _ = cx.update_window(h, |_, w, _| w.remove_window());
+        drop(ws);
+        cx.run_until_parked();
+    }
+}
+
+/// W-R1 / `native-launch.ts`: a launch another process hands over opens a
+/// new window on its folder, over the receiving window, with the path
+/// selected in its address bar, as New Window opens one.
+#[gpui_kit::test]
+fn a_handed_over_launch_opens_a_window_with_the_path_selected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    cx.update(|cx| {
+        ui::route_launch(
+            explorer_gpui::domain::launch_routing::LaunchRequest {
+                path: s(&alpha),
+                new_tab: false,
+            },
+            cx,
+        )
+    });
+    let (h, ws) = new_window(cx, &[fx.handle]);
+    settle(cx, h);
+    assert_eq!(path_of(cx, &ws), s(&alpha));
+    let (text, selected, focused) = address(cx, h, &ws).expect("address bar open");
+    assert_eq!(text, s(&alpha));
+    assert_eq!(selected, 0..text.len(), "the whole path selected");
+    assert!(focused);
+    let parent = bounds_of(cx, fx.handle);
+    assert_eq!(
+        bounds_of(cx, h).origin,
+        point(parent.origin.x + px(30.), parent.origin.y + px(30.))
+    );
+    assert_eq!(path_of(cx, &fx.ws), s(&fx.root), "the receiver stays");
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+}
+
+/// `--new-tab` (#1478): the folder opens as a tab of the window the user
+/// focused last, not of whichever window opened first; an invalid request
+/// opens nothing.
+#[gpui_kit::test]
+fn a_handed_over_new_tab_launch_opens_in_the_last_focused_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, fx.handle, "ctrl-n");
+    let (second, second_ws) = new_window(cx, &[fx.handle]);
+    press(cx, second, "escape");
+    // The user goes back to the first window.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, fx.handle);
+    let beta = fx.root.join("beta");
+    let request = |path: String| explorer_gpui::domain::launch_routing::LaunchRequest {
+        path,
+        new_tab: true,
+    };
+    cx.update(|cx| ui::route_launch(request(s(&beta)), cx));
+    settle(cx, fx.handle);
+    assert_eq!(cx.windows().len(), 2, "no new window");
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert_eq!(path_of(cx, &fx.ws), s(&beta), "the new tab is active");
+    assert_eq!(
+        second_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1
+    );
+
+    // Now the second window was focused last.
+    cx.update_window(second, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, second);
+    let alpha = fx.root.join("alpha");
+    cx.update(|cx| ui::route_launch(request(s(&alpha)), cx));
+    settle(cx, second);
+    assert_eq!(
+        second_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    assert_eq!(path_of(cx, &second_ws), s(&alpha));
+
+    cx.update(|cx| ui::route_launch(request("bad\0path".into()), cx));
+    settle(cx, second);
+    assert_eq!(cx.windows().len(), 2);
+    assert_eq!(
+        second_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
 }

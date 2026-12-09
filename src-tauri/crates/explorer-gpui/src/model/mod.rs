@@ -32,6 +32,9 @@ pub mod preview;
 pub mod quick_open;
 pub mod recovery;
 pub mod settings_file;
+/// One shell per profile (W-R1); Linux only, like the Tauri shell's.
+#[cfg(target_os = "linux")]
+pub mod single_instance;
 pub mod store;
 pub mod terminal;
 pub mod thumbnails;

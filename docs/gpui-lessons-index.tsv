@@ -168,7 +168,7 @@ L:1659-avif-thumbnails	lesson	#1659 — AVIF thumbnails missing in release build
 L:1660-udisks-auth-message	lesson	#1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain`	raw D-Bus error gave no remedy; map to message	mount failed,udisks,polkit,not authorized	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils	apt package rename and pipefail SIGPIPE in CI script	webkit driver,apt,runner image	N/A-INFRA	-	-	other
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
-L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
+L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
 L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -686,7 +686,7 @@ C:31fa14a9f	commit	fix: window shortcuts from text fields and Option+punctuation
 C:26a1f9307	commit	fix: no macOS autocorrect bubble in text fields (#1726) (#1740)	WKWebView autocorrect attributes on inputs	macos,autocorrect,text field	N/A-WEBVIEW	-	-	macos
 C:493afa49b	commit	fix: keep light-dark() native in release CSS so user themes work (#1728) (#1737)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 C:b2cbba118	commit	fix: ignore ResizeObserver loop notices in crash handlers (#1725) (#1736)	benign browser error recorded as crash	false crash notice,resizeobserver	N/A-WEBVIEW	-	-	reports-diagnostics
-C:2af32d350	commit	fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721)	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:2af32d350	commit	fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721)	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 C:d9bb4389d	commit	fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707)	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 C:353e9c75d	commit	fix: keep pane reveals responsive in large folders (#1711)	pane reveal animation perf on large folders	pane,animation,jank,large folder	N/A-WEBVIEW	-	-	tabs-panes
 C:b4409c7a5	commit	fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700)	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
@@ -1409,7 +1409,7 @@ C:81351127b	commit	fix: restore missing return in getFileExtensionLabel	TS regre
 C:28a01319d	commit	fix: handle long extensions and known extensionless files in icon labels	icon text label	extension label,icon	N/A-WEBVIEW	-	-	file-list-views
 C:8ebb0775a	commit	fix: prevent extensionless filenames from overflowing tile icons	CSS overflow	tiles,icon,overflow	N/A-WEBVIEW	-	-	file-list-views
 C:7654edeb3	commit	fix: prevent tile-item text overflow for long filenames	CSS overflow	tiles,overflow,filename	N/A-WEBVIEW	-	-	file-list-views
-C:0b18a53d8	commit	fix: eliminate navigation race when launched from CLI with stale saved state	saved path raced launch cwd	launch cwd,restore,race	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:0b18a53d8	commit	fix: eliminate navigation race when launched from CLI with stale saved state	saved path raced launch cwd	launch cwd,restore,race	RULE	HONOURED-TESTED	-	startup-session
 C:ed8b42f8e	commit	fix: focus selected item after navigation for arrow key support	DOM focus lost after nav	focus,arrow keys,navigation	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:de3ac94a2	commit	fix: remove mica overlay and radial gradient due to banding artifacts	CSS gradient banding	mica,gradient,banding	N/A-WEBVIEW	-	-	themes-zoom
 C:2edadeac6	commit	fix: darken Horizon and Rapture theme backgrounds for compositor transparency	theme colours	theme,transparency	N/A-WEBVIEW	-	-	themes-zoom

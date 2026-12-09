@@ -100,6 +100,10 @@ pub struct AppState {
     /// Live explorer window ids in creation order, for deterministic session
     /// persistence (`RM-30`).
     pub(crate) window_order: Vec<u64>,
+    /// Explorer windows in the order they were last focused, most recent
+    /// last: a handed-over `--new-tab` launch goes to the last one
+    /// (`FocusHistory`, #1478).
+    pub(crate) focus_history: Vec<u64>,
     /// Live window registry (`A:182`, #2007): both explorer windows and
     /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
     /// admission.
@@ -443,6 +447,7 @@ impl AppState {
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),
+            focus_history: Vec::new(),
             windows: Default::default(),
             transfer_registry: Default::default(),
             on_transfer_claim: Default::default(),
@@ -829,6 +834,16 @@ impl AppState {
         Self::get(cx).windows.contains_key(&client)
     }
 
+    /// `client` gained focus (`FocusHistory::record`).
+    pub fn window_focused(client: u64, cx: &mut App) {
+        let history = &mut cx.global_mut::<AppState>().focus_history;
+        history.retain(|&id| id != client);
+        history.push(client);
+        if history.len() > 64 {
+            history.remove(0);
+        }
+    }
+
     /// Registers a live explorer window in the process window registry (`A:182`, #2007).
     pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
         cx.global_mut::<AppState>().windows.insert(
@@ -975,6 +990,7 @@ impl AppState {
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);
+            state.focus_history.retain(|&id| id != client);
             let snapshot = state.live_sessions.remove(&client);
             if state.quitting {
                 return;

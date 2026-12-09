@@ -7,6 +7,39 @@ fn main() {
     if let Some(code) = explorer_platform::clipboard::run_owner_mode() {
         std::process::exit(code);
     }
-    let start = explorer_gpui::model::launch::start_path(std::env::args().skip(1));
-    explorer_gpui::ui::run(start);
+    // Read before anything can change the working directory.
+    let process = explorer_gpui::model::launch::Process::current();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let start = explorer_gpui::model::launch::launch_dir(&args, &process);
+    explorer_gpui::ui::run(explorer_gpui::ui::Launch {
+        start,
+        #[cfg(target_os = "linux")]
+        owner: claim_profile(&args, &process),
+    });
+}
+
+/// Takes this profile's single instance, or hands the launch to the
+/// process that has it and exits (W-R1, the Tauri shell's single-instance
+/// routing). Without a runtime dir, or when the owner does not answer,
+/// this process runs on its own.
+#[cfg(target_os = "linux")]
+fn claim_profile(
+    args: &[String],
+    process: &explorer_gpui::model::launch::Process,
+) -> Option<explorer_gpui::model::single_instance::Owner> {
+    use explorer_gpui::model::single_instance::{claim, Claim};
+    let runtime = dirs::runtime_dir()?;
+    let profile = explorer_gpui::model::store::Store::default_path()?
+        .parent()?
+        .to_path_buf();
+    let _ = std::fs::create_dir_all(&profile);
+    let request = explorer_gpui::model::launch::forwarded_request(args, process);
+    match claim(&runtime, &profile, &request) {
+        Ok(Claim::Owner(owner)) => Some(owner),
+        Ok(Claim::Forwarded) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("explorer-gpui: running without single-instance routing: {e}");
+            None
+        }
+    }
 }

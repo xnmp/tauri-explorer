@@ -275,8 +275,9 @@ pub fn open_main_window(start: String, cx: &mut App) {
 }
 
 /// Opens the persisted session's windows on cold start (`RM-30`), or a single
-/// fresh window when no session is saved. If `cli_path` is provided, the
-/// primary window's active pane navigates there instead of its saved path.
+/// fresh window when no session is saved. `cli_path` is the launch folder
+/// (`model::launch::launch_dir`): the primary window's active pane opens
+/// it instead of its saved path, unless it is home or the root.
 pub fn open_session_windows(
     cli_path: Option<String>,
     cx: &mut App,
@@ -298,7 +299,12 @@ pub fn open_session_windows(
     let mut last_bounds: Option<Bounds<Pixels>> = None;
     for (i, mut win) in saved.into_iter().enumerate() {
         if i == 0 {
-            if let Some(ref path) = cli_path {
+            // The launch folder replaces the active pane's saved one, unless
+            // it is home or the root (`planWindowLaunch`, `0b18a53d8`).
+            let home = AppState::get(cx).home.clone();
+            if let Some(path) =
+                crate::domain::launch_routing::session_override(cli_path.as_deref(), &home)
+            {
                 win = win.with_override_path(path);
             }
         }
@@ -478,8 +484,90 @@ pub fn tear_off_tab(
     Some(opened)
 }
 
+/// Opens a launch another process handed over (`model::single_instance`,
+/// `native-launch.ts`): with `new_tab`, a tab of the focused (else last
+/// focused) window, which comes to the front; otherwise a new window over
+/// that one with the path selected in its address bar, as New Window opens
+/// one (`openNewWindow`).
+pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &mut App) {
+    use crate::domain::launch_routing::{choose_target, Candidate};
+    if !request.is_valid() {
+        return;
+    }
+    let active = cx.active_window().map(|w| w.window_id().as_u64());
+    let (candidates, recent) = {
+        let state = AppState::get(cx);
+        let candidates: Vec<Candidate> = state
+            .window_order
+            .iter()
+            .filter(|id| state.workspaces.contains_key(id))
+            .filter_map(|&id| {
+                let entry = state.windows.get(&id)?;
+                Some(Candidate {
+                    id,
+                    visible: entry.visible && !entry.closing,
+                    focused: active == Some(entry.handle.window_id().as_u64()),
+                })
+            })
+            .collect();
+        (candidates, state.focus_history.clone())
+    };
+    let target = choose_target(&candidates, &recent).and_then(|id| {
+        let handle = AppState::get(cx).windows.get(&id)?.handle;
+        Some((handle, workspace_of(handle, cx)?))
+    });
+    match (request.new_tab, target) {
+        (true, Some((handle, ws))) => {
+            let _ = handle.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.new_tab_at(&request.path, window, cx));
+                window.activate_window();
+            });
+        }
+        (_, target) => {
+            let parent =
+                target.and_then(|(handle, _)| handle.update(cx, |_, w, _| w.bounds()).ok());
+            open_workspace_window(
+                WindowRequest {
+                    path: request.path,
+                    parent,
+                    focus_address: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+    }
+}
+
+/// Serves launches handed over by later processes of this profile.
+#[cfg(target_os = "linux")]
+fn serve_launches(owner: crate::model::single_instance::Owner, cx: &mut App) {
+    use futures::StreamExt as _;
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    owner.serve(move |request| {
+        let _ = tx.unbounded_send(request);
+    });
+    cx.spawn(async move |cx| {
+        while let Some(request) = rx.next().await {
+            cx.update(|cx| route_launch(request, cx));
+        }
+    })
+    .detach();
+}
+
+/// The process's own launch: its folder, and on Linux the profile it owns
+/// (`model::single_instance`), whose handed-over launches it serves.
+pub struct Launch {
+    pub start: Option<String>,
+    #[cfg(target_os = "linux")]
+    pub owner: Option<crate::model::single_instance::Owner>,
+}
+
 /// Entry point for the binary.
-pub fn run(start: Option<String>) {
+pub fn run(launch: Launch) {
+    let start = launch.start;
+    #[cfg(target_os = "linux")]
+    let owner = launch.owner;
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -542,6 +630,10 @@ pub fn run(start: Option<String>) {
             .detach();
             init(state, cx);
             drives::start(cx);
+            #[cfg(target_os = "linux")]
+            if let Some(owner) = owner {
+                serve_launches(owner, cx);
+            }
             open_session_windows(start, cx);
             cx.activate(true);
         });

@@ -308,6 +308,7 @@ impl WorkspaceView {
             // the history when the user comes back (`visibilitychange`).
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
+                    AppState::window_focused(this.client, cx);
                     AppState::request_prune(cx);
                 } else {
                     // Leaving the window ends any marquee drag.
@@ -1302,7 +1303,7 @@ impl WorkspaceView {
         self.persist_session(cx);
     }
 
-    fn new_tab_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_tab_at(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.new_tab_seeded(path, None, window, cx);
     }
 

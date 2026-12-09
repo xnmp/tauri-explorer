@@ -29,6 +29,7 @@ pub mod island_seam;
 pub mod keybindings;
 pub mod layout;
 pub mod layout_css;
+pub mod launch_routing;
 pub mod lazy_cache;
 pub mod list_flow;
 pub mod manual_hidden;

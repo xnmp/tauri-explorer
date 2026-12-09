@@ -782,7 +782,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.contains(".tmp")))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }

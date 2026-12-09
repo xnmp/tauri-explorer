@@ -819,7 +819,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1660-udisks-auth-message](lessons/1660-udisks-auth-message.md) | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` | RULE | FEATURE-NOT-PORTED | GPUI sidebar lists mounted volumes only (ui/sidebar.rs:50); no mounting. |
 | [L:1666-ubuntu-2604-runner-image](lessons/1666-ubuntu-2604-runner-image.md) | Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils | N/A-INFRA | - | CI image/script. |
 | [L:1682-release-backtrace-symbols](lessons/1682-release-backtrace-symbols.md) | Release panic backtraces need the symbol table (#1682) | N/A-INFRA | - | Release profile and packaging strip settings for the Tauri app. |
-| [L:1691-appimage-launch-cwd](lessons/1691-appimage-launch-cwd.md) | #1691 — AppImage launches opened their own mount | RULE | FEATURE-NOT-PORTED | GPUI has no launcher-cwd handling (grep current_dir only in git subprocesses) nor AppImage packaging. |
+| [L:1691-appimage-launch-cwd](lessons/1691-appimage-launch-cwd.md) | #1691 — AppImage launches opened their own mount | RULE | HONOURED-TESTED | model::launch::tests::an_appimage_mount_is_never_the_launch_folder, ordinary_folders_are_launch_folders: model::launch ports is_launcher_artifact_cwd (root, exe folder, $APPDIR or any .mount_* with AppRun) for the launch folder and handed-over launches |
 | [L:1699-miller-islands-split-panes](lessons/1699-miller-islands-split-panes.md) | #1699 — Miller columns jumped between pane and left island in split panes | RULE | HONOURED-TESTED | No island layout: every pane draws its own columns inline, whatever pane has focus. tests/ui_miller.rs the_choice_is_per_pane_and_new_panes_inherit_it checks the unfocused pane keeps its columns. |
 | [L:1703-pane-continuity](lessons/1703-pane-continuity.md) | palette command after split runs on new active pane. | RULE | UNCLEAR | Resolve with GPUI test: split, open ctrl-shift-p, run view command, check which pane changed (ui_workspace.rs:625 does not). |
 | [L:1704-native-drop-position-scale](lessons/1704-native-drop-position-scale.md) | #1704: native drag targets resolved at cursor ÷ scale on HiDPI displays | RULE | FEATURE-NOT-PORTED | GPUI has only in-app drag and drop; no OS file drag/drop. |
@@ -1347,7 +1347,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `26a1f9307` | fix: no macOS autocorrect bubble in text fields (#1726) (#1740) | N/A-WEBVIEW | - | WKWebView input attributes |
 | `493afa49b` | fix: keep light-dark() native in release CSS so user themes work (#1728) (#1737) | N/A-WEBVIEW | - | Same fix as L:1728-user-theme-light-dark. |
 | `b2cbba118` | fix: ignore ResizeObserver loop notices in crash handlers (#1725) (#1736) | N/A-WEBVIEW | - | Same fix as L:1725-resize-observer-crash-notice. |
-| `2af32d350` | fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721) | RULE | FEATURE-NOT-PORTED | Same fix as L:1691-appimage-launch-cwd. |
+| `2af32d350` | fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721) | RULE | HONOURED-TESTED | same fix as L:1691-appimage-launch-cwd: model::launch::tests::an_appimage_mount_is_never_the_launch_folder |
 | `d9bb4389d` | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) | RULE | FEATURE-NOT-PORTED | Same fix as L:1704-native-drop-position-scale. |
 | `353e9c75d` | fix: keep pane reveals responsive in large folders (#1711) | N/A-WEBVIEW | - | CSS/DOM pane motion perf |
 | `b4409c7a5` | fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700) | RULE | HONOURED-TESTED | Same rule as L:1699-miller-islands-split-panes. |
@@ -2070,7 +2070,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `28a01319d` | fix: handle long extensions and known extensionless files in icon labels | N/A-WEBVIEW | - | Icon text label; GPUI uses icon glyphs |
 | `8ebb0775a` | fix: prevent extensionless filenames from overflowing tile icons | N/A-WEBVIEW | - | CSS overflow |
 | `7654edeb3` | fix: prevent tile-item text overflow for long filenames | N/A-WEBVIEW | - | CSS overflow |
-| `0b18a53d8` | fix: eliminate navigation race when launched from CLI with stale saved state | RULE | FEATURE-NOT-PORTED | GPUI does not restore saved tabs; opens FOLDER or $HOME directly |
+| `0b18a53d8` | fix: eliminate navigation race when launched from CLI with stale saved state | RULE | HONOURED-TESTED | ui_windows::a_launch_folder_replaces_a_stale_saved_pane_but_home_does_not: the launch folder (CLI path or cwd) overrides the restored active pane directly, never visiting the stale saved one; home and / do not override (planWindowLaunch) |
 | `ed8b42f8e` | arrows work right after navigating. | RULE | HONOURED-UNTESTED | ui/workspace.rs crumb/sidebar paths call navigate_active then focus_active; tests/ui_workspace.rs:271 covers Enter/Up only |
 | `de3ac94a2` | fix: remove mica overlay and radial gradient due to banding artifacts | N/A-WEBVIEW | - | CSS rendering artifact |
 | `2edadeac6` | fix: darken Horizon and Rapture theme backgrounds for compositor transparency | N/A-WEBVIEW | - | WebView theme CSS; themes beyond light/dark not ported |

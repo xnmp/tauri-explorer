@@ -822,8 +822,11 @@ impl WorkspaceView {
             )
         } else {
             // Hiding the preview ends its resize, keeping the published
-            // size; later input of that pointer goes nowhere.
-            self.preview.update(cx, |p, cx| p.end_resize(cx));
+            // size (later input of that pointer goes nowhere), and forgets the pictures it remembered.
+            self.preview.update(cx, |p, cx| {
+                p.end_resize(cx);
+                p.release_images();
+            });
             None
         };
         self.preview.update(cx, |p, cx| p.show(subject, cx));
@@ -2971,6 +2974,10 @@ impl Render for WorkspaceView {
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
         let settings = AppState::get(cx).settings.clone();
+        if !settings.show_preview_pane {
+            // A hidden preview does not render: drop the pictures it let go.
+            self.preview.update(cx, |p, cx| p.evict_images(window, cx));
+        }
         let tab = self.model.active_tab().clone();
         let pane_ids = tab.panes();
         let split = pane_ids.len() > 1;

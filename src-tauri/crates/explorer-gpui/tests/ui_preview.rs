@@ -1778,30 +1778,142 @@ fn image_cached(cx: &mut TestAppContext, path: &Path) -> bool {
     cx.update(|cx| source.is_asset_cached(cx))
 }
 
+/// Records every state the preview shows, as its observers see it.
+fn record_states(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> Rc<std::cell::RefCell<Vec<PreviewContent>>> {
+    let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+    let sink = log.clone();
+    cx.update(|cx| {
+        cx.observe(&preview, move |p, cx| {
+            sink.borrow_mut().push(p.read(cx).content().clone())
+        })
+        .detach()
+    });
+    log
+}
+
+fn loading_seen(log: &std::cell::RefCell<Vec<PreviewContent>>) -> bool {
+    log.borrow()
+        .iter()
+        .any(|c| matches!(c, PreviewContent::Loading { .. }))
+}
+
+/// `preview-image-cache.ts` (#1014): going back to an image shows it at
+/// once, with no loading state, from the decoded copy kept for it. Hiding
+/// the preview lets every kept copy go, and an edited file is read again.
 #[gpui_kit::test]
-fn images_leave_the_cache_when_the_preview_moves_on(cx: &mut TestAppContext) {
+fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let pic = fx.root.join("pic2.png");
+    let (pic1, pic2) = (fx.root.join("pic1.png"), fx.root.join("pic2.png"));
     show_preview(cx, &fx);
+    let log = record_states(cx, &fx);
     select(cx, &fx, "pic2");
+    assert!(loading_seen(&log), "a first visit loads");
     assert!(
-        image_cached(cx, &pic),
+        image_cached(cx, &pic2),
         "shown images load through the cache"
     );
     select(cx, &fx, "no");
     assert!(
-        !image_cached(cx, &pic),
-        "a previewed image is not kept decoded"
+        image_cached(cx, &pic2),
+        "a shown image stays decoded for a revisit"
     );
-    // An edit on disk shows the new pixels: the old entry is gone, so the
-    // file is read again.
+    // pic1 is drawn whole (smaller than the dock's rendition bucket).
+    select(cx, &fx, "pic1");
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Image { rendition: None, ref path, .. } if path.ends_with("pic1.png")),
+        "{:?}",
+        content(cx, &fx)
+    );
+    select(cx, &fx, "no");
+    log.borrow_mut().clear();
     select(cx, &fx, "pic2");
-    image::RgbaImage::new(8, 6).save(&pic).unwrap();
+    assert!(
+        !loading_seen(&log),
+        "pic1 (passed by type-ahead) and pic2 come back with no loading frame: {:?}",
+        log.borrow()
+    );
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Image { ref path, .. } if path.ends_with("pic2.png"))
+    );
+    assert!(labelled(cx, &fx, "Pixels: 4 \u{d7} 5"));
+
+    // Hiding the preview drops every decoded copy.
+    keys(cx, &fx, "space");
+    assert!(!shown(cx, &fx, "preview-pane"));
+    assert!(!image_cached(cx, &pic2), "hidden: nothing kept decoded");
+    assert!(!image_cached(cx, &pic1));
+
+    // An edit on disk shows the new pixels: a new version never hits, and
+    // the old decoded copy is dropped, so the file is read again.
+    keys(cx, &fx, "space");
+    select(cx, &fx, "pic2");
+    image::RgbaImage::new(8, 6).save(&pic2).unwrap();
     fx.watcher.changed(&fx.root);
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     assert!(labelled(cx, &fx, "Pixels: 8 \u{d7} 6"));
-    assert!(image_cached(cx, &pic), "reloaded");
+    assert!(image_cached(cx, &pic2), "reloaded");
+}
+
+/// `preview-image-revisit.spec.ts`: a revisit draws what was shown, with no
+/// busy frame: the docked rendition docked, the original fullscreen (also
+/// when fullscreen steps back to it), and the rendition again once docked.
+#[gpui_kit::test]
+fn revisits_draw_the_rendition_docked_and_the_original_fullscreen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    // Lay the picture out once, so the next load is sized to the dock.
+    select(cx, &fx, "pic2");
+    let wide = fx.root.join("wide.png");
+    image::RgbImage::from_pixel(3000, 1500, image::Rgb([30, 120, 200]))
+        .save(&wide)
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "w");
+    let source =
+        |cx: &mut TestAppContext| preview(cx, &fx, |p| p.image_source().map(str::to_string));
+    let rendition = source(cx).unwrap();
+    assert_ne!(rendition, s(&wide), "docked draws a rendition");
+    let log = record_states(cx, &fx);
+    select(cx, &fx, "pic2");
+    log.borrow_mut().clear();
+    select(cx, &fx, "w");
+    assert!(!loading_seen(&log), "docked revisit: {:?}", log.borrow());
+    assert_eq!(source(cx), Some(rendition.clone()), "the same rendition");
+
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert_eq!(source(cx), Some(s(&wide)), "fullscreen draws the original");
+    keys(cx, &fx, "left");
+    assert_ne!(
+        preview(cx, &fx, |p| p.subject().map(|s| s.name.clone())),
+        Some("wide.png".into())
+    );
+    log.borrow_mut().clear();
+    keys(cx, &fx, "right");
+    assert!(
+        !loading_seen(&log),
+        "fullscreen revisit: {:?}",
+        log.borrow()
+    );
+    assert_eq!(source(cx), Some(s(&wide)));
+
+    keys(cx, &fx, "escape");
+    select(cx, &fx, "pic2");
+    log.borrow_mut().clear();
+    select(cx, &fx, "w");
+    assert!(!loading_seen(&log), "docked again: {:?}", log.borrow());
+    assert_eq!(
+        source(cx),
+        Some(rendition),
+        "the rendition, not the original"
+    );
 }
 
 // ── Resize contract (`preview-resize-contract.spec.ts`, native

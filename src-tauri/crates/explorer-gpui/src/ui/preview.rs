@@ -22,6 +22,7 @@ use crate::domain::preview::{
     self, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition, FullscreenKey,
     InfoRow, PreviewKind,
 };
+use crate::domain::preview_image_cache::{self, CachedImage, PreviewImageCache, Variant};
 use crate::domain::settings::Settings;
 use crate::domain::wire;
 use crate::model::preview::{
@@ -129,9 +130,12 @@ pub struct PreviewView {
     drag_ended: bool,
     /// Device pixels per logical pixel where the picture was last drawn.
     image_scale: std::rc::Rc<std::cell::Cell<f32>>,
-    /// The image files the applied content may draw (wire paths): the
-    /// original and its rendition.
-    shown_image: Vec<String>,
+    /// Pictures already shown, for an instant revisit (#1014). It decides
+    /// which decoded copies GPUI keeps.
+    images: PreviewImageCache,
+    /// The image files the shown content draws (wire paths): the original,
+    /// its rendition, or the image held while the next loads.
+    drawn: Vec<String>,
     /// Images to drop from GPUI's caches at the next render: the asset
     /// cache keys by path, so a kept entry would show an edited image's
     /// old pixels, and every image ever previewed would stay decoded.
@@ -172,7 +176,8 @@ impl PreviewView {
             zoom: ZoomView::default(),
             drag: None,
             drag_ended: false,
-            shown_image: Vec::new(),
+            images: PreviewImageCache::default(),
+            drawn: Vec::new(),
             evictions: Vec::new(),
             diff: Default::default(),
             diff_task: None,
@@ -288,35 +293,136 @@ impl PreviewView {
             if std::mem::take(&mut self.fullscreen) {
                 cx.emit(PreviewEvent::ExitedFullscreen);
             }
-            self.evictions.append(&mut self.shown_image);
         }
         let changed = self.state.subject() != subject.as_ref();
         if changed {
             // Each picture opens at fit.
             self.zoom = ZoomView::default();
         }
-        if let Some(load) = self.state.show(subject) {
-            self.start_load(load, cx);
+        let remembered = subject
+            .as_ref()
+            .filter(|_| changed)
+            .and_then(|s| self.remembered(s));
+        match (subject, remembered) {
+            (Some(subject), Some(content)) => {
+                // A revisit: the picture is at hand, so no load and no
+                // loading frame.
+                self.load_task = None;
+                self.rendition_task = None;
+                self.rendition_wanted = false;
+                self.state.show_ready(subject, content);
+                self.generation += 1;
+            }
+            (subject, _) => {
+                if let Some(load) = self.state.show(subject) {
+                    self.start_load(load, cx);
+                }
+            }
         }
+        self.track_drawn();
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
 
-    fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
-        let PreviewLoad { ticket, subject } = load;
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load(&subject) });
-        // The rendition edge for the dock's picture area (the default
-        // bucket before it was laid out).
+    /// The remembered picture for `subject`, as content to show: the
+    /// original fullscreen, else this dock's rendition or the original.
+    fn remembered(&mut self, subject: &PreviewSubject) -> Option<PreviewContent> {
+        if subject.kind() != PreviewKind::Image {
+            return None;
+        }
+        let edge = Variant::Edge(self.docked_edge());
+        let wanted: &[Variant] = if self.fullscreen {
+            &[Variant::Original]
+        } else if preview::may_have_rendition(&subject.path) {
+            &[edge, Variant::Original]
+        } else {
+            &[Variant::Original]
+        };
+        let hit = self
+            .images
+            .lookup(&subject.path, image_version(subject), wanted)?;
+        Some(PreviewContent::Image {
+            path: subject.path.clone(),
+            pixels: hit.pixels,
+            rendition: match hit.variant {
+                Variant::Edge(_) => Some(hit.source),
+                Variant::Original => None,
+            },
+        })
+    }
+
+    /// The rendition edge for the dock's picture area (the default bucket
+    /// before it was laid out).
+    fn docked_edge(&self) -> u32 {
         let area = self.docked_area.get();
-        let max_edge = preview::rendition_max_edge(
+        preview::rendition_max_edge(
             f32::from(area.width),
             f32::from(area.height),
             self.image_scale.get(),
+        )
+    }
+
+    /// Remembers the picture `subject` shows: `variant` drawn from `source`.
+    fn remember(
+        &mut self,
+        subject: &PreviewSubject,
+        source: String,
+        pixels: Option<(u32, u32)>,
+        variant: Variant,
+    ) {
+        let dropped = self.images.store(
+            &subject.path,
+            image_version(subject),
+            CachedImage {
+                source,
+                pixels,
+                variant,
+            },
         );
+        self.evictions.extend(dropped.stale);
+        // A source the pane still draws goes when it stops drawing it.
+        let drawn = &self.drawn;
+        self.evictions
+            .extend(dropped.evicted.into_iter().filter(|s| !drawn.contains(s)));
+    }
+
+    /// Records what the shown content draws, dropping the decoded copies
+    /// of what it no longer draws unless the revisit cache keeps them.
+    fn track_drawn(&mut self) {
+        let now: Vec<String> = match self.state.content() {
+            PreviewContent::Image {
+                path, rendition, ..
+            } => std::iter::once(path.clone())
+                .chain(rendition.clone())
+                .collect(),
+            PreviewContent::Loading {
+                held: Some((source, _)),
+            } => vec![source.clone()],
+            _ => Vec::new(),
+        };
+        for gone in std::mem::replace(&mut self.drawn, now) {
+            if !self.drawn.contains(&gone) && !self.images.holds(&gone) {
+                self.evictions.push(gone);
+            }
+        }
+    }
+
+    /// The preview was hidden: forget every remembered picture. The
+    /// workspace drops their decoded copies at its next render.
+    pub fn release_images(&mut self) {
+        let sources = self.images.clear();
+        self.evictions.extend(sources);
+    }
+
+    fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
+        let PreviewLoad { ticket, subject } = load;
+        let shown = subject.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { model::load(&subject) });
+        let max_edge = self.docked_edge();
         // Fullscreen draws the original (`needsFullResolution`): a rendition
         // would only delay it. Leaving fullscreen fetches one.
         let fullscreen = self.fullscreen;
@@ -337,15 +443,19 @@ impl PreviewView {
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
-                    this.evictions.append(&mut this.shown_image);
                     if let PreviewContent::Image {
-                        path, rendition, ..
-                    } = this.state.content()
+                        path,
+                        pixels,
+                        rendition,
+                    } = this.state.content().clone()
                     {
-                        this.shown_image = std::iter::once(path.clone())
-                            .chain(rendition.clone())
-                            .collect();
+                        let (source, variant) = match rendition {
+                            Some(made) => (made, Variant::Edge(max_edge)),
+                            None => (path, Variant::Original),
+                        };
+                        this.remember(&shown, source, pixels, variant);
                     }
+                    this.track_drawn();
                     cx.notify();
                 }
             })
@@ -365,6 +475,14 @@ impl PreviewView {
         self.drag = None;
         if on {
             self.focus.focus(window, cx);
+            // Fullscreen draws the original: remember it too.
+            if let (Some(subject), PreviewContent::Image { path, pixels, .. }) =
+                (self.state.subject().cloned(), self.state.content().clone())
+            {
+                if !self.state.is_loading() {
+                    self.remember(&subject, path, pixels, Variant::Original);
+                }
+            }
         } else {
             cx.emit(PreviewEvent::ExitedFullscreen);
             self.rendition_wanted = true;
@@ -389,16 +507,11 @@ impl PreviewView {
         else {
             return;
         };
-        let area = self.docked_area.get();
-        let max_edge = preview::rendition_max_edge(
-            f32::from(area.width),
-            f32::from(area.height),
-            self.image_scale.get(),
-        );
+        let max_edge = self.docked_edge();
         if !preview::wants_rendition(path, *pixels, max_edge) {
             return;
         }
-        let path = path.clone();
+        let (path, pixels) = (path.clone(), *pixels);
         let fetch = model::rendition(path.clone(), max_edge);
         self.rendition_task = Some(cx.spawn(async move |this, cx| {
             let made = fetch.await;
@@ -406,7 +519,10 @@ impl PreviewView {
                 this.rendition_task = None;
                 if let Some(made) = made {
                     if this.state.add_rendition(&path, made.clone()) {
-                        this.shown_image.push(made);
+                        if let Some(subject) = this.state.subject().cloned() {
+                            this.remember(&subject, made, pixels, Variant::Edge(max_edge));
+                        }
+                        this.track_drawn();
                         this.generation += 1;
                     }
                 }
@@ -1496,8 +1612,10 @@ impl PreviewView {
     }
 
     /// Drops evicted images from the asset cache and the GPU atlas.
-    fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for path in std::mem::take(&mut self.evictions) {
+    pub fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut evictions = std::mem::take(&mut self.evictions);
+        evictions.dedup();
+        for path in evictions {
             let resource = Resource::from(wire::native(&path));
             if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
                 cx.drop_image(image, Some(window));
@@ -1505,6 +1623,11 @@ impl PreviewView {
             cx.remove_asset::<ImgResourceLoader>(&resource);
         }
     }
+}
+
+/// The version a remembered picture is keyed by.
+fn image_version(subject: &PreviewSubject) -> preview_image_cache::Version {
+    (subject.size, subject.mtime_secs)
 }
 
 /// The resize source for `position`: its spec and the raw stored size of

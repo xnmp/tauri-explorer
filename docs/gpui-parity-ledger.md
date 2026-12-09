@@ -10,7 +10,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 93 | 143 | 47 | 37 |
+| Browser (`e2e/`) | 320 | 94 | 142 | 47 | 37 |
 | Native (`e2e-tauri/specs/`) | 65 | 16 | 30 | 13 | 6 |
 
 ## Verified outside the spec triage
@@ -283,7 +283,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
 | `preview-fullscreen-docks.spec.ts` | Ported | fullscreen_covers_the_window_without_the_pane_chrome, a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked |
 | `preview-image-resolution.spec.ts` | Ported | images_show_with_their_pixel_size (Pixels row from the file header) |
-| `preview-image-revisit.spec.ts` | Partial | A changed file reloads (an_edited_file_reloads_after_the_folder_refreshes); no revisit cache, so a revisit re-reads |
+| `preview-image-revisit.spec.ts` | Ported | Revisits draw at once with no loading frame from a bounded cache (domain::preview_image_cache unit tests; a_revisited_image_shows_at_once_until_the_preview_hides, revisits_draw_the_rendition_docked_and_the_original_fullscreen); an edited file reloads; the cache clears when the preview hides. Behaviour only, no visual change to pixel-check |
 | `preview-image-stable-info.spec.ts` | Partial | Info sits beside the header in vertical docks; identical image rect and scrollable long info unverified |
 | `preview-info-vertical-dock.spec.ts` | Partial | Info is one row beside the header in Top/Bottom docks; plugin target and too-small-dock cases unported |
 | `preview-lifetime.spec.ts` | Ported | a_stale_load_never_replaces_the_current_selection (unit), images_leave_the_cache_when_the_preview_moves_on; drag listeners are a DOM concern |

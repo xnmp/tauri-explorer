@@ -47,6 +47,7 @@ pub mod open_with;
 pub mod panel_resize;
 pub mod paths;
 pub mod preview;
+pub mod preview_image_cache;
 pub mod quick_open;
 pub mod refresh;
 pub mod row_thumbnails;

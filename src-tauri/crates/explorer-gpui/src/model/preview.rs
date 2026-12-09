@@ -202,6 +202,15 @@ impl PreviewState {
         })
     }
 
+    /// Shows `next` with content already at hand (a remembered image,
+    /// `domain::preview_image_cache`): no load, and any pending load is
+    /// superseded.
+    pub fn show_ready(&mut self, next: PreviewSubject, content: PreviewContent) {
+        self.pending = None;
+        self.shown = Some(next);
+        self.content = content;
+    }
+
     /// Forgets the shown version so the next [`show`](Self::show) reloads
     /// (the file changed on disk without a new size or mtime).
     pub fn invalidate(&mut self) {
@@ -505,6 +514,26 @@ mod tests {
         );
         assert_eq!(st.show(None), None);
         assert_eq!(st.content(), &PreviewContent::Empty);
+    }
+
+    #[test]
+    fn content_at_hand_shows_at_once_and_supersedes_a_pending_load() {
+        let mut st = PreviewState::default();
+        let load = st.show(Some(fake("a.png"))).unwrap();
+        let remembered = PreviewContent::Image {
+            path: "/d/b.png".into(),
+            pixels: Some((4, 4)),
+            rendition: None,
+        };
+        st.show_ready(fake("b.png"), remembered.clone());
+        assert!(!st.is_loading(), "nothing to wait for");
+        assert_eq!(st.content(), &remembered);
+        assert!(
+            !st.apply(load.ticket, PreviewContent::Unsupported),
+            "superseded"
+        );
+        assert_eq!(st.content(), &remembered);
+        assert_eq!(st.show(Some(fake("b.png"))), None, "already shown");
     }
 
     #[test]

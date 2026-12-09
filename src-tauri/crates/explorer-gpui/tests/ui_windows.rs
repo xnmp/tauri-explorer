@@ -1977,6 +1977,83 @@ fn a_tab_released_just_below_its_strip_stays_even_over_an_overlapping_window(
     assert_eq!(cx.windows().len(), 2, "nothing was torn off");
 }
 
+/// The repository root whose commit graph the active pane of `ws` shows.
+fn graph_root(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Option<String> {
+    ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .graph()
+            .map(|g| g.read(cx).root().to_string())
+    })
+}
+
+/// `persistTab` keeps a pane's `gitGraph` (#272), so a tab showing the
+/// commit graph still shows it after a tear-off into a new window and after
+/// Ctrl+W then Ctrl+Shift+T.
+#[gpui_kit::test]
+fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| st.settings.enable_git_graph = true);
+    git(&fx.root, &["init", "-q", "-b", "main"]);
+    git(&fx.root, &["add", "."]);
+    git(
+        &fx.root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "c",
+        ],
+    );
+    run(cx, fx.handle, CommandId::NewTab);
+    run(cx, fx.handle, CommandId::GitShowGraph);
+    let repo = s(&fx.root);
+    assert_eq!(graph_root(cx, &fx.ws), Some(repo.clone()), "graph shown");
+
+    let source = fx.ws.clone();
+    let torn = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::tear_off_tab(source, 1, None, w, cx).map(|(h, _)| h)
+        })
+        .unwrap()
+        .expect("tore off");
+    settle(cx, torn);
+    let torn_ws = cx.update(|cx| ui::workspace_of(torn, cx)).unwrap();
+    assert_eq!(
+        graph_root(cx, &torn_ws),
+        Some(repo.clone()),
+        "the torn-off tab still shows the graph"
+    );
+    assert_eq!(
+        graph_root(cx, &fx.ws),
+        None,
+        "the source's other tab lists files"
+    );
+
+    assert_eq!(
+        address(cx, torn, &torn_ws),
+        None,
+        "no hidden address field takes the keys (the graph replaces the bar)"
+    );
+    keys(cx, torn, "ctrl-t");
+    run(cx, torn, CommandId::PrevTab);
+    assert_eq!(
+        torn_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2
+    );
+    assert_eq!(graph_root(cx, &torn_ws), Some(repo.clone()));
+    run(cx, torn, CommandId::CloseTab);
+    assert_eq!(graph_root(cx, &torn_ws), None);
+    keys(cx, torn, "ctrl-shift-t");
+    assert_eq!(
+        graph_root(cx, &torn_ws),
+        Some(repo),
+        "the reopened tab shows the graph again"
+    );
+}
+
 /// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
 /// hidden, non-explorer picker, unready destination, closing on receipt, self
 /// transfer) retain the source tab with its split layout and live watchers

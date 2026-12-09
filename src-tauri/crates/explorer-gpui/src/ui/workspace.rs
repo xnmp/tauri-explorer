@@ -404,7 +404,13 @@ impl WorkspaceView {
         // R:state-12: the path is known before the first listing, so the
         // field opens with it selected now; the listing landing later
         // never moves focus out of a field the user is typing in.
-        if request.focus_address && AppState::get(cx).settings.show_address_bar {
+        // A pane showing the commit graph has no address bar (the graph
+        // takes its place), so a torn-off graph tab keeps keyboard focus in
+        // the graph instead of an address field nobody can see.
+        if request.focus_address
+            && AppState::get(cx).settings.show_address_bar
+            && view.active_pane().read(cx).graph().is_none()
+        {
             view.begin_address_edit(window, cx);
         }
         view
@@ -499,7 +505,7 @@ impl WorkspaceView {
             SavedNode::Leaf {
                 path,
                 view,
-                git_graph: _,
+                git_graph,
             } => {
                 let leaf_idx = leaf_ids.len();
                 let id = self.alloc_pane();
@@ -510,7 +516,13 @@ impl WorkspaceView {
                 if let Some(expanded) = peeks.get(leaf_idx).filter(|p| !p.is_empty()) {
                     state.peek = PeekSession::seeded(expanded.clone());
                 }
-                self.insert_pane(id, state, eager, window, cx);
+                let pane = self.insert_pane(id, state, eager, window, cx);
+                // The graph comes back with its pane, while the feature is on.
+                if let Some(root) =
+                    git_graph.filter(|_| AppState::get(cx).settings.enable_git_graph)
+                {
+                    pane.update(cx, |p, cx| p.restore_graph(&root, cx));
+                }
                 leaf_ids.push(id);
                 Node::Leaf(id)
             }
@@ -542,20 +554,24 @@ impl WorkspaceView {
     fn capture_node(&self, node: &Node, cx: &App) -> (SavedNode, Vec<ExpandedPaths>) {
         match node {
             Node::Leaf(id) => {
-                let (path, view, peeks) = self.panes.get(id).map_or_else(
+                let (path, view, peeks, git_graph) = self.panes.get(id).map_or_else(
                     || {
                         (
                             AppState::get(cx).home.clone(),
                             None,
                             ExpandedPaths::default(),
+                            None,
                         )
                     },
                     |p| {
-                        let st = &p.read(cx).state;
+                        let pane = p.read(cx);
+                        let st = &pane.state;
                         (
                             st.path().to_string(),
                             Some(st.view),
                             st.peek.expanded.clone(),
+                            // `persistTab` keeps the pane's `gitGraph` (#272).
+                            pane.graph().map(|g| g.read(cx).root().to_string()),
                         )
                     },
                 );
@@ -563,7 +579,7 @@ impl WorkspaceView {
                     SavedNode::Leaf {
                         path,
                         view,
-                        git_graph: None,
+                        git_graph,
                     },
                     vec![peeks],
                 )

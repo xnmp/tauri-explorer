@@ -396,6 +396,16 @@ impl PaneView {
         cx.notify();
     }
 
+    /// Shows `root`'s commit graph in place of the listing, for a pane
+    /// rebuilt from a saved tab that showed it (tear-off, transfer, closed
+    /// tab, session).
+    pub fn restore_graph(&mut self, root: &str, cx: &mut Context<Self>) {
+        self.git.graph_lookup = None;
+        self.show_graph(root, cx);
+        cx.emit(PaneEvent::GraphTargetsChanged);
+        cx.notify();
+    }
+
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
         let graph = cx.new(|cx| GitGraphView::new(root, cx));
         let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {

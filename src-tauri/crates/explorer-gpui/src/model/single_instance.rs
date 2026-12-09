@@ -371,8 +371,16 @@ fn forward(socket: &Path, envelope: &Envelope, wait: Duration) -> bool {
         return false;
     }
     let mut answer = Vec::new();
-    let _ = BufReader::new(stream.take(ANSWER.len() as u64)).read_until(b'\n', &mut answer);
+    let _ = BufReader::new((&stream).take(ANSWER.len() as u64)).read_until(b'\n', &mut answer);
+    hang_up(stream);
     answer == ANSWER
+}
+
+/// Ends an attempt so the owner sees it end: shut down, not only closed,
+/// since a child another thread forks holds a copy of the descriptor until
+/// it execs, and a closed copy alone is no hang-up while one lives.
+fn hang_up(stream: UnixStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 impl Owner {
@@ -532,6 +540,7 @@ impl Drop for Serving {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::FromRawFd as _;
 
     /// Short waits: an answer within 500ms, an accept within 400ms.
     const FAST: Timing = Timing {
@@ -795,6 +804,21 @@ mod tests {
         let (_serving, rx) = serve_all(owner);
         assert!(sender.join().unwrap(), "handed over once the owner serves");
         assert_eq!(opened(&rx, Duration::from_millis(800)), ["/B"]);
+    }
+
+    /// A sender that gives up is seen to hang up even while a forked child
+    /// (another thread's ffmpeg, between fork and exec) holds a copy of
+    /// its socket.
+    #[test]
+    fn a_sender_that_gives_up_hangs_up_despite_a_forked_copy() {
+        let (sender, owner_side) = UnixStream::pair().unwrap();
+        // SAFETY: duplicates a descriptor `sender` keeps open; the copy is
+        // owned (and closed) by `forked`.
+        let forked = unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::dup(sender.as_raw_fd())) };
+        assert!(!hung_up(&owner_side));
+        hang_up(sender);
+        assert!(hung_up(&owner_side), "seen while the copy lives");
+        drop(forked);
     }
 
     /// A launch that gave up (exited with an error) while its requests sat

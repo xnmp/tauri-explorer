@@ -963,18 +963,21 @@ mod tests {
     }
 
     /// Real ffmpeg from past the last frame, again and again (End pressed
-    /// over and over): every decode ends, none fails.
+    /// over and over): every decode ends, none fails. The race itself
+    /// (output closed before the exit) is pinned deterministically by
+    /// `a_decoder_closing_its_output_before_it_exits_is_judged_by_its_exit`;
+    /// this keeps real ffmpeg in agreement at a cost the suite can carry.
     #[test]
     fn decodes_past_the_last_frame_always_end() {
         let Some(ffmpeg) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
         let video = write(dir.path(), "v.webm", FIXTURE);
         let ffmpeg = Arc::new(ffmpeg);
-        let workers: Vec<_> = (0..4)
+        let workers: Vec<_> = (0..2)
             .map(|_| {
                 let (ffmpeg, video) = (ffmpeg.clone(), video.clone());
                 std::thread::spawn(move || {
-                    (0..50)
+                    (0..25)
                         .filter(|_| {
                             let mut frames = ffmpeg.video(
                                 &video,
@@ -992,7 +995,7 @@ mod tests {
             })
             .collect();
         let failed: usize = workers.into_iter().map(|w| w.join().unwrap()).sum();
-        assert_eq!(failed, 0, "of 200 decodes from the end");
+        assert_eq!(failed, 0, "of 50 decodes from the end");
     }
 
     /// A seek past the end of a sound track shorter than its video

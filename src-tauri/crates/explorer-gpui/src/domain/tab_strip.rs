@@ -16,6 +16,9 @@ pub const TAB_GAP: f32 = 1.0;
 pub const TAB_ICON_ONLY_BELOW: f32 = 64.0;
 /// Room the scroller keeps beside the tabs at its ends.
 pub const TAB_BLEED: f32 = 15.0;
+/// Inactive tab width the strip keeps before it gives up its aligned start:
+/// an icon plus a short readable title (#1734).
+pub const TAB_COMFORT_WIDTH: f32 = 72.0;
 
 /// How a strip of tabs lays out in the room it has.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +83,34 @@ pub fn layout(count: usize, available: f32, active_minimum: f32) -> StripLayout 
         overflowing: total_width > available + 0.5,
         total_width,
     }
+}
+
+/// `tabStripStart` (#1734): where the strip starts, as its lead. The
+/// aligned start (past the surface's top-left corner, `aligned`) holds
+/// while `count` tabs fit at their comfortable width (the active tab's
+/// minimum plus `TAB_COMFORT_WIDTH` per other tab) in `room`, the tabs'
+/// room with the strip at `floor`; otherwise the strip gives back exactly
+/// the room they lack, down to `floor`. Only then do tabs narrow.
+pub fn strip_start(aligned: f32, floor: f32, room: f32, count: usize, active_minimum: f32) -> f32 {
+    let base = if floor.is_finite() {
+        floor.max(0.0)
+    } else {
+        0.0
+    };
+    if !aligned.is_finite() || aligned <= base {
+        return base;
+    }
+    let active = if active_minimum.is_finite() {
+        active_minimum.clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+    } else {
+        TAB_ACTIVE_MIN_WIDTH
+    };
+    let needed = match count {
+        0 => 0.0,
+        n => active + (n - 1) as f32 * (TAB_COMFORT_WIDTH + TAB_GAP),
+    };
+    let room = if room.is_finite() { room } else { 0.0 };
+    base + (aligned - base).min((room - needed).max(0.0))
 }
 
 /// `tabSearchShown` (#1881): the tab search appears once tabs shrink to
@@ -205,6 +236,88 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.01
+    }
+
+    // `tab-strip.test.ts` § tab strip start (#1734).
+    const ALIGNED: f32 = 282.0;
+    const FLOOR: f32 = 12.0;
+
+    #[test]
+    fn the_strip_keeps_its_aligned_start_while_tabs_fit_comfortably() {
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 760.0, 3, TAB_ACTIVE_MIN_WIDTH),
+            ALIGNED
+        );
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 760.0, 6, TAB_ACTIVE_MIN_WIDTH),
+            ALIGNED
+        );
+    }
+
+    #[test]
+    fn the_strip_gives_back_exactly_the_room_comfortable_tabs_lack() {
+        let room = 420.0;
+        let starts: Vec<f32> = (1..=6)
+            .map(|n| strip_start(ALIGNED, FLOOR, room, n, TAB_ACTIVE_MIN_WIDTH))
+            .collect();
+        assert!(starts.windows(2).all(|w| w[1] <= w[0]), "{starts:?}");
+        let four = strip_start(ALIGNED, FLOOR, room, 4, TAB_ACTIVE_MIN_WIDTH);
+        assert!(four > FLOOR && four < ALIGNED, "{four}");
+        let left = room - (four - FLOOR);
+        assert!(close(
+            left,
+            TAB_ACTIVE_MIN_WIDTH + 3.0 * (TAB_COMFORT_WIDTH + TAB_GAP)
+        ));
+        let l = layout(4, left, TAB_ACTIVE_MIN_WIDTH);
+        assert!(!l.icon_only && !l.overflowing);
+        // Crowded: the window-edge start, before any tab narrows.
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 300.0, 4, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 300.0, 40, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        // A wider active tab (renaming) reserves more.
+        assert!(
+            strip_start(ALIGNED, FLOOR, 420.0, 3, 180.0)
+                < strip_start(ALIGNED, FLOOR, 420.0, 3, 120.0)
+        );
+    }
+
+    #[test]
+    fn the_strip_start_survives_unmeasured_and_extreme_inputs() {
+        // Never before the floor; a missing alignment is the floor.
+        assert_eq!(
+            strip_start(4.0, FLOOR, 760.0, 3, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        assert_eq!(
+            strip_start(f32::NAN, FLOOR, 760.0, 3, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        assert_eq!(
+            strip_start(f32::INFINITY, FLOOR, 760.0, 3, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        // An unmeasured room is no room.
+        for room in [f32::NAN, -50.0, f32::INFINITY] {
+            assert_eq!(
+                strip_start(ALIGNED, FLOOR, room, 3, TAB_ACTIVE_MIN_WIDTH),
+                FLOOR,
+                "{room}"
+            );
+        }
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 760.0, 0, TAB_ACTIVE_MIN_WIDTH),
+            ALIGNED
+        );
+        assert_eq!(
+            strip_start(ALIGNED, FLOOR, 760.0, 1_000_000, TAB_ACTIVE_MIN_WIDTH),
+            FLOOR
+        );
+        assert_eq!(strip_start(ALIGNED, f32::NAN, 760.0, 3, f32::NAN), ALIGNED);
     }
 
     #[test]

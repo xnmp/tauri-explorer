@@ -222,6 +222,10 @@ pub struct WorkspaceView {
     toasts: Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
+    /// This window was built with the macOS integrated title bar (traffic
+    /// lights over the title row): fixed for its life, as the native
+    /// title bar style is (`domain::titlebar::integrated_title_bar`).
+    pub(crate) integrated_title_bar: bool,
     /// The integrated terminal (one per window).
     terminal: terminal_dock::TerminalDock,
     /// "Switch Theme...".
@@ -320,6 +324,10 @@ impl WorkspaceView {
         ];
         AppState::request_prune(cx);
         let applied = AppState::get(cx).settings.clone();
+        let integrated_title_bar = crate::domain::titlebar::integrated_title_bar(
+            AppState::get(cx).window_os,
+            applied.integrated_title_bar,
+        );
         theme::apply_settings(&applied, window, cx);
         let mut view = Self {
             model: Workspace::new(1),
@@ -351,6 +359,7 @@ impl WorkspaceView {
             tabs: Default::default(),
             toasts: Default::default(),
             notice: None,
+            integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
             applied_themes: 0,
@@ -751,10 +760,8 @@ impl WorkspaceView {
         if before.enable_terminal != now.enable_terminal {
             self.terminal_setting_changed(window, cx);
         }
-        if before.translucency != now.translucency {
-            window
-                .set_background_appearance(crate::ui::translucency::for_platform(now.translucency));
-        }
+        // Translucency is not applied here: a window keeps the material it
+        // was built with (`ui::window_options`, #1757).
         self.sync_preview(cx);
         cx.notify();
     }
@@ -1449,6 +1456,9 @@ impl WorkspaceView {
             }
             ToggleStatusBar => {
                 AppState::update_settings(cx, |s| s.show_status_bar = !s.show_status_bar)
+            }
+            ToggleIntegratedTitleBar => {
+                AppState::update_settings(cx, |s| s.integrated_title_bar = !s.integrated_title_bar)
             }
             ToggleWindowControls => {
                 AppState::update_settings(cx, |s| s.show_window_controls = !s.show_window_controls)

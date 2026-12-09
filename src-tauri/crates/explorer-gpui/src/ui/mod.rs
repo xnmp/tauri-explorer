@@ -176,7 +176,8 @@ fn watch_settings(cx: &mut App) {
     .detach();
 }
 
-/// The main window. As in the WebView (`src-tauri/src/lib.rs`, created with
+/// The options every explorer window is built with. As in the WebView
+/// (`src-tauri/src/lib.rs` creates its window with
 /// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS
 /// title bar: the app draws its own title row with the tabs and window
 /// controls (`WorkspaceView::render_title_bar`), and gpui-component's `Root`
@@ -185,8 +186,15 @@ fn watch_settings(cx: &mut App) {
 /// maximise and close whatever the decoration mode (`ui/window_chrome.rs`),
 /// as the WebView always does off macOS: tiling compositors that grant
 /// server-side decorations draw no title bar of their own. macOS keeps its
-/// native title bar and traffic lights.
+/// native title bar and traffic lights; with the integrated title bar it
+/// hides the title and lays the lights over the app's title row
+/// (`titleBarStyle: "overlay"`, `hiddenTitle`, the lights where macOS puts
+/// them, as Tauri leaves them).
+///
+/// The window's material is fixed here, from the platform's material and
+/// the setting now (#1757): a window keeps the material it was built with.
 pub fn window_options(cx: &App) -> WindowOptions {
+    let state = AppState::get(cx);
     let base = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -195,14 +203,22 @@ pub fn window_options(cx: &App) -> WindowOptions {
         ))),
         window_min_size: Some(size(px(480.), px(320.))),
         app_id: Some("tauri-explorer-gpui".into()),
-        window_background: translucency::for_platform(AppState::get(cx).settings.translucency),
+        window_background: translucency::background(
+            state.platform_material,
+            state.settings.translucency,
+        ),
         ..Default::default()
     };
-    if cfg!(target_os = "macos") {
+    if state.window_os.is_mac() {
+        let integrated = crate::domain::titlebar::integrated_title_bar(
+            state.window_os,
+            state.settings.integrated_title_bar,
+        );
         return WindowOptions {
             titlebar: Some(TitlebarOptions {
+                // GPUI hides a transparent title bar's title text itself.
                 title: Some("Tauri Explorer".into()),
-                appears_transparent: false,
+                appears_transparent: integrated,
                 traffic_light_position: None,
             }),
             ..base
@@ -323,6 +339,25 @@ pub fn open_session_windows(
     opened
 }
 
+/// Opens a shell window with `gpui_kit::open_window` and clears the kit
+/// root's surface fill. gpui-component's root paints the theme background
+/// under the whole window; the workspace paints its own body (rounded the
+/// same way), so the root's opaque fill only hid the native material a
+/// translucent window was built with (#1757).
+pub fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+    let (handle, view) = gpui_kit::open_window(options, cx, build)?;
+    handle.update(cx, |_, window, cx| {
+        gpui_kit::base::Root::update(window, cx, |root, _, _| {
+            root.style().background = Some(transparent_black().into());
+        })
+    })?;
+    Ok((handle, view))
+}
+
 /// Opens a workspace window for `request`.
 pub fn open_workspace_window(
     request: WindowRequest,
@@ -341,7 +376,7 @@ pub fn open_workspace_window(
             size: size(px(1200.), px(800.)),
         }));
     }
-    match gpui_kit::open_window(opts, cx, move |window, cx| {
+    match open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::opened(request, window, cx))
     }) {
         Ok(handle) => Some(handle),

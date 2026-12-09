@@ -629,29 +629,52 @@ pub fn seam(
     .into_any_element()
 }
 
-/// The tab strip's lead before the first tab (`tabStripPadding`), so the
-/// first tab's foot clears the surface's rounded corner, or the layout's
-/// explicit `[data-region="tab-strip"]` `padding-left` (Soft Cards: 6px,
-/// Hairline Ledger: 0px).
-pub fn strip_lead(t: &LayoutTokens) -> f32 {
+/// The tab strip's lead before the first tab, `area_left` CSS pixels into
+/// the title bar (the traffic-light inset, or 0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StripLead {
+    /// The layout's explicit `[data-region="tab-strip"]` `padding-left`
+    /// (Soft Cards: 6px, Hairline Ledger: 0px), or the stylesheet's 12px
+    /// where the tab does not own the window.
+    Fixed(f32),
+    /// `tabStripPadding`: past the surface's top-left corner, so the first
+    /// tab keeps its whole foot. Crowded tabs take it back down to the
+    /// 12px floor (`domain::tab_strip::strip_start`).
+    Aligned(f32),
+}
+
+impl Default for StripLead {
+    fn default() -> Self {
+        StripLead::Fixed(island_seam::TAB_STRIP_PADDING)
+    }
+}
+
+pub fn strip_lead(t: &LayoutTokens, area_left: f32) -> StripLead {
     // A layout's own `padding-left` is injected after `.tab-area.aligned`
     // at equal specificity, so it wins over the aligned start.
-    t.tab.strip_padding_left.unwrap_or_else(|| {
-        if t.tab.owns_window {
-            island_seam::strip_padding(t.tab.surface_radius, 0.0, island_seam::TAB_FILLET)
-        } else {
-            island_seam::TAB_STRIP_PADDING
-        }
-    })
+    match t.tab.strip_padding_left {
+        Some(p) => StripLead::Fixed(p),
+        None if t.tab.owns_window => StripLead::Aligned(island_seam::strip_padding(
+            t.tab.surface_radius,
+            area_left,
+            island_seam::TAB_FILLET,
+        )),
+        None => StripLead::Fixed(island_seam::TAB_STRIP_PADDING),
+    }
 }
 
 /// Whether the seam needs the raster: rounded surface corners, tab shadows,
-/// or a fillet-less cutout strip (Hairline Ledger). A flat filleted seam
-/// keeps its quads, and standalone card tabs (Soft Cards) draw none.
+/// a fillet-less cutout strip (Hairline Ledger), or a shaded strip on a
+/// translucent title bar. A flat filleted seam on an opaque bar keeps its
+/// quads, and standalone card tabs (Soft Cards) draw none. Under a window
+/// material the active tab is a hole in the shade showing the bar's
+/// surface (`window-surfaces.css`, #1789): a tab painted over the shade
+/// would stack two translucent layers and hide more of the material.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
+    let translucent_bar = t.tab.titlebar.is_some_and(|c| c.3 < 255);
     t.tab.owns_window
         && (t.tab.surface_radius > 0.0
             || t.tab.lift.is_some()
             || t.tab.key.is_some()
-            || (t.tab.shade.3 > 0 && !t.tab.fillets))
+            || (t.tab.shade.3 > 0 && (!t.tab.fillets || translucent_bar)))
 }

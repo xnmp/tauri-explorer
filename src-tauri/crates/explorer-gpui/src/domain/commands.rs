@@ -85,6 +85,7 @@ pub enum CommandId {
     SwitchLayout,
     ToggleFloatingIslands,
     ToggleCompact,
+    ToggleIntegratedTitleBar,
     ToggleTranslucency,
     ZoomIn,
     ZoomOut,
@@ -713,6 +714,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         ToggleCompact,
         "view.toggleCompact",
         "Toggle Compact Mode",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleIntegratedTitleBar,
+        "setting.toggle.integratedTitleBar",
+        "Toggle Integrated Title Bar",
         View,
         None,
         []

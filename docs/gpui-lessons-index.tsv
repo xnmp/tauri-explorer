@@ -192,7 +192,7 @@ L:1746-rename-word-punctuation	lesson	#1746 Rename word movement stopped only at
 L:1749-tab-drag-polish	lesson	#1749 — tab drag polish, tab context menu, close activation	closing active tab activates right neighbour, else left	close tab,activation,neighbour	RULE	HONOURED-TESTED	-	tabs-panes
 L:1752-windows-wallpaper-lint	lesson	Windows native smoke failed in Rust lint	dead-code clippy on cfg-gated fn on Windows	clippy,dead_code,windows,CI	N/A-INFRA	-	-	other
 L:1756-macos-duplicate-window-controls	lesson	1756: custom window controls beside macOS traffic lights	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-TESTED	-	window-chrome
-L:1757-unified-translucency	lesson	#1757: one Translucency setting across platforms	native side picks Mica/Acrylic/vibrancy material	translucency,mica,acrylic,opacity	RULE	FEATURE-NOT-PORTED	-	window-chrome
+L:1757-unified-translucency	lesson	#1757: one Translucency setting across platforms	native side picks Mica/Acrylic/vibrancy material	translucency,mica,acrylic,opacity	RULE	HONOURED-TESTED	-	window-chrome
 L:1759-macos-pdf-zoom-anchor	lesson	#1759 macOS Native UI lost its zoom anchor when #1756 hid window controls	qualification test anchored on settings-gated chrome	native test,anchor,zoom,macOS	N/A-INFRA	-	-	other
 L:1768-tab-title-fragment-ci	lesson	#1768: a stepped frame must be paused before it is inspected	pixel test needs paused CSS animations	flaky,screenshot,throttle,animation	N/A-INFRA	-	-	other
 L:1769-ci-floating-islands-rollback	lesson	CI recovery: Floating Islands tab rollback	revert PR after flaky pixel test	CI,revert,pixel,tab	N/A-INFRA	-	-	other
@@ -1247,7 +1247,7 @@ C:afee8eb26	commit	fix: defer dragState.clear in recent-item dragend for Tauri/W
 C:652c88d0b	commit	fix: hide nav buttons when address bar is hidden (#37 follow-up)	nav buttons live in address bar container	address bar,nav buttons,hidden	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 C:a3a71e7da	commit	fix: E2E regressions from #38 CSS nesting and #32 mock drive naming	test fixture/CSS fix	e2e,mock,css	N/A-INFRA	-	-	other
 C:832ef0e76	commit	fix: default user-select: none on UI chrome (#38)	CSS user-select	text highlight,selection,chrome	N/A-WEBVIEW	-	-	window-chrome
-C:5ca49d760	commit	fix: keep tab bar visible with one tab when window controls are on (#34)	tab strip hosts window controls	tab bar,window controls,one tab	RULE	FEATURE-NOT-PORTED	-	window-chrome
+C:5ca49d760	commit	fix: keep tab bar visible with one tab when window controls are on (#34)	tab strip hosts window controls	tab bar,window controls,one tab	RULE	HONOURED-TESTED	-	window-chrome
 C:51d4a6e47	commit	fix: normalize bare drive letters in address bar (#33)	e: becomes E:/ before navigation	drive letter,address bar,windows,root	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:af8580336	commit	fix: drop package-lock.json to unbreak cross-platform CI builds	lockfile conflict	ci,lockfile,release	N/A-INFRA	-	-	other
 C:40ba0775f	commit	fix: keep top selection in QuickOpen/palette until mouse moves	mouseMoved guard on mouseenter	hover,selection,palette,quick open	DUP	-	-	quick-open

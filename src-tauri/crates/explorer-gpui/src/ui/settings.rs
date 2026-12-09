@@ -706,6 +706,7 @@ impl Render for SettingsView {
         let state = AppState::get(cx);
         let sections = visible_sections_for(
             &self.query,
+            state.window_os.is_mac(),
             state.platform_material.is_some(),
             state.settings.translucency,
         );

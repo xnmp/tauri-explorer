@@ -203,6 +203,9 @@ pub struct AppState {
     /// The native window material offered on this platform (macOS vibrancy,
     /// Windows 11 acrylic/Mica, `None` on Linux). Overridable in tests.
     pub platform_material: Option<explorer_platform::translucency::Material>,
+    /// The platform whose window chrome this process draws (`WindowOs::current`);
+    /// tests set another to check its rules on any host.
+    pub window_os: crate::domain::titlebar::WindowOs,
     /// `prefers-reduced-transparency: reduce` (tests may toggle it).
     pub reduced_transparency: bool,
     /// The host text service (`model::ai`): the platform's in the app
@@ -479,6 +482,7 @@ impl AppState {
             layouts_revision: 0,
             layouts_generation: 0,
             platform_material: explorer_platform::translucency::platform_material(),
+            window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),

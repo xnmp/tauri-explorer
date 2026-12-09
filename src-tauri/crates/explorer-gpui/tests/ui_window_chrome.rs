@@ -261,7 +261,15 @@ fn window_options_follow_the_platform_and_the_integrated_title_bar(cx: &mut Test
     assert!(bar.appears_transparent);
     assert_eq!(bar.traffic_light_position, None);
     assert!(mac.window_decorations.is_none());
+    assert!(
+        mac.app_owns_titlebar_drag,
+        "the self-drawn bar moves the window; AppKit must not drag it too"
+    );
     let mac_native = options(cx, WindowOs::Mac, false);
+    assert!(
+        !mac_native.app_owns_titlebar_drag,
+        "the native bar keeps AppKit's drag"
+    );
     assert!(!mac_native.titlebar.unwrap().appears_transparent);
     for os in [WindowOs::Linux, WindowOs::Windows] {
         let o = options(cx, os, true);

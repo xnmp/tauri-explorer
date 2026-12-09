@@ -221,6 +221,11 @@ pub fn window_options(cx: &App) -> WindowOptions {
                 appears_transparent: integrated,
                 traffic_light_position: None,
             }),
+            // The integrated row draws itself and moves the window with
+            // `start_window_move` (`window_chrome::title_row`), so AppKit
+            // must not also drag or delay clicks there
+            // (`TitleBar::window_options`). The native bar keeps AppKit's.
+            app_owns_titlebar_drag: integrated,
             ..base
         };
     }

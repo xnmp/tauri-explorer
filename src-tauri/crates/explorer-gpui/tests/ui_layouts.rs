@@ -652,6 +652,25 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
     run(cx, &fx, CommandId::OpenSettings);
     assert!(find(cx, &fx, "setting-translucency").is_some());
     assert!(find(cx, &fx, "setting-translucency-opacity").is_some());
+    // A 20-100 slider with its value in the description
+    // (`TranslucencyOpacitySetting.svelte`).
+    assert!(
+        find(cx, &fx, "setting-slider-translucency-opacity").is_some(),
+        "a slider, not a stepper"
+    );
+    assert!(find(cx, &fx, "setting-inc-translucency-opacity").is_none());
+    let texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(texts.iter().any(|t| {
+        t
+        == "How much of the frosted-glass material the panels hide (55%, lower = more see-through)"
+    }));
     cx.simulate_keystrokes(fx.handle, "escape");
     settle(cx, &fx);
 

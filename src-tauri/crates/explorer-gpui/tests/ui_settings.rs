@@ -156,6 +156,32 @@ fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
 
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
     let id = ElementId::from(SharedString::from(id.to_string()));
+    // A Settings row outside the scrolled body is scrolled into view first,
+    // as a user would scroll to it.
+    let shift = cx
+        .update_window(fx.handle, |_, w, _| {
+            let body = w.find_all("settings-body").first().map(|b| b.bounds())?;
+            let row = w.try_find(id.clone())?.bounds();
+            if row.bottom() > body.bottom() {
+                Some(-(row.bottom() - body.bottom() + px(16.)))
+            } else if row.top() < body.top() {
+                Some(body.top() - row.top() + px(16.))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    if let Some(dy) = shift {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.scroll(
+                "settings-body",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), dy)),
+                cx,
+            )
+        })
+        .unwrap();
+        settle(cx, fx);
+    }
     cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
         .unwrap();
     settle(cx, fx);
@@ -2169,4 +2195,37 @@ fn legacy_plugin_switches_move_to_settings_json_once(cx: &mut TestAppContext) {
             .is_none_or(|p| p.as_object().is_some_and(|m| m.is_empty())),
         "the old copy is dropped"
     );
+}
+
+/// Item 10: a description that names a command's shortcut names the
+/// user's binding, and nothing once it is unbound (`shortcutSuffix`).
+#[gpui_kit::test]
+fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let described = |cx: &mut TestAppContext, fx: &Fixture, wanted: &str| {
+        texts_in(cx, fx, "setting-show-hidden")
+            .iter()
+            .any(|t| t == wanted)
+    };
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(described(
+        cx,
+        &fx,
+        "Show files and folders starting with a dot (Ctrl+H)"
+    ));
+    keys(cx, &fx, "escape");
+    cx.update(|cx| {
+        let mut ov = explorer_gpui::domain::keybindings::Overrides::new();
+        ov.insert("view.toggleHidden".into(), Some("Ctrl+Alt+H".into()));
+        ov.insert("git.showGraph".into(), None);
+        AppState::set_keybindings(cx, ov);
+    });
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(described(
+        cx,
+        &fx,
+        "Show files and folders starting with a dot (Ctrl+Alt+H)"
+    ));
+    assert!(texts_in(cx, &fx, "setting-enable-git-graph").iter().any(|t| t
+        == "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"));
 }

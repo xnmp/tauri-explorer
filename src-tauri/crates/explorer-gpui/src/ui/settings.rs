@@ -740,7 +740,11 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut description = row.description.to_string();
+        let shortcut = row.shortcut.and_then(|id| {
+            crate::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
+                .map(|keys| crate::domain::commands::display_shortcut(&keys))
+        });
+        let mut description = crate::domain::settings::shown_description(row, shortcut.as_deref());
         // A WebView theme this shell does not offer by name still draws as
         // the light or dark set its scheme matches.
         if row.key == SettingKey::Theme {

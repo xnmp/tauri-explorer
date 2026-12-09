@@ -761,6 +761,7 @@ impl Settings {
                 let n = ((n.clamp(min, max as f64) - min) / step).round() * step + min;
                 match key {
                     PreviewFontSize => next.preview_font_size = n as f32,
+                    TranslucencyOpacity => next.translucency_opacity = n as u32,
                     BackgroundOpacity => next.background_opacity = n as f32,
                     WallpaperBlur => next.background_blur = n as f32,
                     _ => {}
@@ -788,7 +789,6 @@ impl Settings {
                 let n = n.clamp(min as f64, max as f64);
                 match key {
                     Zoom => next.zoom_level = n as f32,
-                    TranslucencyOpacity => next.translucency_opacity = n.round() as u32,
                     RecentItems => next.recent_items_count = n.round() as usize,
                     _ => {}
                 }
@@ -951,10 +951,31 @@ pub struct SettingRow {
     pub key: SettingKey,
     pub section: Section,
     pub label: &'static str,
+    /// What the dialog shows under the label ([`shown_description`] fills
+    /// in `{shortcut}` / `{, shortcut}`).
     pub description: &'static str,
-    /// Extra search keywords beyond label and description.
+    /// What search matches besides the label: `SETTINGS_ROWS`' description,
+    /// which for a few rows is not the one the dialog shows.
+    pub search: &'static str,
+    /// Extra search keywords (`SETTINGS_ROWS`' further terms).
     pub keywords: &'static [&'static str],
     pub control: Control,
+    /// The command whose binding the description names (`shortcutSuffix`).
+    pub shortcut: Option<crate::domain::commands::CommandId>,
+}
+
+/// The description the dialog shows for `row`, `shortcut` being the user's
+/// binding for [`SettingRow::shortcut`] (`shortcutSuffix`): `{shortcut}`
+/// reads " (Ctrl+H)", `{, shortcut}` ", Ctrl+Alt+G", and both read nothing
+/// when the command is unbound.
+pub fn shown_description(row: &SettingRow, shortcut: Option<&str>) -> String {
+    let (paren, comma) = match shortcut {
+        Some(s) => (format!(" ({s})"), format!(", {s}")),
+        None => (String::new(), String::new()),
+    };
+    row.description
+        .replace("{, shortcut}", &comma)
+        .replace("{shortcut}", &paren)
 }
 
 impl SettingRow {
@@ -1058,22 +1079,29 @@ pub const DOCK_OPTIONS: &[(&str, &str)] = &[
 
 macro_rules! row {
     ($key:ident, $section:ident, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
-        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, keywords: &[$($kw),*], control: $control }
+        row!($key, $section, $label, $desc, search: $desc, [$($kw),*], $control)
+    };
+    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: None }
+    };
+    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: Some(crate::domain::commands::CommandId::$cmd) }
     };
 }
 
 const TOGGLE: Control = Control::Toggle;
 
-/// Rows in dialog order. Labels and descriptions are the WebView's
-/// (`SETTINGS_ROWS`); Zoom, Default View and Preview Pane Position are this
-/// shell's own rows for preferences the WebView sets only by command.
+/// Rows in `SettingsDialog.svelte`'s order, with its labels and the
+/// descriptions it shows; search uses `SETTINGS_ROWS`' terms. Zoom, Default
+/// View and Preview Pane Position are this shell's own rows for preferences
+/// the WebView sets only by command; each closes its section.
 pub const ROWS: &[SettingRow] = &[
     row!(
         Theme,
         Appearance,
         "Theme",
         "Choose the color theme for the app",
-        ["dark mode", "light mode", "appearance"],
+        [],
         Control::ThemeSelect
     ),
     row!(
@@ -1105,52 +1133,6 @@ pub const ROWS: &[SettingRow] = &[
         "Choose file icon style",
         [],
         Control::Select(ICON_THEME_OPTIONS)
-    ),
-    row!(
-        Translucency,
-        Appearance,
-        "Translucency",
-        "Frosted-glass window background (applies to new windows)",
-        [
-            "vibrancy",
-            "acrylic",
-            "mica",
-            "backdrop",
-            "transparency",
-            "blur"
-        ],
-        TOGGLE
-    ),
-    row!(
-        TranslucencyOpacity,
-        Appearance,
-        "Translucency Opacity",
-        "How much of the frosted-glass material the panels hide (lower = more see-through)",
-        [
-            "vibrancy",
-            "transparency",
-            "blur",
-            "acrylic",
-            "mica",
-            "backdrop"
-        ],
-        Control::Number {
-            min: TRANSLUCENCY_OPACITY_RANGE.0,
-            max: TRANSLUCENCY_OPACITY_RANGE.1,
-            step: 1
-        }
-    ),
-    row!(
-        Zoom,
-        Appearance,
-        "Zoom",
-        "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
-        ["scale", "font size", "magnify"],
-        Control::Number {
-            min: ZOOM_RANGE.0,
-            max: ZOOM_RANGE.1,
-            step: 10
-        }
     ),
     row!(
         ThumbnailSize,
@@ -1193,6 +1175,41 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        Translucency,
+        Appearance,
+        "Translucency",
+        "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)",
+        [
+            "vibrancy",
+            "blur",
+            "acrylic",
+            "mica",
+            "backdrop",
+            "transparency",
+            "frosted glass"
+        ],
+        TOGGLE
+    ),
+    row!(
+        TranslucencyOpacity,
+        Appearance,
+        "Translucency Opacity",
+        "How much of the frosted-glass material the panels hide (lower = more see-through)",
+        [
+            "vibrancy",
+            "transparency",
+            "blur",
+            "acrylic",
+            "mica",
+            "backdrop"
+        ],
+        Control::Slider {
+            min: TRANSLUCENCY_OPACITY_RANGE.0,
+            max: TRANSLUCENCY_OPACITY_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
         PremiumTheme,
         Appearance,
         "Premium Theme Effects",
@@ -1215,6 +1232,18 @@ pub const ROWS: &[SettingRow] = &[
         "Display file info bar at the bottom (Alt+M U)",
         [],
         TOGGLE
+    ),
+    row!(
+        Zoom,
+        Appearance,
+        "Zoom",
+        "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
+        ["scale", "font size", "magnify"],
+        Control::Number {
+            min: ZOOM_RANGE.0,
+            max: ZOOM_RANGE.1,
+            step: 10
+        }
     ),
     row!(
         NavBack,
@@ -1252,7 +1281,9 @@ pub const ROWS: &[SettingRow] = &[
         ShowHidden,
         Behavior,
         "Show Hidden Files",
-        "Show files and folders starting with a dot (Ctrl+H)",
+        "Show files and folders starting with a dot{shortcut}",
+        search: "Show files and folders starting with a dot (Ctrl+H)",
+        shortcut: ToggleHidden,
         [],
         TOGGLE
     ),
@@ -1317,6 +1348,7 @@ pub const ROWS: &[SettingRow] = &[
         Behavior,
         "Install Updates Automatically",
         "Download new versions in the background and offer to restart into them. When off, or when a system package manager owns the install, you are only notified.",
+        search: "Download new versions in the background and offer to restart into them",
         ["auto update upgrade release version"],
         TOGGLE
     ),
@@ -1329,20 +1361,22 @@ pub const ROWS: &[SettingRow] = &[
         Control::Select(PANE_LAYOUT_OPTIONS)
     ),
     row!(
+        WarmWindow,
+        Behavior,
+        "Pre-warm New Windows",
+        "Keep a hidden window ready so opening a new window{shortcut} is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
+        search: "Keep a hidden window ready so opening a new window (Ctrl+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
+        shortcut: NewWindow,
+        ["performance", "speed"],
+        TOGGLE
+    ),
+    row!(
         ShowManuallyHidden,
         Behavior,
         "Show Manually Hidden Items",
         "Reveal items hidden via the right-click Hide action (shown dimmed)",
         [],
         TOGGLE
-    ),
-    row!(
-        DefaultView,
-        Behavior,
-        "Default View",
-        "View mode for new panes and tabs",
-        ["details", "list", "tiles", "layout"],
-        Control::Select(VIEW_OPTIONS)
     ),
     row!(
         GitStatus,
@@ -1352,7 +1386,7 @@ pub const ROWS: &[SettingRow] = &[
         [],
         TOGGLE
     ),
-    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
+    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched.", search: "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
     row!(
         RecentItems,
         Behavior,
@@ -1377,16 +1411,10 @@ pub const ROWS: &[SettingRow] = &[
         QuickOpenDebug,
         Behavior,
         "QuickOpen Debug Scores",
-        "Show score breakdown (name, frecency, dir bonus) in Quick Open (Ctrl+P) results",
+        "Show score breakdown (name, frecency, dir bonus) in Quick Open{shortcut} results",
+        search: "Show score breakdown (name, frecency, dir bonus) in Ctrl+P results",
+        shortcut: QuickOpen,
         [],
-        TOGGLE
-    ),
-    row!(
-        WarmWindow,
-        Behavior,
-        "Pre-warm New Windows",
-        "Keep a hidden window ready so opening a new window (Ctrl+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
-        ["performance", "speed"],
         TOGGLE
     ),
     row!(
@@ -1436,6 +1464,7 @@ pub const ROWS: &[SettingRow] = &[
         Behavior,
         "Terminal Application",
         "Choose an installed terminal (Auto-detect picks the first available)",
+        search: "Command to open terminal (empty = auto-detect)",
         [],
         Control::TerminalSelect
     ),
@@ -1464,10 +1493,19 @@ pub const ROWS: &[SettingRow] = &[
         Behavior,
         "FFmpeg Path",
         "Path to ffmpeg for video/audio thumbnails (empty = auto-detect)",
+        search: "Path to the ffmpeg binary for video/audio thumbnails (leave empty to auto-detect)",
         ["video", "thumbnail"],
         Control::Text {
             placeholder: "e.g. C:\\ffmpeg\\bin\\ffmpeg.exe"
         }
+    ),
+    row!(
+        DefaultView,
+        Behavior,
+        "Default View",
+        "View mode for new panes and tabs",
+        ["details", "list", "tiles", "layout"],
+        Control::Select(VIEW_OPTIONS)
     ),
     row!(
         PreviewPosition,
@@ -1497,7 +1535,8 @@ pub const ROWS: &[SettingRow] = &[
         EnableTerminal,
         Experimental,
         "Integrated Terminal",
-        "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
+        "Enable the embedded terminal panel (Alt+M T)",
+        search: "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
         ["experimental", "feature flag"],
         TOGGLE
     ),
@@ -1505,7 +1544,9 @@ pub const ROWS: &[SettingRow] = &[
         EnableGitGraph,
         Experimental,
         "Git Commit Graph",
-        "Feature flag: the git graph tab and its palette command",
+        "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph{, shortcut})",
+        search: "Feature flag: the git graph tab and its palette command",
+        shortcut: GitShowGraph,
         ["experimental", "feature flag", "git graph"],
         TOGGLE
     ),
@@ -1575,7 +1616,7 @@ fn on_platform(row: &SettingRow, is_mac: bool) -> bool {
 }
 
 pub fn row_matches(row: &SettingRow, query: &str) -> bool {
-    let mut terms = vec![row.label, row.description];
+    let mut terms = vec![row.label, row.search];
     terms.extend_from_slice(row.keywords);
     matches_query(query, &terms)
 }
@@ -1656,6 +1697,180 @@ pub fn visible_sections_for(
 mod tests {
     use super::*;
 
+    /// Item 10: the rows in `SettingsDialog.svelte`'s order (Linux/Windows,
+    /// a window material on, a wallpaper set), this shell's own Zoom,
+    /// Default View and Preview Pane Position closing their sections.
+    #[test]
+    fn rows_follow_the_webview_dialog_order() {
+        let ctx = RowContext {
+            is_mac: false,
+            translucency_available: true,
+            translucency_on: true,
+            has_wallpaper: true,
+            plugin_terms: &[],
+        };
+        let labels: Vec<(Section, Vec<&str>)> = visible_sections_for("", ctx)
+            .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(section, rows)| (section, rows.iter().map(|r| r.label).collect()))
+            .collect();
+        let expected: Vec<(Section, Vec<&str>)> = vec![
+            (
+                Section::Appearance,
+                vec![
+                    "Theme",
+                    "Layout",
+                    "Compact",
+                    "Icon Theme",
+                    "Thumbnail Size",
+                    "Thumbnails in Details and List",
+                    "Show Sidebar",
+                    "Show Window Controls",
+                    "Translucency",
+                    "Translucency Opacity",
+                    "Premium Theme Effects",
+                    "Show Address Bar",
+                    "Show Status Bar",
+                    "Zoom",
+                ],
+            ),
+            (Section::NavBar, vec!["Back", "Forward", "Up", "Refresh"]),
+            (
+                Section::Behavior,
+                vec![
+                    "Show Hidden Files",
+                    "Hide Empty Folders in Miller View",
+                    "Yazi-style Navigation",
+                    "Folder Peek",
+                    "Show Folder Peek Carets",
+                    "Use OS Recent Files for Date Opened",
+                    "Auto-Enter Single Subfolder",
+                    "Git Repo Root in Tab Title",
+                    "Install Updates Automatically",
+                    "New Pane Layout",
+                    "Pre-warm New Windows",
+                    "Show Manually Hidden Items",
+                    "Git Status Indicators",
+                    "F5 Syncs Local Branches",
+                    "Recent Items in Sidebar",
+                    "Recycle Bin in Sidebar",
+                    "QuickOpen Debug Scores",
+                    "Confirm before deleting",
+                    "Background Opacity",
+                    "Background Image",
+                    "Wallpaper Blur",
+                    "Terminal Application",
+                    "Preview Font Size",
+                    "Preview Info",
+                    "FFmpeg Path",
+                    "Default View",
+                    "Preview Pane Position",
+                ],
+            ),
+            (
+                Section::Terminal,
+                vec!["Terminal Follows Explorer", "Explorer Follows Terminal"],
+            ),
+            (
+                Section::Experimental,
+                vec!["Integrated Terminal", "Git Commit Graph"],
+            ),
+        ];
+        assert_eq!(labels, expected);
+    }
+
+    /// Item 10: the descriptions the WebView's dialog shows, word for word
+    /// (`SettingsDialog.svelte`, `ExperimentalSettings.svelte`,
+    /// `TranslucencyOpacitySetting.svelte`), command shortcuts as the
+    /// user's bindings name them (`shortcutSuffix`: nothing when unbound).
+    #[test]
+    fn descriptions_are_the_webview_dialogs() {
+        use crate::domain::commands::CommandId;
+        let row = |k: SettingKey| ROWS.iter().find(|r| r.key == k).unwrap();
+        let shown = |k: SettingKey, shortcut: Option<&str>| shown_description(row(k), shortcut);
+        assert_eq!(
+            shown(SettingKey::Translucency, None),
+            "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)"
+        );
+        assert_eq!(
+            shown(SettingKey::ShowHidden, Some("Ctrl+H")),
+            "Show files and folders starting with a dot (Ctrl+H)"
+        );
+        assert_eq!(
+            shown(SettingKey::ShowHidden, None),
+            "Show files and folders starting with a dot"
+        );
+        assert_eq!(
+            shown(SettingKey::QuickOpenDebug, Some("Ctrl+P")),
+            "Show score breakdown (name, frecency, dir bonus) in Quick Open (Ctrl+P) results"
+        );
+        assert_eq!(
+            shown(SettingKey::WarmWindow, Some("Ctrl+Shift+N")),
+            "Keep a hidden window ready so opening a new window (Ctrl+Shift+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold."
+        );
+        assert_eq!(
+            shown(SettingKey::F5SyncsLocalBranches, None),
+            "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched."
+        );
+        assert_eq!(
+            shown(SettingKey::EnableTerminal, None),
+            "Enable the embedded terminal panel (Alt+M T)"
+        );
+        assert_eq!(
+            shown(SettingKey::EnableGitGraph, Some("Ctrl+Alt+G")),
+            "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph, Ctrl+Alt+G)"
+        );
+        assert_eq!(
+            shown(SettingKey::EnableGitGraph, None),
+            "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"
+        );
+        assert_eq!(
+            row(SettingKey::ShowHidden).shortcut,
+            Some(CommandId::ToggleHidden)
+        );
+        assert_eq!(
+            row(SettingKey::QuickOpenDebug).shortcut,
+            Some(CommandId::QuickOpen)
+        );
+        assert_eq!(
+            row(SettingKey::WarmWindow).shortcut,
+            Some(CommandId::NewWindow)
+        );
+        assert_eq!(
+            row(SettingKey::EnableGitGraph).shortcut,
+            Some(CommandId::GitShowGraph)
+        );
+    }
+
+    /// Item 10: Translucency Opacity is a slider (`<input type="range">`
+    /// 20-100 step 1); search finds rows by `SETTINGS_ROWS`' terms, not by
+    /// words the WebView does not search.
+    #[test]
+    fn translucency_opacity_is_a_slider_and_search_uses_the_webview_terms() {
+        let row = |k: SettingKey| ROWS.iter().find(|r| r.key == k).unwrap();
+        assert_eq!(
+            row(SettingKey::TranslucencyOpacity).control,
+            Control::Slider {
+                min: 20,
+                max: 100,
+                step: 1
+            }
+        );
+        let s = Settings::default();
+        assert_eq!(
+            s.with(SettingKey::TranslucencyOpacity, SettingValue::Number(33.))
+                .translucency_opacity,
+            33
+        );
+        assert!(row_matches(row(SettingKey::Translucency), "frosted glass"));
+        assert!(row_matches(
+            row(SettingKey::TerminalApp),
+            "command to open terminal"
+        ));
+        assert!(row_matches(row(SettingKey::EnableTerminal), "feature flag"));
+        assert!(!row_matches(row(SettingKey::Theme), "dark mode"));
+    }
+
     /// `isValidNumericSetting`: a persisted number must be a finite JSON
     /// number, whole where a count is meant, and in range (zero is the
     /// preview sizes' default); keys without a rule are not judged.
@@ -1732,14 +1947,14 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        // As in the WebView (settings-search.ts), whose Layout, Auto-Update
-        // and Warm Window rows' long descriptions also hold each word as a
-        // subsequence.
+        // As in the WebView (settings-search.ts), whose Layout and Warm
+        // Window search terms also hold each word as a subsequence (Auto-
+        // Update's `SETTINGS_ROWS` terms do not: no "m" after "confirm"'s
+        // "r").
         assert_eq!(
             exact,
             [
                 SettingKey::Layout,
-                SettingKey::AutoUpdate,
                 SettingKey::WarmWindow,
                 SettingKey::ConfirmDelete
             ]

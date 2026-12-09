@@ -98,9 +98,13 @@ pub struct GitGraphPrefs {
     pub show_commit: bool,
     pub show_parent: bool,
     /// Author avatars before the Author column (`git-graph-avatar-
-    /// preferences`' `visible`, default on). Only the local initials
-    /// fallback is drawn (GG3-8); network lookups are batch GG2's.
+    /// preferences`' `visible`, default on): the resolved image, else the
+    /// local initials fallback (GG3-8). Off starts no lookups.
     pub show_avatars: bool,
+    /// Gravatar consent (`gravatarEnabled`, default off, ADR 0027): kept
+    /// apart from display, since it sends hashed author emails to a third
+    /// party; GitHub noreply addresses resolve without it.
+    pub gravatar_enabled: bool,
     pub show_detail_meta: bool,
     pub mute_merges: bool,
     pub mute_base_update_merges: bool,
@@ -121,6 +125,7 @@ impl Default for GitGraphPrefs {
             show_commit: true,
             show_parent: false,
             show_avatars: true,
+            gravatar_enabled: false,
             show_detail_meta: false,
             mute_merges: true,
             mute_base_update_merges: true,

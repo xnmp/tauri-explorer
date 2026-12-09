@@ -32,6 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::git_avatar::AvatarKey;
 use crate::domain::git_graph::{
     auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
     group_ref_chips, minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state,
@@ -303,6 +304,11 @@ pub struct GitGraphView {
     pr: pr::PrPanel,
     /// Follows the repository's PR mutations (`ui::git_pr`).
     _prs: Subscription,
+    /// The avatar preferences (shown, Gravatar consent) the rows last drew
+    /// with: when they change, this view's waiting lookups are cancelled.
+    avatar_prefs: (bool, bool),
+    /// Cancels this view's waiting avatar lookups when it goes away.
+    _avatars: Subscription,
     modal: Option<Modal>,
     overlay_menu: Option<OverlayMenu>,
     filter_open: bool,
@@ -406,6 +412,11 @@ impl GitGraphView {
             _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
             pr: pr::PrPanel::new(root, cx),
             _prs: cx.observe_global::<crate::ui::git_pr::GitPrs>(|this, cx| this.sync_pr_repo(cx)),
+            avatar_prefs: (false, false),
+            _avatars: {
+                let viewer = cx.entity_id();
+                cx.on_release(move |_, cx| crate::ui::avatars::forget(viewer, cx))
+            },
             modal: None,
             overlay_menu: None,
             filter_open: false,
@@ -1898,6 +1909,14 @@ impl GitGraphView {
             .when(prefs.show_avatars && !synthetic, |d| {
                 let avatar = avatar_fallback(&commit.author_name, &commit.author_email);
                 let initial = avatar.initial.clone();
+                // The resolved image (ADR 0027) replaces the initials; until
+                // it lands, and whenever the lookup fails, the row keeps
+                // its deterministic fallback.
+                let image = crate::ui::avatars::request(
+                    &AvatarKey::new(&commit.author_email, prefs.gravatar_enabled),
+                    cx.entity_id(),
+                    cx,
+                );
                 d.child(
                     div()
                         .id(SharedString::from(format!("graph-avatar-{}", commit.oid)))
@@ -1905,7 +1924,8 @@ impl GitGraphView {
                         .flex_none()
                         .size(tk.px(20.))
                         .rounded_full()
-                        .bg(rgb(avatar.color))
+                        .overflow_hidden()
+                        .when(image.is_none(), |d| d.bg(rgb(avatar.color)))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1923,7 +1943,19 @@ impl GitGraphView {
                                 gpui_kit::component::tooltip::Tooltip::new(who.clone()).build(w, cx)
                             }
                         })
-                        .child(initial.clone().test_text(initial)),
+                        .child(match image {
+                            Some(image) => img(ImageSource::Render(image))
+                                .size(tk.px(20.))
+                                .rounded_full()
+                                .object_fit(ObjectFit::Cover)
+                                .id(SharedString::from(format!(
+                                    "graph-avatar-image-{}",
+                                    commit.oid
+                                )))
+                                .test_support()
+                                .into_any_element(),
+                            None => initial.clone().test_text(initial).into_any_element(),
+                        }),
                 )
             })
             .when(prefs.show_author && !synthetic, |d| {
@@ -3169,6 +3201,14 @@ impl Render for GitGraphView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
+        let graph_prefs = &AppState::get(cx).store.git_graph;
+        let avatar_prefs = (graph_prefs.show_avatars, graph_prefs.gravatar_enabled);
+        if avatar_prefs != self.avatar_prefs {
+            // Hidden avatars start no lookups; a consent change asks again
+            // under the new key.
+            self.avatar_prefs = avatar_prefs;
+            crate::ui::avatars::forget(cx.entity_id(), cx);
+        }
         self.sync_cached_trace(cx);
         // Check scroll-anchored menu dismissal on every render (#1082).
         let current_vp = self.current_viewport_position();

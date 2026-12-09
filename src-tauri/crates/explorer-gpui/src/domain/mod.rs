@@ -20,6 +20,7 @@ pub mod format;
 pub mod frontmatter;
 pub mod fuzzy;
 pub mod git;
+pub mod git_avatar;
 pub mod git_graph;
 pub mod git_network;
 pub mod git_pr;

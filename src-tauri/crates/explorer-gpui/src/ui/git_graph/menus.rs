@@ -215,13 +215,10 @@ impl GitGraphView {
                             this.clamp_hscroll_after_layout_change();
                             cx.notify();
                         }))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(tk.px(12.))
-                                .text_color(accent)
-                                .child(if checked { "\u{2713}" } else { "" }),
-                        )
+                        .child(div().flex_none().w(tk.px(12.)).text_color(accent).child({
+                            let check = if checked { "\u{2713}" } else { "" };
+                            check.test_text(check)
+                        }))
                         .child(label.test_text(label))
                         .into_any_element()
                 };
@@ -273,6 +270,32 @@ impl GitGraphView {
                         prefs.show_avatars,
                         |p| p.show_avatars = !p.show_avatars,
                     ))
+                    .child({
+                        // `.gravatar-option`: the consent row explains what
+                        // it sends (caption size, tertiary, wrapping at
+                        // 290px under the label).
+                        let row = toggle_row(
+                            "graph-toggle-gravatar",
+                            "Use Gravatar",
+                            prefs.gravatar_enabled,
+                            |p| p.gravatar_enabled = !p.gravatar_enabled,
+                        );
+                        let note = crate::domain::git_avatar::GRAVATAR_NOTE;
+                        div().flex().flex_col().child(row).child(
+                            div()
+                                .id("graph-gravatar-note")
+                                .test_support()
+                                .max_w(tk.px(290.))
+                                .pl(tk.px(30.))
+                                .pr(tk.px(10.))
+                                .pb(tk.px(5.))
+                                .mt(tk.px(-3.))
+                                .text_size(tk.px(11.)) // --font-size-caption
+                                .line_height(relative(1.3))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(note.test_text(note)),
+                        )
+                    })
                     .child(sep())
                     .child(toggle_row(
                         "graph-toggle-detail-meta",

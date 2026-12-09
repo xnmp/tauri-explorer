@@ -170,6 +170,17 @@ pub fn open_with(
     root: PathBuf,
     tweak: impl FnOnce(&mut AppState),
 ) -> Fixture {
+    open_sized_with(cx, dir, root, (1400., 900.), tweak)
+}
+
+/// [`open_with`] in a `width` × `height` window.
+pub fn open_sized_with(
+    cx: &mut TestAppContext,
+    dir: TempDir,
+    root: PathBuf,
+    (width, height): (f32, f32),
+    tweak: impl FnOnce(&mut AppState),
+) -> Fixture {
     let start = wire(&root);
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
@@ -184,7 +195,7 @@ pub fn open_with(
         cx.set_reduce_motion(true);
         let bounds = Bounds {
             origin: Point::default(),
-            size: size(px(1400.), px(900.)),
+            size: size(px(width), px(height)),
         };
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

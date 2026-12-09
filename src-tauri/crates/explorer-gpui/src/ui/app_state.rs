@@ -231,6 +231,11 @@ pub struct AppState {
     /// app (`ui::run`), [`crate::model::github::Offline`] otherwise, so no
     /// test reaches GitHub or runs `gh` unless it installs a fake.
     pub github: Arc<dyn crate::model::github::GitHub>,
+    /// Author-avatar lookups for the commit graph: the shared platform
+    /// resolver in the app (`ui::run`), [`crate::model::avatars::Offline`]
+    /// otherwise, so no test reaches GitHub or Gravatar unless it installs
+    /// a fake.
+    pub avatars: Arc<dyn crate::model::avatars::AvatarSource>,
     /// The plugin host: built-in plugins' contributions (`ui::plugins`).
     pub plugins: crate::ui::plugins::Host,
     /// Installed packages (`model::plugins`): the shared lifecycle in the
@@ -527,6 +532,7 @@ impl AppState {
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
             github: Arc::new(crate::model::github::Offline),
+            avatars: Arc::new(crate::model::avatars::Offline),
             plugins: Default::default(),
             packages: Arc::new(crate::model::plugins::Memory::default()),
             packages_revision: 0,

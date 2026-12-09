@@ -3395,10 +3395,7 @@ fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &m
                     "{case}: End reveals the last entry inside the pane"
                 );
                 let shown = with_window(cx, &fx, |w, _| w.find("list-vbar").bounds());
-                assert!(
-                    shown.size.height > px(0.),
-                    "{case}: a vertical scroller"
-                );
+                assert!(shown.size.height > px(0.), "{case}: a vertical scroller");
             } else {
                 input(cx, &fx, scroll(list.center(), 4000., Default::default()));
                 assert!(

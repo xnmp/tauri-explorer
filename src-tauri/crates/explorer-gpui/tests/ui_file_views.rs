@@ -1950,7 +1950,11 @@ fn a_copied_entry_keeps_its_mark_and_selection_across_views(cx: &mut TestAppCont
             !drawn(cx, &fx, format!("copied-{}", s(&fx.root.join(name(2))))),
             "{view:?}: only the copied entry"
         );
-        assert_eq!(selected_paths(cx, &fx), [copied.clone()], "{view:?}");
+        assert_eq!(
+            selected_paths(cx, &fx),
+            std::slice::from_ref(&copied),
+            "{view:?}"
+        );
     }
     keys(cx, &fx, "ctrl-x");
     assert!(

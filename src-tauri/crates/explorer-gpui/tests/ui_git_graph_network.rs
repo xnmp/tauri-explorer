@@ -448,3 +448,21 @@ fn git_fetch_without_the_graph_runs_as_the_cancellable_operation(cx: &mut TestAp
     assert_eq!(rev(&fx.root, "origin/main"), remote_main);
     assert!(cx.update(|cx| git_network::active(cx)).is_none());
 }
+
+/// `e2e-tauri/specs/git-graph-pull.spec.ts`: an out-of-band push, then two
+/// F5 presses back to back (the second while the first fetch runs), still
+/// converge on the fetched commit.
+#[gpui_kit::test]
+fn a_rapid_double_f5_converges_on_the_fetched_commit(cx: &mut TestAppContext) {
+    let (dir, root, other) = repo_with_origin();
+    let fx = open(cx, dir, root);
+    show_graph(cx, &fx);
+    let pushed = commit(&other, "r.txt", "r\n", "remote burst", T0 + 400);
+    git(&other, &["push", "-q", "origin", "main"]);
+    assert!(!exists(cx, &fx, &row(&pushed)), "not fetched yet");
+    cx.simulate_keystrokes(fx.handle, "f5 f5");
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, &row(&pushed)));
+    assert!(!exists(cx, &fx, "graph-network-banner"));
+    assert!(cx.update(|cx| git_network::active(cx)).is_none());
+}

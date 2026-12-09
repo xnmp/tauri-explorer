@@ -1296,6 +1296,55 @@ fn the_view_section_offers_list_columns_and_this_folders_icon_size(cx: &mut Test
     assert_eq!(view(cx, &fx), ViewMode::List);
 }
 
+/// `.submenu-wrapper`'s `mouseleave` (`ContextMenu.svelte`): the wrapper
+/// holds the row and its submenu, so the pointer can cross from one to
+/// the other and the submenu stays; leaving both, whether from the row or
+/// from the submenu, closes it.
+#[gpui_kit::test]
+fn a_submenu_closes_when_the_pointer_leaves_it_and_its_row(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::write(root.join("a.txt"), "x").unwrap(),
+        (1100., 700.),
+        |s| s.folder_peek = false,
+    );
+    let move_to = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        mouse(
+            cx,
+            &fx,
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    };
+    let open = |cx: &mut TestAppContext| !menu_labels(cx, &fx, "list-submenu").is_empty();
+    for from_submenu in [false, true] {
+        background_menu(cx, &fx);
+        hover_row(cx, &fx, "List");
+        assert!(open(cx), "hovering the row opens its submenu");
+        let menu = find(cx, &fx, "popup-menu").unwrap();
+        let sub = find(cx, &fx, "list-submenu").unwrap();
+        // Across the seam into the submenu: still open.
+        move_to(cx, sub.center());
+        assert!(open(cx), "the pointer crossed into the submenu");
+        if !from_submenu {
+            hover_row(cx, &fx, "List");
+            assert!(open(cx), "and back onto its row");
+        }
+        let outside = point(menu.left().min(sub.left()) - px(40.), menu.top() + px(10.));
+        move_to(cx, outside);
+        assert!(
+            !open(cx),
+            "leaving the {} for outside the menu closes the submenu",
+            if from_submenu { "submenu" } else { "row" }
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// `view.setTileSize` (`palette-icon-view.spec`): "Tile View: Set Size"
 /// opens the option picker on the folder's size; a choice sizes the folder
 /// and switches to Tiles. The picker filters by label, Escape and a press

@@ -593,6 +593,15 @@ impl FileMenu {
         cx.notify();
     }
 
+    /// The pointer left the submenu's row and the submenu together
+    /// (`.submenu-wrapper` `mouseleave`): it closes, unless the keyboard
+    /// is in it.
+    fn leave_submenu(&mut self, cx: &mut Context<Self>) {
+        if self.sub_row.is_some() && self.sub_selected.is_none() {
+            self.close_submenu(cx);
+        }
+    }
+
     fn close_submenu(&mut self, cx: &mut Context<Self>) {
         self.sub_row = None;
         self.sub_selected = None;
@@ -656,6 +665,16 @@ impl FileMenu {
                                 let bounds = self.submenu_bounds.clone();
                                 move |b, _, _| bounds.set(Some(b))
                             })
+                            .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
+                                let onto_row = this
+                                    .submenu_anchors
+                                    .borrow()
+                                    .get(&row)
+                                    .is_some_and(|b| b.contains(&w.mouse_position()));
+                                if !*hovered && !onto_row {
+                                    this.leave_submenu(cx);
+                                }
+                            }))
                             .occlude()
                             .flex()
                             .flex_col()
@@ -1004,9 +1023,17 @@ impl FileMenu {
                 d.on_prepaint(move |b, _, _| {
                     anchors.borrow_mut().insert(ix, b);
                 })
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
                     if *hovered && this.sub_row != Some(ix) {
                         this.open_submenu(ix, false, cx);
+                    } else if !*hovered && this.sub_row == Some(ix) {
+                        let into_submenu = this
+                            .submenu_bounds
+                            .get()
+                            .is_some_and(|b| b.contains(&w.mouse_position()));
+                        if !into_submenu {
+                            this.leave_submenu(cx);
+                        }
                     }
                 }))
             })
@@ -1016,8 +1043,8 @@ impl FileMenu {
                 which == Which::Main && !self.is_submenu_row(ix) && self.sub_row.is_some(),
                 |d| {
                     d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered && this.sub_selected.is_none() {
-                            this.close_submenu(cx);
+                        if *hovered {
+                            this.leave_submenu(cx);
                         }
                     }))
                 },

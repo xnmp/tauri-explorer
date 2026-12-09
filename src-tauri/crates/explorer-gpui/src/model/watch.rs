@@ -132,23 +132,30 @@ struct Registration {
 
 type Relevant = std::sync::Arc<dyn Fn(&[PathBuf]) -> bool + Send + Sync>;
 
-fn register(
-    root: &Path,
+/// Which directory a path names now ([`dir_identity`] in production).
+type Identify = fn(&Path) -> Option<(u64, u64)>;
+
+/// What every registration of one followed directory shares.
+struct Followed {
+    root: PathBuf,
     mode: notify::RecursiveMode,
-    generation: u64,
-    tx: &UnboundedSender<()>,
-    ctl: &std::sync::mpsc::Sender<Ctl>,
-    relevant: &Relevant,
-    stopped: &Stopped,
-) -> Registration {
+    tx: UnboundedSender<()>,
+    ctl: std::sync::mpsc::Sender<Ctl>,
+    relevant: Relevant,
+    stopped: Stopped,
+    identify: Identify,
+}
+
+fn register(f: &Followed, generation: u64) -> Registration {
     use notify::Watcher as _;
-    let identity = dir_identity(root);
+    let (root, mode) = (&f.root, f.mode);
+    let identity = (f.identify)(root);
     let (events, ctl, event_root, relevant, stopped) = (
-        tx.clone(),
-        ctl.clone(),
-        root.to_path_buf(),
-        relevant.clone(),
-        stopped.clone(),
+        f.tx.clone(),
+        f.ctl.clone(),
+        root.clone(),
+        f.relevant.clone(),
+        f.stopped.clone(),
     );
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
@@ -190,6 +197,17 @@ fn follow(
     mode: notify::RecursiveMode,
     relevant: impl Fn(&[PathBuf]) -> bool + Send + Sync + 'static,
 ) -> Option<(WatchGuard, Changes)> {
+    follow_identified(root, mode, dir_identity, relevant)
+}
+
+/// [`follow`] with the identity backstop's notion of "the same directory"
+/// injected (tests pin it to model a reused inode).
+fn follow_identified(
+    root: &Path,
+    mode: notify::RecursiveMode,
+    identify: Identify,
+    relevant: impl Fn(&[PathBuf]) -> bool + Send + Sync + 'static,
+) -> Option<(WatchGuard, Changes)> {
     if !root.is_dir() {
         return None;
     }
@@ -197,11 +215,18 @@ fn follow(
     let (ctl_tx, ctl_rx) = std::sync::mpsc::channel::<Ctl>();
     let stopped = Stopped::default();
     let guard = StopOnDrop(ctl_tx.clone(), stopped.clone());
-    let root = root.to_path_buf();
-    let relevant: Relevant = std::sync::Arc::new(relevant);
+    let followed = Followed {
+        root: root.to_path_buf(),
+        mode,
+        tx,
+        ctl: ctl_tx,
+        relevant: std::sync::Arc::new(relevant),
+        stopped,
+        identify,
+    };
     let first = match mode {
         notify::RecursiveMode::NonRecursive => {
-            let first = register(&root, mode, 1, &tx, &ctl_tx, &relevant, &stopped);
+            let first = register(&followed, 1);
             if !first.registered {
                 return None;
             }
@@ -214,8 +239,8 @@ fn follow(
         .stack_size(256 * 1024)
         .spawn(move || {
             let mut generation = 1u64;
-            let mut current = first
-                .unwrap_or_else(|| register(&root, mode, 1, &tx, &ctl_tx, &relevant, &stopped));
+            let f = followed;
+            let mut current = first.unwrap_or_else(|| register(&f, 1));
             loop {
                 loop {
                     match ctl_rx.recv_timeout(ROOT_CHECK) {
@@ -226,7 +251,7 @@ fn follow(
                         Ok(Ctl::Appeared(g)) if g == generation && !current.registered => break,
                         Ok(_) => {}
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            let now = dir_identity(&root);
+                            let now = (f.identify)(&f.root);
                             if now != current.identity || (!current.registered && now.is_some()) {
                                 break;
                             }
@@ -235,10 +260,10 @@ fn follow(
                 }
                 drop(current);
                 generation += 1;
-                current = register(&root, mode, generation, &tx, &ctl_tx, &relevant, &stopped);
-                if current.registered && !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                current = register(&f, generation);
+                if current.registered && !f.stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     // The new directory's state was never observed.
-                    let _ = tx.unbounded_send(());
+                    let _ = f.tx.unbounded_send(());
                 }
             }
         })
@@ -422,29 +447,51 @@ mod tests {
         }
     }
 
-    /// The review's case: on ext4 `rm -rf d && mkdir d` reuses the inode,
-    /// so only the removal event shows the watch was lost. The fixture
-    /// checks the inode really was reused (true on ext4 and tmpfs, where
-    /// the identity backstop alone cannot see the replacement).
-    #[cfg(unix)]
+    /// The review's case: on ext4 `rm -rf d && mkdir d` usually reuses the
+    /// inode, so only the removal event shows the watch was lost. Whether
+    /// the inode is reused here depends on what else the filesystem is
+    /// doing, so the next test pins the identity to make that case certain.
     #[test]
     fn repo_watch_follows_a_deleted_and_recreated_root() {
-        use std::os::unix::fs::MetadataExt as _;
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("repo");
         std::fs::create_dir_all(&root).unwrap();
-        let inode = std::fs::metadata(&root).unwrap().ino();
         let (guard, mut rx) = NotifyWatcher.watch_repo(&root).expect("watch");
         heard(&mut rx, &root, "before deletion");
 
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        let reused = std::fs::metadata(&root).unwrap().ino() == inode;
         reported(&mut rx, "the deletion");
         heard(&mut rx, &root, "after recreation");
         heard(&mut rx, &root, "still observing");
         drop(guard);
-        assert!(reused, "fixture: the filesystem did not reuse the inode");
+    }
+
+    /// A replacement the identity poll cannot tell apart (a reused inode,
+    /// modelled by an identity that only says whether a directory is
+    /// there) is followed through the removal event alone.
+    #[test]
+    fn a_lost_root_is_followed_even_when_its_identity_is_unchanged() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let blind: super::Identify = |p| p.is_dir().then_some((0, 0));
+        let filter_root = root.clone();
+        let (guard, mut rx) = super::follow_identified(
+            &root,
+            notify::RecursiveMode::Recursive,
+            blind,
+            move |paths| paths.is_empty() || paths.iter().any(|p| p.starts_with(&filter_root)),
+        )
+        .expect("watch");
+        heard(&mut rx, &root, "before deletion");
+
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        reported(&mut rx, "the deletion");
+        heard(&mut rx, &root, "after recreation");
+        heard(&mut rx, &root, "still observing");
+        drop(guard);
     }
 
     /// Pane directories (`watch`) follow a recreated or replaced directory

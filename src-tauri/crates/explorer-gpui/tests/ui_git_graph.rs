@@ -596,9 +596,15 @@ fn toggling_twice_while_the_repository_lookup_runs_leaves_the_list(cx: &mut Test
 
 /// Navigating while the graph shows retargets it at the new folder's
 /// repository, or closes it back to the listing outside any (`34f6e2730`).
+/// The other repository's graph starts afresh (#167, `a04284eb3`: the
+/// WebView keys its graph view by repository): no selected commit or open
+/// details carry over from the first.
 #[gpui_kit::test]
 fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut TestAppContext) {
-    let (fx, _) = shown(cx);
+    let (fx, o) = shown(cx);
+    click(cx, &fx, &row(&o.second));
+    assert_eq!(selected(cx, &fx).as_deref(), Some(o.second.as_str()));
+    assert!(exists(cx, &fx, "graph-detail"));
     let (_other_dir, other, _) = repo();
     let navigate = |cx: &mut TestAppContext, to: &Path| {
         let to = s(to);
@@ -610,6 +616,15 @@ fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut Test
         graph(cx, &fx).read_with(cx, |g, _| g.root().to_string()),
         s(&other),
         "the graph follows into the other repository"
+    );
+    assert_eq!(
+        selected(cx, &fx),
+        None,
+        "no selection bleeds across repositories"
+    );
+    assert!(
+        !exists(cx, &fx, "graph-detail"),
+        "nor the old commit's details"
     );
     let plain = tempfile::tempdir().unwrap();
     fs::write(plain.path().join("loose.txt"), "x").unwrap();

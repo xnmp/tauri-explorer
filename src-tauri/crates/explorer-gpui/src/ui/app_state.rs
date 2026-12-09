@@ -24,6 +24,9 @@ pub struct AppState {
     pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
+    /// `gpui-state.json` was unusable at start: it was moved aside and the
+    /// store started fresh (W-R1). The first window toasts this, once.
+    pub store_notice: Option<String>,
     /// Writes `store` to `store_path` in snapshot order, from any thread.
     store_writer: crate::model::store::Writer,
     /// The generation of the newest snapshot handed to `store_writer`.
@@ -97,6 +100,10 @@ pub struct AppState {
     /// Live explorer window ids in creation order, for deterministic session
     /// persistence (`RM-30`).
     pub(crate) window_order: Vec<u64>,
+    /// Explorer windows in the order they were last focused, most recent
+    /// last: a handed-over `--new-tab` launch goes to the last one
+    /// (`FocusHistory`, #1478).
+    pub(crate) focus_history: Vec<u64>,
     /// Live window registry (`A:182`, #2007): both explorer windows and
     /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
     /// admission.
@@ -196,6 +203,9 @@ pub struct AppState {
     /// The native window material offered on this platform (macOS vibrancy,
     /// Windows 11 acrylic/Mica, `None` on Linux). Overridable in tests.
     pub platform_material: Option<explorer_platform::translucency::Material>,
+    /// The platform whose window chrome this process draws (`WindowOs::current`);
+    /// tests set another to check its rules on any host.
+    pub window_os: crate::domain::titlebar::WindowOs,
     /// `prefers-reduced-transparency: reduce` (tests may toggle it).
     pub reduced_transparency: bool,
     /// The host text service (`model::ai`): the platform's in the app
@@ -345,7 +355,15 @@ impl AppState {
     /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
     /// it; `None` keeps everything in memory (tests).
     pub fn new(store_path: Option<PathBuf>) -> Self {
-        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let opened = store_path
+            .as_deref()
+            .map(|p| Store::open(p, Self::now_ms()));
+        let store_notice = opened.as_ref().and_then(|o| o.notice());
+        // A file that exists but could not be read is never written over:
+        // this session keeps its state in memory (W-R1).
+        let persist = opened.as_ref().is_none_or(|o| o.persist);
+        let saved_to = store_path.clone().filter(|_| persist);
+        let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
         if let Some(store_path) = &store_path {
@@ -359,9 +377,11 @@ impl AppState {
                 Legacy::Pending => file.save(&loaded).is_ok(),
                 Legacy::Keep => false,
             };
-            if migrated && store.legacy_settings.take().is_some() {
-                if let Err(e) = store.save(store_path) {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
+            if let (true, Some(saved_to)) = (migrated, &saved_to) {
+                if store.legacy_settings.take().is_some() {
+                    if let Err(e) = store.save(saved_to) {
+                        eprintln!("explorer-gpui: failed to save state: {e}");
+                    }
                 }
             }
             settings = loaded;
@@ -395,7 +415,8 @@ impl AppState {
             settings_file,
             settings_error: None,
             store,
-            store_path,
+            store_path: saved_to,
+            store_notice,
             store_writer: Default::default(),
             store_generation: 0,
             session_dirty: false,
@@ -435,6 +456,7 @@ impl AppState {
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),
+            focus_history: Vec::new(),
             windows: Default::default(),
             transfer_registry: Default::default(),
             on_transfer_claim: Default::default(),
@@ -466,6 +488,7 @@ impl AppState {
             layouts_revision: 0,
             layouts_generation: 0,
             platform_material: explorer_platform::translucency::platform_material(),
+            window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),
@@ -821,6 +844,16 @@ impl AppState {
         Self::get(cx).windows.contains_key(&client)
     }
 
+    /// `client` gained focus (`FocusHistory::record`).
+    pub fn window_focused(client: u64, cx: &mut App) {
+        let history = &mut cx.global_mut::<AppState>().focus_history;
+        history.retain(|&id| id != client);
+        history.push(client);
+        if history.len() > 64 {
+            history.remove(0);
+        }
+    }
+
     /// Registers a live explorer window in the process window registry (`A:182`, #2007).
     pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
         cx.global_mut::<AppState>().windows.insert(
@@ -967,6 +1000,7 @@ impl AppState {
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);
+            state.focus_history.retain(|&id| id != client);
             let snapshot = state.live_sessions.remove(&client);
             if state.quitting {
                 return;

@@ -176,7 +176,8 @@ fn watch_settings(cx: &mut App) {
     .detach();
 }
 
-/// The main window. As in the WebView (`src-tauri/src/lib.rs`, created with
+/// The options every explorer window is built with. As in the WebView
+/// (`src-tauri/src/lib.rs` creates its window with
 /// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS
 /// title bar: the app draws its own title row with the tabs and window
 /// controls (`WorkspaceView::render_title_bar`), and gpui-component's `Root`
@@ -185,8 +186,15 @@ fn watch_settings(cx: &mut App) {
 /// maximise and close whatever the decoration mode (`ui/window_chrome.rs`),
 /// as the WebView always does off macOS: tiling compositors that grant
 /// server-side decorations draw no title bar of their own. macOS keeps its
-/// native title bar and traffic lights.
+/// native title bar and traffic lights; with the integrated title bar it
+/// hides the title and lays the lights over the app's title row
+/// (`titleBarStyle: "overlay"`, `hiddenTitle`, the lights where macOS puts
+/// them, as Tauri leaves them).
+///
+/// The window's material is fixed here, from the platform's material and
+/// the setting now (#1757): a window keeps the material it was built with.
 pub fn window_options(cx: &App) -> WindowOptions {
+    let state = AppState::get(cx);
     let base = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -195,16 +203,29 @@ pub fn window_options(cx: &App) -> WindowOptions {
         ))),
         window_min_size: Some(size(px(480.), px(320.))),
         app_id: Some("tauri-explorer-gpui".into()),
-        window_background: translucency::for_platform(AppState::get(cx).settings.translucency),
+        window_background: translucency::background(
+            state.platform_material,
+            state.settings.translucency,
+        ),
         ..Default::default()
     };
-    if cfg!(target_os = "macos") {
+    if state.window_os.is_mac() {
+        let integrated = crate::domain::titlebar::integrated_title_bar(
+            state.window_os,
+            state.settings.integrated_title_bar,
+        );
         return WindowOptions {
             titlebar: Some(TitlebarOptions {
+                // GPUI hides a transparent title bar's title text itself.
                 title: Some("Tauri Explorer".into()),
-                appears_transparent: false,
+                appears_transparent: integrated,
                 traffic_light_position: None,
             }),
+            // The integrated row draws itself and moves the window with
+            // `start_window_move` (`window_chrome::title_row`), so AppKit
+            // must not also drag or delay clicks there
+            // (`TitleBar::window_options`). The native bar keeps AppKit's.
+            app_owns_titlebar_drag: integrated,
             ..base
         };
     }
@@ -275,8 +296,9 @@ pub fn open_main_window(start: String, cx: &mut App) {
 }
 
 /// Opens the persisted session's windows on cold start (`RM-30`), or a single
-/// fresh window when no session is saved. If `cli_path` is provided, the
-/// primary window's active pane navigates there instead of its saved path.
+/// fresh window when no session is saved. `cli_path` is the launch folder
+/// (`model::launch::launch_dir`): the primary window's active pane opens
+/// it instead of its saved path, unless it is home or the root.
 pub fn open_session_windows(
     cli_path: Option<String>,
     cx: &mut App,
@@ -298,7 +320,12 @@ pub fn open_session_windows(
     let mut last_bounds: Option<Bounds<Pixels>> = None;
     for (i, mut win) in saved.into_iter().enumerate() {
         if i == 0 {
-            if let Some(ref path) = cli_path {
+            // The launch folder replaces the active pane's saved one, unless
+            // it is home or the root (`planWindowLaunch`, `0b18a53d8`).
+            let home = AppState::get(cx).home.clone();
+            if let Some(path) =
+                crate::domain::launch_routing::session_override(cli_path.as_deref(), &home)
+            {
                 win = win.with_override_path(path);
             }
         }
@@ -315,6 +342,25 @@ pub fn open_session_windows(
         }
     }
     opened
+}
+
+/// Opens a shell window with `gpui_kit::open_window` and clears the kit
+/// root's surface fill. gpui-component's root paints the theme background
+/// under the whole window; the workspace paints its own body (rounded the
+/// same way), so the root's opaque fill only hid the native material a
+/// translucent window was built with (#1757).
+pub fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+    let (handle, view) = gpui_kit::open_window(options, cx, build)?;
+    handle.update(cx, |_, window, cx| {
+        gpui_kit::base::Root::update(window, cx, |root, _, _| {
+            root.style().background = Some(transparent_black().into());
+        })
+    })?;
+    Ok((handle, view))
 }
 
 /// Opens a workspace window for `request`.
@@ -335,7 +381,7 @@ pub fn open_workspace_window(
             size: size(px(1200.), px(800.)),
         }));
     }
-    match gpui_kit::open_window(opts, cx, move |window, cx| {
+    match open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::opened(request, window, cx))
     }) {
         Ok(handle) => Some(handle),
@@ -478,8 +524,132 @@ pub fn tear_off_tab(
     Some(opened)
 }
 
+/// Opens a launch another process handed over (`model::single_instance`,
+/// `native-launch.ts`): with `new_tab`, a tab of the focused (else last
+/// focused) window, which comes to the front; otherwise a new window over
+/// that one with the path selected in its address bar, as New Window opens
+/// one (`openNewWindow`). `false` when the launch was refused (invalid,
+/// or the app is quitting, so a window opened now would be lost): the
+/// handing-over process is not answered and tries again.
+pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &mut App) -> bool {
+    use crate::domain::launch_routing::{choose_target, Candidate};
+    if !request.is_valid() || !accepts_launches(cx) {
+        return false;
+    }
+    let active = cx.active_window().map(|w| w.window_id().as_u64());
+    let (candidates, recent) = {
+        let state = AppState::get(cx);
+        let candidates: Vec<Candidate> = state
+            .window_order
+            .iter()
+            .filter(|id| state.workspaces.contains_key(id))
+            .filter_map(|&id| {
+                let entry = state.windows.get(&id)?;
+                Some(Candidate {
+                    id,
+                    visible: entry.visible && !entry.closing,
+                    focused: active == Some(entry.handle.window_id().as_u64()),
+                })
+            })
+            .collect();
+        (candidates, state.focus_history.clone())
+    };
+    let target = choose_target(&candidates, &recent).and_then(|id| {
+        let handle = AppState::get(cx).windows.get(&id)?.handle;
+        Some((handle, workspace_of(handle, cx)?))
+    });
+    match (request.new_tab, target) {
+        (true, Some((handle, ws))) => {
+            let _ = handle.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.new_tab_at(&request.path, window, cx));
+                // `window_launch.rs` un-minimises the target first; GPUI's
+                // activation does that itself (Windows `SW_RESTORE` when
+                // iconic, macOS `makeKeyAndOrderFront`, X11
+                // `_NET_ACTIVE_WINDOW`; on Wayland it is the compositor's
+                // call on the activation token).
+                window.activate_window();
+            });
+        }
+        (_, target) => {
+            let parent =
+                target.and_then(|(handle, _)| handle.update(cx, |_, w, _| w.bounds()).ok());
+            open_workspace_window(
+                WindowRequest {
+                    path: request.path,
+                    parent,
+                    focus_address: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+    }
+    true
+}
+
+/// Whether a handed-over launch can be opened now: not once the app is
+/// quitting.
+fn accepts_launches(cx: &App) -> bool {
+    cx.try_global::<AppState>().is_some_and(|s| !s.quitting)
+}
+
+/// Serves launches handed over by later processes of this profile. A
+/// launch is answered only once the main thread took it
+/// (`single_instance::Delivery::accept`); on quit the socket stops
+/// answering while the profile stays locked until the process exits, so
+/// a relaunch meanwhile waits and takes over instead of being swallowed.
+#[cfg(target_os = "linux")]
+fn serve_launches(owner: crate::model::single_instance::Owner, cx: &mut App) {
+    use futures::StreamExt as _;
+    // Kept for the life of the process: dropping it would release the
+    // profile while the quit path still writes `gpui-state.json`.
+    static SERVING: std::sync::OnceLock<crate::model::single_instance::Serving> =
+        std::sync::OnceLock::new();
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    let serving = owner.serve(move |delivery| {
+        let _ = tx.unbounded_send(delivery);
+    });
+    let _ = SERVING.set(serving);
+    cx.on_app_quit(|_| {
+        if let Some(serving) = SERVING.get() {
+            serving.stop();
+        }
+        async {}
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while let Some(delivery) = rx.next().await {
+            cx.update(|cx| take_launch(delivery, cx));
+        }
+    })
+    .detach();
+}
+
+/// Opens a handed-over launch if the app takes it, answering the process
+/// that handed it over; a launch the app refuses, or one the listener
+/// already gave up on, is left for that process to try again.
+#[cfg(target_os = "linux")]
+pub fn take_launch(delivery: crate::model::single_instance::Delivery, cx: &mut App) -> bool {
+    let request = delivery.request.clone();
+    if !request.is_valid() || !accepts_launches(cx) || !delivery.accept() {
+        return false;
+    }
+    route_launch(request, cx)
+}
+
+/// The process's own launch: its folder, and on Linux the profile it owns
+/// (`model::single_instance`), whose handed-over launches it serves.
+pub struct Launch {
+    pub start: Option<String>,
+    #[cfg(target_os = "linux")]
+    pub owner: Option<crate::model::single_instance::Owner>,
+}
+
 /// Entry point for the binary.
-pub fn run(start: Option<String>) {
+pub fn run(launch: Launch) {
+    let start = launch.start;
+    #[cfg(target_os = "linux")]
+    let owner = launch.owner;
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -542,6 +712,10 @@ pub fn run(start: Option<String>) {
             .detach();
             init(state, cx);
             drives::start(cx);
+            #[cfg(target_os = "linux")]
+            if let Some(owner) = owner {
+                serve_launches(owner, cx);
+            }
             open_session_windows(start, cx);
             cx.activate(true);
         });

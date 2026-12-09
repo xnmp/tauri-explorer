@@ -53,6 +53,10 @@ pub struct Settings {
     /// Minimise / maximise / close in the title row (off macOS). Off, a
     /// lone single-pane tab hides the whole row (`domain::titlebar`).
     pub show_window_controls: bool,
+    /// macOS: tabs in the title bar with the traffic lights laid over it
+    /// (`integratedTitleBar`, default off). A window keeps what it was
+    /// built with ("requires restart").
+    pub integrated_title_bar: bool,
     pub nav_bar_buttons: NavBarButtons,
     pub yazi_navigation: bool,
     /// Folder Peek (#1238): folders expand in place; List flows into
@@ -174,6 +178,7 @@ impl Default for Settings {
             show_address_bar: true,
             show_status_bar: true,
             show_window_controls: true,
+            integrated_title_bar: false,
             nav_bar_buttons: NavBarButtons::default(),
             yazi_navigation: true,
             folder_peek: true,
@@ -379,6 +384,7 @@ impl Settings {
             ShowAddressBar => Bool(self.show_address_bar),
             ShowStatusBar => Bool(self.show_status_bar),
             ShowWindowControls => Bool(self.show_window_controls),
+            IntegratedTitleBar => Bool(self.integrated_title_bar),
             NavBack => Bool(self.nav_bar_buttons.back),
             NavForward => Bool(self.nav_bar_buttons.forward),
             NavUp => Bool(self.nav_bar_buttons.up),
@@ -423,6 +429,7 @@ impl Settings {
                     ShowAddressBar => &mut next.show_address_bar,
                     ShowStatusBar => &mut next.show_status_bar,
                     ShowWindowControls => &mut next.show_window_controls,
+                    IntegratedTitleBar => &mut next.integrated_title_bar,
                     NavBack => &mut next.nav_bar_buttons.back,
                     NavForward => &mut next.nav_bar_buttons.forward,
                     NavUp => &mut next.nav_bar_buttons.up,
@@ -492,6 +499,7 @@ pub enum SettingKey {
     ShowAddressBar,
     ShowStatusBar,
     ShowWindowControls,
+    IntegratedTitleBar,
     NavBack,
     NavForward,
     NavUp,
@@ -617,6 +625,7 @@ impl SettingRow {
             ShowAddressBar => "show-address-bar",
             ShowStatusBar => "show-status-bar",
             ShowWindowControls => "show-window-controls",
+            IntegratedTitleBar => "integrated-title-bar",
             NavBack => "nav-back",
             NavForward => "nav-forward",
             NavUp => "nav-up",
@@ -787,6 +796,14 @@ pub const ROWS: &[SettingRow] = &[
         Appearance,
         "Show Window Controls",
         "Display minimize, maximize and close buttons",
+        [],
+        TOGGLE
+    ),
+    row!(
+        IntegratedTitleBar,
+        Appearance,
+        "Integrated Title Bar",
+        "Show tabs in the title bar alongside window controls (requires restart)",
         [],
         TOGGLE
     ),
@@ -1060,10 +1077,15 @@ pub fn matches_query(query: &str, terms: &[&str]) -> bool {
     })
 }
 
-/// Whether a row applies on this platform: macOS keeps its traffic lights,
-/// so it has no window-controls row (`{#if !isMac}` in `SettingsDialog`).
-fn on_platform(row: &SettingRow) -> bool {
-    !(cfg!(target_os = "macos") && row.key == SettingKey::ShowWindowControls)
+/// Whether a row applies on this platform (`settingsSectionRows`): macOS
+/// keeps its traffic lights, so it has no window-controls row, and only
+/// macOS has the integrated title bar.
+fn on_platform(row: &SettingRow, is_mac: bool) -> bool {
+    match row.key {
+        SettingKey::ShowWindowControls => !is_mac,
+        SettingKey::IntegratedTitleBar => is_mac,
+        _ => true,
+    }
 }
 
 pub fn row_matches(row: &SettingRow, query: &str) -> bool {
@@ -1078,6 +1100,7 @@ pub fn row_matches(row: &SettingRow, query: &str) -> bool {
 pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)> {
     visible_sections_for(
         query,
+        cfg!(target_os = "macos"),
         explorer_platform::translucency::platform_material().is_some(),
         false,
     )
@@ -1088,6 +1111,7 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
 /// translucency off, the opacity row is hidden).
 pub fn visible_sections_for(
     query: &str,
+    is_mac: bool,
     translucency_available: bool,
     translucency_on: bool,
 ) -> Vec<(Section, Vec<&'static SettingRow>)> {
@@ -1098,7 +1122,7 @@ pub fn visible_sections_for(
                 .iter()
                 .filter(|r| {
                     r.section == section
-                        && on_platform(r)
+                        && on_platform(r, is_mac)
                         && match r.key {
                             SettingKey::Translucency => translucency_available,
                             SettingKey::TranslucencyOpacity => {

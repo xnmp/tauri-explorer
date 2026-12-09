@@ -27,11 +27,10 @@ pub const CONTROLS_GAP: f32 = 4.0;
 /// Whether the buttons render (`effectiveWindowControls`): the Show Window
 /// Controls setting, never on macOS.
 pub fn draws_controls(cx: &App) -> bool {
+    let state = crate::ui::app_state::AppState::get(cx);
     crate::domain::titlebar::effective_window_controls(
-        crate::ui::app_state::AppState::get(cx)
-            .settings
-            .show_window_controls,
-        cfg!(target_os = "macos"),
+        state.settings.show_window_controls,
+        state.window_os.is_mac(),
     )
 }
 
@@ -51,12 +50,30 @@ impl Control {
         }
     }
 
+    /// The button's name (`title`/`aria-label` in `TitleBar.svelte`).
+    fn label(self, maximized: bool) -> &'static str {
+        match self {
+            Control::Minimize => "Minimize",
+            Control::Maximize => maximize_label(maximized),
+            Control::Close => "Close",
+        }
+    }
+
     fn area(self) -> WindowControlArea {
         match self {
             Control::Minimize => WindowControlArea::Min,
             Control::Maximize => WindowControlArea::Max,
             Control::Close => WindowControlArea::Close,
         }
+    }
+}
+
+/// The maximise button's name: Restore while the window is maximised.
+pub fn maximize_label(maximized: bool) -> &'static str {
+    if maximized {
+        "Restore"
+    } else {
+        "Maximize"
     }
 }
 
@@ -102,6 +119,10 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .justify_center()
             .rounded(tk.px(8.))
             .hover(move |s| s.bg(hover_bg))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(control.label(maximized))
+                    .build(window, cx)
+            })
             // Windows hit-tests these areas natively (HTMIN / HTMAX /
             // HTCLOSE, snap layouts on maximise). It hands the non-client
             // press to GPUI first, and a press GPUI handles never reaches
@@ -166,13 +187,22 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
 /// The title row: a press that nothing below took (tabs and buttons call
 /// `prevent_default`) moves the window once the pointer moves; a double
 /// click maximises; a right click under client decorations opens the
-/// window menu. Callers add `.test_support()` (it changes the type).
+/// window menu. `traffic_lights` (a window built with the macOS integrated
+/// title bar) starts the row's content past the lights laid over it
+/// (`.titlebar.integrated`). Callers add `.test_support()` (it changes the
+/// type).
 ///
 /// The Windows caption area (`WindowControlArea::Drag`) goes on the tab room
 /// beside the buttons, never on this row: Windows returns the first
 /// registered area under the pointer, and a parent registers before its
 /// children, so a draggable row would answer HTCAPTION over the buttons.
-pub fn title_row(height: Pixels, bg: Hsla, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub fn title_row(
+    height: Pixels,
+    bg: Hsla,
+    traffic_lights: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let should_move = window.use_keyed_state("title-row-move", cx, |_, _| false);
     let client = matches!(window.window_decorations(), Decorations::Client { .. });
     let (down, up, out, moved) = (
@@ -191,7 +221,9 @@ pub fn title_row(height: Pixels, bg: Hsla, window: &mut Window, cx: &mut App) ->
         .w_full()
         .h(height)
         .bg(bg)
-        .when(cfg!(target_os = "macos"), |d| d.pl(px(70.)))
+        .when(traffic_lights, |d| {
+            d.pl(px(crate::domain::titlebar::TRAFFIC_LIGHT_INSET))
+        })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             let take = !window.default_prevented();
             down.update(cx, |m, _| *m = take);

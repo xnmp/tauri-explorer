@@ -4,9 +4,10 @@
 //! setting off, or on Linux and Windows 10 (no material), the window is
 //! opaque, as the WebView's is there.
 //!
-//! The shell's surfaces are still painted opaque, so a material only shows
-//! once they adopt the WebView's `--material-surface-coverage` (0.82); the
-//! choice of backdrop is already the platform's.
+//! A window gets its background when it is built (`ui::window_options`)
+//! and keeps it, as its surfaces keep the material's coverage
+//! (`ui::layout::window_material`): the WebView fixes a window's material
+//! at creation too (#1757).
 
 use explorer_platform::translucency::Material;
 use gpui_kit::WindowBackgroundAppearance;
@@ -19,14 +20,6 @@ pub fn background(material: Option<Material>, enabled: bool) -> WindowBackground
         Some(Material::Vibrancy | Material::Acrylic) => WindowBackgroundAppearance::Blurred,
         Some(Material::Mica) => WindowBackgroundAppearance::MicaBackdrop,
     }
-}
-
-/// This platform's background for the setting.
-pub fn for_platform(enabled: bool) -> WindowBackgroundAppearance {
-    background(
-        explorer_platform::translucency::platform_material(),
-        enabled,
-    )
 }
 
 #[cfg(test)]
@@ -81,6 +74,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_is_always_opaque() {
-        assert_eq!(super::for_platform(true), B::Opaque);
+        let linux = explorer_platform::translucency::platform_material();
+        assert_eq!(background(linux, true), B::Opaque);
     }
 }

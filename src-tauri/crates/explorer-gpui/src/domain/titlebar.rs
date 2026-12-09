@@ -9,8 +9,47 @@
 //! (`showWindowControls`, which users on tiling compositors turn off) a
 //! lone single-pane tab hides the whole row.
 //!
-//! This shell has no integrated macOS title bar (it keeps the native one),
-//! so `integratedTitleBar` is always off here.
+//! On macOS the integrated title bar (`integratedTitleBar`, macOS only in
+//! Settings, applied when a window is built) hides the native title and
+//! lays the traffic lights over this row, which then stays open for one
+//! tab and starts its tabs past the lights. Off, macOS keeps its native
+//! title bar above the row.
+
+/// The platform a window's chrome follows. The app takes this build's
+/// (`WindowOs::current`); tests pick one, so the macOS and Windows
+/// chrome rules run on any host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOs {
+    Linux,
+    Mac,
+    Windows,
+}
+
+impl WindowOs {
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            WindowOs::Mac
+        } else if cfg!(target_os = "windows") {
+            WindowOs::Windows
+        } else {
+            WindowOs::Linux
+        }
+    }
+
+    pub fn is_mac(self) -> bool {
+        self == WindowOs::Mac
+    }
+}
+
+/// `.titlebar.integrated`'s `padding-left`: room for the traffic lights.
+pub const TRAFFIC_LIGHT_INSET: f32 = 70.0;
+
+/// Whether a window built now gets the integrated title bar: macOS with
+/// the setting on (`titleBarStyle: "overlay"`, `hiddenTitle`). The setting
+/// says "requires restart": a window keeps what it was built with.
+pub fn integrated_title_bar(os: WindowOs, setting: bool) -> bool {
+    os.is_mac() && setting
+}
 
 /// Whether the custom minimise / maximise / close controls render
 /// (`effectiveWindowControls`): the setting, never on macOS, whose native
@@ -21,9 +60,14 @@ pub fn effective_window_controls(show_window_controls: bool, is_mac: bool) -> bo
 }
 
 /// Whether something other than the tabs holds the title row open
-/// (`titleRowHeldOpen`): window controls that actually render.
-pub fn title_row_held_open(show_window_controls: bool, is_mac: bool) -> bool {
-    effective_window_controls(show_window_controls, is_mac)
+/// (`titleRowHeldOpen`): the integrated title bar (the traffic lights sit
+/// in the row) or window controls that actually render.
+pub fn title_row_held_open(
+    integrated_title_bar: bool,
+    show_window_controls: bool,
+    is_mac: bool,
+) -> bool {
+    integrated_title_bar || effective_window_controls(show_window_controls, is_mac)
 }
 
 /// Whether the strip has content of its own worth a row
@@ -34,9 +78,9 @@ pub fn show_window_tab_bar(tab_count: usize, active_tab_renameable: bool) -> boo
 }
 
 /// Whether the tab strip, and with it the title row, renders
-/// (`showTabStrip`; `showTitleBar` adds only the integrated title bar,
-/// which this shell does not have). `row_held_open` is required on
-/// purpose; the WebView lost this clause once when it was defaultable.
+/// (`showTabStrip`; `showTitleBar` adds nothing that `row_held_open` does
+/// not already hold). `row_held_open` is required on purpose; the WebView
+/// lost this clause once when it was defaultable (`5ca49d760`).
 pub fn show_tab_strip(tab_count: usize, active_tab_renameable: bool, row_held_open: bool) -> bool {
     show_window_tab_bar(tab_count, active_tab_renameable) || row_held_open
 }
@@ -100,8 +144,26 @@ mod tests {
     }
 
     #[test]
+    fn the_integrated_title_bar_holds_the_row_and_is_macos_only() {
+        assert!(show_tab_strip(
+            1,
+            false,
+            title_row_held_open(true, false, true)
+        ));
+        assert!(!show_tab_strip(
+            1,
+            false,
+            title_row_held_open(false, true, true)
+        ));
+        assert!(integrated_title_bar(WindowOs::Mac, true));
+        assert!(!integrated_title_bar(WindowOs::Mac, false));
+        assert!(!integrated_title_bar(WindowOs::Linux, true));
+        assert!(!integrated_title_bar(WindowOs::Windows, true));
+    }
+
+    #[test]
     fn a_lone_tab_shows_only_while_drawn_controls_hold_the_row_open() {
-        let held = |show, mac| title_row_held_open(show, mac);
+        let held = |show, mac| title_row_held_open(false, show, mac);
         assert!(show_tab_strip(1, false, held(true, false)));
         assert!(
             !show_tab_strip(1, false, held(false, false)),

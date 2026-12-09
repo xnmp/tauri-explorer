@@ -217,7 +217,41 @@ impl Store {
         dirs::config_dir().map(|d| d.join("tauri-explorer").join("gpui-state.json"))
     }
 
-    /// Loads, tolerating a missing or malformed file (defaults instead).
+    /// Opens the store for this process (`AppState::new`): a missing or
+    /// empty file is a fresh store; a file that does not parse is moved
+    /// aside to `<name>.corrupt-<time>` before anything replaces it, and
+    /// [`Opened::set_aside`] says so, for the user to hear (W-R1). A file
+    /// that cannot be read (permissions, a folder, an I/O error) is no
+    /// evidence of corruption: it stays where it is, and
+    /// [`Opened::persist`] is false so this session never writes over it.
+    /// Temp files a crashed write left behind are swept first.
+    pub fn open(path: &Path, now_ms: i64) -> Opened {
+        crate::model::atomic_file::sweep_stale_temps(path);
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Opened::fresh(Store::default());
+            }
+            Err(e) => return Opened::unreadable(path, e),
+        };
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Opened::fresh(Store::default());
+        }
+        match serde_json::from_slice::<Store>(&bytes) {
+            Ok(store) => Opened::fresh(store.capped()),
+            Err(e) => Opened::corrupt(path, now_ms, e.to_string()),
+        }
+    }
+
+    fn capped(mut self) -> Self {
+        self.frecency.truncate(MAX_FRECENCY_ENTRIES);
+        self.recent.truncate(MAX_RECENT_ENTRIES);
+        self
+    }
+
+    /// Reads the file as it is, tolerating a missing or malformed one
+    /// (defaults instead) and changing nothing on disk. The app opens its
+    /// store with [`Store::open`]; this is for reading a snapshot back.
     pub fn load(path: &Path) -> Self {
         let mut store: Store = std::fs::read(path)
             .ok()
@@ -409,14 +443,82 @@ impl Store {
     }
 }
 
-/// Temp file + rename, so a reader never sees half a file.
+/// Temp file of this write's own + rename, so neither a reader nor a
+/// concurrent writer ever sees half a file (`model::atomic_file`, W-R1).
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    crate::model::atomic_file::write(path, bytes)
+}
+
+/// What [`Store::open`] found.
+#[derive(Debug)]
+pub struct Opened {
+    pub store: Store,
+    /// The unusable file was kept here; the store starts fresh.
+    pub set_aside: Option<PathBuf>,
+    /// Why the file was unusable, when it was.
+    pub problem: Option<String>,
+    /// Whether this session may write the file. False when it exists but
+    /// could not be read: a save would replace contents nobody has seen.
+    pub persist: bool,
+}
+
+impl Opened {
+    fn fresh(store: Store) -> Self {
+        Self {
+            store,
+            set_aside: None,
+            problem: None,
+            persist: true,
+        }
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, path)
+
+    fn corrupt(path: &Path, now_ms: i64, why: String) -> Self {
+        let set_aside = match crate::model::atomic_file::set_aside(path, now_ms) {
+            Ok(to) => Some(to),
+            Err(e) => {
+                log::warn!(
+                    "{} is unusable and could not be moved aside: {e}",
+                    path.display()
+                );
+                None
+            }
+        };
+        // Saving is safe once the file is aside; if it could not be moved,
+        // keep it and save nothing, as for an unreadable one.
+        let persist = set_aside.is_some();
+        Self {
+            store: Store::default(),
+            set_aside,
+            problem: Some(why),
+            persist,
+        }
+    }
+
+    fn unreadable(path: &Path, e: std::io::Error) -> Self {
+        log::warn!("{} could not be read: {e}", path.display());
+        Self {
+            store: Store::default(),
+            set_aside: None,
+            problem: Some(e.to_string()),
+            persist: false,
+        }
+    }
+
+    /// The toast for an unusable file, if there was one: where its
+    /// contents went, or that the file is untouched and this session's
+    /// changes will not be saved.
+    pub fn notice(&self) -> Option<String> {
+        let problem = self.problem.as_ref()?;
+        Some(match &self.set_aside {
+            Some(to) => format!(
+                "Saved bookmarks, recents and windows could not be read and were reset. The old file was kept as {}",
+                to.display()
+            ),
+            None => format!(
+                "Saved bookmarks, recents and windows could not be read ({problem}). The file was left as it is, and changes in this session will not be saved"
+            ),
+        })
+    }
 }
 
 /// Writes snapshots of `gpui-state.json` in the order they were taken,
@@ -590,6 +692,112 @@ mod tests {
         assert_eq!(Store::load(&path), Store::default());
     }
 
+    /// W-R1: an unreadable store is never silently replaced by defaults.
+    /// It is moved aside, byte for byte, the next save writes a fresh file
+    /// beside it, and the caller has a notice naming where it went.
+    #[test]
+    fn a_corrupt_store_is_kept_aside_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-state.json");
+        let garbage = br#"{"bookmarks":["/kept"],"#.to_vec();
+        std::fs::write(&path, &garbage).unwrap();
+        let opened = Store::open(&path, 1_700_000_000_000);
+        assert_eq!(opened.store, Store::default());
+        let aside = opened.set_aside.clone().expect("moved aside");
+        assert_eq!(
+            aside.file_name().unwrap(),
+            "gpui-state.json.corrupt-1700000000000"
+        );
+        assert_eq!(std::fs::read(&aside).unwrap(), garbage);
+        let notice = opened.notice().expect("a notice");
+        assert!(notice.contains(&aside.display().to_string()), "{notice}");
+        // The fresh store saves beside it; the corrupt copy stays.
+        let mut fresh = opened.store;
+        fresh.add_bookmark("/new");
+        fresh.save(&path).unwrap();
+        assert_eq!(Store::open(&path, 0).store.bookmarks, ["/new"]);
+        assert_eq!(std::fs::read(&aside).unwrap(), garbage);
+        // A wrongly typed required field is corrupt too, not a reset.
+        std::fs::write(&path, br#"{"bookmarks": 5}"#).unwrap();
+        assert!(Store::open(&path, 2).set_aside.is_some());
+    }
+
+    /// An I/O error is not corruption: the file stays where it is, byte
+    /// for byte, and the session must not save over it.
+    #[test]
+    fn an_unreadable_store_is_left_alone_and_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be: reading it fails (EISDIR on
+        // Unix, access denied on Windows), never NotFound.
+        let path = dir.path().join("gpui-state.json");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inside"), b"kept").unwrap();
+        let opened = Store::open(&path, 7);
+        assert_eq!(opened.store, Store::default());
+        assert!(!opened.persist, "nothing may replace it this session");
+        assert_eq!(opened.set_aside, None, "not moved aside");
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read(path.join("inside")).unwrap(), b"kept");
+        let notice = opened.notice().expect("a notice");
+        assert!(notice.contains("will not be saved"), "{notice}");
+        let siblings: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(siblings, ["gpui-state.json"], "no corrupt copy");
+        // A parse failure still persists once the file is aside.
+        let other = dir.path().join("other.json");
+        std::fs::write(&other, b"{torn").unwrap();
+        assert!(Store::open(&other, 7).persist);
+    }
+
+    /// A write killed between creating its temp file and the rename
+    /// leaves `.<name>.tmp-<pid>-<seq>` behind; the next open sweeps it,
+    /// but never a temp file another process may be writing right now.
+    #[test]
+    fn open_sweeps_temp_files_a_crashed_write_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-state.json");
+        let crashed = dir.path().join(".gpui-state.json.tmp-4242-7");
+        let in_flight = dir.path().join(".gpui-state.json.tmp-4243-1");
+        let unrelated = dir.path().join(".settings.json.tmp-4242-7");
+        for p in [&crashed, &in_flight, &unrelated] {
+            std::fs::write(p, b"{half").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&crashed, &unrelated] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let opened = Store::open(&path, 0);
+        assert!(opened.persist && opened.notice().is_none());
+        assert!(!crashed.exists(), "an old temp file of this store goes");
+        assert!(in_flight.exists(), "a fresh one may be another writer's");
+        assert!(unrelated.exists(), "another file's temp files are not ours");
+    }
+
+    #[test]
+    fn a_missing_or_empty_store_opens_fresh_without_a_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-state.json");
+        let missing = Store::open(&path, 0);
+        assert!(missing.notice().is_none() && missing.set_aside.is_none());
+        std::fs::write(&path, b"  \n").unwrap();
+        let empty = Store::open(&path, 0);
+        assert!(empty.notice().is_none());
+        assert!(path.exists(), "an empty file is not moved");
+        let mut s = Store::default();
+        s.add_bookmark("/b");
+        s.save(&path).unwrap();
+        let read = Store::open(&path, 0);
+        assert_eq!(read.store.bookmarks, ["/b"]);
+        assert!(read.notice().is_none());
+    }
+
     #[test]
     fn a_bad_keybinding_entry_does_not_reset_the_store() {
         let dir = tempfile::tempdir().unwrap();
@@ -606,6 +814,27 @@ mod tests {
         assert_eq!(loaded.keybindings["edit.paste"], None);
         std::fs::write(&path, br#"{"bookmarks":["/b"],"keybindings":"nope"}"#).unwrap();
         assert_eq!(Store::load(&path).bookmarks, ["/b"]);
+    }
+
+    /// #167 (`a04284eb3`): a saved session whose windows lack a tab array
+    /// (or is not a list at all) restores nothing, so the launch opens a
+    /// fresh window, and never costs the rest of the store or a notice.
+    #[test]
+    fn a_malformed_session_opens_fresh_and_keeps_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        for session in [
+            r#"[{"tabs":{}},{"activeTab":0}]"#,
+            r#"{"left":{},"right":{}}"#,
+            r#"[{"tabs":"x"}]"#,
+        ] {
+            let json = format!(r#"{{"bookmarks":["/b"],"session":{session}}}"#);
+            std::fs::write(&path, json).unwrap();
+            let opened = Store::open(&path, 1);
+            assert!(opened.notice().is_none(), "{session}");
+            assert_eq!(opened.store.bookmarks, ["/b"], "{session}");
+            assert!(opened.store.session.is_empty(), "{session}");
+        }
     }
 
     #[test]
@@ -655,6 +884,11 @@ mod tests {
             b"three",
             "clones share order"
         );
-        assert!(!path.with_extension("json.tmp").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.contains(".tmp")))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

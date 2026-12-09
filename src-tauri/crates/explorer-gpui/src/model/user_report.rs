@@ -9,7 +9,7 @@
 //! older report completing. A clear invalidates every attachment read in
 //! flight by bumping a generation.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::domain::user_report::{self, Kind, Usage};
 
@@ -268,15 +268,11 @@ impl Drafts {
     }
 }
 
-/// Writes a draft's JSON to `file` (temp file and rename, so a crash
-/// mid-write never leaves half a draft).
+/// Writes a draft's JSON to `file` (a temp file of its own and a rename,
+/// so a crash or a second writer never leaves half a draft:
+/// `model::atomic_file`).
 pub fn write(file: &Path, json: &str) -> std::io::Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp: PathBuf = file.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, file)
+    crate::model::atomic_file::write(file, json.as_bytes())
 }
 
 #[cfg(test)]

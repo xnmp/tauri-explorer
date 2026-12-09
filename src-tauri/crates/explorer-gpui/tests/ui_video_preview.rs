@@ -6,8 +6,11 @@
 //! The decoder, the sound output and the clock are the fakes of
 //! `model::video::testing`: frames are solid red for the first three
 //! seconds and blue after (as the checked-in fixture is), the clock moves
-//! only when a test moves it, and no process starts and no audio device
-//! opens. `model::video::ffmpeg`'s own tests decode the real fixture.
+//! only when a test moves it, and no audio device opens. The player starts
+//! no process, but the platform still runs its own: the Details view's
+//! duration column probes media with ffmpeg (`media_duration`), and the
+//! FFmpeg-path test runs a stand-in binary. `model::video::ffmpeg`'s own
+//! tests decode the real fixture.
 
 mod common;
 
@@ -67,6 +70,14 @@ fn probe(width: u32, height: u32, audio: bool) -> Probe {
 /// z-last.txt}: clip is a silent 1920x1080 video, talk has sound, broken
 /// probes but cannot decode, gone vanished after listing.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, explorer_gpui::ui::app_state::BlockingPool::Executor)
+}
+
+/// [`fixture`], its blocking work (the probe) on `blocking`.
+fn fixture_with(
+    cx: &mut TestAppContext,
+    blocking: explorer_gpui::ui::app_state::BlockingPool,
+) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -90,7 +101,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
-        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.blocking = blocking;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         let record = launched.clone();
@@ -592,6 +603,103 @@ fn fullscreen_decodes_at_the_larger_size(cx: &mut TestAppContext) {
     assert_eq!(fx.decoder.live_video(), 1, "the docked stream was killed");
 }
 
+/// End, Right near the end and a fullscreen switch after playback ended
+/// all decode from at or past the last frame: the last frame shows, paused
+/// at the end, never "not supported" (the WebView pauses on it).
+#[gpui_kit::test]
+fn the_end_shows_the_last_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    focus(cx, &fx, None);
+    let at_the_end = |cx: &mut TestAppContext, why: &str| {
+        assert_eq!(video(cx, &fx, |v| v.message()), None, "{why}");
+        assert!(video(cx, &fx, |v| v.is_ready()), "{why}: still playable");
+        let (pts, size, centre) = video(cx, &fx, |v| v.shown_frame()).unwrap();
+        assert!(pts > 5.5, "{why}: the last frame, not {pts}");
+        assert_eq!(centre, [0, 0, 255, 255], "{why}");
+        assert_eq!(time(cx, &fx), "0:06 / 0:06", "{why}");
+        size
+    };
+    keys(cx, &fx, "end");
+    at_the_end(cx, "End");
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "right");
+    assert!(video(cx, &fx, |v| v.shown_frame().unwrap().0) < 5.5);
+    keys(cx, &fx, "right");
+    let docked = at_the_end(cx, "Right within five seconds of the end");
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "space");
+    play_for(cx, &fx, 6.5);
+    assert!(!playing(cx, &fx), "ended");
+    keys(cx, &fx, "f");
+    assert!(fullscreen(cx, &fx));
+    let full = at_the_end(cx, "fullscreen after the end");
+    assert!(full.0 > docked.0, "decoded larger: {full:?}");
+}
+
+/// A frame leaves the GPU atlas with its player: when another file is
+/// selected and when the preview is hidden, not when the window closes.
+#[gpui_kit::test]
+fn a_released_player_takes_its_frame_out_of_the_atlas(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for leave in ["another file", "the preview hidden"] {
+        open(cx, &fx, "cl");
+        let image = video(cx, &fx, |v| v.shown_image()).unwrap();
+        assert!(
+            with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)),
+            "{leave}: drawn, in the atlas"
+        );
+        if leave == "another file" {
+            select(cx, &fx, "z-");
+        } else {
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            assert!(!exists(cx, &fx, "preview-pane"));
+        }
+        assert!(player(cx, &fx).is_none(), "{leave}");
+        assert!(
+            !with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)),
+            "{leave}: the frame left the atlas"
+        );
+        if leave == "another file" {
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            run(cx, &fx, CommandId::TogglePreviewPane);
+        }
+    }
+}
+
+/// Leaving a video while ffmpeg still probes it (a stalled mount) stops
+/// the probe at once rather than at its deadline.
+#[gpui_kit::test]
+fn leaving_a_video_stops_its_probe(cx: &mut TestAppContext) {
+    // The probe blocks, so it runs on the platform's blocking threads, as
+    // in the app.
+    let fx = fixture_with(cx, explorer_gpui::ui::app_state::BlockingPool::Platform);
+    fs::write(fx.root.join("slow.webm"), CLIP).unwrap();
+    fx.decoder.add(
+        "slow.webm",
+        FakeMedia::colors(probe(320, 180, false)).slow_probe(),
+    );
+    fx.watcher.changed(&fx.root);
+    select(cx, &fx, "sl");
+    // Shown, without waiting for the probe.
+    cx.simulate_keystrokes(fx.handle, "space");
+    cx.run_until_parked();
+    let probing = player(cx, &fx).expect("the player shows");
+    assert!(!probing.read_with(cx, |v, _| v.is_idle()), "still probing");
+    drop(probing);
+    cx.simulate_keystrokes(fx.handle, "space");
+    cx.run_until_parked();
+    assert!(player(cx, &fx).is_none(), "the preview is hidden");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while fx.decoder.cancelled_probes() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the probe ran on after its player went"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 // ── Sound (`video-companion-audio.spec.ts`, #1425) ───────────────────────
 
 /// A video with sound plays it from where playback stands, on the sound's
@@ -604,7 +712,7 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
     keys(cx, &fx, "right");
     keys(cx, &fx, "space");
     assert_eq!(fx.decoder.audio_starts(), [5.0], "the sound starts at 0:05");
-    assert_eq!(fx.sink.open_now(), 1);
+    assert_eq!(fx.sink.sounding(), 1);
     fx.sink.stall(true);
     play_for(cx, &fx, 0.5);
     assert_eq!(
@@ -621,11 +729,15 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
     assert!(video(cx, &fx, |v| v.position()) > 5.4);
     assert_eq!(video(cx, &fx, |v| v.audio_note()), None);
     keys(cx, &fx, "k");
-    assert_eq!(fx.sink.open_now(), 0, "pausing stops the sound");
+    assert_eq!(fx.sink.sounding(), 0, "pausing stops the sound");
     assert_eq!(fx.decoder.live_audio(), 0, "and kills its decoder");
     keys(cx, &fx, "home");
     keys(cx, &fx, "space");
     assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0]);
+    // Pause, seek and resume reuse the one device the player opened.
+    keys(cx, &fx, "right");
+    assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0, 5.0]);
+    assert_eq!((fx.sink.opened(), fx.sink.open_now()), (1, 1));
 }
 
 /// A device that never plays is given up after the grace period: "Audio
@@ -643,7 +755,7 @@ fn silent_output_falls_back_to_the_monotonic_clock(cx: &mut TestAppContext) {
     );
     play_for(cx, &fx, 1.0);
     assert!(video(cx, &fx, |v| v.position()) >= 0.9, "the picture moves");
-    assert_eq!(fx.sink.open_now(), 0);
+    assert_eq!(fx.sink.sounding(), 0);
 }
 
 /// The speaker mutes and unmutes (#1425: back to the last audible level),

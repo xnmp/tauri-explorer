@@ -18,6 +18,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -156,6 +157,24 @@ impl<T> Frames<T> {
         self.drawn = self.shown.is_some();
         std::mem::take(&mut self.retired)
     }
+
+    /// The player goes: every frame that may be in the atlas leaves it.
+    fn release(&mut self) -> Vec<T> {
+        let mut all = std::mem::take(&mut self.retired);
+        all.extend(self.shown.take());
+        self.drawn = false;
+        all
+    }
+}
+
+/// Set when the player goes, so its probe stops (and kills its child) at
+/// once instead of at its deadline.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 /// What the stage measured in its last frame.
@@ -200,6 +219,7 @@ pub struct VideoPlayer {
     /// Whether the current click sequence began in fullscreen (#2010).
     fullscreen_at_first_click: bool,
     save_error: Option<String>,
+    probe_cancel: CancelOnDrop,
     probe_task: Option<Task<()>>,
     tick_task: Option<Task<()>>,
     action_task: Option<Task<()>>,
@@ -257,6 +277,7 @@ impl VideoPlayer {
             drag: None,
             fullscreen_at_first_click: false,
             save_error: None,
+            probe_cancel: CancelOnDrop(Arc::default()),
             probe_task: None,
             tick_task: None,
             action_task: None,
@@ -264,6 +285,17 @@ impl VideoPlayer {
             controls,
             _tab: tab,
         };
+        // Its frames leave the GPU atlas with it, after the update that
+        // dropped it (a window drawing then is not in the window list).
+        cx.on_release(|this, cx| {
+            let images: Vec<_> = this.frames.release().into_iter().map(|f| f.image).collect();
+            cx.defer(move |cx| {
+                for image in images {
+                    cx.drop_image(image, None);
+                }
+            });
+        })
+        .detach();
         this.probe(cx);
         this
     }
@@ -280,7 +312,8 @@ impl VideoPlayer {
     fn probe(&mut self, cx: &mut Context<Self>) {
         let decoder = AppState::get(cx).video_decoder.clone();
         let native = wire::native(&self.path);
-        let probed = AppState::spawn_blocking(cx, move || decoder.probe(&native));
+        let cancelled = self.probe_cancel.0.clone();
+        let probed = AppState::spawn_blocking(cx, move || decoder.probe(&native, &cancelled));
         self.probe_task = Some(cx.spawn(async move |this, cx| {
             let probed = probed.await;
             this.update(cx, |this, cx| {
@@ -294,6 +327,7 @@ impl VideoPlayer {
                     Err(ProbeError::NoDecoder | ProbeError::Unsupported) => {
                         this.unsupported(cx);
                     }
+                    Err(ProbeError::Cancelled) => {}
                 }
                 cx.notify();
             })
@@ -412,6 +446,11 @@ impl VideoPlayer {
     /// The frame shown: its time, size and centre pixel (RGBA).
     pub fn shown_frame(&self) -> Option<(f64, (u32, u32), [u8; 4])> {
         self.frames.shown().map(|s| (s.pts, s.size, s.center))
+    }
+
+    /// The picture of the frame on screen (what the GPU atlas holds).
+    pub fn shown_image(&self) -> Option<Arc<RenderImage>> {
+        self.frames.shown().map(|s| s.image.clone())
     }
 
     /// "Preparing audio…" or "Audio unavailable".

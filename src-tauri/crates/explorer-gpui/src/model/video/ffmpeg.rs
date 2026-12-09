@@ -9,7 +9,12 @@
 //!   full the thread stops reading and ffmpeg blocks on its pipe, so a
 //!   paused or slow player holds a few frames, never the file (#970).
 //! - Audio: `f32le` PCM in the output's format, read by a thread into a
-//!   ring of [`AUDIO_RING_SECONDS`] of sound.
+//!   ring of [`AUDIO_RING_SECONDS`] of sound (at least two pipe reads). It
+//!   stays on the file's timeline: `aresample=async=1:first_pts=0` fills a
+//!   late start and any gap with silence, so a sample's place in the stream
+//!   is its time from the start asked for.
+//! - A decode from at or past the last frame writes no frame and exits
+//!   cleanly: the stream ended there, not a failure.
 //!
 //! Each child is started, read, killed and reaped by its reader thread; the
 //! source's owner kills it through the same `Child` handle (never by
@@ -38,6 +43,11 @@ const PROBE_TEXT_LIMIT: u64 = 256 * 1024;
 pub const VIDEO_RING: usize = 2;
 /// Seconds of sound decoded ahead of the output.
 pub const AUDIO_RING_SECONDS: f64 = 0.5;
+/// The most one read of the sound pipe takes, in bytes.
+const READ_BYTES: usize = 16 * 1024;
+/// The fewest samples the sound ring holds: two reads, so a reader always
+/// has room for what it read once the output plays some.
+const MIN_RING_SAMPLES: usize = 2 * READ_BYTES / 4;
 
 /// ffmpeg as the decoder.
 pub struct Ffmpeg {
@@ -95,7 +105,7 @@ fn seconds(t: f64) -> String {
 }
 
 impl Decoder for Ffmpeg {
-    fn probe(&self, path: &Path) -> Result<Probe, ProbeError> {
+    fn probe(&self, path: &Path, cancelled: &AtomicBool) -> Result<Probe, ProbeError> {
         if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
             return Err(ProbeError::Unavailable);
         }
@@ -123,6 +133,10 @@ impl Decoder for Ffmpeg {
             match rx.recv_timeout(Duration::from_millis(25)) {
                 Ok(text) => break Some(text),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                // The player went away: its probe stops now.
+                Err(mpsc::RecvTimeoutError::Timeout) if cancelled.load(Ordering::SeqCst) => {
+                    break None
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => break None,
             }
@@ -132,6 +146,9 @@ impl Decoder for Ffmpeg {
         let _ = child.wait();
         if let Ok(reader) = reader {
             let _ = reader.join();
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(ProbeError::Cancelled);
         }
         let probe = text.as_deref().and_then(parse_probe);
         match probe {
@@ -144,14 +161,24 @@ impl Decoder for Ffmpeg {
     }
 
     fn video(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource> {
+        Box::new(self.frames(path, request))
+    }
+
+    fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource> {
+        Box::new(self.pcm(path, start, format))
+    }
+}
+
+impl Ffmpeg {
+    fn frames(&self, path: &Path, request: VideoRequest) -> Frames {
         let (tx, rx) = mpsc::sync_channel(VIDEO_RING);
         let slot = Slot::new();
         let Some(binary) = self.binary() else {
-            return Box::new(Frames {
+            return Frames {
                 rx,
                 slot,
                 done: true,
-            });
+            };
         };
         let mut cmd = command(&binary);
         cmd.args(["-loglevel", "error", "-ss", &seconds(request.start), "-i"])
@@ -179,21 +206,26 @@ impl Decoder for Ffmpeg {
         let spawned = std::thread::Builder::new()
             .name("video-frames".into())
             .spawn(move || read_frames(cmd, request, &thread_slot, &tx));
-        Box::new(Frames {
+        Frames {
             rx,
             slot,
             done: spawned.is_err(),
-        })
+        }
     }
 
-    fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource> {
-        let ring = Arc::new(Ring::new(
-            (format.rate as f64 * format.channels as f64 * AUDIO_RING_SECONDS) as usize,
-        ));
+    fn pcm(&self, path: &Path, start: f64, format: PcmFormat) -> Pcm {
+        let seconds_of_sound =
+            (format.rate as f64 * format.channels as f64 * AUDIO_RING_SECONDS) as usize;
+        let ring = Arc::new(Ring::new(seconds_of_sound.max(MIN_RING_SAMPLES)));
         let slot = Slot::new();
+        let channels = usize::from(format.channels.max(1));
         let Some(binary) = self.binary() else {
             ring.finish(true);
-            return Box::new(Pcm { ring, slot });
+            return Pcm {
+                ring,
+                slot,
+                channels,
+            };
         };
         let mut cmd = command(&binary);
         cmd.args(["-loglevel", "error", "-ss", &seconds(start), "-i"])
@@ -204,6 +236,10 @@ impl Decoder for Ffmpeg {
                 "-vn",
                 "-sn",
                 "-dn",
+                // On the stream's timeline from the start asked for: a late
+                // start and gaps become silence.
+                "-af",
+                "aresample=async=1:first_pts=0",
                 "-ac",
                 &format.channels.to_string(),
                 "-ar",
@@ -222,7 +258,11 @@ impl Decoder for Ffmpeg {
         {
             ring.finish(true);
         }
-        Box::new(Pcm { ring, slot })
+        Pcm {
+            ring,
+            slot,
+            channels,
+        }
     }
 }
 
@@ -262,6 +302,12 @@ impl Slot {
         if let Some(child) = state.child.as_mut() {
             let _ = child.kill();
         }
+    }
+
+    /// The running child's process id.
+    #[cfg(test)]
+    fn pid(&self) -> Option<u32> {
+        self.0.lock().unwrap().child.as_ref().map(Child::id)
     }
 
     fn is_cancelled(&self) -> bool {
@@ -314,9 +360,13 @@ fn read_frames(cmd: Command, request: VideoRequest, slot: &Slot, tx: &SyncSender
     }
     drop(stdout);
     let cancelled = slot.is_cancelled();
-    slot.reap();
+    let clean = slot.reap();
     if !cancelled {
-        let _ = tx.send(if index > 0 {
+        // From at or past the last frame ffmpeg writes none and exits
+        // cleanly: the stream is over there. From the start, no frame is a
+        // file it cannot play.
+        let ended = index > 0 || (clean && request.start > 0.0);
+        let _ = tx.send(if ended {
             Message::Ended
         } else {
             Message::Failed
@@ -389,20 +439,27 @@ impl Ring {
         self.state.lock().unwrap().finished = Some(failed);
     }
 
-    /// Waits for room, then appends; false once the owner let go.
-    fn push(&self, samples: &[f32]) -> bool {
+    /// Appends as room frees up, so a push larger than the ring still goes
+    /// through while the output plays; false once the owner let go.
+    fn push(&self, mut samples: &[f32]) -> bool {
         let mut state = self.state.lock().unwrap();
-        while state.samples.len() + samples.len() > self.capacity {
+        while !samples.is_empty() {
             if self.cancelled.load(Ordering::SeqCst) {
                 return false;
             }
-            state = self
-                .space
-                .wait_timeout(state, Duration::from_millis(50))
-                .unwrap()
-                .0;
+            let room = self.capacity.saturating_sub(state.samples.len());
+            if room == 0 {
+                state = self
+                    .space
+                    .wait_timeout(state, Duration::from_millis(50))
+                    .unwrap()
+                    .0;
+                continue;
+            }
+            let (now, later) = samples.split_at(room.min(samples.len()));
+            state.samples.extend(now);
+            samples = later;
         }
-        state.samples.extend(samples);
         !self.cancelled.load(Ordering::SeqCst)
     }
 }
@@ -412,7 +469,7 @@ fn read_pcm(cmd: Command, slot: &Slot, ring: &Ring) {
         ring.finish(true);
         return;
     };
-    let mut buffer = vec![0u8; 16 * 1024];
+    let mut buffer = vec![0u8; READ_BYTES];
     let mut carry = Vec::with_capacity(4);
     let mut samples = Vec::with_capacity(buffer.len() / 4 + 1);
     let mut produced = false;
@@ -445,6 +502,9 @@ fn read_pcm(cmd: Command, slot: &Slot, ring: &Ring) {
 struct Pcm {
     ring: Arc<Ring>,
     slot: Slot,
+    /// Samples per frame: reads hand out whole frames only, so an underrun
+    /// never shifts the channels.
+    channels: usize,
 }
 
 impl PcmSource for Pcm {
@@ -454,7 +514,7 @@ impl PcmSource for Pcm {
         let Ok(mut state) = self.ring.state.try_lock() else {
             return Pull::Ready(0);
         };
-        let n = out.len().min(state.samples.len());
+        let n = out.len().min(state.samples.len()) / self.channels * self.channels;
         for (slot, sample) in out.iter_mut().zip(state.samples.drain(..n)) {
             *slot = sample;
         }
@@ -487,6 +547,10 @@ mod tests {
         include_bytes!("../../../../../../src/lib/api/fixtures/video-preview.webm");
     /// One second of 64x36 VP8 at 10 fps with a 440 Hz Opus tone.
     const TONE: &[u8] = include_bytes!("../../../tests/fixtures/tone.webm");
+    /// Four seconds of 64x36 VP8; its Opus tone starts at 2s.
+    const LATE_AUDIO: &[u8] = include_bytes!("../../../tests/fixtures/late-audio.mkv");
+    /// An Opus tone at 8 kHz with no packets from 1.03s to 2.05s.
+    const GAP: &[u8] = include_bytes!("../../../tests/fixtures/gap.mkv");
 
     fn ffmpeg() -> Option<Ffmpeg> {
         let found = explorer_platform::thumbnails::ffmpeg_path();
@@ -521,7 +585,7 @@ mod tests {
         let Some(ffmpeg) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
         let video = write(dir.path(), "v.webm", FIXTURE);
-        let probe = ffmpeg.probe(&video).unwrap();
+        let probe = ffmpeg.probe(&video, &AtomicBool::new(false)).unwrap();
         assert_eq!(probe.duration, 6.0);
         assert!(!probe.audio);
         let stream = probe.video.unwrap();
@@ -566,7 +630,7 @@ mod tests {
         let Some(ffmpeg) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
         let tone = write(dir.path(), "tone.webm", TONE);
-        let probe = ffmpeg.probe(&tone).unwrap();
+        let probe = ffmpeg.probe(&tone, &AtomicBool::new(false)).unwrap();
         assert!(probe.audio);
         assert!((probe.duration - 1.0).abs() < 0.1, "{probe:?}");
         let format = PcmFormat {
@@ -595,11 +659,14 @@ mod tests {
         assert!(rms > 0.05, "{rms}");
         // Missing, invalid and silent files.
         assert_eq!(
-            ffmpeg.probe(&dir.path().join("gone.webm")),
+            ffmpeg.probe(&dir.path().join("gone.webm"), &AtomicBool::new(false)),
             Err(ProbeError::Unavailable)
         );
         let invalid = write(dir.path(), "bad.webm", b"not a video container");
-        assert_eq!(ffmpeg.probe(&invalid), Err(ProbeError::Unsupported));
+        assert_eq!(
+            ffmpeg.probe(&invalid, &AtomicBool::new(false)),
+            Err(ProbeError::Unsupported)
+        );
         let fixture = write(dir.path(), "v.webm", FIXTURE);
         let mut none = ffmpeg.audio(&fixture, 0.0, format);
         let end = loop {
@@ -620,14 +687,14 @@ mod tests {
         );
         assert_eq!(pull_all(broken.as_mut()), (Vec::new(), Pull::Failed));
         assert_eq!(
-            Ffmpeg::at(dir.path().join("no-ffmpeg")).probe(&fixture),
+            Ffmpeg::at(dir.path().join("no-ffmpeg")).probe(&fixture, &AtomicBool::new(false)),
             Err(ProbeError::NoDecoder)
         );
     }
 
     /// Decoded sound never piles up past the ring (#970: no whole-file
-    /// buffering): a push that does not fit waits for room, and gives up
-    /// without adding anything once its owner lets go.
+    /// buffering): a push waits for room, takes what fits, and gives up
+    /// once its owner lets go.
     #[test]
     fn the_sound_ring_holds_no_more_than_its_capacity() {
         let ring = Arc::new(Ring::new(1024));
@@ -639,11 +706,206 @@ mod tests {
         });
         assert!(!ring.push(&[0.0; 100]), "a full ring takes no more");
         release.join().unwrap();
-        assert_eq!(ring.state.lock().unwrap().samples.len(), 1000);
+        assert_eq!(ring.state.lock().unwrap().samples.len(), 1024);
     }
 
-    /// Children of dropped sources are gone: their pid no longer names a
-    /// live ffmpeg once the reader reaped it.
+    /// Reads all of `pcm` into `out`, `chunk` samples at a time, each read
+    /// `pace` after the last (an output device's period).
+    fn read_all(pcm: &mut dyn PcmSource, chunk: usize, pace: Duration) -> (Vec<f32>, Pull<usize>) {
+        let (mut samples, mut buffer) = (Vec::new(), vec![0f32; chunk]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match pcm.read(&mut buffer) {
+                Pull::Ready(n) => {
+                    samples.extend_from_slice(&buffer[..n]);
+                    if Instant::now() >= deadline {
+                        return (samples, Pull::Waiting);
+                    }
+                    std::thread::sleep(if n == 0 {
+                        Duration::from_millis(2)
+                    } else {
+                        pace
+                    });
+                }
+                end => return (samples, end),
+            }
+        }
+    }
+
+    fn pcm_on(ring: Ring, channels: usize) -> Pcm {
+        Pcm {
+            ring: Arc::new(ring),
+            slot: Slot::new(),
+            channels,
+        }
+    }
+
+    /// One pipe read can hold more than the ring (an 8 kHz mono output
+    /// rings 4000 samples; a read takes up to 4096): it goes in piece by
+    /// piece as the output plays, never wedging the sound.
+    #[test]
+    fn a_push_larger_than_the_ring_goes_in_as_the_output_plays() {
+        let mut pcm = pcm_on(Ring::new(4000), 1);
+        let ring = pcm.ring.clone();
+        let feeder = std::thread::spawn(move || {
+            let pushed = ring.push(&[0.25; 4096]);
+            ring.finish(false);
+            pushed
+        });
+        let (samples, end) = read_all(&mut pcm, 512, Duration::ZERO);
+        // Let the feeder go if the reads gave up first.
+        drop(pcm);
+        assert!(feeder.join().unwrap(), "the whole read went in");
+        assert_eq!((samples.len(), end), (4096, Pull::Ended));
+    }
+
+    /// The same through real ffmpeg: a slow 8 kHz mono output (a headset's
+    /// hands-free profile) lets the pipe fill, so reads come back full.
+    #[test]
+    fn a_slow_8_khz_mono_output_plays_the_whole_tone() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let tone = write(dir.path(), "tone.webm", TONE);
+        let format = PcmFormat {
+            rate: 8000,
+            channels: 1,
+        };
+        let mut pcm = ffmpeg.pcm(&tone, 0.0, format);
+        // The output opens late: ffmpeg fills its pipe meanwhile.
+        std::thread::sleep(Duration::from_millis(300));
+        let (samples, end) = read_all(&mut pcm, 160, Duration::from_millis(1));
+        assert_eq!(end, Pull::Ended, "after {} samples", samples.len());
+        assert!((7000..=9000).contains(&samples.len()), "{}", samples.len());
+    }
+
+    /// Reads hand out whole frames: when the decoder has pushed part of a
+    /// frame, the rest waits, so six channels never rotate after an
+    /// underrun.
+    #[test]
+    fn reads_hand_out_whole_frames_so_channels_never_rotate() {
+        let mut pcm = pcm_on(Ring::new(1024), 6);
+        let frame = |i: usize| (0..6).map(move |c| (i * 10 + c) as f32);
+        let first: Vec<f32> = (0..3).flat_map(frame).chain(frame(3).take(2)).collect();
+        assert!(pcm.ring.push(&first));
+        let mut out = [0f32; 60];
+        assert_eq!(pcm.read(&mut out), Pull::Ready(18), "three frames, not 20");
+        // The output pads its period with silence (an underrun); the rest
+        // of the frame arrives.
+        assert!(pcm.ring.push(&frame(3).skip(2).collect::<Vec<_>>()));
+        assert_eq!(pcm.read(&mut out), Pull::Ready(6));
+        assert_eq!(
+            out[..6],
+            [30.0, 31.0, 32.0, 33.0, 34.0, 35.0],
+            "channel 0 first"
+        );
+        // A part frame left at the end is dropped, not played shifted.
+        assert!(pcm.ring.push(&[1.0, 2.0]));
+        pcm.ring.finish(false);
+        assert_eq!(pcm.read(&mut out), Pull::Ended);
+    }
+
+    /// Where decoded sound is loud: its first loud sample, in seconds.
+    fn first_loud(samples: &[f32], rate: f64) -> Option<f64> {
+        samples
+            .iter()
+            .position(|s| s.abs() > 0.05)
+            .map(|i| i as f64 / rate)
+    }
+
+    fn decode_sound(ffmpeg: &Ffmpeg, path: &Path, start: f64) -> Vec<f32> {
+        let format = PcmFormat {
+            rate: 8000,
+            channels: 1,
+        };
+        let mut pcm = ffmpeg.pcm(path, start, format);
+        let (samples, end) = read_all(&mut pcm, 4096, Duration::ZERO);
+        assert_eq!(end, Pull::Ended);
+        samples
+    }
+
+    /// Sound stays on the file's timeline. `late-audio.mkv`: four seconds,
+    /// its tone from 2s to 4s; `gap.mkv`: a tone with no packets from 1.03s
+    /// to 2.05s. Silence fills the late start and the gap, so the tone
+    /// plays when the picture shows it, from the start or after a seek.
+    #[test]
+    fn sound_keeps_its_place_on_the_timeline() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let late = write(dir.path(), "late.mkv", LATE_AUDIO);
+        let samples = decode_sound(&ffmpeg, &late, 0.0);
+        let seconds = samples.len() as f64 / 8000.0;
+        assert!((seconds - 4.0).abs() < 0.1, "{seconds}s of sound");
+        let loud = first_loud(&samples, 8000.0).unwrap();
+        assert!((loud - 2.0).abs() < 0.05, "the tone at {loud}s");
+        let samples = decode_sound(&ffmpeg, &late, 1.0);
+        let loud = first_loud(&samples, 8000.0).unwrap();
+        assert!(
+            (loud - 1.0).abs() < 0.05,
+            "a second in: the tone at {loud}s"
+        );
+        let gap = write(dir.path(), "gap.mkv", GAP);
+        let samples = decode_sound(&ffmpeg, &gap, 0.0);
+        let seconds = samples.len() as f64 / 8000.0;
+        assert!((seconds - 4.0).abs() < 0.1, "{seconds}s of sound");
+        let hole = &samples[(1.2 * 8000.0) as usize..(1.8 * 8000.0) as usize];
+        assert!(hole.iter().all(|s| s.abs() < 0.01), "silence in the gap");
+        let after = &samples[(2.2 * 8000.0) as usize..(2.4 * 8000.0) as usize];
+        assert!(first_loud(after, 8000.0).is_some(), "the tone after it");
+    }
+
+    /// A decode from at or past the last frame (End, a seek to the far
+    /// right, a fullscreen switch after playback ended) writes no frame and
+    /// exits cleanly: the stream ended there, it did not fail. From the
+    /// start, no frame is a failure.
+    #[test]
+    fn a_decode_past_the_last_frame_ends_without_failing() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let video = write(dir.path(), "v.webm", FIXTURE);
+        for start in [5.95, 6.0, 7.0] {
+            let mut frames = ffmpeg.video(
+                &video,
+                VideoRequest {
+                    start,
+                    width: 32,
+                    height: 18,
+                    fps: 10.0,
+                },
+            );
+            assert_eq!(
+                pull_all(frames.as_mut()),
+                (Vec::new(), Pull::Ended),
+                "{start}"
+            );
+        }
+    }
+
+    /// The process id of `slot`'s child once it runs.
+    fn child_of(slot: &Slot) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(pid) = slot.pid() {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "the decoder never started");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Waits until `pid` is no longer this process's child (killed and
+    /// reaped).
+    #[cfg(target_os = "linux")]
+    fn wait_reaped(pid: u32, why: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while children().contains(&pid) {
+            assert!(Instant::now() < deadline, "{why}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Children of dropped sources are gone: the source's own child, by
+    /// its process id, is no longer this process's once the reader reaped
+    /// it.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_dropped_source_kills_and_reaps_its_child() {
@@ -656,21 +918,17 @@ mod tests {
             height: 180,
             fps: 10.0,
         };
-        let mut source = ffmpeg.video(&video, request);
+        let mut source = ffmpeg.frames(&video, request);
         // One frame read: the child runs, blocked on its full pipe.
         let deadline = Instant::now() + Duration::from_secs(20);
         while !matches!(source.pull(), Pull::Ready(_)) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
-        let pids = children_named("ffmpeg");
-        assert!(!pids.is_empty(), "the decoder runs");
+        let pid = child_of(&source.slot);
+        assert!(children().contains(&pid), "the decoder runs");
         drop(source);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while pids.iter().any(|p| children_named("ffmpeg").contains(p)) {
-            assert!(Instant::now() < deadline, "the child outlived its source");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_reaped(pid, "the child outlived its source");
     }
 
     /// A source dropped before its child wrote anything kills it too: the
@@ -692,57 +950,59 @@ mod tests {
             rate: 8000,
             channels: 1,
         };
-        blocked_child_dies_with_its_source(|fifo| Box::new(ffmpeg.video(fifo, picture)));
-        blocked_child_dies_with_its_source(|fifo| Box::new(ffmpeg.audio(fifo, 0.0, sound)));
+        blocked_child_dies_with_its_source(|fifo| {
+            let source = ffmpeg.frames(fifo, picture);
+            (source.slot.clone(), Box::new(source))
+        });
+        blocked_child_dies_with_its_source(|fifo| {
+            let source = ffmpeg.pcm(fifo, 0.0, sound);
+            (source.slot.clone(), Box::new(source))
+        });
+    }
+
+    /// A FIFO nobody writes, and a guard that lets its blocked reader go.
+    #[cfg(target_os = "linux")]
+    struct Fifo {
+        path: PathBuf,
+        _dir: tempfile::TempDir,
     }
 
     #[cfg(target_os = "linux")]
-    fn blocked_child_dies_with_its_source(start: impl FnOnce(&Path) -> Box<dyn Send>) {
-        use std::os::unix::ffi::OsStrExt as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        struct Unblock(PathBuf);
-        impl Drop for Unblock {
-            fn drop(&mut self) {
-                // Opening the write end lets a blocked reader see EOF.
-                let _ = std::fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(&self.0);
-            }
+    impl Fifo {
+        fn new() -> Self {
+            use std::os::unix::ffi::OsStrExt as _;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("never.webm");
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            Self { path, _dir: dir }
         }
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("never.webm");
-        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        let _unblock = Unblock(fifo.clone());
-        let before = children_named("ffmpeg");
-        let source = start(&fifo);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let pids = loop {
-            let now: Vec<u32> = children_named("ffmpeg")
-                .into_iter()
-                .filter(|p| !before.contains(p))
-                .collect();
-            if !now.is_empty() {
-                break now;
-            }
-            assert!(Instant::now() < deadline, "the decoder never started");
-            std::thread::sleep(Duration::from_millis(5));
-        };
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            // Opening the write end lets a blocked reader see EOF.
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.path);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn blocked_child_dies_with_its_source(start: impl FnOnce(&Path) -> (Slot, Box<dyn Send>)) {
+        let fifo = Fifo::new();
+        let (slot, source) = start(&fifo.path);
+        let pid = child_of(&slot);
         drop(source);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while pids.iter().any(|p| children_named("ffmpeg").contains(p)) {
-            assert!(
-                Instant::now() < deadline,
-                "the blocked child outlived its source"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_reaped(pid, "the blocked child outlived its source");
     }
 
-    /// This process's children (zombies included) whose name is `name`.
+    /// The process ids of this process's children (zombies included).
     #[cfg(target_os = "linux")]
-    fn children_named(name: &str) -> Vec<u32> {
+    fn children() -> Vec<u32> {
         let mut found = Vec::new();
         for task in std::fs::read_dir("/proc/self/task")
             .into_iter()
@@ -750,17 +1010,145 @@ mod tests {
             .flatten()
         {
             let list = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
-            for pid in list
-                .split_whitespace()
-                .filter_map(|p| p.parse::<u32>().ok())
-            {
-                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-                let comm = stat.split(['(', ')']).nth(1).unwrap_or_default();
-                if comm == name {
-                    found.push(pid);
-                }
-            }
+            found.extend(
+                list.split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok()),
+            );
         }
         found
+    }
+
+    const SHELL_FIFO: &str = "EXPLORER_GPUI_TEST_DECODER_FIFO";
+
+    /// Not a test: the shell `a_decoder_dies_with_its_killed_shell` kills.
+    /// It starts a decoder blocked on a FIFO, says its process id, and
+    /// waits to be killed.
+    #[test]
+    #[ignore = "a helper process for a_decoder_dies_with_its_killed_shell"]
+    fn a_shell_holding_a_blocked_decoder() {
+        use std::io::Write as _;
+        let Some(fifo) = std::env::var_os(SHELL_FIFO) else {
+            return;
+        };
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let picture = VideoRequest {
+            start: 0.0,
+            width: 16,
+            height: 16,
+            fps: 10.0,
+        };
+        let source = ffmpeg.frames(Path::new(&fifo), picture);
+        // On a line of its own: the harness has printed the test's name.
+        println!("\nDECODER {}", child_of(&source.slot));
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    /// A shell killed outright (SIGKILL: nothing of it runs again) takes
+    /// its decoders with it, even one blocked on its input (a FIFO here,
+    /// a stalled mount in life), which a closed pipe would never wake
+    /// (`PR_SET_PDEATHSIG`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_decoder_dies_with_its_killed_shell() {
+        use std::io::BufRead as _;
+        if ffmpeg().is_none() {
+            return;
+        }
+        struct Kill(Child);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let fifo = Fifo::new();
+        let mut shell = Kill(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "model::video::ffmpeg::tests::a_shell_holding_a_blocked_decoder",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(SHELL_FIFO, &fifo.path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = shell.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if let Some(pid) = line.strip_prefix("DECODER ") {
+                    let _ = tx.send(pid.trim().parse::<u32>().unwrap());
+                }
+            }
+        });
+        let pid = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the shell started a decoder");
+        let cmdline = |pid: u32| std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let ours = |pid: u32| {
+            use std::os::unix::ffi::OsStrExt as _;
+            let name = fifo.path.as_os_str().as_bytes();
+            cmdline(pid).windows(name.len()).any(|w| w == name)
+        };
+        assert!(ours(pid), "the decoder reads the FIFO");
+        let _ = shell.0.kill();
+        let _ = shell.0.wait();
+        let alive = |pid: u32| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let state = stat
+                .rsplit(')')
+                .next()
+                .and_then(|r| r.split_whitespace().next());
+            ours(pid) && !matches!(state, None | Some("Z" | "X"))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "the blocked decoder outlived its killed shell"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A probe stops when its player goes away, not at its deadline: its
+    /// child is killed and reaped at once. The stand-in never finishes,
+    /// like ffmpeg probing a file on a stalled mount.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_probe_stops_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        // A link to the checked-in script, never a script written here
+        // (a fresh executable can fail with ETXTBSY under parallel tests).
+        let stand_in = dir.path().join("ffmpeg");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stalled-decoder.sh");
+        std::os::unix::fs::symlink(&script, &stand_in).unwrap();
+        let video = write(dir.path(), "v.webm", FIXTURE);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let player = Arc::clone(&cancelled);
+        let leave = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            player.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let probed = Ffmpeg::at(&stand_in).probe(&video, &cancelled);
+        leave.join().unwrap();
+        assert_eq!(probed, Err(ProbeError::Cancelled));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "stopped after {:?}, not at the deadline",
+            started.elapsed()
+        );
     }
 }

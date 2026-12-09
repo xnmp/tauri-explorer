@@ -1,12 +1,13 @@
 //! Fakes of the playback ports for tests: a scripted decoder that draws
-//! solid frames and silent sound and counts its live streams, a sink that
-//! "plays" sound against a manual clock and records its gain, and that
-//! clock. Nothing here starts a process or opens a device.
+//! solid frames and silent sound and counts its live streams, a sink whose
+//! devices "play" sound against a manual clock and record their gain, and
+//! that clock. Nothing here starts a process or opens a device.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::{
     AudioOutput, AudioSink, Decoder, Frame, FrameSource, MediaClock, OutputState, PcmFormat,
@@ -48,6 +49,9 @@ pub struct FakeMedia {
     /// The video stream fails before its first frame (a codec ffmpeg
     /// lists but cannot decode).
     pub fail_decode: bool,
+    /// The probe blocks until cancelled (ffmpeg on a stalled mount), at
+    /// most five seconds.
+    pub slow_probe: bool,
 }
 
 impl FakeMedia {
@@ -56,6 +60,7 @@ impl FakeMedia {
             probe: Ok(probe),
             color: fixture_color,
             fail_decode: false,
+            slow_probe: false,
         }
     }
 
@@ -64,6 +69,7 @@ impl FakeMedia {
             probe: Err(error),
             color: fixture_color,
             fail_decode: false,
+            slow_probe: false,
         }
     }
 
@@ -71,11 +77,18 @@ impl FakeMedia {
         self.fail_decode = true;
         self
     }
+
+    pub fn slow_probe(mut self) -> Self {
+        self.slow_probe = true;
+        self
+    }
 }
 
 #[derive(Default)]
 struct Log {
     probes: Vec<String>,
+    /// Probes that stopped because they were cancelled.
+    cancelled_probes: usize,
     video: Vec<VideoRequest>,
     audio: Vec<f64>,
 }
@@ -115,6 +128,11 @@ impl FakeDecoder {
         self.log.lock().unwrap().probes.clone()
     }
 
+    /// Slow probes that stopped because they were cancelled.
+    pub fn cancelled_probes(&self) -> usize {
+        self.log.lock().unwrap().cancelled_probes
+    }
+
     pub fn video_requests(&self) -> Vec<VideoRequest> {
         self.log.lock().unwrap().video.clone()
     }
@@ -134,14 +152,25 @@ impl FakeDecoder {
 }
 
 impl Decoder for FakeDecoder {
-    fn probe(&self, path: &Path) -> Result<Probe, ProbeError> {
+    fn probe(&self, path: &Path, cancelled: &AtomicBool) -> Result<Probe, ProbeError> {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_string();
         self.log.lock().unwrap().probes.push(name);
-        match self.media(path) {
+        let media = self.media(path);
+        if media.as_ref().is_some_and(|m| m.slow_probe) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if cancelled.load(Ordering::SeqCst) {
+                    self.log.lock().unwrap().cancelled_probes += 1;
+                    return Err(ProbeError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        match media {
             Some(media) => media.probe,
             None => Err(ProbeError::Unsupported),
         }
@@ -200,7 +229,10 @@ impl FrameSource for FakeFrames {
             return Pull::Waiting;
         }
         let pts = self.request.start + self.index as f64 / self.request.fps;
-        if self.duration > 0.0 && pts >= self.duration - 1e-9 {
+        // The last frame starts a frame before the end, as ffmpeg's do: a
+        // stream from past it has none.
+        let last = self.duration - 1.0 / self.request.fps;
+        if self.duration > 0.0 && pts > last + 1e-9 {
             return Pull::Ended;
         }
         self.index += 1;
@@ -251,15 +283,16 @@ pub const FAKE_FORMAT: PcmFormat = PcmFormat {
     channels: 2,
 };
 
-/// What the test can see of one fake output.
+/// What the test can see of one fake device.
 struct OutputLog {
     gain: Mutex<f32>,
     open: AtomicBool,
+    sounding: AtomicBool,
 }
 
-/// A sink that plays sound in step with a [`ManualClock`]: each poll reads
-/// as much sound as the clock moved (unless stalled), so its played time is
-/// the master clock the engine sees.
+/// A sink whose devices play sound in step with a [`ManualClock`]: each
+/// poll reads as much sound as the clock moved (unless stalled), so the
+/// played time is the master clock the engine sees.
 pub struct FakeSink {
     clock: ManualClock,
     stalled: Arc<AtomicBool>,
@@ -282,47 +315,58 @@ impl FakeSink {
         self.stalled.store(stalled, Ordering::SeqCst);
     }
 
-    /// Outputs fail (no device).
+    /// Devices fail (no device).
     pub fn fail(&self, failing: bool) {
         self.failing.store(failing, Ordering::SeqCst);
     }
 
-    /// The gain of each output open now.
-    pub fn gains(&self) -> Vec<f32> {
+    fn open_logs(&self) -> Vec<Arc<OutputLog>> {
         self.outputs
             .lock()
             .unwrap()
             .iter()
             .filter(|o| o.open.load(Ordering::SeqCst))
+            .cloned()
+            .collect()
+    }
+
+    /// The gain of each device open now.
+    pub fn gains(&self) -> Vec<f32> {
+        self.open_logs()
+            .iter()
             .map(|o| *o.gain.lock().unwrap())
             .collect()
     }
 
-    /// How many outputs were ever opened.
+    /// How many devices were ever opened.
     pub fn opened(&self) -> usize {
         self.outputs.lock().unwrap().len()
     }
 
-    /// How many are open now.
+    /// How many devices are open now.
     pub fn open_now(&self) -> usize {
-        self.gains().len()
+        self.open_logs().len()
+    }
+
+    /// How many open devices play sound now.
+    pub fn sounding(&self) -> usize {
+        self.open_logs()
+            .iter()
+            .filter(|o| o.sounding.load(Ordering::SeqCst))
+            .count()
     }
 }
 
 impl AudioSink for FakeSink {
-    fn open(&self, source: SourceFactory, gain: f32) -> Box<dyn AudioOutput> {
+    fn open(&self, gain: f32) -> Box<dyn AudioOutput> {
         let log = Arc::new(OutputLog {
             gain: Mutex::new(gain),
             open: AtomicBool::new(true),
+            sounding: AtomicBool::new(false),
         });
         self.outputs.lock().unwrap().push(log.clone());
         Box::new(FakeOutput {
-            state: Mutex::new(Playing {
-                source: source(FAKE_FORMAT),
-                last: self.clock.now(),
-                played: 0.0,
-                drained: false,
-            }),
+            sound: Mutex::new(None),
             clock: self.clock.clone(),
             stalled: self.stalled.clone(),
             failing: self.failing.clone(),
@@ -339,7 +383,7 @@ struct Playing {
 }
 
 struct FakeOutput {
-    state: Mutex<Playing>,
+    sound: Mutex<Option<Playing>>,
     clock: ManualClock,
     stalled: Arc<AtomicBool>,
     failing: Arc<AtomicBool>,
@@ -347,8 +391,11 @@ struct FakeOutput {
 }
 
 impl FakeOutput {
-    fn update(&self) -> (f64, bool) {
-        let mut s = self.state.lock().unwrap();
+    /// Plays what the clock moved: the sound's played time, and whether it
+    /// drained; `None` while nothing plays.
+    fn update(&self) -> Option<(f64, bool)> {
+        let mut sound = self.sound.lock().unwrap();
+        let s = sound.as_mut()?;
         let now = self.clock.now();
         let delta = (now - s.last).max(0.0);
         s.last = now;
@@ -377,13 +424,30 @@ impl FakeOutput {
                 }
             }
         }
-        (s.played, s.drained)
+        Some((s.played, s.drained))
     }
 }
 
 impl AudioOutput for FakeOutput {
+    fn start(&self, source: SourceFactory) {
+        let playing = Playing {
+            source: source(FAKE_FORMAT),
+            last: self.clock.now(),
+            played: 0.0,
+            drained: false,
+        };
+        // The last sound (and its source) goes.
+        *self.sound.lock().unwrap() = Some(playing);
+        self.log.sounding.store(true, Ordering::SeqCst);
+    }
+
+    fn stop(&self) {
+        self.sound.lock().unwrap().take();
+        self.log.sounding.store(false, Ordering::SeqCst);
+    }
+
     fn played(&self) -> f64 {
-        self.update().0
+        self.update().map_or(0.0, |(played, _)| played)
     }
 
     fn state(&self) -> OutputState {
@@ -391,8 +455,8 @@ impl AudioOutput for FakeOutput {
             return OutputState::Failed("No device".into());
         }
         match self.update() {
-            (_, true) => OutputState::Drained,
-            (played, _) if played > 0.0 => OutputState::Playing,
+            Some((_, true)) => OutputState::Drained,
+            Some((played, _)) if played > 0.0 => OutputState::Playing,
             _ => OutputState::Starting,
         }
     }
@@ -405,5 +469,6 @@ impl AudioOutput for FakeOutput {
 impl Drop for FakeOutput {
     fn drop(&mut self) {
         self.log.open.store(false, Ordering::SeqCst);
+        self.log.sounding.store(false, Ordering::SeqCst);
     }
 }

@@ -2,12 +2,20 @@
 //! Linux, Core Audio on macOS, WASAPI on Windows).
 //!
 //! A cpal stream is not `Send` on every platform, so each output owns a
-//! thread that opens the device, asks for the sound in the device's own
-//! rate and channel count, plays it and holds the stream until the output
-//! is dropped. The callback never blocks: it reads what the source has,
-//! applies the gain and fills the rest with silence. Only sound actually
-//! played moves the clock ([`AudioOutput::played`]), so a stalled source
-//! stalls the picture with it.
+//! thread that opens the device once, in the device's own rate and channel
+//! count, and holds the stream until the output is dropped. Sound comes and
+//! goes through commands to that thread: a start builds the new source
+//! there and plays the stream, a stop drops the source (killing its child)
+//! and pauses it, so a seek or a resume never reopens the device.
+//!
+//! Each start or stop begins a new generation at once, on the caller's
+//! thread: the callback plays and counts only the current generation's
+//! sound, so a superseded source goes silent before the thread drops it,
+//! and [`AudioOutput::played`] restarts from 0 with the call. The callback
+//! never blocks: it reads what the source has, applies the gain and fills
+//! the rest with silence. Only sound heard moves the clock: frames copied
+//! to the device, less the device's latency (cpal's callback and playback
+//! instants), so a stalled source stalls the picture with it.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -19,13 +27,25 @@ use super::{AudioOutput, AudioSink, OutputState, PcmFormat, PcmSource, Pull, Sou
 /// The default output device.
 pub struct Speaker;
 
+/// The sound a generation plays.
+struct Sound {
+    generation: u64,
+    source: Box<dyn PcmSource>,
+}
+
 struct Shared {
-    /// Frames (samples per channel) played.
+    /// Bumped by every start and stop: only its sound is played.
+    generation: AtomicU64,
+    /// Frames (samples per channel) of the current sound copied to the
+    /// device.
     frames: AtomicU64,
     rate: AtomicU32,
+    /// The device's latency, seconds as `f64` bits.
+    latency: AtomicU64,
     /// `f32` bits.
     gain: AtomicU32,
     state: Mutex<OutputState>,
+    sound: Mutex<Option<Sound>>,
 }
 
 impl Shared {
@@ -36,21 +56,59 @@ impl Shared {
             *current = state;
         }
     }
+
+    /// A new generation: the current sound goes silent and the clock
+    /// restarts.
+    fn next_generation(&self) -> u64 {
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.frames.store(0, Ordering::SeqCst);
+        self.set(OutputState::Starting);
+        generation
+    }
+}
+
+/// Seconds heard of `frames` copied at `rate` with `latency` seconds still
+/// between the copy and the speaker: never negative.
+pub fn heard(frames: u64, rate: u32, latency: f64) -> f64 {
+    if rate == 0 {
+        return 0.0;
+    }
+    let latency = if latency.is_finite() {
+        latency.max(0.0)
+    } else {
+        0.0
+    };
+    (frames as f64 / rate as f64 - latency).max(0.0)
+}
+
+enum Command {
+    Start(u64, SourceFactory),
+    Stop,
 }
 
 struct Output {
     shared: Arc<Shared>,
     /// Dropped with the output: its thread then drops the stream.
-    _stop: mpsc::Sender<()>,
+    commands: mpsc::Sender<Command>,
 }
 
 impl AudioOutput for Output {
+    fn start(&self, source: SourceFactory) {
+        let generation = self.shared.next_generation();
+        let _ = self.commands.send(Command::Start(generation, source));
+    }
+
+    fn stop(&self) {
+        self.shared.next_generation();
+        let _ = self.commands.send(Command::Stop);
+    }
+
     fn played(&self) -> f64 {
-        let rate = self.shared.rate.load(Ordering::SeqCst);
-        if rate == 0 {
-            return 0.0;
-        }
-        self.shared.frames.load(Ordering::SeqCst) as f64 / rate as f64
+        heard(
+            self.shared.frames.load(Ordering::SeqCst),
+            self.shared.rate.load(Ordering::SeqCst),
+            f64::from_bits(self.shared.latency.load(Ordering::SeqCst)),
+        )
     }
 
     fn state(&self) -> OutputState {
@@ -63,29 +121,29 @@ impl AudioOutput for Output {
 }
 
 impl AudioSink for Speaker {
-    fn open(&self, source: SourceFactory, gain: f32) -> Box<dyn AudioOutput> {
+    fn open(&self, gain: f32) -> Box<dyn AudioOutput> {
         let shared = Arc::new(Shared {
+            generation: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             rate: AtomicU32::new(0),
+            latency: AtomicU64::new(0f64.to_bits()),
             gain: AtomicU32::new(gain.to_bits()),
             state: Mutex::new(OutputState::Starting),
+            sound: Mutex::new(None),
         });
-        let (stop, stopped) = mpsc::channel();
+        let (commands, received) = mpsc::channel();
         let thread_shared = shared.clone();
         if let Err(e) = std::thread::Builder::new()
             .name("video-speaker".into())
-            .spawn(move || run(source, &thread_shared, &stopped))
+            .spawn(move || run(&thread_shared, &received))
         {
             shared.set(OutputState::Failed(e.to_string()));
         }
-        Box::new(Output {
-            shared,
-            _stop: stop,
-        })
+        Box::new(Output { shared, commands })
     }
 }
 
-fn run(source: SourceFactory, shared: &Arc<Shared>, stopped: &mpsc::Receiver<()>) {
+fn run(shared: &Arc<Shared>, commands: &mpsc::Receiver<Command>) {
     use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else {
@@ -104,15 +162,14 @@ fn run(source: SourceFactory, shared: &Arc<Shared>, stopped: &mpsc::Receiver<()>
         channels: config.channels(),
     };
     shared.rate.store(format.rate, Ordering::SeqCst);
-    let source = source(format);
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => build::<f32>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::I16 => build::<i16>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::U16 => build::<u16>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::I32 => build::<i32>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::U8 => build::<u8>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::I8 => build::<i8>(&device, config.into(), source, shared, format),
-        cpal::SampleFormat::F64 => build::<f64>(&device, config.into(), source, shared, format),
+        cpal::SampleFormat::F32 => build::<f32>(&device, config.into(), shared, format),
+        cpal::SampleFormat::I16 => build::<i16>(&device, config.into(), shared, format),
+        cpal::SampleFormat::U16 => build::<u16>(&device, config.into(), shared, format),
+        cpal::SampleFormat::I32 => build::<i32>(&device, config.into(), shared, format),
+        cpal::SampleFormat::U8 => build::<u8>(&device, config.into(), shared, format),
+        cpal::SampleFormat::I8 => build::<i8>(&device, config.into(), shared, format),
+        cpal::SampleFormat::F64 => build::<f64>(&device, config.into(), shared, format),
         other => Err(format!("Unsupported sample format {other}")),
     };
     let stream = match stream {
@@ -122,19 +179,33 @@ fn run(source: SourceFactory, shared: &Arc<Shared>, stopped: &mpsc::Receiver<()>
             return;
         }
     };
-    if let Err(e) = stream.play() {
-        shared.set(OutputState::Failed(e.to_string()));
-        return;
+    // Until the output is dropped (the sender goes away).
+    while let Ok(command) = commands.recv() {
+        let current = shared.generation.load(Ordering::SeqCst);
+        match command {
+            // Superseded before it ran: its source never starts.
+            Command::Start(generation, _) if generation != current => {}
+            Command::Start(generation, source) => {
+                let source = source(format);
+                *shared.sound.lock().unwrap() = Some(Sound { generation, source });
+                if let Err(e) = stream.play() {
+                    shared.set(OutputState::Failed(e.to_string()));
+                }
+            }
+            Command::Stop => {
+                // Its child is killed here, off the audio callback.
+                drop(shared.sound.lock().unwrap().take());
+                let _ = stream.pause();
+            }
+        }
     }
-    // Held until the output is dropped (the sender goes away).
-    let _ = stopped.recv();
     drop(stream);
+    drop(shared.sound.lock().unwrap().take());
 }
 
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mut source: Box<dyn PcmSource>,
     shared: &Arc<Shared>,
     format: PcmFormat,
 ) -> Result<cpal::Stream, String>
@@ -148,23 +219,35 @@ where
     device
         .build_output_stream::<T, _, _>(
             config,
-            move |out: &mut [T], _| {
+            move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
                 scratch.resize(out.len(), 0.0);
+                scratch.fill(0.0);
                 let gain = f32::from_bits(data.gain.load(Ordering::Relaxed));
-                let (played, ended) = mix(&mut scratch, source.as_mut(), gain);
+                let stamp = info.timestamp();
+                let latency = stamp.playback.duration_since(stamp.callback);
+                data.latency
+                    .store(latency.as_secs_f64().to_bits(), Ordering::Relaxed);
+                // A busy lock (the thread swapping the sound) is a period
+                // of silence, never a wait.
+                if let Ok(mut sound) = data.sound.try_lock() {
+                    let current = data.generation.load(Ordering::SeqCst);
+                    if let Some(sound) = sound.as_mut().filter(|s| s.generation == current) {
+                        let (played, ended) = mix(&mut scratch, sound.source.as_mut(), gain);
+                        if played > 0 {
+                            data.frames
+                                .fetch_add(played as u64 / channels, Ordering::SeqCst);
+                            data.set(OutputState::Playing);
+                        } else if let Some(failed) = ended {
+                            data.set(if failed {
+                                OutputState::Failed("The decoded audio could not be played".into())
+                            } else {
+                                OutputState::Drained
+                            });
+                        }
+                    }
+                }
                 for (o, s) in out.iter_mut().zip(&scratch) {
                     *o = T::from_sample(*s);
-                }
-                if played > 0 {
-                    data.frames
-                        .fetch_add(played as u64 / channels, Ordering::Relaxed);
-                    data.set(OutputState::Playing);
-                } else if let Some(failed) = ended {
-                    data.set(if failed {
-                        OutputState::Failed("The decoded audio could not be played".into())
-                    } else {
-                        OutputState::Drained
-                    });
                 }
             },
             move |error: cpal::Error| {
@@ -236,6 +319,17 @@ mod tests {
                 Pull::Failed => Pull::Failed,
             }
         }
+    }
+
+    /// Sound counts once heard: what was copied to the device less what
+    /// it still holds, never below zero.
+    #[test]
+    fn sound_counts_once_the_device_plays_it() {
+        assert_eq!(heard(48_000, 48_000, 0.0), 1.0);
+        assert_eq!(heard(48_000, 48_000, 0.25), 0.75);
+        assert_eq!(heard(4_800, 48_000, 0.25), 0.0, "not heard yet");
+        assert_eq!(heard(48_000, 0, 0.0), 0.0, "no device rate yet");
+        assert_eq!(heard(48_000, 48_000, f64::NAN), 1.0);
     }
 
     #[test]

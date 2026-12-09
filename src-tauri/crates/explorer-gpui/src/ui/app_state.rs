@@ -227,6 +227,10 @@ pub struct AppState {
     /// (`ui::run`), one that refuses everything otherwise, so no test can
     /// reach a provider or the OS keyring unless it installs a fake.
     pub ai: Arc<dyn crate::model::ai::TextService>,
+    /// The commit graph's GitHub service: the shared platform one in the
+    /// app (`ui::run`), [`crate::model::github::Offline`] otherwise, so no
+    /// test reaches GitHub or runs `gh` unless it installs a fake.
+    pub github: Arc<dyn crate::model::github::GitHub>,
     /// The plugin host: built-in plugins' contributions (`ui::plugins`).
     pub plugins: crate::ui::plugins::Host,
     /// Installed packages (`model::plugins`): the shared lifecycle in the
@@ -522,6 +526,7 @@ impl AppState {
             window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
+            github: Arc::new(crate::model::github::Offline),
             plugins: Default::default(),
             packages: Arc::new(crate::model::plugins::Memory::default()),
             packages_revision: 0,

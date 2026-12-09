@@ -54,6 +54,12 @@ enum BuiltItem {
         label: String,
         cmd: MenuCmd,
     },
+    /// Shown but refused, with its reason.
+    Disabled {
+        id: Option<String>,
+        label: String,
+        reason: String,
+    },
     Separator,
 }
 
@@ -491,7 +497,11 @@ impl GitGraphView {
                 pos,
                 ..
             } => {
-                let items = build_commit_menu_items(commit, chips, scope);
+                let create_pr = match scope {
+                    MenuScope::Branch(branch) => self.create_pr_item(Some(branch), cx),
+                    _ => None,
+                };
+                let items = build_commit_menu_items(commit, chips, scope, create_pr);
                 let est_h = (items.len() as f32 * 24.0 + 16.0).min(420.0);
                 let (x, y) = clamp_pos(*pos, 260.0, est_h);
                 let rows: Vec<AnyElement> = items
@@ -505,6 +515,32 @@ impl GitGraphView {
                             .mx(tk.px(6.))
                             .my(tk.px(4.))
                             .bg(border)
+                            .into_any_element(),
+                        BuiltItem::Disabled { id, label, reason } => div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(8.))
+                            .whitespace_nowrap()
+                            .opacity(0.5)
+                            .child({
+                                let inner = div().child(label.clone().test_text(label));
+                                match id {
+                                    Some(named) => inner
+                                        .id(SharedString::from(named))
+                                        .test_support()
+                                        .into_any_element(),
+                                    None => inner.into_any_element(),
+                                }
+                            })
+                            .child(
+                                div()
+                                    .text_size(tk.px(11.))
+                                    .child(reason.clone().test_text(reason)),
+                            )
                             .into_any_element(),
                         BuiltItem::Action { id, label, cmd } => {
                             let base = div()
@@ -596,7 +632,12 @@ impl GitGraphView {
 /// exact slot ordering (including separators) asserted by `tests/ui_git_graph.rs`.
 /// For chip-scoped menus (`Branch`/`Remote`/`Tag`), scopes Checkout, Rename,
 /// Tracking Checkout, and Delete entries strictly to the clicked ref (#405, #432, #1082).
-fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope) -> Vec<BuiltItem> {
+fn build_commit_menu_items(
+    c: &GraphCommit,
+    chips: &RefChips,
+    scope: &MenuScope,
+    create_pr: Option<crate::domain::git_pr::CreatePrItem>,
+) -> Vec<BuiltItem> {
     let oid = c.oid.clone();
     if let Some(stash) = &c.stash {
         return vec![
@@ -724,6 +765,20 @@ fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope)
             }
         }
         MenuScope::Remote(_) | MenuScope::Tag(_) => {}
+    }
+
+    // A local-branch-scoped menu offers PR creation (#1847).
+    if let Some(item) = create_pr {
+        let id = Some("graph-menu-create-pr".to_string());
+        let label = "Create pull request\u{2026}".to_string();
+        out.push(match item.disabled {
+            Some(reason) => BuiltItem::Disabled { id, label, reason },
+            None => BuiltItem::Action {
+                id,
+                label,
+                cmd: MenuCmd::CreatePr(item.branch),
+            },
+        });
     }
 
     let deletable_branches: Vec<(String, Vec<String>)> = chips

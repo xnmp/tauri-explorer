@@ -22,6 +22,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod git_graph;
 pub mod git_network;
+pub mod git_pr;
 pub mod history;
 pub mod image_crop;
 pub mod image_resolution;

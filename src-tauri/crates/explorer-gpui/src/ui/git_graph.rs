@@ -15,6 +15,7 @@
 mod detail;
 mod filter;
 mod menus;
+mod pr;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -171,6 +172,8 @@ pub enum MenuCmd {
         branch: String,
     },
     DeleteTag(String),
+    /// "Create pull request…" for a local branch (#1847).
+    CreatePr(String),
     StashApply(String),
     StashPop(String),
     CopyHash(String),
@@ -296,6 +299,10 @@ pub struct GitGraphView {
     _watch: Option<(WatchGuard, Task<()>)>,
     /// Redraws the network-operation banner (`ui::git_network`).
     _network: Subscription,
+    /// GitHub PR badges, dropdown and dialog (`pr.rs`).
+    pr: pr::PrPanel,
+    /// Follows the repository's PR mutations (`ui::git_pr`).
+    _prs: Subscription,
     modal: Option<Modal>,
     overlay_menu: Option<OverlayMenu>,
     filter_open: bool,
@@ -397,6 +404,8 @@ impl GitGraphView {
             fetching: false,
             _watch: None,
             _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
+            pr: pr::PrPanel::new(root, cx),
+            _prs: cx.observe_global::<crate::ui::git_pr::GitPrs>(|this, cx| this.sync_pr_repo(cx)),
             modal: None,
             overlay_menu: None,
             filter_open: false,
@@ -426,6 +435,8 @@ impl GitGraphView {
         let leased = AppState::get(cx).git_graph_leases.contains_key(root);
         if !hydrated || !leased {
             view.reload(cx);
+        } else {
+            view.reload_pr_badges(cx);
         }
         view
     }
@@ -724,6 +735,7 @@ impl GitGraphView {
         if let Some(flag) = self.cancel.take() {
             flag.store(true, Ordering::Relaxed);
         }
+        self.reload_pr_badges(cx);
         self.more_task = None;
         let (ticket, limit) = self.graph.request_reload();
         let floor = self
@@ -891,6 +903,7 @@ impl GitGraphView {
         oid: &str,
         cx: &mut Context<Self>,
     ) {
+        self.close_pr_detail();
         let prev_row = self.graph.selected_row();
         if let Some(ticket) = self.graph.select(oid) {
             self.load_detail(ticket, oid.to_string(), cx);
@@ -907,6 +920,7 @@ impl GitGraphView {
 
     pub fn toggle_select(&mut self, oid: &str, cx: &mut Context<Self>) {
         self.graph.cancel_merge_base();
+        self.close_pr_detail();
         let prev_row = self.graph.selected_row();
         let (opened, ticket) = self.graph.toggle_select(oid);
         if let Some(prev) = prev_row {
@@ -1516,6 +1530,7 @@ impl GitGraphView {
                 self.delete_remote_branch(remote, branch, cx)
             }
             MenuCmd::DeleteTag(name) => self.modal = Some(Modal::DeleteTag(name)),
+            MenuCmd::CreatePr(branch) => self.open_create_pr(branch, window, cx),
             MenuCmd::CopyHash(oid) => {
                 copy(&oid, cx);
                 cx.emit(GraphEvent::Toast(
@@ -1656,14 +1671,17 @@ impl GitGraphView {
             .unwrap_or(Vertex { lane: 0, color: 0 });
         let geometry = self.graph.geometry(ix).cloned().unwrap_or_default();
         let selected = self.graph.selected() == Some(commit.oid.as_str());
-        let expanded = self.graph.detail().is_some_and(|d| d.oid == commit.oid);
+        // One inline expansion at a time: commit details or a PR dropdown.
+        let expanded_oid = self
+            .graph
+            .detail()
+            .map(|d| d.oid.clone())
+            .or_else(|| self.pr.detail_oid().map(str::to_string));
+        let expanded = expanded_oid.as_deref() == Some(commit.oid.as_str());
         let prev_expanded = ix > 0
-            && self.graph.detail().is_some_and(|d| {
-                self.graph
-                    .rows()
-                    .get(ix - 1)
-                    .is_some_and(|p| p.oid == d.oid)
-            });
+            && expanded_oid
+                .as_deref()
+                .is_some_and(|open| self.graph.rows().get(ix - 1).is_some_and(|p| p.oid == open));
         let synthetic = commit.oid == UNCOMMITTED_OID;
         let chips = group_ref_chips(
             self.graph.decorations(&commit.oid),
@@ -1978,7 +1996,10 @@ impl GitGraphView {
 
         // Inline commit detail directly below the expanded commit row (#221),
         // with stretched lane lines in the left gutter honoring #390.
-        let inline_detail = self.render_inline_detail(&commit, tk, window, cx);
+        let inline_detail = match self.render_pr_detail(&commit.oid, tk, cx) {
+            Some(pr_detail) => Some(pr_detail),
+            None => self.render_inline_detail(&commit, tk, window, cx),
+        };
         let stretch_lanes = expanded_lanes_canvas(ix, geometry, self.graph.cached_trace(), *tk);
         div()
             .w_full()
@@ -2089,6 +2110,7 @@ impl GitGraphView {
             if let Some(badge) = self.graph.status_badge(&head.name) {
                 out.push(render_status_badge(&head.name, badge, tk));
             }
+            out.extend(self.render_pr_badges_for_head(&commit.oid, &head.name, tk, cx));
         }
         for remote in &chips.remotes {
             let c = commit.clone();
@@ -2123,6 +2145,7 @@ impl GitGraphView {
             if let Some(badge) = self.graph.status_badge(&remote.name) {
                 out.push(render_status_badge(&remote.name, badge, tk));
             }
+            out.extend(self.render_pr_badge_for_remote(&commit.oid, &remote.branch, chips, tk, cx));
         }
         for tag in &chips.tags {
             let c = commit.clone();
@@ -3266,6 +3289,7 @@ impl Render for GitGraphView {
                 this.notify_scroll_position(cx);
             }))
             .child(measure)
+            .children(self.render_pr_status(&tk, cx))
             .children(self.render_network_banner(&tk, cx))
             .child(
                 div()
@@ -3328,6 +3352,7 @@ impl Render for GitGraphView {
             }))
             .children(self.render_overlay_menu(&tk, cx))
             .children(self.render_modal(&tk, cx))
+            .children(self.render_pr_dialog(&tk, cx))
     }
 }
 

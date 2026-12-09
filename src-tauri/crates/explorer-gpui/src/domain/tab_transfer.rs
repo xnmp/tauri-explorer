@@ -258,6 +258,21 @@ pub fn window_at_screen_pos(windows: &[WindowRect], sx: f32, sy: f32) -> Option<
     windows.iter().find(|w| w.contains(sx, sy)).map(|w| w.id)
 }
 
+/// The window a tab dragged out of `source` lands in when released at
+/// `(sx, sy)`: the source itself whenever it contains the point, so a release
+/// just below its own strip stays put (`WindowTabBar.svelte`: "released over
+/// our own window, but not the tab strip: no-op") even where another window
+/// overlaps it; otherwise the first other visible window containing the
+/// point, as [`window_at_screen_pos`]. The WebView walks Tauri's window
+/// list, which has no stacking order, so between two overlapping other
+/// windows neither shell knows the topmost: callers pass the newest first.
+pub fn release_target(windows: &[WindowRect], source: u64, sx: f32, sy: f32) -> Option<u64> {
+    if windows.iter().any(|w| w.id == source && w.contains(sx, sy)) {
+        return Some(source);
+    }
+    window_at_screen_pos(windows, sx, sy)
+}
+
 /// Whether a tab drag outside the strip has crossed the vertical tear-off
 /// threshold (`DETACH_THRESHOLD_PX`, scaled by UI zoom).
 pub fn should_vertical_detach(
@@ -408,6 +423,27 @@ mod tests {
             "hidden window 2 is skipped"
         );
         assert_eq!(window_at_screen_pos(&windows, 2000.0, 100.0), None);
+
+        // Window 3 overlaps window 1 and is listed first: a release inside
+        // the source resolves to the source; outside it, to the overlap.
+        let overlapping = [
+            WindowRect {
+                id: 3,
+                x: 30.0,
+                y: 30.0,
+                w: 800.0,
+                h: 600.0,
+                visible: true,
+            },
+            windows[0],
+        ];
+        assert_eq!(release_target(&overlapping, 1, 100.0, 100.0), Some(1));
+        assert_eq!(release_target(&overlapping, 1, 820.0, 100.0), Some(3));
+        assert_eq!(release_target(&overlapping, 3, 100.0, 100.0), Some(3));
+        assert_eq!(release_target(&overlapping, 1, 2000.0, 100.0), None);
+        let mut hidden_source = overlapping;
+        hidden_source[1].visible = false;
+        assert_eq!(release_target(&hidden_source, 1, 100.0, 100.0), Some(3));
 
         assert!(!should_vertical_detach(20.0, 50.0, true, 1.0));
         assert!(should_vertical_detach(20.0, 57.0, true, 1.0));

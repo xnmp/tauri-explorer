@@ -1660,6 +1660,89 @@ fn tab_drag_to_another_window_transfers_tab_and_closes_last_tab_source(cx: &mut 
     assert_eq!(names_in(cx, &target_ws), ["dragged.txt"]);
 }
 
+/// `WindowTabBar.svelte` drop rule ("released over our own window, but not
+/// the tab strip: no-op"): a tab dragged sideways and released a little
+/// below its own strip (under the 36 px tear-off distance) stays in its
+/// window, even where an overlapping Ctrl+N child, cascaded 30 px down and
+/// right, also covers the release point.
+#[gpui_kit::test]
+fn a_tab_released_just_below_its_strip_stays_even_over_an_overlapping_window(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
+    let (child, child_ws) = two_windows(cx, &fx);
+    assert_eq!(
+        bounds_of(cx, child).origin,
+        point(px(130.), px(80.)),
+        "the child overlaps the opener"
+    );
+
+    let (tab_pos, tab_bounds) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let b = w.find(("tab", 1usize)).bounds();
+            (b.center(), b)
+        })
+        .unwrap();
+    let sideways = point(tab_pos.x - px(40.), tab_pos.y);
+    let below = point(sideways.x, tab_pos.y + px(30.));
+    assert!(below.y > tab_bounds.bottom(), "released outside the strip");
+    let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+        settle(cx, fx.handle);
+    };
+    dispatch(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: tab_pos,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for position in [sideways, below] {
+        dispatch(
+            cx,
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    }
+    dispatch(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: below,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    settle(cx, child);
+
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        2,
+        "the dragged tab stayed in its own window"
+    );
+    assert_eq!(
+        child_ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        1,
+        "the overlapping window adopted nothing"
+    );
+    assert_eq!(path_of(cx, &child_ws), s(&fx.root.join("beta")));
+    assert_eq!(cx.windows().len(), 2, "nothing was torn off");
+}
+
 /// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
 /// hidden, non-explorer picker, unready destination, closing on receipt, self
 /// transfer) retain the source tab with its split layout and live watchers

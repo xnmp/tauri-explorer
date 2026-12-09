@@ -797,10 +797,18 @@ impl AppState {
             .insert(client, Box::new(hook));
     }
 
-    /// Returns the topmost visible registered window containing screen point
-    /// `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing windows.
-    /// Pass `current` when called from inside a window callback so that
-    /// window's bounds are read without re-entering `handle.update`.
+    /// Returns the window a tab dragged out of `current` lands in at screen
+    /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
+    /// windows: `current` itself whenever it contains the point
+    /// ([`crate::domain::tab_transfer::release_target`]), else the newest
+    /// other window containing it. `current` is the source window, whose
+    /// bounds are passed in so a window callback need not re-enter
+    /// `handle.update`.
+    ///
+    /// Positions come from `Window::bounds()`. On Wayland GPUI reports the
+    /// requested origin, which the compositor never updates (clients cannot
+    /// learn where they are), so there the cross-window hit test runs on
+    /// positions the compositor may not have honoured.
     pub fn window_at_screen_pos(
         sx: f32,
         sy: f32,
@@ -841,7 +849,10 @@ impl AppState {
                 visible,
             });
         }
-        crate::domain::tab_transfer::window_at_screen_pos(&rects, sx, sy)
+        match current {
+            Some((source, _)) => crate::domain::tab_transfer::release_target(&rects, source, sx, sy),
+            None => crate::domain::tab_transfer::window_at_screen_pos(&rects, sx, sy),
+        }
     }
 
     /// Retires window `client` from the live session registry when it closes.

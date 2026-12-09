@@ -682,6 +682,7 @@ pub fn run(launch: Launch) {
             let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
             state.plugin_events = Some(events_rx);
             state.url_opener = report::app_opener();
+            state.pdf_links = crate::model::pdf::platform_links();
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();
             state.wallpaper = file_actions::app_wallpaper();

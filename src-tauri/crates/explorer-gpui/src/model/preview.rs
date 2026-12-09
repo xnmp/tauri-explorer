@@ -71,13 +71,21 @@ pub enum PreviewContent {
     },
     /// `properties` is the frontmatter panel (ADR 0007), empty when the
     /// header is absent or not one the panel shows; `source` is the body.
+    /// `math` is `source` rewritten for the `TextView` with the formulas
+    /// the WebView typesets (`domain::markdown_math`), when it may hold any.
     Markdown {
         properties: Vec<crate::domain::frontmatter::Property>,
         source: String,
+        math: Option<std::sync::Arc<crate::domain::markdown_math::Prepared>>,
         truncated: Option<Truncated>,
     },
     Html {
         source: String,
+    },
+    /// A PDF (wire path): the viewer reads and draws it itself
+    /// (`ui::preview::pdf`), its pages in the out-of-process helper.
+    Pdf {
+        path: String,
     },
     /// Plain text, monospace.
     Text {
@@ -289,6 +297,9 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
             },
             Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
         },
+        PreviewKind::Pdf => PreviewContent::Pdf {
+            path: subject.path.clone(),
+        },
         kind if kind.reads_text() => match read_text(&path) {
             Ok(text) => text_content(kind, &subject.name, text),
             Err(message) => PreviewContent::Error(message),
@@ -335,6 +346,7 @@ fn text_content(kind: PreviewKind, name: &str, text: String) -> PreviewContent {
             None => (Vec::new(), shown),
         };
         PreviewContent::Markdown {
+            math: crate::domain::markdown_math::prepare(&source).map(std::sync::Arc::new),
             properties,
             source,
             truncated,
@@ -983,6 +995,12 @@ mod tests {
     #[test]
     fn video_and_pdf_have_no_native_viewer() {
         assert_eq!(load(&fake("a.mp4")), PreviewContent::Unsupported);
-        assert_eq!(load(&fake("a.pdf")), PreviewContent::Unsupported);
+        assert_eq!(
+            load(&fake("a.pdf")),
+            PreviewContent::Pdf {
+                path: fake("a.pdf").path
+            },
+            "the viewer reads it"
+        );
     }
 }

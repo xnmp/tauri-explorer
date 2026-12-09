@@ -92,6 +92,62 @@ test.describe("File picker mode", () => {
     expect(persistedTabs.tabs[0].panes.p1.path).toBe("/home/user/Pictures");
   });
 
+  test("defaults to List view and toggles sidebar, Miller column, and view modes locally", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("explorer-settings", JSON.stringify({ viewMode: "details", showSidebar: true, millerLayers: 0 }));
+    });
+    await page.goto("/?picker=open&token=controls&multiple=0&directory=0&folder=%2Fhome%2Fuser%2FDocuments");
+    await expect(entryRow(page, "notes.md")).toBeVisible();
+
+    const listBtn = page.getByRole("button", { name: "List view" });
+    const detailsBtn = page.getByRole("button", { name: "Details view" });
+    const tilesBtn = page.getByRole("button", { name: "Tiles view" });
+    const sidebarBtn = page.getByRole("button", { name: "Toggle sidebar" });
+    const millerBtn = page.getByRole("button", { name: "Toggle Miller column" });
+
+    // Default view mode is List.
+    await expect(listBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".file-list .list-view, .file-list .list-columns-view")).toBeVisible();
+
+    // Switch to Details, then Tiles, then back to List.
+    await detailsBtn.click();
+    await expect(detailsBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".file-list .details-view")).toBeVisible();
+
+    await tilesBtn.click();
+    await expect(tilesBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".file-list .tiles-view, .file-list .tile-panels-view")).toBeVisible();
+
+    await listBtn.click();
+    await expect(listBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".file-list .list-view, .file-list .list-columns-view")).toBeVisible();
+
+    // Collapse & expand sidebar.
+    await expect(sidebarBtn).toHaveAttribute("aria-pressed", "true");
+    await sidebarBtn.click();
+    await expect(sidebarBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".sidebar")).toHaveCount(0);
+    await sidebarBtn.click();
+    await expect(sidebarBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".sidebar")).toBeVisible();
+
+    // Collapse & expand Miller column.
+    await expect(millerBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
+    await millerBtn.click();
+    await expect(millerBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".miller-columns")).toHaveCount(0);
+    await millerBtn.click();
+    await expect(millerBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
+
+    // Picker toggles must not mutate persisted Explorer settings.
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-settings")!));
+    expect(saved.viewMode).toBe("details");
+    expect(saved.showSidebar).toBe(true);
+    expect(saved.millerLayers).toBe(0);
+  });
+
   test("address bar supports BreadcrumbAutocomplete when typing", async ({ page }) => {
     await page.goto("/?picker=open&token=ac1&multiple=0&directory=0&folder=%2Fhome%2Fuser");
     await expect(entryRow(page, "Documents")).toBeVisible();

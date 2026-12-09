@@ -15,7 +15,7 @@
   import { getHomeDirectory } from "$lib/api/environment";
   import { pickerRespond } from "$lib/api/system";
   import { extractError } from "$lib/api/common";
-  import type { FileEntry } from "$lib/domain/file";
+  import type { FileEntry, ViewMode } from "$lib/domain/file";
   import { basename, joinPath, parentDir } from "$lib/domain/path";
   import { isVirtualPath } from "$lib/domain/virtual-path";
   import type { SearchResult } from "$lib/api/search";
@@ -49,6 +49,7 @@
   // svelte-ignore state_referenced_locally
   let saveName = $state(info.name);
   let paneId = $state<PaneId | null>(null);
+  let showSidebar = $state(true);
   let quickOpenOpen = $state(false);
   let intentRevision = 0;
   /** Root the quick-open searches under: the picker's starting folder. */
@@ -59,6 +60,20 @@
 
   const explorer = $derived(paneId ? windowTabsManager.getExplorer(paneId) : undefined);
   const currentDir = $derived(explorer?.currentPath ?? "");
+  const showMiller = $derived((explorer?.millerLayers ?? 1) > 0);
+  const viewMode = $derived<ViewMode>(explorer?.viewMode ?? "list");
+
+  function toggleSidebar(): void {
+    showSidebar = !showSidebar;
+  }
+
+  function toggleMiller(): void {
+    explorer?.setMillerLayers(showMiller ? 0 : 1);
+  }
+
+  function setPickerViewMode(mode: ViewMode): void {
+    explorer?.setViewMode(mode);
+  }
 
   const selectedFiles = $derived.by(() => {
     if (!explorer || info.directory) return [] as FileEntry[];
@@ -248,6 +263,7 @@
     const handle = windowTabsManager.initEphemeral(base, {
       isFileListingSurface: () => false,
       configure: (exp) => {
+        exp.setViewMode("list");
         exp.setMillerLayers(1);
         exp.setFileView(null);
         exp.setEntryFilter(pickerEntryFilter);
@@ -283,8 +299,90 @@
 <div class="picker" data-region="app">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="picker-header" onmousedown={startWindowDrag}>
-    <span class="picker-title">{heading}</span>
+    <div class="picker-header-left">
+      <div class="icon-group" role="group" aria-label="Panels">
+        <button
+          type="button"
+          class="icon-toggle"
+          class:active={showSidebar}
+          onclick={toggleSidebar}
+          aria-label="Toggle sidebar"
+          aria-pressed={showSidebar}
+          title={showSidebar ? "Collapse sidebar" : "Expand sidebar"}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
+            {#if showSidebar}
+              <path d="M2 4.5C2 3.67 2.67 3 3.5 3H5.5V13H3.5C2.67 13 2 12.33 2 11.5V4.5Z" fill="currentColor" opacity="0.28" />
+            {/if}
+            <path d="M5.5 2.5V13.5" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="icon-toggle"
+          class:active={showMiller}
+          onclick={toggleMiller}
+          aria-label="Toggle Miller column"
+          aria-pressed={showMiller}
+          title={showMiller ? "Collapse Miller column" : "Expand Miller column"}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3" />
+            {#if showMiller}
+              <rect x="5.5" y="3" width="4" height="10" fill="currentColor" opacity="0.28" />
+            {/if}
+            <path d="M5.5 2.5V13.5M9.5 2.5V13.5" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+        </button>
+      </div>
+      <span class="picker-title">{heading}</span>
+    </div>
     <div class="picker-header-controls">
+      <div class="icon-group" role="group" aria-label="View mode">
+        <button
+          type="button"
+          class="icon-toggle"
+          class:active={viewMode === "list"}
+          onclick={() => setPickerViewMode("list")}
+          aria-label="List view"
+          aria-pressed={viewMode === "list"}
+          title="List view"
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2 4H6.5M2 8H6.5M2 12H6.5M9.5 4H14M9.5 8H14M9.5 12H14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="icon-toggle"
+          class:active={viewMode === "details"}
+          onclick={() => setPickerViewMode("details")}
+          aria-label="Details view"
+          aria-pressed={viewMode === "details"}
+          title="Details view"
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2 3.5H14M2 7.5H9.5M11.5 7.5H14M2 11.5H9.5M11.5 11.5H14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="icon-toggle"
+          class:active={viewMode === "tiles"}
+          onclick={() => setPickerViewMode("tiles")}
+          aria-label="Tiles view"
+          aria-pressed={viewMode === "tiles"}
+          title="Tiles view"
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+            <rect x="9.2" y="2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+            <rect x="2" y="9.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+            <rect x="9.2" y="9.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+        </button>
+      </div>
       <button
         type="button"
         class="quick-open-trigger"
@@ -308,8 +406,10 @@
     </div>
   </header>
 
-  <div class="picker-main" data-region="main">
-    <Sidebar />
+  <div class="picker-main" data-region="main" class:no-sidebar={!showSidebar}>
+    {#if showSidebar}
+      <Sidebar />
+    {/if}
     <div class="picker-panes" data-region="panes">
       {#if paneId && explorer}
         <PickerPane
@@ -389,6 +489,13 @@
     flex-shrink: 0;
   }
 
+  .picker-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
   .picker-title {
     font-weight: var(--font-weight-semibold, 600);
     font-size: 13px;
@@ -400,8 +507,41 @@
   .picker-header-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
+  }
+
+  .icon-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-sm, 6px);
+    background: var(--control-fill, rgba(128, 128, 128, 0.08));
+    border: 1px solid var(--control-stroke, rgba(128, 128, 128, 0.22));
+  }
+
+  .icon-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 22px;
+    border: none;
+    border-radius: calc(var(--radius-sm, 6px) - 2px);
+    background: transparent;
+    color: var(--text-secondary, #aaa);
+    cursor: pointer;
+  }
+
+  .icon-toggle:hover {
+    background: var(--subtle-fill-secondary, rgba(128, 128, 128, 0.16));
+    color: var(--text-primary, #eee);
+  }
+
+  .icon-toggle.active {
+    background: color-mix(in srgb, var(--accent, #0078d4) 22%, transparent);
+    color: var(--accent-text, var(--accent, #60cdff));
   }
 
   .quick-open-trigger {

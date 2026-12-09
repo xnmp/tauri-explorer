@@ -656,6 +656,73 @@ mod tests {
         }
     }
 
+    /// A source dropped before its child wrote anything kills it too: the
+    /// reader is blocked reading the pipe, not sending, so only the
+    /// source's own kill reaches the child. The input is a FIFO nobody
+    /// writes, on which ffmpeg blocks; the guard writes to it on the way
+    /// out, so a failing run leaves no child behind.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_source_dropped_before_any_frame_kills_its_child() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let picture = VideoRequest {
+            start: 0.0,
+            width: 16,
+            height: 16,
+            fps: 10.0,
+        };
+        let sound = PcmFormat {
+            rate: 8000,
+            channels: 1,
+        };
+        blocked_child_dies_with_its_source(|fifo| Box::new(ffmpeg.video(fifo, picture)));
+        blocked_child_dies_with_its_source(|fifo| Box::new(ffmpeg.audio(fifo, 0.0, sound)));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn blocked_child_dies_with_its_source(start: impl FnOnce(&Path) -> Box<dyn Send>) {
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        struct Unblock(PathBuf);
+        impl Drop for Unblock {
+            fn drop(&mut self) {
+                // Opening the write end lets a blocked reader see EOF.
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&self.0);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("never.webm");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let _unblock = Unblock(fifo.clone());
+        let before = children_named("ffmpeg");
+        let source = start(&fifo);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pids = loop {
+            let now: Vec<u32> = children_named("ffmpeg")
+                .into_iter()
+                .filter(|p| !before.contains(p))
+                .collect();
+            if !now.is_empty() {
+                break now;
+            }
+            assert!(Instant::now() < deadline, "the decoder never started");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        drop(source);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while pids.iter().any(|p| children_named("ffmpeg").contains(p)) {
+            assert!(
+                Instant::now() < deadline,
+                "the blocked child outlived its source"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// This process's children (zombies included) whose name is `name`.
     #[cfg(target_os = "linux")]
     fn children_named(name: &str) -> Vec<u32> {

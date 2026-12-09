@@ -1004,21 +1004,3 @@ fn a_video_is_contained_with_reachable_controls_in_every_dock(cx: &mut TestAppCo
         }
     }
 }
-
-/// A window that is not drawing (hidden, minimised) while a video plays
-/// keeps no backlog of frames: one replaced before any draw was never in
-/// the atlas and is simply dropped.
-#[gpui_kit::test]
-fn frames_replaced_before_a_draw_are_not_kept(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    open(cx, &fx, "cl");
-    click(cx, &fx, "video-play");
-    for _ in 0..20 {
-        fx.clock.advance(0.2);
-        cx.executor().advance_clock(video::TICK);
-        cx.run_until_parked();
-    }
-    let kept = video(cx, &fx, |v| v.retired_frames());
-    assert!(kept <= 1, "{kept} frames held for a draw that never came");
-    assert_eq!(colour(cx, &fx), Some(BLUE), "playback went on");
-}

@@ -115,8 +115,47 @@ struct Shown {
     image: Arc<RenderImage>,
     /// Its centre pixel, RGBA (what tests read).
     center: [u8; 4],
-    /// Drawn at least once, so possibly in the atlas.
+}
+
+/// The frame on screen and the frames leaving the atlas. Only a frame that
+/// was drawn can be in the atlas: one replaced before any draw (a window
+/// that is not drawing while the video plays) is dropped at once, so the
+/// frames waiting for a draw never number more than one.
+struct Frames<T> {
+    shown: Option<T>,
     drawn: bool,
+    retired: Vec<T>,
+}
+
+impl<T> Default for Frames<T> {
+    fn default() -> Self {
+        Self {
+            shown: None,
+            drawn: false,
+            retired: Vec::new(),
+        }
+    }
+}
+
+impl<T> Frames<T> {
+    fn show(&mut self, frame: T) {
+        if let Some(old) = self.shown.replace(frame) {
+            if self.drawn {
+                self.retired.push(old);
+            }
+        }
+        self.drawn = false;
+    }
+
+    fn shown(&self) -> Option<&T> {
+        self.shown.as_ref()
+    }
+
+    /// A frame is being drawn: what it replaced may leave the atlas.
+    fn draw(&mut self) -> Vec<T> {
+        self.drawn = self.shown.is_some();
+        std::mem::take(&mut self.retired)
+    }
 }
 
 /// What the stage measured in its last frame.
@@ -143,9 +182,7 @@ pub struct VideoPlayer {
     name: String,
     fullscreen: bool,
     status: Status,
-    shown: Option<Shown>,
-    /// Frames no longer shown, to drop from the atlas at the next frame.
-    retired: Vec<Arc<RenderImage>>,
+    frames: Frames<Shown>,
     sound: VolumeState,
     last_audible: f32,
     stage: Rc<Cell<Stage>>,
@@ -206,8 +243,7 @@ impl VideoPlayer {
             name,
             fullscreen: false,
             status: Status::Probing,
-            shown: None,
-            retired: Vec::new(),
+            frames: Frames::default(),
             sound: VolumeState::default(),
             last_audible: 1.0,
             stage: Rc::default(),
@@ -375,12 +411,7 @@ impl VideoPlayer {
 
     /// The frame shown: its time, size and centre pixel (RGBA).
     pub fn shown_frame(&self) -> Option<(f64, (u32, u32), [u8; 4])> {
-        self.shown.as_ref().map(|s| (s.pts, s.size, s.center))
-    }
-
-    /// Frames waiting to leave the atlas at the next draw (tests: bounded).
-    pub fn retired_frames(&self) -> usize {
-        self.retired.len()
+        self.frames.shown().map(|s| (s.pts, s.size, s.center))
     }
 
     /// "Preparing audio…" or "Audio unavailable".
@@ -532,18 +563,11 @@ impl VideoPlayer {
             return;
         };
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        // Only a frame that was drawn can be in the atlas: one replaced
-        // before any draw (a window not drawing) is simply dropped, so the
-        // retired list grows by at most one a frame drawn.
-        if let Some(old) = self.shown.take().filter(|old| old.drawn) {
-            self.retired.push(old.image);
-        }
-        self.shown = Some(Shown {
+        self.frames.show(Shown {
             pts: frame.pts,
             size: (w, h),
             image,
             center,
-            drawn: false,
         });
     }
 
@@ -738,7 +762,6 @@ impl VideoPlayer {
     }
 
     fn stage_click(&mut self, e: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
         let count = e.click_count();
         if count <= 1 {
             self.fullscreen_at_first_click = self.fullscreen;
@@ -1169,15 +1192,15 @@ impl VideoPlayer {
         let weak = cx.entity().downgrade();
         let device = window.scale_factor();
         let image = self
-            .shown
-            .as_ref()
+            .frames
+            .shown()
             .filter(|_| !failed)
             .map(|s| s.image.clone());
         let aspect = match &self.status {
             Status::Playing(p) => p.probe().video.as_ref().map(|v| (v.width, v.height)),
             _ => None,
         }
-        .or(self.shown.as_ref().map(|s| s.size));
+        .or(self.frames.shown().map(|s| s.size));
         let name = self.name.clone();
         let picture = fit::fit_to_bounds(move |bounds, _, cx| {
             let now = Stage {
@@ -1312,11 +1335,8 @@ impl VideoPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        for image in self.retired.drain(..) {
-            cx.drop_image(image, Some(window));
-        }
-        if let Some(shown) = &mut self.shown {
-            shown.drawn = true;
+        for old in self.frames.draw() {
+            cx.drop_image(old.image, Some(window));
         }
         // Keyboard focus on the speaker or its slider holds the popup open;
         // a click there leaves it to hover (`volumeFocusIn`).
@@ -1509,6 +1529,8 @@ impl VideoPlayer {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| this.end_drag(e.position, cx)),
             )
+            // Every click in the player is its own: the preview's double click
+            // toggles fullscreen only through `double_click_action` (#2010).
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(stage)
             .child(controls)
@@ -1582,5 +1604,30 @@ impl Render for VideoPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unit = self.unit;
         self.render_with(unit, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Frames;
+
+    #[test]
+    fn only_drawn_frames_wait_to_leave_the_atlas() {
+        let mut frames = Frames::default();
+        assert!(frames.draw().is_empty());
+        // A window that is not drawing: twenty frames, none kept.
+        for i in 0..20 {
+            frames.show(i);
+        }
+        assert_eq!(frames.shown(), Some(&19));
+        assert!(frames.retired.is_empty(), "never drawn, never in the atlas");
+        assert!(frames.draw().is_empty());
+        // Drawn, then replaced: that one leaves at the next draw, once.
+        frames.show(20);
+        frames.show(21);
+        assert_eq!(frames.draw(), [19]);
+        assert!(frames.draw().is_empty());
+        frames.show(22);
+        assert_eq!(frames.draw(), [21]);
     }
 }

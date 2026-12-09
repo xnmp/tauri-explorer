@@ -54,6 +54,12 @@ enum BuiltItem {
         label: String,
         cmd: MenuCmd,
     },
+    /// Shown but refused, with its reason.
+    Disabled {
+        id: Option<String>,
+        label: String,
+        reason: String,
+    },
     Separator,
 }
 
@@ -209,13 +215,10 @@ impl GitGraphView {
                             this.clamp_hscroll_after_layout_change();
                             cx.notify();
                         }))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(tk.px(12.))
-                                .text_color(accent)
-                                .child(if checked { "\u{2713}" } else { "" }),
-                        )
+                        .child(div().flex_none().w(tk.px(12.)).text_color(accent).child({
+                            let check = if checked { "\u{2713}" } else { "" };
+                            check.test_text(check)
+                        }))
                         .child(label.test_text(label))
                         .into_any_element()
                 };
@@ -267,6 +270,32 @@ impl GitGraphView {
                         prefs.show_avatars,
                         |p| p.show_avatars = !p.show_avatars,
                     ))
+                    .child({
+                        // `.gravatar-option`: the consent row explains what
+                        // it sends (caption size, tertiary, wrapping at
+                        // 290px under the label).
+                        let row = toggle_row(
+                            "graph-toggle-gravatar",
+                            "Use Gravatar",
+                            prefs.gravatar_enabled,
+                            |p| p.gravatar_enabled = !p.gravatar_enabled,
+                        );
+                        let note = crate::domain::git_avatar::GRAVATAR_NOTE;
+                        div().flex().flex_col().child(row).child(
+                            div()
+                                .id("graph-gravatar-note")
+                                .test_support()
+                                .max_w(tk.px(290.))
+                                .pl(tk.px(30.))
+                                .pr(tk.px(10.))
+                                .pb(tk.px(5.))
+                                .mt(tk.px(-3.))
+                                .text_size(tk.px(11.)) // --font-size-caption
+                                .line_height(relative(1.3))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(note.test_text(note)),
+                        )
+                    })
                     .child(sep())
                     .child(toggle_row(
                         "graph-toggle-detail-meta",
@@ -491,7 +520,11 @@ impl GitGraphView {
                 pos,
                 ..
             } => {
-                let items = build_commit_menu_items(commit, chips, scope);
+                let create_pr = match scope {
+                    MenuScope::Branch(branch) => self.create_pr_item(Some(branch), cx),
+                    _ => None,
+                };
+                let items = build_commit_menu_items(commit, chips, scope, create_pr);
                 let est_h = (items.len() as f32 * 24.0 + 16.0).min(420.0);
                 let (x, y) = clamp_pos(*pos, 260.0, est_h);
                 let rows: Vec<AnyElement> = items
@@ -505,6 +538,32 @@ impl GitGraphView {
                             .mx(tk.px(6.))
                             .my(tk.px(4.))
                             .bg(border)
+                            .into_any_element(),
+                        BuiltItem::Disabled { id, label, reason } => div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(8.))
+                            .whitespace_nowrap()
+                            .opacity(0.5)
+                            .child({
+                                let inner = div().child(label.clone().test_text(label));
+                                match id {
+                                    Some(named) => inner
+                                        .id(SharedString::from(named))
+                                        .test_support()
+                                        .into_any_element(),
+                                    None => inner.into_any_element(),
+                                }
+                            })
+                            .child(
+                                div()
+                                    .text_size(tk.px(11.))
+                                    .child(reason.clone().test_text(reason)),
+                            )
                             .into_any_element(),
                         BuiltItem::Action { id, label, cmd } => {
                             let base = div()
@@ -596,7 +655,12 @@ impl GitGraphView {
 /// exact slot ordering (including separators) asserted by `tests/ui_git_graph.rs`.
 /// For chip-scoped menus (`Branch`/`Remote`/`Tag`), scopes Checkout, Rename,
 /// Tracking Checkout, and Delete entries strictly to the clicked ref (#405, #432, #1082).
-fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope) -> Vec<BuiltItem> {
+fn build_commit_menu_items(
+    c: &GraphCommit,
+    chips: &RefChips,
+    scope: &MenuScope,
+    create_pr: Option<crate::domain::git_pr::CreatePrItem>,
+) -> Vec<BuiltItem> {
     let oid = c.oid.clone();
     if let Some(stash) = &c.stash {
         return vec![
@@ -726,34 +790,56 @@ fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope)
         MenuScope::Remote(_) | MenuScope::Tag(_) => {}
     }
 
-    let deletable_branches: Vec<String> = match scope {
-        MenuScope::Branch(b) => chips
-            .heads
-            .iter()
-            .filter(|h| !h.active && &h.name == b)
-            .map(|h| h.name.clone())
-            .collect(),
-        MenuScope::Row => chips
-            .heads
-            .iter()
-            .filter(|h| !h.active)
-            .map(|h| h.name.clone())
-            .collect(),
-        MenuScope::Remote(_) | MenuScope::Tag(_) => Vec::new(),
-    };
+    // A local-branch-scoped menu offers PR creation (#1847).
+    if let Some(item) = create_pr {
+        let id = Some("graph-menu-create-pr".to_string());
+        let label = "Create pull request\u{2026}".to_string();
+        out.push(match item.disabled {
+            Some(reason) => BuiltItem::Disabled { id, label, reason },
+            None => BuiltItem::Action {
+                id,
+                label,
+                cmd: MenuCmd::CreatePr(item.branch),
+            },
+        });
+    }
+
+    let deletable_branches: Vec<(String, Vec<String>)> = chips
+        .heads
+        .iter()
+        .filter(|h| !h.active)
+        .filter(|h| match scope {
+            MenuScope::Branch(b) => &h.name == b,
+            MenuScope::Row => true,
+            MenuScope::Remote(_) | MenuScope::Tag(_) => false,
+        })
+        .map(|h| (h.name.clone(), h.remotes.clone()))
+        .collect();
     let deletable_tags: Vec<String> = match scope {
         MenuScope::Tag(t) => vec![t.clone()],
         MenuScope::Row => chips.tags.clone(),
         MenuScope::Branch(_) | MenuScope::Remote(_) => Vec::new(),
     };
-
-    if !deletable_branches.is_empty() || !deletable_tags.is_empty() {
+    // Every remote chip of the row, whatever the scope
+    // (`GitGraphCommitMenu.svelte`'s `menuChips.remotes`).
+    let remotes = &chips.remotes;
+    if !deletable_branches.is_empty() || !remotes.is_empty() || !deletable_tags.is_empty() {
         out.push(BuiltItem::Separator);
-        for name in deletable_branches {
+        for (name, remotes) in deletable_branches {
             out.push(BuiltItem::Action {
                 id: None,
                 label: format!("Delete Branch '{name}'\u{2026}"),
-                cmd: MenuCmd::DeleteBranch(name),
+                cmd: MenuCmd::DeleteBranch { name, remotes },
+            });
+        }
+        for remote in remotes {
+            out.push(BuiltItem::Action {
+                id: Some(format!("graph-menu-delete-remote-{}", remote.name)),
+                label: format!("Delete Remote Branch '{}'", remote.name),
+                cmd: MenuCmd::DeleteRemoteBranch {
+                    remote: remote.remote.clone(),
+                    branch: remote.branch.clone(),
+                },
             });
         }
         for tag in deletable_tags {

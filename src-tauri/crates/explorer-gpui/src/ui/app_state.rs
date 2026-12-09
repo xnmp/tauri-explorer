@@ -72,6 +72,16 @@ pub struct AppState {
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
     pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
+    /// One repository watch per root `git_graph_cache` holds, so a change
+    /// while no graph of it is shown still evicts its snapshots (the hidden
+    /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
+    pub git_graph_leases:
+        std::collections::HashMap<String, (crate::model::watch::WatchGuard, gpui_kit::Task<()>)>,
+    /// The working-tree status scans the graph and the SCM panel share
+    /// (A:203, `model::status_scan`).
+    pub status_scans: Arc<crate::model::status_scan::StatusScans>,
+    /// Opened commits' changed files (#431, `CommitFilesCache`).
+    pub git_commit_files: crate::model::git_graph::CommitFilesCache,
     /// Test seam: each folder listing returns this much (executor) time
     /// after it read the disk, as a slow mount would. Zero in the app.
     pub listing_latency: std::time::Duration,
@@ -240,6 +250,15 @@ pub struct AppState {
     /// (`ui::run`), one that refuses everything otherwise, so no test can
     /// reach a provider or the OS keyring unless it installs a fake.
     pub ai: Arc<dyn crate::model::ai::TextService>,
+    /// The commit graph's GitHub service: the shared platform one in the
+    /// app (`ui::run`), [`crate::model::github::Offline`] otherwise, so no
+    /// test reaches GitHub or runs `gh` unless it installs a fake.
+    pub github: Arc<dyn crate::model::github::GitHub>,
+    /// Author-avatar lookups for the commit graph: the shared platform
+    /// resolver in the app (`ui::run`), [`crate::model::avatars::Offline`]
+    /// otherwise, so no test reaches GitHub or Gravatar unless it installs
+    /// a fake.
+    pub avatars: Arc<dyn crate::model::avatars::AvatarSource>,
     /// The plugin host: built-in plugins' contributions (`ui::plugins`).
     pub plugins: crate::ui::plugins::Host,
     /// Installed packages (`model::plugins`): the shared lifecycle in the
@@ -478,6 +497,9 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
+            git_graph_leases: Default::default(),
+            status_scans: Arc::default(),
+            git_commit_files: Default::default(),
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
@@ -540,6 +562,8 @@ impl AppState {
             window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
+            github: Arc::new(crate::model::github::Offline),
+            avatars: Arc::new(crate::model::avatars::Offline),
             plugins: Default::default(),
             packages: Arc::new(crate::model::plugins::Memory::default()),
             packages_revision: 0,

@@ -14,7 +14,6 @@ use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
 use crate::model::git::{load_badges, scope, GitBadges, PeekBadges};
-use crate::model::git_graph_ops::{self as graph_ops, GraphOp};
 use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::git_graph::{GitGraphView, GraphEvent};
@@ -50,6 +49,11 @@ pub(super) struct PaneGit {
     /// second toggle before it lands cancels it.
     graph_lookup: Option<u64>,
     lookup_seq: u64,
+    /// When the repository watch last saw a change the next refresh
+    /// answers: the SCM panel's status must come from a scan started since
+    /// (`model::status_scan`, A:203). Every refresh consumes it, so one seen
+    /// while the panel was hidden cannot weaken a later refresh's floor.
+    change_seen: Option<std::time::Instant>,
 }
 
 impl PaneGit {
@@ -95,6 +99,7 @@ impl PaneView {
     /// Reloads the badges for the pane's folder (and the SCM panel, when
     /// shown). With indicators off, drops everything instead.
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        let change_seen = self.git.change_seen.take();
         if !Self::git_enabled(cx) {
             self.git.cancel_load();
             self.git.badges.clear();
@@ -135,7 +140,8 @@ impl PaneView {
                 .scm_choice
                 .unwrap_or(AppState::get(cx).settings.show_scm_panel)
             {
-                panel.update(cx, |p, cx| p.load(&dir, cx));
+                let floor = change_seen.unwrap_or_else(std::time::Instant::now);
+                panel.update(cx, |p, cx| p.load_since(&dir, floor, cx));
             }
         }
     }
@@ -162,14 +168,23 @@ impl PaneView {
         let watched_root = root.clone();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                cx.background_executor().timer(REPO_DEBOUNCE).await;
-                while rx.try_recv().is_ok() {}
-                cx.update(|cx| {
-                    cx.global_mut::<AppState>()
-                        .git_graph_cache
-                        .evict_repo(&watched_root);
-                });
-                if this.update(cx, |this, cx| this.refresh_git(cx)).is_err() {
+                // The snapshot cache is invalidated as each change is heard,
+                // not after the debounce (`change_floor`).
+                let seen = crate::ui::git_graph::change_floor(&mut rx, cx, |cx| {
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_graph_cache
+                            .evict_repo(&watched_root)
+                    })
+                })
+                .await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.git.change_seen = Some(seen);
+                        this.refresh_git(cx)
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -464,7 +479,8 @@ impl PaneView {
     }
 
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
-        let graph = cx.new(|cx| GitGraphView::new(root, cx));
+        let client = self.client;
+        let graph = cx.new(|cx| GitGraphView::new(root, cx).with_toast_client(client));
         let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
             GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
             GraphEvent::RepoChanged => this.refresh_git(cx),
@@ -514,27 +530,41 @@ impl PaneView {
         self.git.graph.as_ref().map(|(g, _)| g.clone())
     }
 
-    /// `git.fetch`: fetch from every remote of the pane's repository (the
-    /// graph runs it when shown, so it reloads too).
+    /// `git.fetch`: fetch from every remote of the pane's repository as the
+    /// cancellable network operation (#528); the graph runs it when shown,
+    /// so it reloads too.
     pub fn git_fetch(&mut self, cx: &mut Context<Self>) {
         if let Some(graph) = self.graph() {
-            graph.update(cx, |g, cx| g.run_op(GraphOp::Fetch, cx));
+            graph.update(cx, |g, cx| g.refresh_with_fetch(cx));
             return;
         }
         let path = self.state.path().to_string();
-        let job = cx.background_executor().spawn(async move {
-            let repo = scope(&path).ok_or_else(|| "Not inside a git repository".to_string())?;
-            graph_ops::run(&repo.root, &GraphOp::Fetch, &AtomicBool::new(false))
-                .map_err(|e| e.to_string())
-        });
+        let find = cx
+            .background_executor()
+            .spawn(async move { scope(&path).map(|repo| repo.root) });
         cx.spawn(async move |this, cx| {
-            let result = job.await;
+            let Some(root) = find.await else {
+                this.update(cx, |_, cx| {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Info,
+                        "Not inside a git repository".into(),
+                    ))
+                })
+                .ok();
+                return;
+            };
+            let result =
+                crate::ui::git_network::run_job(root, crate::ui::git_network::NetJob::Fetch, cx)
+                    .await;
             this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => cx.emit(PaneEvent::Toast(
                         ToastKind::Success,
-                        GraphOp::Fetch.success_message(),
+                        "Fetched from remotes".into(),
                     )),
+                    Err(e) if crate::domain::git_network::is_cancellation(&e) => cx.emit(
+                        PaneEvent::Toast(ToastKind::Info, "Git fetch cancelled".into()),
+                    ),
                     Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
                 }
                 this.refresh_git(cx);

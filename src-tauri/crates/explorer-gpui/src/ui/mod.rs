@@ -5,6 +5,7 @@ pub mod about;
 pub mod actions;
 pub mod ai;
 pub mod app_state;
+pub mod avatars;
 pub mod background_jobs;
 pub mod cheatsheet;
 pub mod clipboard;
@@ -13,6 +14,8 @@ pub mod dialogs;
 pub mod drives;
 pub mod file_actions;
 pub mod git_graph;
+pub mod git_network;
+pub mod git_pr;
 pub mod icons;
 pub mod image_editor;
 pub mod image_jobs;
@@ -663,6 +666,8 @@ pub fn run(launch: Launch) {
             // outlives the process (beside gpui-state.json).
             state.report_sender = report::app_sender();
             state.ai = std::sync::Arc::new(crate::model::ai::Platform);
+            state.github = std::sync::Arc::new(crate::model::github::Platform);
+            state.avatars = std::sync::Arc::new(crate::model::avatars::Platform);
             state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
             state.image_jobs = std::sync::Arc::new(crate::model::image_jobs::Platform);
             state.plugin_keys = std::sync::Arc::new(crate::model::image_jobs::PlatformKeys);

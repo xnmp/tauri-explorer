@@ -3,6 +3,7 @@
 
 pub mod ai;
 pub mod atomic_file;
+pub mod avatars;
 pub mod background_jobs;
 pub mod clipboard;
 pub mod config_watch;
@@ -11,6 +12,8 @@ pub mod crash;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;
+pub mod git_network;
+pub mod github;
 pub mod image_crop;
 pub mod image_jobs;
 pub mod jobs;
@@ -39,6 +42,7 @@ pub mod settings_file;
 /// One shell per profile (W-R1); Linux only, like the Tauri shell's.
 #[cfg(target_os = "linux")]
 pub mod single_instance;
+pub mod status_scan;
 pub mod store;
 pub mod svg_raster;
 pub mod svg_worker;

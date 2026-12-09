@@ -212,13 +212,27 @@ impl ScmPanel {
     /// Loads (or reloads) the summary for the pane's folder `dir`; the
     /// load's ticket.
     pub fn load(&mut self, dir: &str, cx: &mut Context<Self>) -> u64 {
+        self.load_since(dir, std::time::Instant::now(), cx)
+    }
+
+    /// [`Self::load`] answering a repository change seen at `floor`: the
+    /// status comes from a scan started since, which the git graph shares
+    /// (A:203).
+    pub fn load_since(
+        &mut self,
+        dir: &str,
+        floor: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let had_diff = self.state.active_diff().is_some();
         let ticket = self.state.request(dir);
         self.diff_dropped(had_diff, cx);
         let dir = dir.to_string();
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load_scm(&dir) });
+        let state = AppState::get(cx);
+        let scans = state.status_scans.clone();
+        let job = state.blocking.spawn(cx.background_executor(), move || {
+            model::load_scm_shared(&scans, &dir, floor)
+        });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             this.update(cx, |this, cx| {

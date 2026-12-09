@@ -5,7 +5,6 @@
 //! operation still mutates the repository.
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 
 use explorer_platform::git_graph_ops::{self as ops, ResetMode};
 pub use explorer_platform::git_graph_ops::{GitUndoAction, HeadMoveOperation};
@@ -47,8 +46,6 @@ pub enum GraphOp {
         new: String,
     },
     Undo(GitUndoAction),
-    /// F5: fetch from every remote (#370).
-    Fetch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,18 +96,13 @@ impl GraphOp {
                 format!("Rename branch '{old}' to '{new}' done")
             }
             GraphOp::Undo(action) => format!("Undo: {}", undo_description(action)),
-            GraphOp::Fetch => "Fetched from remotes".into(),
         }
     }
 }
 
 /// Blocking: runs `op` in the repository at `root`. Returns the undo receipt
 /// of an undoable mutation.
-pub fn run(
-    root: &str,
-    op: &GraphOp,
-    cancelled: &AtomicBool,
-) -> Result<Option<GitUndoAction>, String> {
+pub fn run(root: &str, op: &GraphOp) -> Result<Option<GitUndoAction>, String> {
     let r = match op {
         GraphOp::Checkout(target) => ops::checkout(root, target).map(|()| None),
         GraphOp::CheckoutTracking { remote, branch } => {
@@ -131,7 +123,6 @@ pub fn run(
         GraphOp::DeleteTag(name) => ops::delete_tag(root, name).map(Some),
         GraphOp::RenameBranch { old, new } => ops::rename_branch(root, old, new).map(Some),
         GraphOp::Undo(action) => ops::undo(root, action.clone()).map(|()| None),
-        GraphOp::Fetch => ops::fetch_all_remotes(root, cancelled).map(|()| None),
     };
     r.map_err(|e| e.to_string())
 }
@@ -294,7 +285,7 @@ mod tests {
     }
 
     fn go(root: &str, op: GraphOp) -> Result<Option<GitUndoAction>, String> {
-        run(root, &op, &AtomicBool::new(false))
+        run(root, &op)
     }
 
     #[test]

@@ -57,6 +57,15 @@ def select(name: str) -> list[tuple]:
     return [("type", name), ("wait", 1.0)]
 
 
+def select_docked(name: str) -> list[tuple]:
+    """Select by type-ahead with the preview docked top or bottom. There the
+    WebView starts with keyboard focus off the file list (its right dock does
+    not), so type-ahead would go nowhere and the two apps would preview
+    different files. Clicking the selected row first gives both apps the same
+    focused list."""
+    return [("click_selected", "left"), ("wait", 0.8)] + select(name)
+
+
 SCENES: list[dict] = []
 
 
@@ -121,14 +130,14 @@ scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"
 # (frontmatter stacks) and Tiles beside an image preview.
 PR1_SIZE = (1280, 900)
 scene("preview-bottom", "Preview docked bottom: Markdown",
-      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("notes"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("notes"), final_wait=2.0,
       notes="Header and info share one row above the content; the separator on the dock's top edge.")
 scene("preview-top", "Preview docked top: image",
-      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select("landscape"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select_docked("landscape"), final_wait=2.0,
       notes="The image follows the header row and fits the dock.")
 scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
-      steps=select("notes"), final_wait=2.0,
+      steps=select_docked("notes"), final_wait=2.0,
       notes="The dock yields to a 120px file-list floor; the list stays usable.")
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
       settings={**PREVIEW, "previewPaneWidth": 160}, steps=select("notes"), final_wait=2.0,
@@ -138,7 +147,7 @@ scene("preview-right-minimum-zoom150", "Preview docked right at its minimum, 150
       notes="preview-containment.spec.ts: frontmatter keys stack over values; name and info stay inside.")
 scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (120px), 150%",
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 120, "zoomLevel": 150},
-      steps=select("word_c"), final_wait=2.0,
+      steps=select_docked("word_c"), final_wait=2.0,
       notes="preview-containment.spec.ts: the header row and at least two lines of content fit.")
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
@@ -170,7 +179,7 @@ scene("image-fullscreen", "Image preview, fullscreen", settings=PREVIEW,
       final_wait=2.0, notes="Clicking the preview image opens it fullscreen.")
 scene("image-fullscreen-bottom", "Image preview fullscreen from the bottom dock",
       settings={**PREVIEW, "previewPanePosition": "bottom"},
-      steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
+      steps=select_docked("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Fullscreen covers the window whatever the docked height (#592).")
 scene("context-menu", "File context menu",
       steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
@@ -223,6 +232,15 @@ scene("git-graph-narrow", "Git graph, narrow window", size=NARROW, path="explore
       settings={"enableGitGraph": True},
       steps=GG_OPEN + gg_click(450, 95),
       notes="Narrow 900x700 layout: header alignment, horizontal scroll, single-line changed-file names.")
+# Batch GG2: the header's column menu with Avatars and the separate "Use
+# Gravatar" consent row and its caption. Offline: the fixture's author is
+# parity@example.invalid and Gravatar stays off, so neither app looks anything
+# up. The header centre sits one row pitch (38px) above the first row's (56).
+scene("git-graph-column-menu", "Git graph: column menu with avatar and Gravatar options",
+      path="explorer-demo-repo", settings={"enableGitGraph": True},
+      steps=GG_OPEN + [("pointer", "move", 480, 20, "click", "right"), ("wait", 1.0)],
+      notes="Column menu: Author/Date/Commit/Parent, Avatars (checked), Use Gravatar (unchecked) with its 11px "
+            "tertiary caption, then the detail/merge-muting/tracing toggles (PS-43a, R:gg-12).")
 # Batch SC2: status chips and tinted names in the demo repository, and the
 # repository folder (Git colour, branch glyph knocked out in the window
 # background) beside ordinary folders, in every view. Carets are on in the

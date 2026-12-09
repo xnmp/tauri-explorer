@@ -155,6 +155,71 @@ fn ai_actions_share_one_submenu_and_none_sit_at_the_top_level(cx: &mut TestAppCo
     assert!(!fx.texts_in(cx, "popup-menu").contains(&"AI".to_string()));
 }
 
+/// `671c1abdc`: the file menu and its submenu always appear fully within
+/// the window, however close to its right edge the right-click lands; a
+/// submenu with no room on the right opens on the menu's left rather than
+/// over it.
+#[gpui_kit::test]
+fn the_menu_and_its_submenu_stay_inside_the_window_at_its_corner(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        point, px, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    };
+    let fx = notes(cx, Scripted::available());
+    let row = fx.with_window(cx, |w, _| {
+        w.try_find(format!("entry-{}", fx.path("notes.md")))
+            .expect("notes.md listed")
+            .bounds()
+    });
+    let window = fx.with_window(cx, |w, _| w.viewport_size());
+    let at = point(window.width - px(6.), row.center().y);
+    fx.with_window(cx, |w, cx| {
+        w.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fx.settle(cx);
+    // Up wraps to the last row, AI; Right opens its submenu.
+    fx.keys(cx, "up");
+    fx.keys(cx, "right");
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        fx.with_window(cx, |w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap_or_else(|| panic!("{id} open"))
+    };
+    let (menu, sub) = (bounds(cx, "popup-menu"), bounds(cx, "ai-submenu"));
+    assert!(
+        sub.right() <= menu.left() + px(12.) && sub.left() < menu.left(),
+        "no room on the right: the submenu opens on the menu's left, not over it: {sub:?} {menu:?}"
+    );
+    for id in ["popup-menu", "ai-submenu"] {
+        let b = bounds(cx, id);
+        assert!(
+            b.left() >= px(0.)
+                && b.top() >= px(0.)
+                && b.right() <= window.width
+                && b.bottom() <= window.height,
+            "{id} {b:?} inside the {window:?} window"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_ai_submenu_opens_and_runs_from_the_keyboard(cx: &mut TestAppContext) {
     let ai = Scripted::available();

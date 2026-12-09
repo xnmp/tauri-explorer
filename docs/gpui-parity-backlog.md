@@ -182,16 +182,16 @@ Scar rows (11):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1006-tab-address-focus` | FEATURE-NOT-PORTED | startup-session | #1006 — Launch address-bar focus replayed on tab activation |
+| `L:1006-tab-address-focus` | HONOURED-TESTED (batch W2: ui_windows::tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection: launch address focus is a one-shot of WorkspaceView::opened (WindowRequest::focus_address), never replayed on tab open or switch; mutation-checked by replaying begin_address_edit on activation) | startup-session | #1006 — Launch address-bar focus replayed on tab activation |
 | `L:1691-appimage-launch-cwd` | HONOURED-TESTED (batch W2: model::launch::tests::an_appimage_mount_is_never_the_launch_folder, ordinary_folders_are_launch_folders: model::launch ports is_launcher_artifact_cwd (root, exe folder, $APPDIR or any .mount_* with AppRun) for the launch folder and handed-over launches) | startup-session | #1691 — AppImage launches opened their own mount |
 | `L:1757-unified-translucency` | FEATURE-NOT-PORTED | window-chrome | #1757: one Translucency setting across platforms |
 | `L:1903-windows-backdrop-inactive` | FEATURE-NOT-PORTED | window-chrome | #1903: Windows Acrylic/Mica went solid when the window lost focus |
 | `C:b0664a76d` | FEATURE-NOT-PORTED | window-chrome | fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922) |
 | `C:2af32d350` | HONOURED-TESTED (batch W2: same fix as L:1691-appimage-launch-cwd: model::launch::tests::an_appimage_mount_is_never_the_launch_folder) | startup-session | fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721) |
-| `C:3122da509` | FEATURE-NOT-PORTED | startup-session | fix: stop replaying address-bar focus on tab activation (#1006) (#1009) |
-| `C:a04284eb3` | FEATURE-NOT-PORTED | startup-session | fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167) |
+| `C:3122da509` | HONOURED-TESTED (batch W2: same rule as L:1006-tab-address-focus: ui_windows::tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection) | startup-session | fix: stop replaying address-bar focus on tab activation (#1006) (#1009) |
+| `C:a04284eb3` | HONOURED-TESTED (batch W2: ui_windows::a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen (a closed graph tab reopens as a graph), model::store::tests::a_malformed_session_opens_fresh_and_keeps_the_store (v2 validation: a session without tab arrays restores nothing and keeps the store), ui_git_graph::the_open_graph_follows_the_pane_to_another_repository_or_closes (another repository gets a new GitGraphView, no selection bleed); first two mutation-checked) | startup-session | fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167) |
 | `C:5ca49d760` | FEATURE-NOT-PORTED | window-chrome | fix: keep tab bar visible with one tab when window controls are on (#34) |
-| `C:671c1abdc` | UNCLEAR | window-chrome | fix: context menu and submenus always appear fully within the window |
+| `C:671c1abdc` | HONOURED-TESTED (batch W2: ui_plugins::the_menu_and_its_submenu_stay_inside_the_window_at_its_corner, ui_workspace::a_menu_near_the_bottom_is_clamped_twelve_pixels_inside_the_window: the file menu clamps 12px inside the window and the AI submenu attaches beside its row, flipping to the left without room, then snaps 8px inside; mutation-checked) | window-chrome | fix: context menu and submenus always appear fully within the window |
 | `C:0b18a53d8` | HONOURED-TESTED (batch W2: ui_windows::a_launch_folder_replaces_a_stale_saved_pane_but_home_does_not: the launch folder (CLI path or cwd) overrides the restored active pane directly, never visiting the stale saved one; home and / do not override (planWindowLaunch)) | startup-session | fix: eliminate navigation race when launched from CLI with stale saved state |
 
 ### Batch IE: Image editor, clipboard images and image jobs

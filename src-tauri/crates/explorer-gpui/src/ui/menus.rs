@@ -561,8 +561,12 @@ impl FileMenu {
             .collect();
         Some(
             deferred(
+                // Beside its row, flipped to the row's left where the
+                // right has no room, then kept inside the window
+                // (`671c1abdc`: menus and submenus always fit the window).
                 anchored()
-                    .position(point(anchor.right(), anchor.top() - tk.px(m.padding)))
+                    .attach(anchor, Anchor::TopRight)
+                    .offset(point(px(0.), -tk.px(m.padding)))
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()

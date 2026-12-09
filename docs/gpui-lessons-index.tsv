@@ -1,7 +1,7 @@
 id	source	heading	mechanism	triggers	class	status	severity	feature
 L:1000-tau-aperture-icns	lesson	Render every ICNS representation from the canonical artwork	Pillow ICNS generator enlarged 16px for retina entry	icon,blurry,retina,macOS	N/A-INFRA	-	-	macos
 L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	N/A-WEBVIEW	-	-	linux-desktop-integration
-L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
+L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-TESTED	-	quick-open
 L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	FEATURE-NOT-PORTED	-	preview
 L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed the spinner again	No per-pane image cache; latest-only queue wait	preview,spinner,revisit,large image	RULE	UNCLEAR	-	preview
@@ -799,7 +799,7 @@ C:39435d5dc	commit	fix: generated-theme-contrast — solve Theme from Image text
 C:6958d3d3d	commit	fix: move Create Theme from Image into AI submenu (#1041)	Create Theme from Image menu under AI submenu	theme,image,ai,menu	RULE	FEATURE-NOT-PORTED	-	ai
 C:e1d4b8ad3	commit	fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038)	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	HONOURED-UNTESTED	-	plugins
 C:6732c4e8f	commit	fix: fullscreen for plugin Preview target images (#1033) (#1034)	fullscreen for plugin Preview target images	plugin,preview,fullscreen	RULE	FEATURE-NOT-PORTED	-	plugins
-C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 C:e0bd2ea42	commit	fix: keep address bar in view when a lone pane is shorter than the pane minimum (#1005)	lone pane min height hides address bar in short window	address bar,short window,scroll	N/A-WEBVIEW	-	-	window-chrome
 C:151002923	commit	fix: discover Codex for desktop-launched image editing (#990)	discover Codex CLI for desktop-launched image editing	codex,path,desktop launch,image editor	RULE	SHARED-BACKEND	-	image-editor
 C:5b9eaf972	commit	fix: skip unchanged Arch frontend rebuilds (#989)	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
@@ -1040,7 +1040,7 @@ C:b686b6617	commit	fix: more prominent tab fillets — 14px radius (#157)	CSS ra
 C:80a841f83	commit	fix: large file operation hardening (#174)	streamed copy, progress, cancel, symlink recreate	large copy,progress,cancel,partial	SHARED-BACKEND	SHARED	-	file-ops
 C:b31b0b3e5	commit	fix: fillets truly fuse the active tab into the pane (#157)	CSS fillets	tab,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:9c4a90d94	commit	fix: perf-check must use the perf vitest config (#170)	test config	perf,vitest	N/A-INFRA	-	-	other
-C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	HONOURED-TESTED	-	startup-session
 C:e4276bb70	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	HONOURED-TESTED	-	scm
@@ -1378,7 +1378,7 @@ C:5de7413c2	commit	fix: post-edit hook filters type errors to edited file only	a
 C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	HONOURED-TESTED	-	thumbnails
 C:9f7f1f7c9	commit	fix: move waitForTimeout outside command filter perf measurement	e2e perf spec	e2e,perf	N/A-INFRA	-	-	other
 C:f4356f393	commit	fix: scale file icons to fill tile at medium/large sizes	CSS icon sizing	tiles,icon size	N/A-WEBVIEW	-	-	file-list-views
-C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	UNCLEAR	-	window-chrome
+C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	HONOURED-TESTED	-	window-chrome
 C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow scrollbars	marquee overflow scrollbar	marquee,scrollbar,overflow	RULE	HONOURED-TESTED	-	marquee
 C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	HONOURED-TESTED	-	marquee
 C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via clean-rebuild	dev script	dev script,cache	N/A-INFRA	-	-	other

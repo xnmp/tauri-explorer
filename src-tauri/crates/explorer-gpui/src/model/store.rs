@@ -732,6 +732,27 @@ mod tests {
         assert_eq!(Store::load(&path).bookmarks, ["/b"]);
     }
 
+    /// #167 (`a04284eb3`): a saved session whose windows lack a tab array
+    /// (or is not a list at all) restores nothing, so the launch opens a
+    /// fresh window, and never costs the rest of the store or a notice.
+    #[test]
+    fn a_malformed_session_opens_fresh_and_keeps_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        for session in [
+            r#"[{"tabs":{}},{"activeTab":0}]"#,
+            r#"{"left":{},"right":{}}"#,
+            r#"[{"tabs":"x"}]"#,
+        ] {
+            let json = format!(r#"{{"bookmarks":["/b"],"session":{session}}}"#);
+            std::fs::write(&path, json).unwrap();
+            let opened = Store::open(&path, 1);
+            assert!(opened.notice().is_none(), "{session}");
+            assert_eq!(opened.store.bookmarks, ["/b"], "{session}");
+            assert!(opened.store.session.is_empty(), "{session}");
+        }
+    }
+
     #[test]
     fn legacy_settings_are_read_but_not_written_back() {
         let dir = tempfile::tempdir().unwrap();

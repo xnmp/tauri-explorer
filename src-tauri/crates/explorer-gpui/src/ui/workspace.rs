@@ -174,6 +174,14 @@ fn restores_row_focus(id: CommandId) -> bool {
     )
 }
 
+/// What heads a split pane's box: its section stop (and ring) and its
+/// navigation bar.
+#[derive(Default)]
+struct PaneHead {
+    section: Vec<AnyElement>,
+    nav: Option<AnyElement>,
+}
+
 pub struct WorkspaceView {
     model: Workspace,
     panes: HashMap<PaneId, Entity<PaneView>>,
@@ -2381,8 +2389,7 @@ impl WorkspaceView {
         tk: &Tokens,
         lt: &LayoutTokens,
         split: bool,
-        navs: &mut HashMap<PaneId, AnyElement>,
-        stops: &mut HashMap<PaneId, Vec<AnyElement>>,
+        heads: &mut HashMap<PaneId, PaneHead>,
     ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
@@ -2409,14 +2416,12 @@ impl WorkspaceView {
                 } else {
                     frame
                 };
-                // A split pane's own navigation bar, inside its box
-                // (`ExplorerPane.svelte`); a lone pane's is the column's.
-                // A split pane's section stop heads its box; a lone pane's
-                // heads the pane column (see `render`).
-                let frame = frame
-                    .relative()
-                    .children(stops.remove(id).unwrap_or_default());
-                match navs.remove(id) {
+                // A split pane's section stop and navigation bar head its
+                // box (`ExplorerPane.svelte`); a lone pane's head the pane
+                // column (see `render`).
+                let head = heads.remove(id).unwrap_or_default();
+                let frame = frame.relative().children(head.section);
+                match head.nav {
                     Some(nav) => frame
                         .overflow_hidden()
                         .flex()
@@ -2442,12 +2447,12 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, navs, stops));
+                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, heads));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, navs, stops));
+                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, heads));
                 let total = 1000.0;
                 let group = match axis {
                     Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
@@ -3255,23 +3260,21 @@ impl Render for WorkspaceView {
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
-        let mut stops: HashMap<PaneId, Vec<AnyElement>> = if split {
+        let mut heads: HashMap<PaneId, PaneHead> = if split {
             pane_ids
                 .iter()
-                .map(|id| (*id, self.pane_section_stop(*id, &tk, window, cx)))
+                .map(|id| {
+                    let head = PaneHead {
+                        section: self.pane_section_stop(*id, &tk, window, cx),
+                        nav: navs.remove(id),
+                    };
+                    (*id, head)
+                })
                 .collect()
         } else {
             HashMap::new()
         };
-        let tree = self.render_node(
-            &tab.root,
-            "r".into(),
-            &tk,
-            &lt,
-            split,
-            &mut navs,
-            &mut stops,
-        );
+        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut heads);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
